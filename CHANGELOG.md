@@ -257,6 +257,33 @@
   Multiplayer and replays need everyone on this build.
 
 ### Fixed
+- Full code review fixes across the simulation, computer players, multiplayer networking, MP4 export
+  and interface:
+  - Simulation: pruned finished synchronous COB script calls so units without sleeping threads (such
+    as air repair pads and carriers) never hit the thread limit; credited energy income before
+    deducting upkeep each tick so shields, extractors and radars built before later power plants
+    never starve; strategic missiles' blasts now pass through shield domes as their flight does;
+    piercing shots hitting a dome no longer double-damage swept units or harm the shooter; burning
+    trees now respect shields, submerged units, carried cargo and landed aircraft; upgrading a mobile
+    factory, transport or building keeps its product, cargo and lost-drone accounting intact and
+    refuses footprints overlapping blocking features, void cells or the map edge; wrecks overlapping
+    a building no longer leave passable holes once reclaimed; teleporting off an air repair pad
+    clears pad state; loading or reclaiming a unit refunds in-progress upgrades/enhancements;
+    enhanced and toggled unit stats are honoured by repair pads, upgrades and adjacency; and the
+    lockstep checksum covers additional gameplay state.
+  - Computer players: mobile factories now pick units by combat value rather than lowest type id;
+    in-place factory/extractor upgrades check room and build power and no longer trigger false
+    building-loss alerts; armed transports are no longer built as combat/AA units; enhancements no
+    longer cancel active Commander builds; upgrading factories are skipped when queueing new units;
+    and naval transports outside a lift unload at valid shorelines.
+  - Multiplayer: accounted for `Command::SetToggle` in memory limits, bounded per-frame incoming
+    budget reservations with a total per-frame deadline, drained queued messages before closing
+    failed connections so refusal/kick reasons are never lost, and fixed stale reconnection event
+    ordering and arriving-player reconnects.
+  - MP4 export & interface: hardened MP4 fast-start box parsing against malformed extended headers
+    and overlong chunk tables, skipped empty audio packets in Media Foundation encoding, and hid
+    the Remote View button when selecting units you do not own.
+  Multiplayer and replays need everyone on this build.
 - On a Mac, clicks in the game's menus and battles took a second or two to come, and one followed
   at once by a move of the pointer was lost (issue #154): the game made the window's pointer again
   once a second (to keep macOS's arrow off TA's pointer in full screen), which held its mouse and

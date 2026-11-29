@@ -23,12 +23,12 @@ impl Rng {
         xorshifted.rotate_right(rot)
     }
 
-    /// Uniform integer in `lo..=hi` (hi >= lo).
+    /// Uniform integer in `lo..=hi` (returns `lo` if `hi <= lo`).
     pub fn range_i32(&mut self, lo: i32, hi: i32) -> i32 {
-        let span = (hi as i64 - lo as i64 + 1) as u64;
-        if span <= 1 {
+        if hi <= lo {
             return lo;
         }
+        let span = (hi as i64 - lo as i64 + 1) as u64;
         (lo as i64 + (self.next_u32() as u64 % span) as i64) as i32
     }
 
@@ -39,6 +39,10 @@ impl Rng {
 
     pub fn chance(&mut self, numerator: u32, denominator: u32) -> bool {
         denominator > 0 && self.next_u32() % denominator < numerator
+    }
+
+    pub(crate) fn state(&self) -> (u64, u64) {
+        (self.state, self.inc)
     }
 }
 
@@ -56,5 +60,7 @@ mod tests {
             assert!((-5..=5).contains(&v));
         }
         assert_ne!(Rng::new(1).next_u32(), Rng::new(2).next_u32());
+        assert_eq!(a.range_i32(10, 5), 10, "inverted bounds must return lo without underflow");
+        assert_eq!(a.range_i32(7, 7), 7);
     }
 }

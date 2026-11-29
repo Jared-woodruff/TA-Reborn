@@ -810,11 +810,12 @@ impl SkirmishAi {
         let mut bases = self.enemy_bases.clone();
         bases.sort_by_key(|&b| (dist(b, self.base), b.x.0, b.z.0));
         let (w, h) = sim.world.size_px();
+        let (mx, mz) = (fx(64).min(w / 2), fx(64).min(h / 2));
         let mut k = 0;
         for b in bases.into_iter().take(3) {
             for i in 0..6 {
                 let a = i * 65536 / 6;
-                let p = FxVec3::new((b.x + ta_sim::fixed::cos(a) * 520).clamp(fx(64), w - fx(64)), Fx::ZERO, (b.z + ta_sim::fixed::sin(a) * 520).clamp(fx(64), h - fx(64)));
+                let p = FxVec3::new((b.x + ta_sim::fixed::cos(a) * 520).clamp(mx, (w - mx).max(mx)), Fx::ZERO, (b.z + ta_sim::fixed::sin(a) * 520).clamp(mz, (h - mz).max(mz)));
                 out.push(Command::Order { player: self.player, units: vec![scout.id], order: Order::Move(p), queue: k > 0 });
                 k += 1;
             }
@@ -1132,11 +1133,12 @@ impl SkirmishAi {
         let mut bases: Vec<(bool, FxVec3)> = self.enemy_bases.iter().zip(&self.enemy_base_seen).map(|(&p, &seen)| (seen, p)).collect();
         bases.sort_by_key(|&(seen, b)| (!seen, dist(b, plane.pos), b.x.0, b.z.0));
         let (w, h) = sim.world.size_px();
+        let (mx, mz) = (fx(64).min(w / 2), fx(64).min(h / 2));
         let mut k = 0;
         for (_, b) in bases.into_iter().take(2) {
             for i in 0..6 {
                 let a = i * 65536 / 6;
-                let p = FxVec3::new((b.x + ta_sim::fixed::cos(a) * 520).clamp(fx(64), w - fx(64)), Fx::ZERO, (b.z + ta_sim::fixed::sin(a) * 520).clamp(fx(64), h - fx(64)));
+                let p = FxVec3::new((b.x + ta_sim::fixed::cos(a) * 520).clamp(mx, (w - mx).max(mx)), Fx::ZERO, (b.z + ta_sim::fixed::sin(a) * 520).clamp(mz, (h - mz).max(mz)));
                 out.push(Command::Order { player: self.player, units: vec![plane.id], order: Order::Move(p), queue: k > 0 });
                 k += 1;
             }

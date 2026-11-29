@@ -3715,3 +3715,91 @@ fn wreckage_pays_its_metal_alone() {
         assert_eq!((e.metal, e.energy), (n(metal), n(energy)), "{name} pays");
     }
 }
+
+#[test]
+fn lower_slot_upkeep_is_paid_by_higher_slot_generator_in_same_tick() {
+    let data = data_of(&[
+        unit("SHIELD", "FootprintX=2; FootprintZ=2; MaxDamage=1000; OnOffable=1; ActivateWhenBuilt=1; ShieldHealth=500; ShieldEnergyUse=300; ShieldRadius=80; ShieldHeight=80;"),
+        unit("GEN", "FootprintX=2; FootprintZ=2; MaxDamage=1000; EnergyMake=600;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let shield = sim.spawn_unit(sim.types.id("SHIELD").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let _gen = sim.spawn_unit(sim.types.id("GEN").unwrap(), 0, FxVec3::from_ints(420, 60, 300), 0, true).unwrap();
+    // Start with zero stored energy: GEN (higher slot) makes 20/tick > SHIELD (lower slot) 10/tick.
+    sim.players[0].economy.energy = Fx::ZERO;
+    sim.step(&[]);
+    assert!(sim.unit(shield).unwrap().upkeep_paid, "lower-slot shield upkeep must be paid by higher-slot generator income");
+}
+
+#[test]
+fn strategic_missile_blast_bypasses_enemy_shield_bubble() {
+    let data = data_of(&[
+        unit("DOME", "FootprintX=2; FootprintZ=2; MaxDamage=1000; EnergyMake=500; OnOffable=1; ActivateWhenBuilt=1; ShieldHealth=5000; ShieldRadius=120; ShieldHeight=120;"),
+        unit("VICTIM", "FootprintX=2; FootprintZ=2; MaxDamage=500;"),
+        unit("NUKE_SRC", "FootprintX=2; FootprintZ=2; MaxDamage=1000; Weapon1=NUKE;"),
+        ("weapons/nuke.tdf".into(), "[NUKE] { areaofeffect=400; edgeeffectiveness=1; targetable=1; [DAMAGE] { default=200; } }".into()),
+    ]);
+    let mut sim = sim_of(data, 2);
+    let dome = sim.spawn_unit(sim.types.id("DOME").unwrap(), 1, FxVec3::from_ints(500, 60, 500), 0, true).unwrap();
+    let victim = sim.spawn_unit(sim.types.id("VICTIM").unwrap(), 1, FxVec3::from_ints(500, 60, 540), 0, true).unwrap();
+    let src = sim.spawn_unit(sim.types.id("NUKE_SRC").unwrap(), 0, FxVec3::from_ints(100, 60, 100), 0, true).unwrap();
+    sim.step(&[]);
+    assert!(sim.unit(dome).unwrap().shield.is_some_and(|s| s.up), "shield dome is up");
+    let before = sim.unit(victim).unwrap().health;
+    let w = sim.weapon_types.types[sim.types.get(sim.unit(src).unwrap().type_id).weapons[0].unwrap()].clone();
+    // Detonate just outside the 120 px dome, well within the 400 px nuke AOE.
+    sim.explode(&w, FxVec3::from_ints(360, 60, 500), src, None, false, false, None);
+    assert!(sim.unit(victim).unwrap().health < before, "strategic nuke blast must bypass shield domes");
+}
+
+#[test]
+fn wreck_overlapping_building_does_not_punch_passable_hole_when_removed() {
+    let data = data_of(&[
+        unit("WALL", "FootprintX=4; FootprintZ=4; MaxDamage=1000;"),
+        ("features/all/wreck.tdf".into(), "[BIG_WRECK] { footprintx=4; footprintz=4; blocking=1; reclaimable=1; metal=50; damage=500; }".into()),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let wall = sim.spawn_unit(sim.types.id("WALL").unwrap(), 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    let origin = sim.unit(wall).unwrap().occupied_origin.unwrap();
+    // Place a wreck overlapping part of WALL's footprint, then remove the wreck.
+    let feat = sim.place_feature("BIG_WRECK", FxVec3::from_ints(416, 60, 416), 0).unwrap();
+    let f_origin = sim.features[feat].origin;
+    sim.world.release(crate::world::Occupant::Feature(feat as u32), f_origin, (4, 4));
+    for dz in 0..4 {
+        for dx in 0..4 {
+            assert_eq!(sim.world.occupant(origin.0 + dx, origin.1 + dz), crate::world::Occupant::Unit(wall.slot), "WALL cell ({dx},{dz}) must remain solid");
+        }
+    }
+}
+
+#[test]
+fn upgrading_unit_does_not_resurrect_lost_drones_and_room_check_rejects_blocking_feature() {
+    let data = data_of(&[
+        unit("POD", "CanFly=1; CanMove=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=32768; CruiseAlt=60; MaxDamage=100; BuildTime=300; BuildCostMetal=50;"),
+        unit("T1", "FootprintX=2; FootprintZ=2; MaxDamage=1000; WorkerTime=600; UpgradesTo=T2; [DRONES] { Unit=POD; Count=2; RebuildTime=60; }"),
+        unit("T2", "FootprintX=4; FootprintZ=4; MaxDamage=2000; WorkerTime=600; BuildTime=30; BuildCostMetal=10; [DRONES] { Unit=POD; Count=2; RebuildTime=60; }"),
+        ("features/all/rock.tdf".into(), "[ROCK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=10; damage=500; }".into()),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let t1 = sim.spawn_unit(sim.types.id("T1").unwrap(), 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    let t2_type = sim.types.id("T2").unwrap();
+    // Blocking rock next to T1 blocks expanding from 2x2 to 4x4.
+    let rock = sim.place_feature("ROCK", FxVec3::from_ints(432, 60, 400), 0).unwrap();
+    assert!(!sim.room_to_become(t1, t2_type), "blocking feature must block larger upgrade footprint");
+    // Remove rock and kill both drones before upgrading.
+    let r_origin = sim.features[rock].origin;
+    sim.world.release(crate::world::Occupant::Feature(rock as u32), r_origin, (2, 2));
+    sim.features[rock].alive = false;
+    assert!(sim.room_to_become(t1, t2_type));
+    let drones: Vec<UnitId> = sim.unit(t1).unwrap().drones.clone();
+    assert_eq!(drones.len(), 2);
+    for d in drones {
+        sim.remove_unit(d);
+    }
+    sim.step(&[Command::Order { player: 0, units: vec![t1], order: Order::Upgrade(t2_type), queue: false }]);
+    for _ in 0..40 {
+        sim.step(&[]);
+    }
+    let upgraded = sim.units().find(|u| !u.dead && u.type_id == t2_type).expect("T1 upgraded to T2");
+    assert!(upgraded.drones.is_empty(), "lost drones must stay lost across upgrade (to be rebuilt at their cost), got {:?}", upgraded.drones);
+}

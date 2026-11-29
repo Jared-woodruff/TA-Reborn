@@ -62,8 +62,9 @@ impl Sim {
     /// (a step queued past the next), or that the battle no longer allows, fails.
     pub(super) fn update_upgrade_order(&mut self, id: UnitId, t: &crate::defs::UnitType, to: usize) {
         let Some(u) = self.unit(id) else { return };
-        if t.upgrades_to != Some(to) || !self.is_allowed(to) || t.work_rate == 0 {
-            let reason = if t.work_rate == 0 { "it has no build power" } else { "cannot upgrade into that" };
+        let work_rate = u.work_rate(t);
+        if t.upgrades_to != Some(to) || !self.is_allowed(to) || work_rate == 0 {
+            let reason = if work_rate == 0 { "it has no build power" } else { "cannot upgrade into that" };
             self.events.push(SimEvent::OrderFailed { unit: id, reason });
             self.cancel_self_work(id, true);
             if let Some(u) = self.unit_mut(id) {
@@ -89,7 +90,7 @@ impl Sim {
                 u.self_work = Some(SelfWork { job: SelfJob::Upgrade(to), work: 0, metal_saved: Fx::ZERO });
             }
         }
-        let rate = self.mutator_work_rate(self.perk_work_rate(id, t.work_rate));
+        let rate = self.mutator_work_rate(self.perk_work_rate(id, work_rate));
         let owner = self.unit(id).map_or(0, |u| u.owner);
         self.work_on_self(id, rate, owner, id);
     }
@@ -144,7 +145,14 @@ impl Sim {
             return true;
         }
         let (x0, z0) = World::footprint_origin(World::pos_to_anchor(u.pos, into.footprint), into.footprint);
-        (z0..z0 + into.footprint.1 as i32).all(|z| (x0..x0 + into.footprint.0 as i32).all(|x| self.world.building_at(x, z).is_none_or(|s| s == id.slot)))
+        (z0..z0 + into.footprint.1 as i32).all(|z| {
+            (x0..x0 + into.footprint.0 as i32).all(|x| {
+                self.world.in_bounds(x, z)
+                    && !self.world.is_void(x, z)
+                    && self.world.building_at(x, z).is_none_or(|s| s == id.slot)
+                    && (self.world.occupant(x, z) == Occupant::Free || self.world.occupant(x, z) == Occupant::Unit(id.slot))
+            })
+        })
     }
 
     /// Calls off what a unit builds on itself: with `refund`, the metal paid for it so far comes
@@ -172,9 +180,10 @@ impl Sim {
         let Some(old) = self.unit_mut(id) else { return };
         let ot = types.get(old.type_id);
         let (owner, pos, heading) = (old.owner, old.pos, old.heading);
-        let share = if ot.max_health > Fx::ZERO { (old.health / ot.max_health).clamp(Fx::ZERO, Fx::ONE) } else { Fx::ONE };
+        let old_max = old.max_health(ot);
+        let share = if old_max > Fx::ZERO { (old.health / old_max).clamp(Fx::ZERO, Fx::ONE) } else { Fx::ONE };
         // What carries over: its orders after the upgrade, a factory's work, its standing orders,
-        // its experience. The old one gives them up.
+        // its experience, and any cargo/modules aboard it. The old one gives them up.
         let mut orders = std::mem::take(&mut old.orders);
         if orders.front() == Some(&Order::Upgrade(to)) {
             orders.pop_front();
@@ -182,6 +191,7 @@ impl Sim {
         let queue = std::mem::take(&mut old.factory_queue);
         let rally = std::mem::take(&mut old.rally);
         let yard = std::mem::take(&mut old.yard);
+        let cargo = std::mem::take(&mut old.cargo);
         let job = old.build.take();
         let (repeat, fire, movement, activated, kills, xp, guided) = (old.factory_repeat, old.fire_state, old.move_state, old.activated, old.kills, old.xp, old.radar_guided);
         // (What adjacency spared those who worked on the upgrade: the new one, taken apart by its
@@ -197,7 +207,7 @@ impl Sim {
         if let Some(origin) = origin {
             self.world.release(Occupant::Unit(id.slot), origin, ot.footprint);
         }
-        let Some(new) = self.spawn_unit(to, owner, pos, heading, true) else { return };
+        let Some(new) = self.spawn_unit_inner(to, owner, pos, heading, true, false) else { return };
         // (Its drones go to the unit it becomes: `drones.rs`.)
         self.carry_drones_over(id, new);
         let nt = types.get(to);
@@ -205,6 +215,7 @@ impl Sim {
         // (The unit on its pad, first in the queue, whatever it is: it is finished.)
         let queue: std::collections::VecDeque<usize> = queue.into_iter().enumerate().filter(|&(i, q)| i == 0 && job.is_some() || nt.ai_build_options.contains(&q)).map(|(_, q)| q).collect();
         let products: Vec<UnitId> = yard.iter().copied().chain(job.map(|j| j.target)).collect();
+        let kept_cargo: Vec<UnitId> = cargo.into_iter().filter(|&c| self.unit(c).is_some_and(|u| !u.dead && u.carried_by == Some(id))).collect();
         if let Some(u) = self.unit_mut(new) {
             u.health = (nt.max_health * share).max(Fx::ONE).min(nt.max_health);
             u.metal_saved = saved;
@@ -214,6 +225,7 @@ impl Sim {
             u.kills = kills;
             u.xp = xp;
             u.radar_guided = guided;
+            u.cargo = kept_cargo.clone();
             if nt.is_factory {
                 u.factory_queue = queue;
                 u.rally = rally;
@@ -229,6 +241,28 @@ impl Sim {
                 && product.factory == Some(id)
             {
                 product.factory = Some(new);
+                if product.carried_by == Some(id) {
+                    if nt.mobile_factory {
+                        product.carried_by = Some(new);
+                        product.carry_piece = nt.build_piece;
+                    } else {
+                        product.carried_by = None;
+                        product.carry_piece = None;
+                    }
+                }
+            }
+        }
+        for c in kept_cargo {
+            if let Some(passenger) = self.unit_mut(c)
+                && passenger.carried_by == Some(id)
+            {
+                passenger.carried_by = Some(new);
+                if passenger.carry_piece.is_some_and(|piece| piece >= nt.model.pieces.len()) {
+                    passenger.carry_piece = None;
+                }
+                if !nt.has_slots() {
+                    passenger.carry_slot = None;
+                }
             }
         }
         // A switch the player set (a radar turned off) stays as it was.

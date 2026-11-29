@@ -35,7 +35,10 @@ impl SkirmishAi {
     /// have: the tiers are climbed so, not by building the next tier's factory (see
     /// `builder_task`).
     pub(crate) fn climbs_by_upgrading(&self, sim: &Sim, s: &Survey) -> bool {
-        s.factories.iter().any(|f| sim.next_upgrade(f).is_some_and(|to| self.factory_tier(sim, to) > s.factory_tier))
+        s.factories.iter().any(|f| {
+            f.work_rate(sim.unit_type(f)) > 0
+                && sim.next_upgrade(f).is_some_and(|to| self.factory_tier(sim, to) > s.factory_tier && sim.room_to_become(f.id, to))
+        })
     }
 
     /// This think's upgrades: a factory up a tier, more factories when rich, extractors where it
@@ -57,7 +60,14 @@ impl SkirmishAi {
         let factories_left: i64 = s.factories.iter().map(|f| metal_left(sim, f)).sum();
         let room = factories_upgrading == 0 || factories_upgrading < 3 && factories_left <= s.m_inc.to_int() * FACTORY_UPGRADES_LEFT;
         if tech_economy && room {
-            let candidates: Vec<(&Unit, usize)> = s.factories.iter().filter(free).filter_map(|f| sim.next_upgrade(f).map(|to| (*f, to))).filter(|&(f, to)| self.factory_tier(sim, to) > self.factory_tier(sim, f.type_id)).collect();
+            let candidates: Vec<(&Unit, usize)> = s
+                .factories
+                .iter()
+                .filter(free)
+                .filter(|f| f.work_rate(sim.unit_type(f)) > 0)
+                .filter_map(|f| sim.next_upgrade(f).map(|to| (*f, to)))
+                .filter(|&(f, to)| self.factory_tier(sim, to) > self.factory_tier(sim, f.type_id) && sim.room_to_become(f.id, to))
+                .collect();
             // (Past the first advanced factory, as a constructor of our top tier would have put up
             // the next tier's factory: one of those first.)
             let top_builder = s.factory_tier < 2 || s.builders.iter().any(|b| {
@@ -132,8 +142,8 @@ impl SkirmishAi {
                 .own
                 .iter()
                 .filter(free)
-                .filter(|u| self.info[u.type_id].role == Role::Extractor)
-                .filter_map(|u| sim.next_upgrade(u).filter(|&to| extracting(to) > extracting(u.type_id)).map(|to| (*u, to)))
+                .filter(|u| self.info[u.type_id].role == Role::Extractor && u.work_rate(sim.unit_type(u)) > 0)
+                .filter_map(|u| sim.next_upgrade(u).filter(|&to| extracting(to) > extracting(u.type_id) && sim.room_to_become(u.id, to)).map(|to| (*u, to)))
                 .filter(|&(u, _)| self.threat.at(u.pos) == 0)
                 .min_by_key(|&(u, to)| (dist(u.pos, self.base) / 400, self.info[to].cost, Reverse(u.id.slot)));
             if let Some((u, to)) = pick {

@@ -277,7 +277,11 @@ impl Sim {
             if let Some(impact) = impact {
                 if !(p.age >= p.ttl && w.no_explode) || impact.direct.is_some() || impact.shield.is_some() {
                     let flame = w.def.render_type == RenderType::Flame;
-                    self.blast(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, flame.then_some(p.owner_player), impact.when, impact.shield);
+                    if w.no_explode && impact.shield.is_some() {
+                        self.blast_excluding(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, flame.then_some(p.owner_player), impact.when, impact.shield, &p.hits, true);
+                    } else {
+                        self.blast(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, flame.then_some(p.owner_player), impact.when, impact.shield);
+                    }
                 }
                 p.dead = true;
                 self.spent.push((p.clone(), impact.when));

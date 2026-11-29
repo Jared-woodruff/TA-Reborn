@@ -324,6 +324,7 @@ impl CobInstance {
     /// on later ticks and its parameters as of now are returned.
     pub fn call(&mut self, host: &mut dyn CobHost, name: &str, args: &[i32]) -> Option<CallResult> {
         let f = self.program.function(name)?;
+        let finished_before = self.finished.len();
         let id = self.spawn(f, args.to_vec(), 0, ThreadTag::None)?;
         let idx = self.threads.len() - 1;
         let mut budget = INSTRUCTION_BUDGET;
@@ -335,10 +336,16 @@ impl CobInstance {
                 let base = th.frames.first().map_or(0, |f| f.base);
                 Some(CallResult { value: 0, params: th.stack[base..(base + args.len()).min(th.stack.len())].to_vec() })
             }
-            _ => {
-                // Finished: its result was stored with ThreadTag::None; take the last one.
-                let pos = self.finished.iter().rposition(|(tag, _)| *tag == ThreadTag::None)?;
-                Some(self.finished.remove(pos).1)
+            pos => {
+                // Prune dead threads immediately so units with no sleeping threads do not leak
+                // slots until MAX_THREADS permanently bricks all scripts.
+                if let Some(i) = pos {
+                    self.threads.remove(i);
+                }
+                self.threads.retain(|t| !t.dead);
+                // Only take a result pushed by this call (an abnormal abort pushes none).
+                let rel = self.finished[finished_before..].iter().rposition(|(tag, _)| *tag == ThreadTag::None)?;
+                Some(self.finished.remove(finished_before + rel).1)
             }
         }
     }
@@ -1198,5 +1205,25 @@ mod tests {
         let mut host = TestHost { now: 0, values: vec![] };
         inst.call(&mut host, "Outer", &[]);
         assert_eq!(inst.statics[0], 6);
+    }
+
+    #[test]
+    fn repeated_synchronous_calls_prune_dead_threads_and_abort_returns_none() {
+        let p = program(&[
+            ("Query", vec![op::PUSH_CONSTANT, 42, op::RETURN]),
+            // Terminates without RETURN (falls off end of bytecode).
+            ("Abort", vec![op::PUSH_CONSTANT, 99]),
+        ]);
+        let mut inst = CobInstance::new(p);
+        let mut host = TestHost { now: 0, values: vec![] };
+        for _ in 0..(MAX_THREADS + 64) {
+            let res = inst.call(&mut host, "Query", &[]);
+            assert_eq!(res.map(|r| r.value), Some(42), "dead threads must not accumulate and hit MAX_THREADS");
+            assert!(!inst.has_threads());
+        }
+        // Push an unrelated finished ThreadTag::None result, then run Abort: must NOT steal it.
+        inst.finished.push((ThreadTag::None, CallResult { value: 777, params: vec![] }));
+        assert!(inst.call(&mut host, "Abort", &[]).is_none());
+        assert_eq!(inst.finished.len(), 1);
     }
 }

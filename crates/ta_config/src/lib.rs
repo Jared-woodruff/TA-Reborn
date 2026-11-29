@@ -254,8 +254,11 @@ pub const RECORD_VERSION: u32 = 47;
 /// construction pays, then a landing on the nearest spot it can stand on), drones (`[DRONES]`: made
 /// with their parent and rebuilt after a loss, guarding it within a leash, dying and changing sides
 /// with it) and factories that move (`MobileFactory`, `BuildPiece`: a unit built on the factory as it
-/// goes, set down beside it or launched).
-pub const SIMULATION_VERSION: u32 = 117;
+/// goes, set down beside it or launched). 118: code-review bug fixes (COB dead-thread pruning,
+/// two-pass economy upkeep payment, strategic missiles bypassing shield blasts, upgrade cargo/drone
+/// carry-over, teleport pad clearing, AI mobile factory/upgrade/transport/enhancement fixes, fuller
+/// simulation checksum).
+pub const SIMULATION_VERSION: u32 = 118;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

@@ -120,7 +120,8 @@ pub use transport::{Client, Host, HostEvent};
 /// and the sound add-ons) out of what peers compare (`Compatibility::network`): builds of 120 would
 /// take each other's data for different. 122: simulation 116, shields. 123: simulation 117,
 /// logistics: `Order::Teleport`, air transports with slots, drones and factories that move.
-pub const PROTOCOL: u32 = 123;
+/// 124: simulation 118, code-review simulation, AI and checksum fixes.
+pub const PROTOCOL: u32 = 124;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

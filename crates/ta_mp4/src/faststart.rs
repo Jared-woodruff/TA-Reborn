@@ -18,12 +18,12 @@ fn boxes(bytes: &[u8]) -> Option<Vec<Box4>> {
     while at < bytes.len() {
         let size = u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as u64;
         let kind: [u8; 4] = bytes.get(at + 4..at + 8)?.try_into().ok()?;
-        let len = match size {
-            0 => (bytes.len() - at) as u64,
-            1 => u64::from_be_bytes(bytes.get(at + 8..at + 16)?.try_into().ok()?),
-            n => n,
+        let (len, min_header) = match size {
+            0 => ((bytes.len() - at) as u64, 8usize),
+            1 => (u64::from_be_bytes(bytes.get(at + 8..at + 16)?.try_into().ok()?), 16usize),
+            n => (n, 8usize),
         };
-        let len = usize::try_from(len).ok().filter(|&l| l >= 8 && at + l <= bytes.len())?;
+        let len = usize::try_from(len).ok().filter(|&l| l >= min_header && at.checked_add(l).is_some_and(|end| end <= bytes.len()))?;
         out.push(Box4 { kind, start: at, len });
         at += len;
     }
@@ -32,23 +32,29 @@ fn boxes(bytes: &[u8]) -> Option<Vec<Box4>> {
 
 /// Every chunk offset in the boxes of `bytes` (inside a `moov`, without its header) moved on by
 /// `shift`; `None` if one would no longer fit its 32 bits.
-fn shift_offsets(bytes: &mut [u8], shift: u64) -> Option<()> {
+fn shift_offsets(bytes: &mut [u8], shift: u64, depth: usize) -> Option<()> {
+    if depth > 16 {
+        return None;
+    }
     for b in boxes(bytes)? {
-        let body = b.start + if u32::from_be_bytes(bytes[b.start..b.start + 4].try_into().ok()?) == 1 { 16 } else { 8 };
+        let header = if u32::from_be_bytes(bytes[b.start..b.start + 4].try_into().ok()?) == 1 { 16 } else { 8 };
+        let body = b.start + header;
         let end = b.start + b.len;
+        let payload = &mut bytes[body..end];
         match &b.kind {
-            b"trak" | b"mdia" | b"minf" | b"stbl" => shift_offsets(&mut bytes[body..end], shift)?,
+            b"trak" | b"mdia" | b"minf" | b"stbl" => shift_offsets(payload, shift, depth + 1)?,
             kind @ (b"stco" | b"co64") => {
                 let wide = kind == b"co64";
-                let count = u32::from_be_bytes(bytes.get(body + 4..body + 8)?.try_into().ok()?) as usize;
+                let count = u32::from_be_bytes(payload.get(4..8)?.try_into().ok()?) as usize;
                 let size = if wide { 8 } else { 4 };
-                let entries = bytes.get_mut(body + 8..body + 8 + count * size)?;
+                let table_end = count.checked_mul(size)?.checked_add(8)?;
+                let entries = payload.get_mut(8..table_end)?;
                 for entry in entries.chunks_exact_mut(size) {
                     if wide {
                         let v = u64::from_be_bytes(entry.try_into().ok()?).checked_add(shift)?;
                         entry.copy_from_slice(&v.to_be_bytes());
                     } else {
-                        let v = u32::try_from(u32::from_be_bytes(entry.try_into().ok()?) as u64 + shift).ok()?;
+                        let v = u32::try_from((u32::from_be_bytes(entry.try_into().ok()?) as u64).checked_add(shift)?).ok()?;
                         entry.copy_from_slice(&v.to_be_bytes());
                     }
                 }
@@ -71,7 +77,7 @@ pub fn fast_start(bytes: &[u8]) -> Option<Vec<u8>> {
     let m = &boxes[moov];
     let mut index = bytes[m.start..m.start + m.len].to_vec();
     let header = if u32::from_be_bytes(index[0..4].try_into().ok()?) == 1 { 16 } else { 8 };
-    shift_offsets(&mut index[header..], m.len as u64)?;
+    shift_offsets(&mut index[header..], m.len as u64, 0)?;
     let mut out = Vec::with_capacity(bytes.len());
     for (i, b) in boxes.iter().enumerate() {
         if i == mdat {
@@ -142,5 +148,27 @@ mod tests {
         let offset = u64::from_be_bytes(moved[at..at + 8].try_into().unwrap());
         assert_eq!(offset, first + moov.len() as u64);
         assert_eq!(moved[offset as usize], 7);
+    }
+
+    #[test]
+    fn malformed_extended_box_and_overlong_stco_are_rejected_without_panicking() {
+        // Extended-size box (size == 1) claiming total length 8 (< 16-byte header) must fail cleanly.
+        let mut bad_ext = Vec::new();
+        bad_ext.extend_from_slice(&1u32.to_be_bytes());
+        bad_ext.extend_from_slice(b"moov");
+        bad_ext.extend_from_slice(&8u64.to_be_bytes());
+        assert!(fast_start(&bad_ext).is_none());
+
+        // An stco claiming more entries than fit inside its own box must fail cleanly even if trailing boxes exist.
+        let ftyp = boxed(b"ftyp", b"isom0000");
+        let mdat = boxed(b"mdat", &[1u8; 16]);
+        let mut stco_body = vec![0, 0, 0, 0];
+        stco_body.extend_from_slice(&10u32.to_be_bytes()); // claims 10 entries (40 bytes) in a 12-byte body
+        stco_body.extend_from_slice(&0u32.to_be_bytes());
+        let trailing = boxed(b"free", &[0u8; 64]);
+        let mut moov_inner = boxed(b"stco", &stco_body);
+        moov_inner.extend_from_slice(&trailing);
+        let moov = boxed(b"moov", &moov_inner);
+        assert!(fast_start(&[ftyp, mdat, moov].concat()).is_none());
     }
 }

@@ -177,7 +177,7 @@ impl Sim {
         // releases a deck, so one holding a deck off a trip has nothing else to do.)
         let holders: Vec<(Deck, UnitId, bool)> = self.units.iter().flatten()
             .filter(|u| !u.dead && u.id != id)
-            .filter_map(|u| Some((u.air_pad?, u.id, !u.repair_trip && u.health >= self.unit_type(u).max_health)))
+            .filter_map(|u| Some((u.air_pad?, u.id, !u.repair_trip && u.health >= u.max_health(self.unit_type(u)))))
             .collect();
         for &pad in pads {
             for piece in self.deck_pieces(pad) {
@@ -226,7 +226,7 @@ impl Sim {
     fn reserve_air_pad(&mut self, id: UnitId, t: &UnitType) -> Option<(Deck, Option<UnitId>)> {
         if self.types.airbase_reach <= Fx::ZERO { return None; }
         let u = self.unit(id)?;
-        let (pos, owner, damaged) = (u.pos, u.owner, u.health < t.max_health);
+        let (pos, owner, damaged) = (u.pos, u.owner, u.health < u.max_health(t));
         let further = if t.is_plane() { stopping_distance(t) } else { Fx::ZERO };
         let mut near = Vec::new();
         self.grid.query(pos, self.types.airbase_reach + further, &mut near);
@@ -252,7 +252,7 @@ impl Sim {
         }
         let Some(u) = self.unit(id) else { return };
         let on_mission = matches!(u.orders.front(), Some(Order::Patrol(_) | Order::Fight(_) | Order::Attack(_)));
-        let worn = u.health * REPAIR_TRIP_HEALTH.1 < t.max_health * REPAIR_TRIP_HEALTH.0;
+        let worn = u.health * REPAIR_TRIP_HEALTH.1 < u.max_health(t) * REPAIR_TRIP_HEALTH.0;
         if !on_mission || !worn || u.repair_trip || u.landed || u.air_pad.is_some() || u.carried_by.is_some() || !u.cargo.is_empty() || u.build.is_some() {
             return;
         }
@@ -282,7 +282,7 @@ impl Sim {
     fn end_repair_trip(&mut self, id: UnitId, t: &UnitType) -> bool {
         let Some(u) = self.unit(id).filter(|u| u.repair_trip) else { return false };
         let lost = u.air_pad.is_none_or(|deck| self.air_pad_point(u.owner, deck).is_none());
-        if !lost && u.health < t.max_health {
+        if !lost && u.health < u.max_health(t) {
             return false;
         }
         let Some(u) = self.unit_mut(id) else { return false };
@@ -505,7 +505,7 @@ impl Sim {
                 // (A hovering one's circle lies half its radius to a side of where it came to rest,
                 // the side its slot's, golden angles apart: two that came to rest together, of a
                 // size, do not share one.)
-                let rest = if t.is_plane() { u.pos } else { u.pos + heading_vector(wrap_angle(id.slot as i32 * LOITER_SIDE)).scale(radius / 2) };
+                let rest = if t.is_plane() { u.pos } else { u.pos + heading_vector(wrap_angle((id.slot as i32).wrapping_mul(LOITER_SIDE))).scale(radius / 2) };
                 let center = *u.orbit.get_or_insert(FxVec3::new(inside(rest.x, w), u.pos.y, inside(rest.z, h)));
                 let to = (center - u.pos).xz();
                 let dist = to.length_xz();

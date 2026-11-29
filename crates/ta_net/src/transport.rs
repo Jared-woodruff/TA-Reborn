@@ -90,17 +90,30 @@ fn read_loop(mut stream: TcpStream, tx: SyncSender<Incoming>, incoming: Arc<Atom
             return Err(io::ErrorKind::InvalidData.into());
         }
         // Reserve a conservative decoding budget before reading. Command enum vectors can
-        // be much larger in memory than on the wire. Hosts share this budget across peers.
-        let reservation = n.saturating_mul(64).saturating_add(std::mem::size_of::<Msg>()).min(MAX_INCOMING_BYTES);
+        // be much larger in memory than on the wire. Hosts share this budget across peers,
+        // so one frame never reserves more than one message's own limit.
+        let reservation = n.saturating_mul(64).saturating_add(std::mem::size_of::<Msg>()).min(MAX_MESSAGE_MEMORY);
         incoming.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| used.checked_add(reservation).filter(|&n| n <= MAX_INCOMING_BYTES))
             .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
         let reservation_guard = IncomingReservation { bytes: reservation, incoming: &incoming };
         // Do not reserve the announced size before the sender supplies its bytes. An idle
-        // connection can stay open, but a partially supplied frame has a read timeout.
-        stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+        // connection can stay open, but a partially supplied frame must finish within one deadline.
+        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
         let mut buf = Vec::with_capacity(n.min(8192));
-        (&mut stream).take(n as u64).read_to_end(&mut buf)?;
-        if buf.len() != n { return Err(io::ErrorKind::UnexpectedEof.into()); }
+        let mut chunk = [0u8; 8192];
+        while buf.len() < n {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+                return Err(io::ErrorKind::TimedOut.into());
+            };
+            stream.set_read_timeout(Some(remaining))?;
+            let want = (n - buf.len()).min(chunk.len());
+            match stream.read(&mut chunk[..want]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(got) => buf.extend_from_slice(&chunk[..got]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
         stream.set_read_timeout(None)?;
         let msg = decode(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let bytes = crate::message_memory(&msg).saturating_add(n);
@@ -210,13 +223,26 @@ impl Connection {
     }
 
     fn poll(&mut self) -> Vec<Msg> {
-        if self.failed.load(Ordering::Acquire) {
-            self.open = false;
-        }
         let mut out = Vec::new();
         let mut bytes = 0usize;
+        let mut drained = false;
         for _ in 0..MAX_POLL_MESSAGES {
-            let Some(mut m) = self.pending.take().or_else(|| self.rx.try_recv().ok()) else { break };
+            let next = match self.pending.take() {
+                Some(m) => Some(m),
+                None => match self.rx.try_recv() {
+                    Ok(m) => Some(m),
+                    Err(mpsc::TryRecvError::Empty) => {
+                        drained = true;
+                        None
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.open = false;
+                        drained = true;
+                        None
+                    }
+                },
+            };
+            let Some(mut m) = next else { break };
             if !out.is_empty() && bytes.saturating_add(m.bytes) > MAX_POLL_BYTES {
                 self.pending = Some(m);
                 break;
@@ -224,13 +250,31 @@ impl Connection {
             bytes += m.bytes;
             match m.message.take() {
                 Some(msg) => out.push(msg),
-                None => self.open = false,
+                None => {
+                    self.open = false;
+                    break;
+                }
             }
+        }
+        // Only mark closed from `failed` once every message queued before failure is drained.
+        // Re-check `rx` after reading `failed` (Acquire) so a final message sent before `failed`
+        // is never dropped when the socket closes right after it.
+        if self.open && drained && self.pending.is_none() {
+            self.close_if_failed();
         }
         if !self.open {
             self.outgoing.take();
         }
         out
+    }
+
+    fn close_if_failed(&mut self) {
+        if self.failed.load(Ordering::Acquire) {
+            match self.rx.try_recv() {
+                Ok(m) if m.message.is_some() => self.pending = Some(m),
+                _ => self.open = false,
+            }
+        }
     }
 }
 
@@ -472,7 +516,7 @@ impl Client {
     }
 
     pub fn is_connected(&self) -> bool {
-        self.conn.open && !self.conn.failed.load(Ordering::Acquire)
+        self.conn.open || !self.pending.is_empty()
     }
 }
 
@@ -598,11 +642,12 @@ impl Host {
         // A busy low-numbered peer must not monopolize the bounded game-thread batch.
         if !self.peers.is_empty() { self.peers.rotate_left(1); }
         let mut polled_bytes = 0usize;
+        let existing: Vec<u8> = self.peers.iter().filter(|p| p.greeted).map(|p| p.id).collect();
         let mut names: Vec<String> = self.peers.iter().filter(|p| p.greeted).map(|p| p.name.to_ascii_lowercase()).collect();
         if let Some(name) = &self.host_name { names.push(name.clone()); }
-        // Players back on a new connection while their old one lingers (name, new peer, where
-        // their Joined went): the old one is closed and its Left put first.
-        let mut replaced: Vec<(String, u8, usize)> = Vec::new();
+        // Players back on a new connection while their old one lingers (name, new peer):
+        // only the newest connection per name survives, and any pre-existing one leaves first.
+        let mut replaced: Vec<(String, u8)> = Vec::new();
         for p in &mut self.peers {
             if polled_bytes >= MAX_POLL_BYTES { break; }
             if !p.conn.open { continue; }
@@ -616,8 +661,8 @@ impl Host {
                             let key = short.to_ascii_lowercase();
                             let returning = self.rejoin.iter().any(|n| n.eq_ignore_ascii_case(&short));
                             // A connected player's own credential: their old connection is dead
-                            // (they are back before we noticed it go).
-                            let stale = !returning && names.contains(&key) && self.host_name.as_deref() != Some(key.as_str())
+                            // (they are back before we noticed it go, including while still arriving).
+                            let stale = names.contains(&key) && self.host_name.as_deref() != Some(key.as_str())
                                 && reconnect.is_some() && reconnect.as_ref() == self.credentials.get(&key);
                             let reason = if protocol != PROTOCOL {
                                 Some(Refusal::Version { host: PROTOCOL, yours: protocol })
@@ -651,7 +696,7 @@ impl Host {
                                 p.name = short;
                                 p.conn.send_frame(&encode(&Msg::Welcome { peer: p.id, reconnect: token }));
                                 if stale {
-                                    replaced.push((key.clone(), p.id, events.len()));
+                                    replaced.push((key.clone(), p.id));
                                 }
                                 events.push(HostEvent::Joined(p.id, p.name.clone()));
                             }
@@ -691,11 +736,38 @@ impl Host {
                 }
             }
         }
-        for (key, new, at) in replaced.into_iter().rev() {
-            if let Some(i) = self.peers.iter().position(|p| p.greeted && p.id != new && p.name.eq_ignore_ascii_case(&key)) {
-                let old = self.peers.remove(i);
-                shutdown_socket(&old.conn.socket);
-                events.insert(at, HostEvent::Left(old.id, old.name.clone()));
+        let mut winners: BTreeMap<String, u8> = BTreeMap::new();
+        for (key, new) in replaced {
+            winners.insert(key, new);
+        }
+        for (key, winner) in winners {
+            let mut old_existing = Vec::new();
+            let mut superseded_new = Vec::new();
+            let mut i = 0;
+            while i < self.peers.len() {
+                if self.peers[i].greeted && self.peers[i].id != winner && self.peers[i].name.eq_ignore_ascii_case(&key) {
+                    let old = self.peers.remove(i);
+                    shutdown_socket(&old.conn.socket);
+                    if existing.contains(&old.id) {
+                        old_existing.push((old.id, old.name));
+                    } else {
+                        superseded_new.push(old.id);
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            if !superseded_new.is_empty() {
+                events.retain(|ev| !matches!(ev, HostEvent::Joined(id, _) | HostEvent::Message(id, _) if superseded_new.contains(id)));
+            }
+            if let Some(at) = events.iter().position(|ev| matches!(ev, HostEvent::Joined(id, _) if *id == winner)) {
+                for (old_id, old_name) in old_existing.into_iter().rev() {
+                    events.insert(at, HostEvent::Left(old_id, old_name));
+                }
+            } else {
+                for (old_id, old_name) in old_existing {
+                    events.push(HostEvent::Left(old_id, old_name));
+                }
             }
         }
         self.peers.retain(|p| {
@@ -1156,5 +1228,96 @@ mod tests {
         assert!(host.rejoin.is_empty(), "a later departure cannot reenable incomplete history");
         test.session.produce_tick();
         assert_eq!(test.session.take_tick(7), Some(vec![]), "the active match continues");
+    }
+
+    #[test]
+    fn connection_drains_queued_messages_before_closing_after_failure() {
+        let (mut client, _peer) = client_with(vec![Msg::Reject { reason: Refusal::Password }]);
+        // Simulate read_loop setting `failed = true` right after queueing Reject + EOF.
+        client.conn.failed.store(true, Ordering::Release);
+        assert!(client.is_connected(), "connection stays open until queued messages are polled");
+        client.wait_for_answer(Duration::from_millis(200)).unwrap();
+        assert_eq!(client.rejected, Some(Refusal::Password));
+
+        // Simulate a message arriving between the poll loop observing Empty and the `failed` re-check.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _accepted = listener.accept().unwrap();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (out_tx, _out_rx) = mpsc::sync_channel(4);
+        tx.send(Incoming::test(Some(Msg::Reject { reason: Refusal::Started }))).unwrap();
+        let mut conn = Connection {
+            socket,
+            outgoing: Some(out_tx),
+            queued: Arc::new(AtomicUsize::new(0)),
+            failed: Arc::new(AtomicBool::new(true)),
+            rx,
+            incoming: Arc::new(AtomicUsize::new(0)),
+            pending: None,
+            open: true,
+            welcomed: Arc::new(AtomicBool::new(false)),
+        };
+        conn.close_if_failed();
+        assert!(conn.open, "deferred final message must keep connection open");
+        assert!(matches!(conn.poll().as_slice(), [Msg::Reject { reason: Refusal::Started }]));
+        assert!(!conn.open, "connection must close once deferred message is drained");
+    }
+
+    #[test]
+    fn multiple_stale_reconnects_in_one_poll_and_arriving_stale_reconnect_stay_consistent() {
+        let mut host = Host::bind(0, 1).unwrap();
+        let token = ReconnectToken::generate().unwrap();
+        host.credentials.insert("ann".into(), token);
+        host.accepting = false;
+
+        let make_peer = |id: u8, greeted: bool, msgs: Vec<Msg>| {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _accepted = listener.accept().unwrap();
+            let (tx, rx) = mpsc::sync_channel(16);
+            let (out_tx, out_rx) = mpsc::sync_channel(16);
+            for m in msgs {
+                tx.send(Incoming::test(Some(m))).unwrap();
+            }
+            let conn = Connection {
+                socket,
+                outgoing: Some(out_tx),
+                queued: Arc::new(AtomicUsize::new(0)),
+                failed: Arc::new(AtomicBool::new(false)),
+                rx,
+                incoming: Arc::new(AtomicUsize::new(0)),
+                pending: None,
+                open: true,
+                welcomed: Arc::new(AtomicBool::new(greeted)),
+            };
+            (Peer { id, name: if greeted { "Ann".into() } else { String::new() }, conn, greeted, accepted: Instant::now(), ping: None, rtt: None, maps: None }, tx, out_rx)
+        };
+        let hello = || Msg::Hello { name: "Ann".into(), protocol: PROTOCOL, data_hash: 1, reconnect: Some(token), password: String::new() };
+
+        // Case 1: two stale reconnects arrive in the same poll while peer 1 is still connected.
+        let (p1, _tx1, _out1) = make_peer(1, true, vec![]);
+        let (p2, _tx2, _out2) = make_peer(2, false, vec![hello()]);
+        let (p3, _tx3, _out3) = make_peer(3, false, vec![hello()]);
+        host.peers = vec![p1, p2, p3];
+        let events = host.poll();
+        assert_eq!(host.peers.len(), 1, "only one surviving connection for Ann");
+        let winner = host.peers[0].id;
+        assert!(winner == 2 || winner == 3);
+        let summary: Vec<(&str, u8)> = events.iter().map(|e| match e {
+            HostEvent::Left(id, _) => ("left", *id),
+            HostEvent::Joined(id, _) => ("joined", *id),
+            HostEvent::Message(id, _) => ("msg", *id),
+        }).collect();
+        assert_eq!(summary, vec![("left", 1), ("joined", winner)]);
+
+        // Case 2: Ann is still in `rejoin` (arriving) when her arriving connection goes stale.
+        host.rejoin.push("Ann".into());
+        let (p4, _tx4, _out4) = make_peer(4, false, vec![hello()]);
+        host.peers.push(p4);
+        let events = host.poll();
+        assert_eq!(host.peers.len(), 1);
+        assert_eq!(host.peers[0].id, 4);
+        assert!(matches!(events.as_slice(), [HostEvent::Left(old, _), HostEvent::Joined(4, _)] if *old == winner));
     }
 }

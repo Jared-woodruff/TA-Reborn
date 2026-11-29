@@ -191,6 +191,9 @@ impl Reach {
 
     /// Cells between `pos` and the region (0 inside it).
     pub fn cells_to(&self, pos: FxVec3) -> i32 {
+        if self.w <= 0 || self.h <= 0 {
+            return i32::MAX;
+        }
         let (x, z) = World::pos_to_anchor(pos, self.spec.footprint);
         let (x, z) = (x.clamp(0, self.w - 1), z.clamp(0, self.h - 1));
         self.dist.get((z * self.w + x) as usize).map_or(i32::MAX, |&d| d as i32)

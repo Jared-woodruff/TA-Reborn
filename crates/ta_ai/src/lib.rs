@@ -1597,11 +1597,14 @@ impl SkirmishAi {
         self.brimming = self.brimming + (full - self.brimming) / 60;
 
         // Buildings lost (destroyed, or nanoframes shot down): avoid the spot for a while.
+        // An in-place upgrade replaces the old UnitId with a new building at the same position,
+        // so a spot still occupied by one of our current buildings is not a loss.
         let now_buildings: Vec<(UnitId, FxVec3)> = s.own.iter().filter(|u| sim.unit_type(u).locomotion == Locomotion::Static).map(|u| (u.id, u.pos)).collect();
         let lost: Vec<FxVec3> = self.buildings.iter()
             .filter(|(id, _)| sim.unit(*id).is_none_or(|u| u.owner != self.player || u.dead))
             // (An extractor taken apart to make way for a better one is no loss.)
             .filter(|(id, _)| !self.upgrades.iter().any(|up| up.old == *id))
+            .filter(|(_, p)| !now_buildings.iter().any(|(_, q)| q.within_xz(*p, fx(16))))
             .map(|(_, p)| *p).collect();
         // (Where we were hurt this think: a raid from the air where armed enemy aircraft are over
         // it, below.)
@@ -1895,7 +1898,9 @@ impl SkirmishAi {
 
     fn clamp_to_map(sim: &Sim, p: FxVec3) -> FxVec3 {
         let (w, h) = sim.world.size_px();
-        FxVec3::new(p.x.clamp(fx(48), w - fx(48)), Fx::ZERO, p.z.clamp(fx(48), h - fx(48)))
+        let mx = fx(48).min(w / 2);
+        let mz = fx(48).min(h / 2);
+        FxVec3::new(p.x.clamp(mx, (w - mx).max(mx)), Fx::ZERO, p.z.clamp(mz, (h - mz).max(mz)))
     }
 
     /// A point around the base in a zone, `radius` (plus a little) from the centre.

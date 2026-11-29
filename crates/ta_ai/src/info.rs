@@ -204,7 +204,8 @@ fn prefers_air(sim: &Sim, t: &UnitType) -> bool {
 
 /// Damage per 10 seconds.
 fn dps10(w: &WeaponType) -> i64 {
-    w.default_damage.to_int().max(0) * w.burst.max(1) as i64 * 300 / w.reload_ticks.max(1) as i64
+    let total = w.default_damage.to_int().max(0) as i128 * w.burst.max(1) as i128 * 300 / w.reload_ticks.max(1) as i128;
+    total.min(i64::MAX as i128) as i64
 }
 
 /// What a factory mostly produces: ground (kbots/vehicles), hover, naval or air units.
@@ -256,7 +257,7 @@ fn basic_role(sim: &Sim, t: &UnitType) -> Role {
         }
     } else if t.is_builder {
         Role::Builder
-    } else if t.def.is_commander || t.def.kamikaze {
+    } else if t.def.is_commander || t.def.kamikaze || t.transport_capacity > 0 {
         Role::Other
     } else if weapons.iter().any(|w| hits_air(w)) && (prefers_air(sim, t) || !weapons.iter().any(|w| hits_ground(w))) {
         Role::AntiAirUnit
@@ -286,7 +287,12 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
             let hp = t.max_health.to_int().saturating_add(shield).max(1);
             let cost = (t.cost_metal + t.cost_energy / 60).to_int().max(1);
             // Combat value per cost: firepower times toughness, a little extra for reach.
-            let value = if ground_dps > 0 { ground_dps * hp / cost * (300 + range.min(1200)) / 300 } else { 0 };
+            let value = if ground_dps > 0 {
+                let v = ground_dps as i128 * hp as i128 / cost as i128 * (300 + range.min(1200)) as i128 / 300;
+                v.min(i64::MAX as i128) as i64
+            } else {
+                0
+            };
             let (brisk, speed) = (Fx::from_ratio(12, 10).0 as i128, t.max_speed.0 as i128);
             let efficiency = if ground_dps > 0 {
                 // (In i128: mods can have outlandish numbers.)

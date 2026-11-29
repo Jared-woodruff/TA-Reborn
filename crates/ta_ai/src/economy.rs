@@ -664,7 +664,7 @@ impl SkirmishAi {
         // usual to spend it.
         let metal_banked = s.minutes >= 4 && self.metal_avg > Fx::from_ratio(6, 10);
         let spare = if self.difficulty != Difficulty::Easy && metal_banked && s.m_inc >= fx(15) { (s.m_inc.to_int() / 12).min(6) as usize } else { 0 };
-        let want_factories = (1 + (s.m_inc.to_int() / per) as usize + army_first as usize).min(self.p.max_factories + spare);
+        let want_factories = (1 + (s.m_inc.to_int().max(0) / per) as usize + army_first as usize).min(self.p.max_factories + spare);
         let factory_room = s.minutes >= 4 && !commander && s.count[Role::Factory as usize] + pending(Role::Factory) < want_factories && s.army.len() < self.p.army_cap;
         // Then a factory comes before more extractors (one going up at a time): more income
         // would only pile up too.
@@ -887,7 +887,11 @@ impl SkirmishAi {
 
     /// The option of a role with the best combat value.
     pub(crate) fn pick_best(&self, opts: &[usize], role: Role) -> Option<usize> {
-        opts.iter().copied().filter(|&o| self.info[o].role == role).max_by_key(|&o| (self.info[o].value.max(self.info[o].air_dps * self.info[o].hp / self.info[o].cost), Reverse(o)))
+        opts.iter().copied().filter(|&o| self.info[o].role == role && self.info[o].transport == 0).max_by_key(|&o| {
+            let i = &self.info[o];
+            let aa = (i.air_dps as i128 * i.hp as i128 / i.cost.max(1) as i128).min(i64::MAX as i128) as i64;
+            (i.value.max(aa), Reverse(o))
+        })
     }
 
     pub(crate) fn extractor_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>, plan: &Plan) -> Option<Task> {
@@ -1403,7 +1407,7 @@ impl SkirmishAi {
         }
         let budget = if s.minutes >= 12 { 2500 } else { 800 };
         // (The most fight for the metal; a Turtle's, the strongest the budget buys.)
-        let strength = |o: usize| if self.p.sturdy_towers { self.info[o].value * self.info[o].cost } else { self.info[o].value };
+        let strength = |o: usize| if self.p.sturdy_towers { self.info[o].value as i128 * self.info[o].cost as i128 } else { self.info[o].value as i128 };
         let tower = opts.iter().copied().filter(|&o| self.info[o].role == Role::Defense && self.info[o].cost <= budget).max_by_key(|&o| (strength(o), Reverse(o)))?;
         let site = self.place(sim, b, tower, Zone::Front, 260, plan)?;
         Some(Task::Build(tower, site))
@@ -1550,7 +1554,7 @@ impl SkirmishAi {
             return None;
         }
         let outposts = s.defenses.iter().filter(|p| !p.within_xz(self.base, fx(600))).count() + plan.pending[Role::Defense as usize];
-        if outposts > (s.m_inc.to_int() / 4) as usize {
+        if outposts > (s.m_inc.to_int().max(0) / 4) as usize {
             return None;
         }
         let budget = if s.minutes >= 14 { 1200 } else { 700 };
@@ -1841,12 +1845,26 @@ impl SkirmishAi {
                 }
             }
         }
+        let ordered_upgrades: Vec<UnitId> = out
+            .iter()
+            .filter_map(|c| match c {
+                Command::Order { units, order: Order::Upgrade(_), .. } => Some(units.iter().copied()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         for f in &s.factories {
             // A second unit waits behind the one under way: the factory goes straight on to
             // it instead of closing up and opening again, and its helpers never stand idle.
             // (Not on Easy: its slower hand is the point.)
+            // Skip factories upgrading in place (their production queue is paused until done).
             let depth = if self.p.produce_gap == 0 { 2 } else { 1 };
-            if f.factory_queue.len() >= depth || self.produced.iter().any(|&(id, _)| id == f.id) || self.paused.iter().any(|&(id, _)| id == f.id) {
+            if f.factory_queue.len() >= depth
+                || matches!(f.orders.front(), Some(Order::Upgrade(_)))
+                || ordered_upgrades.contains(&f.id)
+                || self.produced.iter().any(|&(id, _)| id == f.id)
+                || self.paused.iter().any(|&(id, _)| id == f.id)
+            {
                 continue;
             }
             let fi = self.info[f.type_id].clone();
@@ -2166,7 +2184,7 @@ impl SkirmishAi {
             .copied()
             .filter(|&o| {
                 let i = &self.info[o];
-                i.role == Role::Combat && (i.kind == Locomotion::Air) == air && !(air && i.fighter) && (!crossing_only || self.crosses[o])
+                i.role == Role::Combat && i.transport == 0 && (i.kind == Locomotion::Air) == air && !(air && i.fighter) && (!crossing_only || self.crosses[o])
             })
             // Bombers are what an air plant is for (strikes on the enemy economy).
             // (Budgets of cheap units win land battles; at sea and in the air the big hulls
