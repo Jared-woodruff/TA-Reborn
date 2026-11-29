@@ -285,9 +285,16 @@ pub struct Record {
     pub title: String,
 }
 
+/// Whether a record's commands lay a driven unit's input out as before simulation 113, as its
+/// metadata says (`ta_config::records::inputs_before_course`).
+fn inputs_before_course(metadata: Option<&ta_config::records::RecordMetadata>) -> bool {
+    metadata.is_some_and(|m| ta_config::records::inputs_before_course(m.simulation_version))
+}
+
 /// Fields in order, the setup as the record's version lays it out: a record opened and written
 /// again keeps its bytes (before version 42 a Conquest battle had no reinforcements, before 43
-/// the rules no mutators, before 47 the computer players no personas).
+/// the rules no mutators, before 47 the computer players no personas; and before simulation 113
+/// a driven unit's input no course, `ta_config::records::inputs_before_course`).
 impl Serialize for Record {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
@@ -307,7 +314,7 @@ impl Serialize for Record {
         if self.version >= 44 {
             fields.serialize_field("duties", &self.duties)?;
         }
-        fields.serialize_field("ticks", &self.ticks)?;
+        ta_sim::with_inputs_before_course(inputs_before_course(self.metadata.as_ref()), || fields.serialize_field("ticks", &self.ticks))?;
         fields.serialize_field("end_tick", &self.end_tick)?;
         fields.serialize_field("saved_at", &self.saved_at)?;
         fields.serialize_field("title", &self.title)?;
@@ -548,7 +555,8 @@ impl Record {
         } else {
             (body, None)
         };
-        let mut record = codec().deserialize_seed(RecordSeed(budget), body)?;
+        // (Its driven units' inputs as its simulation laid them out.)
+        let mut record = ta_sim::with_inputs_before_course(inputs_before_course(compatibility.as_ref()), || codec().deserialize_seed(RecordSeed(budget), body))?;
         record.metadata = compatibility;
         record.mods = mods;
         record.validate_structure()?;
@@ -931,6 +939,47 @@ mod tests {
         ta_config::records::append_mods(&mut slipped, &[mayhem()]).unwrap();
         ta_config::records::append_metadata(&mut slipped, &metadata).unwrap();
         assert!(Record::decode(&slipped).is_err());
+    }
+
+    /// A record of simulations 110 to 112 is of version 47 as today's are, but lays a driven
+    /// unit's input out as it was before simulation 113 gave it its course (and its throttle a
+    /// whole step): read so, and written again as it was laid out. Today's read as today's.
+    #[test]
+    fn records_before_simulation_113_read_their_driven_units_as_laid_out_then() {
+        use serde::ser::SerializeStructVariant;
+        let unit = ta_sim::UnitId { slot: 3, generation: 1 };
+        let drive = |input| Command::DirectControl { player: 0, unit, input };
+        // `Command::DirectControl` as simulation 112 laid it out: ahead, turning left, the sight's
+        // heading and pitch, the trigger held.
+        struct Drive(u32, ta_sim::UnitId);
+        impl Serialize for Drive {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut variant = serializer.serialize_struct_variant("Command", self.0, "DirectControl", 3)?;
+                variant.serialize_field("player", &0u8)?;
+                variant.serialize_field("unit", &self.1)?;
+                variant.serialize_field("input", &Some((1i8, -1i8, 1000i32, -200i32, true)))?;
+                variant.end()
+            }
+        }
+        let index = u32::from_le_bytes(bincode::serialize(&drive(None)).unwrap()[..4].try_into().unwrap());
+        fn body(ticks: &impl Serialize) -> Vec<u8> {
+            codec().serialize(&(47u32, RecordKind::Replay, 123u64, &GameSetup::duel("driven"), Vec::<u8>::new(), ticks, 10u64, 1_764_000_000u64, "a drive")).unwrap()
+        }
+        let read = |body: &[u8], simulation_version| {
+            let mut bytes = body.to_vec();
+            ta_config::records::append_mods(&mut bytes, &[]).unwrap();
+            let metadata = ta_config::records::RecordMetadata { simulation_version, match_data_hash: 123, engine_build: "fixture".into(), full_commands: true };
+            ta_config::records::append_metadata(&mut bytes, &metadata).unwrap();
+            Record::decode(&bytes).unwrap()
+        };
+        let old = body(&vec![(5u64, vec![Drive(index, unit)])]);
+        let record = read(&old, 112);
+        let input = ta_sim::DirectInput { throttle: ta_sim::DirectInput::FULL, turn: -1, course: None, heading: 1000, pitch: -200, fire: true };
+        assert_eq!(record.ticks, vec![(5, vec![drive(Some(input))])]);
+        assert_eq!(bincode::serialize(&record).unwrap(), old, "written again as it was laid out");
+        // Today's keep the course.
+        let today = vec![(5u64, vec![drive(Some(ta_sim::DirectInput { course: Some(4096), ..input }))])];
+        assert_eq!(read(&body(&today), ta_config::SIMULATION_VERSION).ticks, today);
     }
 
     /// A saved game made with other data is loaded only when the player chose to (asked first):

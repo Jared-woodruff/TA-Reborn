@@ -569,6 +569,12 @@ pub struct Game {
     pub stats_series: crate::stats::Series,
     /// Multiplayer lockstep session (`None` for single player).
     pub net: Option<ta_net::Session>,
+    /// A multiplayer battle (begun with a session), for good: its session goes before the battle
+    /// does as it is left (to the menu, the lobby, the next battle), and a spectator's replay was
+    /// thrown away with it ([`Game::keeps_replay`]).
+    pub networked: bool,
+    /// Its replay has been written (or tried): it is kept once, however the battle is left.
+    pub replay_kept: bool,
     /// Multiplayer: how long (seconds, wall clock) the battle has been waiting for players
     /// who fell behind (0: it is not).
     pub net_wait: f32,
@@ -1021,6 +1027,8 @@ impl Game {
             menu_open: false,
             stats_series: Default::default(),
             net: None,
+            networked: false,
+            replay_kept: false,
             net_wait: 0.0,
             rejoined_at: None,
             probe_tick: None,
@@ -1367,7 +1375,7 @@ impl Game {
     /// film or a single-player battle watched from its start (no seat of ours), a replay, a
     /// lesson, or a battle of under twenty seconds. (Scripted demos are the app's to leave out.)
     pub fn keeps_replay(&self) -> bool {
-        keeps_replay(self.setup.local_player, self.net.is_some(), self.playback.is_some(), self.tutorial, self.sim.tick)
+        keeps_replay(self.setup.local_player, self.networked, self.playback.is_some(), self.tutorial, self.sim.tick)
     }
 
     /// Advances the simulation by real time `dt`.
