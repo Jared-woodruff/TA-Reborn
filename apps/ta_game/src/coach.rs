@@ -81,6 +81,14 @@ impl Advice {
         Advice::ALL.into_iter().find(|a| a.name() == name)
     }
 
+    /// Puts it among the settings' hidden advice (`muted`), the rest left as the settings have
+    /// it (SHOW AGAIN may have cleared it since the battle began).
+    pub fn hide_in(self, muted: &mut Vec<String>) {
+        if !muted.iter().any(|m| m == self.name()) {
+            muted.push(self.name().to_string());
+        }
+    }
+
     /// Whether the situation holds now, for the local player.
     fn holds(self, game: &Game) -> bool {
         let me = game.local_player;
@@ -290,9 +298,10 @@ impl Coach {
         muted
     }
 
-    /// The names of the advice the player asked never to hear again.
-    pub fn muted(&self) -> &[String] {
-        &self.muted
+    /// What the player asked never to hear again, as the settings now have it (Options closed:
+    /// SHOW AGAIN may have cleared it).
+    pub fn set_muted(&mut self, muted: &[String]) {
+        self.muted = muted.to_vec();
     }
 }
 
@@ -397,6 +406,25 @@ mod tests {
             c.step(s as f32, now);
         }
         assert_eq!(c.shown.map(|s| s.0), Some(Advice::MetalDry), "the energy is muted, the metal is said");
-        assert_eq!(c.muted(), &muted[..]);
+        assert!(c.is_muted(Advice::EnergyDry) && !c.is_muted(Advice::MetalDry));
+    }
+
+    /// Advice hidden in a battle goes into the settings' list alone: what SHOW AGAIN cleared in
+    /// Options meanwhile stays cleared (the coach's list, from the battle's start, was written
+    /// over it). The coach takes the settings' list when Options closes.
+    #[test]
+    fn hiding_advice_leaves_the_rest_as_the_settings_have_it() {
+        let mut c = Coach::new(&[Advice::EnergyDry.name().to_string()]);
+        // SHOW AGAIN, in Options, while the battle goes on.
+        let mut settings: Vec<String> = Vec::new();
+        c.set_muted(&settings);
+        assert!(!c.is_muted(Advice::EnergyDry), "heard again");
+        // Then "don't show again" on another.
+        Advice::BuildersIdle.hide_in(&mut settings);
+        Advice::BuildersIdle.hide_in(&mut settings);
+        assert_eq!(settings, ["builders_idle"]);
+        let mut kept = vec!["metal_full".to_string()];
+        Advice::EnergyDry.hide_in(&mut kept);
+        assert_eq!(kept, ["metal_full", "energy_dry"]);
     }
 }

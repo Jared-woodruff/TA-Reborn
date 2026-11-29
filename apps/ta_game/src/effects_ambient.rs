@@ -243,7 +243,8 @@ pub struct Ambient {
 }
 
 impl Ambient {
-    /// Forgets the tread marks, wakes and lightning (see `Effects::clear_battle`).
+    /// Forgets the tread marks, wakes, the weather in the air and lightning (see
+    /// `Effects::clear_battle`): a battle sought back has its clock behind theirs.
     pub(super) fn clear_marks(&mut self) {
         self.tracks.clear();
         self.last_track.clear();
@@ -254,8 +255,18 @@ impl Ambient {
         self.wakes_tick = None;
         self.last_dust.clear();
         self.last_vapour.clear();
+        self.motes.clear();
+        self.next_bolt = 0.0;
         self.bolt = None;
         self.thunder.clear();
+    }
+}
+
+impl Mote {
+    /// Still in the air at game time `now`: born, and not yet as old as its life (one born
+    /// after `now`, of a battle that was further on, is none).
+    fn alive(&self, now: f32) -> bool {
+        (0.0..self.life).contains(&(now - self.born))
     }
 }
 
@@ -834,7 +845,7 @@ impl Effects {
         // Move; drop the expired, the grounded and those far out of view.
         let far = margin * 2.0;
         self.ambient.motes.retain(|m| {
-            now - m.born < m.life && m.pos.x > lo.x - far && m.pos.x < hi.x + far && m.pos.z > lo.y - far && m.pos.z < hi.y + far
+            m.alive(now) && m.pos.x > lo.x - far && m.pos.x < hi.x + far && m.pos.z > lo.y - far && m.pos.z < hi.y + far
         });
         let mut i = 0;
         while i < self.ambient.motes.len() {
@@ -1289,6 +1300,22 @@ impl Effects {
 #[cfg(test)]
 mod visual_tests {
     use super::*;
+
+    /// A battle sought back (`Game::restore`: WATCH AGAIN, a replay rewound) forgets the weather
+    /// in the air and the lightning to come, and a mote born after the battle's clock is none:
+    /// kept, its age less than nothing, it was drawn as a blown-out or a black speck.
+    #[test]
+    fn the_weather_in_the_air_goes_with_a_battle_sought_back() {
+        let mote = |born| Mote { pos: Vec3::ZERO, vel: Vec3::ZERO, born, life: 6.0, size: 3.0, phase: 0.0 };
+        assert!(mote(100.0).alive(100.0) && mote(100.0).alive(105.0));
+        assert!(!mote(100.0).alive(106.5), "its life over");
+        assert!(!mote(100.0).alive(40.0), "born after the battle's clock");
+        let mut ambient = Ambient { next_bolt: 900.0, ..Default::default() };
+        ambient.motes.push(mote(100.0));
+        ambient.clear_marks();
+        assert!(ambient.motes.is_empty());
+        assert_eq!(ambient.next_bolt, 0.0, "the next strike not held off until the clock is back there");
+    }
 
     /// A footprint picture's opacity at texel (`x`, `y`).
     fn print_alpha(px: &[u8], w: u32, x: u32, y: u32) -> u8 {

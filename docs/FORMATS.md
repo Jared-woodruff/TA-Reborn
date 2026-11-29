@@ -245,7 +245,10 @@ recognises; TA's own files never begin with one.
   canvas is a flat filler colour, index 100 on most maps and 0 on some campaign maps. The
   parser strips trailing rows/columns of the filler (the canvas's bottom-right colour);
   `TntMap::minimap_area_px` is the ground the picture shows, which the minimap and the map
-  previews place unit dots and start positions by.
+  previews place unit dots and start positions by. A map whose picture cannot be read (its
+  pointer past the file or into the header, its canvas cut off, a side of 0 or less) is given one
+  by `TntMap::parse` at the size above, each pixel the art's colour at the middle of the ground
+  it covers (`TntMap::preview`, the launcher's, refuses such a map's picture).
 * **The strip TA never showed** (the last 2 columns and 8 rows of cells, one tile column and
   four tile rows): on 158 of the 275 maps some of its tiles are nothing like the ground
   beside them (Painted Desert's last column is tile 0, flat blue, from its 32nd row down;

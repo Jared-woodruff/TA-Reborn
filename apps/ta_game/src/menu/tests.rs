@@ -184,3 +184,19 @@ fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
     let setup = menu.build_setup(&assets, "First map", 2);
     assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Turtle));
 }
+
+/// A map saved in the map editor joins the maps on offer in title order: the skirmish's choice
+/// stays on its map (kept by its place in the list, it went to the map that came to that place).
+#[test]
+fn a_map_joining_the_list_leaves_the_skirmish_on_its_map() {
+    let mut assets = assets();
+    let mut menu = Menu::new(&assets);
+    menu.choose_skirmish_map(&assets, "Second map");
+    let chosen = menu.skirmish_map(&assets).expect("a map chosen");
+    let mut saved = assets.selectable_maps[0].clone();
+    (saved.name, saved.title) = ("A new map".into(), "A new map".into());
+    assets.selectable_maps.insert(0, saved);
+    assert_eq!(menu.skirmish_map(&assets).as_deref(), Some("First map"), "by its place alone, another map");
+    menu.keep_skirmish_map(&assets, &chosen);
+    assert_eq!(menu.skirmish_map(&assets).as_deref(), Some("Second map"));
+}

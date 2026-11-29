@@ -111,7 +111,11 @@ impl Cursors {
                 .enumerate()
                 .map(|(i, f)| {
                     let (w, h) = (f.image.width.max(1) as usize, f.image.height.max(1) as usize);
-                    let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &f.image.to_rgba(palette));
+                    // (A frame of no pixels, a mod's, made up to that size, transparent: egui stops
+                    // the game on a picture its pixels do not fill.)
+                    let mut rgba = f.image.to_rgba(palette);
+                    rgba.resize(w * h * 4, 0);
+                    let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
                     Frame {
                         texture: ctx.load_texture(format!("{}-{i}", kind.gaf_name()), image, egui::TextureOptions::NEAREST),
                         size: vec2(w as f32, h as f32),
@@ -171,6 +175,26 @@ mod tests {
             let crosshair = cursor_rect(pointer, vec2(16.0, 16.0), vec2(32.0, 32.0), scale);
             assert_eq!(crosshair.center(), pointer);
         }
+    }
+
+    /// A mod's cursors with a frame of no pixels load, that frame drawn as nothing (it stopped
+    /// the game: egui refuses a picture its pixels do not fill).
+    #[test]
+    fn a_cursor_frame_of_no_pixels_loads() {
+        use ta_formats::gaf::{GafEntry, GafFrame};
+        use ta_formats::image::IndexedImage;
+        let frame = |w, h| GafFrame { image: IndexedImage::new(w, h, 9), origin_x: 0, origin_y: 0, transparency_index: 9, duration: 0 };
+        let gaf = Gaf { entries: vec![GafEntry { name: "cursornormal".into(), frames: vec![frame(0, 0), frame(0, 5), frame(2, 2)] }] };
+        let dir = std::env::temp_dir().join(format!("ta-cursors-empty-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("anims")).unwrap();
+        std::fs::write(dir.join("anims/cursors.gaf"), gaf.write().unwrap()).unwrap();
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&dir, "cursors").unwrap();
+        let mut cursors = Cursors::default();
+        cursors.load(&egui::Context::default(), &vfs, &Palette::default());
+        let sizes: Vec<egui::Vec2> = cursors.anims[&CursorKind::Normal].iter().map(|f| f.size).collect();
+        assert_eq!(sizes, [vec2(1.0, 1.0), vec2(1.0, 5.0), vec2(2.0, 2.0)]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

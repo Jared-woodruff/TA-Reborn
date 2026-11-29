@@ -39,9 +39,15 @@ pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_co
     ta_render::model::surfaced::set_paint_waits(args.screenshot.is_some() && film);
     let event_loop = EventLoop::<egui_winit::accesskit_winit::Event>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Poll);
+    // (What a film cut short the last time left behind goes.)
+    crate::film::remove_unfinished();
     let mut app = App { args, vfs: Arc::new(vfs), mods, config, profile, state: None, active_load: None, error: None, proxy: event_loop.create_proxy(), accessibility_active: false };
     event_loop.run_app(&mut app)?;
     app.goodbye();
+    // (A film's file being completed is waited for, as the photos being saved are.)
+    if let Some(film) = app.state.as_mut().and_then(|state| state.film.as_mut()) {
+        film.wait_to_finish(std::time::Duration::from_secs(30));
+    }
     crate::photo::wait_for_saves(std::time::Duration::from_secs(5));
     match app.error.take() {
         Some(e) => Err(e),
@@ -489,6 +495,23 @@ fn coach_for(settings: &ta_config::Config, career: &ta_config::profiles::Career,
         coach.say(advice);
     }
     Some(coach)
+}
+
+/// The window lost the keyboard and the mouse: egui's pointer buttons held are let go of where its
+/// pointer last was, in `raw` (its next input). On Windows a button let go of in another program
+/// never comes back as a release: a drag of egui's (the minimap's look, the replay's timeline)
+/// followed the pointer once back, until a click ended it somewhere. (No modifiers: the Alt of
+/// Alt+Tab is no Alt+click.)
+fn release_egui_buttons(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    use egui::PointerButton as B;
+    let (held, at) = ctx.input(|i| {
+        let held: Vec<B> = [B::Primary, B::Secondary, B::Middle, B::Extra1, B::Extra2].into_iter().filter(|&b| i.pointer.button_down(b)).collect();
+        (held, i.pointer.latest_pos().or(i.pointer.interact_pos()))
+    });
+    let Some(pos) = at else { return };
+    for button in held {
+        raw.events.push(egui::Event::PointerButton { pos, button, pressed: false, modifiers: egui::Modifiers::NONE });
+    }
 }
 
 /// Slow cinematic camera for the attract mode.
@@ -1418,6 +1441,8 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 // commits a formation or a row of buildings, even if egui consumes it.
                 state.input.on_event(&event, false, false);
                 state.game.cancel_pointer_gestures();
+                // (And egui's own drags end: see `release_egui_buttons`.)
+                release_egui_buttons(&state.egui.ctx, state.egui.state.egui_input_mut());
             }
             // Back in the window while riding in a unit: the pointer held in it again (the system
             // lets go of it when another program is brought forward), and hidden.
@@ -1518,9 +1543,10 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
         if let Some(s) = &self.state {
             let capturing = s.screenshot_path.is_some() || s.benchmark.is_some() || s.film.is_some();
             // Minimised: nothing to draw, and Windows sends no redraws, but the battle goes on (a
-            // multiplayer game's above all): its frames come from here, thirty a second. (The
-            // loop spun a whole core asking for frames.)
-            if !capturing && s.window_shown && s.window.is_minimized() == Some(true) {
+            // multiplayer game's above all), and so does a film being made: its frames come from
+            // here, thirty a second. (The loop spun a whole core asking for frames, and a film
+            // waited for the window to come back.)
+            if (!capturing || s.film.is_some()) && s.window_shown && s.window.is_minimized() == Some(true) {
                 if Instant::now() >= s.last_frame + BACKGROUND_FRAME {
                     self.redraw(event_loop);
                 }
@@ -3157,6 +3183,17 @@ impl State {
                     Some(game) => game,
                     None => Game::new(&self.assets, &mut self.renderer, &setup)?,
                 };
+                // Nothing of the battle before in this one: the minimap's picture (a map of the
+                // same name, size and tiles was taken for it, the map editor's after an edit), the
+                // transmissions, the camera's bookmarks (a replay started over keeps its own).
+                self.minimap = Minimap::default();
+                if let Some(companion) = self.companion.as_mut() {
+                    companion.minimap = Minimap::default();
+                }
+                self.hud.clear_transmissions();
+                if !self.rewinding {
+                    self.bookmarks = [None; 4];
+                }
                 self.game.profile_allegiance = self.profile.as_ref().map(|p| p.allegiance);
                 self.game.from_editor = self.test_editor.is_some();
                 self.game.profile_progress.disqualified = !self.profile_eligible;
@@ -3477,6 +3514,13 @@ impl State {
             // (The replay's EXPORT VIDEO and EXPORT CLIP dialogs: Escape closes them, not opens
             // the menu over them.)
             || self.hud.export_dialog_open()
+    }
+
+    /// The battle stands still: paused, behind the single-player menu (which stops it without
+    /// pausing it), or a replay played to its end. Its units' sound loops go quiet then, and its
+    /// effects hold, wrecks falling as they are.
+    fn battle_still(&self) -> bool {
+        self.game.paused || (self.in_game_menu && self.game.net.is_none()) || self.game.replay_finished()
     }
 
     /// The script's pointer events for the interface due this frame (`TA_UI_CLICKS`), on any
@@ -4419,7 +4463,8 @@ impl State {
                 continue;
             }
             let cam = &mut self.camera;
-            if self.input.modifiers.control_key() {
+            // (Ctrl as the key went down: let go of before the frame, it still stores.)
+            if self.input.key_pressed_modifiers(key).control_key() {
                 self.bookmarks[i] = Some((cam.focus, cam.zoom, cam.yaw, cam.pitch));
                 self.game.message(ta_ui::i18n::tf("Camera position {n} saved (F{f} recalls it)", &[("n", &(i + 1)), ("f", &(i + 6))]));
             } else if let Some((focus, zoom, yaw, pitch)) = self.bookmarks[i] {
@@ -5976,7 +6021,7 @@ impl State {
             self.audio.on_event(&e, &self.game.sim, local, viewer);
         }
         // (The units heard as they go about the battle: their moves, work and loops.)
-        self.audio.update_units(&self.game.sim, viewer, local, self.game.paused);
+        self.audio.update_units(&self.game.sim, viewer, local, self.battle_still());
         self.audio.sing = self.game.view_cheats.sing;
         for (u, ev) in std::mem::take(&mut self.game.voices) {
             self.audio.unit_voice(&self.game.sim, u, ev);
@@ -6373,8 +6418,8 @@ impl State {
                     }
                     // (Not over the chat, the menu or a page open over the battle either.)
                     if let Some(c) = coach.as_mut().filter(|_| game.chat_input.is_none() && !*in_game_menu && !*options_open && game.outcome.is_none() && !game.stats_open && !game.history_open) {
-                        if c.draw(ui.ctx(), game, view).is_some() {
-                            settings.gameplay.coach_muted = c.muted().to_vec();
+                        if let Some(advice) = c.draw(ui.ctx(), game, view) {
+                            advice.hide_in(&mut settings.gameplay.coach_muted);
                             hints_changed = true;
                         }
                     }
@@ -6483,6 +6528,15 @@ impl State {
         });
         if options_closed || hints_changed {
             self.save_settings();
+        }
+        // (The coach as Options left it: its hidden advice the settings' (SHOW AGAIN), and none
+        // with COACH off.)
+        if options_closed {
+            if self.settings.gameplay.coach == ta_config::Coach::Off {
+                self.coach = None;
+            } else if let Some(coach) = self.coach.as_mut() {
+                coach.set_muted(&self.settings.gameplay.coach_muted);
+            }
         }
         if tip_put_away {
             self.tip = None;
@@ -6809,7 +6863,7 @@ impl State {
         }
         self.renderer.post.settings.reduced_motion = self.settings.gameplay.reduced_motion;
         self.renderer.post.settings.reduced_flashes = self.settings.gameplay.reduced_flashes;
-        let effect_dt = if self.game.paused || self.game.replay_finished() || self.game.catch_up_progress().is_some() { 0.0 } else { dt * self.game.speed };
+        let effect_dt = if self.battle_still() || self.game.catch_up_progress().is_some() { 0.0 } else { dt * self.game.speed };
         self.game.effects.view = Some((view_min, view_max));
         self.game.effects.detail = crate::effects::Detail::from_settings(&self.settings.graphics);
         self.game.effects.modern = self.camera.mode == ta_render::CameraMode::Perspective;
@@ -8172,7 +8226,10 @@ impl State {
         let (game, camera, vfs) = (&mut self.game, &mut self.camera, &self.assets.vfs);
         companion.snapshot = snapshot;
         let waiting = (!battle).then_some(key.as_str());
-        if let Some(sound) = companion.frame(&self.renderer.gpu, &self.egui.ctx, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, waiting)) {
+        // (While a film is made the companion is only looked at: its map and its LOOK buttons
+        // moved the film's camera.)
+        let input = self.film.is_none();
+        if let Some(sound) = companion.frame(&self.renderer.gpu, &self.egui.ctx, input, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, waiting)) {
             self.audio.play_interface(sound.event());
         }
         // (Its own close button.)
@@ -9586,7 +9643,12 @@ impl State {
         };
         let t_update = Instant::now();
         let ui_pointer = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
+        // (A map saved joins the skirmish's maps in title order: the one chosen there stays chosen.)
+        let skirmish_map = self.menu.skirmish_map(&self.assets);
         let action = editor.update(&self.input, &mut self.camera, &mut self.renderer, &mut self.assets, &mut self.settings, ui_pointer, dt);
+        if matches!(action, crate::editor::EditorAction::Saved(_) | crate::editor::EditorAction::TestPlay(_)) && let Some(map) = &skirmish_map {
+            self.menu.keep_skirmish_map(&self.assets, map);
+        }
         // `--camera` wins over the editor's framing of the map as it opens (captures).
         if self.frames < 5 && let Some(spec) = &self.camera_spec {
             apply_camera_spec(&mut self.camera, spec);
@@ -10057,6 +10119,46 @@ mod tests {
             assert_eq!(limit, 16384);
         }
         assert_eq!(ctx.zoom_factor(), 0.6);
+    }
+
+    /// The window losing the keyboard and the mouse ends a drag of egui's where the pointer was:
+    /// on Windows the button let go of in another program never comes back as a release, and egui
+    /// alone keeps it down (the minimap went on following the pointer, the replay's timeline
+    /// sought at the next click).
+    #[test]
+    fn losing_focus_ends_a_drag_in_the_interface() {
+        let ctx = egui::Context::default();
+        let (mut dragged, mut stopped) = (false, false);
+        let mut frame = |raw: egui::RawInput| {
+            (dragged, stopped) = (false, false);
+            ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), ..raw }, |ui| {
+                let response = ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(200.0, 100.0)), egui::Sense::drag());
+                (dragged, stopped) = (response.dragged(), response.drag_stopped());
+            }).drop_without_applying_deltas();
+            (dragged, stopped)
+        };
+        let at = |x: f32| egui::pos2(x, 50.0);
+        // (Over it a frame first: a press finds what the frame before laid out.)
+        frame(egui::RawInput { events: vec![egui::Event::PointerMoved(at(50.0))], ..Default::default() });
+        let press = egui::Event::PointerButton { pos: at(50.0), button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        frame(egui::RawInput { events: vec![press], ..Default::default() });
+        let mut dragging = false;
+        for x in [80.0, 120.0, 150.0] {
+            dragging = frame(egui::RawInput { events: vec![egui::Event::PointerMoved(at(x))], ..Default::default() }).0;
+        }
+        assert!(dragging, "dragged");
+        // Focus lost: egui keeps the button down of itself...
+        frame(egui::RawInput { events: vec![egui::Event::WindowFocused(false)], focused: false, ..Default::default() });
+        assert!(ctx.input(|i| i.pointer.primary_down()), "egui alone keeps the button down");
+        // ...and the app lets go of it where the pointer was.
+        let mut raw = egui::RawInput { events: vec![egui::Event::WindowFocused(false)], focused: false, ..Default::default() };
+        release_egui_buttons(&ctx, &mut raw);
+        assert_eq!(frame(raw), (false, true), "the drag ends there");
+        assert!(!ctx.input(|i| i.pointer.any_down()));
+        assert_eq!(ctx.input(|i| i.pointer.latest_pos()), Some(at(150.0)), "where it was");
+        let mut raw = egui::RawInput::default();
+        release_egui_buttons(&ctx, &mut raw);
+        assert!(raw.events.is_empty(), "nothing held: nothing let go of");
     }
 
     #[test]

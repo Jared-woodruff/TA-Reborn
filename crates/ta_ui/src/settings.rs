@@ -247,10 +247,12 @@ impl SettingsView {
         let ctx = ui.ctx().clone();
         if !ui.is_enabled() || !ctx.memory(|memory| memory.is_above_modal_layer(ui.layer_id())) { return; }
         if let Some(action) = self.capturing {
+            // (The key where it is on the keyboard, as the game reads its keys, US names: on
+            // AZERTY the key marked A is Q's, and Shift+1 is not "!".)
             let pressed = ctx.input_mut(|i| {
                 let at = i.events.iter().position(|e| matches!(e, egui::Event::Key { pressed: true, .. }))?;
                 match i.events.remove(at) {
-                    egui::Event::Key { key, modifiers, .. } => Some((key, modifiers)),
+                    egui::Event::Key { key, physical_key, modifiers, .. } => Some((physical_key.unwrap_or(key), modifiers)),
                     _ => None,
                 }
             });
@@ -1356,6 +1358,32 @@ mod tests {
 
     fn host() -> Host<'static> {
         Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false }
+    }
+
+    /// A key changed in Controls is the one pressed where it is on the keyboard, as the game reads
+    /// keys: on AZERTY the key marked A (Q's place) binds Q, and Shift+1 binds Shift+1 (its "!"
+    /// bound nothing the game knew). Escape still cancels.
+    #[test]
+    fn a_key_is_captured_where_it_is_on_the_keyboard() {
+        let press = |key: Key, physical_key: Option<Key>, modifiers: Modifiers| {
+            let mut config = Config::default();
+            let mut view = SettingsView::default();
+            view.open(Category::Controls);
+            view.capture("chat");
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let events = vec![egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers }];
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0))), time: Some(10.0), events, ..Default::default() };
+            ctx.run_ui(raw, |ui| { view.show(ui, &mut config, &host()); }).drop_without_applying_deltas();
+            assert!(!view.capturing(), "a key ends the wait");
+            config.keys.get("chat").to_string()
+        };
+        assert_eq!(press(Key::A, Some(Key::Q), Modifiers::NONE), "Q");
+        assert_eq!(press(Key::Exclamationmark, Some(Key::Num1), Modifiers::SHIFT), "Shift+1");
+        assert_eq!(press(Key::Z, Some(Key::Y), Modifiers::CTRL), "Ctrl+Y");
+        // (No place known, as a gamepad's keys come: the key itself.)
+        assert_eq!(press(Key::F7, None, Modifiers::NONE), "F7");
+        assert_eq!(press(Key::Escape, Some(Key::Escape), Modifiers::NONE), Config::default().keys.get("chat"), "Escape leaves the key as it was");
     }
 
     #[test]

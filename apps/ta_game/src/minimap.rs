@@ -171,8 +171,11 @@ impl Minimap {
             self.nuclear_tracks = NuclearTracks::default();
             // A new map: TA's minimap until the drawing comes.
             let mm = &game.map.minimap;
-            let rgba = mm.to_rgba(&game.sim.data.palette);
-            let img = egui::ColorImage::from_rgba_unmultiplied([mm.width.max(1) as usize, mm.height.max(1) as usize], &rgba);
+            let (w, h) = (mm.width.max(1) as usize, mm.height.max(1) as usize);
+            // (Its pixels made up to that size: egui stops the game on a picture they do not fill.)
+            let mut rgba = mm.to_rgba(&game.sim.data.palette);
+            rgba.resize(w * h * 4, 0);
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
             let (aw, ah) = game.map.minimap_area_px();
             self.picture = Some(Picture { map, pixels: 0, texture: ctx.load_texture("minimap", img, egui::TextureOptions::LINEAR), area: (aw as f32, ah as f32), drawing: None });
         }
@@ -488,7 +491,10 @@ impl Minimap {
 
         // An armed command targets the minimap with either button. Otherwise primary
         // click/drag looks there and secondary click moves the selection as before.
-        let primary_order = targeted && (response.clicked() || response.drag_stopped_by(egui::PointerButton::Primary));
+        // (Never on the release the window makes as it loses the keyboard and the mouse, though:
+        // a drag is let go of then, never committed. See `app::release_egui_buttons`.)
+        let unfocused = ui.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))));
+        let primary_order = targeted && !unfocused && (response.clicked() || response.drag_stopped_by(egui::PointerButton::Primary));
         if !targeted && (response.clicked() || response.dragged()) && let Some(p) = response.interact_pointer_pos() {
             let w = to_world(p);
             camera.focus.x = w.x.clamp(0.0, map_px.x);
@@ -497,7 +503,7 @@ impl Minimap {
             game.follow = None;
             game.action_camera = false;
         }
-        if (primary_order || response.secondary_clicked()) && !game.selection.is_empty() && let Some(p) = response.interact_pointer_pos() {
+        if (primary_order || (response.secondary_clicked() && !unfocused)) && !game.selection.is_empty() && let Some(p) = response.interact_pointer_pos() {
             // A drag can finish beyond the minimap; target its nearest map edge.
             let w = to_world(p).clamp(Vec2::ZERO, (map_px - Vec2::ONE).max(Vec2::ZERO));
             let ground = game.sim.world.height_at(Fx::from_f32(w.x), Fx::from_f32(w.y)).to_f32();

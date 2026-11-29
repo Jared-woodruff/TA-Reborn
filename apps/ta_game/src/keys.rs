@@ -199,6 +199,8 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "EQUALS" | "PLUS" => Equal,
         "SEMICOLON" | "COLON" => Semicolon,
         "SLASH" | "QUESTIONMARK" => Slash,
+        // (Shift+1 as Options wrote it before it took the key's place: its "!".)
+        "EXCLAMATIONMARK" => Digit1,
         "BACKSLASH" | "PIPE" => Backslash,
         "OPENBRACKET" | "OPENCURLYBRACKET" => BracketLeft,
         "CLOSEBRACKET" | "CLOSECURLYBRACKET" => BracketRight,
@@ -230,6 +232,8 @@ mod tests {
         assert_eq!(Binding::parse("Period").map(|b| b.key), Some(KeyCode::Period));
         assert_eq!(Binding::parse("Ctrl++").map(|b| (b.key, b.ctrl)), Some((KeyCode::Equal, true)));
         assert_eq!(Binding::parse("7").map(|b| b.key), Some(KeyCode::Digit7));
+        // Shift+1 as Options wrote it once (the "!" it types): the 1 key.
+        assert_eq!(Binding::parse("Shift+Exclamationmark"), Some(Binding { key: KeyCode::Digit1, ctrl: false, shift: true, alt: false }));
         assert_eq!(Binding::parse("Hyper+A"), None);
         assert_eq!(Binding::parse("Blorp"), None);
         assert_eq!(Binding::parse("F13"), None);
