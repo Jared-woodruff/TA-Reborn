@@ -9,26 +9,27 @@
 //!   (and as far down: an ellipsoid round its foot), that stops its enemies' shots coming into it
 //!   from outside (`Sim::bubble_entry`, in the projectiles' sweep): a shot fired from inside goes
 //!   out, its own side's and its allies' pass, as do strategic missiles (Forged Alliance's nukes go
-//!   through shields) and what runs under the water (torpedoes, depth charges, their blasts too). An aircraft in
-//!   flight counts as over every dome (TA's flying heights are low, under a big dome's top): its shot
-//!   fired under an enemy's dome bursts on it at once. The shot bursts on
-//!   the dome, which takes its whole damage; any blast going off outside a dome takes what of it
-//!   reaches the dome, as a unit there would (its falloff), and spares what is under the dome
-//!   (`Sim::blast_on_bubbles`), which takes only the share the dome could not hold (its spill: none
-//!   while it holds). Overlapping domes each take what reaches them. A blast inside a dome is not
-//!   stopped by it.
+//!   through shields, their blasts too) and what runs under the water (torpedoes, depth charges,
+//!   their blasts too). An aircraft in flight counts as over every dome (TA's flying heights are
+//!   low, under a big dome's top): its shot fired under an enemy's dome bursts on it at once. The
+//!   shot bursts on the dome, which takes its whole damage; any blast going off outside a dome takes
+//!   what of it reaches the dome, as a unit there would (its falloff), and spares what is under the
+//!   dome (`Sim::blast_on_bubbles`), which takes only the share the dome could not hold (its spill:
+//!   none while it holds). Overlapping domes each take what reaches them. A blast inside a dome is
+//!   not stopped by it.
 //!
 //! Either kind has its own hit points: it regains `ShieldRegen` a second while it is up, from
 //! `ShieldRegenDelay` seconds after its last hit; run out, it collapses ([`SimEvent::ShieldChanged`]
 //! with `collapsed`), and comes back whole once it has charged for `ShieldRechargeTime` seconds. It
-//! is up only while its unit is finished, not carried, switched on (or not switchable) and its
-//! upkeep paid (none is, for a stunned unit): the unit's upkeep (`Sim::economy_end`) takes its
-//! `ShieldEnergyUse` while it is switched on, up or charging, so short of energy it drops as a radar
-//! does; switched on again, or with its energy again, it takes [`RESTART_TICKS`] to come back up,
-//! its hit points as they were. A collapsed shield charges only while it is so powered. Every tick
-//! ([`Sim::update_shields`], before the projectiles fly) the domes up are listed where their units
-//! stand ([`Bubble`]). Nothing of it runs in a game whose units have none (`UnitTypes::shields`:
-//! TA's own), and a unit's state ([`Unit::shield`]) is in the checksum only where it has one.
+//! is up only while its unit is finished and whole (not being taken apart by its side), not
+//! carried, switched on (or not switchable) and its upkeep paid (none is, for a stunned unit): the
+//! unit's upkeep (`Sim::economy_end`) takes its `ShieldEnergyUse` while it is switched on, up or
+//! charging, so short of energy it drops as a radar does; switched on again, or with its energy
+//! again, it takes [`RESTART_TICKS`] to come back up, its hit points as they were. A collapsed
+//! shield charges only while it is so powered. Every tick ([`Sim::update_shields`], before the
+//! projectiles fly) the domes up are listed where their units stand ([`Bubble`]). Nothing of it
+//! runs in a game whose units have none (`UnitTypes::shields`: TA's own), and a unit's state
+//! ([`Unit::shield`]) is in the checksum only where it has one.
 //!
 //! [`Unit::shield`]: crate::unit::Unit::shield
 
@@ -232,8 +233,8 @@ impl Sim {
     }
 
     /// Every shield's tick, in slot order: a new one made whole, its power looked at (down when
-    /// its unit is not powered, charging back up once it is), its regaining, and each dome up
-    /// listed where its unit stands ([`Bubble`]).
+    /// its unit is not powered or no longer whole, charging back up once it is), its regaining,
+    /// and each dome up listed where its unit stands ([`Bubble`]).
     pub(super) fn update_shields(&mut self) {
         self.bubbles.clear();
         if !self.types.shields {
@@ -247,11 +248,12 @@ impl Sim {
                 u.shield = None;
                 continue;
             };
-            if u.dead || !u.is_complete() {
+            if u.dead || !u.is_complete() && !u.finished {
                 continue;
             }
-            // (Switched on as its upkeep is charged, `Sim::shield_switched_on`; that upkeep paid.)
-            let powered = u.carried_by.is_none() && u.upkeep_paid && (u.activated || !t.def.on_offable && t.energy_use.is_zero());
+            // (Switched on as its upkeep is charged, `Sim::shield_switched_on`; that upkeep paid; and
+            // whole: one its side is taking apart is down, as one unpowered is, and says so.)
+            let powered = u.is_complete() && u.carried_by.is_none() && u.upkeep_paid && (u.activated || !t.def.on_offable && t.energy_use.is_zero());
             let s = u.shield.get_or_insert(ShieldState::whole(&def));
             s.health = s.health.min(def.health);
             if !powered {

@@ -257,6 +257,27 @@
   Multiplayer and replays need everyone on this build.
 
 ### Fixed
+- From a second review of the simulation:
+  - A destroyed building's wreck held none of its ground (since the review fix below to wrecks
+    over buildings): tanks drove through it and new buildings went up on it. It takes the building's
+    ground again, and still none of a live building's beside it.
+  - A factory that moves (a carrier, the Fatboy) given work in the field, helping a builder it
+    guards, repairing, reclaiming or capturing, stood frozen with its nano spray flickering and made
+    nothing from its queue. It does the work now, building on the unit on it on its way there and
+    once the work is done.
+  - Reclaiming your own transport with units aboard killed them, wrecks, blasts and all: a loaded
+    transport is not taken apart now (unload it first).
+  - A unit keeping two kinds of drone lost what it had made of one when the other kind was lost
+    meanwhile; it finishes the one under way first now.
+  - A teleport's charge, which costs only energy, stopped while your other building was short of
+    metal; it goes on now as long as there is energy.
+  - Taking a unit off a factory's queue just as it was finished took the next unit queued off too;
+    the next one stays queued now.
+  - A shield stayed up on a unit its own side was taking apart, holding off hits for nothing; it
+    drops now, as it does without power, and comes back once the unit is built back up.
+  - A mod's jammer or stealth field of an outlandish radius stopped the game in a debug build and
+    hid nothing in a release one; such radii are held to a million pixels now.
+  Multiplayer and replays need everyone on this build.
 - Making Supreme Commander maps no longer fails once the map pack passes 8 GiB, after every map has
   been made: what the launcher makes from your own copy of the game is not held to a download's
   size, so a large collection of maps, and UPDATE ALL near that size, install whole.

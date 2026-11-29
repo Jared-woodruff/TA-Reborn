@@ -1748,9 +1748,10 @@ own while installed). One shield a unit. TA's own units have none; TA itself ign
   that share of the blast. Not stopped: its own side's and its allies' shots, shots fired from under
   the dome (they go out, an enemy's too: an enemy under it fires freely), a blast going off under
   it, strategic missiles (`targetable` of the strategic class: they go through shields, as Forged
-  Alliance's nukes do), what runs under the water (`waterweapon`: torpedoes and depth charges pass
-  under, and so do their blasts) and interceptors. A paralyzer's shot bursts on it too, stunning
-  nothing under it, and takes nothing off it; a piercing shot (`noexplode`) stops at it as well,
+  Alliance's nukes do, and so do their blasts: one going off outside a dome takes nothing off it and
+  is held off nothing under it), what runs under the water (`waterweapon`: torpedoes and depth
+  charges pass under, and so do their blasts) and interceptors. A paralyzer's shot bursts on it
+  too, stunning nothing under it, and takes nothing off it; a piercing shot (`noexplode`) stops at it as well,
   harming nothing under it. Aircraft count as flying over every dome: an aircraft's shot fired from
   under an enemy's dome bursts on it at once (TA's flying heights are low, under a big dome's top).
   A dome flatter than a ball (`ShieldHeight` under `ShieldRadius`) is met by every blast that
@@ -1758,8 +1759,9 @@ own while installed). One shield a unit. TA's own units have none; TA itself ign
 - **Hit points**: run out, a shield collapses, and comes back whole `ShieldRechargeTime` seconds
   later, the time counting only while it is powered. Hit, it regains `ShieldRegen` a second once
   `ShieldRegenDelay` seconds have gone without a hit.
-- **Power**: it is up while its unit is finished, neither carried nor stunned, switched on (or not
-  switchable, as a Commander) and its upkeep paid: `ShieldEnergyUse` is part of the unit's upkeep while it is switched
+- **Power**: it is up while its unit is finished and whole (not being taken apart by its own side),
+  neither carried nor stunned, switched on (or not switchable, as a Commander) and its upkeep paid:
+  `ShieldEnergyUse` is part of the unit's upkeep while it is switched
   on, so short of energy it drops as a radar does, and switched off it is down and costs nothing.
   Switched on again, or with its energy again, it comes back up five seconds later with the hit
   points it had. Give a shield generator `OnOffable=1` and `ActivateWhenBuilt=1` for a switch.
@@ -1817,9 +1819,10 @@ Atlas says 5), and so does any that names no slots. One that names them carries 
 
 **Teleporting.** A unit that can teleport goes to any place on the map: told to (TELEPORT in both
 interfaces, Alt+P, with TA's teleport pointer), it stands and pays its charge, as construction is
-paid (a share of its energy each tick, slowed when the economy cannot pay it all, nothing paid
-while there is none), then lands on the nearest spot to the place that it can stand on (within a
-few cells; an aircraft at the place itself, as high over the ground as it flew), with a flash at
+paid (a share of its energy each tick, slowed when the energy store cannot pay all that is asked of
+it, nothing paid while there is none; a shortage of metal does not slow it), then lands on the
+nearest spot to the place that it can stand on (within a few cells; an aircraft at the place
+itself, as high over the ground as it flew), with a flash at
 both ends. Stop, or another order, calls the charge off: what was paid is spent. A place with
 nowhere to stand near it fails the order, before the charge and as it lands.
 
@@ -1866,7 +1869,8 @@ sections, gives it units of another type that it keeps by it:
   build what its unit builds, mends it, and helps mend what it mends within the leash). Its player
   may give it orders, but sent further from its unit than **`Leash`** (pixels; 512 where none is
   given), it gives them up and comes back.
-- **Made again** after a loss, a kind at a time: its unit pays **`RebuildCostMetal`** and
+- **Made again** after a loss, a kind at a time (the kind it is making again goes on while it is
+  short: one of another kind lost meanwhile waits for it): its unit pays **`RebuildCostMetal`** and
   **`RebuildCostEnergy`** (none given: the drone's own price) over **`RebuildTime`** seconds (none
   given: the drone's `BuildTime` at the unit's `WorkerTime`, else thirty), as construction is paid,
   while it is finished, not paralysed and not carried.
@@ -1888,6 +1892,9 @@ paid as construction is paid, while it goes about its orders.
 - It makes units that move: a building in its queue is left out of it, and it is given no order to
   build one of its units in the field. It makes nothing while it upgrades or installs an
   enhancement.
+- Its work in the field (helping what a unit it guards builds, mending, reclaiming, capturing) is
+  done as any builder does it: the unit on it is built on as it goes there, waits while it works,
+  and is built on again once the work is done.
 - Give it `IsAirBase=1` as well and it repairs the aircraft landed on it, as a carrier does.
 - The computer players make units with theirs, their best for the price that their stores and a
   minute's income pay for, and it fights with their army.

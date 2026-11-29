@@ -199,6 +199,30 @@ fn loaded_units_cannot_be_repaired_reclaimed_or_captured_from_outside() {
     }
 }
 
+/// A transport with units aboard is not taken apart by its own side (they would go with it, as if
+/// killed): the order is refused, and nobody is lost. Unloaded, it is reclaimed as any unit is.
+#[test]
+fn a_loaded_transport_is_not_taken_apart_with_its_passengers() {
+    let mut sim = yard("300");
+    let builder = put(&mut sim, "BUILDER", 0, 200, true);
+    let carrier = put(&mut sim, "TRANSPORT", 0, 280, true);
+    let passenger = put(&mut sim, "BUILDER", 0, 320, true);
+    sim.attach(carrier, passenger, None);
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::ReclaimUnit(carrier), queue: false }]);
+    for _ in 0..8 { sim.step(&[]); }
+    assert!(sim.unit(carrier).is_some_and(|u| !u.dead && u.is_complete()), "the transport stands whole");
+    assert!(sim.unit(passenger).is_some_and(|u| !u.dead && u.carried_by == Some(carrier)), "its passenger aboard");
+    assert!(sim.unit(builder).unwrap().orders.is_empty(), "the order refused");
+    // Unloaded, it is taken apart; its passenger, set down, is not lost.
+    let at = sim.unit(carrier).unwrap().pos;
+    assert!(sim.detach(carrier, passenger, at));
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::ReclaimUnit(carrier), queue: false }]);
+    for _ in 0..8 { sim.step(&[]); }
+    assert!(sim.unit(carrier).is_none(), "taken apart");
+    assert!(sim.unit(passenger).is_some_and(|u| !u.dead && u.carried_by.is_none()));
+    assert_eq!(sim.players[0].stats.lost, 0, "nobody lost");
+}
+
 #[test]
 fn capture_stops_when_its_enemy_target_becomes_hidden() {
     let mut sim = yard("30");

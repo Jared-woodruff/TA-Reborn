@@ -136,6 +136,27 @@ fn short_of_energy_a_charge_waits() {
     assert!(events.iter().any(|e| matches!(e, SimEvent::Teleported { id, .. } if *id == porter)), "with its energy, it goes");
 }
 
+/// A charge pays energy alone: a shortage of metal for other building (a nano tower mending a frame
+/// with the metal store run dry) slows what costs metal, not the charge.
+#[test]
+fn a_charge_goes_on_through_a_shortage_of_metal() {
+    let mut sim = sim_of(data_of(&[
+        unit("PORTER", &format!("{WALKER} CanTeleport=1; TeleportEnergy=300 0.1; TeleportTime=2;")),
+        unit("NANO", "Builder=1; WorkerTime=100; BuildDistance=300; FootprintX=2; FootprintZ=2;"),
+        unit("FRAME", "FootprintX=2; FootprintZ=2; BuildTime=3000; BuildCostMetal=1000;"),
+    ]));
+    let porter = put(&mut sim, "PORTER", 1200, 400);
+    let nano = put(&mut sim, "NANO", 1500, 600);
+    let frame = sim.spawn_unit(sim.types.id("FRAME").unwrap(), 0, FxVec3::from_ints(1600, 60, 600), 0, false).unwrap();
+    sim.players[0].economy.metal = Fx::ZERO;
+    order(&mut sim, nano, Order::Repair(frame));
+    run(&mut sim, 5);
+    assert!(sim.players[0].economy.build_factor.is_zero(), "the building short of metal");
+    order(&mut sim, porter, Order::Teleport(FxVec3::from_ints(1800, 0, 1700)));
+    let events = run(&mut sim, 70);
+    assert!(events.iter().any(|e| matches!(e, SimEvent::Teleported { id, .. } if *id == porter)), "charged in its two seconds: {:?}", sim.unit(porter).unwrap().teleport.map(|c| c.progress()));
+}
+
 #[test]
 fn nowhere_to_land_fails_the_order() {
     let mut sim = field();

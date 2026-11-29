@@ -1,7 +1,8 @@
 //! Factories that move (`MobileFactory`, `BuildPiece`: TA Reborn's own), played out with made-up
 //! units on a flat map (no TA install needed): a unit built on the factory, at its build piece, while
 //! it goes; set down behind it once done, or taking off from it if it flies; a building left out of
-//! its queue, and no unit of its menu built in the field; and its unit dying with it.
+//! its queue, and no unit of its menu built in the field; helping what a commander it guards builds,
+//! its own unit waiting; and its unit dying with it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ta_data::{GameData, MapInfo};
 use ta_formats::model3do::{Model3do, Piece};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
-use ta_sim::{Cheat, Command, Fx, FxVec3, Order, PlayerSetup, Sim, UnitId, UnitTypes, piece_world_position};
+use ta_sim::{Cheat, Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, UnitId, UnitTypes, piece_world_position};
 
 fn data_of(files: &[(String, String)]) -> GameData {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -41,13 +42,19 @@ const MOVER: &str = "CanMove=1; BMcode=1; Acceleration=0.5; BrakeRate=1; TurnRat
 
 fn field() -> Sim {
     let mut data = data_of(&[
-        unit("FATBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildPiece=pad;")),
+        unit("FATBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; CanReclamate=1; MobileFactory=1; BuildPiece=pad;")),
         unit("TANK", &format!("{MOVER} MaxVelocity=2; BuildTime=600; BuildCostMetal=60; BuildCostEnergy=600;")),
         unit("PLANE", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=1; FootprintZ=1; BuildTime=300;"),
         unit("TOWER", "FootprintX=2; FootprintZ=2; BuildTime=300;"),
+        // A commander of little build power, and a bunker it takes a hundred seconds to build alone.
+        unit("COMMANDER", &format!("{MOVER} MaxVelocity=1; Builder=1; WorkerTime=30; BuildDistance=120;")),
+        unit("BUNKER", "FootprintX=2; FootprintZ=2; BuildTime=3000;"),
+        ("features/all/rock.tdf".into(), "[ROCK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=10; damage=500; }".into()),
     ]);
     let fatboy = data.unit_id("FATBOY").unwrap();
     data.units[fatboy].build_options = vec!["TANK".into(), "PLANE".into(), "TOWER".into()];
+    let commander = data.unit_id("COMMANDER").unwrap();
+    data.units[commander].build_options = vec!["BUNKER".into()];
     let data = Arc::new(data);
     let models = HashMap::from([("objects3d/fatboy.3do".to_string(), model())]);
     let types = Arc::new(UnitTypes::compile(&data, &|p| models.get(p).cloned()));
@@ -172,6 +179,122 @@ fn it_makes_its_units_from_its_queue_and_no_building_from_it() {
     produce(&mut sim, fatboy, "TOWER");
     sim.step(&[]);
     assert!(sim.unit(fatboy).unwrap().factory_queue.is_empty() && sim.unit_count() == units, "a building left out of its queue");
+}
+
+/// Guarding a commander at work, it helps with what the commander builds, as any builder guarding
+/// one does: the unit on it waits meanwhile, and is built on and let go once that is done.
+#[test]
+fn guarding_a_commander_at_work_it_helps_then_goes_on_with_its_own_unit() {
+    let mut sim = field();
+    let fatboy = put(&mut sim, "FATBOY", 600, 600);
+    let commander = put(&mut sim, "COMMANDER", 600, 700);
+    produce(&mut sim, fatboy, "TANK");
+    let tank = sim.unit(fatboy).unwrap().build.expect("building").target;
+    run(&mut sim, 10);
+    let bunker = sim.types.id("BUNKER").unwrap();
+    sim.step(&[
+        Command::Order { player: 0, units: vec![commander], order: Order::Build { type_id: bunker, pos: FxVec3::from_ints(680, 60, 640) }, queue: false },
+        Command::Order { player: 0, units: vec![fatboy], order: Order::Guard(commander), queue: false },
+    ]);
+    // Alone the commander would take a hundred seconds; helped, about nine.
+    let built = (0..30 * 20).find(|_| {
+        sim.step(&[]);
+        sim.units().any(|u| u.type_id == bunker && u.is_complete())
+    });
+    assert!(built.is_some(), "the bunker built with its help: {:?}", sim.units().find(|u| u.type_id == bunker).map(|u| u.build_progress));
+    for _ in 0..30 * 5 {
+        if sim.unit(tank).unwrap().carried_by.is_none() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    let p = sim.unit(tank).unwrap();
+    assert!(p.is_complete() && p.carried_by.is_none() && p.factory.is_none(), "its own unit then done and let go");
+    let f = sim.unit(fatboy).unwrap();
+    assert!(f.factory_queue.is_empty() && f.build.is_none());
+    assert_eq!(f.orders.front(), Some(&Order::Guard(commander)), "still guarding");
+}
+
+/// On its way to work in the field (a repair far off), it builds on the unit on it as it goes, as it
+/// does on any other order: done and let go before it gets there. There it mends.
+#[test]
+fn on_its_way_to_work_in_the_field_it_builds_on() {
+    let mut sim = field();
+    let fatboy = put(&mut sim, "FATBOY", 400, 600);
+    let tower = put(&mut sim, "TOWER", 900, 600);
+    sim.set_health(tower, Fx::from_int(100));
+    produce(&mut sim, fatboy, "TANK");
+    let tank = sim.unit(fatboy).unwrap().build.expect("building").target;
+    sim.step(&[Command::Order { player: 0, units: vec![fatboy], order: Order::Repair(tower), queue: false }]);
+    let (before, start) = (sim.unit(tank).unwrap().build_progress, sim.unit(fatboy).unwrap().pos);
+    run(&mut sim, 20);
+    assert!(sim.unit(tank).unwrap().build_progress > before, "built on as it goes");
+    assert!(!sim.unit(fatboy).unwrap().pos.within_xz(start, Fx::from_int(10)), "on its way");
+    let mended = (0..30 * 40).find(|_| {
+        sim.step(&[]);
+        sim.unit(tower).unwrap().health == Fx::from_int(1000)
+    });
+    assert!(mended.is_some(), "the tower mended: {:?}", sim.unit(tower).unwrap().health);
+    let p = sim.unit(tank).unwrap();
+    assert!(p.is_complete() && p.carried_by.is_none(), "its unit done and let go on the way");
+    run(&mut sim, 2);
+    let f = sim.unit(fatboy).unwrap();
+    assert!(f.factory_queue.is_empty() && f.build.is_none() && f.orders.is_empty(), "the repair done");
+}
+
+/// Sent to reclaim with a unit on it, it reclaims at once, its nano stream on what it reclaims, and
+/// the unit on it waits meanwhile; done, it builds on and lets it go.
+#[test]
+fn reclaiming_with_a_unit_on_it_the_unit_waits() {
+    let mut sim = field();
+    let fatboy = put(&mut sim, "FATBOY", 600, 600);
+    let rock = sim.place_feature("ROCK", FxVec3::from_ints(690, 60, 600), 0).unwrap();
+    produce(&mut sim, fatboy, "TANK");
+    let tank = sim.unit(fatboy).unwrap().build.expect("building").target;
+    run(&mut sim, 5);
+    sim.step(&[Command::Order { player: 0, units: vec![fatboy], order: Order::Reclaim(rock), queue: false }]);
+    let before = sim.unit(tank).unwrap().build_progress;
+    let (mut streamed, mut waited) = (false, true);
+    for _ in 0..30 * 10 {
+        sim.step(&[]);
+        streamed |= sim.take_events().iter().any(|e| matches!(e, SimEvent::Reclaiming { builder, .. } if *builder == fatboy));
+        if !sim.features[rock].alive {
+            break;
+        }
+        waited &= sim.unit(tank).unwrap().build_progress == before;
+    }
+    assert!(!sim.features[rock].alive && streamed, "reclaimed, its nano stream on it");
+    assert!(waited, "its unit waiting meanwhile");
+    for _ in 0..30 * 3 {
+        if sim.unit(tank).unwrap().carried_by.is_none() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    let p = sim.unit(tank).unwrap();
+    assert!(p.is_complete() && p.carried_by.is_none(), "then done and let go");
+}
+
+/// A unit taken off its queue as it is finished on it (before it is let go) is let go all the same,
+/// and the next one queued, of another kind, stays queued.
+#[test]
+fn a_unit_dequeued_as_it_is_finished_leaves_the_next_in_its_queue() {
+    let mut sim = field();
+    let fatboy = put(&mut sim, "FATBOY", 600, 600);
+    produce(&mut sim, fatboy, "TANK");
+    produce(&mut sim, fatboy, "PLANE");
+    let tank = sim.unit(fatboy).unwrap().build.expect("building").target;
+    for _ in 0..30 * 4 {
+        if sim.unit(tank).unwrap().is_complete() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(tank).unwrap().is_complete() && sim.unit(tank).unwrap().carried_by == Some(fatboy), "finished, not let go yet");
+    let tank_type = sim.types.id("TANK").unwrap();
+    sim.step(&[Command::Produce { player: 0, factory: fatboy, type_id: tank_type, count: -1 }]);
+    assert!(sim.unit(tank).unwrap().carried_by.is_none(), "let go");
+    assert_eq!(sim.unit(fatboy).unwrap().factory_queue.iter().copied().collect::<Vec<_>>(), [sim.types.id("PLANE").unwrap()], "the next stays queued");
 }
 
 #[test]
