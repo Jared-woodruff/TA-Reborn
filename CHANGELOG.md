@@ -463,6 +463,25 @@
 - When the graphics driver lost the window's drawing surface, the game set the lost one up again,
   which never works: on Vulkan the window stayed frozen or black. It now makes the window a new
   surface (the loading screen's too, and the companion screen its own) and draws on.
+- A mod's animation file of a few hundred kilobytes, its frames made of layers of layers, could
+  make the mod check and the game take some 17 GB of memory and stop: a frame is now made of at
+  most 65,535 layers in all, and one of more is refused before anything of it is read.
+- A Supreme Commander map whose deposits, buildings, walls or props stand at places that are no
+  numbers or far off the map stopped its import, or held it up without end: they are now left out.
+- A Supreme Commander map whose script limits the battle to an area reaching past the map's edges
+  (as far as a billion units) never finished importing: the area is now cut at the map's edges.
+- A Supreme Commander map with a decal of an outlandish scale stopped its import in a debug build,
+  and painted it at no size in a release one: its size is held within what a texture can be.
+- A TA archive with a name holding one of Windows' letters ’, –, —, €, ™, Š, š and the like (the
+  bytes 0x80 to 0x9F) was refused whole, as though the name held control characters; it is read.
+- The mod check took two sides of one name for one and checked only the later. Where the game
+  keeps both (in `sidedata.tdf`), it now checks both; where the game passes the later over (a
+  side add-on's, of a name taken before it), it says so and checks the one the game keeps.
+- The mod check read the build menus' buttons by an older rule than the game's: a button marked
+  as a build button counts whatever else it is marked, and a tab marked as unit production does
+  not, as in the game.
+- Making the Supreme Commander factions could stop on a copy of the game whose `lua/aibrain.lua`
+  has a letter of more than one byte where the announcer's line is read from.
 
 ## 1.0.9 — 2026-11-23
 

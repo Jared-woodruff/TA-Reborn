@@ -14,6 +14,11 @@ pub const MAX_CELLS: usize = 1024;
 pub const CLIFF: f32 = 0.75;
 /// The water deep ships need: what the game calls deep water is at least this deep in TA.
 const SHIP_DEPTH: f64 = 20.0;
+/// How many world units along each side of a TA cell its height and its cliff are sampled for
+/// at most: a cell of the game's largest maps (81 km) at the fewest cells a side
+/// ([`Frame::within`]'s 64) is 64 world units across. The cells of a frame larger still (no
+/// map's) are sampled as often as those, no more.
+const MOST_SAMPLES: i64 = 64;
 
 /// The part of the map made into the TA map, and the scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,7 +112,7 @@ fn height_over(m: &ScMap, u: f64, v: f64, k: f64) -> f64 {
     if k <= 1.0 {
         return height(m, u, v);
     }
-    let n = k.ceil() as i64;
+    let n = (k.ceil() as i64).min(MOST_SAMPLES);
     let (mut sum, mut weight) = (0.0, 0.0);
     for j in -n..=n {
         for i in -n..=n {
@@ -177,7 +182,7 @@ fn cliffs(m: &ScMap, frame: Frame) -> Vec<bool> {
     };
     let k = frame.cell();
     // The game's cells under a TA cell: one, or a square of them (sampled at their middles).
-    let n = (k.round() as i64).max(1);
+    let n = (k.round() as i64).clamp(1, MOST_SAMPLES);
     (0..w * h).map(|i| {
         let (cx, cz) = ((i % w) as f64, (i / w) as f64);
         let mut count = 0;
@@ -223,6 +228,17 @@ pub(crate) mod tests {
         assert_eq!(f.pixels(5.0, 58.0), (16.0, 32.0));
         let f = Frame::of([0.0, 0.0, 2048.0, 1024.0]);
         assert_eq!((f.s, f.w, f.h), (8.0, 1024, 512));
+    }
+
+    /// A frame of cells far larger than any map's (a million world units each) is built soon:
+    /// each cell's heights and cliffs taken from a bounded number of samples, not one for every
+    /// world unit it covers.
+    #[test]
+    fn cells_of_any_size_are_sampled_a_bounded_number_of_times() {
+        let m = map(16, 8, |x, z| ((x * 3 + z * 5) * 128) as u16, None);
+        let frame = Frame { x0: 0.0, z0: 0.0, s: 16.0 / 1e6, w: 32, h: 32 };
+        let land = build(&m, frame);
+        assert_eq!((land.heights.len(), land.cliff.len()), (32 * 32, 32 * 32));
     }
 
     /// A plateau 20 world units up over a sea 15 deep: the sea is deep enough for TA's warships,
