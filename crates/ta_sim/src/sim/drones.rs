@@ -6,14 +6,15 @@
 //! [`Unit::drones`]). A drone's standing order is to guard its unit (`Order::Guard`: a builder helps
 //! what it builds and mends it), given whenever it is idle; a builder drone also helps mend what its
 //! unit mends within its leash (`Order::Repair`); sent farther from it than its leash, it comes back
-//! to it. One lost is made again (`Sim::update_drones`, a kind at a time, the first kind
-//! short first): its unit pays its rebuild price over its rebuild time as construction pays
-//! (`Economy::spend_work`, slowed by the economy as a build is; [`Unit::drone_work`]), finished,
-//! alive, not paralysed and not carried. Drones die with their unit (taken off the map with it,
-//! where it was given up or upgraded: an upgraded unit's drones go to the unit it becomes), change
-//! sides with it (`Sim::change_owner`), and one that changes sides on its own (captured) is no
-//! longer its drone. An enhancement taken out takes its drones with it. A drone makes no drones of
-//! its own. Nothing of it runs in a game whose units have no drones (`UnitTypes::drones`: TA's).
+//! to it. One lost is made again (`Sim::update_drones`, a kind at a time: the kind under way while
+//! it is short, else the first kind short): its unit pays its rebuild price over its rebuild time
+//! as construction pays (`Economy::spend_work`, slowed by the economy as a build is;
+//! [`Unit::drone_work`]), finished, alive, not paralysed and not carried. Drones die with their
+//! unit (taken off the map with it, where it was given up or upgraded: an upgraded unit's drones go
+//! to the unit it becomes), change sides with it (`Sim::change_owner`), and one that changes sides
+//! on its own (captured) is no longer its drone. An enhancement taken out takes its drones with it.
+//! A drone makes no drones of its own. Nothing of it runs in a game whose units have no drones
+//! (`UnitTypes::drones`: TA's).
 //!
 //! [`Unit::drone_of`]: crate::unit::Unit::drone_of
 //! [`Unit::drones`]: crate::unit::Unit::drones
@@ -276,8 +277,9 @@ impl Sim {
         }
     }
 
-    /// A unit's rebuilding: the first kind it is short of, a tick of its work paid; done, the drone
-    /// made. Not while it is unfinished, paralysed or carried, nor at the unit limit.
+    /// A unit's rebuilding: the kind under way while it is short of it, else the first kind it is
+    /// short of, a tick of its work paid; done, the drone made. Not while it is unfinished,
+    /// paralysed or carried, nor at the unit limit.
     fn rebuild_drones(&mut self, parent: UnitId) {
         let Some(u) = self.unit(parent) else { return };
         let wanted = self.wanted_drones(u);
@@ -292,7 +294,11 @@ impl Sim {
         }
         // (Forget the drones lost.)
         let living: Vec<UnitId> = self.drones_of(u).map(|d| d.id).collect();
-        let short = wanted.iter().find(|w| (living.iter().filter(|&&d| self.unit(d).is_some_and(|d| d.type_id == w.unit_type)).count() as u32) < w.count).cloned();
+        let short_of = |w: &&DroneSpec| (living.iter().filter(|&&d| self.unit(d).is_some_and(|d| d.type_id == w.unit_type)).count() as u32) < w.count;
+        // (The kind being made again goes on while it is short: what is made of it so far is not
+        // thrown away for another kind lost meanwhile, made after it.)
+        let under_way = u.drone_work.map(|(kind, _)| kind);
+        let short = wanted.iter().filter(short_of).find(|w| Some(w.unit_type) == under_way).or_else(|| wanted.iter().find(short_of)).cloned();
         let able = u.is_complete() && u.carried_by.is_none() && self.tick >= u.paralyzed_until && !self.at_unit_limit(u.owner);
         let owner = u.owner;
         let work = u.drone_work;

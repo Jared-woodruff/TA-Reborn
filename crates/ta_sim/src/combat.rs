@@ -2003,7 +2003,7 @@ impl Sim {
     }
 
     /// Places the corpse feature of unit `of`, dead (`corpse_type` 1 = wreck, 2 = heap, 3 =
-    /// nothing).
+    /// nothing): a blocking one on the ground a building held, which it gives up to it.
     fn spawn_wreck(&mut self, corpse: &str, corpse_type: i32, pos: FxVec3, heading: i32, of: UnitId) {
         if corpse.is_empty() || corpse_type >= 3 {
             return;
@@ -2018,15 +2018,23 @@ impl Sim {
         let def = &self.data.features[def_id];
         let fp = (def.footprint_x, def.footprint_z);
         let blocking = def.blocking;
+        let health = Fx::from_f64(def.damage.max(1.0));
         let anchor = World::pos_to_anchor(pos, fp);
         let origin = World::footprint_origin(anchor, fp);
         let slot = self.features.len() as u32;
         if blocking {
+            // (A building's own ground is its wreck's: it gives it up first. A wreck takes no cell
+            // of a live building's, `World::occupy`, so it took none of the building's own, and the
+            // ground lay open under it once the building was gone. A live building's beside it
+            // stay that building's.)
+            if let Some((at, type_id)) = self.unit_mut(of).and_then(|u| u.occupied_origin.take().map(|at| (at, u.type_id))) {
+                let footprint = self.types.get(type_id).footprint;
+                self.world.release(Occupant::Unit(of.slot), at, footprint);
+            }
             self.world.occupy(Occupant::Feature(slot), origin, fp, &[]);
         }
         let mut p = pos;
         p.y = self.world.height_at(p.x, p.z);
-        let health = Fx::from_f64(def.damage.max(1.0));
         self.add_feature(Feature::new(def_id, origin, p, heading, health));
         self.events.push(SimEvent::FeatureCreated { index: slot as usize, wreck_of: Some(of) });
         // Units beside the dead that the wreck falls on are thrown clear of it (they stood in it

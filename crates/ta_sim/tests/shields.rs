@@ -225,6 +225,45 @@ fn a_personal_shield_takes_the_damage_first() {
     assert!(lost >= Fx::from_int(50) && (lost - Fx::from_int(50)).0 % Fx::from_int(100).0 == 0, "the unit took the rest: {lost:?}");
 }
 
+/// A unit its own side is taking apart is no longer whole: its shield drops as it does unpowered (a
+/// bubble's dome and a personal shield alike), and says so; built back up, it comes back once it has
+/// charged.
+#[test]
+fn a_shield_drops_while_its_unit_is_taken_apart() {
+    let mut sim = sim_of(data_of(&[
+        unit("GEN", &format!("{GEN} BuildCostMetal=1000; BuildTime=1000;")),
+        unit("BOT", "FootprintX=2; FootprintZ=2; BuildCostMetal=1000; BuildTime=1000; ShieldHealth=250;"),
+        unit("BUILDER", "Builder=1; WorkerTime=100; BuildDistance=300; CanMove=1; MaxVelocity=1; CanReclamate=1; FootprintX=1; FootprintZ=1;"),
+    ]), 128);
+    let generator = put(&mut sim, "GEN", 0, 600, 600);
+    let bot = put(&mut sim, "BOT", 0, 760, 600);
+    let (a, b) = (put(&mut sim, "BUILDER", 0, 680, 700), put(&mut sim, "BUILDER", 0, 700, 700));
+    run(&mut sim, 2);
+    assert_eq!((shield(&sim, generator).map(|s| s.1), shield(&sim, bot).map(|s| s.1)), (Some(true), Some(true)), "both up");
+    sim.step(&[
+        Command::Order { player: 0, units: vec![a], order: Order::ReclaimUnit(generator), queue: false },
+        Command::Order { player: 0, units: vec![b], order: Order::ReclaimUnit(bot), queue: false },
+    ]);
+    let events = run(&mut sim, 10);
+    for (id, name) in [(generator, "the dome"), (bot, "the personal shield")] {
+        assert!(!sim.unit(id).unwrap().is_complete(), "{name}'s unit being taken apart");
+        assert_eq!(shield(&sim, id).map(|s| s.1), Some(false), "{name} down");
+        assert!(events.iter().any(|e| matches!(e, SimEvent::ShieldChanged { unit, up: false, .. } if *unit == id)), "{name} said so");
+    }
+    assert!(sim.bubbles().iter().all(|b| b.unit != generator));
+    // Left, and built back up: up again once charged.
+    sim.step(&[Command::Order { player: 0, units: vec![a, b], order: Order::Stop, queue: false }]);
+    run(&mut sim, 40);
+    sim.step(&[
+        Command::Order { player: 0, units: vec![a], order: Order::Repair(generator), queue: false },
+        Command::Order { player: 0, units: vec![b], order: Order::Repair(bot), queue: false },
+    ]);
+    run(&mut sim, 30);
+    assert!(sim.unit(generator).unwrap().is_complete() && sim.unit(bot).unwrap().is_complete(), "whole again");
+    run(&mut sim, 30 * 5 + 5);
+    assert_eq!((shield(&sim, generator).map(|s| s.1), shield(&sim, bot).map(|s| s.1)), (Some(true), Some(true)), "both up again");
+}
+
 /// Overlapping bubbles each take what of a blast reaches them; what is under both is spared.
 #[test]
 fn overlapping_bubbles_each_take_what_reaches_them() {

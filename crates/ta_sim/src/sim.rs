@@ -2920,8 +2920,9 @@ impl Sim {
             return;
         }
         self.stop(id);
-        // (Begun once its job is: a script may have left the stance raised from the last.)
-        let started = self.unit(id).is_some_and(|u| u.build.is_some());
+        // (Begun once its job is: a script may have left the stance raised from the last. Not by a
+        // factory that moves' work on the unit on it, which waits meanwhile.)
+        let started = self.unit(id).and_then(|u| u.build).is_some_and(|j| !self.built_on(id, j.target));
         if !started {
             let u = self.unit(id).unwrap();
             let to = target_pos - u.pos;
@@ -4299,8 +4300,9 @@ impl Sim {
             return;
         }
         self.stop(id);
-        // (Begun once its job is: a script may have left the stance raised from the last.)
-        let started = self.unit(id).is_some_and(|u| u.build.is_some());
+        // (Begun once its job is: a script may have left the stance raised from the last. Not by a
+        // factory that moves' work on the unit on it, which waits meanwhile.)
+        let started = self.unit(id).and_then(|u| u.build).is_some_and(|j| !self.built_on(id, j.target));
         if !started {
             let u = self.unit(id).unwrap();
             let to = f.pos - u.pos;
@@ -4348,7 +4350,9 @@ impl Sim {
     /// nanoframe at the builder's construction pace, and is gone (no wreck, no blast) when
     /// nothing is left, its metal paid then, as TA pays reclaiming at the end
     /// ([`crate::unit::Unit::reclaim_owed`]). Other builders' work on it meanwhile only mends
-    /// it, as TA's repair does: it does not undo the reclaim ([`Sim::being_taken_apart`]).
+    /// it, as TA's repair does: it does not undo the reclaim ([`Sim::being_taken_apart`]). A
+    /// transport with units aboard is not taken apart (they would go with it, as with one
+    /// destroyed): it is unloaded first.
     fn update_reclaim_unit_order(&mut self, id: UnitId, t: &UnitType, target: UnitId) {
         let done = |sim: &mut Sim| {
             sim.finish_build_job(id);
@@ -4361,7 +4365,9 @@ impl Sim {
             }
         };
         let owner = self.unit(id).map_or(0, |u| u.owner);
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && tu.owner == owner && tu.id != id && t.def.can_reclaim) else {
+        // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
+        let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).transport_capacity > 0;
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && tu.owner == owner && tu.id != id && t.def.can_reclaim && !loaded(tu)) else {
             done(self);
             return;
         };
@@ -4384,8 +4390,9 @@ impl Sim {
             return;
         }
         self.stop(id);
-        // (Begun once its job is: a script may have left the stance raised from the last.)
-        let started = self.unit(id).is_some_and(|u| u.build.is_some());
+        // (Begun once its job is: a script may have left the stance raised from the last. Not by a
+        // factory that moves' work on the unit on it, which waits meanwhile.)
+        let started = self.unit(id).and_then(|u| u.build).is_some_and(|j| !self.built_on(id, j.target));
         if !started {
             let u = self.unit(id).unwrap();
             let to = target_pos - u.pos;
@@ -4601,8 +4608,9 @@ impl Sim {
             return;
         }
         self.stop(id);
-        // (Begun once its job is: a script may have left the stance raised from the last.)
-        let started = self.unit(id).is_some_and(|u| u.build.is_some());
+        // (Begun once its job is: a script may have left the stance raised from the last. Not by a
+        // factory that moves' work on the unit on it, which waits meanwhile.)
+        let started = self.unit(id).and_then(|u| u.build).is_some_and(|j| !self.built_on(id, j.target));
         if !started {
             let u = self.unit(id).unwrap();
             let to = f.pos - u.pos;
@@ -4890,7 +4898,13 @@ impl Sim {
         }
     }
 
+    /// Ends a unit's build job: its nano stream, and a builder's stance. Not a factory that moves'
+    /// work on the unit on it, which goes on whatever its orders' work does (on its way to a repair,
+    /// say: `sim/mobile_factory.rs`).
     fn finish_build_job(&mut self, id: UnitId) {
+        if self.unit(id).and_then(|u| u.build).is_some_and(|j| self.built_on(id, j.target)) {
+            return;
+        }
         let is_factory = self.unit(id).is_some_and(|u| self.unit_type(u).is_factory);
         let Some(u) = self.unit_mut(id) else { return };
         u.drift = None;
@@ -5071,7 +5085,8 @@ impl Sim {
                 // Release the finished unit: walk out of the yard to the rally point (one that
                 // cannot move, a module or an upgrade, stays where it was made).
                 let unit_id = job.target;
-                let tt = types.get(target.type_id);
+                let made = target.type_id;
+                let tt = types.get(made);
                 let rally = self.unit(id).map(|f| f.rally.clone()).unwrap_or_default();
                 // A factory with ways out sends it out by the one nearest where it goes, from the
                 // pad along the factory's floor and down its ramp (`Sim::settle`), not out of its
@@ -5098,7 +5113,9 @@ impl Sim {
                 }
                 if let Some(f) = self.unit_mut(id) {
                     f.build = None;
-                    let done = f.factory_queue.pop_front();
+                    // (Its entry, first in the queue: one taken off it as it was done is gone
+                    // already, and the next one stays.)
+                    let done = if f.factory_queue.front() == Some(&made) { f.factory_queue.pop_front() } else { None };
                     if let (true, Some(t)) = (f.factory_repeat, done) {
                         f.factory_queue.push_back(t);
                     }

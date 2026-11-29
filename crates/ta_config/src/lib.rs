@@ -257,8 +257,12 @@ pub const RECORD_VERSION: u32 = 47;
 /// goes, set down beside it or launched). 118: code-review bug fixes (COB dead-thread pruning,
 /// two-pass economy upkeep payment, strategic missiles bypassing shield blasts, upgrade cargo/drone
 /// carry-over, teleport pad clearing, AI mobile factory/upgrade/transport/enhancement fixes, fuller
-/// simulation checksum).
-pub const SIMULATION_VERSION: u32 = 118;
+/// simulation checksum). 119: a second review's fixes: a destroyed building's wreck holds its
+/// ground again, factories that move work in the field and build on on their way, a loaded
+/// transport is not taken apart, drones go on with the kind under way, a teleport's charge pays
+/// energy alone, a factory takes off its queue only the entry of the unit it lets go, a shield
+/// drops while its unit is taken apart, jamming and stealth radii held to a million pixels.
+pub const SIMULATION_VERSION: u32 = 119;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

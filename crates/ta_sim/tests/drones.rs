@@ -41,6 +41,9 @@ fn field() -> Sim {
         unit("ACU", "CanMove=1; BMcode=1; MaxVelocity=2; Acceleration=0.5; BrakeRate=1; TurnRate=2000; FootprintX=2; FootprintZ=2; Builder=1; WorkerTime=100; [ENHANCEMENTS] { [Pod] { Slot=Back; BuildTime=1; [DRONES] { Unit=DRONE; RebuildTime=20; } } [Armour] { Slot=Front; BuildTime=1; MaxDamage=2000; } }"),
         // A tank a builder of 100 build power would build in 30 s (and mend at that pace).
         unit("TANK", "CanMove=1; BMcode=1; MaxVelocity=2; Acceleration=0.5; BrakeRate=1; TurnRate=2000; FootprintX=2; FootprintZ=2; BuildTime=3000;"),
+        // A kennel keeping two kinds of drone: a pod, made again in three seconds, and a scout, in six.
+        unit("KENNEL", "FootprintX=2; FootprintZ=2; [DRONES] { [Pod] { Unit=DRONE; Count=1; RebuildTime=3; Leash=300; } [Scout] { Unit=SCOUT; Count=1; RebuildTime=6; Leash=300; } }"),
+        unit("SCOUT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=60; FootprintX=1; FootprintZ=1;"),
     ]));
     let types = Arc::new(UnitTypes::compile(&data, &|_| None));
     let cells = 128;
@@ -220,6 +223,30 @@ fn a_lost_drone_is_not_made_again_for_nothing_by_another_enhancement() {
     }
     assert!(drones(&sim, acu).is_empty(), "not made for nothing");
     assert!(sim.unit(acu).unwrap().drone_work.is_some_and(|(_, w)| w > work.unwrap().1), "its rebuilding kept, and going on");
+}
+
+/// A drone being made again goes on being made when one of another kind is lost meanwhile: what of
+/// it is made so far is not thrown away for the other kind, which is made after it.
+#[test]
+fn a_drone_being_made_again_is_not_given_up_for_another_kind_lost() {
+    let mut sim = field();
+    let kennel = put(&mut sim, "KENNEL", 0, 800, 800);
+    let (pod, scout) = (sim.types.id("DRONE").unwrap(), sim.types.id("SCOUT").unwrap());
+    let of = |sim: &Sim, kind: usize| drones(sim, kennel).into_iter().filter(|&d| sim.unit(d).unwrap().type_id == kind).collect::<Vec<_>>();
+    assert_eq!((of(&sim, pod).len(), of(&sim, scout).len()), (1, 1), "one of each");
+    sim.step(&[Command::Cheat { player: 0, cheat: Cheat::Destroy(of(&sim, scout)) }]);
+    run(&mut sim, 30 * 2);
+    let (kind, done) = sim.unit(kennel).unwrap().drone_work.expect("the scout being made again");
+    assert!(kind == scout && done > 0);
+    sim.step(&[Command::Cheat { player: 0, cheat: Cheat::Destroy(of(&sim, pod)) }]);
+    run(&mut sim, 2);
+    let work = sim.unit(kennel).unwrap().drone_work;
+    assert!(work.is_some_and(|(kind, now)| kind == scout && now > done), "the scout goes on being made: {work:?}");
+    // The scout in the four seconds it still takes, then the pod in its three.
+    run(&mut sim, 30 * 4 + 10);
+    assert_eq!((of(&sim, pod).len(), of(&sim, scout).len()), (0, 1), "the scout made again first");
+    run(&mut sim, 30 * 3);
+    assert_eq!((of(&sim, pod).len(), of(&sim, scout).len()), (1, 1), "then the pod");
 }
 
 /// An upgraded unit's drones go to the unit it becomes, which makes the one more it keeps.

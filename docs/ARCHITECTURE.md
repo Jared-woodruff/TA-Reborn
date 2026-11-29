@@ -537,8 +537,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `UnitTypes::shields` saying whether any type has one (none: nothing of it runs). A unit's state is
   `Unit::shield` (`ShieldState`: hit points, up, charge to come, collapsed, last hit), made whole as
   it is first powered, dropped (`refit`) when its make changes. Each tick before the interceptors
-  and projectiles (`Sim::update_shields`): it is up while its unit is finished, not carried,
-  switched on as the economy charges upkeep (`Sim::shield_switched_on`) and its upkeep paid
+  and projectiles (`Sim::update_shields`): it is up while its unit is finished and whole (not
+  being taken apart by its side), not carried, switched on as the economy charges upkeep
+  (`Sim::shield_switched_on`) and its upkeep paid
   (`economy_end` adds its `energy` while switched on; `flows.rs` likewise); unpowered it goes down
   and charges `RESTART_TICKS` once powered again (its hit points kept), collapsed it charges its
   recharge only while powered and comes back whole; up, it regains; each bubble up is listed where
@@ -551,8 +552,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   checks its dome as it reaches it (collapsed by another shot that tick: worked out afresh, and it
   flies on), and a piercing shot's sweep (`noexplode`) stops at the dome and spares what is under an
   enemy's dome it came at from outside (`Sim::shielded_from`). A blast (`Sim::blast`, `explode_at`'s
-  body; not a `waterweapon`'s, which passes the domes) first meets the domes up of the source's
-  enemies with its middle outside them and in its reach (`Sim::blast_on_bubbles`; how far it is from
+  body; not a `waterweapon`'s or a strategic missile's, which pass the domes as their shots do)
+  first meets the domes up of the source's enemies with its middle outside them and in its reach
+  (`Sim::blast_on_bubbles`; how far it is from
   a dome, `Bubble::distance_out`, is the ellipsoid's first-order estimate, never more than the true
   distance): each takes what reaches it as a unit at its surface would (falloff; the struck one
   all), through cheats, perks and mutators, and lets through the share it could not hold
@@ -565,7 +567,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`sim/teleport.rs`, `Order::Teleport`; `CanTeleport`, its type's or an installed enhancement's,
   `Sim::teleport_of`): the unit stands and pays its charge (`teleport::Charge` in `Unit::teleport`:
   its energy, a base and so much a pixel of the way, over its ticks, likewise, a tick's work each
-  tick through `Economy::spend_work`, so it stalls as construction does), then lands at
+  tick through `Economy::spend_work`, so it stalls as construction does short of energy: its pace
+  the energy's alone, as a resurrection's), then lands at
   `Sim::teleport_landing` (`drop_spot`'s nearest place to stand; an aircraft at the place, as high
   as it flew), `SimEvent::Teleported` telling the client (`effects_teleport.rs`: the charge's sparks
   and glow, a flash and a ring at each end; TA's cloak sounds). The order gone, `end_teleport` drops
@@ -582,7 +585,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   next unit on the factory (`carried_by` and `factory` it, `carry_piece` the build piece:
   `follow_transport` carries it, `apply_build_power` builds it there) as the factory goes about its
   orders, and lets it go done (`release_product`: behind it on the nearest ground, or in flight
-  and flying clear of it).
+  and flying clear of it, its queue's entry for it taken off). A build job of its orders' (an
+  assist, a repair, a reclaim) is theirs, the unit on it waiting meanwhile (the handlers' "begun"
+  is a job not on it), and `finish_build_job` leaves the job on the unit on it alone
+  (`Sim::built_on`): it builds on as it goes to its work.
   `Unit::carry_slot`, `Unit::teleport`, the drones' links and `drone_work` are in the checksum
   where set; TA's games sum as before.
 * **Standing orders** (`Command::SetStates`, never touching the queue): fire (hold, return,
@@ -600,7 +606,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   stance to start a unit, not to keep building it (the mods' buildings leave it to build their
   modules with no spray), and a unit that cannot move is not sent out and holds nothing up
   (ESC's `ALL_L2` stays on its lab's pad). Taking the unit in
-  production off the queue takes its frame apart, its metal back. The unit in production rides
+  production off the queue takes its frame apart, its metal back; taken off once finished (before
+  the factory lets it go), it is let go all the same, and the factory takes off its queue only the
+  entry of the unit it lets go (never the next one's). The unit in production rides
   the factory's pad (`QueryBuildInfo`'s piece, `Sim::follow_build_pad`), turned as the pad is
   turned (TA's plants spin it while they build: docs/FORMATS.md; `unit::piece_world_heading`) and
   keeping the heading it was left with when done. A factory with ways out (`[EXITS]`,

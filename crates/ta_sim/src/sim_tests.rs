@@ -3772,6 +3772,45 @@ fn wreck_overlapping_building_does_not_punch_passable_hole_when_removed() {
     }
 }
 
+/// A building destroyed leaves its wreck on its own ground: once the building is gone the wreck's
+/// cells still block (tanks go round it, nothing is built on it). A live building beside it that
+/// the wreck falls on keeps its cells, the wreck reclaimed or not.
+#[test]
+fn a_destroyed_buildings_wreck_takes_its_ground_and_none_of_its_neighbours() {
+    use crate::world::Occupant;
+    let data = data_of(&[
+        unit("TOWER", "FootprintX=2; FootprintZ=2; BuildCostMetal=10; Corpse=TOWER_DEAD;"),
+        unit("WALL", "FootprintX=2; FootprintZ=2;"),
+        // (Wider than the tower: it falls on the wall beside it.)
+        ("features/all/tower_dead.tdf".into(), "[TOWER_DEAD] { footprintx=4; footprintz=4; blocking=1; reclaimable=1; metal=5; damage=500; }".into()),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let tower_type = sim.types.id("TOWER").unwrap();
+    let tower = sim.spawn_unit(tower_type, 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    let wall = sim.spawn_unit(sim.types.id("WALL").unwrap(), 0, FxVec3::from_ints(432, 60, 400), 0, true).unwrap();
+    let (ground, beside) = (sim.unit(tower).unwrap().occupied_origin.unwrap(), sim.unit(wall).unwrap().occupied_origin.unwrap());
+    let u = sim.unit_mut(tower).unwrap();
+    (u.health, u.last_damage, u.dead) = (Fx::ZERO, Fx::ONE, true);
+    let wreck = sim.features.len();
+    sim.step(&[]);
+    assert!(sim.unit(tower).is_none() && sim.features.get(wreck).is_some_and(|f| f.alive), "gone, its wreck left");
+    let cells = |origin: (i32, i32)| (0..2).flat_map(move |dz| (0..2).map(move |dx| (origin.0 + dx, origin.1 + dz)));
+    for (x, z) in cells(ground) {
+        assert_eq!(sim.world.occupant(x, z), Occupant::Feature(wreck as u32), "its ground ({x}, {z}) the wreck's");
+    }
+    assert!(!sim.world.can_place(sim.types.get(tower_type), 255, ground), "nothing built on the wreck");
+    let origin = sim.features[wreck].origin;
+    let under = |(x, z): (i32, i32)| x >= origin.0 && z >= origin.1 && x < origin.0 + 4 && z < origin.1 + 4;
+    assert!(cells(beside).any(under), "the wreck falls on the wall");
+    for (x, z) in cells(beside) {
+        assert_eq!(sim.world.occupant(x, z), Occupant::Unit(wall.slot), "the wall's cell ({x}, {z}) its own");
+    }
+    sim.world.release(Occupant::Feature(wreck as u32), origin, (4, 4));
+    for (x, z) in cells(beside) {
+        assert_eq!(sim.world.occupant(x, z), Occupant::Unit(wall.slot), "the wall's cell ({x}, {z}) its own, the wreck reclaimed");
+    }
+}
+
 #[test]
 fn upgrading_unit_does_not_resurrect_lost_drones_and_room_check_rejects_blocking_feature() {
     let data = data_of(&[
@@ -3802,4 +3841,63 @@ fn upgrading_unit_does_not_resurrect_lost_drones_and_room_check_rejects_blocking
     }
     let upgraded = sim.units().find(|u| !u.dead && u.type_id == t2_type).expect("T1 upgraded to T2");
     assert!(upgraded.drones.is_empty(), "lost drones must stay lost across upgrade (to be rebuilt at their cost), got {:?}", upgraded.drones);
+}
+
+/// A unit taken off its factory's queue as it is finished (the tick before the factory lets it go)
+/// is let go all the same, done as it is, and the next one queued, of another kind, stays queued and
+/// is made next: the factory takes off its queue the entry of the unit it lets go, not whatever
+/// stands first in it.
+#[test]
+fn a_unit_dequeued_as_it_is_finished_leaves_the_next_in_the_queue() {
+    let mut data = construction_data();
+    let tank_id = data.unit_id("TANK").unwrap();
+    data.units[tank_id].build_time = 60.0;
+    let mut sim = sim_of(data, 1);
+    let (factory, tank, other) = (sim.types.id("FACTORY").unwrap(), sim.types.id("TANK").unwrap(), sim.types.id("OTHER").unwrap());
+    let f = sim.spawn_unit(factory, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    sim.unit_mut(f).unwrap().in_build_stance = true;
+    sim.step(&[Command::Produce { player: 0, factory: f, type_id: tank, count: 1 }, Command::Produce { player: 0, factory: f, type_id: other, count: 1 }]);
+    for _ in 0..3 {
+        sim.step(&[]);
+    }
+    let frame = sim.unit(f).unwrap().build.expect("building").target;
+    for _ in 0..30 * 10 {
+        if sim.unit(frame).unwrap().is_complete() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(frame).unwrap().is_complete() && sim.unit(f).unwrap().build.map(|b| b.target) == Some(frame), "finished, not let go yet");
+    sim.step(&[Command::Produce { player: 0, factory: f, type_id: tank, count: -1 }]);
+    assert!(sim.unit(frame).is_some_and(|u| !u.dead && u.is_complete()), "the tank let go, done");
+    assert_eq!(sim.unit(f).unwrap().factory_queue.iter().copied().collect::<Vec<_>>(), [other], "the next stays queued");
+    // (Started once the tank is out of the factory's footprint.)
+    for _ in 0..30 * 20 {
+        if sim.unit(f).unwrap().build.is_some() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    let next = sim.unit(f).unwrap().build.map(|b| b.target).and_then(|b| sim.unit(b)).map(|u| u.type_id);
+    assert_eq!(next, Some(other), "and is made next");
+}
+
+/// A mod's jamming or stealth field of an outlandish radius is held to the map's scale as it is
+/// read: the vision grid stamps it (all the map) without its sums running over.
+#[test]
+fn an_outlandish_jamming_radius_is_held_to_the_maps_scale() {
+    let huge = "100000000000000000000000000000";
+    let data = data_of(&[unit("JAMMER", &format!("RadarDistanceJam={huge}; SonarDistanceJam={huge}; RadarStealthField={huge}; SonarStealthField={huge};"))]);
+    let mut sim = sim_of(data, 2);
+    let jammer = sim.types.id("JAMMER").unwrap();
+    let a = &sim.types.get(jammer).abilities;
+    assert!([a.radar_jam, a.sonar_jam, a.radar_field, a.sonar_field].iter().all(|&r| r > 0 && r <= 1_000_000), "held to a million pixels: {a:?}");
+    sim.spawn_unit(jammer, 0, FxVec3::from_ints(100, 60, 100), 0, true).unwrap();
+    for _ in 0..14 {
+        sim.step(&[]);
+    }
+    let far = FxVec3::from_ints(1000, 0, 1000);
+    for bit in [crate::vision::RADAR_JAM, crate::vision::SONAR_JAM, crate::vision::RADAR_STEALTH, crate::vision::SONAR_STEALTH] {
+        assert!(sim.vision.flags_at(0, far) & bit != 0, "all the map covered ({bit})");
+    }
 }

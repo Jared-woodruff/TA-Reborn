@@ -476,16 +476,22 @@ impl Abilities {
         });
         Abilities {
             toggle: toggle.filter(|t| t.weapons.iter().any(Option::is_some)),
-            // (Whole pixels, as TA's jamming always was: `as i64` of its file's number.)
-            radar_jam: u.radar_jam as i64,
-            sonar_jam: u.sonar_jam as i64,
-            radar_field: u.radar_stealth_field as i64,
-            sonar_field: u.sonar_stealth_field as i64,
+            radar_jam: field_px(u.radar_jam),
+            sonar_jam: field_px(u.sonar_jam),
+            radar_field: field_px(u.radar_stealth_field),
+            sonar_field: field_px(u.sonar_stealth_field),
             remote_view: (u.remote_view_radius > 0.0).then(|| RemoteView { radius: Fx::from_f64(u.remote_view_radius), energy: per_tick(u.remote_view_energy) }),
             aura: Aura::of(u.regen_aura_radius, u.regen_aura_rate, u.regen_aura_share),
             shield: Shield::of(u.shield.as_ref()),
         }
     }
+}
+
+/// A jamming or stealth field's radius as the vision grid stamps it: whole pixels, as TA's jamming
+/// always was (`as i64` of its file's number), a mod's outlandish number held to a million, far
+/// wider than any map (the grid's sums then stay in range).
+fn field_px(radius: f64) -> i64 {
+    radius.clamp(0.0, 1.0e6) as i64
 }
 
 /// One of a factory's ways out (`ta_data::ExitDef`), compiled: where it leads (pixels from the
@@ -604,10 +610,10 @@ fn compile_enhancements(u: &UnitDef, data: &GameData) -> (Vec<Enhancement>, Vec<
                 stealth: e.stealth,
                 abilities: Abilities {
                     toggle: None,
-                    radar_jam: e.radar_jam as i64,
-                    sonar_jam: e.sonar_jam as i64,
-                    radar_field: e.radar_stealth_field as i64,
-                    sonar_field: e.sonar_stealth_field as i64,
+                    radar_jam: field_px(e.radar_jam),
+                    sonar_jam: field_px(e.sonar_jam),
+                    radar_field: field_px(e.radar_stealth_field),
+                    sonar_field: field_px(e.sonar_stealth_field),
                     remote_view: (e.remote_view_radius > 0.0).then(|| RemoteView { radius: Fx::from_f64(e.remote_view_radius), energy: per_tick(e.remote_view_energy) }),
                     aura: Aura::of(e.regen_aura_radius, e.regen_aura_rate, e.regen_aura_share),
                     shield: Shield::of(e.shield.as_ref()),

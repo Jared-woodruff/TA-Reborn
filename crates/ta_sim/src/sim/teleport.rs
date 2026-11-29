@@ -2,13 +2,14 @@
 //! enhancement's: `ta_data::TeleportDef`; Supreme Commander's commanders' Personal Teleporter).
 //! Given [`Order::Teleport`], a unit that can teleport stands where it is and pays its charge (the
 //! energy for the way it goes, over its time), as construction pays (`Economy::spend_work`: slowed
-//! by the economy as a build is, nothing paid while there is no energy), its [`Unit::teleport`]
-//! counting the work; paid, it lands on the nearest spot to the place it was sent that it can stand
-//! on (`Sim::drop_spot`; an aircraft at the place itself, as high over the ground as it was), and
-//! [`SimEvent::Teleported`] tells the interface, which shows it go and come at both ends. The order
-//! taken off its orders (Stop, another order not queued after it) calls the charge off: what was
-//! paid is spent. A place with nowhere to stand within a few cells fails the order, before the
-//! charge and as it lands. Anywhere on the map: it has no range. A building does not teleport.
+//! as a build is short of energy, not of metal, which it costs none of; nothing paid while there is
+//! no energy), its [`Unit::teleport`] counting the work; paid, it lands on the nearest spot to the
+//! place it was sent that it can stand on (`Sim::drop_spot`; an aircraft at the place itself, as
+//! high over the ground as it was), and [`SimEvent::Teleported`] tells the interface, which shows
+//! it go and come at both ends. The order taken off its orders (Stop, another order not queued
+//! after it) calls the charge off: what was paid is spent. A place with nowhere to stand within a
+//! few cells fails the order, before the charge and as it lands. Anywhere on the map: it has no
+//! range. A building does not teleport.
 //!
 //! [`Order::Teleport`]: crate::unit::Order::Teleport
 //! [`Unit::teleport`]: crate::unit::Unit::teleport
@@ -124,7 +125,9 @@ impl Sim {
         self.stop(id);
         let e = &mut self.players[owner as usize].economy;
         let full = TICK_WORK.min(charge.total.saturating_sub(charge.work));
-        let factor = e.build_factor;
+        // (Its pace the energy's alone, as a resurrection's: a shortage of metal for other building
+        // does not slow it. Its share of the energy asked for, never more than the store holds.)
+        let factor = if charge.energy > Fx::ZERO && e.energy_demand > Fx::ZERO { e.energy / e.energy_demand } else { Fx::ONE };
         let paid = e.spend_work(charge.work, charge.total, full, Fx::ZERO, charge.energy, factor);
         let charge = Charge { work: charge.work + paid, ..charge };
         if charge.work < charge.total {

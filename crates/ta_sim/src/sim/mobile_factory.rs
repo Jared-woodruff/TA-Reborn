@@ -21,7 +21,8 @@ use super::{Sim, queue_order};
 
 impl Sim {
     /// A factory that moves, its production for the tick (`update_factory` hands it over): the unit
-    /// on it built on, or let go once done; else the next in its queue started on it.
+    /// on it built on, or let go once done; else the next in its queue started on it. Nothing while
+    /// its orders have it at work in the field.
     pub(super) fn update_mobile_factory(&mut self, id: UnitId, t: &UnitType) {
         let types = self.types.clone();
         let Some(f) = self.unit(id) else { return };
@@ -30,10 +31,15 @@ impl Sim {
             return;
         }
         if let Some(job) = f.build {
-            let Some(target) = self.unit(job.target).filter(|p| !p.dead && p.factory == Some(id)) else {
+            let Some(target) = self.unit(job.target).filter(|p| !p.dead) else {
                 self.finish_build_job(id);
                 return;
             };
+            // (Work in the field is its orders': what a unit it guards builds, a repair, a reclaim, a
+            // capture. The unit on it waits till that is done.)
+            if target.factory != Some(id) {
+                return;
+            }
             if target.is_complete() {
                 self.release_product(id, t, job.target);
             } else {
@@ -82,7 +88,7 @@ impl Sim {
 
     /// Whether `target` is the unit `id` builds on itself (a factory that moves).
     pub(super) fn built_on(&self, id: UnitId, target: UnitId) -> bool {
-        self.unit(target).is_some_and(|p| p.factory == Some(id) && p.carried_by == Some(id))
+        self.unit(target).is_some_and(|p| !p.dead && p.factory == Some(id) && p.carried_by == Some(id))
     }
 
     /// Where a factory that moves builds (its build piece, else its middle), now.
@@ -97,7 +103,8 @@ impl Sim {
     fn release_product(&mut self, id: UnitId, t: &UnitType, product: UnitId) {
         let types = self.types.clone();
         let (Some(f), Some(p)) = (self.unit(id), self.unit(product)) else { return };
-        let pt = types.get(p.type_id);
+        let made = p.type_id;
+        let pt = types.get(made);
         let (heading, rally) = (f.heading, f.rally.clone());
         let air = pt.locomotion == Locomotion::Air;
         // (Behind it, clear of it and all it reaches out with, on the map.)
@@ -132,7 +139,9 @@ impl Sim {
         }
         if let Some(f) = self.unit_mut(id) {
             f.build = None;
-            let done = f.factory_queue.pop_front();
+            // (Its entry, first in the queue: one taken off it as it was done is gone already, and
+            // the next one stays.)
+            let done = if f.factory_queue.front() == Some(&made) { f.factory_queue.pop_front() } else { None };
             if let (true, Some(t)) = (f.factory_repeat, done) {
                 f.factory_queue.push_back(t);
             }
