@@ -1115,11 +1115,22 @@ impl App {
                 state.camera.viewport = Vec2::new(size.width.max(1) as f32, size.height.max(1) as f32);
                 state.apply_benchmark_pass(next);
             }
+            // (The map editor waiting for the battle: back to it, `State::back_to_waiting_editor`.)
+            Loaded::BattleFailed(renderer, error) if self.state.as_ref().is_some_and(|s| s.test_editor.is_some()) => {
+                let state = self.state.as_mut().expect("battle loading state");
+                state.renderer.0 = Some(renderer);
+                let size = state.window.inner_size();
+                state.renderer.resize(size.width, size.height);
+                log::warn!("battle load failed: {error:#}");
+                state.back_to_waiting_editor(&format!("{error:#}"));
+            }
             Loaded::BattleFailed(renderer, error) => {
                 let state = self.state.as_mut().expect("battle loading state");
                 state.renderer.0 = Some(renderer);
                 let size = state.window.inner_size();
                 state.renderer.resize(size.width, size.height);
+                // (The battle being left, if it was one, is kept now: nothing comes back to it.)
+                state.archive_replay();
                 if error.is::<ShortOfGraphicsMemory>() {
                     state.menu.failure = Some((SHORT_OF_MEMORY_TITLE, format!("{error:#}")));
                 } else if let Some(not_playable) = error.downcast_ref::<crate::campaign::MissionNotPlayable>() {
@@ -1237,7 +1248,11 @@ impl App {
                         // (The menu's own world, in place of a battlefield that ran short: again in a
                         // moment, the menu drawn meanwhile.)
                         state.backdrop_retry = Some(Instant::now() + std::time::Duration::from_secs(2));
+                    } else if state.test_editor.is_some() {
+                        state.back_to_waiting_editor(ta_ui::i18n::t(SHORT_OF_MEMORY));
                     } else {
+                        // (The battle being left, if it was one, is kept now: nothing comes back to it.)
+                        state.archive_replay();
                         state.menu.failure = Some((SHORT_OF_MEMORY_TITLE, ta_ui::i18n::t(SHORT_OF_MEMORY).to_string()));
                         state.game.paused = true;
                         state.screen = Screen::Menu;
@@ -2942,6 +2957,11 @@ impl State {
                     self.game.profile_progress.resume(id.clone(), *disqualified);
                 }
                 let (end_tick, ticks) = (record.end_tick, record.ticks.iter().cloned().collect());
+                // (A saved game's next autosave at the next five minutes of battle past where it was
+                // saved: not on its first frame live, over the rolling file another battle wrote.)
+                if resume {
+                    self.autosave.saved(end_tick);
+                }
                 // (A saved game's constructors on duty, put back once it has caught up.)
                 let duties = if resume { record.duties.clone() } else { Vec::new() };
                 // Replays keep their record to start over from when seeking backwards.
@@ -3039,6 +3059,7 @@ impl State {
                     self.game.rejoined_at = Some(resume_at_tick);
                 }
                 self.game.net = Some(session);
+                self.game.networked = true;
                 self.game.player_name = self.menu.connect.name.clone();
                 self.game.chatter = None;
                 self.game.speed = 1.0;
@@ -3103,9 +3124,8 @@ impl State {
                 self.menu.page = crate::menu::Page::Campaign;
             }
             Transition::StartGame(setup) => {
-                if self.screen == Screen::Playing {
-                    self.archive_replay();
-                }
+                // (The battle it replaces, if it is to be kept and was not, whatever the screen.)
+                self.archive_replay();
                 self.autosave = Default::default();
                 self.match_xp = 0;
                 self.unlock_picture = None;
@@ -7192,9 +7212,11 @@ fn in_game_overlays(
     }
     // Multiplayer: without the host no more ticks come; say so and offer the way out.
     if let Some(net) = game.net.as_ref().filter(|n| n.host_lost && game.outcome.is_none()) {
-        // The host left; or it went on without us, or our connection failed: then we may come
-        // back (the address and credential kept for it).
-        let rejoin = net.rejoin_address.clone().filter(|_| net.dropped || net.link_failed);
+        // The host left; or it went on without us, or our connection failed: then a player may
+        // come back (the address and credential kept for it). Not a spectator: the host lets only
+        // players back into a battle under way, to their armies (`ta_net::Session::come_back`).
+        let watching = game.setup.local_player.is_none();
+        let rejoin = net.rejoin_address.clone().filter(|_| (net.dropped || net.link_failed) && !watching);
         let subtitle = if net.dropped {
             ta_ui::i18n::n("THE HOST WENT ON WITHOUT YOU")
         } else if net.link_failed {
@@ -7205,7 +7227,9 @@ fn in_game_overlays(
         let page = Panel::new("CONNECTION LOST").subtitle(subtitle).width(460.0).accent(RED);
         panel::modal_within(ctx, "host_lost", page, false, room, |ui| {
             // (A failed link may be the host's: it may have stopped too.)
-            let message = if net.dropped {
+            let message = if watching && (net.dropped || net.link_failed) {
+                ta_ui::i18n::t("A spectator cannot come back to a battle under way, so you cannot watch the rest of this one.")
+            } else if net.dropped {
                 ta_ui::i18n::t("The battle goes on without you. Come back within a minute and your army is still yours.")
             } else if net.link_failed {
                 ta_ui::i18n::t("If the battle goes on without you, come back within a minute and your army is still yours.")
@@ -8900,6 +8924,16 @@ impl State {
         }
     }
 
+    /// A battle that could not start while the map editor waits for one (TEST PLAY, or a test
+    /// battle's replay): back to the editor, which says why. (Left waiting, the menu came up
+    /// instead, and every battle after went home to the editor as its test.)
+    fn back_to_waiting_editor(&mut self, error: &str) {
+        if let Some(editor) = self.test_editor.as_mut() {
+            editor.message(ta_ui::i18n::tf("The battle could not start: {error}", &[("error", &error)]), true);
+        }
+        self.pending = Some(Transition::ResumeEditor);
+    }
+
     fn archive_replay(&mut self) {
         self.checkpoint_profile(true);
         self.flush_progress(true);
@@ -8909,13 +8943,16 @@ impl State {
         }
         let g = &self.game;
         // Demo scripts place units outside the order stream, so they cannot be replayed. (A
-        // player who lost and watched on is a spectator, but it was their battle: kept.)
-        if !g.keeps_replay() || !self.script.is_empty() {
+        // player who lost and watched on is a spectator, but it was their battle: kept.) Once: a
+        // battle whose way out failed is kept then, and is still the one there until another
+        // takes its place.
+        if !g.keeps_replay() || g.replay_kept || !self.script.is_empty() {
             return;
         }
         let Some(ticks) = g.record.snapshot() else { return };
         let title = record_title(g, &self.assets);
         let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g);
+        self.game.replay_kept = true;
         match record.write() {
             Ok(p) => log::info!("replay saved to {}", p.display()),
             Err(e) => {
@@ -8930,7 +8967,7 @@ impl State {
     /// fail loudly). Where it was written.
     fn keep_crashed_battle(&self) -> Option<std::path::PathBuf> {
         let g = &self.game;
-        if self.screen != Screen::Playing || self.benchmark.is_some() || !g.keeps_replay() || !self.script.is_empty() {
+        if self.screen != Screen::Playing || self.benchmark.is_some() || !g.keeps_replay() || g.replay_kept || !self.script.is_empty() {
             return None;
         }
         let ticks = g.record.snapshot()?;
