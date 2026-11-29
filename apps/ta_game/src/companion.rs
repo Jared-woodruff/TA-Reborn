@@ -166,8 +166,21 @@ impl Companion {
         let handed = Instant::now();
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&gpu.device, &self.config);
+                None
+            }
+            // (A lost surface configured again stays lost: one made again from the window, the
+            // lost one gone before it is configured, as the battle's own, `Gpu::acquire`.)
+            wgpu::CurrentSurfaceTexture::Lost => {
+                match gpu.instance.create_surface(self.window.clone()) {
+                    Ok(surface) => {
+                        self.surface = surface;
+                        self.surface.configure(&gpu.device, &self.config);
+                        log::warn!("companion screen: its surface was lost and has been made again");
+                    }
+                    Err(e) => log::error!("companion screen: its surface was lost and could not be made again: {e}"),
+                }
                 None
             }
             other => {

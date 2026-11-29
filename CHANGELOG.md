@@ -401,6 +401,17 @@
   0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8 and 10), and from a speed between them (a battle started at
   the settings' 1.25, say) go to the next one their way. The GAME SPEED setting is the speed
   single-player battles start at; the keys change the battle under way.
+- On TA Reborn's maps in space (Rift Belt, Lagrange Station, Starfall Expanse), a building by a
+  rock's edge turned the void round it into ground for the rest of the battle, a dark shelf hiding
+  the stars and the planet beneath; raising or lowering the ground by a rock's edge in the map
+  editor did the same, and dropped the rock's edge to the void's own depth. The void stays open
+  now, and the rock ends in its slab over the stars.
+- In the map editor, changing the map's world to or from a metal, urban or space one draws its
+  ground again, but the hills' shadows and what is laid over the ground kept the old ground's
+  heights until the heights were next edited; they follow the new ground at once now.
+- When the graphics driver lost the window's drawing surface, the game set the lost one up again,
+  which never works: on Vulkan the window stayed frozen or black. It now makes the window a new
+  surface (the loading screen's too, and the companion screen its own) and draws on.
 
 ## 1.0.9 — 2026-11-23
 

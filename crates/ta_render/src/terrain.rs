@@ -481,6 +481,27 @@ fn update_float_mips(levels: &mut [(u32, u32, Vec<f32>)], channels: usize, rect:
     rects
 }
 
+/// Writes the drawn heights of the vertices of `rect` (`[x0, z0, x1, z1)` of `display`, `width`
+/// a row) into the heightmap's levels (level 0 as [`height_texels`] lays it out) and filters the
+/// coarser ones again; the rectangle changed at each level. The cells left out in space keep
+/// their [`VOID_MARK`]: which they are is the map's void, not its heights (see
+/// [`TerrainGpu::redraw`]).
+fn update_height_mips(levels: &mut [(u32, u32, Vec<f32>)], display: &[f32], width: u32, rect: [u32; 4], sea: f32) -> Vec<[u32; 4]> {
+    let [x0, z0, x1, z1] = rect;
+    for z in z0..z1 {
+        for x in x0..x1 {
+            let i = (z * width + x) as usize;
+            let d = display[i];
+            let texel = &mut levels[0].2[i * 2..i * 2 + 2];
+            texel[0] = d / 255.0;
+            if texel[1] != VOID_MARK {
+                texel[1] = if d < sea { 1.0 } else { 0.0 };
+            }
+        }
+    }
+    update_float_mips(levels, 2, rect)
+}
+
 /// `values` as half floats (little-endian), rounded to the nearest.
 /// The heightmap's floats (a height over 255, the under-sea mark) as half-precision bits, each
 /// the largest half not above it: a half holds a height to 0.12 units at worst (heights from 128
@@ -1148,37 +1169,23 @@ impl TerrainGpu {
                 self.field.heights[i] = heights[i];
             }
         }
-        // The drawn heights change as far as the smoothing reaches (see terrain_surface.rs):
-        // `DRAWN_REACH` cells round the change, computed over twice that.
-        let grow = |n: u32| [x0.saturating_sub(n), z0.saturating_sub(n), (x1 + n).min(w), (z1 + n).min(h)];
-        let [ix0, iz0, ix1, iz1] = grow(DRAWN_REACH);
-        let outer = grow(2 * DRAWN_REACH);
-        let ow = outer[2] - outer[0];
-        let window: Vec<u8> = (outer[1]..outer[3]).flat_map(|z| self.field.heights[(z * w + outer[0]) as usize..(z * w + outer[2]) as usize].iter().copied()).collect();
-        let drawn = crate::terrain_surface::display_heights(ow, outer[3] - outer[1], &window, sea, self.edit.built);
+        // The drawn heights change as far as the smoothing reaches (see `drawn_around`).
+        let void = self.edit.space.then_some(&self.edit.void[..]);
+        let (changed, drawn) = drawn_around(w, h, &self.field.heights, sea, self.edit.built, void, [x0, z0, x1, z1]);
+        let [ix0, iz0, ix1, iz1] = changed;
         // (Under the pads, if any, the ground without them: they are laid on it again.)
         let natural = match self.pads.natural_mut() {
             Some(natural) => natural,
             None => &mut self.field.display,
         };
+        let cw = (ix1 - ix0) as usize;
         for z in iz0..iz1 {
-            for x in ix0..ix1 {
-                let (i, j) = ((z * w + x) as usize, ((z - outer[1]) * ow + x - outer[0]) as usize);
-                natural[i] = drawn[j];
-            }
+            let at = (z * w + ix0) as usize;
+            natural[at..at + cw].copy_from_slice(&drawn[(z - iz0) as usize * cw..][..cw]);
         }
-        let changed = [ix0, iz0, ix1, iz1];
         self.pads.apply(changed.map(|v| v as i32), &mut self.field.display);
         let e = &mut self.edit;
-        for z in iz0..iz1 {
-            for x in ix0..ix1 {
-                let i = (z * w + x) as usize;
-                let d = self.field.display[i];
-                e.height_mips[0].2[i * 2] = d / 255.0;
-                e.height_mips[0].2[i * 2 + 1] = if d < sea { 1.0 } else { 0.0 };
-            }
-        }
-        for (level, rect) in update_float_mips(&mut e.height_mips, 2, changed).into_iter().enumerate() {
+        for (level, rect) in update_height_mips(&mut e.height_mips, &self.field.display, w, changed, sea).into_iter().enumerate() {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, rect);
         }
         // (The occlusion of the relief, from TA's heights, reaches further than the change; the
@@ -1211,25 +1218,28 @@ impl TerrainGpu {
     }
 
     /// Draws the ground as a metal or urban world's (`built`: walls and terraces built square,
-    /// smoothed less, see terrain_surface.rs) or as any other world's.
-    pub fn set_built(&mut self, queue: &wgpu::Queue, built: bool) {
+    /// smoothed less, see terrain_surface.rs) or as any other world's. Whether it was drawn again
+    /// (the ground map every pass reads is then to be filled again).
+    pub fn set_built(&mut self, queue: &wgpu::Queue, built: bool) -> bool {
         if self.edit.built == built {
-            return;
+            return false;
         }
         self.edit.built = built;
         self.redraw(queue);
+        true
     }
 
     /// Whether the map is a world in space: its void cells drawn as nothing (the sky showing
     /// through), the rocks' edges as a slab [`VOID_SLAB`] thick, rather than as their painting
-    /// (the classic view still draws that).
-    pub fn set_space(&mut self, queue: &wgpu::Queue, space: bool) {
+    /// (the classic view still draws that). Whether it was drawn again (as [`Self::set_built`]).
+    pub fn set_space(&mut self, queue: &wgpu::Queue, space: bool) -> bool {
         let space = space && self.edit.void.iter().any(|&v| v);
         if self.edit.space == space {
-            return;
+            return false;
         }
         self.edit.space = space;
         self.redraw(queue);
+        true
     }
 
     /// The drawn heights made again from the map's (as built and in space or not), and
@@ -1327,15 +1337,7 @@ impl TerrainGpu {
         }
         let sea = self.field.sea_level;
         let e = &mut self.edit;
-        for z in z0..z1 {
-            for x in x0..x1 {
-                let i = (z * w + x) as usize;
-                let d = self.field.display[i];
-                e.height_mips[0].2[i * 2] = d / 255.0;
-                e.height_mips[0].2[i * 2 + 1] = if d < sea { 1.0 } else { 0.0 };
-            }
-        }
-        for (level, r) in update_float_mips(&mut e.height_mips, 2, rect).into_iter().enumerate() {
+        for (level, r) in update_height_mips(&mut e.height_mips, &self.field.display, w, rect, sea).into_iter().enumerate() {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, r);
         }
         let shore_rect = [x0.saturating_sub(3), z0.saturating_sub(3), (x1 + 3).min(w), (z1 + 3).min(h)];
@@ -1536,6 +1538,36 @@ fn occlusion_around(width: u32, height: u32, heights: &[u8], rect: [u32; 4]) -> 
     (out, values)
 }
 
+/// The drawn heights round a change to cells `rect` of a `width` × `height` heightmap (TA's
+/// `heights`, drawn as [`TerrainGpu::redraw`] draws the whole map: `built` or not, and in space
+/// with the map's `void` cells): the vertices whose drawn heights can change, and their heights
+/// row by row, equal to drawing the whole map again. A height reaches [`DRAWN_REACH`] cells (in
+/// space a cell further: the void beside a rock is drawn a slab under it, see [`space_ground`]),
+/// so the vertices that far round the change are drawn again, from a window as far again round
+/// them (at the map's edges the window stops there, clamping as the whole map's drawing does).
+fn drawn_around(width: u32, height: u32, heights: &[u8], sea: f32, built: bool, void: Option<&[bool]>, rect: [u32; 4]) -> ([u32; 4], Vec<f32>) {
+    let reach = DRAWN_REACH + void.is_some() as u32;
+    let grow = |[x0, z0, x1, z1]: [u32; 4]| [x0.saturating_sub(reach), z0.saturating_sub(reach), (x1 + reach).min(width), (z1 + reach).min(height)];
+    let out = grow(rect);
+    let win = grow(out);
+    let (ww, wh) = (win[2] - win[0], win[3] - win[1]);
+    let row = |z: u32| (z * width + win[0]) as usize..(z * width + win[2]) as usize;
+    let window: Vec<u8> = (win[1]..win[3]).flat_map(|z| heights[row(z)].iter().copied()).collect();
+    let mut drawn = crate::terrain_surface::display_heights(ww, wh, &window, sea, built);
+    if let Some(void) = void {
+        // (Which cells are left out does not change with the heights: the heightmap keeps its
+        // marks, see `update_height_mips`.)
+        let void: Vec<bool> = (win[1]..win[3]).flat_map(|z| void[row(z)].iter().copied()).collect();
+        space_ground(&mut drawn, &void, ww as usize, wh as usize);
+    }
+    let ow = (out[2] - out[0]) as usize;
+    let mut values = Vec::with_capacity(ow * (out[3] - out[1]) as usize);
+    for z in out[1]..out[3] {
+        let at = ((z - win[1]) * ww + out[0] - win[0]) as usize;
+        values.extend_from_slice(&drawn[at..at + ow]);
+    }
+    (out, values)
+}
 
 /// Uploads `packed`, the texels of `rect` (x0, y0, x1, y1) row by row, `bytes` per texel.
 fn write_packed(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, rect: [u32; 4], packed: &[u8], bytes: u32) {
@@ -1702,6 +1734,38 @@ mod space_tests {
         // Left out: the cells whose corners are all void (none touching the rock).
         assert!(marks[0] && !marks[w + 1] && !marks[2 * w + 2] && !marks[3 * w + 3]);
         assert!(marks[5 * w + 5] && marks[4 * w]);
+    }
+
+    /// A building by a rock's edge in space: the ground its pad levels goes to the heightmap as
+    /// drawing the whole map again with the pad draws it, and the void round it stays nothing
+    /// (its cells' marks kept), not ground.
+    #[test]
+    fn a_building_by_a_rock_s_edge_in_space_leaves_the_void_round_it_out() {
+        // A 24 x 24 map: a rock at 100 west of x = 12, the void east of it.
+        let (w, h) = (24u32, 24u32);
+        let void: Vec<bool> = (0..w * h).map(|i| i % w >= 12).collect();
+        let mut drawn: Vec<f32> = void.iter().map(|&v| if v { 0.0 } else { 100.0 }).collect();
+        let marks = space_ground(&mut drawn, &void, w as usize, h as usize);
+        // The heightmap's levels as `TerrainGpu::redraw` makes them.
+        let levels_of = |display: &[f32]| {
+            let mut texels = height_texels(display, 0.0);
+            for (i, _) in marks.iter().enumerate().filter(|&(_, &m)| m) {
+                texels[i * 2 + 1] = VOID_MARK;
+            }
+            float_mips(w, h, 2, &texels)
+        };
+        let mut levels = levels_of(&drawn);
+        // A building of 3 x 3 cells against the rock's edge, its base 4 over the rock: the bank
+        // round its pad reaches out over the void.
+        let mut pads = crate::terrain_pads::Pads::new(w, h, 0.0);
+        let mut display = drawn.clone();
+        let reach = pads.add(&display, GroundPad { cells: [8, 10, 11, 13], height: 104.0, tick: 0 }).expect("a pad laid");
+        pads.apply(reach, &mut display);
+        assert!(display != drawn, "the pad levels the ground");
+        let reach = reach.map(|v| v as u32);
+        assert!(marks[(12 * w + 14) as usize] && reach[0] <= 14 && 14 < reach[2], "a cell left out lies in the pad's reach");
+        update_height_mips(&mut levels, &display, w, reach, 0.0);
+        assert!(levels == levels_of(&display), "the heightmap as drawing the whole map again with the pad makes it");
     }
 }
 
@@ -2126,6 +2190,50 @@ mod edit_tests {
                 }
             }
             heights = edited;
+        }
+    }
+
+    #[test]
+    fn the_ground_drawn_round_a_change_equals_the_whole_map_drawn_again() {
+        let (w, h) = (96u32, 80u32);
+        let hills: Vec<u8> = (0..w * h).map(|i| ((((i % w) as f32 * 0.21).sin() + ((i / w) as f32 * 0.17).cos()) * 50.0 + 110.0) as u8).collect();
+        // In space: a rock west of x = 48 (a hole in it) in the void.
+        let void: Vec<bool> = (0..w * h).map(|i| (i % w) >= 48 || ((20..26).contains(&(i % w)) && (50..55).contains(&(i / w)))).collect();
+        for (space, built) in [(false, false), (false, true), (true, false)] {
+            let void = space.then_some(&void[..]);
+            // As `TerrainGpu::redraw` draws it.
+            let whole = |heights: &[u8]| {
+                let mut drawn = crate::terrain_surface::display_heights(w, h, heights, 0.0, built);
+                if let Some(void) = void {
+                    space_ground(&mut drawn, void, w as usize, h as usize);
+                }
+                drawn
+            };
+            let mut heights = hills.clone();
+            // By the rock's edge, in the void beside it, at the map's corners.
+            for rect in [[40u32, 30, 48, 38], [48, 10, 52, 14], [0, 0, 6, 5], [90, 70, 96, 80]] {
+                let before = whole(&heights);
+                let mut edited = heights.clone();
+                for z in rect[1]..rect[3] {
+                    for x in rect[0]..rect[2] {
+                        edited[(z * w + x) as usize] = 250;
+                    }
+                }
+                let after = whole(&edited);
+                let (out, values) = drawn_around(w, h, &edited, 0.0, built, void, rect);
+                let inside = |x: u32, z: u32| x >= out[0] && x < out[2] && z >= out[1] && z < out[3];
+                for z in 0..h {
+                    for x in 0..w {
+                        let i = (z * w + x) as usize;
+                        if inside(x, z) {
+                            assert_eq!(values[((z - out[1]) * (out[2] - out[0]) + x - out[0]) as usize], after[i], "drawn again at ({x}, {z}) for {rect:?}, in space {space}");
+                        } else {
+                            assert_eq!(before[i], after[i], "({x}, {z}) is out of reach of {rect:?}, in space {space}");
+                        }
+                    }
+                }
+                heights = edited;
+            }
         }
     }
 }

@@ -872,7 +872,7 @@ fn ray_trace_buffer_sizes_fit(vertices: u64, indices: u64, binding_limit: u64) -
 }
 
 impl Renderer {
-    pub fn new(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> anyhow::Result<Self> {
+    pub fn new(window: impl wgpu::DisplayAndWindowHandle + 'static, width: u32, height: u32) -> anyhow::Result<Self> {
         Self::with_gpu(Gpu::new(window, width, height, true, false)?, width, height, RendererOptions::default())
     }
 
@@ -2333,8 +2333,13 @@ impl Renderer {
         // (A world in space: its void cells drawn as nothing, the sky showing through.)
         let space = self.world_sky.space > 0.0;
         if let Some(t) = self.terrain.as_mut() {
-            t.set_built(&self.gpu.queue, built);
-            t.set_space(&self.gpu.queue, space);
+            let built_again = t.set_built(&self.gpu.queue, built);
+            let space_again = t.set_space(&self.gpu.queue, space);
+            // (The ground drawn again, as the map editor's change of world draws it: the ground
+            // map every pass reads is filled again, as after its edits, `heights_changed`.)
+            if built_again || space_again {
+                self.terrain_shadow.heights_changed(t.field.highest());
+            }
             // (TA's hair-like strands over its hills painted over: Reborn style, on the worlds
             // where they are hatching.)
             t.set_strands(&self.gpu.queue, self.art_style_reborn && self.ground_strands && self.strands_view);
