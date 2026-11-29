@@ -11,7 +11,9 @@ binary content returns a format error rather than attempting the declared alloca
 These limits also bound repeated pointers to the same underlying bytes:
 
 * HPI directories: 64 MiB decoded/indexing budget, 32 levels, 100,000 directory nodes, no shared/cyclic directory
-  nodes or unsafe path components. Whole HPI files and loose VFS reads: 256 MiB.
+  nodes or unsafe path components (names are Windows-1252, a character a byte: C0's control
+  characters and DEL are refused, 0x80 to 0x9F are letters, ’ – € and the rest). Whole HPI
+  files and loose VFS reads: 256 MiB.
   Compressed chunks: at most 128 KiB stored and 64 KiB decoded; decoders cannot expand
   beyond the chunk's declared output length.
 * GAF decoded whole (`Gaf::parse`): 16 million pixels per frame and 256 MiB aggregate
@@ -19,9 +21,10 @@ These limits also bound repeated pointers to the same underlying bytes:
   weapons' explosions and the mod validator): frame headers within the same 256 MiB; each
   frame and layer decoded costs its pixels, every time it is read, from an allowance of
   256 Mi pixels or 16 a byte of the file if more (a tiny file listing one huge empty frame
-  thousands of times stops there); a reduced frame is at most 2048 texels a side, and while a
-  frame is read the reader holds one of its rows and one row per depth of layers, never the
-  frame. PCX: 16 million pixels and 64 MiB decoded scanlines.
+  thousands of times stops there); a reduced frame is at most 2048 texels a side; a frame is
+  made of at most 65,535 layers in all, each counted every time it is listed; and while a frame
+  is read the reader holds a node per layer, one of its rows and one row per depth of layers,
+  never the frame. PCX: 16 million pixels and 64 MiB decoded scanlines.
 * 3DO: 1,024 pieces, 64 child levels and 128 MiB decoded tables/texture names; repeated
   piece offsets are rejected. COB: 1,024 pieces, 65,536 functions, 4,096 static variables,
   and 64 MiB code/function-name budget. Binary names are at most 4,096 bytes.
@@ -31,7 +34,8 @@ These limits also bound repeated pointers to the same underlying bytes:
   their entire subtree; parsing resumes after the matching brace. Their entries are
   never promoted into an outer section.
 * Mod installation rejects symlinks and Windows reparse points, more than 64 directory
-  levels, more than 100,000 filesystem entries, and more than 8 GiB of extracted files.
+  levels, more than 100,000 filesystem entries, and more than 8 GiB of extracted files
+  (`package::install_made`, for content the launcher made itself, keeps the first two only).
   External unpackers receive an empty destination; their own extraction protections
   remain required. HPI extraction rejects linked output paths and replaces files
   atomically so preexisting hard links cannot redirect writes.

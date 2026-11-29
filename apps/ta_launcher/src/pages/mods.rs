@@ -868,7 +868,7 @@ impl LauncherApp {
                 let blocked = self.removal_blocked_for(&item.id);
                 let held = self.game_running().then(|| t("Close the game first: it may be using this mod."))
                     .or_else(|| self.mods.in_game_folder(&item.id).then(|| t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")));
-                if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, !self.offline, blocked, held) {
+                if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, !self.offline, self.game_running(), blocked, held) {
                     actions.push(match action {
                         CardAction::Get => Action::GetMod(entry.id),
                         CardAction::Cancel => Action::CancelInstall(entry.id.into()),

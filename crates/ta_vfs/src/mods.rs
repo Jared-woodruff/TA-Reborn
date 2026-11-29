@@ -554,7 +554,7 @@ fn implicit_renames(path: &Path, kind: &ModKind) -> BTreeMap<String, String> {
                 add(crate::package::archive_contents(&archive).unwrap_or_default());
             }
             let mut loose = Vec::new();
-            if crate::collect_files(path, path, true, &mut loose).is_ok() {
+            if rename_folders(path).iter().try_for_each(|folder| crate::collect_files(path, folder, false, &mut loose)).is_ok() {
                 let mut found = crate::package::Contents::new();
                 for file in loose {
                     crate::package::count_content(&mut found, &crate::normalize(&file.to_string_lossy()));
@@ -566,9 +566,26 @@ fn implicit_renames(path: &Path, kind: &ModKind) -> BTreeMap<String, String> {
     crate::package::detected_renames(&contents, &BTreeSet::new())
 }
 
-/// A stamp of what [`implicit_renames`] reads: an archive's size and time; a folder's time, and
-/// the name, size and time of every file below it, as it reads them all (a file renamed deep in
-/// one of its folders changes what it holds, and neither the folder nor those above it).
+/// The top folders of a folder mod whose loose files [`implicit_renames`] reads
+/// ([`crate::package::rename_matters`]), links left aside. Nothing else the folder holds plays a
+/// part, so nothing else is walked: a folder of another game's files (the extra mods folder
+/// pointed at a library of games) was walked whole, every file of it, at each look through the
+/// mods, on the launcher's interface thread.
+fn rename_folders(path: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(path) else { return Vec::new() };
+    let mut folders: Vec<PathBuf> = entries.flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(|name| crate::package::rename_matters(&name.to_ascii_lowercase())))
+        .map(|entry| entry.path())
+        .filter(|folder| std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir() && !crate::is_link(&meta)))
+        .collect();
+    folders.sort();
+    folders
+}
+
+/// A stamp of what [`implicit_renames`] reads: an archive's size and time; a folder's time, the
+/// size and time of the archives at its top, and the name, size and time of every file below the
+/// folders it walks ([`rename_folders`]), as it reads them all (a file renamed deep in one of
+/// those changes what it holds, and neither that folder nor those above it).
 type RenameStamp = Vec<(String, u64, Option<std::time::SystemTime>)>;
 
 /// Files a folder's stamp takes in at most: beyond, it is read as it is, every time.
@@ -585,10 +602,14 @@ fn rename_stamp(path: &Path, kind: &ModKind) -> Option<RenameStamp> {
     let root = std::fs::metadata(path).ok()?;
     let mut stamp = vec![(String::new(), root.len(), root.modified().ok())];
     if *kind == ModKind::Directory {
-        // (Its folders walked, links left aside as the game leaves them, each file stamped from
-        // its folder's listing: no file opened, no archive read.)
+        // (The folders it reads walked, links left aside as the game leaves them, each file
+        // stamped from its folder's listing: no file opened, no archive read.)
         let mut files = Vec::new();
-        let mut pending = vec![path.to_path_buf()];
+        for archive in crate::archive_files(path).ok()? {
+            let meta = std::fs::metadata(&archive).ok()?;
+            files.push((archive.file_name().unwrap_or_default().to_string_lossy().into_owned(), meta.len(), meta.modified().ok()));
+        }
+        let mut pending = rename_folders(path);
         while let Some(dir) = pending.pop() {
             for entry in std::fs::read_dir(&dir).ok()?.flatten() {
                 let Ok(kind) = entry.file_type() else { continue };
@@ -1945,6 +1966,29 @@ mod replacement_tests {
         assert!(renamed(&mods).is_empty(), "nothing of TA's in it yet");
         std::fs::rename(mods.join("deep/unitse/arm/unit.txt"), mods.join("deep/unitse/arm/unit.fbi")).unwrap();
         assert_eq!(renamed(&mods), pairs(&[("unitse", "units")]), "its unit found once renamed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Only the folders that may stand in for TA's, and TA's own of those kinds, are walked for a
+    /// mod without a manifest: the rest of what a folder holds (another game's files, the extra
+    /// mods folder pointed at a library of games) plays no part, and was walked whole at every
+    /// scan. Here a folder nested past what is walked (which once left the mod's folders of its
+    /// own unread) changes nothing.
+    #[test]
+    fn a_folder_without_a_manifest_is_walked_only_where_its_renames_are() {
+        let root = temp("rename_walk");
+        let mods = root.join("mods");
+        let module = mods.join("Game");
+        std::fs::create_dir_all(module.join("unitse")).unwrap();
+        std::fs::write(module.join("unitse/armcom.fbi"), b"escalation").unwrap();
+        let mut deep = module.join("bin");
+        for _ in 0..66 { deep.push("d"); }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("engine.dll"), b"another game's").unwrap();
+        assert_eq!(rename_folders(&module), [module.join("unitse")]);
+        let (found, problems) = scan(&mods);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(found[0].manifest.rename, BTreeMap::from([("unitse".to_string(), "units".to_string())]));
         let _ = std::fs::remove_dir_all(root);
     }
 

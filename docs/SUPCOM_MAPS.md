@@ -26,7 +26,9 @@ The import was an experimental feature (Settings, LAUNCHER: ENABLE EXPERIMENTAL 
   Alliance: GOG's Gold Edition or Steam's), that nothing of it is downloaded or shipped, and
   offers both stores' pages, CHOOSE FOLDER… and LOOK AGAIN. The import checks first that
   the disk has room for them (the maps the pack holds are kept by linking their files, not
-  copying them), and goes on with the dialog closed: the launcher's footer shows how far it has
+  copying them; where they cannot be linked, the mods folder on another drive than the
+  launcher's settings, their size is counted again on each drive they are copied to), and goes
+  on with the dialog closed: the launcher's footer shows how far it has
   got, and a click there opens the dialog again. STOP AFTER THIS MAP ends it once the map in hand
   is made; a map that cannot be written (the disk full) ends it there, said against that map;
   closing the launcher asks first, then ends it at once, the map in hand left out; an update of
@@ -35,9 +37,13 @@ The import was an experimental feature (Settings, LAUNCHER: ENABLE EXPERIMENTAL 
   the launcher finds it (a copy kept in the extra mods folder there; none behind a copy in TA
   Reborn's program folder), and in place of another mod of that id only once the player agrees.
   Importing again makes the maps chosen again and keeps the others; REMOVE MAP PACK removes them
-  all. The pack's `version` is that of the converter that made its oldest map: older than this TA
-  Reborn's (`convert::VERSION`), the Mods page marks it UPDATE, as the dialog marks each map (and
-  says how to update it); it needs the TA Reborn that made it (`requires_reborn`).
+  all. The pack's `version` is that of the converter that made its oldest map, of those whose
+  folder is still in the game's maps or the player's own (one whose folder is gone could never be
+  made again): older than this TA Reborn's (`convert::VERSION`), the Mods page marks it UPDATE,
+  as the dialog marks each map (and says how to update it); it needs the TA Reborn that made it
+  (`requires_reborn`). The pack is installed as content the launcher made itself
+  (`ta_vfs::package::install_made`): not held to a downloaded package's 8 GiB, which a large
+  collection of the player's own maps passes.
   On every tab, a mod of an import's that is installed but turned off is said to be so, with TURN
   ON (as its switch on the Mods page); on the Mods page an import's card shows its kind (MAPS,
   FACTIONS, MUSIC, MENUS) on its banner, the word its name is cut before there.
@@ -197,8 +203,10 @@ copy).
   `Hydrocarbon` (resources), `Blank Marker`s named for the armies (the starts); the armies'
   units (the civilians' walls, buildings and wrecks, `GROUP`s nested); the areas. Winter Duel and
   Fields of Isis limit the battle to an area in their scripts (`SetPlayableArea('AREA_1')`):
-  only that area is made. 25 of the game's scripts carry the call commented out
-  (`--ScenarioFramework.SetPlayableArea(...)`): those maps are made whole.
+  only that area is made (cut at the map's edges: a player's map may name any). 25 of the game's
+  scripts carry the call commented out (`--ScenarioFramework.SetPlayableArea(...)`): those maps
+  are made whole. A marker or a unit at a place that is no number (`1e999`) is none, and one far
+  off the map (farther than the map is across) has nothing placed for it.
 - **The `.scmap`** (`ta_supcom::scmap`), versions 60 (Forged Alliance, and the original game's
   maps re-saved) and 56 (the original game's editor, many of FAF's maps; 60 less the unknown
   float after the minimap's colours and the sky):

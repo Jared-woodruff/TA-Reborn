@@ -145,6 +145,8 @@ What the installer does with a package or a folder:
   ([below](#replacing-the-original-games-archives)).
 - It refuses a package that would unpack to more than 8 GiB or 100,000 files (read from its list
   of contents before anything is unpacked, where the unpacker gives one), or that holds links.
+  (What the launcher makes itself, from your copy of Supreme Commander, is not held to that size:
+  its links are refused all the same.)
 - It writes the mod's `mod.toml`. A package laid out as a mod already keeps its own: its id,
   name, version and dependencies, its comments and keys TA Reborn does not know. Anything else is
   named after its file or folder: its id is the name's letters and digits in lower case
@@ -182,7 +184,7 @@ as TA read them.
 | --- | --- | --- |
 | PROGRAM FOLDER | `mods` in TA Reborn's own folder, beside `ta-reborn.exe` (`Contents/Resources/mods` in the macOS app) | Under Program Files it needs an administrator to change. The launcher never creates it, and does not update or remove the mods in it. |
 | USER FOLDER | `%APPDATA%\TA Reborn\mods` | Where the launcher installs. |
-| EXTRA FOLDER | A folder you choose with **ADD EXTRA FOLDER…** | Optional; **REMOVE EXTRA FOLDER** forgets it. It cannot be TA's own folder. |
+| EXTRA FOLDER | A folder you choose with **ADD EXTRA FOLDER…** | Optional; **REMOVE EXTRA FOLDER** forgets it. It cannot be TA's own folder, nor one where most of the folders are not mods (a library of games: each would be taken for a mod); an empty one is taken. |
 
 When two folders hold a mod of the same id, the first one in this order wins, and the other is
 listed under **PROBLEMS**. A mod folder (with or without a `mod.toml`) or a TA archive put in one of

@@ -72,6 +72,9 @@ pub(super) struct Profiles {
     editor: Option<ProfileEditor>,
     editing: bool,
     pub required: bool,
+    /// A save from the editor failed: from then on it may be closed, whatever else is required (a
+    /// way out where no commander can be made: a disk full, a folder out of reach).
+    save_failed: bool,
     /// The Profile page's tab, and a page asked to be shown (`--show`, the menu).
     pub(super) tab: ProfileTab,
     pub(super) open_page: Option<ProfileTab>,
@@ -96,7 +99,7 @@ impl Profiles {
     pub fn open(root: PathBuf, required: bool) -> Self {
         let mut state = Self { store: None, active: None, list: Vec::new(), unreadable: Vec::new(), career: Career::default(),
             career_file: CareerFile::Unknown, career_stale: false, unlock_due: false, notify_unlocks: false, career_pending: None,
-            error: None, list_error: None, editor: None, editing: false, required, tab: ProfileTab::Overview, open_page: None,
+            error: None, list_error: None, editor: None, editing: false, required, save_failed: false, tab: ProfileTab::Overview, open_page: None,
             view: CareerView::default(), details: None, details_pending: None, details_error: None, confirm_delete: None,
             confirm_fresh: false, natural: false, open_menu: false, toasts: Default::default() };
         let result = (|| -> std::io::Result<()> {
@@ -287,8 +290,10 @@ impl Profiles {
         self.details_error = None;
         let Some(store) = &self.store else { return };
         let result = (|| -> std::io::Result<()> {
-            if let Some(active) = &mut self.active {
-                *active = store.get(&active.id)?;
+            match &mut self.active {
+                Some(active) => *active = store.get(&active.id)?,
+                // (None: the profile list read again, its error kept while it does not read.)
+                None => { store.active()?; }
             }
             Ok(())
         })();
@@ -547,8 +552,8 @@ impl LauncherApp {
         if self.profiles.confirm_delete.is_some() { self.delete_profile_dialog(ctx); return; }
         if self.profiles.confirm_fresh { self.fresh_career_dialog(ctx); return; }
         let game_running = self.game_running();
+        let required = self.profile_editor_required();
         let Some(editor) = &mut self.profiles.editor else { return };
-        let required = self.profiles.active.is_none() && self.profiles.required;
         let width = (ctx.content_rect().width() - 76.0).clamp(180.0, 460.0);
         let panel = Panel::new(if self.profiles.editing { "EDIT PROFILE" } else { "CREATE PROFILE" }).width(width).max_height((ctx.content_rect().height() - 24.0).max(120.0))
             .exit(if required { Exit::None } else { Exit::Close });
@@ -560,6 +565,13 @@ impl LauncherApp {
         });
         if let Some(draft) = response.inner { self.save_profile(draft); }
         else if response.exit && !required { self.profiles.editor = None; }
+    }
+
+    /// Whether the profile editor must be filled in before anything else, with no way to close it:
+    /// a commander is needed and none is chosen. Not while the profile list cannot be read (a
+    /// damaged one, a newer TA Reborn's), where no commander can be made, nor once a save failed.
+    pub(super) fn profile_editor_required(&self) -> bool {
+        self.profiles.active.is_none() && self.profiles.required && self.profiles.error.is_none() && !self.profiles.save_failed
     }
 
     pub(super) fn save_profile(&mut self, draft: ProfileDraft) {
@@ -586,8 +598,13 @@ impl LauncherApp {
             }
         })();
         match result {
-            Ok(id) => { if self.switch_profile(&id) { self.profiles.editor = None; } }
-            Err(error) => if let Some(editor) = &mut self.profiles.editor { editor.error = Some(error); },
+            Ok(id) => {
+                if self.switch_profile(&id) { self.profiles.editor = None; } else { self.profiles.save_failed = true; }
+            }
+            Err(error) => {
+                self.profiles.save_failed = true;
+                if let Some(editor) = &mut self.profiles.editor { editor.error = Some(error); }
+            }
         }
     }
 
@@ -725,6 +742,37 @@ mod tests {
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx), args);
         app.skins.shutdown();
         (root, app, profiles, first, second)
+    }
+
+    /// A profile list that cannot be read (here a newer TA Reborn's) makes no commander: PLAY says
+    /// so rather than opening the editor, and the editor, opened all the same, can be closed; as it
+    /// can once a save failed, where it is otherwise required.
+    #[test]
+    fn an_unreadable_profile_list_never_traps_the_player_in_the_editor() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_profiles_unreadable_list_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("profiles.toml"), "version = 999\n").unwrap();
+        let path = root.join("config.toml");
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--config", path.to_str().unwrap()]);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(egui::Context::default()), args);
+        app.skins.shutdown();
+        app.profiles.required = true;
+        assert!(app.profiles.active.is_none() && app.profiles.error.is_some(), "{:?}", app.profiles.error);
+        app.play(&[]);
+        assert!(app.profiles.editor.is_none(), "PLAY says what is wrong instead of opening the editor");
+        assert!(matches!(&app.game, crate::launch::GameState::Failed(words) if words.starts_with("Your profile could not be read")), "{:?}", app.game);
+        assert!(app.profiles.error.is_some(), "the list read again keeps its error while it does not read");
+        app.profiles.edit(false);
+        assert!(!app.profile_editor_required(), "the editor can be closed");
+        // (Were the error not known, the editor is required until a save fails.)
+        app.profiles.error = None;
+        assert!(app.profile_editor_required());
+        app.save_profile(ProfileDraft { name: "New".into(), motto: String::new(), allegiance: Allegiance::Arm, avatar_png: None, clear_avatar: false });
+        assert!(app.profiles.editor.as_ref().is_some_and(|editor| editor.error.is_some()), "the save fails, and says so");
+        assert!(!app.profile_editor_required(), "the editor can be closed once a save failed");
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1139,6 +1187,27 @@ mod tests {
         app.delete_profile(&second.id, &second.name);
         assert!(profiles.data_dir(&second.id).unwrap().exists());
         assert_eq!(app.profiles.active.as_ref().unwrap().id, second.id);
+        app.skins.shutdown();
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The active commander deleted hands over to the first of the others that can take over: one
+    /// whose settings cannot be read is passed over.
+    #[test]
+    fn deleting_the_active_commander_passes_over_one_who_cannot_take_over() {
+        let (root, mut app, profiles, first, _) = launcher("delete_active_unreadable");
+        profiles.create("Third", Allegiance::Arm, None, &Config::default()).unwrap();
+        app.profiles.refresh();
+        let others: Vec<Profile> = app.profiles.list.iter().filter(|p| p.id != first.id).cloned().collect();
+        assert_eq!(others.len(), 2);
+        let broken = profiles.config_path(&others[0].id).unwrap();
+        std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+        std::fs::write(&broken, "graphics = [[[ broken").unwrap();
+        let first_dir = profiles.data_dir(&first.id).unwrap();
+        app.delete_profile(&first.id, &first.name);
+        assert!(!first_dir.exists(), "the profile's folder is gone");
+        assert_eq!(app.profiles.active.as_ref().unwrap().id, others[1].id, "the next who can takes over");
         app.skins.shutdown();
         drop(app);
         let _ = std::fs::remove_dir_all(root);

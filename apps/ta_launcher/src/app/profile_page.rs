@@ -433,8 +433,10 @@ impl LauncherApp {
         if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), AMBER); return; }
         let Some(store) = self.profiles.store.clone() else { return };
         if self.profiles.active.as_ref().is_some_and(|p| p.id == id) {
-            let Some(next) = self.profiles.list.iter().find(|p| p.id != id).map(|p| p.id.clone()) else { return };
-            if !self.switch_profile(&next) { return; }
+            // (Each of the others in turn, until one takes over: one whose settings cannot be read
+            // is passed over.)
+            let others: Vec<String> = self.profiles.list.iter().filter(|p| p.id != id).map(|p| p.id.clone()).collect();
+            if !others.iter().any(|next| self.switch_profile(next)) { return; }
         }
         let remove = |dir: std::path::PathBuf| if cfg!(test) {
             // (Tests leave this computer's Recycle Bin alone.)

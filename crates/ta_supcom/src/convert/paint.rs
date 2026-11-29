@@ -207,8 +207,10 @@ impl<'a> Painter<'a> {
             }
             let path = d.textures[0].to_ascii_lowercase();
             let side = (d.scale[0].max(d.scale[2]) as f64 * frame.s).ceil().max(1.0) as u32;
-            // (Sides rounded up to a power of two: one decode serves decals of about one size.)
-            let side = side.next_power_of_two();
+            // (Sides rounded up to a power of two: one decode serves decals of about one size. Held
+            // to 65,536 first: a decal's scale may say anything, and a texture is decoded no larger
+            // than it is, `texture`.)
+            let side = side.min(1 << 16).next_power_of_two();
             let image = match images.get(&(path.clone(), side)) {
                 Some(i) => i.clone(),
                 None => {

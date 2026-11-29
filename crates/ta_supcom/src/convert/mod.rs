@@ -279,20 +279,25 @@ mod tests {
         assert_eq!(a, long(1), "the same for every player");
     }
 
+    /// The test's map folder in `dir` (`crate::map::tests::write_map`), and the files it is read
+    /// from: its folder, and the ground's textures in an archive of the game's.
+    fn test_map(dir: &std::path::Path) -> (std::path::PathBuf, Files) {
+        let maps = dir.join("maps");
+        let folder = crate::map::tests::write_map(&maps);
+        let plain = |rgba: [u8; 4]| { let mut b = crate::dds::header(8, 8, 1, None); for _ in 0..64 { b.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]); } b };
+        let names: Vec<String> = (0..10).map(|i| format!("env/evergreen/layers/a{i}_albedo.dds")).collect();
+        let textures: Vec<Vec<u8>> = (0..10).map(|i| plain([40 + i * 10, 120, 60, 255])).collect();
+        let members: Vec<(&str, &[u8], bool)> = names.iter().zip(&textures).map(|(n, t)| (n.as_str(), t.as_slice(), false)).collect();
+        std::fs::write(dir.join("env.scd"), crate::scd::tests::zip(&members)).unwrap();
+        (folder, Files::of(vec![maps], vec![crate::scd::Scd::open(&dir.join("env.scd")).unwrap()]))
+    }
+
     /// A small map converted end to end: its TNT, OTA and features read back as TA Reborn reads
     /// them, and converting it again gives the same bytes.
     #[test]
     fn a_map_converts_and_reads_back_the_same_every_time() {
         let dir = crate::tests::Temp::new("convert");
-        let maps = dir.0.join("maps");
-        let folder = crate::map::tests::write_map(&maps);
-        // The ground's textures, in an archive of the game's.
-        let plain = |rgba: [u8; 4]| { let mut b = crate::dds::header(8, 8, 1, None); for _ in 0..64 { b.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]); } b };
-        let names: Vec<String> = (0..10).map(|i| format!("env/evergreen/layers/a{i}_albedo.dds")).collect();
-        let textures: Vec<Vec<u8>> = (0..10).map(|i| plain([40 + i * 10, 120, 60, 255])).collect();
-        let members: Vec<(&str, &[u8], bool)> = names.iter().zip(&textures).map(|(n, t)| (n.as_str(), t.as_slice(), false)).collect();
-        std::fs::write(dir.0.join("env.scd"), crate::scd::tests::zip(&members)).unwrap();
-        let files = Files::of(vec![maps], vec![crate::scd::Scd::open(&dir.0.join("env.scd")).unwrap()]);
+        let (folder, files) = test_map(&dir.0);
         let map = Map::read(&files, &folder).unwrap();
         let mut palette = Palette::default();
         for (i, c) in palette.colors.iter_mut().enumerate() {
@@ -321,6 +326,26 @@ mod tests {
         let mut alone = map.clone();
         alone.starts.truncate(1);
         assert!(convert(&alone, &files, &templates, &palette, false, &options, &|_| {}).is_err());
+    }
+
+    /// A map whose script limits the battle to an area reaching far past its edges converts as
+    /// the whole map does (the area cut at them), and soon: made of the area as it was, its land
+    /// was a billion world units across, sampled over and over for each of its cells.
+    #[test]
+    fn an_area_past_the_maps_edges_converts_as_the_map() {
+        let dir = crate::tests::Temp::new("convert-area");
+        let (folder, files) = test_map(&dir.0);
+        let palette = Palette::default();
+        let templates = kit::tests::templates();
+        let options = Options::default();
+        std::fs::write(folder.join("TEST_001_script.lua"), "LOG('no area')\n").unwrap();
+        let whole = convert(&Map::read(&files, &folder).unwrap(), &files, &templates, &palette, false, &options, &|_| {}).unwrap();
+        std::fs::write(folder.join("TEST_001_script.lua"), "ScenarioFramework.SetPlayableArea('AREA_1', false)\n").unwrap();
+        std::fs::write(folder.join("test_001_save.lua"), crate::map::tests::SAVE.replace("RECTANGLE( 1, 0, 15, 8 )", "RECTANGLE( 0, 0, 1e9, 1e9 )")).unwrap();
+        let map = Map::read(&files, &folder).unwrap();
+        assert_eq!(map.playable, Some([0.0, 0.0, 16.0, 8.0]));
+        let cut = convert(&map, &files, &templates, &palette, false, &options, &|_| {}).unwrap();
+        assert!(cut.tnt == whole.tnt && cut.ota == whole.ota && cut.features == whole.features);
     }
 
     /// Sizes are rounded as TA's menus round them (Winter Duel's 7.75 by 4.5 is "8 x 5").

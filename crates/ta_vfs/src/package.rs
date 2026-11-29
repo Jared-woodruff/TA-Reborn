@@ -174,7 +174,7 @@ impl Unpacker {
             let message = String::from_utf8_lossy(&complaints).lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim().to_string();
             return Err(failed(message));
         }
-        check_tree(into)?;
+        check_tree(into, max_entries, max_bytes)?;
         let packed = std::fs::metadata(&archive).map_or(0, |m| m.len());
         if packed > 1 << 20 && tree_size(into) < packed / 2 {
             return Err(PackageError::Incomplete { file });
@@ -500,7 +500,12 @@ pub fn is_placeholder(path: &Path) -> bool {
 
 /// Chooses the TA content of an unpacked package; see the module documentation.
 pub fn plan(unpacked: &Path) -> Result<Plan, PackageError> {
-    check_tree(unpacked)?;
+    plan_within(unpacked, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES)
+}
+
+/// [`plan`], the package held to these limits ([`check_tree`]).
+fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Plan, PackageError> {
+    check_tree(unpacked, max_entries, max_bytes)?;
     // Every TA archive in the package (a few levels down), and every TA folder; TA Reborn's own
     // folders apart: they tell a manifest's folder holds data, but never where a package without
     // one has its content (a `Menus/` of an old package's own is not the mod).
@@ -821,6 +826,47 @@ const RENAMABLE: &[(&str, &str, &str)] = &[
     ("download", "download", "tdf"),
 ];
 
+/// Whether a mod's top folder of this name (in lower case) plays a part in the folders found
+/// standing in for TA's ([`detected_renames`]): one that may stand in for one of TA's, or TA's own
+/// of those kinds (beside which none is renamed).
+pub(crate) fn rename_matters(name: &str) -> bool {
+    rename_candidate(name).is_some() || RENAMABLE.iter().any(|(folder, _, _)| *folder == name)
+}
+
+/// Whether `dir`, a top folder of a mod without a manifest, is one of its own standing in for one
+/// of TA's (`unitse` for `units`), as [`detected_renames`] takes one: named like one
+/// ([`rename_candidate`]) and mostly of the kind of file that one holds. Its files are looked at up
+/// to a few thousand, links left aside: another game's folder named so (a `game`) is not walked
+/// whole.
+pub fn renamed_data_folder(dir: &Path) -> bool {
+    let Some((_, kind)) = dir.file_name().and_then(|n| n.to_str()).and_then(rename_candidate) else { return false };
+    let (mut files, mut fitting) = (0usize, 0usize);
+    let mut pending = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((path, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else { continue };
+        for entry in entries.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if crate::is_link(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
+                if depth < 8 {
+                    pending.push((entry.path(), depth + 1));
+                }
+            } else if meta.is_file() {
+                files += 1;
+                if entry.path().extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(kind)) {
+                    fitting += 1;
+                }
+                if files >= 4096 {
+                    return fitting * 2 > files;
+                }
+            }
+        }
+    }
+    fitting * 2 > files
+}
+
 /// The TA folder a folder of this name may stand in for, and the kind of file that would
 /// show it does (`unittal` → units, `.fbi`). TA's own folders stand for themselves.
 fn rename_candidate(name: &str) -> Option<(&'static str, &'static str)> {
@@ -856,6 +902,16 @@ pub fn install(plan: &Plan, manifest: &ModManifest, mods_dir: &Path) -> Result<P
     install_with_commit_guard(plan, manifest, mods_dir, || Ok(()))
 }
 
+/// Installs content the program made itself, laid out as a mod's in `made` (the launcher's
+/// imports of the player's own copy of Supreme Commander: its maps, units, music and menus), as
+/// [`install`] installs a package's: its links, depth and names refused all the same, but its size
+/// not held to what a download may unpack to. The maps of a large collection pass 8 GiB, and the
+/// pack's maps kept are linked into it, each counted whole.
+pub fn install_made(made: &Path, manifest: &ModManifest, mods_dir: &Path) -> Result<PathBuf, PackageError> {
+    let plan = plan_within(made, usize::MAX, u64::MAX)?;
+    install_within(&plan, manifest, mods_dir, || Ok(()), usize::MAX, u64::MAX)
+}
+
 /// The folder of `mods_dir` the mod `id` is installed in: where that mod is already (the copy the
 /// game reads, its folder whatever it is called), else `<id>`, else the first free `<id>-<n>`.
 /// A folder holding anything else is never the target, so never replaced: another mod (the map
@@ -884,6 +940,18 @@ pub fn install_with_commit_guard<G>(
     mods_dir: &Path,
     before_commit: impl FnOnce() -> Result<G, PackageError>,
 ) -> Result<PathBuf, PackageError> {
+    install_within(plan, manifest, mods_dir, before_commit, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES)
+}
+
+/// [`install_with_commit_guard`], the content held to these limits ([`check_tree`]).
+fn install_within<G>(
+    plan: &Plan,
+    manifest: &ModManifest,
+    mods_dir: &Path,
+    before_commit: impl FnOnce() -> Result<G, PackageError>,
+    max_entries: usize,
+    max_bytes: u64,
+) -> Result<PathBuf, PackageError> {
     // Discovery and profile settings use lower-case IDs. Publication, transaction locks
     // and the manifest must use that same identity even for callers constructing metadata.
     let mut canonical = manifest.clone();
@@ -892,7 +960,7 @@ pub fn install_with_commit_guard<G>(
     if !safe_component(&manifest.id) {
         return Err(PackageError::Unsafe("mod id must be a single ordinary directory name".into()));
     }
-    check_tree(&plan.root)?;
+    check_tree(&plan.root, max_entries, max_bytes)?;
     // Public plans may also be built by callers: only direct children of the selected
     // content root can be moved (and documents in a folder of documents there), and no
     // destination may alias an unpacked source.
@@ -1410,21 +1478,22 @@ pub fn safe_component(name: &str) -> bool {
 }
 
 /// Validate before walking/copying: links (including junctions) never become package
-/// content, and directory recursion and aggregate filesystem work are bounded.
-fn check_tree(root: &Path) -> Result<(), PackageError> {
+/// content, directory recursion is bounded, and so is the aggregate filesystem work: at most
+/// `max_entries` entries and `max_bytes` bytes (a hard link counted whole, as a copy would be).
+fn check_tree(root: &Path, max_entries: usize, max_bytes: u64) -> Result<(), PackageError> {
     let mut pending = vec![(root.to_path_buf(), 0usize)];
     let (mut count, mut bytes) = (0usize, 0u64);
     while let Some((path, depth)) = pending.pop() {
         let meta = std::fs::symlink_metadata(&path).map_err(io(&path))?;
         count += 1;
         bytes = bytes.saturating_add(if meta.is_file() { meta.len() } else { 0 });
-        if crate::is_link(&meta) || depth > 64 || count > MAX_PACKAGE_ENTRIES || bytes > MAX_PACKAGE_BYTES || (!meta.is_file() && !meta.is_dir()) {
+        if crate::is_link(&meta) || depth > 64 || count > max_entries || bytes > max_bytes || (!meta.is_file() && !meta.is_dir()) {
             return Err(PackageError::Unsafe(format!("{} is linked or exceeds package resource limits", path.display())));
         }
         if meta.is_dir() {
             for child in std::fs::read_dir(&path).map_err(io(&path))? {
                 let child = child.map_err(io(&path))?;
-                if count + pending.len() >= MAX_PACKAGE_ENTRIES {
+                if count + pending.len() >= max_entries {
                     return Err(PackageError::Unsafe("package exceeds 100,000 filesystem entries".into()));
                 }
                 pending.push((child.path(), depth + 1));
@@ -2167,6 +2236,27 @@ banner = \"docs/banner.png\"
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("mod.toml"), toml::to_string(&manifest("other", "1")).unwrap()).unwrap();
         assert!(matches!(install(&plan(&content("three", b"third")).unwrap(), &manifest("testmod", "3"), &mods), Err(PackageError::Unsafe(_))));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Content the program made itself is not held to a download's size: the Supreme Commander
+    /// maps of a large collection pass 8 GiB, the pack's maps kept linked into it (each counted
+    /// whole). Here 9.4 GiB by the files' sizes, 16 MiB on the disk.
+    #[test]
+    fn content_the_program_made_is_not_held_to_a_downloads_size() {
+        let base = std::env::temp_dir().join(format!("ta_package_made_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let made = base.join("made");
+        std::fs::create_dir_all(made.join("maps")).unwrap();
+        let first = made.join("maps/map0.tnt");
+        std::fs::write(&first, vec![7u8; 16 << 20]).unwrap();
+        for n in 1..600 {
+            std::fs::hard_link(&first, made.join(format!("maps/map{n}.tnt"))).unwrap();
+        }
+        assert!(matches!(plan(&made), Err(PackageError::Unsafe(_))), "a package that size is refused");
+        let installed = install_made(&made, &manifest("made", "1"), &base.join("mods")).unwrap();
+        assert_eq!(std::fs::read_dir(installed.join("maps")).unwrap().count(), 600);
+        assert_eq!(crate::mods::read_mod(&installed).unwrap().unwrap().manifest.id, "made");
         std::fs::remove_dir_all(base).unwrap();
     }
 

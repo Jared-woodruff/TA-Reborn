@@ -80,7 +80,9 @@ struct Grid<'a> {
 
 impl Grid<'_> {
     fn fits(&self, x: i32, z: i32, fp: i32, reserve_ok: bool) -> bool {
-        if x < 0 || z < 0 || x + fp > self.w as i32 || z + fp > self.h as i32 {
+        // (In i64: a square far off the map's end must not come round onto it.)
+        let (x, z, fp) = (i64::from(x), i64::from(z), i64::from(fp));
+        if x < 0 || z < 0 || x + fp > self.w as i64 || z + fp > self.h as i64 {
             return false;
         }
         (z..z + fp).all(|cz| (x..x + fp).all(|cx| {
@@ -254,9 +256,17 @@ fn wall(unit: &str) -> Option<f64> {
 pub fn place(map: &Map, land: &mut Land, kit: Kit, templates: &Templates, files: &Files) -> Result<Placed> {
     let frame = land.frame;
     let (w, h) = (frame.w, frame.h);
-    let cell_of = |p: [f32; 2]| -> (i32, i32) {
-        let (x, z) = frame.pixels(p[0] as f64, p[1] as f64);
-        ((x / 16.0).floor() as i32, (z / 16.0).floor() as i32)
+    // The cell of a place (world units). None where the place is no number or lies farther off
+    // the map than the map is across (a player's map is anybody's file): nothing is placed there,
+    // and no cell counted from it comes near i32's limits.
+    let (mw, mh) = (map.scmap.width as f64, map.scmap.height as f64);
+    let cell_of = |p: [f32; 2]| -> Option<(i32, i32)> {
+        let (u, v) = (p[0] as f64, p[1] as f64);
+        if !((-mw..=2.0 * mw).contains(&u) && (-mh..=2.0 * mh).contains(&v)) {
+            return None;
+        }
+        let (x, z) = frame.pixels(u, v);
+        Some(((x / 16.0).floor() as i32, (z / 16.0).floor() as i32))
     };
     let starts: Vec<(f64, f64)> = map.starts.iter().map(|s| {
         let (x, z) = frame.pixels(s[0] as f64, s[1] as f64);
@@ -277,7 +287,7 @@ pub fn place(map: &Map, land: &mut Land, kit: Kit, templates: &Templates, files:
     };
     let mut pads: Vec<Pad> = Vec::new();
     for p in &map.mass {
-        let (cx, cz) = cell_of(*p);
+        let Some((cx, cz)) = cell_of(*p) else { continue };
         let wet = g.depth(cx, cz) > SHALLOW;
         let name = if wet && templates.has(kit.water_metal) { kit.water_metal } else { kit.metal };
         if !templates.has(name) {
@@ -298,7 +308,7 @@ pub fn place(map: &Map, land: &mut Land, kit: Kit, templates: &Templates, files:
     // Vents, their plants' sites kept clear.
     let vents: Vec<&str> = kit.vents.iter().copied().filter(|v| templates.has(v)).collect();
     for (i, p) in map.hydrocarbons.iter().enumerate() {
-        let (cx, cz) = cell_of(*p);
+        let Some((cx, cz)) = cell_of(*p) else { continue };
         let Some(&name) = vents.get(i % vents.len().max(1)) else { break };
         let fp = templates.footprint(name) as i32;
         if let Some(&(dx, dz)) = spiral.iter().find(|&&(dx, dz)| g.fits(cx - fp / 2 + dx, cz - fp / 2 + dz, fp, true)) {
@@ -312,6 +322,9 @@ pub fn place(map: &Map, land: &mut Land, kit: Kit, templates: &Templates, files:
     if templates.has("DragonsTeeth") {
         for c in map.civilians.iter().filter(|c| !c.wreck) {
             let Some(size) = wall(&c.unit) else { continue };
+            if cell_of(c.position).is_none() {
+                continue;
+            }
             let half = size / 2.0;
             let (x0, z0) = frame.pixels(c.position[0] as f64 - half, c.position[1] as f64 - half);
             let (x1, z1) = frame.pixels(c.position[0] as f64 + half, c.position[1] as f64 + half);
@@ -342,7 +355,7 @@ pub fn place(map: &Map, land: &mut Land, kit: Kit, templates: &Templates, files:
                 c
             }
         };
-        let (cx, cz) = cell_of([prop.position[0], prop.position[2]]);
+        let Some((cx, cz)) = cell_of([prop.position[0], prop.position[2]]) else { continue };
         match class {
             Class::Rock { size, blocks, .. } => {
                 let fp_wanted = ((size as f64 * frame.s / 16.0).round() as u32).clamp(1, 4);
@@ -842,6 +855,30 @@ mod tests {
             }
         }
         assert_eq!(found, [(15, 15), (18, 15)], "side by side, sharing a side");
+    }
+
+    /// Mass and hydrocarbon points, walls and props at places that are no numbers or lie far off
+    /// the map (a player's map is anybody's file) have nothing placed for them, and no cell is
+    /// counted from them past i32's reach: the map comes out as it does without them.
+    #[test]
+    fn places_of_no_number_or_far_off_the_map_place_nothing() {
+        let plain = map();
+        let mut m = map();
+        let far = [[f32::NAN, 20.0], [20.0, f32::NAN], [f32::INFINITY, f32::NEG_INFINITY], [1e30, 1e30], [-1e30, -1e30], [3e9, 20.0], [20.0, -3e9], [f32::MAX, 20.0]];
+        m.mass.extend(far);
+        m.hydrocarbons.extend(far);
+        m.civilians.extend(far.iter().map(|&position| Civilian { unit: "ueb5101".into(), position, wreck: false }));
+        for blueprint in ["/env/evergreen/props/rocks/rock01_prop.bp", "/env/evergreen/props/trees/pine01_prop.bp"] {
+            m.scmap.props.extend(far.iter().map(|p| Prop { blueprint: blueprint.into(), position: [p[0], 10.0, p[1]], ..Default::default() }));
+        }
+        let files = Files::of(Vec::new(), Vec::new());
+        let frame = Frame::of([0.0, 0.0, 64.0, 64.0]);
+        let (mut plain_land, mut land) = (land::build(&plain.scmap, frame), land::build(&m.scmap, frame));
+        let expected = place(&plain, &mut plain_land, GREEN, &templates(), &files).unwrap();
+        let placed = place(&m, &mut land, GREEN, &templates(), &files).unwrap();
+        assert_eq!(placed.counts, expected.counts);
+        assert!(placed.cells == expected.cells && placed.names == expected.names);
+        assert!(land.heights == plain_land.heights && land.cliff == plain_land.cliff);
     }
 
     /// What a deposit's square shares: a side or a corner with its neighbours, nothing with one a

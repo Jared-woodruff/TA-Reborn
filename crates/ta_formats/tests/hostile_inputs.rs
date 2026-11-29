@@ -302,6 +302,87 @@ fn small_files_claiming_huge_frames_are_still_refused() {
     assert_eq!(reader.reduced(&reader.entries[0].frames[0], 32.0, &palette).unwrap().width, 2048);
 }
 
+/// A GAF of one entry whose first frame (1 x 1) is made of `outer` layers, each the same frame
+/// (1 x 1, the entry's second) made of 65,535 layers, each the same empty frame (0 x 0).
+fn layered_gaf(outer: u16) -> Vec<u8> {
+    let mut data = vec![0u8; 72];
+    put(&mut data, 0, 0x10100);
+    put(&mut data, 4, 1);
+    put(&mut data, 12, 16);
+    data[16..18].copy_from_slice(&2u16.to_le_bytes());
+    data[24..29].copy_from_slice(b"layer");
+    // (A frame's header, its table of layers right after it.)
+    fn frame(data: &mut Vec<u8>, side: u16, layers: u16) -> u32 {
+        let at = data.len() as u32;
+        data.extend_from_slice(&side.to_le_bytes());
+        data.extend_from_slice(&side.to_le_bytes());
+        data.extend_from_slice(&[0, 0, 0, 0, 9, 0]);
+        data.extend_from_slice(&layers.to_le_bytes());
+        data.extend_from_slice(&[0; 4]);
+        data.extend_from_slice(&(if layers == 0 { 0 } else { at + 24 }).to_le_bytes());
+        data.extend_from_slice(&[0; 4]);
+        at
+    }
+    let empty = frame(&mut data, 0, 0);
+    let middle = frame(&mut data, 1, u16::MAX);
+    for _ in 0..u16::MAX {
+        data.extend_from_slice(&empty.to_le_bytes());
+    }
+    let top = frame(&mut data, 1, outer);
+    for _ in 0..outer {
+        data.extend_from_slice(&middle.to_le_bytes());
+    }
+    put(&mut data, 56, top);
+    put(&mut data, 64, middle);
+    data
+}
+
+/// A frame read a frame at a time is held as a tree of its layers while it is read, a node each
+/// time one is listed: 2,047 layers of 65,535 empty ones each cost little to decode (a pixel
+/// each, and a step a row for each layer: under the floor) but are 134 million nodes, 17 GB, from
+/// a file of 270 KB. A frame is made of 65,535 layers at most in all, as many as one frame can
+/// list.
+#[test]
+fn a_frame_of_more_layers_than_it_can_list_is_refused() {
+    use ta_formats::gaf::GafReader;
+    use ta_formats::image::Palette;
+    // (Sixteen first: a million layers, a hundred megabytes, should they ever be read.)
+    for outer in [16, 2047] {
+        let data = layered_gaf(outer);
+        let reader = GafReader::open(&data).unwrap();
+        let (top, middle) = (reader.entries[0].frames[0], reader.entries[0].frames[1]);
+        let err = reader.check(&top).unwrap_err();
+        assert!(err.to_string().contains("layers"), "{outer}: {err}");
+        assert!(reader.reduced(&top, 1.0, &Palette::default()).is_err() && reader.frame(&top).is_err(), "{outer}");
+        // The frame of as many layers as one frame lists: read.
+        reader.check(&middle).unwrap();
+        assert_eq!(reader.frame(&middle).unwrap().image.width, 1);
+    }
+    let data = layered_gaf(2047);
+    assert!(data.len() < 300 << 10, "{}", data.len());
+    assert!(Gaf::parse(&data).is_err(), "decoded whole, it is bounded by its budget");
+}
+
+/// Names are Windows-1252, read a byte a character: its ’ – — € ™ Š š and the rest of 0x80 to
+/// 0x9F are letters of a name, not control characters; C0's controls and DEL refuse an archive.
+#[test]
+fn hpi_names_may_hold_any_windows_1252_letter() {
+    let named = |byte: u8| {
+        let mut data = archive("maps/Arm_s Base.ota", 1, 0, b"x");
+        let at = data.windows(5).position(|w| w == b"Arm_s").unwrap() + 3;
+        data[at] = byte;
+        HpiArchive::from_bytes("test", data)
+    };
+    for byte in [0x80u8, 0x8A, 0x92, 0x96, 0x97, 0x99, 0x9A, 0x9F] {
+        let a = named(byte).unwrap_or_else(|e| panic!("{byte:#04x}: {e}"));
+        assert_eq!(a.files()[0].path, format!("maps/Arm{}s Base.ota", byte as char));
+        assert_eq!(a.read(&a.files()[0]).unwrap(), b"x");
+    }
+    for byte in [0x01u8, 0x09, 0x1F, 0x7F] {
+        assert!(named(byte).is_err(), "{byte:#04x}");
+    }
+}
+
 #[test]
 fn repeated_glyphs_have_an_aggregate_budget() {
     let mut data = vec![0; 516 + (255 * 1024usize).div_ceil(8) + 1];

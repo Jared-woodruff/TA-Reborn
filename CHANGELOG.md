@@ -257,6 +257,36 @@
   Multiplayer and replays need everyone on this build.
 
 ### Fixed
+- Making Supreme Commander maps no longer fails once the map pack passes 8 GiB, after every map has
+  been made: what the launcher makes from your own copy of the game is not held to a download's
+  size, so a large collection of maps, and UPDATE ALL near that size, install whole.
+- The room the Supreme Commander maps import looks for counts the maps the pack keeps where they
+  are copied rather than linked (your mods folder on another drive): the import no longer runs out
+  of room half way.
+- A map of the Supreme Commander pack whose folder is gone no longer keeps the pack marked as made
+  by an older TA Reborn for good: once the maps that can be made again are, UPDATE ALL is done.
+- A list of profiles that cannot be read (damaged, or written by a newer TA Reborn) no longer shuts
+  you in CREATE PROFILE with every save failing: PLAY says what is wrong, and the dialog can be
+  closed, as it can once a save has failed.
+- Deleting the commander in use hands over to the next commander who can take over, not only to
+  the first.
+- CLOSE ANYWAY while maps are imported no longer leaves the launcher running unseen until the
+  import ends (a launcher started meanwhile did nothing): the window stays, says it closes once the
+  maps are installed, and then closes.
+- Packages dropped together over mods you have are each asked about in turn: a second question no
+  longer takes the place of the first, whose package was then never installed.
+- An extra mods folder where most of the folders are not mods (a library of games) is refused, and
+  a mod without a `mod.toml` is read only where its folders of its own may be: such a folder no
+  longer stalls the launcher at every look through the mods, every game in it taken for a mod.
+- Making the Supreme Commander music or menus again no longer sets SOUNDTRACK or MENU THEME back to
+  Forged Alliance's when you had changed them: they follow the mods only as those are turned on.
+- A skin's REMOVE waits while a skin is read or saved: it closed the question and removed nothing.
+- Enter in a skin's SAVE AS waits while a skin is read or saved, as its SAVE does: nothing was
+  saved, and nothing said.
+- PLAY on a mod's card waits for the game to close, and PLAY or USE ITS MODS pressed while the
+  game runs no longer leaves the load order changed for the next game.
+- A package refused as unsafe, and an archive that cannot be read, are told in your language (the
+  check's own words after it).
 - Multiplayer: the ten seconds a message was given to come whole (from the review fixes below)
   cut off a player coming back to a battle hosted over a slow connection (about 1 Mbit/s up or
   less), every time: the battle so far comes in parts of a megabyte. A message now has as long as
@@ -474,6 +504,25 @@
   video's camera; while a video is made the companion screen only shows the battle.
 - A damaged frame in a movie (the intro's, a campaign's) silenced the rest of its sound; only that
   frame's sound is lost now, its place kept in silence so the rest stays in time with the pictures.
+- A mod's animation file of a few hundred kilobytes, its frames made of layers of layers, could
+  make the mod check and the game take some 17 GB of memory and stop: a frame is now made of at
+  most 65,535 layers in all, and one of more is refused before anything of it is read.
+- A Supreme Commander map whose deposits, buildings, walls or props stand at places that are no
+  numbers or far off the map stopped its import, or held it up without end: they are now left out.
+- A Supreme Commander map whose script limits the battle to an area reaching past the map's edges
+  (as far as a billion units) never finished importing: the area is now cut at the map's edges.
+- A Supreme Commander map with a decal of an outlandish scale stopped its import in a debug build,
+  and painted it at no size in a release one: its size is held within what a texture can be.
+- A TA archive with a name holding one of Windows' letters ’, –, —, €, ™, Š, š and the like (the
+  bytes 0x80 to 0x9F) was refused whole, as though the name held control characters; it is read.
+- The mod check took two sides of one name for one and checked only the later. Where the game
+  keeps both (in `sidedata.tdf`), it now checks both; where the game passes the later over (a
+  side add-on's, of a name taken before it), it says so and checks the one the game keeps.
+- The mod check read the build menus' buttons by an older rule than the game's: a button marked
+  as a build button counts whatever else it is marked, and a tab marked as unit production does
+  not, as in the game.
+- Making the Supreme Commander factions could stop on a copy of the game whose `lua/aibrain.lua`
+  has a letter of more than one byte where the announcer's line is read from.
 
 ## 1.0.9 — 2026-11-23
 
