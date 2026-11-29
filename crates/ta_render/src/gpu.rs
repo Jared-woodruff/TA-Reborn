@@ -1,7 +1,7 @@
 //! Device, queue and window surface management, and what the card does when its memory runs out.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 
@@ -227,7 +227,10 @@ pub struct Gpu {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
-    pub surface: Arc<wgpu::Surface<'static>>,
+    /// The window's surface, shared with the presenters [`Gpu::loading_clone`] makes: when it is
+    /// lost it is made again from `window` (see [`Gpu::acquire`]), the new one theirs too.
+    surface: Arc<Mutex<wgpu::Surface<'static>>>,
+    window: Arc<dyn wgpu::DisplayAndWindowHandle>,
     pub config: wgpu::SurfaceConfiguration,
     /// The swapchain format viewed as sRGB so shaders can write linear values.
     pub view_format: wgpu::TextureFormat,
@@ -246,7 +249,7 @@ pub struct Gpu {
 impl Gpu {
     /// Opens the graphics card for `window`. With `ray_tracing`, and when the card traces rays
     /// in hardware, the device can trace them (see raytrace.rs).
-    pub fn new(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32, vsync: bool, ray_tracing: bool) -> Result<Self> {
+    pub fn new(window: impl wgpu::DisplayAndWindowHandle + 'static, width: u32, height: u32, vsync: bool, ray_tracing: bool) -> Result<Self> {
         // (`TA_GPU_BUDGET=<percent>`: the card refuses what would take the game past that share of
         // the memory the system gives it, as a full card does; for trying the game short of memory.
         // Without it the system lends the card ordinary memory when its own runs out, slowly.)
@@ -260,7 +263,9 @@ impl Gpu {
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds { for_resource_creation: budget, for_device_loss: None },
             display: None,
         });
-        let surface = instance.create_surface(window).context("creating window surface")?;
+        // (The window kept: a surface lost is made again from it.)
+        let window: Arc<dyn wgpu::DisplayAndWindowHandle> = Arc::new(window);
+        let surface = instance.create_surface(window.clone()).context("creating window surface")?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
@@ -348,14 +353,16 @@ impl Gpu {
         surface.configure(&device, &config);
 
         let tiled = adapter.get_info().backend == wgpu::Backend::Metal;
-        Ok(Gpu { instance, adapter, device, queue, surface: Arc::new(surface), config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false })
+        let surface = Arc::new(Mutex::new(surface));
+        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false })
     }
 
     /// A lightweight presenter for the same window while the renderer is constructed
-    /// on a worker. GPU handles and the surface are shared; configuration and presentation
-    /// tracking are independent. Only one owner may acquire, configure or present the
-    /// surface at a time. During loading that is the main-thread loading screen: the
-    /// worker may create resources and upload data, but must not touch the swapchain.
+    /// on a worker. GPU handles and the surface are shared (a surface lost and made again by
+    /// either is the new one for both); configuration and presentation tracking are
+    /// independent. Only one owner may acquire, configure or present the surface at a time.
+    /// During loading that is the main-thread loading screen: the worker may create
+    /// resources and upload data, but must not touch the swapchain.
     /// Resize the renderer to the window's current dimensions when handing it back.
     pub fn loading_clone(&self) -> Self {
         Self {
@@ -364,6 +371,7 @@ impl Gpu {
             device: self.device.clone(),
             queue: self.queue.clone(),
             surface: self.surface.clone(),
+            window: self.window.clone(),
             config: self.config.clone(),
             view_format: self.view_format,
             ray_tracing: self.ray_tracing,
@@ -373,19 +381,24 @@ impl Gpu {
         }
     }
 
+    /// The window's surface (see `surface`).
+    fn surface(&self) -> MutexGuard<'_, wgpu::Surface<'static>> {
+        self.surface.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        self.surface().configure(&self.device, &self.config);
         self.needs_reconfigure = false;
     }
 
     pub fn set_vsync(&mut self, vsync: bool) {
         self.config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        self.surface.configure(&self.device, &self.config);
+        self.surface().configure(&self.device, &self.config);
         self.needs_reconfigure = false;
     }
 
@@ -401,12 +414,15 @@ impl Gpu {
         self.presented = true;
     }
 
-    /// Acquires the next swapchain image, reconfiguring on recoverable errors.
+    /// Acquires the next swapchain image, reconfiguring on recoverable errors, and making the
+    /// surface again from the window when it was lost.
     pub fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
         if std::mem::take(&mut self.needs_reconfigure) {
-            self.surface.configure(&self.device, &self.config);
+            self.surface().configure(&self.device, &self.config);
         }
-        match self.surface.get_current_texture() {
+        // (The surface let go before what follows locks it again.)
+        let current = self.surface().get_current_texture();
+        match current {
             wgpu::CurrentSurfaceTexture::Success(t) => Some(t),
             wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
                 // wgpu forbids configuring while an acquired texture is alive. This frame
@@ -414,14 +430,34 @@ impl Gpu {
                 self.needs_reconfigure = true;
                 Some(t)
             }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface().configure(&self.device, &self.config);
+                None
+            }
+            // (Configured again, a lost surface stays lost: on Vulkan the window showed no
+            // frame again, frozen or black.)
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.remake_surface();
                 None
             }
             other => {
                 log::debug!("skipping frame: {other:?}");
                 None
             }
+        }
+    }
+
+    /// Makes the window's surface again and configures it once the lost one is gone (its
+    /// swapchain held the window); tried again at the next frame if it cannot be made.
+    fn remake_surface(&mut self) {
+        match self.instance.create_surface(self.window.clone()) {
+            Ok(surface) => {
+                let mut shared = self.surface();
+                *shared = surface;
+                shared.configure(&self.device, &self.config);
+                log::warn!("graphics: the window's surface was lost and has been made again");
+            }
+            Err(e) => log::error!("graphics: the window's surface was lost and could not be made again: {e}"),
         }
     }
 }
@@ -505,5 +541,65 @@ mod tests {
         let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device");
         assert!(can_allocate(&device));
         assert!(can_allocate(&device), "twice");
+    }
+
+    /// On a hidden window (`WGPU_BACKEND=vulkan` tries Vulkan): a surface made again, as one lost
+    /// is, draws at once, for the loading screen's presenter sharing it too (the lost one gone:
+    /// its swapchain held the window). And (one window a process: winit makes one event loop)
+    /// the renderer made on it fills the ground map again when a change of world draws the
+    /// ground again, as the map editor's change of planet does.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a GPU and a window; run with --ignored"]
+    #[allow(deprecated)]
+    fn a_surface_made_again_draws_and_a_change_of_world_fills_the_ground_map_again() {
+        use ta_formats::tnt::{FEATURE_NONE, FEATURE_VOID, TILE_SIZE, TntMap};
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().expect("event loop");
+        let attributes = winit::window::Window::default_attributes().with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(640, 480));
+        let window = Arc::new(event_loop.create_window(attributes).expect("window"));
+        let mut gpu = Gpu::new(window.clone(), 640, 480, true, false).expect("GPU");
+        let frame = gpu.acquire().expect("a frame");
+        gpu.present(frame);
+        let mut loading = gpu.loading_clone();
+        // As `acquire` does when the surface is lost.
+        gpu.remake_surface();
+        let frame = gpu.acquire().expect("a frame on the surface made again");
+        gpu.present(frame);
+        loading.resize(640, 480);
+        let frame = loading.acquire().expect("the loading screen's presenter draws on it too");
+        loading.present(frame);
+        drop(loading);
+        // A rock west of x = 32 in the void.
+        let (w, h) = (64u32, 64u32);
+        let void = |i: usize| i as u32 % w >= 32;
+        let map = TntMap {
+            width: w,
+            height: h,
+            sea_level: 0,
+            tiles: vec![Box::new([0u8; TILE_SIZE * TILE_SIZE])],
+            tile_map: vec![0; (w / 2 * h / 2) as usize],
+            heights: (0..(w * h) as usize).map(|i| if void(i) { 0 } else { 100 }).collect(),
+            features: (0..(w * h) as usize).map(|i| if void(i) { FEATURE_VOID } else { FEATURE_NONE }).collect(),
+            feature_names: Vec::new(),
+            minimap: Default::default(),
+            flags: Vec::new(),
+        };
+        let mut renderer = crate::Renderer::with_gpu(gpu, 640, 480, crate::RendererOptions::default()).expect("renderer");
+        renderer.load_map(&map, &ta_formats::image::Palette::default());
+        let fill = |renderer: &mut crate::Renderer| {
+            let mut encoder = renderer.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.terrain_shadow.update(&renderer.gpu.queue, &mut encoder, glam::Vec3::new(0.4, 0.8, 0.3), false);
+            renderer.gpu.queue.submit([encoder.finish()]);
+        };
+        fill(&mut renderer);
+        assert!(!renderer.terrain_shadow.will_fill(), "the ground map is filled");
+        renderer.set_ground_world("Asteroid Belt", false);
+        assert!(renderer.terrain_shadow.will_fill(), "in space, the ground drawn again: the ground map to be filled again");
+        fill(&mut renderer);
+        renderer.set_ground_world("Asteroid Belt", false);
+        assert!(!renderer.terrain_shadow.will_fill(), "the same world: nothing drawn again");
+        renderer.set_ground_world("Metal", false);
+        assert!(renderer.terrain_shadow.will_fill(), "a metal world's ground, drawn again");
     }
 }
