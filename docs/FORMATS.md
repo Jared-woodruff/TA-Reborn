@@ -1212,8 +1212,13 @@ remain readable, covered by a frozen binary fixture. Unknown versions are reject
 decoding the body; compatibility is not inferred for an arbitrary older version. Before
 version 42 a Conquest battle's setup had no reinforcements, defence or perks
 (`setup::LegacySetup`); before 43 the rules (`GameRules`) had no skirmish mutators
-(`setup::SetupV42`, `setup::LegacyRules`); before 44 a record has no duties. Each is read in
-its own layout and written again in it, so an older record keeps its bytes. The duties are
+(`setup::SetupV42`, `setup::LegacyRules`); before 44 a record has no duties. A record made by a
+simulation before 113 (the trailer's simulation version; version 47 did not change for it)
+lays a driven unit's input (`Command::DirectControl`'s `DirectInput`) out without its course,
+and its throttle a whole step, 1 ahead and -1 astern (`ta_config::records::inputs_before_course`,
+`ta_sim::with_inputs_before_course`): only development builds of simulations 110 to 112 made
+records holding one. Each is read in its own layout and written again in it, so an older record
+keeps its bytes. The duties are
 client state (what the player's constructors were sent to do, which no command says): a loaded
 save puts back those still there, finished and able to work, and a record of a replay keeps none.
 

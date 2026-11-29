@@ -258,8 +258,8 @@
 
 ### Fixed
 - From a second review of the simulation:
-  - A destroyed building's wreck held none of its ground (since the fix above to wrecks over
-    buildings): tanks drove through it and new buildings went up on it. It takes the building's
+  - A destroyed building's wreck held none of its ground (since the review fix below to wrecks
+    over buildings): tanks drove through it and new buildings went up on it. It takes the building's
     ground again, and still none of a live building's beside it.
   - A factory that moves (a carrier, the Fatboy) given work in the field, helping a builder it
     guards, repairing, reclaiming or capturing, stood frozen with its nano spray flickering and made
@@ -278,6 +278,27 @@
   - A mod's jammer or stealth field of an outlandish radius stopped the game in a debug build and
     hid nothing in a release one; such radii are held to a million pixels now.
   Multiplayer and replays need everyone on this build.
+- Multiplayer: the ten seconds a message was given to come whole (from the review fixes below)
+  cut off a player coming back to a battle hosted over a slow connection (about 1 Mbit/s up or
+  less), every time: the battle so far comes in parts of a megabyte. A message now has as long as
+  a slow link needs for its size, and a connection that stops sending halfway through one is
+  still cut off.
+- Multiplayer: a spectator's replay of the battle was thrown away when they left it (to the main
+  menu, back to the lobby, or on to the next battle): it is kept, as a player's is.
+- A battle whose way out failed (the graphics card short of memory, or the next world failing to
+  load) lost its replay once something else took its place: it is kept as the battle is left.
+- Map editor: a TEST PLAY that could not start left the menu up with the editor still waiting
+  for its battle, and every battle after that went back to the editor as its test (no saving,
+  BACK TO THE EDITOR). It now goes back to the editor, which says why.
+- Multiplayer: a spectator whose connection to the host failed was offered REJOIN, which the host
+  always refused (it lets only players back to their armies): the dialog now says a spectator
+  cannot come back to a battle under way.
+- Multiplayer: a guest numbered 255 (after that many connections to one host) could neither take
+  a seat nor switch between playing and watching in the lobby: guests are numbered 1 to 254.
+- Loading a saved game more than five minutes in wrote the rolling autosave on its first moment,
+  over the autosave of another battle: its first autosave now comes at its next five minutes.
+- Replays and saved games of development builds (simulations 110 to 112) with a unit driven from
+  its cockpit did not open, or played its input wrongly: they are read as those builds wrote them.
 - Full code review fixes across the simulation, computer players, multiplayer networking, MP4 export
   and interface:
   - Simulation: pruned finished synchronous COB script calls so units without sleeping threads (such

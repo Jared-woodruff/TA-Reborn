@@ -41,6 +41,14 @@ pub const fn record_has_mods(version: u32) -> bool {
     version >= 46
 }
 
+/// Records made by a simulation before 113 lay out a driven unit's input (`ta_sim::DirectInput`,
+/// `ta_sim::with_inputs_before_course`) without its course, and its throttle a whole step:
+/// version 47 did not change when it took them. (Only development builds, simulations 110 to
+/// 112, made records that hold one.)
+pub const fn inputs_before_course(simulation_version: u32) -> bool {
+    simulation_version < 113
+}
+
 pub fn simulation_compatible(version: u32, metadata: Option<&RecordMetadata>) -> bool {
     match version {
         36..=40 => metadata.is_none() && version == crate::SIMULATION_VERSION,

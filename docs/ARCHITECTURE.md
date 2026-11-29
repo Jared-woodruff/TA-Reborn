@@ -3640,6 +3640,8 @@ where the units go (`hud/domain.rs`, below).
   of the map. TEST PLAY saves the map and keeps the editor in `State::test_editor` while a
   duel is fought on it; leaving the battle (`Transition::ToMenu`) becomes
   `Transition::ResumeEditor`, which loads the map into the renderer again (`Editor::resume`).
+  A battle that cannot start while the editor waits (the test, or its replay) goes back to it
+  too, the editor saying why (`State::back_to_waiting_editor`).
   A
   new map (size in 512 px steps, sea level, height, the tile set and planet of a stock map)
   or a copy of an existing one (`doc.rs`: TA's TNT grids plus the OTA's properties and
@@ -3725,8 +3727,12 @@ where the units go (`hud/domain.rs`, below).
   or writes. Both queues are bounded by bytes and frame count; readers share a 256 MiB
   decoding/backlog budget across the host's connections, and decoded messages and game-thread
   poll batches have their own limits. At most 32 connections are kept; uncompleted handshakes
-  expire after ten seconds. Peers have a 1 MiB/20,000-command allowance per tick, including
-  while paused; past it the sender's commands are dropped (not a reason to disconnect them).
+  expire after ten seconds. A frame once begun has ten seconds, and a second more for every
+  16 KiB of it, to come whole (`frame_time`): a returning player's history parts come over a
+  host's slow uplink, and a peer dribbling bytes is still cut off. Guests are numbered 1 to 254
+  (255 is the lobby's for a guest not let in yet). Peers have a 1 MiB/20,000-command allowance
+  per tick, including while paused; past it the sender's commands are dropped (not a reason to
+  disconnect them).
   Fixed-int bincode decoding rejects trailing bytes. The host owns a
   nonblocking listener, releasing its port immediately when dropped. Closing the program in a
   battle or lobby says goodbye first (`Session::goodbye`, `NetLobby::goodbye`, after the event
@@ -3814,9 +3820,10 @@ where the units go (`hud/domain.rs`, below).
   (`Client::history_received`).
 * **Losing the connection**: a client tells apart the host leaving (`Bye`), the host going on
   without it (`Removed`, then `Bye`: `Session::dropped`) and the connection failing (no word:
-  `Session::link_failed`). The last two offer REJOIN (`Transition::Rejoin` connects again to
-  the address kept by `Session::with_rejoin`; the credential lets them in), and the failed
-  link's words allow that the host may have stopped too.
+  `Session::link_failed`). The last two offer a player REJOIN (`Transition::Rejoin` connects
+  again to the address kept by `Session::with_rejoin`; the credential lets them in), and the
+  failed link's words allow that the host may have stopped too. A spectator is told instead that
+  it cannot come back: the host lets only players back into a battle under way.
 * **LAN discovery** (`lan.rs`): a hosting lobby broadcasts a small UDP announcement (port
   7891, `TAR2`: a random lobby number, protocol, data hash, TCP port, host name, map, players,
   open places, the battle's name, its seats and whether it takes a password) once a second, to
@@ -3893,8 +3900,12 @@ where the units go (`hud/domain.rs`, below).
   left (`replays/*.tarep` under the active profile), one the player lost and watched on
   (KEEP WATCHING makes them a spectator) included: `Game::keeps_replay` asks whose battle it
   is, not who watches it, and a multiplayer battle is a real one for its spectators too (every
-  tick of it reached them); "Save game" writes the same record as a save (`saves/*.tasav`,
-  single player).
+  tick of it reached them; `Game::networked` outlives the session, which goes first as the
+  battle is left). It is kept once (`Game::replay_kept`), whichever way the battle is left: when
+  the way out fails (the next world short of memory, its load failing), as it fails, the battle
+  staying under the menu until something takes its place. "Save game" writes the same record
+  as a save (`saves/*.tasav`, single player); a saved game loaded goes on to its next five
+  minutes before the rolling autosave takes it.
 * Replays play the orders back to a spectator (speed controls work); saves re-simulate
   their ticks in 14 ms slices per frame behind a progress bar, then continue live.
   Replays seek the same way: ahead by fast-forwarding (`Playback::seek_to`), back by

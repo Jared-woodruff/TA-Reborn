@@ -530,7 +530,7 @@ impl Editor {
     }
 
     /// A message for a few seconds (translated here: `tf` for one with values).
-    fn message(&mut self, text: impl Into<String>, error: bool) {
+    pub(crate) fn message(&mut self, text: impl Into<String>, error: bool) {
         let text = ta_ui::i18n::t(&text.into()).to_string();
         if error {
             log::warn!("editor: {text}");

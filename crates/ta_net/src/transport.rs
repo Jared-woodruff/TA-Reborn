@@ -29,7 +29,19 @@ pub(crate) const MAX_MESSAGE_MEMORY: usize = 32 << 20;
 const MAX_INCOMING_BYTES: usize = 256 << 20;
 const MAX_CONNECTIONS: usize = 32;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The slowest a frame's bytes may come on average, past [`HANDSHAKE_TIMEOUT`]: 16 KiB a second
+/// (128 kbit/s), well under the slowest uplink a host plays over.
+const MIN_FRAME_RATE: u64 = 16 << 10;
 use crate::MAX_HISTORY_BYTES;
+
+/// How long a frame's bytes may take to come once its length is read: [`HANDSHAKE_TIMEOUT`], and
+/// a second more for every [`MIN_FRAME_RATE`] bytes of it. A returning player's history comes in
+/// parts of a megabyte ([`crate::BATCH_BYTES`]), more than eight seconds' worth on a 1 Mbit/s
+/// uplink alone: with ten seconds for any frame, such a host dropped them every time. A peer
+/// dribbling its bytes is still cut off, a hello's frame within fourteen seconds.
+fn frame_time(n: usize) -> Duration {
+    HANDSHAKE_TIMEOUT + Duration::from_millis(n as u64 * 1000 / MIN_FRAME_RATE)
+}
 
 /// The charge includes decoded storage, rather than just the sometimes much smaller wire
 /// representation (for example a vector of tiny enum variants).
@@ -97,8 +109,9 @@ fn read_loop(mut stream: TcpStream, tx: SyncSender<Incoming>, incoming: Arc<Atom
             .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
         let reservation_guard = IncomingReservation { bytes: reservation, incoming: &incoming };
         // Do not reserve the announced size before the sender supplies its bytes. An idle
-        // connection can stay open, but a partially supplied frame must finish within one deadline.
-        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+        // connection can stay open, but a partially supplied frame must finish within its
+        // deadline, which its size sets.
+        let deadline = Instant::now() + frame_time(n);
         let mut buf = Vec::with_capacity(n.min(8192));
         let mut chunk = [0u8; 8192];
         while buf.len() < n {
@@ -628,7 +641,9 @@ impl Host {
                     break;
                 }
             };
-            let Some(id) = (0..255u16).map(|n| (self.next_peer as u16 - 1 + n) % 255 + 1)
+            // (On from the last one given, round from 254 to 1: 0 is the host's, and 255 the
+            // lobby's for a guest not let in yet, who could then never take a seat.)
+            let Some(id) = (0..254u16).map(|n| (self.next_peer as u16 - 1 + n) % 254 + 1)
                 .map(|n| n as u8).find(|id| !self.roster_peers.contains(id) && !self.peers.iter().any(|p| p.id == *id)) else { continue };
             match Connection::with_budget(stream, self.incoming.clone(), false) {
                 Ok(conn) => {
@@ -1133,6 +1148,55 @@ mod tests {
         assert_eq!(budget.load(Ordering::Relaxed), 0, "dropping an unread queue releases all its charges");
     }
 
+    /// A large frame comes as fast as the link lets it: a returning player's history part over
+    /// a host's slow uplink took longer than ten seconds, and was cut off as a dribbler's was,
+    /// every time. One dribbling its bytes is still cut off.
+    #[test]
+    fn a_slow_link_delivers_a_large_frame_and_a_dribbler_is_still_cut_off() {
+        // (A history part has more than a minute, a frame of a hello's size fourteen seconds.)
+        assert!(frame_time(crate::BATCH_BYTES as usize) > Duration::from_secs(60));
+        assert!(frame_time(MAX_HELLO_FRAME) <= Duration::from_secs(14));
+        let (mut slow, mut writer) = connection();
+        let (mut dribbled, mut dribbler) = connection();
+        let portrait = vec![7u8; 256 << 10];
+        let frame = encode(&Msg::Portrait(portrait.clone()));
+        // A quarter of a megabyte over about eleven seconds: some 23 KiB a second.
+        let sender = thread::spawn(move || {
+            for chunk in frame.chunks(frame.len().div_ceil(48)) {
+                writer.write_all(chunk).unwrap();
+                thread::sleep(Duration::from_millis(230));
+            }
+            writer
+        });
+        // Two kilobytes announced, a byte every quarter of a second.
+        let stop = Arc::new(AtomicBool::new(false));
+        let dripping = stop.clone();
+        let drip = thread::spawn(move || {
+            dribbler.write_all(&2048u32.to_le_bytes()).unwrap();
+            while !dripping.load(Ordering::Acquire) && dribbler.write_all(&[0]).is_ok() {
+                thread::sleep(Duration::from_millis(250));
+            }
+        });
+        let started = Instant::now();
+        let mut delivered = Vec::new();
+        let mut dribbler_cut = None;
+        while (delivered.is_empty() || dribbler_cut.is_none()) && started.elapsed() < Duration::from_secs(40) {
+            delivered.extend(slow.poll());
+            assert!(slow.open, "the slow link was cut off after {:?}", started.elapsed());
+            assert!(dribbled.poll().is_empty(), "the dribbled frame never comes");
+            if !dribbled.open && dribbler_cut.is_none() {
+                dribbler_cut = Some(started.elapsed());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        stop.store(true, Ordering::Release);
+        drip.join().unwrap();
+        let _writer = sender.join().unwrap();
+        assert!(matches!(delivered.as_slice(), [Msg::Portrait(png)] if *png == portrait), "the slow frame comes whole");
+        let cut = dribbler_cut.expect("the dribbler is cut off");
+        assert!(cut < Duration::from_secs(20), "the dribbler is cut off once its frame's time is up, not after {cut:?}");
+    }
+
     #[test]
     fn malformed_frames_and_trailing_bytes_are_rejected() {
         let mut frame = bincode::serialize(&Msg::Bye).unwrap();
@@ -1209,6 +1273,27 @@ mod tests {
         assert_eq!(host.peers.len(), MAX_CONNECTIONS - 1);
         host.poll();
         assert_eq!(host.peers.len(), MAX_CONNECTIONS);
+    }
+
+    /// Peer numbers go round past every connection that ever came (failed ones too), short of
+    /// 255: the lobby's own for a guest not let in yet, who has no seat to take or leave.
+    #[test]
+    fn peer_numbers_go_round_short_of_255() {
+        let mut host = Host::bind(0, 1).unwrap();
+        host.next_peer = 254;
+        let mut sockets = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            sockets.push(TcpStream::connect(("127.0.0.1", host.port)).unwrap());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while host.peers.len() < sockets.len() && Instant::now() < deadline {
+                host.poll();
+                thread::sleep(Duration::from_millis(2));
+            }
+            let new = host.peers.iter().map(|p| p.id).find(|id| !ids.contains(id));
+            ids.push(new.expect("the connection is taken"));
+        }
+        assert_eq!(ids, [254, 1]);
     }
 
     #[test]
