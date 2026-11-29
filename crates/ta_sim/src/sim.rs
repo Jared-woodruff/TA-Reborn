@@ -233,7 +233,7 @@ pub enum Command {
     DropOrder { player: u8, unit: UnitId, index: u32, order: Order },
     /// `player` drives their unit from the first-person view with `input` (sent when it changes,
     /// and once a second while it does not), or lets it go (`None`): see `sim/possession.rs`.
-    DirectControl { player: u8, unit: UnitId, input: Option<crate::unit::DirectInput> },
+    DirectControl { player: u8, unit: UnitId, #[serde(with = "crate::unit::input_layout")] input: Option<crate::unit::DirectInput> },
     /// Switches the units' weapon toggles on (their `[TOGGLE]`'s weapons) or off (their own): see
     /// `sim/toggle.rs`. (Last: replays keep the earlier variants' numbers.)
     SetToggle { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, on: bool },

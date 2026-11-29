@@ -165,6 +165,21 @@ mod tests {
         assert!(!save.due(AUTOSAVE_TICKS * 4 + 1, now));
     }
 
+    /// A saved game loaded past five minutes was saved where it ends (`Transition::Play` marks it
+    /// so): its first autosave comes at its next five minutes, not at once over the rolling file
+    /// another battle wrote.
+    #[test]
+    fn a_saved_game_loaded_past_five_minutes_is_not_autosaved_at_once() {
+        let now = Instant::now();
+        let ends = AUTOSAVE_TICKS * 3 / 2;
+        assert!(Autosave::default().due(ends, now), "a battle of its own at that tick would be");
+        let mut save = Autosave::default();
+        save.saved(ends);
+        assert!(!save.due(ends, now));
+        assert!(!save.due(AUTOSAVE_TICKS * 2 - 1, now));
+        assert!(save.due(AUTOSAVE_TICKS * 2, now));
+    }
+
     #[test]
     fn failed_autosaves_retry_while_paused_without_hammering_storage() {
         let now = Instant::now();

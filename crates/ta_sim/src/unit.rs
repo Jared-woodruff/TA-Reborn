@@ -309,6 +309,56 @@ impl DirectInput {
     pub const FULL: i8 = 100;
 }
 
+/// [`DirectInput`] as the simulations before 113 laid it out, as their records keep it (record
+/// version 47 did not change when it took its `course`): no course, and the throttle a whole
+/// step, 1 ahead and -1 astern.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DirectInputV112 {
+    throttle: i8,
+    turn: i8,
+    heading: i32,
+    pitch: i32,
+    fire: bool,
+}
+
+thread_local! {
+    /// What [`with_inputs_before_course`] has said for what this thread reads or writes.
+    static INPUTS_BEFORE_COURSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f`, a record being read or written, with the [`DirectInput`]s of its commands laid out
+/// as before simulation 113 (`before`), or as today. (The network's are always today's.)
+pub fn with_inputs_before_course<R>(before: bool, f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { INPUTS_BEFORE_COURSE.set(self.0); }
+    }
+    let _restore = Restore(INPUTS_BEFORE_COURSE.replace(before));
+    f()
+}
+
+/// `Command::DirectControl`'s input, laid out as [`with_inputs_before_course`] says.
+pub(crate) mod input_layout {
+    use super::{DirectInput, DirectInputV112, INPUTS_BEFORE_COURSE};
+    use serde::{Deserialize, Serialize};
+
+    pub fn serialize<S: serde::Serializer>(input: &Option<DirectInput>, serializer: S) -> Result<S::Ok, S::Error> {
+        if !INPUTS_BEFORE_COURSE.get() {
+            return input.serialize(serializer);
+        }
+        let old = input.map(|i| DirectInputV112 { throttle: i.throttle.signum(), turn: i.turn, heading: i.heading, pitch: i.pitch, fire: i.fire });
+        old.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<DirectInput>, D::Error> {
+        if !INPUTS_BEFORE_COURSE.get() {
+            return Option::deserialize(deserializer);
+        }
+        let old = Option::<DirectInputV112>::deserialize(deserializer)?;
+        Ok(old.map(|o| DirectInput { throttle: o.throttle.signum() * DirectInput::FULL, turn: o.turn, course: None, heading: o.heading, pitch: o.pitch, fire: o.fire }))
+    }
+}
+
 /// A unit driven by its owner (`Sim::set_direct_control`): their latest input, held until the next.
 #[derive(Clone, Copy, Debug)]
 pub struct DirectControl {

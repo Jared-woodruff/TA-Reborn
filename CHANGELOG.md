@@ -287,6 +287,27 @@
   game runs no longer leaves the load order changed for the next game.
 - A package refused as unsafe, and an archive that cannot be read, are told in your language (the
   check's own words after it).
+- Multiplayer: the ten seconds a message was given to come whole (from the review fixes below)
+  cut off a player coming back to a battle hosted over a slow connection (about 1 Mbit/s up or
+  less), every time: the battle so far comes in parts of a megabyte. A message now has as long as
+  a slow link needs for its size, and a connection that stops sending halfway through one is
+  still cut off.
+- Multiplayer: a spectator's replay of the battle was thrown away when they left it (to the main
+  menu, back to the lobby, or on to the next battle): it is kept, as a player's is.
+- A battle whose way out failed (the graphics card short of memory, or the next world failing to
+  load) lost its replay once something else took its place: it is kept as the battle is left.
+- Map editor: a TEST PLAY that could not start left the menu up with the editor still waiting
+  for its battle, and every battle after that went back to the editor as its test (no saving,
+  BACK TO THE EDITOR). It now goes back to the editor, which says why.
+- Multiplayer: a spectator whose connection to the host failed was offered REJOIN, which the host
+  always refused (it lets only players back to their armies): the dialog now says a spectator
+  cannot come back to a battle under way.
+- Multiplayer: a guest numbered 255 (after that many connections to one host) could neither take
+  a seat nor switch between playing and watching in the lobby: guests are numbered 1 to 254.
+- Loading a saved game more than five minutes in wrote the rolling autosave on its first moment,
+  over the autosave of another battle: its first autosave now comes at its next five minutes.
+- Replays and saved games of development builds (simulations 110 to 112) with a unit driven from
+  its cockpit did not open, or played its input wrongly: they are read as those builds wrote them.
 - Full code review fixes across the simulation, computer players, multiplayer networking, MP4 export
   and interface:
   - Simulation: pruned finished synchronous COB script calls so units without sleeping threads (such
@@ -431,6 +452,17 @@
   0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8 and 10), and from a speed between them (a battle started at
   the settings' 1.25, say) go to the next one their way. The GAME SPEED setting is the speed
   single-player battles start at; the keys change the battle under way.
+- On TA Reborn's maps in space (Rift Belt, Lagrange Station, Starfall Expanse), a building by a
+  rock's edge turned the void round it into ground for the rest of the battle, a dark shelf hiding
+  the stars and the planet beneath; raising or lowering the ground by a rock's edge in the map
+  editor did the same, and dropped the rock's edge to the void's own depth. The void stays open
+  now, and the rock ends in its slab over the stars.
+- In the map editor, changing the map's world to or from a metal, urban or space one draws its
+  ground again, but the hills' shadows and what is laid over the ground kept the old ground's
+  heights until the heights were next edited; they follow the new ground at once now.
+- When the graphics driver lost the window's drawing surface, the game set the lost one up again,
+  which never works: on Vulkan the window stayed frozen or black. It now makes the window a new
+  surface (the loading screen's too, and the companion screen its own) and draws on.
 
 ## 1.0.9 — 2026-11-23
 
