@@ -6536,6 +6536,10 @@ impl State {
                 self.coach = None;
             } else if let Some(coach) = self.coach.as_mut() {
                 coach.set_muted(&self.settings.gameplay.coach_muted);
+            } else if self.screen == Screen::Playing {
+                // (Turned on again, or on for the first time, in the battle: a coach for it, as
+                // its start would have made one.)
+                self.coach = coach_for(&self.settings, &self.career, &self.game.setup, self.script.is_empty());
             }
         }
         if tip_put_away {

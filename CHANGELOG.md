@@ -466,13 +466,14 @@
   closes, and removes what videos cut short before left there.
 - Hiding the coach's advice for good, after SHOW AGAIN in Options during the same battle, hid again
   all the advice SHOW AGAIN had brought back; and the coach turned off in Options went on in the
-  battle under way. Both now take effect at once.
+  battle under way. Both now take effect at once, and the coach turned on again comes back in the
+  same battle.
 - A replay's EXPORT VIDEO offered the stretch chosen in the replay before; it now offers one round
   where this replay is.
 - Clicks on the companion screen's map or its LOOK buttons while a video was exported moved the
   video's camera; while a video is made the companion screen only shows the battle.
 - A damaged frame in a movie (the intro's, a campaign's) silenced the rest of its sound; only that
-  frame's sound is lost now.
+  frame's sound is lost now, its place kept in silence so the rest stays in time with the pictures.
 
 ## 1.0.9 — 2026-11-23
 

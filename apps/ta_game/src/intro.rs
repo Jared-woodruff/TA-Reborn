@@ -122,19 +122,21 @@ fn decode_audio_with_limit(bytes: Vec<u8>, max_samples: usize) -> Option<ta_audi
     let mut v = SmackerVideo::open(bytes).ok()?;
     let info = v.audio_tracks().first()?.clone();
     let mut samples: Vec<f32> = Vec::new();
-    // (A damaged frame is passed over, its sound with it: the decoder goes on with the next. It
-    // moves on a frame each call, so the movie ends within its frames; the bound is for one that
-    // did not.)
+    // (A damaged frame is passed over, its sound's place kept: silence as long as a frame lasts,
+    // so that the sound after it keeps its time with the pictures, which go on at their pace.
+    // The decoder goes on with the next frame. It moves on a frame each call, so the movie ends
+    // within its frames; the bound is for one that did not.)
+    let gap = ((v.frame_duration().as_secs_f64() * f64::from(info.sample_rate)).round() as usize).saturating_mul(usize::from(info.channels));
     for _ in 0..=v.frame_count() {
-        let f = match v.next_frame() {
-            Ok(Some(f)) => f,
+        let track = match v.next_frame() {
+            Ok(Some(f)) => f.audio.into_iter().next(),
             Ok(None) => break,
             Err(e) => {
                 log::debug!("movie soundtrack: {e}");
-                continue;
+                Some(vec![0; gap])
             }
         };
-        if let Some(track) = f.audio.first() {
+        if let Some(track) = track {
             if track.len() > max_samples.saturating_sub(samples.len()) {
                 log::warn!("movie soundtrack exceeds the decoded audio memory limit; playing silently");
                 return None;
@@ -177,15 +179,20 @@ mod tests {
     }
 
     /// A damaged frame loses its own sound alone: the frames after it are heard (the first
-    /// error ended the soundtrack, and the rest of the movie played silent).
+    /// error ended the soundtrack, and the rest of the movie played silent), and at their time,
+    /// the damaged frame's place kept in silence as long as a frame lasts (left out, the rest
+    /// came early, by a frame's sound for every damaged frame).
     #[test]
     fn a_damaged_frame_does_not_silence_the_rest_of_a_movie() {
         let mut bytes = silent_movie(4, 8);
         // Frame 1's audio chunk claims 2 bytes, less than its own length field.
         let frames = 104 + 4 * 4 + 4 + 1;
         bytes[frames + 12..frames + 16].copy_from_slice(&2u32.to_le_bytes());
-        let sound = decode_audio_with_limit(bytes, 1000).expect("a soundtrack");
-        assert_eq!(sound.frames(), 3 * 8, "frames 0, 2 and 3 heard");
+        // (100 ms a frame at 22,050 a second: 2,205 samples.)
+        let gap = (SmackerVideo::open(bytes.clone()).unwrap().frame_duration().as_secs_f64() * 22_050.0).round() as usize;
+        assert_eq!(gap, 2205);
+        let sound = decode_audio_with_limit(bytes, 1 << 16).expect("a soundtrack");
+        assert_eq!(sound.frames(), 3 * 8 + gap, "frames 0, 2 and 3 heard, frame 1's place kept");
     }
 
     #[test]
