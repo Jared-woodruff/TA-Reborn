@@ -1699,6 +1699,13 @@ impl Sim {
     /// its whole damage: `sim/shield.rs`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn blast(&mut self, w: &WeaponType, pos: FxVec3, source: UnitId, source_player: Option<u8>, direct: Option<UnitId>, water: bool, spare_flyers: bool, spare_side: Option<u8>, when: Fx, struck: Option<UnitId>) {
+        self.blast_excluding(w, pos, source, source_player, direct, water, spare_flyers, spare_side, when, struck, &[], false);
+    }
+
+    /// [`Sim::blast`], skipping units in `skip` (already hit by a `no_explode` sweep) and optionally
+    /// the shooter `source` itself.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blast_excluding(&mut self, w: &WeaponType, pos: FxVec3, source: UnitId, source_player: Option<u8>, direct: Option<UnitId>, water: bool, spare_flyers: bool, spare_side: Option<u8>, when: Fx, struck: Option<UnitId>, skip: &[UnitId], skip_owner: bool) {
         self.events.push(SimEvent::Explosion { weapon: w.id, pos, water, when, player: source_player, death_of: None });
         let r = w.aoe_radius;
         // (The shields' domes it meets from outside take it, and spare what is under them:
@@ -1710,6 +1717,8 @@ impl Sim {
         for &slot in &near {
             let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
             if u.dead || u.carried_by.is_some()
+                || (skip_owner && u.id == source)
+                || skip.contains(&u.id)
                 || !w.water && self.submerged(u)
                 || spare_flyers && !u.landed && self.types.get(u.type_id).locomotion == Locomotion::Air
                 || spare_side.is_some_and(|p| self.allied(u.owner, p))
@@ -1839,17 +1848,16 @@ impl Sim {
             self.events.push(SimEvent::UnderAttack { player: owner, unit: id, pos });
         }
         self.start_script(id, "HitByWeapon", &[ax, az]);
-        // Return fire at an enemy when allowed: only with real, automatic weapons that can hit
-        // the attacker and for which it is no bad target (an AA K-bot shot at by a tank does not
-        // turn on it, as in TA) (a target on an empty slot would never clear, leaving the unit
-        // forever "busy"; damaged aircraft then never landed), and only once finished (an
-        // unfinished tower's weapons never look at a target, which it kept for good). A weapon
-        // takes it on when free, or from a target of its own choosing that can't fight back,
-        // the attacker in reach (a Commander burnt by two Pyros used to finish off the solar
-        // collector it had picked first).
+        // Return fire at an enemy when allowed: only with real, automatic, non-interceptor weapons
+        // that can hit the attacker (a bad target too, as docs/ARCHITECTURE.md has it) (a target on
+        // an empty slot would never clear, leaving the unit forever "busy"; damaged aircraft then
+        // never landed), and only once finished (an unfinished tower's weapons never look at a
+        // target, which it kept for good). A weapon takes it on when free, or from a target of its
+        // own choosing that can't fight back, the attacker in reach (a Commander burnt by two Pyros
+        // used to finish off the solar collector it had picked first).
         let Some(attacker) = self.unit(source).filter(|a| !a.dead && self.is_enemy(a.owner, owner)) else { return };
         let (apos, at) = (attacker.pos, self.types.get(attacker.type_id));
-        let Some(u) = self.unit(id) else { return };
+        let Some(u) = self.unit(id).filter(|u| !u.dead) else { return };
         let ordered = match u.orders.front() {
             Some(Order::Attack(tg) | Order::ManualFire(tg)) => Some(*tg),
             _ => None,
@@ -1863,7 +1871,7 @@ impl Sim {
             .filter(|&s| {
                 own[s].is_some_and(|w| {
                     let w = self.weapon_types.get(w);
-                    !w.command_fire && !w.def.stockpile && self.weapon_can_fire_from(u, w) && self.can_engage(w, attacker) && self.only_allows(t, s, w, Target::Unit(source)) && u.weapons[s].target.is_none_or(|tg| harmless(tg) && u.pos.within_xz(apos, w.range + at.radius))
+                    !w.command_fire && !w.def.stockpile && !w.def.interceptor && self.weapon_can_fire_from(u, w) && self.can_engage(w, attacker) && self.only_allows(t, s, w, Target::Unit(source)) && u.weapons[s].target.is_none_or(|tg| harmless(tg) && u.pos.within_xz(apos, w.range + at.radius))
                 })
             })
             .collect();
@@ -2197,12 +2205,15 @@ impl Sim {
     fn scorch_units(&mut self, weapon: usize, pos: FxVec3) {
         let w = self.weapon_types.types[weapon].clone();
         let r = w.aoe_radius.max(Fx::from_int(16));
+        // Nobody's weapon: no one gets the kill.
+        let nobody = UnitId { slot: u32::MAX, generation: 0 };
+        let cover = self.blast_on_bubbles(&w, pos, r, nobody, None, None);
         let mut near = std::mem::take(&mut self.scratch);
         self.grid.query(pos, r + Fx::from_int(32), &mut near);
         let mut victims = Vec::new();
         for &slot in &near {
             let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
-            if u.dead || self.types.get(u.type_id).locomotion == crate::defs::Locomotion::Air {
+            if u.dead || u.carried_by.is_some() || self.airborne(u) || (!w.water && self.submerged(u)) {
                 continue;
             }
             let d = u.pos.distance_xz(pos);
@@ -2210,11 +2221,18 @@ impl Sim {
                 continue;
             }
             let m = ((r - d) / (r - d * w.edge_effectiveness).max(Fx::EPSILON)).clamp(Fx::ZERO, Fx::ONE);
-            victims.push((u.id, w.damage_to(u.type_id) * m));
+            match &cover {
+                Some(cover) => {
+                    let (c, _) = hit_sphere(u, self);
+                    let through = cover.through(c);
+                    if through > Fx::ZERO {
+                        victims.push((u.id, w.damage_to(u.type_id) * m * through));
+                    }
+                }
+                None => victims.push((u.id, w.damage_to(u.type_id) * m)),
+            }
         }
         self.scratch = near;
-        // Nobody's weapon: no one gets the kill.
-        let nobody = UnitId { slot: u32::MAX, generation: 0 };
         for (id, dmg) in victims {
             self.damage_unit(id, dmg, nobody, FxVec3::ZERO);
         }

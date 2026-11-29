@@ -323,9 +323,9 @@ impl Sim {
     /// the share it could not take. A stun (TA's paralyzers) is stopped whole and takes nothing off
     /// a dome. None where no dome stands.
     pub(crate) fn blast_on_bubbles(&mut self, w: &WeaponType, pos: FxVec3, r: Fx, source: UnitId, player: Option<u8>, struck: Option<UnitId>) -> Option<Cover> {
-        // (What runs under the water passes under the domes, as its shots do, `bubble_entry`: its
-        // blast takes nothing off them and is held off nothing under them.)
-        if self.bubbles.is_empty() || w.water {
+        // (What runs under the water and strategic missiles pass through domes, as their shots do,
+        // `bubble_entry`: their blasts take nothing off them and are held off nothing under them.)
+        if self.bubbles.is_empty() || w.water || w.def.targetable_classes() & ta_data::STRATEGIC_CLASS != 0 {
             return None;
         }
         let mut met: Vec<(Bubble, Fx)> = Vec::new();

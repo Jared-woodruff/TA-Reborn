@@ -1153,6 +1153,10 @@ impl Sim {
 
     /// Creates a unit. `complete = false` starts it as a construction site (1% health).
     pub fn spawn_unit(&mut self, type_id: usize, owner: u8, pos: FxVec3, heading: i32, complete: bool) -> Option<UnitId> {
+        self.spawn_unit_inner(type_id, owner, pos, heading, complete, true)
+    }
+
+    pub(super) fn spawn_unit_inner(&mut self, type_id: usize, owner: u8, pos: FxVec3, heading: i32, complete: bool, make_drones: bool) -> Option<UnitId> {
         // (Nobody's: a player not in the battle owns nothing.)
         if owner as usize >= self.players.len() {
             return None;
@@ -1219,7 +1223,7 @@ impl Sim {
             self.call_script(id, "SetMaxReloadTime", &[(reload * 1000 / TICKS_PER_SECOND) as i32]);
         }
         if complete {
-            self.on_completed(id);
+            self.on_completed_inner(id, make_drones);
         }
         Some(id)
     }
@@ -1425,6 +1429,7 @@ impl Sim {
         let newly = u.carried_by.is_none();
         if newly {
             self.finish_build_job(unit);
+            self.cancel_self_work(unit, true);
         }
         let Some(u) = self.unit_mut(unit) else { return };
         u.carried_by = Some(transport);
@@ -1432,6 +1437,8 @@ impl Sim {
         if newly {
             u.orders.clear();
             u.repair_trip = false;
+            u.air_pad = None;
+            u.landed = false;
             u.path.clear();
             u.path_goal = None;
             u.move_request = None;
@@ -1442,6 +1449,7 @@ impl Sim {
             u.hover_alt = None;
             u.speed = Fx::ZERO;
             u.teleport = None;
+            u.remote_view = None;
             for w in &mut u.weapons {
                 w.target = None;
             }
@@ -1770,6 +1778,10 @@ impl Sim {
     /// taken apart by its own side and built back up is not finished again (it was counted,
     /// switched on and given its fire orders already; `Unit::finished`).
     fn on_completed(&mut self, id: UnitId) {
+        self.on_completed_inner(id, true);
+    }
+
+    fn on_completed_inner(&mut self, id: UnitId, make_drones: bool) {
         let Some(u) = self.unit_mut(id).filter(|u| !u.finished) else { return };
         u.finished = true;
         let type_id = u.type_id;
@@ -1806,7 +1818,9 @@ impl Sim {
             self.set_active(id, true);
         }
         // (Its drones, made as it is finished: `sim/drones.rs`.)
-        self.make_drones(id, &[]);
+        if make_drones {
+            self.make_drones(id, &[]);
+        }
     }
 
     fn set_active(&mut self, id: UnitId, on: bool) {
@@ -2255,7 +2269,10 @@ impl Sim {
                 // return leg, added as its first order was given, would be added once more). The one
                 // under way ends as a finished order does, and the next is taken up.
                 if j == 0 {
-                    self.finish_build_job(*unit);
+                    // Do not drop a mobile factory's active onboard production when dropping a move order.
+                    if !self.unit(*unit).and_then(|u| u.build).is_some_and(|job| self.built_on(*unit, job.target)) {
+                        self.finish_build_job(*unit);
+                    }
                     self.stop(*unit);
                 }
                 if let Some(u) = self.unit_mut(*unit) {
@@ -2609,7 +2626,7 @@ impl Sim {
             return;
         }
         let Some(u) = self.unit(id).filter(|u| u.is_complete() && (u.activated || !t.def.on_offable)) else { return };
-        let (pos, owner) = (u.pos, u.owner);
+        let (pos, owner, work_rate) = (u.pos, u.owner, u.work_rate(t));
         let reach = Fx::from_int(t.footprint.0.max(t.footprint.1) as i64 * 8 + 24);
         let mut near = std::mem::take(&mut self.scratch);
         self.grid.query(pos, reach + Fx::from_int(32), &mut near);
@@ -2619,7 +2636,7 @@ impl Sim {
             .filter(|o| {
                 let ot = self.types.get(o.type_id);
                 !o.dead && o.is_complete() && o.carried_by.is_none() && o.landed && o.air_pad.is_some_and(|(deck, _)| deck == id)
-                    && ot.locomotion == Locomotion::Air && self.allied(owner, o.owner) && o.health < ot.max_health
+                    && ot.locomotion == Locomotion::Air && self.allied(owner, o.owner) && o.health < o.max_health(ot)
             })
             .map(|o| o.id)
             .collect();
@@ -2627,7 +2644,7 @@ impl Sim {
         if patients.is_empty() {
             return;
         }
-        let rate = self.mutator_work_rate(self.perk_work_rate(id, t.work_rate));
+        let rate = self.mutator_work_rate(self.perk_work_rate(id, work_rate));
         let share = rate.saturating_mul(EVERY) / patients.len() as u64;
         for p in patients {
             self.repair_health(p, share);
@@ -2679,7 +2696,8 @@ impl Sim {
             return;
         }
         let (pos, owner, move_state) = (u.pos, u.owner, u.move_state);
-        let armed: Vec<Fx> = u.weapon_slots(t).iter().flatten().map(|&w| self.weapon_types.get(w)).filter(|w| !w.command_fire).map(|w| w.range).collect();
+        let own_slots = *u.weapon_slots(t);
+        let armed: Vec<Fx> = own_slots.iter().flatten().map(|&w| self.weapon_types.get(w)).filter(|w| !w.command_fire).map(|w| w.range).collect();
         if armed.is_empty() {
             return;
         }
@@ -2689,7 +2707,7 @@ impl Sim {
         let engages = |a: &Unit| {
             !self.types.get(a.type_id).category_mask.intersects(&t.no_chase_mask)
                 && (0..ta_data::unit::MAX_WEAPONS).any(|s| {
-                    t.weapons[s].is_some_and(|w| {
+                    own_slots[s].is_some_and(|w| {
                         let w = self.weapon_types.get(w);
                         !w.command_fire && self.engages(t.id, s, w, a)
                     })
@@ -2984,6 +3002,10 @@ impl Sim {
             u.path_goal = None;
             u.move_request = None;
             u.idle_anchor = None;
+            u.formations.clear();
+            u.face = None;
+            u.teleport = None;
+            u.remote_view = None;
             u.capture_progress = Fx::ZERO;
             u.capture_work = 0;
             u.transport_job = None;
@@ -2995,9 +3017,23 @@ impl Sim {
             u.last_attacker = None;
             // (What it was building on itself is lost with its old side's orders.)
             u.self_work = None;
+            let detached_parent = u.drone_of;
             for w in &mut u.weapons {
                 w.target = None;
             }
+            // If this unit is a drone changing sides on its own (its parent did not change to `to`
+            // with it), detach it immediately so the former parent dying this tick cannot kill it.
+            if let Some(parent) = detached_parent
+                && self.unit(parent).is_none_or(|p| p.owner != to)
+            {
+                if let Some(u) = self.unit_mut(id) {
+                    u.drone_of = None;
+                }
+                if let Some(p) = self.unit_mut(parent) {
+                    p.drones.retain(|&d| d != id);
+                }
+            }
+            let Some(u) = self.unit(id) else { continue };
             let cargo = u.cargo.clone();
             let yard = u.build.as_ref().map(|b| b.target).filter(|&b| self.unit(b).is_some_and(|b| b.factory == Some(id) && b.owner == from));
             // (Its new owner's from now on, for the target searches still to come this tick.)
@@ -4385,19 +4421,39 @@ impl Sim {
         let spared = saved.share(work - left, work.max(1));
         let refund = (tt.cost_metal.share(work, total) - tt.cost_metal.share(left, total) - spared).max(Fx::ZERO);
         let tick = self.tick;
+        // Refund any in-progress self-work (upgrade/enhancement) before clearing orders.
+        self.cancel_self_work(target, true);
+        let active_frame = self
+            .unit(target)
+            .and_then(|tu| tu.build)
+            .map(|b| b.target)
+            .filter(|&b| self.unit(b).is_some_and(|u| u.factory == Some(target) && !u.is_complete() && !u.dead))
+            .and_then(|b| self.unit(b).map(|u| u.type_id));
         let mut owed = Fx::ZERO;
         if let Some(tu) = self.unit_mut(target) {
             tu.set_build_work(left, total);
-            tu.health = tu.health.min(tt.max_health * tu.build_progress).max(Fx::ONE);
+            let max_hp = tu.max_health(tt);
+            tu.health = tu.health.min(max_hp * tu.build_progress).max(Fx::ONE);
             tu.taken_apart_at = Some(tick);
             tu.metal_saved -= spared;
             tu.reclaim_owed += refund;
             owed = tu.reclaim_owed;
-            // Taken apart: it stops working.
+            // Taken apart: it stops working. Keep the active frame's type at the front of the
+            // queue while the factory still stands so rebuilding and queuing more cannot pop a
+            // newly queued unit instead of this frame.
             tu.orders.clear();
             tu.factory_queue.clear();
+            if left > 0 && let Some(frame_type) = active_frame {
+                tu.factory_queue.push_back(frame_type);
+            }
         }
         if left == 0 {
+            // A mobile factory's unfinished product rides aboard it and would be killed with it
+            // without refund; cancel and refund it. A static factory's frame is left on the ground
+            // for constructors to finish (`release_factory_products` runs on removal).
+            if tt.mobile_factory {
+                self.cancel_production(target);
+            }
             // Gone: the metal taken off it comes now.
             let e = &mut self.players[owner as usize].economy;
             e.metal = (e.metal + owed).min(e.metal_capacity.max(e.metal));
@@ -4598,9 +4654,7 @@ impl Sim {
     /// Takes the features within `radius` of `at` off the map, remnants and all (a clear
     /// stage round a unit on show); metal deposits stay.
     pub fn clear_features(&mut self, at: FxVec3, radius: Fx) {
-        let r2 = radius.to_f32().powi(2);
-        let (x, z) = (at.x.to_f32(), at.z.to_f32());
-        self.clear_features_where(|_, p| (p.x.to_f32() - x).powi(2) + (p.z.to_f32() - z).powi(2) < r2);
+        self.clear_features_where(|_, p| p.within_xz(at, radius));
     }
 
     /// Takes off the map the features `take` picks (given each one's index and place), remnants
@@ -4943,11 +4997,12 @@ impl Sim {
         let work = eco.spend_work(done, total, full, metal_price, energy_price, eco.build_factor);
         let worth = |price: Fx| price.share(done + work, total) - price.share(done, total);
         let saved = if metal_factor.is_some() { worth(tt.cost_metal) - worth(metal_price) } else { Fx::ZERO };
-        let heal = tt.max_health.share(done + work, total) - tt.max_health.share(done, total);
+        let max_hp = self.unit(target).map_or(tt.max_health, |tu| tu.max_health(tt));
+        let heal = max_hp.share(done + work, total) - max_hp.share(done, total);
         let mut completed = false;
         if let Some(tu) = self.unit_mut(target) {
             tu.set_build_work(done + work, total);
-            tu.health = (tu.health + heal).min(tt.max_health);
+            tu.health = (tu.health + heal).min(max_hp);
             tu.metal_saved += saved;
             completed = tu.is_complete();
         }
@@ -5770,8 +5825,8 @@ impl Sim {
             .filter(|(_, u)| u.as_ref().and_then(|u| u.carried_by).is_some_and(|c| self.unit(c).is_none_or(|c| types.get(c.type_id).transport_capacity > 0)))
             .map(|(slot, _)| slot)
             .collect();
-        // The players with a targeting facility at work, its upkeep paid (`Player::radar_targeting`).
-        let mut targeting = 0u64;
+        // Pass 1: storage capacities and unconditional energy income so upkeep units in lower
+        // slots are never starved before generators in higher slots credit the tick's energy.
         for (slot, u) in self.units.iter_mut().enumerate() {
             let Some(u) = u else { continue };
             if !u.is_complete() || u.dead {
@@ -5788,7 +5843,6 @@ impl Sim {
             let e = &mut self.players[o].economy;
             // (Its type's, with what its enhancements make: Supreme Commander's resource allocation.)
             let mut energy_in = u.energy_make(t);
-            let mut metal_in = u.metal_make(t);
             if t.wind_generator > Fx::ZERO {
                 energy_in += per_tick(wind.min(t.wind_generator));
             }
@@ -5803,14 +5857,30 @@ impl Sim {
             // EnergyUse of -1,050 never switched on), TA: Escalation's 1,000. A unit with no
             // EnergyUse and no switch extracts and makes metal as it stands.
             let active = u.activated || !t.def.on_offable && t.energy_use.is_zero();
+            if active && t.energy_use < Fx::ZERO {
+                energy_in -= t.energy_use;
+            }
+            // (More beside a building that raises it: adjacency, and the resources mutator.)
+            let energy_in = crate::mutators::income(adjacency::scaled(energy_in, u.adjacency_factor(AdjacencyAffect::EnergyMake)), resources);
+            e.energy += energy_in;
+            e.tick_energy_in += energy_in;
+        }
+        // Pass 2: upkeep payment (using the tick's energy income credited above), targeting
+        // facilities, and metal production.
+        let mut targeting = 0u64;
+        for (slot, u) in self.units.iter_mut().enumerate() {
+            let Some(u) = u else { continue };
+            if !u.is_complete() || u.dead || cargo.binary_search(&slot).is_ok() || self.tick < u.paralyzed_until {
+                continue;
+            }
+            let t = types.get(u.type_id);
+            let o = u.owner as usize;
+            let e = &mut self.players[o].economy;
+            let active = u.activated || !t.def.on_offable && t.energy_use.is_zero();
             let mut upkeep = Fx::ZERO;
-            if active {
-                if t.energy_use < Fx::ZERO {
-                    energy_in -= t.energy_use;
-                } else {
-                    // (Less beside a building that cuts it: adjacency.)
-                    upkeep = adjacency::scaled(t.energy_use, u.adjacency_factor(AdjacencyAffect::EnergyUse));
-                }
+            if active && t.energy_use >= Fx::ZERO {
+                // (Less beside a building that cuts it: adjacency.)
+                upkeep = adjacency::scaled(t.energy_use, u.adjacency_factor(AdjacencyAffect::EnergyUse));
             }
             // (What its enhancements take, paid while they are installed: a jammer's.)
             upkeep += u.enhancement_upkeep();
@@ -5830,6 +5900,7 @@ impl Sim {
             if t.def.is_targeting_upgrade && paid && (u.activated || !t.def.on_offable) {
                 targeting |= player_bit(u.owner);
             }
+            let mut metal_in = u.metal_make(t);
             if active && paid {
                 if t.extracts_metal > Fx::ZERO && let Some(origin) = u.occupied_origin {
                     let under = self.world.metal_under(origin, t.footprint);
@@ -5839,14 +5910,8 @@ impl Sim {
                     metal_in += t.makes_metal;
                 }
             }
-            // (More beside a building that raises it: adjacency.)
-            let energy_in = adjacency::scaled(energy_in, u.adjacency_factor(AdjacencyAffect::EnergyMake));
-            let metal_in = adjacency::scaled(metal_in, u.adjacency_factor(AdjacencyAffect::MetalMake));
-            // (The resources mutator's flow.)
-            let (energy_in, metal_in) = (crate::mutators::income(energy_in, resources), crate::mutators::income(metal_in, resources));
-            e.energy += energy_in;
+            let metal_in = crate::mutators::income(adjacency::scaled(metal_in, u.adjacency_factor(AdjacencyAffect::MetalMake)), resources);
             e.metal += metal_in;
-            e.tick_energy_in += energy_in;
             e.tick_metal_in += metal_in;
         }
         for (i, p) in self.players.iter_mut().enumerate() {
@@ -6436,7 +6501,19 @@ impl Sim {
                 mix(weapon.aimed as i64);
                 target(&mut mix, weapon.target);
             }
+            mix(u.paralyzed_until as i64);
+            mix(u.cloak_on as i64 | (u.cloaked as i64) << 1);
+            mix(u.decloak_until as i64);
+            mix(u.revealed_to as i64);
+            mix(u.kills as i64);
+            mix(u.xp.0);
+            mix(u.self_destruct_at.map_or(-1, |t| t as i64));
         }
+        mix(self.wind.0);
+        mix(self.wind_heading as i64);
+        let (rng_state, rng_inc) = self.rng.state();
+        mix(rng_state as i64);
+        mix(rng_inc as i64);
         mix(self.next_projectile_id as i64);
         mix(self.projectiles.len() as i64);
         for p in &self.projectiles {
@@ -6454,6 +6531,9 @@ impl Sim {
             for id in &p.hits { mix(id.slot as i64); mix(id.generation as i64); }
         }
         for p in &self.players {
+            mix(p.team as i64);
+            mix(p.defeated as i64);
+            mix(p.had_commander as i64);
             mix(p.economy.metal.0);
             mix(p.economy.energy.0);
             mix(p.economy.metal_demand_next.0);
@@ -6495,6 +6575,8 @@ impl Sim {
             mix(f.health.0);
             mix(f.reclaim_work as i64);
             mix(f.resurrect_work as i64);
+            mix(f.burn_until as i64);
+            mix(f.next_spark as i64);
         }
         h
     }

@@ -9,11 +9,33 @@ pub(crate) fn player_command(command: &Command) -> bool {
 /// capacities. A container must account for its own unused capacity separately.
 pub fn command_memory(command: &Command) -> usize {
     let units = match command {
-        Command::Order { units, .. } | Command::Formation { units, .. } | Command::SetActive { units, .. }
-        | Command::SetCloak { units, .. } | Command::SetStates { units, .. } | Command::SelfDestruct { units, .. }
-        | Command::GiveUnits { units, .. } | Command::SetRepeat { factories: units, .. } => units.capacity(),
-        Command::Cheat { cheat: ta_sim::cheats::Cheat::Destroy(units) | ta_sim::cheats::Cheat::Heal(units) | ta_sim::cheats::Cheat::Promote(units), .. } => units.capacity(),
-        _ => 0,
+        Command::Order { units, .. }
+        | Command::Formation { units, .. }
+        | Command::SetActive { units, .. }
+        | Command::SetCloak { units, .. }
+        | Command::SetStates { units, .. }
+        | Command::SelfDestruct { units, .. }
+        | Command::GiveUnits { units, .. }
+        | Command::SetRepeat { factories: units, .. }
+        | Command::SetToggle { units, .. } => units.capacity(),
+        Command::Cheat { cheat, .. } => match cheat {
+            ta_sim::cheats::Cheat::Destroy(units)
+            | ta_sim::cheats::Cheat::Heal(units)
+            | ta_sim::cheats::Cheat::Promote(units) => units.capacity(),
+            _ => 0,
+        },
+        Command::Produce { .. }
+        | Command::SetRally { .. }
+        | Command::Share { .. }
+        | Command::Abandon { .. }
+        | Command::Resign { .. }
+        | Command::QueueFront { .. }
+        | Command::SetSharing { .. }
+        | Command::Signal { .. }
+        | Command::EditQueue { .. }
+        | Command::SetShootAll { .. }
+        | Command::DropOrder { .. }
+        | Command::DirectControl { .. } => 0,
     };
     let spots = match command {
         Command::Formation { shape: ta_sim::formation::Shape::Spots(spots), .. } => spots.capacity() * std::mem::size_of::<ta_sim::FxVec3>(),
@@ -219,6 +241,8 @@ mod tests {
         let big = Command::Order { player: 0, units: vec![ta_sim::UnitId { slot: 1, generation: 0 }; 1000], order: ta_sim::Order::Stop, queue: false };
         assert_eq!(command_memory(&small), std::mem::size_of::<Command>());
         assert!(command_memory(&big) >= std::mem::size_of::<Command>() + 1000 * std::mem::size_of::<ta_sim::UnitId>());
+        let toggle = Command::SetToggle { player: 0, units: vec![ta_sim::UnitId { slot: 1, generation: 0 }; 1000], on: true };
+        assert!(command_memory(&toggle) >= std::mem::size_of::<Command>() + 1000 * std::mem::size_of::<ta_sim::UnitId>());
         assert_eq!(history_memory(&[(1, vec![small.clone()]), (2, vec![small])]), 2 * history_entry_memory(&[Command::Order { player: 0, units: Vec::new(), order: ta_sim::Order::Stop, queue: false }]));
         assert!(!player_command(&Command::Abandon { player: 0 }));
     }

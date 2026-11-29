@@ -61,7 +61,7 @@ impl Game {
 
     /// Whether any of the selection can view a place from afar.
     pub fn selection_views_afar(&self) -> bool {
-        self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| self.sim.can_view_afar(u)))
+        self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player && self.sim.can_view_afar(u)))
     }
 
     /// Whether any of the selection can teleport (its type, or an enhancement it has installed).

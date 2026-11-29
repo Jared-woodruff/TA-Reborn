@@ -154,7 +154,7 @@ impl SkirmishAi {
         if stores.is_empty() {
             return None;
         }
-        let mut best: Option<(i64, u32, usize, UnitId)> = None;
+        let mut cands: Vec<(i64, u32, usize, UnitId)> = Vec::new();
         for u in s.own.iter().filter(|u| u.is_complete() && matches!(self.info[u.type_id].role, Role::Extractor | Role::Generator | Role::MetalMaker)) {
             if full(sim, u) || dist(u.pos, self.base) > 1800 || self.threat.at(u.pos) != 0 {
                 continue;
@@ -173,14 +173,17 @@ impl SkirmishAi {
                 }
                 // (The most it raises for its price.)
                 let worth = (gain * 1000).to_int() / price.max(1);
-                if best.is_none_or(|(w, slot, ..)| (worth, std::cmp::Reverse(u.id.slot)) > (w, std::cmp::Reverse(slot))) {
-                    best = Some((worth, u.id.slot, st, u.id));
-                }
+                cands.push((worth, u.id.slot, st, u.id));
             }
         }
-        let (_, _, st, target) = best?;
-        let target = sim.unit(target)?;
-        self.site_beside(sim, b, st, target, plan).filter(|&p| dist(p, b.pos) <= 1200).map(|p| Task::Build(st, p))
+        cands.sort_unstable_by_key(|&(w, slot, st, _)| (std::cmp::Reverse(w), slot, st));
+        for (_, _, st, target) in cands.into_iter().take(4) {
+            let Some(target) = sim.unit(target) else { continue };
+            if let Some(p) = self.site_beside(sim, b, st, target, plan).filter(|&p| dist(p, b.pos) <= 1200) {
+                return Some(Task::Build(st, p));
+            }
+        }
+        None
     }
 }
 

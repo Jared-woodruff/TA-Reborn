@@ -17,17 +17,27 @@ impl SkirmishAi {
             return;
         }
         let (mut on, mut off) = (Vec::new(), Vec::new());
-        for &u in s.own.iter().filter(|u| sim.can_toggle(u)) {
+        for &u in s.own.iter().filter(|u| sim.can_toggle(u) && Self::can_command(sim, u)) {
             let t = sim.unit_type(u);
             let Some(toggle) = t.abilities.toggle.as_ref() else { continue };
             let now = *u.weapon_slots(t);
-            // The other set: the toggle's over what it has now, or back to the type's own where the
-            // toggle changes a slot.
+            // The other set: the toggle's over what it has now, or back to the unit's untoggled
+            // slots (including any installed enhancements' weapons).
             let mut other = now;
             if u.toggled {
+                let mut untoggled = t.weapons;
+                for &idx in &u.enhancements {
+                    if let Some(e) = t.enhancements.get(idx as usize) {
+                        for (slot, w) in e.weapons.iter().enumerate() {
+                            if w.is_some() {
+                                untoggled[slot] = *w;
+                            }
+                        }
+                    }
+                }
                 for (slot, w) in toggle.weapons.iter().enumerate() {
                     if w.is_some() {
-                        other[slot] = t.weapons[slot];
+                        other[slot] = untoggled[slot];
                     }
                 }
             } else {

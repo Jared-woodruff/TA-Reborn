@@ -173,18 +173,17 @@ impl Sim {
         self.drones_of(u).filter(|d| d.owner == from).map(|d| d.id).collect()
     }
 
-    /// An upgraded unit's drones go to the unit it became (`new`), which keeps as many as it should.
+    /// An upgraded unit's drones go to the unit it became (`new`), which keeps as many as it should
+    /// (and grants at once only the extra drones `new` adds over what `old` was entitled to, so a
+    /// drone lost before the upgrade stays lost to be rebuilt at its price).
     pub(super) fn carry_drones_over(&mut self, old: UnitId, new: UnitId) {
         if !self.types.drones {
             return;
         }
         let Some(u) = self.unit(old) else { return };
         let drones: Vec<UnitId> = self.drones_of(u).map(|d| d.id).collect();
-        if drones.is_empty() {
-            return;
-        }
-        // (What the old unit kept: the new one makes at once only the more it keeps.)
         let before = self.drone_entitlement(u);
+        let work = u.drone_work;
         for &d in &drones {
             if let Some(d) = self.unit_mut(d) {
                 d.drone_of = Some(new);
@@ -194,11 +193,11 @@ impl Sim {
         }
         if let Some(u) = self.unit_mut(old) {
             u.drones.clear();
+            u.drone_work = None;
         }
-        // (Those it carried over first: those made just now for it go, where it has too many.)
         if let Some(n) = self.unit_mut(new) {
-            let made = std::mem::take(&mut n.drones);
-            n.drones = drones.into_iter().chain(made).collect();
+            n.drones = drones;
+            n.drone_work = work;
         }
         self.make_drones(new, &before);
     }
@@ -214,10 +213,19 @@ impl Sim {
         // The drones and their units, in slot order.
         let drones: Vec<(UnitId, UnitId)> = self.units.iter().flatten().filter(|u| !u.dead).filter_map(|u| u.drone_of.map(|p| (u.id, p))).collect();
         for (id, parent) in drones {
+            let Some((drone_owner, kind)) = self.unit(id).filter(|d| !d.dead).map(|d| (d.owner, d.type_id)) else { continue };
             let Some(p) = self.unit(parent) else {
                 self.kill_drone(id);
                 continue;
             };
+            if drone_owner != p.owner {
+                // (Captured, or given away, on its own: a unit of its own now, even if its former
+                // parent died in the same tick.)
+                if let Some(d) = self.unit_mut(id) {
+                    d.drone_of = None;
+                }
+                continue;
+            }
             match (p.dead, p.removed) {
                 // (Given up or upgraded: taken off the map with it.)
                 (true, true) => {
@@ -231,7 +239,6 @@ impl Sim {
                 _ => {}
             }
             let (owner, pos, reach) = (p.owner, p.pos, types.get(p.type_id).radius);
-            let kind = self.unit(id).map_or(usize::MAX, |d| d.type_id);
             let leash = self.wanted_drones(p).iter().find(|w| w.unit_type == kind).map_or(Fx::from_f64(ta_data::drones::DEFAULT_LEASH), |w| w.leash);
             // (What its unit mends, a finished unit of its side or an ally's, within the leash: a
             // builder drone helps with it, as guarding it helps with what it builds.)
@@ -241,11 +248,6 @@ impl Sim {
                 .map(|j| j.target)
                 .filter(|&w| w != id && self.unit(w).is_some_and(|w| !w.dead && w.is_complete() && w.carried_by.is_none() && w.pos.within_xz(pos, leash + reach) && self.allied(owner, w.owner) && self.needs_work(w, types.get(w.type_id))));
             let Some(d) = self.unit_mut(id) else { continue };
-            if d.owner != owner {
-                // (Captured, or given away, on its own: a unit of its own now.)
-                d.drone_of = None;
-                continue;
-            }
             if !look || d.carried_by.is_some() || d.direct_control.is_some() {
                 continue;
             }

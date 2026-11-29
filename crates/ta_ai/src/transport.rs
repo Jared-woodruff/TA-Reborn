@@ -587,13 +587,19 @@ impl SkirmishAi {
         let forming: Vec<UnitId> = self.lift.as_ref().filter(|l| !l.launched).map(|l| l.wave.clone()).unwrap_or_default();
         for t in transports.iter().filter(|t| t.orders.is_empty() && !t.cargo.is_empty() && !forming.contains(&t.id)) {
             let spec = t.cargo.first().and_then(|&c| sim.unit(c)).and_then(|c| self.info[c.type_id].spec);
+            let way = way_of(t.id);
             let home = self.transport_home(sim, t);
-            let at = match spec.and_then(|sp| self.zone_for(sim, sp, way_of(t.id))) {
+            let at = match spec.and_then(|sp| self.zone_for(sim, sp, way)) {
                 Some(lz) => {
                     let jitter = heading_vector(self.rng.range_i32(0, 65535)).scale(fx(self.rng.range_i32(48, 160) as i64));
-                    Self::clamp_to_map(sim, lz + jitter)
+                    let cand = Self::clamp_to_map(sim, lz + jitter);
+                    let valid = spec.is_none_or(|sp| map::region_at(&sim.world, &sp, cand) != 0) && self.can_set_down(&way, cand);
+                    if valid { cand } else { lz }
                 }
-                None => rally,
+                None => match spec {
+                    Some(sp) if way != Way::Air => self.landing_zone(sim, rally, &sp, home, &way, LANDING_DISTANCE).unwrap_or(rally),
+                    _ => rally,
+                },
             };
             out.push(Command::Order { player: me, units: vec![t.id], order: Order::Unload(at), queue: false });
             out.push(Command::Order { player: me, units: vec![t.id], order: Order::Move(home), queue: true });

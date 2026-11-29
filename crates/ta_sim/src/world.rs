@@ -780,6 +780,11 @@ impl World {
                 let solid = blocking.get((dz as u32 * fp.0 + dx as u32) as usize).copied().unwrap_or(true);
                 if solid && self.in_bounds(x, z) {
                     let i = self.idx(x, z);
+                    // Features/wrecks must not overwrite a live building's occupancy or reservation,
+                    // or reclaiming the wreck later punches a passable hole in the building.
+                    if matches!(who, Occupant::Feature(_)) && (matches!(self.occupancy[i], Occupant::Unit(_)) || self.reservations[i].is_some()) {
+                        continue;
+                    }
                     self.occupancy[i] = who;
                 }
             }

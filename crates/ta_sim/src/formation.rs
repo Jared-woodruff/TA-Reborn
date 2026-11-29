@@ -373,7 +373,7 @@ fn order_to(o: &Order, p: FxVec3) -> Order {
 
 /// Whether a unit marches in formations: finished ground, hover and naval units.
 fn marches(u: &Unit, t: &UnitType) -> bool {
-    u.is_complete() && !u.dead && u.carried_by.is_none() && matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval)
+    u.is_complete() && !u.dead && u.carried_by.is_none() && u.direct_control.is_none() && matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval)
 }
 
 /// The formation a unit marches in on its way to `dest` (its order's point), if any.

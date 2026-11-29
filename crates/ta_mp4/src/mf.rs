@@ -205,6 +205,9 @@ impl Writer {
     fn sound(&mut self, samples: &[f32]) -> Result<(), Mp4Error> {
         let Some((stream, s)) = self.audio else { return Ok(()) };
         let frames = (samples.len() / 2) as u64;
+        if frames == 0 {
+            return Ok(());
+        }
         let rate = s.rate as u64;
         let (from, to) = (self.samples * SECOND / rate, (self.samples + frames) * SECOND / rate);
         self.write(stream, frames as usize * 4, from, to - from, |out| {

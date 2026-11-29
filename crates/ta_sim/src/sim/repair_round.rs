@@ -56,7 +56,7 @@ impl Sim {
                 continue;
             }
             let ot = self.types.get(o.type_id);
-            if o.health >= ot.max_health {
+            if o.health >= o.max_health(ot) {
                 continue;
             }
             let d = Self::distance_to_footprint(pos, o.pos, ot.footprint);

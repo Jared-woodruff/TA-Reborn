@@ -58,7 +58,13 @@ impl SkirmishAi {
     pub(crate) fn run_enhancements(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
         let Some(c) = s.commander else { return };
         let t = sim.unit_type(c);
-        if t.enhancements.is_empty() || c.self_work.is_some() || matches!(c.orders.front(), Some(Order::Enhance { .. })) {
+        if t.enhancements.is_empty()
+            || c.work_rate(t) == 0
+            || c.self_work.is_some()
+            || c.build.is_some()
+            || !matches!(c.orders.front(), None | Some(Order::Guard(_)))
+            || matches!(c.orders.front(), Some(Order::Enhance { .. }))
+        {
             return;
         }
         let me = self.player;

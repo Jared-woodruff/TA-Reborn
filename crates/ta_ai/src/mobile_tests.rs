@@ -45,3 +45,33 @@ fn a_factory_that_moves_makes_the_best_unit_it_can_pay_for() {
     ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut more);
     assert!(more.is_empty(), "nothing more while it makes one: {more:?}");
 }
+
+#[test]
+fn a_factory_that_moves_prefers_higher_combat_value_over_lowest_type_id() {
+    let mut sim = fixture_edit(|data| {
+        let factory = data.unit_id("FACTORY").unwrap();
+        let tank = data.unit_id("TANK").unwrap();
+        let bomber = data.unit_id("BOMBER").unwrap();
+        // Ensure both options are indexed in GameData and give the higher type_id 10x HP at the same cost.
+        let (low, high) = if tank < bomber { (tank, bomber) } else { (bomber, tank) };
+        let template = data.units[tank].clone();
+        let (low_name, high_name) = (data.units[low].name.clone(), data.units[high].name.clone());
+        data.units[low] = template.clone();
+        data.units[low].name = low_name.clone();
+        data.units[high] = template;
+        data.units[high].name = high_name.clone();
+        data.units[high].max_damage *= 10.0;
+        let mut mover = data.units[factory].clone();
+        (mover.name, mover.object, mover.mobile_factory, mover.can_move, mover.max_velocity, mover.worker_time) = ("MOVER".into(), "MOVER".into(), true, true, 1.0, 300.0);
+        mover.build_options = vec![low_name, high_name];
+        data.units.push(mover);
+    });
+    sim.set_starting_resources(0, fx(10_000), fx(100_000));
+    let mover = sim.spawn_unit(sim.types.id("MOVER").unwrap(), 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    sim.step(&[]);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let mut out = Vec::new();
+    ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut out);
+    let high = sim.types.id("TANK").unwrap().max(sim.types.id("BOMBER").unwrap());
+    assert!(matches!(out.as_slice(), [Command::Produce { factory, type_id, count: 1, .. }] if *factory == mover && *type_id == high), "expected higher-value unit ({high}), got {out:?}");
+}

@@ -228,6 +228,8 @@ impl Sim {
                 u.stockpile_work = 0;
                 u.stockpile_progress = Fx::ZERO;
             }
+            // Refresh adjacency bonuses when capabilities (weapons, work rate, stockpile) change.
+            u.adjacency_key = None;
         }
     }
 }

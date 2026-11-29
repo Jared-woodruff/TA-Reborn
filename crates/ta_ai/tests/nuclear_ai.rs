@@ -50,7 +50,7 @@ fn nukes_destroy_a_computer_players_commander_about_its_base() {
     let anti = std::env::var("TA_TEST_ANTI").is_ok_and(|v| v == "1");
     let first: u64 = 30 * 60 * std::env::var("TA_TEST_FIRST").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
     let weapon = sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap();
-    let (mut ordered, mut blasts) = (0, Vec::new());
+    let (mut ordered, mut aimed, mut blasts) = (0usize, Vec::new(), Vec::new());
     for tick in 0..first + 30 * 60 * 6 {
         let mut commands = ai.think(&sim);
         if tick == first && anti {
@@ -64,6 +64,7 @@ fn nukes_destroy_a_computer_players_commander_about_its_base() {
             println!("tick {tick}: strike {ordered} at the Commander ({} health, at {:?})", c.health.to_f32(), c.pos.to_f32());
             let target = if by_ground { Target::Ground(c.pos) } else { Target::Unit(core) };
             commands.push(Command::Order { player: 0, units: vec![silo], order: Order::Attack(target), queue: false });
+            aimed.push(c.pos);
             ordered += 1;
         }
         sim.step(&commands);
@@ -71,8 +72,9 @@ fn nukes_destroy_a_computer_players_commander_about_its_base() {
             match e {
                 SimEvent::Explosion { weapon: w, pos, .. } if w == weapon => {
                     let c = sim.unit(core).filter(|c| !c.dead);
-                    let off = c.map(|c| c.pos.distance_xz(pos).to_f32());
-                    println!("tick {tick}: the missile went off at {:?}, {off:?} px from the Commander, left {:?} health", pos.to_f32(), c.map(|c| c.health.to_f32()));
+                    let target_pos = aimed.get(blasts.len()).copied();
+                    let off = target_pos.map(|t| t.distance_xz(pos).to_f32());
+                    println!("tick {tick}: the missile went off at {:?}, {off:?} px from where the Commander stood at launch, left {:?} health", pos.to_f32(), c.map(|c| c.health.to_f32()));
                     blasts.push(off);
                 }
                 SimEvent::Intercepted { pos, .. } => println!("tick {tick}: intercepted at {:?}", pos.to_f32()),

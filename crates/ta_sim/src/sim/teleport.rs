@@ -153,6 +153,11 @@ impl Sim {
             u.pos = FxVec3::new(spot.x, ground + height, spot.z);
             u.orders.pop_front();
             u.teleport = None;
+            u.air_pad = None;
+            u.repair_trip = false;
+            if t.locomotion == Locomotion::Air {
+                u.landed = false;
+            }
             u.speed = Fx::ZERO;
             u.path.clear();
             u.path_goal = None;
