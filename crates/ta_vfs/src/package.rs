@@ -833,6 +833,40 @@ pub(crate) fn rename_matters(name: &str) -> bool {
     rename_candidate(name).is_some() || RENAMABLE.iter().any(|(folder, _, _)| *folder == name)
 }
 
+/// Whether `dir`, a top folder of a mod without a manifest, is one of its own standing in for one
+/// of TA's (`unitse` for `units`), as [`detected_renames`] takes one: named like one
+/// ([`rename_candidate`]) and mostly of the kind of file that one holds. Its files are looked at up
+/// to a few thousand, links left aside: another game's folder named so (a `game`) is not walked
+/// whole.
+pub fn renamed_data_folder(dir: &Path) -> bool {
+    let Some((_, kind)) = dir.file_name().and_then(|n| n.to_str()).and_then(rename_candidate) else { return false };
+    let (mut files, mut fitting) = (0usize, 0usize);
+    let mut pending = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((path, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else { continue };
+        for entry in entries.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if crate::is_link(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
+                if depth < 8 {
+                    pending.push((entry.path(), depth + 1));
+                }
+            } else if meta.is_file() {
+                files += 1;
+                if entry.path().extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(kind)) {
+                    fitting += 1;
+                }
+                if files >= 4096 {
+                    return fitting * 2 > files;
+                }
+            }
+        }
+    }
+    fitting * 2 > files
+}
+
 /// The TA folder a folder of this name may stand in for, and the kind of file that would
 /// show it does (`unittal` → units, `.fbi`). TA's own folders stand for themselves.
 fn rename_candidate(name: &str) -> Option<(&'static str, &'static str)> {
