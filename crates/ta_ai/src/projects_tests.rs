@@ -562,7 +562,7 @@ fn factories_stand_while_an_experimental_is_saved_for() {
     assert!(ai.standing_for_projects(&sim, &s).is_empty());
     // The enemy's army stronger than ours: none stand.
     ai.metal_avg = Fx::from_ratio(5, 100);
-    ai.enemy_army = vec![(UnitId { slot: 9999, generation: 1 }, 100_000, s.now, false)];
+    ai.enemy_army = vec![(UnitId { slot: 9999, generation: 1 }, 100_000, s.now, false, 1)];
     assert!(ai.standing_for_projects(&sim, &s).is_empty());
 }
 

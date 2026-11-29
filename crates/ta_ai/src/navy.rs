@@ -144,26 +144,26 @@ impl SkirmishAi {
     }
 
     /// Looks for a shipyard site near home once the game is under way (again a minute later
-    /// when none was found, a few times).
+    /// when none was found, a few times), for a builder of ours that has a shipyard to put up:
+    /// the Commander, else any other (while none has, again a minute later, no try counted).
     pub(crate) fn plan_navy(&mut self, sim: &Sim, s: &Survey) {
-        if self.naval.is_some() || self.naval_tries >= NAVAL_TRIES || s.minutes < 1 || self.naval_tries > 0 && s.now < self.naval_checked + MINUTE {
+        if self.naval.is_some() || self.naval_tries >= NAVAL_TRIES || s.minutes < 1 || self.naval_checked > 0 && s.now < self.naval_checked + MINUTE {
             return;
         }
         self.naval_checked = s.now;
-        self.naval_tries += 1;
-        let Some(b) = s.commander.or_else(|| s.builders.iter().copied().find(|b| self.info[b.type_id].builds_factory)) else { return };
-        let Some(yard) = sim
-            .unit_type(b)
-            .ai_build_options
-            .iter()
-            .copied()
-            .filter(|&o| self.info[o].role == Role::Factory && self.info[o].kind == Locomotion::Naval && !self.advanced_factory(sim, o) && sim.is_allowed(o))
-            .min_by_key(|&o| (self.info[o].cost, o))
-        else {
+        let yard_of = |b: &Unit| {
+            sim.unit_type(b)
+                .ai_build_options
+                .iter()
+                .copied()
+                .filter(|&o| self.info[o].role == Role::Factory && self.info[o].kind == Locomotion::Naval && !self.advanced_factory(sim, o) && sim.is_allowed(o))
+                .min_by_key(|&o| (self.info[o].cost, o))
+        };
+        let Some((b, yard)) = s.commander.into_iter().chain(s.builders.iter().copied()).find_map(|b| yard_of(b).map(|yard| (b, yard))) else {
             log::debug!("P{} has no shipyard to build", self.player);
-            self.naval_tries = NAVAL_TRIES;
             return;
         };
+        self.naval_tries += 1;
         let Some(site) = self.find_site(sim, yard, self.base, 56, &|p| self.builder_reaches(sim, b, p, yard)) else {
             log::debug!("P{} found no {} site near home", self.player, sim.types.get(yard).name);
             return;
@@ -229,7 +229,7 @@ impl SkirmishAi {
         let best = |v: Vec<(i64, u32, FxVec3, usize)>| v.into_iter().filter(|&(_, _, p, t)| !avoided(p) && self.ship_reaches(sim, probe, p) && self.ground_target_range(sim, probe, t, p).is_some()).min_by_key(|&(score, slot, _, _)| (score, slot)).map(|(_, _, p, _)| p);
         let ships = s.enemies.iter().filter(|e| e.is_complete() && self.info[e.type_id].kind == Locomotion::Naval && e.pos.within_xz(from, fx(2000))).map(|e| (dist(from, e.pos), e.id.slot, e.pos, e.type_id)).collect();
         best(ships)
-            .or_else(|| best(self.enemy_buildings.iter().map(|&(id, p, t)| (dist(from, p) + self.defence_at(p) * 2 - self.target_value(t), id.slot, p, t)).collect()))
+            .or_else(|| best(self.enemy_buildings.iter().map(|&(id, p, t, _)| (dist(from, p) + self.defence_at(p) * 2 - self.target_value(t), id.slot, p, t)).collect()))
             .or_else(|| best(s.enemies.iter().filter(|e| self.info[e.type_id].kind != Locomotion::Air).map(|e| (dist(from, e.pos), e.id.slot, e.pos, e.type_id)).collect()))
             .or_else(|| self.enemy_coast(sim, probe, from))
     }
@@ -351,7 +351,7 @@ impl SkirmishAi {
             }
             let idle: Vec<&Unit> = sailing.iter().copied().filter(|u| u.orders.is_empty()).collect();
             // Arrived and nothing to shoot at: the place is cleared (for a while).
-            if idle.len() * 2 >= sailing.len() && facing == 0 && !self.enemy_buildings.iter().any(|(_, p, _)| p.within_xz(centre, fx(500))) {
+            if idle.len() * 2 >= sailing.len() && facing == 0 && !self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(centre, fx(500))) {
                 self.cleared.push((centre, now + 3 * MINUTE));
             }
             if let Some(&probe) = idle.first() {

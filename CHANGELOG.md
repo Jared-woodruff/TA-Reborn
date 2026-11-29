@@ -356,6 +356,30 @@
     and overlong chunk tables, skipped empty audio packets in Media Foundation encoding, and hid
     the Remote View button when selecting units you do not own.
   Multiplayer and replays need everyone on this build.
+- The computer players, from a review of their code (multiplayer and replays need everyone on this
+  build):
+  - On Hard, an attack that fell back fought on: the focused fire given at the same moment put an
+    attack and the old fight in place of the retreat, and did the same to a wave just sent in and
+    to units sent to meet a raid or an ally's call. The retreat, the wave and the defence now stand.
+  - An advanced constructor took apart an extractor under water to put its land extractor in its
+    place, which cannot stand there, and left the deposit bare. Extractors are now replaced only
+    where the better one can stand.
+  - What a computer player remembered of an enemy outlived that enemy's defeat: waves marched on
+    empty ground, bombers and nuclear missiles went for buildings long blown up, and the metal the
+    beaten player had held was left alone. What it remembers of a player out of the game (as
+    everyone is told) is now forgotten: their buildings, army, Commander and the deposits they held.
+  - Units a transport set down back at home (a lift over with them still aboard) were taken for
+    units landed across the water when they had been picked up far from the rally point, and stood
+    idle for the rest of the battle. They are home again now: they defend, wait at the posts and
+    are lifted again.
+  - Bombers flew into anti-aircraft towers they had seen once the towers were out of sight: their
+    cover counted only while in view. It now counts where they were seen.
+  - The scout could be drafted to fire on wreckage in the army's way, its tour given back and taken
+    away again every half second. Scouts are left to their tour.
+  - A computer player whose Commander has no shipyard to build never planned a navy, though its
+    constructors could build one, and one with no constructor about in its first minutes gave the
+    navy up for good. Every builder's options are looked through now, and only a look with a
+    builder for the shipyard counts as a try.
 - On a Mac, clicks in the game's menus and battles took a second or two to come, and one followed
   at once by a move of the pointer was lost (issue #154): the game made the window's pointer again
   once a second (to keep macOS's arrow off TA's pointer in full screen), which held its mouse and

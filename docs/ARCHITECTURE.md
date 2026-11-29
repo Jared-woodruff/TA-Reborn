@@ -1886,29 +1886,30 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   from the goal over the static ground, then a search by the ground's own steps through what
   stands there, so the wreckage across a winding pass is found, not the dead end nearest the
   goal). What shuts it is reclaimed by a constructor (it pays its metal), the Commander among them
-  when near and safe, and broken up by up to six of the army's guns when no constructor is on it
-  within 20 seconds (a broken wreck leaves a heap, which blocks nothing). The searches are rationed
-  (one a look, ways near those searched in the last 30 s skipped, none for 30 s after one that
-  found nothing). A scenario's waves, which have no constructors, fire on the wreckage that shuts
-  their way (`mission.rs`, `Hunter::clearing`), and a route that stopped short is looked for
-  again once the ground changes (`CachedPath::short`).
-* It knows only what a player in its seat could: what is in its team's sight (`Seen::Visible`:
-  what a unit is, its health), where radar shows something (`Seen::Radar`: a contact of a kind
-  not known, a threat of an armed unit's worth: `Survey::contacts`), and what it remembers. An
-  enemy building seen is remembered (as last seen, finished or not: `enemy_frames`) until its
-  place is in sight without it, whatever happened to it out of sight; an army seen, three
-  minutes; the Commander, until its place is seen without it. Deposits are the enemy's where
-  an extractor of theirs was seen (one never looked at is taken as free); missiles go at
-  buildings seen, through anti-missile defences seen (each taken as stocked). Nothing is
-  looked up out of sight. Where the enemy is: the map's start positions (`Sim::start_spots`)
-  but its own and its allies', as a player knows them from the lobby (`enemy_bases`, not yet
-  seen); a scout (`army::run_scouting`: the factories make a fast unit after the first two
-  constructors; a scout plane, or any plane, over water) looks at them nearest first. A start
-  with enemy buildings in sight round it is their base (and whose); one looked at and found
-  empty is dropped; once every enemy's base is found the others are; an enemy factory far
-  from them all is a base found. Waves, the fleet and lifts go for what was seen first, and a
-  start not yet looked at only when nothing is known (scouting in force). It is never
-  "dominant" (going for the kill) before it has found the enemy.
+  when near and safe, and broken up by up to six of the army's guns (not the scouts') when no
+  constructor is on it within 20 seconds (a broken wreck leaves a heap, which blocks nothing). The
+  searches are rationed (one a look, ways near those searched in the last 30 s skipped, none for
+  30 s after one that found nothing). A scenario's waves, which have no constructors, fire on the
+  wreckage that shuts their way (`mission.rs`, `Hunter::clearing`), and a route that stopped short
+  is looked for again once the ground changes (`CachedPath::short`).
+* It knows only what a player in its seat could: what is in its team's sight (`Seen::Visible`: what
+  a unit is, its health), where radar shows something (`Seen::Radar`: a contact of a kind not
+  known, a threat of an armed unit's worth: `Survey::contacts`), and what it remembers. An enemy
+  building seen is remembered (as last seen, finished or not: `enemy_frames`) until its place is in
+  sight without it, whatever happened to it out of sight; an army seen, three minutes; the
+  Commander, until its place is seen without it. Deposits are the enemy's where an extractor of
+  theirs was seen (one never looked at is taken as free); missiles go at buildings seen, through
+  anti-missile defences seen (each taken as stocked). A player out of the game (as every player is
+  told) takes what is remembered of them along: their buildings, army, Commander and deposits
+  (`forget_defeated`). Nothing is looked up out of sight. Where the enemy is: the map's start
+  positions (`Sim::start_spots`) but its own and its allies', as a player knows them from the lobby
+  (`enemy_bases`, not yet seen); a scout (`army::run_scouting`: the factories make a fast unit
+  after the first two constructors; a scout plane, or any plane, over water) looks at them nearest
+  first. A start with enemy buildings in sight round it is their base (and whose); one looked at
+  and found empty is dropped; once every enemy's base is found the others are; an enemy factory far
+  from them all is a base found. Waves, the fleet and lifts go for what was seen first, and a start
+  not yet looked at only when nothing is known (scouting in force). It is never "dominant" (going
+  for the kill) before it has found the enemy.
 * Upgrades in place (`upgrade.rs`, `run_upgrades_in_place`): where a factory of ours upgrades into
   a factory of a higher tier (`factory_tier`), the tiers are climbed by upgrading it, the step to a
   tier none of ours has yet alone, on the economy the first advanced factory waits for
@@ -1995,7 +1996,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * `economy.rs`: constructors take extractors (land or underwater, by the deposit), power
   (wind at its average, tides at the map's strength, geothermal vents, fusion later),
   factories, towers, radar, makers and upgrades (an advanced constructor takes the old
-  extractor apart, then puts the better one up; the old one, being taken apart, is no
+  extractor apart, then puts the better one up, only where the better one can stand: a land
+  extractor on dry land, one built under water under it; the old one, being taken apart, is no
   unfinished building for the others to finish); factories balance constructors and army.
   Starved of metal with power to spare, builders put up makers and reclaim wrecks first,
   then help the factories rather than start projects that would share the metal.
@@ -2006,7 +2008,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   factories, the Commander, mined deposits, any building, marking places it found empty.
   Orders only go where the unit can reach (movement regions).
   The air wing strikes from home in groups (`strike_group`, three against a target with
-  no anti-aircraft cover seen) at the enemy's economy, the outskirts before a base's heart
+  no anti-aircraft cover seen: units in sight, and the anti-aircraft buildings seen, where they
+  stood, in sight or not) at the enemy's economy, the outskirts before a base's heart
   (whose cover is often unseen): the best building and up to four valuable ones within
   350 px no better covered, in one sortie. Each strike is accounted for when its planes
   are home or gone (worth destroyed against planes lost, older strikes counting half);
@@ -2043,34 +2046,34 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   extractors, power and constructors: soaks (Sherwood, 24 seeds each, 10 minutes, Normal and Hard,
   Arm against the UEF and Core against the Seraphim) failed the soak's 8 metal a second at minute
   10 in 31 of 96 games before, 5 after, the Commander lost in 6 and none.
-* Unit choice: from a factory whose land units can't all get at the enemy, only those that
-  can (when there are any); among them by `TypeInfo::value` (firepower times health per
-  cost, plus reach) or, on Hard, by `efficiency` for land units: firepower times health
-  grows with the square of the number of units, so per cost^1.5, less for units too slow
-  to keep up. Artillery (`TypeInfo::artillery`: a ground unit whose shells or missiles are lobbed
-  600 px or further), rated by its reach, made up whole armies of Forged Alliance's (72-87 a game):
-  it is held to `ARTILLERY_SHARE` (30%) of the army on the ground, those under way and queued
-  counted (`artillery_full`). Hard also handles its battles (`micro`): badly hurt units fall back to the
-  rally point and a builder off factory duty repairs them (free in TA; hurt warships go
-  back off the shipyard, where a naval constructor kept for it mends them), and fire is
-  concentrated on the enemy in reach whose loss costs the most firepower per point of
-  damage, just enough guns on each for a quick kill. In reach by the weapons that would take
-  the order (`SkirmishAi::ground_target_range`): those that reach the target where it stands, as
-  the simulation has it (`Sim::submerged_at`, `Sim::in_water_at`), and not a second weapon
-  keeping to its own targets (`Sim::keeps_to_own_targets`: a Skeeter's missiles on a boat).
-* `navy.rs`: when the sea reaches within gun range of an enemy base, a shipyard (early if
-  the land army is stranded, first of all when there is no room on land), and a second and
-  a third where the war is at sea (the ground army can't get across) once the economy
-  feeds them; shipyards build warships and a naval constructor or two for underwater
-  deposits. What ships can reach comes from one distance field per movement class and sea
-  (`map::Reach`: how far every cell lies from that water), so the fleet weighs every enemy
-  building it could shell. It meets enemy ships in our waters; strikes once strong enough
-  for the enemy navy seen lately and for whatever drove it back last, at the enemy ships,
-  coastal buildings or extractors under water worth the most for the least defence (with
-  nothing known, it sails for the enemy's coast to look); ships finished meanwhile join a
-  push that is going well; it falls back when outgunned, and gives up for a while a place
-  where it is held shooting without wearing anything down (at what it can't hit up a
-  bank).
+* Unit choice: from a factory whose land units can't all get at the enemy, only those that can
+  (when there are any); among them by `TypeInfo::value` (firepower times health per cost, plus
+  reach) or, on Hard, by `efficiency` for land units: firepower times health grows with the square
+  of the number of units, so per cost^1.5, less for units too slow to keep up. Artillery
+  (`TypeInfo::artillery`: a ground unit whose shells or missiles are lobbed 600 px or further),
+  rated by its reach, made up whole armies of Forged Alliance's (72-87 a game): it is held to
+  `ARTILLERY_SHARE` (30%) of the army on the ground, those under way and queued counted
+  (`artillery_full`). Hard also handles its battles (`micro`): badly hurt units fall back to the
+  rally point and a builder off factory duty repairs them (free in TA; hurt warships go back off
+  the shipyard, where a naval constructor kept for it mends them), and fire is concentrated on the
+  enemy in reach whose loss costs the most firepower per point of damage, just enough guns on each
+  for a quick kill (by the units given no other order earlier in the think: a retreat, a wave going
+  in, a defence keep theirs). In reach by the weapons that would take the order
+  (`SkirmishAi::ground_target_range`): those that reach the target where it stands, as the
+  simulation has it (`Sim::submerged_at`, `Sim::in_water_at`), and not a second weapon keeping to
+  its own targets (`Sim::keeps_to_own_targets`: a Skeeter's missiles on a boat).
+* `navy.rs`: when the sea reaches within gun range of an enemy base, a shipyard (put up by a
+  builder that has one to build, the Commander first; early if the land army is stranded, first of
+  all when there is no room on land), and a second and a third where the war is at sea (the ground
+  army can't get across) once the economy feeds them; shipyards build warships and a naval
+  constructor or two for underwater deposits. What ships can reach comes from one distance field
+  per movement class and sea (`map::Reach`: how far every cell lies from that water), so the fleet
+  weighs every enemy building it could shell. It meets enemy ships in our waters; strikes once
+  strong enough for the enemy navy seen lately and for whatever drove it back last, at the enemy
+  ships, coastal buildings or extractors under water worth the most for the least defence (with
+  nothing known, it sails for the enemy's coast to look); ships finished meanwhile join a push that
+  is going well; it falls back when outgunned, and gives up for a while a place where it is held
+  shooting without wearing anything down (at what it can't hit up a bank).
 * `transport.rs`: ground and hover units that can't get from home to the nearest enemy
   start by themselves (`crosses`, per type) are stranded. Factories then make the units
   that do cross (hovercraft, amphibians: an island start puts up a plant for them, and the
@@ -2086,8 +2089,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   on the way and at the spot (for a surface transport, a shore it can come close to). It
   goes in waves: the transports pick passengers up together (the most valuable first, or
   the nearest for a hovercraft or ship), gather, go over together and set their loads down
-  around the zone, then come back for more; the units set down fight on over there. A lift
-  that loses too many transports is called off, and the place avoided for a while.
+  around the zone, then come back for more; the units set down over there (where they cannot
+  get back by themselves to where they were picked up) fight on, and those set down at home
+  again (a lift over with them aboard) are home units again. A lift that loses too many
+  transports is called off, and the place avoided for a while.
 * Duties (`duty.rs`): the player's own constructors, sent to work with ordinary orders. A
   `DutyOfficer` wraps a `SkirmishAi` made for the local player (Hard's economy: two power plants
   and two extractor upgrades at once, at most ten metal makers) with `helper` set: it goes only

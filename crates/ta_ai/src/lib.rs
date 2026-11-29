@@ -578,7 +578,8 @@ pub struct SkirmishAi {
     info: Vec<TypeInfo>,
     deposits: Vec<Deposit>,
     vents: Vec<Vent>,
-    /// Seen enemy ground firepower, enemy anti-air cover and our own buildings, per cell.
+    /// Seen enemy ground firepower, enemy anti-air cover (in sight, and the anti-aircraft
+    /// buildings seen before) and our own buildings, per cell.
     threat: Grid,
     enemy_aa: Grid,
     presence: Grid,
@@ -601,15 +602,17 @@ pub struct SkirmishAi {
     /// Where we recently lost buildings, and where our units were hurt.
     lost_spots: Vec<(FxVec3, u64)>,
     alerts: Vec<(FxVec3, u64)>,
-    /// Enemy buildings we have seen (id, place, type), until we see their place without them;
-    /// and of those, the ones last seen unfinished. (Never looked up unseen: a building
-    /// destroyed out of our sight is remembered until we look.)
-    enemy_buildings: Vec<(UnitId, FxVec3, usize)>,
+    /// Enemy buildings we have seen (id, place, type, whose), until we see their place without
+    /// them or their player is out of the game; and of those, the ones last seen unfinished.
+    /// (Never looked up unseen: a building destroyed out of our sight is remembered until we
+    /// look.)
+    enemy_buildings: Vec<(UnitId, FxVec3, usize, u8)>,
     enemy_frames: std::collections::BTreeSet<UnitId>,
-    /// Enemy fighting units seen in the last few minutes: id, cost, when last seen, and
-    /// whether a ship; and where an enemy Commander was last seen (and its type).
-    enemy_army: Vec<(UnitId, i64, u64, bool)>,
-    enemy_commander: Option<(UnitId, FxVec3, u64)>,
+    /// Enemy fighting units seen in the last few minutes: id, cost, when last seen, whether a
+    /// ship, and whose; and where an enemy Commander was last seen, when, and whose (and its
+    /// type).
+    enemy_army: Vec<(UnitId, i64, u64, bool, u8)>,
+    enemy_commander: Option<(UnitId, FxVec3, u64, u8)>,
     enemy_commander_type: usize,
     /// Places our army reached and found nothing to fight (not targets again until then).
     cleared: Vec<(FxVec3, u64)>,
@@ -1666,7 +1669,7 @@ impl SkirmishAi {
         self.threat.clear();
         self.enemy_aa.clear();
         let mut raiders: Vec<FxVec3> = Vec::new();
-        let mut known_buildings: rustc_hash::FxHashSet<UnitId> = self.enemy_buildings.iter().map(|b| b.0).collect();
+        let mut known_buildings: rustc_hash::FxHashMap<UnitId, usize> = self.enemy_buildings.iter().enumerate().map(|(k, b)| (b.0, k)).collect();
         let mut known_army: rustc_hash::FxHashMap<UnitId, usize> = self.enemy_army.iter().enumerate().map(|(k, a)| (a.0, k)).collect();
         let seen_now: rustc_hash::FxHashSet<UnitId> = s.enemies.iter().map(|e| e.id).collect();
         for e in &s.enemies {
@@ -1694,8 +1697,13 @@ impl SkirmishAi {
                 self.enemy_tactical = Some(now);
             }
             if kind == Locomotion::Static {
-                if known_buildings.insert(e.id) {
-                    self.enemy_buildings.push((e.id, e.pos, e.type_id));
+                // (Whose it is, as we see it: one taken over has changed hands.)
+                match known_buildings.get(&e.id) {
+                    Some(&k) => self.enemy_buildings[k].3 = e.owner,
+                    None => {
+                        known_buildings.insert(e.id, self.enemy_buildings.len());
+                        self.enemy_buildings.push((e.id, e.pos, e.type_id, e.owner));
+                    }
                 }
                 if e.is_complete() {
                     self.enemy_frames.remove(&e.id);
@@ -1705,15 +1713,15 @@ impl SkirmishAi {
             }
             if e.is_complete() && kind != Locomotion::Static && (i.ground_dps > 0 || i.air_dps > 0) {
                 match known_army.get(&e.id) {
-                    Some(&k) => self.enemy_army[k].2 = now,
+                    Some(&k) => (self.enemy_army[k].2, self.enemy_army[k].4) = (now, e.owner),
                     None => {
                         known_army.insert(e.id, self.enemy_army.len());
-                        self.enemy_army.push((e.id, i.worth, now, kind == Locomotion::Naval));
+                        self.enemy_army.push((e.id, i.worth, now, kind == Locomotion::Naval, e.owner));
                     }
                 }
             }
             if i.commander {
-                self.enemy_commander = Some((e.id, e.pos, now));
+                self.enemy_commander = Some((e.id, e.pos, now, e.owner));
                 self.enemy_commander_type = e.type_id;
             }
         }
@@ -1741,30 +1749,30 @@ impl SkirmishAi {
         // Gone from where we look (destroyed, or taken: a building of ours or an ally's there
         // now is no enemy's).
         let friendly: rustc_hash::FxHashSet<_> = s.own.iter().chain(&s.allies).map(|u| u.id).collect();
-        self.enemy_buildings.retain(|&(id, p, _)| !friendly.contains(&id) && (seen_now.contains(&id) || !sim.in_sight(me, p)));
+        self.enemy_buildings.retain(|&(id, p, _, _)| !friendly.contains(&id) && (seen_now.contains(&id) || !sim.in_sight(me, p)));
         let kept: rustc_hash::FxHashSet<UnitId> = self.enemy_buildings.iter().map(|b| b.0).collect();
         self.enemy_frames.retain(|id| kept.contains(id));
         self.enemy_buildings_peak = self.enemy_buildings_peak.max(self.enemy_buildings.len());
-        self.enemy_air_plant = self.enemy_buildings.iter().any(|&(_, _, t)| self.info[t].role == Role::Factory && self.info[t].kind == Locomotion::Air);
-        // The player's helper keeps clear of the armed buildings it has seen when they are out of
-        // sight, too: a tower is where it was, and the way back to it is no safer for the builder
-        // having run from it.
-        if self.helper {
-            for &(id, pos, ty) in &self.enemy_buildings {
-                if seen_now.contains(&id) || self.enemy_frames.contains(&id) {
-                    continue;
-                }
-                let i = &self.info[ty];
-                if i.ground_dps > 0 {
-                    self.threat.add_disc(pos, i.range.max(150) + 64, i.worth);
-                }
-                if i.air_dps > 0 {
-                    self.enemy_aa.add_disc(pos, 500, i.worth);
-                }
+        self.enemy_air_plant = self.enemy_buildings.iter().any(|&(_, _, t, _)| self.info[t].role == Role::Factory && self.info[t].kind == Locomotion::Air);
+        // Anti-aircraft buildings seen finished cover where they stand when out of sight too: the
+        // air wing keeps off them as it would with them in sight. And the player's helper keeps
+        // clear of the armed buildings it has seen when they are out of sight, too: a tower is
+        // where it was, and the way back to it is no safer for the builder having run from it.
+        for &(id, pos, ty, _) in &self.enemy_buildings {
+            let i = &self.info[ty];
+            let (armed, aa) = (self.helper && i.ground_dps > 0, i.air_dps > 0);
+            if !(armed || aa) || seen_now.contains(&id) || self.enemy_frames.contains(&id) {
+                continue;
+            }
+            if armed {
+                self.threat.add_disc(pos, i.range.max(150) + 64, i.worth);
+            }
+            if aa {
+                self.enemy_aa.add_disc(pos, 500, i.worth);
             }
         }
-        self.enemy_army.retain(|&(id, _, seen, _)| !friendly.contains(&id) && now < seen + 3 * MINUTE);
-        if self.enemy_commander.is_some_and(|(id, p, seen)| friendly.contains(&id) || now >= seen + 5 * MINUTE || !seen_now.contains(&id) && sim.in_sight(me, p)) {
+        self.enemy_army.retain(|&(id, _, seen, _, _)| !friendly.contains(&id) && now < seen + 3 * MINUTE);
+        if self.enemy_commander.is_some_and(|(id, p, seen, _)| friendly.contains(&id) || now >= seen + 5 * MINUTE || !seen_now.contains(&id) && sim.in_sight(me, p)) {
             self.enemy_commander = None;
         }
         if self.update_bases(sim, s) {
@@ -1862,11 +1870,28 @@ impl SkirmishAi {
         self.enemy_air_tick.is_some_and(|t| now < t + 4 * MINUTE) || self.enemy_air_plant
     }
 
-    /// The bases of players out of the game are no longer theirs: an enemy's is no target, and
-    /// no ground of theirs; an ally's no claim on the metal round it. (The last enemy base is
-    /// kept: the battle is over then anyway.)
+    /// Players out of the game (as every player is told) take what we remember of them along:
+    /// their buildings are no targets, their army no strength to be met, their Commander no
+    /// quarry, the deposits they held free. And their bases are no longer theirs: an enemy's is
+    /// no target, and no ground of theirs; an ally's no claim on the metal round it. (The last
+    /// enemy base is kept: the battle is over then anyway.)
     fn forget_defeated(&mut self, sim: &Sim) {
         let out = |owner: u8| sim.players.get(owner as usize).is_some_and(|p| p.defeated);
+        let known = self.enemy_buildings.len();
+        self.enemy_buildings.retain(|b| !out(b.3));
+        if self.enemy_buildings.len() < known {
+            let kept: rustc_hash::FxHashSet<UnitId> = self.enemy_buildings.iter().map(|b| b.0).collect();
+            self.enemy_frames.retain(|id| kept.contains(id));
+        }
+        self.enemy_army.retain(|a| !out(a.4));
+        if self.enemy_commander.is_some_and(|c| out(c.3)) {
+            self.enemy_commander = None;
+        }
+        for d in &mut self.deposits {
+            if d.owner.is_some_and(out) {
+                d.owner = None;
+            }
+        }
         if self.enemy_base_owners.iter().any(|&o| out(o)) && self.enemy_base_owners.iter().any(|&o| !out(o)) {
             let keep: Vec<bool> = self.enemy_base_owners.iter().map(|&o| !out(o)).collect();
             self.keep_bases(&keep);
@@ -2189,7 +2214,7 @@ impl SkirmishAi {
         let empty: Vec<bool> = self
             .enemy_bases
             .iter()
-            .map(|&b| sim.in_sight(me, b) && !self.enemy_buildings.iter().any(|(_, p, _)| p.within_xz(b, fx(BASE_NEAR))))
+            .map(|&b| sim.in_sight(me, b) && !self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(b, fx(BASE_NEAR))))
             .collect();
         if empty.iter().any(|&e| e) {
             // (The last kept: a base seen if there is one, else the first.)

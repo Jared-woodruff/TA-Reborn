@@ -261,8 +261,15 @@ pub const RECORD_VERSION: u32 = 47;
 /// ground again, factories that move work in the field and build on on their way, a loaded
 /// transport is not taken apart, drones go on with the kind under way, a teleport's charge pays
 /// energy alone, a factory takes off its queue only the entry of the unit it lets go, a shield
-/// drops while its unit is taken apart, jamming and stealth radii held to a million pixels.
-pub const SIMULATION_VERSION: u32 = 119;
+/// drops while its unit is taken apart, jamming and stealth radii held to a million pixels. 120:
+/// computer players' review fixes: Hard's concentrated fire leaves the orders given earlier in its
+/// think alone (a retreat, a wave, a defence); extractor upgrades only where the better extractor
+/// can stand; a defeated enemy's buildings, army, Commander and deposits forgotten; a unit set down
+/// on the ground it was picked up from home, not landed across (across is another movement region,
+/// not a distance); anti-aircraft buildings seen counted out of sight too; no scout drafted to fire
+/// on wreckage; a shipyard planned from any builder's options, a try counted only with a builder
+/// for it.
+pub const SIMULATION_VERSION: u32 = 120;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

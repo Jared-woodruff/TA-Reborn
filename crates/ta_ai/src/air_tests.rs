@@ -146,6 +146,26 @@ fn anti_aircraft_grows_with_the_bombers_seen_and_fades() {
     assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (1, 1));
 }
 
+/// An anti-aircraft tower seen once covers what stands round it out of sight too: the bombers'
+/// target is the one away from it, in sight or not (out of sight, they had flown into its fire).
+#[test]
+fn remembered_anti_aircraft_still_keeps_the_bombers_off() {
+    let mut sim = fixture();
+    let covered = put(&mut sim, "EXTRACTOR", 1, 1400, 1400);
+    put(&mut sim, "AATOWER", 1, 1450, 1400);
+    let open = put(&mut sim, "EXTRACTOR", 1, 2200, 1000);
+    let mut ai = at_home(&mut sim);
+    look(&mut ai, &sim);
+    assert_eq!(ai.pick_air_target(&sim), Some(open), "in sight: the extractor away from the tower");
+    // Out of sight now, remembered where they stand.
+    sim.los_enabled = true;
+    sim.vision.rebuild(&[]);
+    look(&mut ai, &sim);
+    assert!(ai.survey(&sim).enemies.is_empty() && ai.enemy_buildings.iter().any(|b| b.0 == covered));
+    assert!(ai.enemy_aa.at(FxVec3::from_ints(1400, 0, 1400)) > 0, "the tower's cover is remembered");
+    assert_eq!(ai.pick_air_target(&sim), Some(open), "out of sight: still the one away from the tower");
+}
+
 /// Hurt with armed enemy aircraft over it: a raid from the air, and the threat heavy, however few
 /// they are; hurt with none about (a tank's shells), no raid.
 #[test]
