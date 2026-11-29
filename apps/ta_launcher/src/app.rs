@@ -389,10 +389,11 @@ pub struct LauncherApp {
     pub(crate) celebrate: Option<(String, f64)>,
     /// A mod the player asked to remove, awaiting confirmation (by id).
     pub(crate) confirm_uninstall: Option<String>,
-    /// A package the player brought, of the id of a mod installed already: asked before it takes
-    /// that mod's place (one dropped by its name over the player's own, or over a catalogue mod's
-    /// tested release).
-    pub(crate) confirm_replace: Option<crate::getmods::Source>,
+    /// Packages the player brought, each of the id of a mod installed already: asked about one at
+    /// a time, the first first, before it takes that mod's place (one dropped by its name over the
+    /// player's own, or over a catalogue mod's tested release). Several dropped at once each wait
+    /// their turn: none is left uninstalled unasked.
+    pub(crate) confirm_replace: std::collections::VecDeque<crate::getmods::Source>,
     /// The load order as it was before a PLAY that changes it for its game (a battle's mods,
     /// USE ITS MODS): put back if the game does not start, the change being that game's.
     pub(crate) order_before_play: Option<Vec<String>>,
@@ -609,7 +610,7 @@ impl LauncherApp {
         LauncherApp {
             skins: crate::skins::Library::new(store.dir().join("skins"), [config.graphics.unit_skin.clone(), config.graphics.enemy_skin().to_string()]),
             confirm_uninstall: None,
-            confirm_replace: None,
+            confirm_replace: std::collections::VecDeque::new(),
             elsewhere: Elsewhere::None,
             elsewhere_checked: None,
             order_before_play: None,
@@ -871,7 +872,7 @@ impl LauncherApp {
             }
             ("remove", id) => self.confirm_uninstall = Some(id.to_string()),
             // (A package named like an installed mod, as dropped: the question before it replaces it.)
-            ("replace", file) => self.confirm_replace = crate::getmods::Source::package(Path::new(file)),
+            ("replace", file) => self.confirm_replace.extend(crate::getmods::Source::package(Path::new(file))),
             ("crash", _) => {
                 self.game = GameState::Exited {
                     code: Some(101),
@@ -1205,8 +1206,9 @@ impl LauncherApp {
                 }
             }
             Action::PlayWith(args) => {
+                let was_running = self.game_running();
                 self.play(&args);
-                self.keep_order_if_started();
+                self.keep_order_if_started(was_running);
             }
             Action::Uninstall(id) => {
                 // (Not a copy in TA Reborn's program folder: changing it needs an administrator.)
@@ -1237,10 +1239,11 @@ impl LauncherApp {
             Action::PlayMod(id) => {
                 // (The mod is turned on for this game: if it does not start, the order stays as
                 // it was. Refused for a mod another needs, it is not left turned off.)
+                let was_running = self.game_running();
                 self.order_before_play = Some(self.config.mods.enabled.clone());
                 modlist::turn_on_conversion(&mut self.config.mods.enabled, &id);
                 self.play(&[]);
-                self.keep_order_if_started();
+                self.keep_order_if_started(was_running);
             }
             Action::GetMod(id) => {
                 if !self.offline && !self.map_import_blocks_mod_changes() && !self.game_holds_mods(Some(id)) && let Some(entry) = crate::catalogue::get(id) {
@@ -1449,6 +1452,12 @@ impl LauncherApp {
                         self.notify(ta_ui::i18n::t("Total Annihilation's own folder cannot be a mods folder: the mods its installers put there are offered on the Mods page."), AMBER);
                         return;
                     }
+                    // (Nor one holding other things, a library of games: each folder in it would
+                    // be a mod.)
+                    if !modlist::holds_mods(&dir) {
+                        self.notify(ta_ui::i18n::tf("Most of the folders in {folder} are not mods: choose the folder your mods are kept in.", &[("folder", &dir.display())]), AMBER);
+                        return;
+                    }
                     self.config.mods.extra_dir = Some(dir);
                     self.refresh_mods();
                 }
@@ -1615,10 +1624,11 @@ impl LauncherApp {
     }
 
     /// After a PLAY that changed the load order for its game: the order is kept if the game
-    /// started, else put back as it was.
-    fn keep_order_if_started(&mut self) {
+    /// started, else put back as it was (`was_running`: a game ran as PLAY was pressed, so none
+    /// started, whatever runs now).
+    fn keep_order_if_started(&mut self, was_running: bool) {
         if let Some(before) = self.order_before_play.take()
-            && !self.game.is_running()
+            && (was_running || !self.game.is_running())
             && self.config.mods.enabled != before
         {
             self.config.mods.enabled = before;
@@ -1627,16 +1637,18 @@ impl LauncherApp {
     }
 
     fn play(&mut self, extra: &[OsString]) {
-        if self.profiles.active.is_none() && self.profiles.required {
-            self.profiles.edit(false);
-            return;
-        }
+        // (A profile that cannot be read is said first: where it is the profile list, no
+        // commander can be made, and the editor would be no way on.)
         if self.profiles.error.is_some() {
             self.profiles.refresh();
         }
         if let Some(error) = self.profiles.error.clone() {
             self.game = GameState::Failed(ta_ui::i18n::tf("Your profile could not be read, so the game has not started: {error}. Switch commanders on the Profile page, or restart the launcher.", &[("error", &ta_ui::profiles::first_line(&error))]));
             self.page = Page::Play;
+            return;
+        }
+        if self.profiles.active.is_none() && self.profiles.required {
+            self.profiles.edit(false);
             return;
         }
         // (Battles are recorded in the career: one that cannot be read keeps the game from
@@ -1817,7 +1829,7 @@ impl LauncherApp {
                 return;
             }
             // (Over an installed mod of its id: asked first.)
-            Some(source) if self.mods.get(source.id()).is_some() => self.confirm_replace = Some(source),
+            Some(source) if self.mods.get(source.id()).is_some() => self.ask_to_replace(source),
             Some(source) => self.installer.start(source),
             None => {
                 self.notify(ta_ui::i18n::tf("{path} has no name to install it by", &[("path", &path.display())]), RED);
@@ -1826,6 +1838,18 @@ impl LauncherApp {
         }
         self.page = Page::Mods;
         self.mods_tab = ModsTab::Library;
+    }
+
+    /// The question before `source` takes the place of the installed mod of its id: after those
+    /// asked already (the same package asked about once).
+    pub(crate) fn ask_to_replace(&mut self, source: crate::getmods::Source) {
+        let path = |source: &crate::getmods::Source| match source {
+            crate::getmods::Source::Package { path, .. } | crate::getmods::Source::Classic { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        if !self.confirm_replace.iter().any(|asked| asked.id() == source.id() && path(asked) == path(&source)) {
+            self.confirm_replace.push_back(source);
+        }
     }
 
     /// Installs a catalogue mod (from a file the player has, or downloaded), noting whether it
@@ -2163,7 +2187,8 @@ impl LauncherApp {
     }
 
     /// CLOSE ANYWAY: the launcher closes; during a Supreme Commander import, once the maps made
-    /// are installed (the one in hand left out), the window answering meanwhile.
+    /// are installed (the one in hand left out), and during a map import once the map pack in hand
+    /// is, the window answering meanwhile.
     /// Whether the launcher is closing: CLOSE ANYWAY said, waiting for an import to stop first.
     pub(crate) fn closing(&self) -> bool {
         self.close_confirmed || self.close_after_import
@@ -2175,6 +2200,8 @@ impl LauncherApp {
         // Those not made are kept, to be offered again at the next start.)
         self.keep_wizard_pending();
         self.supcom.wizard.stop();
+        // (Map imports not started are dropped; the one under way is waited for, below.)
+        self.maps.drop_waiting();
         if self.supcom.importing() {
             self.supcom.abandon();
             self.supcom.factions.stop();
@@ -2197,6 +2224,10 @@ impl LauncherApp {
             self.supcom.factions.stop();
             self.close_after_import = true;
             self.notify(if installing { ta_ui::i18n::n("Closing once the Supreme Commander factions are installed.") } else { ta_ui::i18n::n("Closing once the Supreme Commander factions have stopped.") }, AMBER);
+        } else if self.maps.importing() {
+            // (It cannot be stopped half way: its pack is installed whole, or not at all.)
+            self.close_after_import = true;
+            self.notify("Closing once the maps being imported are installed.", AMBER);
         } else {
             self.close_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -3038,11 +3069,13 @@ impl eframe::App for LauncherApp {
             }
         }
         // (A look or music imported is turned on, and shown or played: MENU THEME and SOUNDTRACK
-        // set for it, so that the player sees and hears it without a visit to the game's Options.)
+        // set for it, so that the player sees and hears it without a visit to the game's Options.
+        // Only as it is turned on: made again, the mod on, what the player chose since stays.)
         if let Some(outcome) = self.supcom.menus.poll(ctx, self.supcom.open) {
             if outcome.made {
+                let was_on = self.config.mods.enabled.iter().any(|on| on == crate::supcom_menus::MOD_ID);
                 modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom_menus::MOD_ID, true);
-                crate::supcom_menus::switch_on(&mut self.config.gameplay.menu_theme);
+                if !was_on { crate::supcom_menus::switch_on(&mut self.config.gameplay.menu_theme); }
                 self.refresh_mods();
             }
             let wizard = self.supcom.wizard.holds(crate::supcom::Tab::Menus);
@@ -3058,8 +3091,9 @@ impl eframe::App for LauncherApp {
         }
         if let Some(mut outcome) = self.supcom.music.poll(ctx, self.supcom.open) {
             if outcome.tracks > 0 {
+                let was_on = self.config.mods.enabled.iter().any(|on| on == crate::supcom_music::MOD_ID);
                 modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom_music::MOD_ID, true);
-                outcome.switched = self.supcom.music.switch_on(&mut self.config.audio.soundtrack);
+                if !was_on { outcome.switched = self.supcom.music.switch_on(&mut self.config.audio.soundtrack); }
                 self.refresh_mods();
             }
             let wizard = self.supcom.wizard.holds(crate::supcom::Tab::Music);
@@ -3092,8 +3126,9 @@ impl eframe::App for LauncherApp {
         {
             log::warn!("Supreme Commander's folder could not be kept in the settings: {e}");
         }
-        // CLOSE ANYWAY during the import: closed now it has stopped (its maps turned on above).
-        if self.close_after_import && !self.supcom.any_importing() {
+        // CLOSE ANYWAY during the import: closed now it has stopped (its maps turned on above, a
+        // map import's as it is taken in or on exit).
+        if self.close_after_import && !self.supcom.any_importing() && !self.maps.importing() {
             self.close_after_import = false;
             self.close_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -3308,14 +3343,17 @@ impl eframe::App for LauncherApp {
         if self.supcom.factions.finish_on_exit().is_some_and(|outcome| !outcome.factions.is_empty()) {
             modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom_factions::MOD_ID, true);
         }
-        // (The music's likewise, at the track in hand.)
+        // (The music's likewise, at the track in hand: SOUNDTRACK and MENU THEME set only as their
+        // mods are turned on, as in logic().)
         if self.supcom.music.finish_on_exit().is_some_and(|outcome| outcome.tracks > 0) {
+            let was_on = self.config.mods.enabled.iter().any(|on| on == crate::supcom_music::MOD_ID);
             modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom_music::MOD_ID, true);
-            crate::supcom_music::switch_on(&mut self.config.audio.soundtrack);
+            if !was_on { crate::supcom_music::switch_on(&mut self.config.audio.soundtrack); }
         }
         if self.supcom.menus.finish_on_exit().is_some_and(|outcome| outcome.made) {
+            let was_on = self.config.mods.enabled.iter().any(|on| on == crate::supcom_menus::MOD_ID);
             modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom_menus::MOD_ID, true);
-            crate::supcom_menus::switch_on(&mut self.config.gameplay.menu_theme);
+            if !was_on { crate::supcom_menus::switch_on(&mut self.config.gameplay.menu_theme); }
         }
         self.followed_mods.follow(&mut self.config);
         self.installer.shutdown();
@@ -4529,13 +4567,13 @@ version = \"2\"
         let package = dir.join("MyUnits.zip");
         std::fs::write(&package, b"not opened before it is asked").unwrap();
         app.install_package(&package);
-        assert!(app.confirm_replace.as_ref().is_some_and(|source| source.id() == "myunits"), "asked first");
+        assert!(app.confirm_replace.front().is_some_and(|source| source.id() == "myunits"), "asked first");
         assert!(!app.installer.stages.contains_key("myunits"), "nothing installed meanwhile");
-        app.confirm_replace = None;
+        app.confirm_replace.clear();
         let other = dir.join("Other Units.zip");
         std::fs::write(&other, b"x").unwrap();
         app.install_package(&other);
-        assert!(app.confirm_replace.is_none(), "a new mod is not asked about");
+        assert!(app.confirm_replace.is_empty(), "a new mod is not asked about");
         app.installer.cancel("otherunits");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
@@ -4616,6 +4654,32 @@ name = \"{}\"
         assert!(matches!(app.game, GameState::Idle), "ended, not crashed");
         assert!(!app.game.went_wrong());
         assert!(app.last_notice().is_some_and(|n| n.text.contains("ended")), "{:?}", app.last_notice().map(|n| &n.text));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// PLAY on a mod's card while the game runs starts nothing, and leaves the load order as it
+    /// was (the conversion was switched for the next game, and kept).
+    #[cfg(windows)]
+    #[test]
+    fn play_on_a_mod_while_the_game_runs_leaves_the_order_alone() {
+        let dir = temp_dir("play_mod_running");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.config.mods.enabled = vec!["escalation".into()];
+        let child = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        app.game = GameState::Running { child, since: Instant::now(), started: std::time::SystemTime::now(), log: None };
+        app.push(Action::PlayMod("totalmayhem".into()));
+        frame(&ctx, &mut app, RawInput::default());
+        assert_eq!(app.config.mods.enabled, ["escalation"], "the order as it was");
+        assert!(app.last_notice().is_some_and(|n| n.text.contains("already running")), "{:?}", app.last_notice().map(|n| &n.text));
+        app.game.end();
+        let until = Instant::now() + Duration::from_secs(10);
+        while app.game.is_running() && Instant::now() < until {
+            frame(&ctx, &mut app, RawInput::default());
+            std::thread::sleep(Duration::from_millis(20));
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -4747,6 +4811,36 @@ name = \"{}\"
         assert!(sent(&output, &egui::ViewportCommand::Close), "closed once the import stopped");
         assert!(app.close_confirmed && !app.supcom.importing());
         assert!(app.config.mods.enabled.iter().any(|id| id == crate::supcom::PACK_ID), "the maps made are turned on");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Closing during a map import: CLOSE ANYWAY waits for the pack in hand to be installed (it
+    /// cannot be stopped half way), the window answering meanwhile (it closed, and the launcher
+    /// stayed behind it until the import ended), then closes, the pack turned on.
+    #[test]
+    fn closing_during_a_map_import_closes_once_it_is_installed() {
+        let dir = temp_dir("close_map_import");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let sent = |output: &egui::FullOutput, command: &egui::ViewportCommand| output.viewport_output.get(&egui::ViewportId::ROOT)
+            .is_some_and(|viewport| viewport.commands.contains(command));
+        let end = app.maps.pretend_importing("map-pack-test");
+        assert!(!app.work_at_risk().is_empty());
+        app.close_anyway(&ctx);
+        assert!(!app.close_confirmed && app.close_after_import, "not closed while the maps are imported");
+        let output = frame(&ctx, &mut app, RawInput::default());
+        assert!(!sent(&output, &egui::ViewportCommand::Close), "the window answers meanwhile");
+        end();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut output = frame(&ctx, &mut app, RawInput::default());
+        while !sent(&output, &egui::ViewportCommand::Close) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            output = frame(&ctx, &mut app, RawInput::default());
+        }
+        assert!(sent(&output, &egui::ViewportCommand::Close), "closed once the import ended");
+        assert!(app.close_confirmed && !app.maps.importing());
+        assert!(app.config.mods.enabled.iter().any(|id| id == "map-pack-test"), "the pack imported is turned on");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -4918,6 +5012,15 @@ name = \"{}\"
         until_done(&mut app, &ctx);
         assert_eq!(app.config.audio.soundtrack, ta_config::Soundtrack::Both);
         assert!(app.supcom.music.outcome.as_ref().is_some_and(|o| !o.switched && o.summary().contains("choose SOUNDTRACK")));
+        // Made again, the mods on: what the player set back by hand stays (TA's music, Reborn's look).
+        app.config.audio.soundtrack = ta_config::Soundtrack::TotalAnnihilation;
+        app.config.gameplay.menu_theme = ta_config::MenuTheme::Reborn;
+        app.supcom.music.pretend_imported(crate::supcom_music::Outcome { tracks: 21, ..Default::default() });
+        app.supcom.menus.pretend_imported(crate::supcom_menus::Outcome { made: true, ..Default::default() });
+        until_done(&mut app, &ctx);
+        assert_eq!(app.config.audio.soundtrack, ta_config::Soundtrack::TotalAnnihilation);
+        assert_eq!(app.config.gameplay.menu_theme, ta_config::MenuTheme::Reborn);
+        assert!(app.supcom.music.outcome.as_ref().is_some_and(|o| !o.switched));
 
         // Turned off on the Mods page: TA Reborn's own look, and TA's music where Forged
         // Alliance's alone played (a mix stays the player's); turned on again, theirs again.
@@ -6007,6 +6110,36 @@ name = \"{}\"
         let nodes = output.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
         let b = nodes.iter().find(|(_, node)| node.label().is_some_and(|name| name.starts_with(label)))?.1.bounds()?;
         Some(pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+    }
+
+    /// Packages dropped together over installed mods are each asked about in turn (a second
+    /// question took the place of the first, whose package was then never installed), the same
+    /// package once.
+    #[test]
+    fn replace_questions_wait_their_turn() {
+        let dir = temp_dir("replace_queue");
+        for (id, name) in [("myunits", "My Units"), ("mymaps", "My Maps")] {
+            let folder = dir.join("mods").join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"2\"\n")).unwrap();
+        }
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        ctx.enable_accesskit();
+        for file in ["MyUnits.zip", "MyMaps.zip", "MyUnits.zip"] {
+            let package = dir.join(file);
+            std::fs::write(&package, b"not opened before it is asked").unwrap();
+            app.install_package(&package);
+        }
+        let asked = |app: &LauncherApp| app.confirm_replace.iter().map(|source| source.id().to_string()).collect::<Vec<_>>();
+        assert_eq!(asked(&app), ["myunits", "mymaps"], "each asked about once, in turn");
+        frame(&ctx, &mut app, RawInput::default());
+        let keep = spoken_centre(frame(&ctx, &mut app, RawInput::default()), "KEEP").expect("the first question's KEEP");
+        click(&ctx, &mut app, keep);
+        assert_eq!(asked(&app), ["mymaps"], "the next asked once the first is answered");
+        assert!(!app.installer.stages.contains_key("myunits") && !app.installer.stages.contains_key("mymaps"), "nothing installed unasked");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A click at `at`, as the mouse makes it (moved there, pressed, let go).

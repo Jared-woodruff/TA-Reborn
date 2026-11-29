@@ -238,7 +238,7 @@ impl LauncherApp {
             if self.mods.in_game_folder(source.id()) {
                 self.notify(t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it."), AMBER);
             } else {
-                self.confirm_replace = Some(source);
+                self.ask_to_replace(source);
             }
         }
         for key in std::mem::take(&mut self.installer.finished) {
@@ -332,7 +332,7 @@ impl LauncherApp {
     /// one of egui's popups, which `modal_open` sees as well.)
     pub(crate) fn question_open(&self) -> bool {
         self.profiles.dialog_open() || self.show_shortcuts || self.whats_new.is_some()
-            || self.confirm_uninstall.is_some() || self.confirm_replace.is_some() || self.mod_validation.selected.is_some() || self.conversion_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders
+            || self.confirm_uninstall.is_some() || !self.confirm_replace.is_empty() || self.mod_validation.selected.is_some() || self.conversion_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders
             || self.confirm_close || self.confirm_end_game || self.show_progress
             || self.skins.ask.is_some() || self.supcom.open
     }
@@ -474,12 +474,12 @@ impl LauncherApp {
     }
 
     /// The question before a package the player brought takes the place of the installed mod of
-    /// its id.
+    /// its id: the first of those waiting, the next asked once it is answered.
     pub(super) fn replace_dialog(&mut self, ctx: &egui::Context) {
-        let Some(source) = self.confirm_replace.clone() else { return };
+        let Some(source) = self.confirm_replace.front().cloned() else { return };
         let Some(entry) = self.mods.get(source.id()) else {
             // (No longer installed: nothing in its way.)
-            self.confirm_replace = None;
+            self.confirm_replace.pop_front();
             self.installer.start(source);
             return;
         };
@@ -501,19 +501,19 @@ impl LauncherApp {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 replace = ui.add_enabled(!self.game_running() && !self.installer.busy(), ActionButton::danger("REPLACE")).clicked();
                 if ui.add(ActionButton::secondary("KEEP")).clicked() {
-                    self.confirm_replace = None;
+                    self.confirm_replace.pop_front();
                 }
             });
         });
         if replace {
-            self.confirm_replace = None;
+            self.confirm_replace.pop_front();
             if !self.game_holds_mods(Some(source.id())) {
                 // (Where the copy it replaces is: the extra folder's in the extra folder.)
                 let into = self.mods.update_folder(source.id());
                 self.installer.start_into(source, into);
             }
         } else if response.exit {
-            self.confirm_replace = None;
+            self.confirm_replace.pop_front();
         }
     }
 

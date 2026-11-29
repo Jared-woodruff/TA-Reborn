@@ -570,7 +570,7 @@ fn write_into(payload: &Path, path: &str, bytes: &[u8]) -> ta_supcom::Result<()>
 /// one installed: its folder.
 fn install_made(payload: &Path, mods_dir: &Path) -> Result<PathBuf> {
     let manifest = ta_vfs::mods::read_mod(payload)?.context(t("The mod made has no manifest."))?.manifest;
-    Ok(ta_vfs::package::install(&ta_vfs::package::plan(payload)?, &manifest, mods_dir)?)
+    Ok(ta_vfs::package::install_made(payload, &manifest, mods_dir)?)
 }
 
 #[cfg(test)]

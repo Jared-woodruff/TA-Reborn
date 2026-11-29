@@ -1541,18 +1541,19 @@ struct MadeMap {
 /// for `needed` bytes.
 #[allow(clippy::too_many_arguments)]
 fn import(game: &Install, own: &[PathBuf], maps: &[(PathBuf, bool, String)], ta_root: &Path, store_dir: &Path, place: &Place, needed: u64, progress: &Arc<Mutex<Progress>>, ending: &Ending) -> Result<Outcome> {
-    let work_root = store_dir.join("cache").join("map-imports");
-    // (The pack's maps kept are linked into the new one, not copied: what the maps chosen take.)
-    enough_room(&[&work_root, &place.into], needed)?;
+    let work = crate::maps::Workspace::new(&store_dir.join("cache").join("map-imports"))?;
+    // (Another mod of the pack's id, replaced as the player agreed, leaves nothing in it.)
+    let existing = place.copy.as_ref().filter(|c| c.ours && c.blocks().is_none()).map(|c| c.path.clone());
+    // (The pack's maps kept are linked into the new one where the disk allows it, taking no room:
+    // what the maps chosen take. Else they take theirs on each disk they are copied to.)
+    let kept = existing.as_deref().map_or(0, |pack| copied_size(&pack.join("maps"), &work.0));
+    enough_room(&[&work.0, &place.into], needed + kept)?;
     // TA's own features and palette: from the original game alone, as every player has it.
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_game_dir(ta_root, "base").context(t("Total Annihilation's own data could not be read."))?;
     let palette = Arc::new(Palette::parse(&vfs.read("palettes/palette.pal")?)?);
     let templates = Arc::new(Templates::load(&vfs));
     let files = Arc::new(Files::open(game, own)?);
-    let work = crate::maps::Workspace::new(&work_root)?;
-    // (Another mod of the pack's id, replaced as the player agreed, leaves nothing in it.)
-    let existing = place.copy.as_ref().filter(|c| c.ours && c.blocks().is_none()).map(|c| c.path.clone());
     let mut convert = |folder: &Path, players_own: bool| {
         convert_one(&files, &templates, &palette, folder, players_own, progress, ending).map(|made| {
             made.map(|c| MadeMap { stem: c.stem, title: c.title, tnt: c.tnt, ota: c.ota, features: c.features })
@@ -1560,7 +1561,9 @@ fn import(game: &Install, own: &[PathBuf], maps: &[(PathBuf, bool, String)], ta_
     };
     let into = place.into.clone();
     let game_maps = game.maps();
-    make_pack(&work.0, existing.as_deref(), maps, &mut convert, progress, ending, |payload, manifest| {
+    // (A map whose folder is gone, from the game's maps and the player's own, cannot be made again.)
+    let remakeable = |source: &str| std::iter::once(game_maps.as_path()).chain(own.iter().map(PathBuf::as_path)).any(|dir| ta_vfs::install::find_dir_ci(dir, source).is_some());
+    make_pack(&work.0, existing.as_deref(), maps, &mut convert, &remakeable, progress, ending, |payload, manifest| {
         // (Its banner, the launcher's picture of it: the game's pictures of the maps it holds.)
         let mut manifest = manifest.clone();
         if let Some(png) = pack_banner(&payload.join("maps"), &game_maps, own, Some(&files)) {
@@ -1568,7 +1571,7 @@ fn import(game: &Install, own: &[PathBuf], maps: &[(PathBuf, bool, String)], ta_
             std::fs::write(payload.join(ta_supcom::banner::PATH), png)?;
             manifest.media.banner = ta_supcom::banner::PATH.into();
         }
-        ta_vfs::package::install(&ta_vfs::package::plan(payload)?, &manifest, &into)?;
+        ta_vfs::package::install_made(payload, &manifest, &into)?;
         Ok(())
     })
 }
@@ -1593,12 +1596,15 @@ pub(crate) fn pack_banner(maps: &Path, game_maps: &Path, own: &[PathBuf], files:
 /// written beside them, a map made again in place of its older self; then installed (`install`,
 /// given the folder made and its manifest) when any map was made. A map that cannot be written
 /// (the disk full) is said against it, and ends the making there: the maps made so far are
-/// installed all the same.
+/// installed all the same. `remakeable` says whether the map made from a source folder (by its
+/// name, in lower case) can be made again: the pack's version leaves out those that cannot.
+#[allow(clippy::too_many_arguments)]
 fn make_pack(
     work: &Path,
     existing: Option<&Path>,
     maps: &[(PathBuf, bool, String)],
     convert: &mut dyn FnMut(&Path, bool) -> Option<Result<MadeMap>>,
+    remakeable: &dyn Fn(&str) -> bool,
     progress: &Mutex<Progress>,
     ending: &Ending,
     install: impl FnOnce(&Path, &ModManifest) -> Result<()>,
@@ -1680,11 +1686,29 @@ fn make_pack(
     // (STOP asked for from now changes nothing: the maps made are installed either way.)
     progress.lock().unwrap().phase = Phase::Installing;
     // (The pack's version is its oldest map's converter's: one made by an older converter than
-    // this TA Reborn's is offered as an update.)
-    let version = made_by(&maps_out).values().copied().min().unwrap_or(convert::VERSION);
+    // this TA Reborn's is offered as an update. Not one whose folder is gone: no update could make
+    // it again, and UPDATE would be offered for good.)
+    let version = made_by(&maps_out).into_iter().filter(|(source, _)| remakeable(source)).map(|(_, version)| version).min().unwrap_or(convert::VERSION);
     let manifest = ModManifest { id: PACK_ID.into(), name: PACK_NAME.into(), version: version.to_string(), requires_reborn: env!("CARGO_PKG_VERSION").into(), description: PACK_DESCRIPTION.into(), tags: PACK_TAGS.map(String::from).to_vec(), ..Default::default() };
     install(&payload, &manifest)?;
     Ok(outcome)
+}
+
+/// The room the pack's maps kept (the files of `maps`) take again as an import copies them, where
+/// they cannot be linked into its work folder `work` ([`link_or_copy`]: the work folder on another
+/// disk than the mods folder, or a disk without links): on each disk, once in the work folder and
+/// once in the mods folder, beside the pack installed until the new one takes its place. Nothing
+/// where they link (then all on one disk).
+fn copied_size(maps: &Path, work: &Path) -> u64 {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(maps).map(|entries| entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()).unwrap_or_default();
+    files.sort();
+    let Some(first) = files.first() else { return 0 };
+    let probe = work.join("link-probe");
+    if std::fs::hard_link(first, &probe).is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        return 0;
+    }
+    files.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).sum()
 }
 
 /// `to` as a second name of the file `from` (on the same disk, it takes no room), else a copy.
@@ -2238,7 +2262,7 @@ mod tests {
         let work = dir.join("work-full");
         std::fs::create_dir_all(work.join("payload/maps/Third (SC).features")).unwrap();
         let mut convert = |folder: &Path, _: bool| Some(Ok::<_, anyhow::Error>(made(stems(folder), &m_source(folder))));
-        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
         assert_eq!(outcome.imported, ["Again (SC)", "Second (SC)"]);
         assert_eq!(outcome.failed.len(), 1);
         assert!(outcome.failed[0].0 == "SCMP_003" && outcome.failed[0].1.starts_with("It could not be written: "), "{:?}", outcome.failed);
@@ -2261,13 +2285,13 @@ mod tests {
             calls += 1;
             (calls == 1).then(|| Ok::<_, anyhow::Error>(made(stems(folder), &m_source(folder))))
         };
-        let outcome = make_pack(&dir.join("work-closing"), Some(&pack), &maps, &mut convert, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&dir.join("work-closing"), Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
         assert!(outcome.stopped && outcome.imported == ["Again (SC)"]);
         assert!(installed.borrow().is_some());
         // Nothing made: nothing installed.
         *installed.borrow_mut() = None;
         let mut convert = |_: &Path, _: bool| Some(Err::<MadeMap, _>(anyhow::anyhow!("bad")));
-        let outcome = make_pack(&dir.join("work-none"), None, &maps, &mut convert, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&dir.join("work-none"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
         assert!(outcome.imported.is_empty() && outcome.failed.len() == 3 && outcome.went() == Went::Badly);
         assert!(installed.borrow().is_none());
         std::fs::remove_dir_all(dir).unwrap();
@@ -2296,7 +2320,7 @@ mod tests {
         // (Made again, it would take the other map's name.)
         let mut convert = |folder: &Path, _: bool| Some(Ok::<_, anyhow::Error>(made("Kept (SC)", &m_source(folder))));
         let work = dir.join("work");
-        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
         assert!(outcome.imported.is_empty() && outcome.failed.len() == 1, "{:?}", outcome.failed);
         assert!(outcome.failed[0].1.starts_with("Another map in the pack has the file name"), "{:?}", outcome.failed);
         assert!(installed.borrow().is_none(), "nothing made, nothing installed");
@@ -2318,6 +2342,50 @@ mod tests {
         assert_eq!(size_text(1_234_000_000), "1.2 GB");
         assert_eq!(size_text(17_000_000), "17 MB");
         assert_eq!(size_text(1), "1 MB");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The pack's maps kept take no room where they link into the work folder (one disk); where
+    /// they cannot (another disk, or one without links: here a work folder that is not there to
+    /// link into), theirs is counted, on each disk the import checks.
+    #[test]
+    fn the_maps_kept_take_room_where_they_cannot_be_linked() {
+        let dir = temp("kept-room");
+        let maps = dir.join("mods").join(PACK_ID).join("maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        std::fs::write(maps.join("Kept (SC).tnt"), vec![0u8; 3000]).unwrap();
+        std::fs::write(maps.join("Kept (SC).ota"), vec![0u8; 500]).unwrap();
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        assert_eq!(copied_size(&maps, &work), 0, "linked on one disk");
+        assert!(std::fs::read_dir(&work).unwrap().next().is_none(), "the link tried is gone");
+        assert_eq!(copied_size(&maps, &dir.join("on another disk")), 3500, "copied");
+        assert_eq!(copied_size(&dir.join("no pack"), &work), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A map whose folder is gone (from the game's maps and the player's own) holds the pack's
+    /// version back no more: no update could make it again, and UPDATE would be offered for good.
+    #[test]
+    fn a_map_that_cannot_be_made_again_leaves_the_packs_version_alone() {
+        let dir = temp("gone");
+        let pack = dir.join("mods").join(PACK_ID);
+        std::fs::create_dir_all(pack.join("maps")).unwrap();
+        std::fs::write(pack.join("maps/Gone (SC).tnt"), b"gone tnt").unwrap();
+        std::fs::write(pack.join("maps/Gone (SC).ota"), "[GlobalHeader]{supcommap=scmp_009;supcomversion=0;}").unwrap();
+        let maps = vec![(PathBuf::from("C:/Game/maps/SCMP_001"), false, "SCMP_001".to_string())];
+        let progress = Mutex::new(Progress::default());
+        let version = std::cell::RefCell::new(String::new());
+        let install = |_: &Path, manifest: &ModManifest| {
+            *version.borrow_mut() = manifest.version.clone();
+            Ok::<(), anyhow::Error>(())
+        };
+        let mut convert = |folder: &Path, _: bool| Some(Ok::<_, anyhow::Error>(made("Again (SC)", &m_source(folder))));
+        for (gone, expected) in [(false, "0".to_string()), (true, convert::VERSION.to_string())] {
+            let remakeable = |source: &str| !(gone && source == "scmp_009");
+            make_pack(&dir.join(format!("work-{gone}")), Some(&pack), &maps, &mut convert, &remakeable, &progress, &Ending::default(), install).unwrap();
+            assert_eq!(*version.borrow(), expected, "its folder gone: {gone}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

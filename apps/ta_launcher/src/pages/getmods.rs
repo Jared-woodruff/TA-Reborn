@@ -63,8 +63,10 @@ pub(super) fn release_details(ui: &mut Ui, entry: &Entry) {
 
 /// Controls use normal wrapped flow, so buttons never share the progress rail's space.
 /// `blocked` is why the mod cannot be removed now (the game running, installs at work), if it
-/// cannot; `held`, why an installed mod cannot be updated now (the game running).
-pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<&Stage>, online: bool, blocked: Option<&str>, held: Option<&str>) -> Option<CardAction> {
+/// cannot; `held`, why an installed mod cannot be updated now (the game running); `running`, the
+/// game runs (PLAY waits for it: pressed, it would start nothing).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<&Stage>, online: bool, running: bool, blocked: Option<&str>, held: Option<&str>) -> Option<CardAction> {
     let mut action = None;
     let manual = entry.fit == Fit::Unverified || entry.file.is_some_and(|file| !file.can_download());
     let active = stage.filter(|s| s.active());
@@ -93,10 +95,11 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
                     let why = if !online { Some(t("The launcher is offline.")) } else { held };
                     if ui.add_enabled(why.is_none(), ActionButton::primary(&tf("UPDATE · {size}", &[("size", &megabytes(file.bytes))])).height(34.0))
                         .disabled_tip(why.unwrap_or_default()).clicked() { action = Some(CardAction::Get); }
-                    if ui.add(ActionButton::secondary("PLAY")).clicked() { action = Some(CardAction::Play); }
+                    if ui.add_enabled(!running, ActionButton::secondary("PLAY")).disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
                 }
                 (Some(_), _) => {
-                    if ui.add(ActionButton::primary("PLAY").height(34.0)).hover_tip(t("Start the game with this mod (and no other conversion)")).clicked() { action = Some(CardAction::Play); }
+                    if ui.add_enabled(!running, ActionButton::primary("PLAY").height(34.0)).hover_tip(t("Start the game with this mod (and no other conversion)"))
+                        .disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
                     let mut on = enabled;
                     if widgets::toggle_named(ui, &mut on, entry.name).hover_tip(t("Turn the mod on or off for the next game")).changed() { action = Some(if on { CardAction::TurnOn } else { CardAction::TurnOff }); }
                     ui.label(RichText::new(t(if enabled { "ON" } else { "OFF" })).font(strong(12.0)).color(if enabled { GREEN } else { STEEL }));
@@ -312,7 +315,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
             let mut bounds = Rect::NOTHING;
             let mut output = ctx.run_ui(input, |ui| {
-                footer_ui(ui, entry, installed, false, Some(&Stage::Failed("Connection interrupted".into())), true, None, None);
+                footer_ui(ui, entry, installed, false, Some(&Stage::Failed("Connection interrupted".into())), true, false, None, None);
                 bounds = ui.min_rect();
             });
             output.textures_delta.clear();
@@ -346,7 +349,7 @@ mod tests {
             let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
             let mut bounds = Rect::NOTHING;
             let mut output = ctx.run_ui(input(), |ui| {
-                footer_ui(ui, entry, None, false, None, true, None, None);
+                footer_ui(ui, entry, None, false, None, true, false, None, None);
                 bounds = ui.min_rect();
             });
             output.textures_delta.clear();
@@ -359,9 +362,38 @@ mod tests {
             for pressed in [true, false] {
                 let mut raw = input();
                 raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-                ctx.run_ui(raw, |ui| { action = footer_ui(ui, entry, None, false, None, true, None, None); }).drop_without_applying_deltas();
+                ctx.run_ui(raw, |ui| { action = footer_ui(ui, entry, None, false, None, true, false, None, None); }).drop_without_applying_deltas();
             }
             assert!(matches!(action, Some(CardAction::Open(ref url)) if url == &expected), "{label} opens its own page");
+        }
+    }
+
+    /// PLAY on an installed mod's card waits while the game runs: pressed, it switched the
+    /// conversion for a game that never started.
+    #[test]
+    fn play_on_a_card_waits_while_the_game_runs() {
+        fn centre(shape: &Shape, label: &str) -> Option<Pos2> {
+            match shape {
+                Shape::Text(text) if text.galley.job.text == label => Some(text.pos + text.galley.rect.center().to_vec2()),
+                Shape::Vec(items) => items.iter().find_map(|shape| centre(shape, label)),
+                _ => None,
+            }
+        }
+        let entry = catalogue::get("totalmayhem").unwrap();
+        for running in [true, false] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input(), |ui| { footer_ui(ui, entry, Some(entry.release().version), true, None, true, running, None, None); });
+            output.textures_delta.clear();
+            let at = output.shapes.iter().find_map(|shape| centre(&shape.shape, "PLAY")).expect("PLAY is shown");
+            let mut action = None;
+            for pressed in [true, false] {
+                let mut raw = input();
+                raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
+                ctx.run_ui(raw, |ui| { action = action.take().or(footer_ui(ui, entry, Some(entry.release().version), true, None, true, running, None, None)); }).drop_without_applying_deltas();
+            }
+            assert_eq!(matches!(action, Some(CardAction::Play)), !running, "the game running: {running}");
         }
     }
 
@@ -375,7 +407,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
                 let mut bounds = Rect::NOTHING;
                 let mut output = ctx.run_ui(input, |ui| {
-                    footer_ui(ui, entry, installed, false, None, online, None, None);
+                    footer_ui(ui, entry, installed, false, None, online, false, None, None);
                     bounds = ui.min_rect();
                 });
                 output.textures_delta.clear();
@@ -402,7 +434,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
                 let mut bounds = Rect::NOTHING;
                 let mut output = ctx.run_ui(input, |ui| {
-                    footer_ui(ui, entry, installed, true, None, online, None, None);
+                    footer_ui(ui, entry, installed, true, None, online, false, None, None);
                     bounds = ui.min_rect();
                 });
                 output.textures_delta.clear();
@@ -430,7 +462,7 @@ mod tests {
         let file = entry.file.unwrap();
         for (installed, offered) in [("0.9", true), (&*format!("v{}", file.version), false), ("99.0.0", false)] {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { footer_ui(ui, entry, Some(installed), true, None, true, None, None); });
+            let mut output = ctx.run_ui(input, |ui| { footer_ui(ui, entry, Some(installed), true, None, true, false, None, None); });
             output.textures_delta.clear();
             let mut text = String::new();
             for shape in output.shapes { collect_text(&shape.shape, &mut text); }

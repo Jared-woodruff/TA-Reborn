@@ -403,7 +403,7 @@ fn import(game: &Install, store_dir: &Path, place: &Place, needed: u64, progress
         p.phase = Phase::Installing;
     }
     let manifest = ta_vfs::mods::read_mod(&payload)?.context(t("The mod made has no manifest."))?.manifest;
-    ta_vfs::package::install(&ta_vfs::package::plan(&payload)?, &manifest, &place.into)?;
+    ta_vfs::package::install_made(&payload, &manifest, &place.into)?;
     Ok(Outcome { tracks: made.tracks, skipped: made.skipped, ..Default::default() })
 }
 
