@@ -473,7 +473,8 @@ impl LauncherApp {
                     if let Some(path) = &entry.path { ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap()); }
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        remove = ui.add(ActionButton::danger("REMOVE")).clicked();
+                        // (Not while a skin is read or saved: it would be left as it is.)
+                        remove = ui.add_enabled(!self.skins.busy(), ActionButton::danger("REMOVE")).disabled_tip(t("Wait for the skin being read or saved.")).clicked();
                         if ui.add(ActionButton::secondary("KEEP")).clicked() { self.skins.ask = None; }
                     });
                 });
@@ -531,7 +532,8 @@ impl LauncherApp {
                     let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        save = (ui.add_enabled(!name.trim().is_empty() && !self.skins.busy(), ActionButton::primary("SAVE")).clicked() || enter) && !name.trim().is_empty();
+                        // (Enter as SAVE is: not while a skin is read or saved, which would leave it unsaved.)
+                        save = (ui.add_enabled(!name.trim().is_empty() && !self.skins.busy(), ActionButton::primary("SAVE")).clicked() || enter) && !name.trim().is_empty() && !self.skins.busy();
                         if ui.add(ActionButton::secondary("CANCEL")).clicked() { self.skins.ask = None; }
                     });
                 });
@@ -882,6 +884,42 @@ mod tests {
             app.skins.ask = None;
             frame_with_dialogs(&ctx, &mut app, Vec::new());
         }
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// While a skin is read or saved, REMOVE waits (pressed, it closed the question and left the
+    /// skin as it was), and so does Enter in SAVE AS's name, as its SAVE does (nothing was saved,
+    /// and nothing said).
+    #[test]
+    fn remove_and_save_as_wait_while_a_skin_is_read_or_saved() {
+        let (folder, ctx, mut app) = app("busy_dialogs");
+        let mine = folder.join("skins").join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        app.skins.catalog.entries.push(Entry { id: "mine".into(), name: "Mine".into(), author: String::new(), description: String::new(), builtin: false,
+            path: Some(mine.clone()), livery: None, texture_count: 1, unit_count: 0, version: 0 });
+        let busy = app.skins.pretend_busy();
+        let find = |texts: &[(String, Rect)], label: &str| texts.iter().find(|(text, _)| text == label).map(|(_, rect)| rect.center());
+        app.skins.ask = Some(Ask::Delete("mine".into()));
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let shown = frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let [press, release] = click(find(&shown, "REMOVE").expect("REMOVE"));
+        frame_with_dialogs(&ctx, &mut app, press);
+        frame_with_dialogs(&ctx, &mut app, release);
+        assert_eq!(app.skins.ask, Some(Ask::Delete("mine".into())), "the question stays while REMOVE waits");
+        assert!(mine.is_dir());
+        app.skins.ask = None;
+        app.skins.editor = Some(crate::skin_editor::Editor::open(ta_skins::load("builtin:desert", &folder).unwrap(), None));
+        app.skins.ask = Some(Ask::SaveAs("Desert copy".into()));
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        assert!(ctx.text_edit_focused(), "the name has the keys");
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame_with_dialogs(&ctx, &mut app, vec![enter]);
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        assert_eq!(app.skins.ask, Some(Ask::SaveAs("Desert copy".into())), "Enter waits too");
+        assert!(app.actions.is_empty(), "{:?}", app.actions);
+        drop(busy);
         drop(app);
         let _ = std::fs::remove_dir_all(folder);
     }

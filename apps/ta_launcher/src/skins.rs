@@ -226,6 +226,14 @@ impl Library {
         self.job.is_some()
     }
 
+    /// The library busy for a test, with a job that ends only as the sender returned is dropped.
+    #[cfg(test)]
+    pub fn pretend_busy(&mut self) -> Box<dyn std::any::Any> {
+        let (send, receive) = mpsc::channel::<Result<Completed, String>>();
+        self.job = Some(Job { label: "test", selecting: false, editing: false, receive, worker: std::thread::spawn(|| {}) });
+        Box::new(send)
+    }
+
     /// Launching before an assignment is validated would silently use the old skin.
     /// Scans, imports and exports do not change assignments and need not delay Play.
     pub fn selection_pending(&self) -> bool {
