@@ -259,19 +259,22 @@ impl Connection {
         // Only mark closed from `failed` once every message queued before failure is drained.
         // Re-check `rx` after reading `failed` (Acquire) so a final message sent before `failed`
         // is never dropped when the socket closes right after it.
-        if self.open && drained && self.pending.is_none() && self.failed.load(Ordering::Acquire) {
-            match self.rx.try_recv() {
-                Ok(mut m) => match m.message.take() {
-                    Some(_) => self.pending = Some(m),
-                    None => self.open = false,
-                },
-                Err(_) => self.open = false,
-            }
+        if self.open && drained && self.pending.is_none() {
+            self.close_if_failed();
         }
         if !self.open {
             self.outgoing.take();
         }
         out
+    }
+
+    fn close_if_failed(&mut self) {
+        if self.failed.load(Ordering::Acquire) {
+            match self.rx.try_recv() {
+                Ok(m) if m.message.is_some() => self.pending = Some(m),
+                _ => self.open = false,
+            }
+        }
     }
 }
 
@@ -1235,6 +1238,29 @@ mod tests {
         assert!(client.is_connected(), "connection stays open until queued messages are polled");
         client.wait_for_answer(Duration::from_millis(200)).unwrap();
         assert_eq!(client.rejected, Some(Refusal::Password));
+
+        // Simulate a message arriving between the poll loop observing Empty and the `failed` re-check.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _accepted = listener.accept().unwrap();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (out_tx, _out_rx) = mpsc::sync_channel(4);
+        tx.send(Incoming::test(Some(Msg::Reject { reason: Refusal::Started }))).unwrap();
+        let mut conn = Connection {
+            socket,
+            outgoing: Some(out_tx),
+            queued: Arc::new(AtomicUsize::new(0)),
+            failed: Arc::new(AtomicBool::new(true)),
+            rx,
+            incoming: Arc::new(AtomicUsize::new(0)),
+            pending: None,
+            open: true,
+            welcomed: Arc::new(AtomicBool::new(false)),
+        };
+        conn.close_if_failed();
+        assert!(conn.open, "deferred final message must keep connection open");
+        assert!(matches!(conn.poll().as_slice(), [Msg::Reject { reason: Refusal::Started }]));
+        assert!(!conn.open, "connection must close once deferred message is drained");
     }
 
     #[test]
