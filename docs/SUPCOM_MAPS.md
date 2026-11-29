@@ -197,8 +197,10 @@ copy).
   `Hydrocarbon` (resources), `Blank Marker`s named for the armies (the starts); the armies'
   units (the civilians' walls, buildings and wrecks, `GROUP`s nested); the areas. Winter Duel and
   Fields of Isis limit the battle to an area in their scripts (`SetPlayableArea('AREA_1')`):
-  only that area is made. 25 of the game's scripts carry the call commented out
-  (`--ScenarioFramework.SetPlayableArea(...)`): those maps are made whole.
+  only that area is made (cut at the map's edges: a player's map may name any). 25 of the game's
+  scripts carry the call commented out (`--ScenarioFramework.SetPlayableArea(...)`): those maps
+  are made whole. A marker or a unit at a place that is no number (`1e999`) is none, and one far
+  off the map (farther than the map is across) has nothing placed for it.
 - **The `.scmap`** (`ta_supcom::scmap`), versions 60 (Forged Alliance, and the original game's
   maps re-saved) and 56 (the original game's editor, many of FAF's maps; 60 less the unknown
   float after the minimap's colours and the sky):

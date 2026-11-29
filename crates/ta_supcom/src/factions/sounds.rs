@@ -511,7 +511,8 @@ impl Plan {
         let Some(bytes) = files.read("lua/aibrain.lua")? else { return Ok(()) };
         let text = String::from_utf8_lossy(&bytes);
         let Some(at) = text.find("OnPlayCommanderUnderAttackVO") else { return Ok(()) };
-        let body = &text[at..text.len().min(at + 800)];
+        // (Its next 800 bytes or so, cut at a letter's start: the copy's file is anybody's.)
+        let body = &text[at..text.floor_char_boundary(at + 800)];
         let quoted = |key: &str| -> Option<String> {
             let k = body.find(key)?;
             let rest = &body[k + key.len()..];
@@ -724,6 +725,26 @@ pub(crate) mod tests {
             cue("Missing", 2, curves[0], 2, vec![Event { kind: 1, waves: vec![(0, 9)], clip_volume: 0xB4, ..Default::default() }]),
         ])).unwrap();
         std::fs::write(dir.join("Voice/US/XGG.xsb"), cue_bank("XGG", &["XGG"], &[cue("Alarm", 1, curves[0], 1, vec![Event { kind: 1, waves: vec![(0, 0)], clip_volume: 0xB4, ..Default::default() }])])).unwrap();
+    }
+
+    /// The announcer's cue for a commander under attack, read from the brain's text whatever the
+    /// text holds: where it is looked for ends inside a letter of two bytes (the copy's file is
+    /// anybody's), cut at the letter's start.
+    #[test]
+    fn the_commander_alert_is_read_from_any_text() {
+        let dir = crate::tests::Temp::new("sounds-alert");
+        sounds_folder(&dir.0);
+        let banks = Banks::read(&dir.0).unwrap();
+        let mut text = String::from("AIBrain = Class(Base) { OnPlayCommanderUnderAttackVO = function(self) local Voice = Sound { Bank = 'XGG', Cue = 'Alarm', } -- ");
+        let at = text.find("OnPlayCommanderUnderAttackVO").unwrap();
+        text.extend(std::iter::repeat_n('x', at + 799 - text.len()));
+        text.push_str("é end, }");
+        assert!(!text.is_char_boundary(at + 800));
+        std::fs::write(dir.0.join("lua.scd"), crate::scd::tests::zip(&[("lua/aibrain.lua", text.as_bytes(), true)])).unwrap();
+        let files = Files::of(Vec::new(), vec![crate::scd::Scd::open(&dir.0.join("lua.scd")).unwrap()]);
+        let mut plan = Plan::default();
+        plan.commander_alert(&banks, &files).unwrap();
+        assert_eq!(plan.alerts, [("commanderattacked", "FA_XGG_ALARM".to_string())]);
     }
 
     /// A muted cue, or a range of gains reaching silence, is written as the game's sets read it:

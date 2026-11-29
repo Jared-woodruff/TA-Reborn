@@ -209,7 +209,9 @@ original game's).
   order); a mod's definition the original game's comes after, so it is never used. Maps' own
   features are the exception: each map carries those it names, so many define one alike (the
   game keeps the first, no finding); one named like one of the game's own is told (the game keeps
-  its own).
+  its own). So are sides: two of one name in `gamedata/sidedata.tdf` are two sides to the game,
+  told and each checked; a side add-on's (`sidedata_<name>.tdf`) of a name taken before it the
+  game passes over, told so, the earlier checked.
 - **Scripts' operands:** a piece, axis, variable or function out of range, or a jump out of
   the code, is a warning: the game works round it (the instruction does nothing, the thread
   ends).

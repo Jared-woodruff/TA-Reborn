@@ -169,6 +169,10 @@ impl Map {
             let Some(marker) = marker.table() else { continue };
             let Some(p) = marker.get_ci("position").and_then(Value::vec3) else { continue };
             let at = [p[0] as f32, p[2] as f32];
+            // (A place that is no number, `1e999` say, is none: a player's map is anybody's file.)
+            if !at.iter().all(|v| v.is_finite()) {
+                continue;
+            }
             let kind = marker.get_ci("type").and_then(Value::str).unwrap_or("");
             let resource = marker.get_ci("resource").and_then(Value::bool).unwrap_or(true);
             if kind.eq_ignore_ascii_case("Mass") && resource {
@@ -203,7 +207,10 @@ impl Map {
                 && let Some(rect) = save.path(&["Areas"]).and_then(|areas| areas.get_ci(&area)).and_then(Value::table).and_then(|a| a.get_ci("rectangle")).map(Value::numbers)
                 && rect.len() == 4
             {
-                let r = [rect[0] as f32, rect[1] as f32, rect[2] as f32, rect[3] as f32];
+                // (Cut at the map's edges: past them there is no land to make, and an area may
+                // say anything, `RECTANGLE(0, 0, 1e9, 1e9)`.)
+                let (w, h) = (map.scmap.width as f32, map.scmap.height as f32);
+                let r = [(rect[0] as f32).max(0.0), (rect[1] as f32).max(0.0), (rect[2] as f32).min(w), (rect[3] as f32).min(h)];
                 if r[2] > r[0] && r[3] > r[1] {
                     map.playable = Some(r);
                 }
@@ -224,7 +231,11 @@ fn collect_units(group: &Table, wreck: bool, depth: usize, out: &mut Vec<Civilia
         let Some(t) = value.table() else { continue };
         if let Some(unit) = t.get_ci("type").and_then(Value::str) {
             if let Some(p) = t.get_ci("Position").and_then(Value::vec3) {
-                out.push(Civilian { unit: unit.to_ascii_lowercase(), position: [p[0] as f32, p[2] as f32], wreck });
+                let position = [p[0] as f32, p[2] as f32];
+                // (A place that is no number is none, as a marker's.)
+                if position.iter().all(|v| v.is_finite()) {
+                    out.push(Civilian { unit: unit.to_ascii_lowercase(), position, wreck });
+                }
             }
         } else {
             collect_units(t, wreck || name.eq_ignore_ascii_case("WRECKAGE"), depth + 1, out);
@@ -282,6 +293,49 @@ pub(crate) mod tests {
         assert_eq!(map.playable, Some([1.0, 0.0, 15.0, 8.0]));
         assert_eq!(map.scmap.width, 16);
         assert_eq!(strip_loc("Plain"), "Plain");
+    }
+
+    /// An area reaching past the map's edges is cut at them (a player's map is anybody's file:
+    /// `RECTANGLE(0, 0, 1e9, 1e9)` would make a TA map of a billion world units); one off the
+    /// map, or of no breadth, limits nothing.
+    #[test]
+    fn a_play_area_is_cut_to_the_map() {
+        let dir = crate::tests::Temp::new("map-area-cut");
+        let maps = dir.0.join("maps");
+        let folder = write_map(&maps);
+        let files = Files::of(vec![maps], Vec::new());
+        for (rect, area) in [
+            ("1, 0, 15, 8", Some([1.0, 0.0, 15.0, 8.0])),
+            ("0, 0, 1e9, 1e9", Some([0.0, 0.0, 16.0, 8.0])),
+            ("-4, -1e999, 1e999, 6", Some([0.0, 0.0, 16.0, 6.0])),
+            ("20, 0, 30, 8", None),
+            ("4, 0, 4, 8", None),
+        ] {
+            std::fs::write(folder.join("test_001_save.lua"), SAVE.replace("RECTANGLE( 1, 0, 15, 8 )", &format!("RECTANGLE( {rect} )"))).unwrap();
+            assert_eq!(Map::read(&files, &folder).unwrap().playable, area, "{rect}");
+        }
+    }
+
+    /// Markers and civilians at places that are no numbers (`1e999` is infinite) are none: an
+    /// army whose marker is there no player's, no deposit nor building there.
+    #[test]
+    fn markers_and_units_at_no_place_are_left_out() {
+        let dir = crate::tests::Temp::new("map-nowhere");
+        let maps = dir.0.join("maps");
+        let folder = write_map(&maps);
+        let files = Files::of(vec![maps], Vec::new());
+        let save = SAVE
+            .replace("VECTOR3( 13.5, 0, 4.5 )", "VECTOR3( 1e999, 0, 4.5 )")
+            .replace("VECTOR3( 12.5, 0, 6.5 )", "VECTOR3( 12.5, 0, -1e999 )")
+            .replace("VECTOR3( 8, 0, 2 )", "VECTOR3( 'nan', 0, 2 )")
+            .replace("Position = { 8.5, 1, 5.5 }", "Position = { 8.5, 1, 1e999 }");
+        std::fs::write(folder.join("test_001_save.lua"), save).unwrap();
+        let map = Map::read(&files, &folder).unwrap();
+        assert_eq!(map.scenario.armies, ["ARMY_1"]);
+        assert_eq!(map.starts, [[2.5, 4.5]]);
+        assert_eq!(map.mass, [[3.5, 6.5]]);
+        assert!(map.hydrocarbons.is_empty());
+        assert_eq!(map.civilians, [Civilian { unit: "uel0201".into(), position: [9.5, 6.5], wreck: true }]);
     }
 
     /// A script whose call to limit the battle is commented out (as 25 of the game's own are)

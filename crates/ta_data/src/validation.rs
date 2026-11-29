@@ -57,8 +57,11 @@ mod logistics;
 /// and what the mod uses of them (`engine.shields`); 27: logistics, an air transport's slots
 /// (`unit.transport_slots`), a teleport (`unit.teleport`), drones (`unit.drones`, their units
 /// references), factories that move (`unit.mobile_factory`), and the pieces they name that the
-/// model has not (`unit.logistics_piece`)).
-pub const SCHEMA_VERSION: u32 = 27;
+/// model has not (`unit.logistics_piece`); 28: two sides of one name as the game reads them (the
+/// side data's both checked, a side add-on's passed over), build buttons as the game takes them
+/// (`attribs` 32 whatever their `commonattribs`, no tab), archives' names of Windows' letters
+/// read, and a GAF frame of more than 65,535 layers unreadable).
+pub const SCHEMA_VERSION: u32 = 28;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -539,13 +542,20 @@ fn known(p: &str) -> bool {
     p.rsplit_once('.').is_some_and(|(_, e)| matches!(e, "3do" | "cob" | "gaf" | "tnt" | "pcx" | "tdf" | "fbi" | "gui" | "ota" | "fnt" | "pal" | "wav" | "features" | "surface" | "anims" | "dds") || matches!(e, "ogg" | "flac") && p.starts_with("sounds/"))
 }
 
-/// Whether a page's button makes units, as the game reads the page: its `commonattribs` bit 4;
-/// on a hand-made page without them (the game reads its buttons all, keeping those that name
-/// units), the `attribs` bit 32 TA marks its production buttons with, its navigation's not.
+/// Whether a page's button makes units, as the game reads the page (`GameData`'s build menus):
+/// marked as a build button (`attribs` 32) whatever its `commonattribs`, or as unit production
+/// (`commonattribs` bit 4) where it is no tab (`attribs` 16); but not a stockpile button
+/// (`commonattribs` bit 8 beside `attribs` 32, which never names a unit). On a hand-made page
+/// without `commonattribs` (the game reads its buttons all, keeping those that name units), the
+/// `attribs` bit 32 TA marks its production buttons with, its navigation's not.
 fn production(common: &TdfSection) -> bool {
+    let attribs = common.get_i32_or("attribs", 0);
     match common.get("commonattribs") {
-        Some(_) => common.get_i32_or("commonattribs", 0) & 4 != 0,
-        None => common.get_i32_or("attribs", 0) & 32 != 0,
+        Some(_) => {
+            let marks = common.get_i32_or("commonattribs", 0);
+            (attribs & 32 != 0 && marks & 8 == 0) || (marks & 4 != 0 && attribs & 16 == 0)
+        }
+        None => attribs & 32 != 0,
     }
 }
 
@@ -1213,15 +1223,13 @@ impl<'a> Scan<'a> {
         // The game keeps the last of two definitions of one name, in path order (as here),
         // whatever their layers. One content's two is dead content, a slip when files are
         // copied; a mod's replacing the original game's is how mods change it, unless the
-        // original's comes later: then the mod's is never used.
-        if let Some((kind, _)) = key.split_once(':') && matches!(kind, "unit" | "weapon" | "feature" | "side" | "move" | "sounds") && let Some(old) = self.records.get(&key) {
+        // original's comes later: then the mod's is never used. (Sides are kept otherwise, each
+        // under a key of its own: `text` reads the side data.)
+        if let Some((kind, _)) = key.split_once(':') && matches!(kind, "unit" | "weapon" | "feature" | "move" | "sounds") && let Some(old) = self.records.get(&key) {
             let layer = |path: &str| self.vfs.origin(path).map_or(String::new(), |o| o.layer.clone());
             let (old_path, old_layer, new_layer) = (old.path.clone(), layer(&old.path), layer(&record.path));
             let what = describe(&key);
-            if kind == "side" {
-                // (The game keeps every side section: two of one name are two sides.)
-                self.issue(Severity::Warning, "definition.duplicate", &record.path, enf("{what} is defined twice; the game keeps both, two sides of one name.", [("what", what.into())]), en("Give each side a name of its own, or remove the one not meant to be played."));
-            } else if old_path == record.path {
+            if old_path == record.path {
                 self.issue(Severity::Warning, "definition.duplicate", &record.path, enf("{what} is defined twice in this file; the game uses the later one.", [("what", what.into())]), en("Give each definition a name of its own, or remove the one not meant to be used."));
             } else if old_layer == new_layer {
                 self.issue(Severity::Warning, "definition.duplicate", &record.path, enf("{what} is also defined in {other}; the game uses this one ({this}).", [("what", what.into()), ("other", Fill::name(&old_path)), ("this", Fill::name(&record.path))]), en("Give each definition a name of its own, or remove the one not meant to be used."));
@@ -1689,10 +1697,17 @@ impl<'a> Scan<'a> {
                 self.engine.ai_builders += can_build.sections.len();
                 self.engine.ai_entries += can_build.sections.iter().map(|b| b.entries.iter().filter(|(_, unit)| !unit.trim().is_empty()).count()).sum::<usize>();
             }
-            for s in &doc.sections {
+            for (index, s) in doc.sections.iter().enumerate() {
                 if s.name.to_ascii_lowercase().starts_with("side") {
                     let name = s.get("name").unwrap_or("");
                     let commander = s.get("commander").unwrap_or("");
+                    // (A side of a name another before it has: the side data's own two are two
+                    // sides, each kept; an add-on's the game passes over, `side_data`.)
+                    let earlier = if name.trim().is_empty() { None } else { self.records.get(&key("side", name)).map(|r| r.path.clone()) };
+                    if path != "gamedata/sidedata.tdf" && let Some(other) = &earlier {
+                        self.issue(Severity::Warning, "definition.duplicate", path, enf("{what} is already defined in {other}; the game passes this one over.", [("what", describe(&key("side", name)).into()), ("other", Fill::name(other))]), en("Give each side a name of its own, or remove the one not meant to be played."));
+                        continue;
+                    }
                     if own && !name.trim().is_empty() && !["arm", "core"].contains(&name.trim().to_ascii_lowercase().as_str()) && !self.engine.sides.iter().any(|n| n.eq_ignore_ascii_case(name.trim())) {
                         self.engine.sides.push(name.trim().to_string());
                     }
@@ -1713,7 +1728,17 @@ impl<'a> Scan<'a> {
                     }
                     // (Its announcer's alerts, TA Reborn's key: a sound category.)
                     optional(&mut refs, "sounds", s.get("alerts").unwrap_or(""), part(en("{name} alerts"), name), Severity::Warning);
-                    self.record(key("side", name), Record { path: path.into(), refs, ..Default::default() });
+                    // (The first of a name is the one a unit's `side` names; another of it is
+                    // kept apart, under its file and place, and checked as well.)
+                    let first = self.report.issues.len();
+                    let record_key = if earlier.is_some() {
+                        self.issue(Severity::Warning, "definition.duplicate", path, enf("{what} is defined twice; the game keeps both, two sides of one name.", [("what", describe(&key("side", name)).into())]), en("Give each side a name of its own, or remove the one not meant to be played."));
+                        format!("{}@{path}#{index}", key("side", name))
+                    } else {
+                        key("side", name)
+                    };
+                    self.record(record_key.clone(), Record { path: path.into(), refs, ..Default::default() });
+                    self.attribute(first, &record_key);
                 }
             }
             let mut refs = Vec::new();
@@ -1767,10 +1792,10 @@ impl<'a> Scan<'a> {
                     1 => {
                         lowest = lowest.max(y.saturating_add(height));
                         let n = common.get("name").unwrap_or("");
-                        // commonattribs bit4 marks unit production. attribs bit32 also
-                        // appears on empty IGPATCH slots (IGPATCH, IGPATCH2…) and stockpile
-                        // buttons (commonattribs bit8), which are not missing unit names.
-                        // (Its builder named once the pages are settled: `references`.)
+                        // A build button as the game takes one (`production`). attribs bit32
+                        // also appears on empty IGPATCH slots (IGPATCH, IGPATCH2…), which are
+                        // not missing unit names. (Its builder named once the pages are
+                        // settled: `references`.)
                         if !n.is_empty() && !n.to_ascii_uppercase().starts_with("IGPATCH") && production(common) {
                             refs.push(Reference::new("unit", n, Words::default(), Severity::Warning));
                             if (common.get_i64_or("width", 0), height) != (TA_PLACE, TA_PLACE) { off_grid += 1; }
@@ -2702,6 +2727,26 @@ mod tests {
         assert!(!told.iter().any(|m| m.contains("TALON")), "{told:?}");
     }
 
+    /// Two sides of one name, as the game reads them (`side_data`): the side data's own both
+    /// kept, so each is checked; an add-on's (`sidedata_<name>.tdf`) passed over, the one before
+    /// it kept, so nothing of the add-on's is checked.
+    #[test]
+    fn two_sides_of_one_name_are_read_as_the_game_reads_them() {
+        let f = Fixture::new(); f.valid("mod");
+        f.put("mod", "gamedata/sidedata.tdf", b"[SIDE0]{name=ARM;commander=EXAMPLE;intgaf=FIRSTINT;} [SIDE1]{name=ARM;commander=EXAMPLE;intgaf=SECONDINT;}");
+        f.put("mod", "gamedata/sidedata_x.tdf", b"[SIDE0]{name=arm;commander=NO_SUCH_COMMANDER;intgaf=ADDONINT;} [SIDE1]{name=TALON;commander=EXAMPLE;} [SIDE2]{name=TALON;commander=EXAMPLE;intgaf=LATERINT;}");
+        let report = validate_all(&f.vfs(&["mod"]));
+        let text = report.to_text();
+        assert!(text.contains("anims/firstint.gaf") && text.contains("anims/secondint.gaf"), "both of the side data's: {text}");
+        let duplicates = |path: &str| -> Vec<String> { report.issues.iter().filter(|i| i.code == "definition.duplicate" && i.path == path).map(|i| i.message.clone()).collect() };
+        assert_eq!(duplicates("gamedata/sidedata.tdf"), ["faction ARM is defined twice; the game keeps both, two sides of one name."]);
+        assert_eq!(duplicates("gamedata/sidedata_x.tdf"), [
+            "faction ARM is already defined in gamedata/sidedata.tdf; the game passes this one over.",
+            "faction TALON is already defined in gamedata/sidedata_x.tdf; the game passes this one over.",
+        ]);
+        assert!(!text.contains("NO_SUCH_COMMANDER") && !text.contains("addonint") && !text.contains("laterint"), "nothing of a side passed over: {text}");
+    }
+
     #[test]
     fn missing_inherited_commanders_and_unreadable_commander_assets_remain_launch_errors() {
         let f = Fixture::new(); f.valid("base");
@@ -2806,6 +2851,21 @@ mod tests {
         assert!(!text.contains("ARMMAKENUKE") && !text.contains("IGPATCH") && !text.contains("unit BLANK") && !text.contains("DISABLED_UNIT"));
         assert_eq!(report.issues.iter().filter(|i| i.message.contains("MISSING_DOWNLOAD")).count(), 1, "Repeated AI/menu entries do not duplicate one diagnostic");
         assert_eq!(report.status(), Status::Issues);
+    }
+
+    /// A page's build buttons are those the game takes: marked as build buttons (`attribs` 32)
+    /// whatever their `commonattribs` (TA: Escalation's decoy commander's floating hover plant),
+    /// and marked as unit production where they are no tabs (`attribs` 16).
+    #[test]
+    fn build_buttons_are_the_ones_the_game_takes() {
+        let f = Fixture::new(); f.valid("mod");
+        f.put("mod", "guis/example1.gui", b"[A]{[COMMON]{id=1;name=MARKED_ONLY;attribs=32;commonattribs=0;}} [B]{[COMMON]{id=1;name=NAVIGATION_TAB;attribs=16;commonattribs=4;}} [C]{[COMMON]{id=1;name=MARKED_TAB;attribs=48;commonattribs=4;}} [D]{[COMMON]{id=1;name=PRODUCTION;attribs=0;commonattribs=4;}}");
+        let report = validate_all(&f.vfs(&["mod"]));
+        let text = report.to_text();
+        for unit in ["MARKED_ONLY", "MARKED_TAB", "PRODUCTION"] {
+            assert!(text.contains(unit), "{unit}: {text}");
+        }
+        assert!(!text.contains("NAVIGATION_TAB"), "a tab is no build button: {text}");
     }
 
     /// One entry of `frames` frames, each the same compressed `side` x `side` square of one

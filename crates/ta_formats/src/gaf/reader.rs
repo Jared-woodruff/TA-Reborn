@@ -15,8 +15,9 @@
 //! * the frames' headers are bounded as [`super::Gaf::parse`] bounds them (256 MiB), and so is
 //!   one frame decoded whole (16 million pixels);
 //! * a reduced frame is at most [`super::MAX_DRAWN_SIDE`] texels across and down;
-//! * layers nest four deep at most, and while a frame is read its reader holds one of its rows
-//!   and one row for each depth of layers.
+//! * layers nest four deep at most and number [`MAX_LAYERS`] at most in all, each counted every
+//!   time it is listed; while a frame is read its reader holds a node for each of them, one of
+//!   its rows and one row for each depth of layers.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -31,6 +32,10 @@ pub const WORK_FLOOR: u64 = 256 << 20;
 /// Pixels a reader may decode for each byte of its file, where that is more than [`WORK_FLOOR`]:
 /// a raw frame holds a byte a pixel, a compressed one rarely more than a few pixels a byte.
 pub const WORK_PER_BYTE: u64 = 16;
+/// The most layers a frame may be made of in all, its layers' layers too, each counted every
+/// time it is listed: as many as one frame can list. While a frame is read its reader holds a
+/// node for each (about 9 MB at most).
+pub const MAX_LAYERS: usize = u16::MAX as usize;
 
 /// A frame's header, read by [`GafReader::open`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,8 +259,14 @@ impl<'a> GafReader<'a> {
 
     /// Charges the work of decoding the frame at `at` and its layers: their pixels, and for a
     /// composite a step for each of its rows and layers (each layer is looked at every row),
-    /// before any of it is read (layers nest no deeper than `Gaf::parse` takes them).
+    /// before any of it is read (layers nest no deeper than `Gaf::parse` takes them, and number
+    /// no more than [`MAX_LAYERS`] in all).
     fn charge_tree(&self, at: usize, depth: u32) -> Result<()> {
+        self.charge_layers(at, depth, &mut 0)
+    }
+
+    /// [`GafReader::charge_tree`], `listed` the layers counted so far.
+    fn charge_layers(&self, at: usize, depth: u32, listed: &mut usize) -> Result<()> {
         if depth > MAX_SUBFRAME_DEPTH {
             return Err(FormatError::invalid("GAF", "subframe nesting too deep"));
         }
@@ -267,9 +278,13 @@ impl<'a> GafReader<'a> {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(work))
             .map_err(|_| FormatError::invalid("GAF", "frames to decode exceed what the file's size allows"))?;
         if layers > 0 {
+            *listed += layers;
+            if *listed > MAX_LAYERS {
+                return Err(FormatError::invalid("GAF", format!("a frame made of more than {MAX_LAYERS} layers")));
+            }
             table(self.data, h.data_ptr, layers, 4)?;
             for s in 0..layers {
-                self.charge_tree(u32_at(self.data, h.data_ptr + s * 4)? as usize, depth + 1)?;
+                self.charge_layers(u32_at(self.data, h.data_ptr + s * 4)? as usize, depth + 1, listed)?;
             }
         }
         Ok(())

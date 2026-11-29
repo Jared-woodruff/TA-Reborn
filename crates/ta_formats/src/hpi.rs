@@ -269,10 +269,13 @@ fn walk_directory(
         let data_offset = u32_at(dir, entry + 4)? as usize;
         let is_dir = u8_at(dir, entry + 8)? != 0;
         let name = cstr_at(dir, name_offset)?;
+        // (A name's bytes are Windows-1252, read a character a byte: 0x80 to 0x9F are its ’ – €
+        // and the rest, not the control characters Latin-1 puts there. C0's controls and DEL
+        // are refused.)
         if name.split(['/', '\\']).any(|part| {
             let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
             part.is_empty() || part == "." || part == ".." || part.ends_with(['.', ' '])
-                || part.chars().any(|c| c.is_control() || "<>:\"|?*".contains(c))
+                || part.chars().any(|c| c < '\u{20}' || c == '\u{7f}' || "<>:\"|?*".contains(c))
                 || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$")
                 || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
                     .is_some_and(|n| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
