@@ -356,7 +356,7 @@ fn import(game: &Install, store_dir: &Path, place: &Place, progress: &Arc<Mutex<
         p.phase = Phase::Installing;
     }
     let manifest = ta_vfs::mods::read_mod(&payload)?.context(t("The mod made has no manifest."))?.manifest;
-    ta_vfs::package::install(&ta_vfs::package::plan(&payload)?, &manifest, &place.into)?;
+    ta_vfs::package::install_made(&payload, &manifest, &place.into)?;
     Ok(Outcome { made: true, skipped: made.skipped, ..Default::default() })
 }
 

@@ -243,12 +243,7 @@ impl Library {
     /// import under way); those not started are dropped (closing asked first), and a look
     /// through the maps is let go of (it writes nothing: nothing waits for it).
     pub fn finish(&mut self, ctx: &egui::Context) -> Vec<String> {
-        // (Imports not started yet are dropped: the one under way finishes, the window does not
-        // wait minutes for the rest.)
-        if !self.pending_imports.is_empty() {
-            log::info!("closing: {} map imports not started are dropped", self.pending_imports.len());
-            self.pending_imports.clear();
-        }
+        self.drop_waiting();
         if self.job.as_ref().is_some_and(|job| matches!(job.kind, JobKind::Scan)) {
             log::info!("closing: the look through the maps under way is not waited for");
             // (Its worker let go of: it ends on its own, its catalogue sent to no one.)
@@ -259,6 +254,24 @@ impl Library {
             if self.busy() { std::thread::sleep(std::time::Duration::from_millis(10)); }
         }
         self.imported.drain(..).collect()
+    }
+    /// The launcher closing: imports not started yet are dropped (the one under way finishes, the
+    /// window does not wait minutes for the rest).
+    pub fn drop_waiting(&mut self) {
+        if !self.pending_imports.is_empty() {
+            log::info!("closing: {} map imports not started are dropped", self.pending_imports.len());
+            self.pending_imports.clear();
+        }
+    }
+
+    /// An import under way, for a test: it ends, having installed the pack `id`, as the function
+    /// returned is called.
+    #[cfg(test)]
+    pub fn pretend_importing(&mut self, id: &str) -> Box<dyn FnOnce()> {
+        let (send, receive) = mpsc::channel();
+        self.job = Some(Job { receive, worker: std::thread::spawn(|| {}), kind: JobKind::Import });
+        let id = id.to_string();
+        Box::new(move || { let _ = send.send(Ok(Completed::Import(id, 1))); })
     }
     pub fn status(&self) -> Option<&'static str> { self.job.as_ref().map(|job| job.kind.label()).or_else(|| self.importing().then(|| JobKind::Import.label())) }
     fn start(&mut self, kind: JobKind, work: impl FnOnce() -> Result<Completed> + Send + 'static) {

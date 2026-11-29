@@ -31,7 +31,8 @@ These limits also bound repeated pointers to the same underlying bytes:
   their entire subtree; parsing resumes after the matching brace. Their entries are
   never promoted into an outer section.
 * Mod installation rejects symlinks and Windows reparse points, more than 64 directory
-  levels, more than 100,000 filesystem entries, and more than 8 GiB of extracted files.
+  levels, more than 100,000 filesystem entries, and more than 8 GiB of extracted files
+  (`package::install_made`, for content the launcher made itself, keeps the first two only).
   External unpackers receive an empty destination; their own extraction protections
   remain required. HPI extraction rejects linked output paths and replaces files
   atomically so preexisting hard links cannot redirect writes.

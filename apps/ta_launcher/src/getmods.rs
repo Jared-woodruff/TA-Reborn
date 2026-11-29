@@ -396,7 +396,7 @@ fn install(
             if !ta_vfs::mods::valid_id(id) { return Err(refused_id(id).into()); }
             let destination = archive_destination(path, mods_dir).map_err(|error| error.to_string())?;
             game_holds(game, &destination, name)?;
-            ta_formats::hpi::HpiArchive::open(path).map_err(|error| error.to_string())?;
+            ta_formats::hpi::HpiArchive::open(path).map_err(|error| tf("{file} cannot be read as a Total Annihilation archive: {error}", &[("file", &path.display()), ("error", &error)]))?;
             copy_archive(path, mods_dir, &|got, total| send(Stage::Copying { got, total }), cancelled)
                 .map_err(|e| if e.kind() == std::io::ErrorKind::Interrupted { Failure::Cancelled } else { Failure::Error(e.to_string()) })?;
             return Ok((0, 0, id.clone()));
@@ -604,9 +604,9 @@ fn unpack_failure(e: ta_vfs::package::PackageError) -> Failure {
 }
 
 /// A package's failure in the interface's language: those a player meets (no program to unpack
-/// it, an archive only partly unpacked, none of TA's content in it, the unpacker's own failure).
-/// Others are as they are: a file system's error, in the system's words, or a refusal of what an
-/// unsafe package holds.
+/// it, an archive only partly unpacked, none of TA's content in it, the unpacker's own failure,
+/// a refusal of what an unsafe package holds, the check's own words after it). Others are as
+/// they are: a file system's error, in the system's words.
 pub fn package_error(e: &ta_vfs::package::PackageError) -> String {
     use ta_ui::i18n::{t, tf};
     use ta_vfs::package::PackageError as E;
@@ -616,6 +616,8 @@ pub fn package_error(e: &ta_vfs::package::PackageError) -> String {
         E::NoContent => t("No Total Annihilation content was found in the package.").to_string(),
         E::Manifest { path, message } => tf("The manifest {file} does not read: {error}", &[("file", path), ("error", &message.trim())]),
         E::Unpack { tool, file, message } => tf("{tool} could not unpack {file}: {message}", &[("tool", tool), ("file", file), ("message", message)]),
+        // (What is unsafe about it in the words of the check that found it.)
+        E::Unsafe(why) => tf("The package cannot be installed safely: {why}", &[("why", why)]),
         other => other.to_string(),
     }
 }

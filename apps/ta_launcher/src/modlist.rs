@@ -95,6 +95,40 @@ pub fn mod_folders(app_dir: Option<&Path>, user_config_dir: &Path, extra: Option
         .collect()
 }
 
+/// Whether a folder chosen as the extra mods folder holds mods, or nothing yet: of the folders
+/// in it, no more are something else than are mods (a manifest, TA's archives or one of TA's data
+/// folders at their top). A folder of other things (a library of games, a drive) made every
+/// folder in it a mod, each one removable, and all of them walked at every look through the mods.
+pub fn holds_mods(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    let (mut mods, mut others) = (0usize, 0usize);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') { continue; }
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => if holds_mod(&path) { mods += 1 } else { others += 1 },
+            Ok(kind) if kind.is_file() && ta_vfs::is_archive_name(&path) => mods += 1,
+            _ => {}
+        }
+    }
+    others <= mods
+}
+
+/// Whether a folder is a mod: its manifest, a TA archive or one of the game's data folders at its
+/// top, or a folder of its own standing in for one (`unitse` for `units`, as the mods' discovery
+/// reads them).
+fn holds_mod(dir: &Path) -> bool {
+    if std::fs::symlink_metadata(mods::manifest_path(dir)).is_ok() { return true; }
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => ta_vfs::package::game_folder(&name) || ta_vfs::package::renamed_data_folder(&entry.path()),
+            Ok(kind) if kind.is_file() => ta_vfs::is_archive_name(&entry.path()),
+            _ => false,
+        }
+    })
+}
+
 /// A mod's problem in the player's words (and language): `name` names a mod by its id (`None`
 /// when it is installed nowhere), and `broken` holds the scan's problems (a manifest that does
 /// not read tells why a mod is not found).
@@ -456,6 +490,39 @@ mod tests {
         assert_eq!((list.update_folder("base"), list.update_folder("gone")), (None, None), "the mods folder's: the installer's own");
         let (needing, on) = list.needed_by("base", &ids(&["base", "addon"]));
         assert_eq!((needing, on), (vec!["addon".to_string(), "other".to_string()], vec!["addon".to_string()]));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The extra mods folder chosen must hold mods, or nothing yet: a folder of other things (a
+    /// library of games) is refused, each folder in it taken for a mod and walked at every scan.
+    #[test]
+    fn a_folder_of_other_things_is_no_extra_mods_folder() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_mods_holds_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(holds_mods(&root), "an empty folder, for mods to come");
+        // (A mod without a manifest whose units are in a folder of its own name, as discovery
+        // reads it: a mod, not something else.)
+        std::fs::create_dir_all(root.join("Mod R").join("unitse")).unwrap();
+        std::fs::write(root.join("Mod R").join("unitse").join("armcom.fbi"), b"[UNITINFO]{}").unwrap();
+        assert!(holds_mods(&root), "a mod of renamed folders alone");
+        std::fs::create_dir_all(root.join("Mod A").join("units")).unwrap();
+        std::fs::create_dir_all(root.join("Mod B")).unwrap();
+        std::fs::write(root.join("Mod B").join("mod.toml"), "id = \"b\"
+name = \"B\"
+").unwrap();
+        std::fs::write(root.join("pack.ufo"), b"an archive mod").unwrap();
+        std::fs::write(root.join("readme.txt"), b"notes").unwrap();
+        std::fs::create_dir_all(root.join("Screenshots")).unwrap();
+        assert!(holds_mods(&root), "mods, beside a folder of something else");
+        for game in ["Game One/bin", "Game Two/data", "Game Three/Engine", "Game Four/x"] {
+            std::fs::create_dir_all(root.join(game)).unwrap();
+        }
+        // (Another game's folder named as one of TA's may be, holding none of its files: no mod.)
+        std::fs::create_dir_all(root.join("Game Five").join("game")).unwrap();
+        std::fs::write(root.join("Game Five").join("game").join("engine.dll"), b"another game's").unwrap();
+        assert!(!holds_mod(&root.join("Game Five")), "a game's folder named like TA's is no mod");
+        assert!(!holds_mods(&root), "a library of games");
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -278,6 +278,36 @@
   - A mod's jammer or stealth field of an outlandish radius stopped the game in a debug build and
     hid nothing in a release one; such radii are held to a million pixels now.
   Multiplayer and replays need everyone on this build.
+- Making Supreme Commander maps no longer fails once the map pack passes 8 GiB, after every map has
+  been made: what the launcher makes from your own copy of the game is not held to a download's
+  size, so a large collection of maps, and UPDATE ALL near that size, install whole.
+- The room the Supreme Commander maps import looks for counts the maps the pack keeps where they
+  are copied rather than linked (your mods folder on another drive): the import no longer runs out
+  of room half way.
+- A map of the Supreme Commander pack whose folder is gone no longer keeps the pack marked as made
+  by an older TA Reborn for good: once the maps that can be made again are, UPDATE ALL is done.
+- A list of profiles that cannot be read (damaged, or written by a newer TA Reborn) no longer shuts
+  you in CREATE PROFILE with every save failing: PLAY says what is wrong, and the dialog can be
+  closed, as it can once a save has failed.
+- Deleting the commander in use hands over to the next commander who can take over, not only to
+  the first.
+- CLOSE ANYWAY while maps are imported no longer leaves the launcher running unseen until the
+  import ends (a launcher started meanwhile did nothing): the window stays, says it closes once the
+  maps are installed, and then closes.
+- Packages dropped together over mods you have are each asked about in turn: a second question no
+  longer takes the place of the first, whose package was then never installed.
+- An extra mods folder where most of the folders are not mods (a library of games) is refused, and
+  a mod without a `mod.toml` is read only where its folders of its own may be: such a folder no
+  longer stalls the launcher at every look through the mods, every game in it taken for a mod.
+- Making the Supreme Commander music or menus again no longer sets SOUNDTRACK or MENU THEME back to
+  Forged Alliance's when you had changed them: they follow the mods only as those are turned on.
+- A skin's REMOVE waits while a skin is read or saved: it closed the question and removed nothing.
+- Enter in a skin's SAVE AS waits while a skin is read or saved, as its SAVE does: nothing was
+  saved, and nothing said.
+- PLAY on a mod's card waits for the game to close, and PLAY or USE ITS MODS pressed while the
+  game runs no longer leaves the load order changed for the next game.
+- A package refused as unsafe, and an archive that cannot be read, are told in your language (the
+  check's own words after it).
 - Multiplayer: the ten seconds a message was given to come whole (from the review fixes below)
   cut off a player coming back to a battle hosted over a slow connection (about 1 Mbit/s up or
   less), every time: the battle so far comes in parts of a megabyte. A message now has as long as
