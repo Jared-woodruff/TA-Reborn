@@ -31,6 +31,7 @@ pub(super) struct Feed {
 }
 
 /// A player's standing, for the scoreboard (and the companion screen's players).
+#[derive(Clone)]
 pub(super) struct Standing {
     pub(super) player: u8,
     pub(super) name: String,
@@ -42,19 +43,27 @@ pub(super) struct Standing {
     pub(super) units: u32,
     pub(super) kills: u64,
     pub(super) defeated: bool,
-    /// What its factories are building: the kind and how far along, the furthest first.
+    /// What its factories are building: the kind and how far along, the furthest first (the
+    /// first [`MAKING`]).
     pub(super) making: Vec<(usize, f32)>,
+    /// Its finished factories, at work or not.
+    pub(super) factories: u32,
 }
 
-/// Every player's standing now.
+/// The most of what a player's factories build that a standing keeps.
+const MAKING: usize = 16;
+
+/// Every player's standing now (players named alike, computer players of one difficulty, told
+/// apart by their numbers: `Game::watched_names`).
 pub(super) fn standings(game: &Game) -> Vec<Standing> {
     let sim = &game.sim;
+    let names = game.watched_names();
     let mut out: Vec<Standing> = sim
         .players
         .iter()
         .map(|p| Standing {
             player: p.index,
-            name: game.player_label(p.index),
+            name: names.get(p.index as usize).cloned().unwrap_or_else(|| game.player_label(p.index)),
             side: p.side.to_uppercase(),
             colour: crate::palette::team_color(p.color),
             army: 0.0,
@@ -64,6 +73,7 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
             kills: p.stats.kills,
             defeated: p.defeated,
             making: Vec::new(),
+            factories: 0,
         })
         .collect();
     for u in sim.units() {
@@ -76,6 +86,9 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
         if ty.locomotion != ta_sim::Locomotion::Static && !ty.def.is_commander && ty.weapons.iter().any(|w| w.is_some()) {
             s.army += ty.cost_metal.to_f32() + ty.cost_energy.to_f32() / 60.0;
         }
+        if ty.is_factory {
+            s.factories += 1;
+        }
         if ty.is_factory && let Some(&kind) = u.factory_queue.front() {
             let done = u.build.and_then(|b| sim.unit(b.target)).map_or(0.0, |b| b.build_progress.to_f32().clamp(0.0, 1.0));
             s.making.push((kind, done));
@@ -83,7 +96,7 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
     }
     for s in &mut out {
         s.making.sort_by(|a, b| b.1.total_cmp(&a.1));
-        s.making.truncate(5);
+        s.making.truncate(MAKING);
     }
     out
 }
@@ -122,7 +135,9 @@ impl Hud {
         }
         self.feed.lines.retain(|(_, at)| (0.0..FEED_SECONDS).contains(&(now - at)));
         self.feed.lines.truncate(FEED_LINES);
-        if !game.cast {
+        // (Never to a beaten player watching their team fight on: the cast shows every player's
+        // figures, and kills the team never saw.)
+        if !game.cast || game.team_bound().is_some() {
             self.board_share = None;
             return;
         }
@@ -273,8 +288,8 @@ fn head_to_head(ui: &mut egui::Ui, width: f32, a: &Standing, b: &Standing, clock
         let pieces = [
             (format!("+{:.1}", s.metal), pal().metal_bar),
             (format!("+{:.0}", s.energy), pal().energy_bar),
-            (format!("{} {}", s.units, t(n("UNITS"))), pal().text),
-            (format!("{} {}", s.kills, t(n("KILLS"))), pal().text),
+            (format!("{} {}", s.units, if s.units == 1 { t(n("UNIT")) } else { t(n("UNITS")) }), pal().text),
+            (format!("{} {}", s.kills, if s.kills == 1 { t(n("KILL")) } else { t(n("KILLS")) }), pal().text),
         ];
         let mut x = if left { rect.left() + pad + 6.0 } else { rect.right() - pad - 6.0 };
         for (text, colour) in pieces {

@@ -209,12 +209,14 @@ fn header_line(ui: &mut egui::Ui, rect: Rect, game: &Game) -> bool {
     let rect = Rect::from_min_max(rect.min, pos2(close.left() - 16.0, rect.max.y));
     let p = ui.painter();
     let mid = rect.center().y;
-    // Whose battle at the right: their colour, name and side.
+    // Whose battle at the right: their colour, name and side (watching, named as the players'
+    // cards name them: those named alike told apart).
     let player = game.hud_player();
     let mut right = rect.right();
     if let Some(pl) = game.sim.players.get(player as usize) {
         let colour = crate::palette::team_color(pl.color);
-        let name = p.layout_no_wrap(game.player_label(player), strong(14.0), colour.lerp_to_gamma(Color32::WHITE, 0.35));
+        let label = super::companion_watch::whose(game).map_or_else(|| game.player_label(player), |(who, _)| who);
+        let name = p.layout_no_wrap(label, strong(14.0), colour.lerp_to_gamma(Color32::WHITE, 0.35));
         let side = p.layout_no_wrap(pl.side.to_uppercase(), strong(10.5), pal().steel);
         let side_x = right - side.size().x;
         let name_x = side_x - 6.0 - name.size().x;

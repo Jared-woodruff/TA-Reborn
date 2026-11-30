@@ -3945,6 +3945,20 @@ where the units go (`hud/domain.rs`, below).
   staying under the menu until something takes its place. "Save game" writes the same record
   as a save (`saves/*.tasav`, single player); a saved game loaded goes on to its next five
   minutes before the rolling autosave takes it.
+* **Watching** (`game/watching.rs`): a spectator sees through `view_as`'s eyes (none:
+  everything) and the HUD shows their figures (`watching::eyes`); the battle's history tells
+  them of every player's units under attack (once a fight, half a minute or 700 units apart, the
+  Commander's apart) and their notable losses (`Game::note_kill`'s), the player named, each with
+  a place for LOOK and the alert key, while the notices under the top bar stay a player's (a
+  spectator's battle window stays clear for a broadcast). A beaten player who keeps watching a
+  team game (`Game::watching_team`, `Game::team_bound`) sees what the team sees while it fights
+  on (the team shares one sight, `Sim::vision_slot`), the figures of one of the team (the first
+  ally still in, or the one picked), of the enemy only who they are (`Game::may_inspect` keeps
+  to allies, so the Tab panel, the statistics, the deck and the companion do), the team's
+  signals and ally chat only, the team's losses and the enemy's only where the team saw them fall,
+  no cast, and picks out only what the team sees; everything once
+  the team is out or the battle is over. Display only: nothing ordered, simulated or sent
+  changes.
 * Replays play the orders back to a spectator (speed controls work); saves re-simulate
   their ticks in 14 ms slices per frame behind a progress bar, then continue live.
   Replays seek the same way: ahead by fast-forwarding (`Playback::seek_to`), back by
@@ -4136,8 +4150,17 @@ where the units go (`hud/domain.rs`, below).
   tone, place and topic, as `game.rs`'s `post_on` puts it up; `post_to`, an attack's, is the
   fighting's, or an alarm in trouble's tone: coloured, filtered, LOOK where there is a place).
   What it counts among the units it counts in one pass a tick (`companion/command.rs`'s
-  `Census`). Watching, the players' cards are a column of their own; the battle decided, its
-  result and statistics (`stats.rs`'s table and graphs) take the plates' place. Its zoom
+  `Census`). Watching, a column of its own (`hud/companion_watch.rs`) holds a caster's console:
+  a replay's time, end and timeline (the scan's marks), transport and speed, or LIVE; SEE ALL
+  (no fog), FOLLOW (the action camera) and CAST; a card for every player (`cast::standings`:
+  name, side, ARMY worth against the largest, income, units, kills, what they build, the live
+  first by army, the defeated after; a click sees through their eyes, `view_as`, again
+  everything), and tabs under them: PRODUCTION (every player's factories, alike kinds together),
+  MOMENTS (the scan's, SEEK) and ACTION (`Game::fights` twice a second, the notable kills,
+  LOOK). The cards scroll before the tabs go (`split`), a card whose figures leave no room for
+  its pictures gives them a line of their own (`card_shape`), and the economy's and forces'
+  headings name whose figures they are (`companion_watch::heading`, `whose_mark`). The battle
+  decided, its result and statistics (`stats.rs`'s table and graphs) take the plates' place. Its zoom
   (`companion_zoom`): the display's own scaling 1.8 times, as far as 1,024 by 600 points (600
   by 1,024 standing up) still fit: a larger screen shows more. Its key
   (`companion`, Alt+C) or the pause menu opens and closes it (`Game::companion_toggle`); the
@@ -4149,7 +4172,9 @@ where the units go (`hud/domain.rs`, below).
   `TA_COMPANION_SIZE` large (1920x1080), and `TA_COMPANION_SHOT=<file>` at
   `TA_COMPANION_AT=<frame>` saves its picture (drawn again offscreen: a window's surface
   cannot be read back); `TA_COMPANION_MOUSE` works its mouse at given frames, drawing it then
-  (`minimap/script.rs`), and `TA_COMPANION_MAP_TIMES=1` logs what its map plate costs.
+  (`minimap/script.rs`), and `TA_COMPANION_MAP_TIMES=1` logs what its map plate costs;
+  watching, `TA_COMPANION_TAB=production|moments|action` opens that tab under the players and
+  `TA_COMPANION_WATCH=<n>` sees through player n's eyes, as a click on their card does.
 * **`ta_mp4`**: Media Foundation's sink writer on a thread of its own (COM there, its own
   apartment), the graphics card's encoder where Windows offers one, else its own (the writer
   is opened again without hardware transforms when the first will not take the pictures).
