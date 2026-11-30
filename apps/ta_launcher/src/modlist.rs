@@ -75,6 +75,12 @@ pub struct ModList {
     pub mods: Vec<ModEntry>,
     /// Manifest errors and duplicate ids from the last scan, ready for display.
     pub problems: Vec<String>,
+    /// Mods' downloads (.zip, .7z, .rar) left at the top of a mods folder (by the folder's index):
+    /// the game reads none of them as they are, so they are said to be there, to install.
+    pub packages: Vec<(usize, PathBuf)>,
+    /// The versions updates set aside, to roll back to (`ta_vfs::package::previous_version`), by
+    /// the mod's id: each its version as its manifest says (empty where it says none).
+    pub previous: std::collections::BTreeMap<String, String>,
     /// The scan's manifests that do not read, as found (a mod "not installed" may be one).
     broken: Vec<ModError>,
     pub resolution: Resolution,
@@ -183,13 +189,38 @@ impl ModList {
             }
         }
         mods.sort_by_cached_key(|m| m.info.manifest.name.to_lowercase());
-        let mut list = ModList { folders, mods, problems, broken, resolution: Resolution::Ok(Vec::new()), blocker: None, resolved_for: Vec::new(), resolved_in: 0 };
+        // (A download put in a mods folder as it came: not a mod until it is installed.)
+        let mut packages = Vec::new();
+        for (index, folder) in folders.iter().enumerate().filter(|(_, folder)| folder.exists) {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(&folder.path).into_iter().flatten().flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()) && !entry.file_name().to_string_lossy().starts_with('.'))
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ta_vfs::PACKAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())))
+                .collect();
+            found.sort();
+            for path in found {
+                let file = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                problems.push(tf("{file} is a mod's download, not a mod: install it to play it (MOD FOLDERS… lists it, with INSTALL)", &[("file", &file)]));
+                packages.push((index, path));
+            }
+        }
+        // (What updates set aside beside the folder mods, to roll back to.)
+        let previous = mods.iter().filter(|m| m.info.kind == ModKind::Directory)
+            .filter_map(|m| ta_vfs::package::previous_version(&folders[m.folder].path, m.id()).map(|(_, version)| (m.id().to_string(), version)))
+            .collect();
+        let mut list = ModList { folders, mods, problems, packages, previous, broken, resolution: Resolution::Ok(Vec::new()), blocker: None, resolved_for: Vec::new(), resolved_in: 0 };
         list.resolve(enabled);
         list
     }
 
     pub fn get(&self, id: &str) -> Option<&ModEntry> {
         self.mods.iter().find(|m| m.id() == id)
+    }
+
+    /// The folder of mods the mod `id` is installed in (where an update of it keeps the version it
+    /// replaced).
+    pub fn folder_of(&self, id: &str) -> Option<&Path> {
+        self.get(id).and_then(|m| self.folders.get(m.folder)).map(|folder| folder.path.as_path())
     }
 
     /// Label of the folder `entry` was found in.
@@ -270,6 +301,166 @@ impl ModList {
             })
             .unwrap_or_default()
     }
+
+    /// What turning `id` on brings with it, as the installed mods' manifests say: the mods it
+    /// needs that are off (and those they need), those it needs that are installed nowhere, the
+    /// mods on that it cannot be on with, and a TA Reborn newer than this one that it (or a mod it
+    /// needs) wants.
+    pub fn turn_on(&self, id: &str, enabled: &[String]) -> TurnOn {
+        let mut plan = TurnOn::default();
+        // (Each mod it needs before the mods that need it: in the order they are turned on.)
+        fn visit(list: &ModList, id: &str, enabled: &[String], plan: &mut TurnOn, seen: &mut Vec<String>) {
+            if seen.iter().any(|s| s == id) { return; }
+            seen.push(id.to_string());
+            let Some(entry) = list.get(id) else { return };
+            for dependency in &entry.info.manifest.depends {
+                if dependency == id || enabled.contains(dependency) { continue; }
+                if list.get(dependency).is_some() {
+                    visit(list, dependency, enabled, plan, seen);
+                    if !plan.needs.contains(dependency) { plan.needs.push(dependency.clone()); }
+                } else if !plan.missing.contains(dependency) {
+                    plan.missing.push(dependency.clone());
+                }
+            }
+        }
+        visit(self, id, enabled, &mut plan, &mut Vec::new());
+        let coming: Vec<&str> = std::iter::once(id).chain(plan.needs.iter().map(String::as_str)).collect();
+        plan.newer = coming.iter().filter_map(|id| self.get(id)).map(|m| m.info.manifest.requires_reborn.trim())
+            .find(|need| mods::version_older(mods::REBORN_VERSION, need) == Some(true)).map(str::to_string);
+        for on in enabled.iter().filter(|on| !coming.contains(&on.as_str())) {
+            let named = |a: &str, b: &str| self.get(a).is_some_and(|m| m.info.manifest.conflicts.iter().any(|c| c == b));
+            if coming.iter().any(|c| named(c, on) || named(on, c)) && !plan.conflicts.contains(on) {
+                plan.conflicts.push(on.clone());
+            }
+        }
+        plan
+    }
+
+    /// The mods on that need `id`, however indirectly (they cannot load without it), in the
+    /// load order.
+    pub fn dependents_on(&self, id: &str, enabled: &[String]) -> Vec<String> {
+        let mut gone = vec![id.to_string()];
+        loop {
+            let more: Vec<String> = enabled.iter()
+                .filter(|on| !gone.contains(on))
+                .filter(|on| self.get(on).is_some_and(|m| m.info.manifest.depends.iter().any(|d| gone.contains(d))))
+                .cloned().collect();
+            if more.is_empty() { break; }
+            gone.extend(more);
+        }
+        enabled.iter().filter(|on| *on != id && gone.contains(on)).cloned().collect()
+    }
+
+    /// `others` turned off, with the mods on that need them; then `id` on, with the installed mods
+    /// it needs (each back in its place, else last). The mods turned off, and those turned on
+    /// beside `id`.
+    pub fn switch_to(&self, enabled: &mut Vec<String>, places: &mut Places, id: &str, others: &[String]) -> (Vec<String>, Vec<String>) {
+        let needs = self.turn_on(id, enabled).needs;
+        let mut off: Vec<String> = Vec::new();
+        for other in others.iter().filter(|other| *other != id && !needs.contains(other)) {
+            for gone in std::iter::once(other.clone()).chain(self.dependents_on(other, enabled)) {
+                if gone != id && !needs.contains(&gone) && !off.contains(&gone) { off.push(gone); }
+            }
+        }
+        turn_off(enabled, &off, places);
+        for need in &needs { turn_on_at(enabled, need, places); }
+        turn_on_at(enabled, id, places);
+        (off, needs)
+    }
+
+    /// A catalogue mod on for a game of its own, as its PLAY has it: the other catalogue mods off
+    /// (each remakes the whole game), with the mods on that need them; other mods (map packs, a
+    /// player's own) as they are. The mods turned off.
+    pub fn play_conversion(&self, enabled: &mut Vec<String>, places: &mut Places, id: &str) -> Vec<String> {
+        let others = other_conversions(enabled, id);
+        self.switch_to(enabled, places, id, &others).0
+    }
+}
+
+/// A mod to turn on while mods it should not be on with are on, asked about first: the catalogue's
+/// other conversions on (each remakes the whole game: both may stay on), and the mods it cannot be
+/// on with (its manifest's or theirs: one has to go).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnOnQuestion {
+    pub id: String,
+    pub conversions: Vec<String>,
+    pub conflicts: Vec<String>,
+}
+
+impl TurnOnQuestion {
+    /// The mods the switch turns off (before those that need them).
+    pub fn others(&self) -> Vec<String> {
+        let mut others = self.conflicts.clone();
+        others.extend(self.conversions.iter().filter(|id| !self.conflicts.contains(id)).cloned());
+        others
+    }
+}
+
+/// What turning a mod on brings with it ([`ModList::turn_on`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnOn {
+    /// The installed mods it needs that are off, however indirectly: turned on with it, each
+    /// before the mods that need it.
+    pub needs: Vec<String>,
+    /// Mods it needs (or that a mod it needs needs) installed nowhere: it cannot load without them.
+    pub missing: Vec<String>,
+    /// The mods on that it (or a mod it needs) cannot be on with: its own `conflicts`, and those
+    /// naming it in theirs.
+    pub conflicts: Vec<String>,
+    /// The TA Reborn it (or a mod it needs) wants, where that is newer than this one.
+    pub newer: Option<String>,
+}
+
+/// Where a mod turned off stood in the load order: the mod before it then (None: it was first)
+/// and its place, so that turned on again it goes back there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub after: Option<String>,
+    pub index: usize,
+}
+
+/// The places of the mods turned off this session, by id.
+pub type Places = std::collections::BTreeMap<String, Place>;
+
+/// Turns `ids` off, each one's place in the load order kept in `places` ([`turn_on_at`]).
+pub fn turn_off(enabled: &mut Vec<String>, ids: &[String], places: &mut Places) {
+    for id in ids {
+        if let Some(index) = enabled.iter().position(|e| e == id) {
+            places.insert(id.clone(), Place { after: index.checked_sub(1).map(|before| enabled[before].clone()), index });
+        }
+    }
+    enabled.retain(|e| !ids.contains(e));
+}
+
+/// Turns `id` on where it was before it went off: after the mod that was before it, where that is
+/// still on (where it is off too, after the one before that, as its own place says); else at the
+/// place it had. Last when it has no place kept.
+pub fn turn_on_at(enabled: &mut Vec<String>, id: &str, places: &mut Places) {
+    let place = places.remove(id);
+    if enabled.iter().any(|e| e == id) { return; }
+    let Some(place) = place else {
+        enabled.push(id.to_string());
+        return;
+    };
+    let mut after = place.after;
+    // (Each step to a mod that is off as well; a circle of them, or one without a place, ends it.)
+    let mut steps = places.len() + 1;
+    let at = loop {
+        match after {
+            None => break 0,
+            Some(before) => match enabled.iter().position(|e| *e == before) {
+                Some(at) => break at + 1,
+                None => match places.get(&before) {
+                    Some(earlier) if steps > 0 => {
+                        steps -= 1;
+                        after = earlier.after.clone();
+                    }
+                    _ => break place.index.min(enabled.len()),
+                },
+            },
+        }
+    };
+    enabled.insert(at, id.to_string());
 }
 
 /// Enables (appends to the end of the load order) or disables a mod.
@@ -279,17 +470,6 @@ pub fn set_enabled(enabled: &mut Vec<String>, id: &str, on: bool) {
         enabled.push(id.to_owned());
     } else if !on {
         enabled.retain(|e| e != id);
-    }
-}
-
-/// Turns a catalogue mod on and the other catalogue mods off: each remakes the whole game.
-/// Other mods (map packs, a player's own) stay as they are.
-pub fn turn_on_conversion(enabled: &mut Vec<String>, id: &str) {
-    if crate::catalogue::get(id).is_some() {
-        enabled.retain(|e| e == id || crate::catalogue::get(e).is_none());
-    }
-    if !enabled.iter().any(|e| e == id) {
-        enabled.push(id.to_string());
     }
 }
 
@@ -348,18 +528,93 @@ mod tests {
 
     #[test]
     fn one_conversion_at_a_time() {
+        let list = ModList::scan(Vec::new(), &[]);
+        let mut places = Places::new();
         let mut enabled = ids(&["maps_pack", "escalation"]);
-        turn_on_conversion(&mut enabled, "totalmayhem");
+        list.play_conversion(&mut enabled, &mut places, "totalmayhem");
         assert_eq!(enabled, ids(&["maps_pack", "totalmayhem"]), "other mods stay, other conversions go");
-        turn_on_conversion(&mut enabled, "totalmayhem");
+        list.play_conversion(&mut enabled, &mut places, "totalmayhem");
         assert_eq!(enabled.len(), 2);
     }
 
     #[test]
     fn playing_an_addon_keeps_the_conversion_it_extends() {
+        let list = ModList::scan(Vec::new(), &[]);
         let mut enabled = ids(&["escalation", "map-pack-test"]);
-        turn_on_conversion(&mut enabled, "custom-addon");
+        list.play_conversion(&mut enabled, &mut Places::new(), "custom-addon");
         assert_eq!(enabled, ids(&["escalation", "map-pack-test", "custom-addon"]));
+    }
+
+    /// Mods installed in a folder of their own for a test: (id, the lines after its id and name).
+    fn installed(name: &str, mods: &[(&str, &str)]) -> (ModList, PathBuf) {
+        let root = std::env::temp_dir().join(format!("ta_launcher_mods_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (id, more) in mods {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{id} mod\"\n{more}")).unwrap();
+        }
+        (ModList::scan(vec![ModFolder { label: "User folder", path: root.clone(), exists: true }], &[]), root)
+    }
+
+    /// Turning a mod on brings the installed mods it needs (those they need first), says which it
+    /// needs that are installed nowhere, which mods on it cannot be on with (whichever names the
+    /// other), and the newer TA Reborn it or a mod it needs wants.
+    #[test]
+    fn turning_a_mod_on_knows_what_comes_with_it() {
+        let (list, root) = installed("turn_on", &[("groundwork", ""), ("middle", "depends = [\"groundwork\"]\n"), ("addon", "depends = [\"middle\", \"ghost\"]\n"),
+            ("rival", "conflicts = [\"addon\"]\n"), ("picky", "conflicts = [\"groundwork\"]\n"), ("future", "requires_reborn = \"99.0\"\n"), ("old-friend", "depends = [\"future\"]\n")]);
+        let plan = list.turn_on("addon", &ids(&["rival", "picky"]));
+        assert_eq!(plan.needs, ids(&["groundwork", "middle"]), "each before the mod that needs it");
+        assert_eq!(plan.missing, ids(&["ghost"]));
+        assert_eq!(plan.conflicts, ids(&["rival", "picky"]), "the mod's own and those naming it, or a mod it needs");
+        assert_eq!(plan.newer, None);
+        let plan = list.turn_on("addon", &ids(&["groundwork", "middle"]));
+        assert!(plan.needs.is_empty() && plan.conflicts.is_empty(), "what is on already comes with nothing");
+        assert_eq!(list.turn_on("old-friend", &[]).newer, Some("99.0".to_string()), "a mod it needs wants a newer TA Reborn");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A mod turned off takes the mods on that need it with it (however indirectly); switching to
+    /// another turns those off too, and brings what the new one needs; and a mod turned off and on
+    /// again goes back to its place in the load order.
+    #[test]
+    fn a_mod_goes_off_with_those_that_need_it_and_comes_back_to_its_place() {
+        let (list, root) = installed("off", &[("escalation", ""), ("escaddon", "depends = [\"escalation\"]\n"), ("addon-plus", "depends = [\"escaddon\"]\n"),
+            ("totalmayhem", ""), ("maps", "")]);
+        let enabled = ids(&["maps", "escalation", "escaddon", "addon-plus"]);
+        assert_eq!(list.dependents_on("escalation", &enabled), ids(&["escaddon", "addon-plus"]));
+        assert!(list.dependents_on("maps", &enabled).is_empty());
+        // SWITCH TO TOTAL MAYHEM: TA: Escalation off, and the add-ons that need it with it.
+        let (mut switched, mut places) = (enabled.clone(), Places::new());
+        let (off, on) = list.switch_to(&mut switched, &mut places, "totalmayhem", &ids(&["escalation"]));
+        assert_eq!((off, on), (ids(&["escalation", "escaddon", "addon-plus"]), Vec::new()));
+        assert_eq!(switched, ids(&["maps", "totalmayhem"]));
+        assert_eq!(list.play_conversion(&mut enabled.clone(), &mut Places::new(), "totalmayhem"), ids(&["escalation", "escaddon", "addon-plus"]), "PLAY on its card likewise");
+        // Back on: each in its place, the add-on after the mod it was after.
+        turn_on_at(&mut switched, "escalation", &mut places);
+        turn_on_at(&mut switched, "escaddon", &mut places);
+        assert_eq!(switched, ids(&["maps", "escalation", "escaddon", "totalmayhem"]));
+        // Off and on again: back where it was, not at the end.
+        let mut order = ids(&["a", "b", "c", "d"]);
+        turn_off(&mut order, &ids(&["b"]), &mut places);
+        turn_on_at(&mut order, "b", &mut places);
+        assert_eq!(order, ids(&["a", "b", "c", "d"]));
+        turn_off(&mut order, &ids(&["a"]), &mut places);
+        turn_on_at(&mut order, "a", &mut places);
+        assert_eq!(order, ids(&["a", "b", "c", "d"]), "the first, first again");
+        turn_off(&mut order, &ids(&["c"]), &mut places);
+        turn_off(&mut order, &ids(&["b"]), &mut places);
+        turn_on_at(&mut order, "c", &mut places);
+        assert_eq!(order, ids(&["a", "c", "d"]), "the mod before it gone: at its place");
+        turn_on_at(&mut order, "new", &mut places);
+        assert_eq!(order, ids(&["a", "c", "d", "new"]), "a mod without a place: last");
+        // Switching to a mod that needs another turns that one on before it.
+        let (list, other) = installed("switch_needs", &[("escalation", ""), ("escaddon", "depends = [\"escalation\"]\n"), ("totalmayhem", "")]);
+        let mut order = ids(&["totalmayhem"]);
+        let (off, on) = list.switch_to(&mut order, &mut Places::new(), "escaddon", &ids(&["totalmayhem"]));
+        assert_eq!((off, on, order), (ids(&["totalmayhem"]), ids(&["escalation"]), ids(&["escalation", "escaddon"])));
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(other);
     }
 
     #[test]

@@ -86,6 +86,17 @@ impl File {
     }
 }
 
+/// What a catalogue mod does to the game, as its card names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// ARM and CORE reworked, hundreds of units added: still Total Annihilation's war.
+    Overhaul,
+    /// Armies of its own beside ARM and CORE.
+    NewRace,
+    /// Another setting altogether (space, BattleTech, Gundam).
+    Conversion,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Link {
     pub label: &'static str,
@@ -105,6 +116,8 @@ pub struct Entry {
     /// What it is, in a sentence.
     pub pitch: &'static str,
     pub tags: &'static [&'static str],
+    /// What it does to the game (its card's kind).
+    pub kind: Kind,
     pub fit: Fit,
     /// What to know before playing it ("" when nothing).
     pub note: &'static str,
@@ -250,6 +263,7 @@ pub const MODS: &[Entry] = &[
         team: "TA: Escalation Mod Group",
         pitch: n("Expanded ARM and CORE armies with new units and weapons."),
         tags: &[n("549 UNITS"), n("177 MAPS")],
+        kind: Kind::Overhaul,
         fit: Fit::Plays,
         note: n("Gold 10.2.0 installs and plays: computer players build and fight, every unit is painted and every explosion drawn. A few wrecks have no model in the mod's own files."),
         image: "https://media.moddb.com/cache/images/downloads/1/204/203503/thumb_620x2000/2020-09-25_03.png",
@@ -271,6 +285,7 @@ pub const MODS: &[Entry] = &[
         team: "Mayhem Inc",
         pitch: n("Total Annihilation as Cavedog might have carried it on: every unit earns its place, hundreds more join, and a third tech level tops it off."),
         tags: &[n("500 UNITS"), n("105 MAPS"), n("TECH 3")],
+        kind: Kind::Overhaul,
         fit: Fit::Plays,
         note: "",
         image: "https://media.moddb.com/cache/images/downloads/1/274/273174/thumb_620x2000/mayhem1130.png",
@@ -286,6 +301,7 @@ pub const MODS: &[Entry] = &[
         team: "Firmament",
         pitch: n("Faster games that keep the strategy: new units, each carefully balanced, and hard-hitting armies from the start."),
         tags: &[n("FASTER GAMES"), n("297 UNITS")],
+        kind: Kind::Overhaul,
         fit: Fit::Plays,
         note: n("Still in alpha, and a big download."),
         image: "https://media.moddb.com/cache/images/downloads/1/198/197161/thumb_620x2000/0_8.png",
@@ -301,6 +317,7 @@ pub const MODS: &[Entry] = &[
         team: "Firmament",
         pitch: n("Big and brutal: 512 units, fierce fighting, and new sounds and effects throughout."),
         tags: &[n("512 UNITS"), n("91 MAPS")],
+        kind: Kind::Overhaul,
         fit: Fit::Plays,
         note: n("The optional map weapons in its download are left out."),
         image: "https://media.moddb.com/cache/images/downloads/1/39/38978/thumb_620x2000/s4.png",
@@ -316,6 +333,7 @@ pub const MODS: &[Entry] = &[
         team: "TheRegisteredOne",
         pitch: n("A third army, the Talon, from ten years of the community's ideas: teleporters, air transports that carry whole squads, and more."),
         tags: &[n("NEW RACE"), n("500 UNITS")],
+        kind: Kind::NewRace,
         fit: Fit::Plays,
         note: n("Choose TAL as your side in a skirmish."),
         image: "https://media.moddb.com/cache/images/downloads/1/22/21880/thumb_620x2000/small.png",
@@ -331,6 +349,7 @@ pub const MODS: &[Entry] = &[
         team: "Boogalizer",
         pitch: n("Cavedog's style, kept simple: every unit has a clear job and looks as if it always belonged."),
         tags: &[n("CLASSIC STYLE"), n("NEW COMMANDERS")],
+        kind: Kind::Overhaul,
         fit: Fit::Plays,
         note: "",
         image: "https://media.moddb.com/cache/images/downloads/1/25/24040/thumb_620x2000/frontend.jpg",
@@ -346,6 +365,7 @@ pub const MODS: &[Entry] = &[
         team: "bobthedino",
         pitch: n("Classic BattleTech at Total Annihilation's scale: the Inner Sphere against the Clans, with walking mechs."),
         tags: &[n("BATTLETECH"), n("NEW SIDES")],
+        kind: Kind::Conversion,
         fit: Fit::Plays,
         note: n("Computer players are weaker as the Inner Sphere."),
         image: "https://media.moddb.com/cache/images/downloads/1/15/14976/thumb_620x2000/v140splash8x6.jpg",
@@ -361,6 +381,7 @@ pub const MODS: &[Entry] = &[
         team: "Twilight",
         pitch: n("The original's feel with well-balanced units and structures, tuned by veterans of the game."),
         tags: &[n("CLASSIC FEEL"), n("500 UNITS")],
+        kind: Kind::Overhaul,
         fit: Fit::Plays,
         note: n("Computer players struggle as ARM."),
         image: "https://media.moddb.com/cache/images/downloads/1/18/17017/thumb_620x2000/TAT_Main-Screen.jpg",
@@ -376,6 +397,7 @@ pub const MODS: &[Entry] = &[
         team: "Shelby123456789",
         pitch: n("An add-on race in the making: new units and new weapons for a third and a fourth army."),
         tags: &[n("NEW RACES"), n("PREVIEW")],
+        kind: Kind::NewRace,
         fit: Fit::Partly,
         note: n("An early preview: its new armies go by ARM's name, and some of their units are unfinished."),
         image: "https://media.moddb.com/cache/images/downloads/1/117/116758/thumb_620x2000/SHOT0014.png",
@@ -391,6 +413,7 @@ pub const MODS: &[Entry] = &[
         team: "Savant, Longbow and the TA:FF team",
         pitch: n("Take ARM and CORE into space with command cruisers and fleets of warships."),
         tags: &[n("SPACE WARFARE"), "TAFF", n("172 UNITS")],
+        kind: Kind::Conversion,
         fit: Fit::Partly,
         note: n("AI Boost is already included. Computer players work on Asteroid Field, but can stall on some space maps. The optional map packs contain three damaged map archives; import working maps individually."),
         image: "",
@@ -412,6 +435,7 @@ pub const MODS: &[Entry] = &[
         team: "Guessmyname",
         pitch: n("Combat Zone TA: three new sides in a semi-realistic war."),
         tags: &[n("NEW SIDES")],
+        kind: Kind::Conversion,
         fit: Fit::NoFile,
         note: n("Nothing to download: it was made for the Spring engine."),
         image: "",
@@ -427,6 +451,7 @@ pub const MODS: &[Entry] = &[
         team: "Smoth",
         pitch: n("The One Year War of Mobile Suit Gundam: the Federation against Zeon."),
         tags: &[n("ANIME")],
+        kind: Kind::Conversion,
         fit: Fit::NoFile,
         note: n("Its files are no longer on ModDB."),
         image: "",
@@ -480,6 +505,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The catalogue's mods are named for what they do to the game: not every one a total
+    /// conversion (TA: Escalation reworks ARM and CORE; Talon brings an army; The Final Frontier
+    /// leaves for space).
+    #[test]
+    fn mods_are_named_for_what_they_do() {
+        assert_eq!(get("escalation").unwrap().kind, Kind::Overhaul);
+        assert_eq!(get("talon").unwrap().kind, Kind::NewRace);
+        assert_eq!(get("finalfrontier").unwrap().kind, Kind::Conversion);
+        let conversions = MODS.iter().filter(|m| m.kind == Kind::Conversion).count();
+        assert!(conversions < MODS.len() / 2, "most are overhauls of TA's own war: {conversions} of {}", MODS.len());
     }
 
     #[test]

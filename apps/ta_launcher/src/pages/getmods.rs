@@ -96,13 +96,13 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
                     if ui.add_enabled(why.is_none(), ActionButton::primary(&tf("UPDATE · {size}", &[("size", &megabytes(file.bytes))])).height(34.0))
                         .disabled_tip(why.unwrap_or_default()).clicked() { action = Some(CardAction::Get); }
                     if ui.add_enabled(!running, ActionButton::secondary("PLAY")).disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
+                    // (An older copy is on or off all the same: its switch beside the update.)
+                    if let Some(turned) = switch(ui, entry.name, enabled) { action = Some(turned); }
                 }
                 (Some(_), _) => {
                     if ui.add_enabled(!running, ActionButton::primary("PLAY").height(34.0)).hover_tip(t("Start the game with this mod (and no other conversion)"))
                         .disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
-                    let mut on = enabled;
-                    if widgets::toggle_named(ui, &mut on, entry.name).hover_tip(t("Turn the mod on or off for the next game")).changed() { action = Some(if on { CardAction::TurnOn } else { CardAction::TurnOff }); }
-                    ui.label(RichText::new(t(if enabled { "ON" } else { "OFF" })).font(strong(12.0)).color(if enabled { GREEN } else { STEEL }));
+                    if let Some(turned) = switch(ui, entry.name, enabled) { action = Some(turned); }
                 }
                 (None, Some(file)) if file.can_download() => {
                     if ui.add_enabled(online, ActionButton::primary(&tf("GET · {size}", &[("size", &megabytes(file.bytes))])).height(34.0))
@@ -161,6 +161,15 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
     action
 }
 
+/// An installed mod's switch and the word for where it stands (ON or OFF): what the player asked
+/// by it, when they did.
+fn switch(ui: &mut Ui, name: &str, enabled: bool) -> Option<CardAction> {
+    let mut on = enabled;
+    let turned = widgets::toggle_named(ui, &mut on, name).hover_tip(t("Turn the mod on or off for the next game")).changed();
+    ui.label(RichText::new(t(if enabled { "ON" } else { "OFF" })).font(strong(12.0)).color(if enabled { GREEN } else { STEEL }));
+    turned.then_some(if on { CardAction::TurnOn } else { CardAction::TurnOff })
+}
+
 pub(super) fn megabytes(bytes: u64) -> String {
     let mb = bytes as f64 / (1024.0 * 1024.0);
     if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
@@ -216,19 +225,44 @@ pub(super) fn paint_picture(painter: &egui::Painter, rect: Rect, texture: Option
             // it has one (the two together in the middle).
             let side = icon.map_or(0.0, |_| (rect.height() * 0.46).clamp(24.0, 112.0));
             let gap = if icon.is_some() { (side * 0.18).max(8.0) } else { 0.0 };
-            let room = rect.width() * 0.84 - side - gap;
+            let room = (rect.width() * 0.84 - side - gap).max(1.0);
             let size = (rect.height() * 0.18).clamp(14.0, 44.0);
-            let galley = painter.layout_no_wrap(name.to_uppercase(), display(size), TEXT_BRIGHT);
-            let galley = if galley.size().x > room { painter.layout_no_wrap(name.to_uppercase(), display((size * room / galley.size().x).max(9.0)), TEXT_BRIGHT) } else { galley };
+            let galley = lettered_name(painter, &name.to_uppercase(), size, room, rect.height() * 0.6);
             let left = rect.center().x - (side + gap + galley.size().x) / 2.0;
             if let Some(icon) = icon {
                 let at = Rect::from_min_size(pos2(left, rect.center().y - side / 2.0), vec2(side, side));
                 painter.rect_filled(at.expand(2.0), CornerRadius::same(4), Color32::from_black_alpha(140));
                 painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(at, CornerRadius::same(3), Color32::WHITE).with_texture(icon.id(), square_uv(icon))));
             }
-            metal::embossed(painter, pos2(left + side + gap, rect.center().y - galley.size().y / 2.0), galley, TEXT_BRIGHT.gamma_multiply(0.9));
+            // (Its lines centred on the name's middle: see `lettered_name`.)
+            metal::embossed(painter, pos2(left + side + gap + galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, TEXT_BRIGHT.gamma_multiply(0.9));
         }
     }
+}
+
+/// A plate's lettered name (`text`), `size` large where it fits on a line `room` wide; a longer
+/// one over two or three lines, as large as its longest word lets it be (and smaller until its
+/// lines are no taller than `tall`), the rest cut short. Each line is centred on the galley's
+/// origin: it is painted at the middle of where it goes.
+fn lettered_name(painter: &egui::Painter, text: &str, size: f32, room: f32, tall: f32) -> std::sync::Arc<egui::Galley> {
+    let laid = |font: f32, rows: usize| {
+        let mut job = egui::text::LayoutJob::simple(text.to_string(), display(font), TEXT_BRIGHT, room);
+        job.wrap.max_rows = rows;
+        job.wrap.overflow_character = Some('…');
+        job.halign = egui::Align::Center;
+        painter.layout_job(job)
+    };
+    if painter.layout_no_wrap(text.to_string(), display(size), TEXT_BRIGHT).size().x <= room {
+        return laid(size, 1);
+    }
+    let widest = text.split_whitespace().map(|word| painter.layout_no_wrap(word.to_string(), display(size), TEXT_BRIGHT).size().x).fold(1.0, f32::max);
+    let mut font = (size * (room / widest).min(1.0)).max(9.0);
+    let mut galley = laid(font, 3);
+    while galley.size().y > tall && font > 9.0 {
+        font = (font * 0.88).max(9.0);
+        galley = laid(font, 3);
+    }
+    galley
 }
 
 /// The middle square of a picture, as texture coordinates: an icon not square, shown square.
@@ -450,6 +484,42 @@ mod tests {
             }
         }
         assert!(!crate::mod_library::plays_well(entry, false, &crate::validation::ValidationStatus::Unknown));
+    }
+
+    /// An older copy waiting for its update is on or off all the same: its details have its switch
+    /// beside UPDATE, and a click on it turns the mod off (or on).
+    #[test]
+    fn an_outdated_copy_keeps_its_switch() {
+        // (A label in a wrapped row is laid out from the row's start: its words where they show.)
+        fn centre(shape: &Shape, label: &str) -> Option<Pos2> {
+            match shape {
+                Shape::Text(text) if text.galley.job.text == label => {
+                    let row = text.galley.rows.iter().find(|row| !row.glyphs.is_empty())?;
+                    Some(text.pos + row.rect_without_leading_space().center().to_vec2())
+                }
+                Shape::Vec(items) => items.iter().find_map(|shape| centre(shape, label)),
+                _ => None,
+            }
+        }
+        let entry = catalogue::get("totalmayhem").unwrap();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 700.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input(), |ui| { footer_ui(ui, entry, Some("0.9"), true, None, true, false, None, None); });
+        output.textures_delta.clear();
+        let mut text = String::new();
+        for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
+        assert!(text.contains("UPDATE ·") && text.lines().any(|line| line == "ON"), "its update and its switch: {text}");
+        // The switch is just before its word.
+        let word = output.shapes.iter().find_map(|shape| centre(&shape.shape, "ON")).expect("ON is shown");
+        let at = word - vec2(40.0, 0.0);
+        let mut action = None;
+        for pressed in [true, false] {
+            let mut raw = input();
+            raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
+            ctx.run_ui(raw, |ui| { action = action.take().or(footer_ui(ui, entry, Some("0.9"), true, None, true, false, None, None)); }).drop_without_applying_deltas();
+        }
+        assert!(matches!(action, Some(CardAction::TurnOff)), "turned off by its switch");
     }
 
     /// The card offers UPDATE only for an older copy than the catalogue's release: never to put

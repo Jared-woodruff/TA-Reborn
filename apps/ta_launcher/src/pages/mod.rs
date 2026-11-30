@@ -45,11 +45,23 @@ fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.add_space(space::L);
 }
 
+/// A page's large title, lettered as TA's are.
+fn page_title(ui: &mut Ui, title: &str) {
+    ta_ui::metal::embossed_label(ui, RichText::new(t(title)).font(display(32.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.8)), TEXT_BRIGHT);
+}
+
+/// A library page's description in one line the page's width, cut short where it is longer (its
+/// words whole under the pointer): the library under it keeps the room.
+fn subtitle_line(ui: &mut Ui, subtitle: &str) {
+    ui.add(egui::Label::new(RichText::new(t(subtitle)).color(STEEL)).truncate());
+    ui.add_space(space::M);
+}
+
 /// A library page's heading: `title` (and `subtitle` where the page is tall enough, `short`
 /// otherwise) with its buttons at its right, or under it where they do not fit; in the order
 /// `buttons` adds them at every size (the first, the page's main action, first). `labels` are the
 /// buttons' words, to measure them (as [`ActionButton`](widgets::ActionButton) sizes itself);
-/// `buttons` adds them, as tall as it is told.
+/// `buttons` adds them, as tall as it is told. The subtitle takes one line under them.
 pub(crate) fn library_header(ui: &mut Ui, title: &str, subtitle: &str, short: bool, labels: &[&str], buttons: impl FnOnce(&mut Ui, f32)) {
     let height = if short { 28.0 } else { 32.0 };
     let width = ui.available_width();
@@ -72,16 +84,18 @@ pub(crate) fn library_header(ui: &mut Ui, title: &str, subtitle: &str, short: bo
         ui.add_space(space::XS);
     } else if width >= room + 360.0 {
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(width - room - space::L, 0.0), Layout::top_down(Align::Min), |ui| page_header(ui, title, subtitle));
+            ui.allocate_ui_with_layout(vec2(width - room - space::L, 0.0), Layout::top_down(Align::Min), |ui| page_title(ui, title));
             // (At the right edge, laid out from the left: a right-to-left layout would add them
             // the other way round, the main action last, and the narrow page's row first.)
             ui.add_space((ui.available_width() - room).max(0.0));
             ui.horizontal(|ui| buttons(ui, height));
         });
+        subtitle_line(ui, subtitle);
     } else {
-        page_header(ui, title, subtitle);
+        page_title(ui, title);
         ui.horizontal_wrapped(|ui| buttons(ui, height));
-        ui.add_space(space::S);
+        ui.add_space(space::XS);
+        subtitle_line(ui, subtitle);
     }
 }
 

@@ -1,6 +1,8 @@
 //! The Mods page's load order: the mods that are on, in the order the game loads them (where two
 //! change the same file, the later one wins), to drag into place or move with the keys or the
 //! buttons; under them the order the game will use, or what is wrong with it and its quick fixes.
+//! Over them, the mod sets: load orders saved by name, one chosen to make it the order on (the
+//! Play page's banner has the chooser too).
 
 use egui::{Align, Align2, Id, Layout, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use ta_ui::i18n::{t, tf};
@@ -18,6 +20,17 @@ const ROW: f32 = 56.0;
 impl LauncherApp {
     pub(super) fn load_order_view(&mut self, ui: &mut Ui) {
         ui.add(egui::Label::new(RichText::new(t("Mods load from the top down: where two change the same file, the lower one wins. Drag a mod to move it, or use Alt with the arrow keys.")).color(STEEL)).wrap());
+        ui.add_space(space::S);
+        // The mod sets: the one this order is (or none), the others to choose; and this order saved
+        // as one.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            self.mod_set_chooser(ui, false);
+            let save = ui.add_enabled(!self.config.mods.enabled.is_empty(), widgets::ActionButton::secondary("SAVE AS SET…").height(widgets::CONTROL_HEIGHT));
+            let save = if self.config.mods.enabled.is_empty() { save.disabled_tip(t("Turn mods on first: a set is the order of the mods that are on.")) }
+                else { save.hover_tip(t("Keep this load order by a name, to come back to it in one go")) };
+            if save.clicked() { self.push(Action::SaveModSetAs(self.config.mods.enabled.clone())); }
+        });
         ui.add_space(space::S);
         let enabled = self.config.mods.enabled.clone();
         if enabled.is_empty() {
@@ -52,6 +65,123 @@ impl LauncherApp {
         self.load_order_status(ui, &enabled);
         // (A row's right-click, or Shift+F10: the mod's menu, its moves among the rest.)
         self.mod_menu(ui, ui.available_width() >= super::mods::SPLIT, true);
+    }
+
+    /// The mod sets' chooser: the set the load order is now (else UNSAVED ORDER), the sets to make
+    /// it, each with its mods on hover. `compact`: the Play page's, there only once a set is saved.
+    pub(crate) fn mod_set_chooser(&mut self, ui: &mut Ui, compact: bool) {
+        let sets = &self.config.mods.sets;
+        if sets.is_empty() && compact { return; }
+        let current = self.config.mods.set_of(&self.config.mods.enabled).map(|set| set.name.clone());
+        let shown = current.clone().unwrap_or_else(|| t("Unsaved order").to_string());
+        let label = t("MOD SET");
+        let width = widgets::combo_width(ui, std::iter::once(shown.clone()).chain(sets.iter().map(|set| set.name.clone())).map(|name| format!("{label}  {name}")), if compact { 140.0 } else { 180.0 });
+        let mut job = egui::text::LayoutJob::default();
+        job.append(&format!("{label}  "), 0.0, egui::TextFormat::simple(strong(10.5), STEEL));
+        job.append(&shown, 0.0, egui::TextFormat::simple(body(13.0), if current.is_some() { TEXT } else { STEEL }));
+        let mut chosen = None;
+        let names = |ids: &[String]| super::listed(&ids.iter().map(|id| self.mod_name(id)).collect::<Vec<_>>());
+        let response = egui::ComboBox::from_id_salt(("mod_set_chooser", compact)).width(width).wrap_mode(egui::TextWrapMode::Truncate)
+            .selected_text(job)
+            .show_ui(ui, |ui| {
+                if sets.is_empty() {
+                    ui.label(RichText::new(t("No sets yet: SAVE AS SET… keeps the order on.")).color(STEEL));
+                }
+                for set in sets {
+                    let mods = if set.mods.is_empty() { t("No mods").to_string() } else { names(&set.mods) };
+                    if ui.selectable_label(current.as_deref() == Some(set.name.as_str()), &set.name).on_hover_text(mods).clicked() && current.as_deref() != Some(set.name.as_str()) {
+                        chosen = Some(set.name.clone());
+                    }
+                }
+            }).response;
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, format!("{label} {shown}")));
+        let response = response.hover_tip(t("Load orders you saved by name: choose one to make it the order on"));
+        if response.changed() || chosen.is_some() { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
+        if let Some(name) = chosen { self.push(Action::UseModSet(name)); }
+    }
+
+    /// The load order made the set `name`'s: the mods on that are not in it off (their places
+    /// kept), its own on in its order, but for those installed nowhere now (on, they would stop
+    /// the game); said, with UNDO.
+    pub(crate) fn use_mod_set(&mut self, name: &str) {
+        let Some(set) = self.config.mods.set(name).cloned() else { return };
+        let (mods, gone): (Vec<String>, Vec<String>) = set.mods.iter().cloned().partition(|id| self.mods.get(id).is_some());
+        if self.config.mods.enabled == mods && gone.is_empty() { return; }
+        let before = self.config.mods.enabled.clone();
+        let off: Vec<String> = before.iter().filter(|id| !mods.contains(id)).cloned().collect();
+        modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.mod_library.places);
+        self.config.mods.enabled = mods;
+        self.mods.refresh(&self.config.mods.enabled);
+        if gone.is_empty() {
+            self.notify_with(tf("The mod set {name} is on: its mods, in its order.", &[("name", &set.name)]), GREEN, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+        } else {
+            let names: Vec<String> = gone.iter().map(|id| self.mod_name(id)).collect();
+            let text = tf("The mod set {name} is on, but for what is no longer installed: {mods}.", &[("name", &set.name), ("mods", &super::listed(&names))]);
+            self.notify_with(text, AMBER, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+        }
+    }
+
+    /// SAVE AS SET…'s dialog: a name for the order it saves (the set's own where the order is one,
+    /// to keep it up to date), the sets saved (each to delete), SAVE (REPLACE where a set has the
+    /// name typed) and CANCEL. Enter saves; Escape closes it.
+    pub(crate) fn mod_set_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.mod_set_dialog.clone() else { return };
+        let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 520.0);
+        let height = (ctx.content_rect().height() - 24.0).max(1.0);
+        let title = t("SAVE AS SET").to_string();
+        let names = |ids: &[String]| super::listed(&ids.iter().map(|id| self.mod_name(id)).collect::<Vec<_>>());
+        let order = names(&dialog.mods);
+        let sets = self.config.mods.sets.clone();
+        let (mut save, mut cancel, mut delete) = (false, false, None);
+        let response = ta_ui::panel::modal(ctx, "launcher_mod_set", ta_ui::panel::Panel::new(&title).exit(ta_ui::panel::Exit::Close).width(width).max_height(height), true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.add(egui::Label::new(RichText::new(tf("A mod set keeps a load order by a name: {mods}.", &[("mods", &order)])).color(TEXT)).wrap());
+            ui.label(widgets::caption("NAME"));
+            let field = ui.add(egui::TextEdit::singleline(&mut dialog.name).char_limit(ta_config::MOD_SET_NAME).desired_width(ui.available_width().min(360.0)).hint_text(t("Escalation nights, Naval battles…")));
+            if std::mem::take(&mut dialog.focus) { field.request_focus(); }
+            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let named = !dialog.name.trim().is_empty();
+            let replaces = sets.iter().any(|set| set.name.trim().to_lowercase() == dialog.name.trim().to_lowercase());
+            if !sets.is_empty() {
+                ui.add_space(space::XS);
+                ui.label(widgets::caption("YOUR SETS"));
+                for set in &sets {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let mods = if set.mods.is_empty() { t("No mods").to_string() } else { names(&set.mods) };
+                        if widgets::icon_button(ui, Glyph::Trash, true).hover_tip(tf("Forget the set {name} (its mods stay as they are)", &[("name", &set.name)])).clicked() {
+                            delete = Some(set.name.clone());
+                        }
+                        ui.add(egui::Label::new(RichText::new(&set.name).font(strong(13.5)).color(TEXT_BRIGHT)).truncate()).on_hover_text(&mods);
+                        ui.add(egui::Label::new(RichText::new(mods.clone()).color(STEEL)).truncate());
+                    });
+                }
+            }
+            ui.add_space(space::XS);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let label = if replaces { ta_ui::i18n::n("REPLACE") } else { ta_ui::i18n::n("SAVE") };
+                let button = ui.add_enabled(named, widgets::ActionButton::primary(label));
+                let button = if named { button.hover_tip(if replaces { t("Save this order in place of the set of this name") } else { t("Save this order as a new set") }) } else { button.disabled_tip(t("Give the set a name first.")) };
+                save = button.clicked() || entered && named;
+                cancel = ui.add(widgets::ActionButton::secondary("CANCEL")).clicked();
+            });
+        });
+        if let Some(name) = delete {
+            self.config.mods.remove_set(&name);
+            self.notify(tf("The mod set {name} is forgotten: its mods stay as they are.", &[("name", &name)]), AMBER);
+        }
+        if save {
+            let name = dialog.name.trim().to_string();
+            if self.config.mods.save_set(&name, &dialog.mods) {
+                self.notify(tf("The mod set {name} is saved: choose it on the load order, or on the Play page, to come back to it.", &[("name", &name)]), GREEN);
+            }
+            self.mod_set_dialog = None;
+        } else if cancel || response.exit {
+            self.mod_set_dialog = None;
+        } else {
+            self.mod_set_dialog = Some(dialog);
+        }
     }
 
     /// One mod of the order: where it is, what it is, its check, and its moves.
@@ -211,16 +341,21 @@ impl LauncherApp {
                         if !fixes.contains(&dependency) { fixes.push(dependency); }
                     }
                 }
-                // (A dependency that is not installed: GET, where the catalogue downloads it.)
+                // (A dependency that is not installed: GET, where the catalogue downloads it; SHOW,
+                // where its card says how to get it (its website, a file you have); else INSTALL
+                // FROM FILE…, for one the catalogue does not know.)
                 let mut downloads: Vec<&'static crate::catalogue::Entry> = Vec::new();
+                let mut shown: Vec<&'static crate::catalogue::Entry> = Vec::new();
+                let mut unknown = false;
                 for id in enabled {
                     let Some(module) = self.mods.get(id) else { continue };
-                    for dependency in &module.info.manifest.depends {
-                        if self.mods.get(dependency).is_none()
-                            && let Some(entry) = crate::catalogue::get(dependency).filter(|entry| entry.file.is_some_and(|file| file.can_download()))
-                            && !downloads.iter().any(|d| d.id == entry.id)
-                        {
-                            downloads.push(entry);
+                    for dependency in module.info.manifest.depends.iter().filter(|dependency| self.mods.get(dependency).is_none()) {
+                        match crate::catalogue::get(dependency) {
+                            Some(entry) if entry.file.is_some_and(|file| file.can_download()) => {
+                                if !downloads.iter().any(|d| d.id == entry.id) { downloads.push(entry); }
+                            }
+                            Some(entry) => if !shown.iter().any(|d| d.id == entry.id) { shown.push(entry); },
+                            None => unknown = true,
                         }
                     }
                 }
@@ -240,11 +375,21 @@ impl LauncherApp {
                     }
                     for entry in downloads {
                         let installing = self.installer.stages.get(entry.id).is_some_and(crate::getmods::Stage::active);
-                        let button = ui.add_enabled(!self.offline && !installing, widgets::ActionButton::primary(&tf("GET {name}", &[("name", &ta_ui::i18n::upper(entry.name))])).height(28.0));
-                        let button = if self.offline { button.disabled_tip(t("The launcher is offline.")) } else { button.hover_tip(t("Download and install it, then turn it on")) };
+                        let wait = self.downloads_wait();
+                        let button = ui.add_enabled(wait.is_none() && !installing, widgets::ActionButton::primary(&tf("GET {name}", &[("name", &ta_ui::i18n::upper(entry.name))])).height(28.0));
+                        let button = match wait { Some(why) => button.disabled_tip(why), None => button.hover_tip(t("Download and install it, then turn it on")) };
                         if button.clicked() {
                             self.push(Action::GetMod(entry.id));
                         }
+                    }
+                    for entry in shown {
+                        if ui.add(widgets::ActionButton::primary(&tf("SHOW {name}", &[("name", &ta_ui::i18n::upper(entry.name))])).height(28.0))
+                            .hover_tip(t("Its card in the library says how to get it: its website, or a file you have")).clicked() {
+                            self.push(Action::ShowMod(entry.id.to_string()));
+                        }
+                    }
+                    if unknown && ui.add(widgets::ActionButton::secondary("INSTALL FROM FILE…").height(28.0)).hover_tip(t("Install a mod you have downloaded (or drop it on this window)")).clicked() {
+                        self.push(Action::BrowsePackage);
                     }
                     for id in off.into_iter().filter(|id| enabled.contains(id)) {
                         let name = self.mods.get(&id).map_or(id.clone(), |m| m.info.manifest.name.clone());

@@ -517,8 +517,9 @@ pub(crate) fn install_work_directory(path: &Path) -> bool {
     // (A version an install discards on its way out, whatever is left of it: never a mod, nor a
     // folder an install takes.)
     if name.starts_with(crate::package::TRASH_PREFIX) { return true; }
+    // (And a version an update kept to roll back to, `.<id>.previous`.)
     name.strip_prefix('.')
-        .and_then(|name| name.strip_suffix(".installing").or_else(|| name.strip_suffix(".old")))
+        .and_then(|name| name.strip_suffix(".installing").or_else(|| name.strip_suffix(".old")).or_else(|| name.strip_suffix(".previous")))
         .is_some_and(crate::package::safe_component)
 }
 

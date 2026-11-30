@@ -246,6 +246,26 @@
   "benchmark" leads to the Benchmark page, "skin" to the Skins page, a map's name to the map.
 - The Profile page's MATCH HISTORY has WATCH on a battle whose replay is still in the profile's
   folder, and so has the game's commander dossier.
+- Mod sets: a load order saved by a name (LOAD ORDER, SAVE AS SET…) and chosen again in one go,
+  on the load order or from the Play page's banner, the mods not in it turned off and UNDO in the
+  notice. A battle opened with USE ITS MODS offers to keep its mods as a set.
+- Rolling a mod back: an update installed by the launcher keeps the version it replaced (one, until
+  the mod's next update or its removal), and the mod's details and the "updated" notice offer ROLL
+  BACK TO it, asked first.
+- A newer release of a catalogue mod than the one tested here (TotalM1140.zip, from the mod's site)
+  installs as that mod, from "Have the file?" or dropped on the window, asked first as its update
+  (or installed as a mod of its own instead); its version is its package's own, or unknown, so no
+  update waits over it.
+- A file dropped on the launcher goes where what it holds belongs, whatever the page: a map
+  archive's maps are imported as a map pack, a mod's archive installed as a mod, a skin pack added
+  to the skins.
+- The Mods library says when ModDB cannot be reached before GET is pressed, with TRY AGAIN, and
+  GET and UPDATE wait for it.
+- A mod's download left in a mods folder (a .zip, .7z or .rar, which the game cannot read) is said
+  in the Mods page's PROBLEMS, and MOD FOLDERS… lists it with INSTALL.
+- The Mods library's list has each installed mod's switch in its row, and screen readers are told
+  whether a mod is on.
+
 
 ### Changed
 - The benchmark's APPLY THESE SETTINGS lists every setting it changes, before and after (the
@@ -346,6 +366,27 @@
   out last.
 - The credits write the team's roles out (DEVELOPMENT, QUALITY ASSURANCE, VOICE), on the About page
   and in the game's credits; About's link to the game's store on GOG is called GOG.
+- Turning a mod on turns on the installed mods it needs, each back in its place in the load order;
+  one that cannot be on with a mod that is on asks first (TURN OFF the other, or CANCEL), and one
+  that needs a newer TA Reborn, or a mod that is not installed, stays off and says why, its switch
+  held. A mod turned off and on again keeps its place in the load order.
+- The Mods page's heading takes less room: its line under the title is one line, its PROBLEMS are
+  beside LIBRARY and LOAD ORDER (folded until asked for), and the Supreme Commander offer is a slim
+  bar, so more of the library shows in the launcher's usual window.
+- The mods that are on whose data check found errors are told in one amber notice once the checks
+  are done ("3 mods that are on have errors", SHOW leading to them), not in a red notice each that
+  stayed over every page.
+- A mod's details show its banner whole (2:1, between bars where the pane is short) rather than
+  cropping its lettering; a long mod name on a plate of its own runs to two or three lines.
+- The mod report's counts read ERRORS 1, WARNINGS 0, NOTES 2 (the word first, as its filters do).
+- Where the library finds nothing, it says so the same way on every filter, with CLEAR FILTERS
+  under its words; and where only mods you hid would match, it says that too, with SHOW HIDDEN.
+- The catalogue's mods are called what they are (OVERHAUL, NEW RACE, TOTAL CONVERSION), not all
+  TOTAL CONVERSION; a mod's missing dependency is named, and the load order offers to show it in
+  the library or to install it from a file as well as to turn the mod off.
+- The mod installed is chosen in the library and shown; mods changed by hand in a mods folder are
+  found as the launcher comes back to the front.
+
 
 ### Fixed
 - RUN BENCHMARK looked ready while a mod's install, a map import or a Supreme Commander import
@@ -690,6 +731,16 @@
 - The Play page said ALL SYSTEMS GO and GAME DATA VERIFIED while the mods that are on could not be
   loaded together, and PLAY then refused: its banner is amber with FIX IT to the load order, PLAY
   says CHECK THE LOAD ORDER, the rail's MODS has a "!" for it, and the LOAD ORDER tab a lamp.
+- Turning a mod off, or removing it, left the mods that need it on, so the game refused to start
+  ("they are not loaded without it"): they go off with it now, and the notice says which. SWITCH TO
+  another total conversion turns off the first one's add-ons with it, so LOAD ORDER's fix no longer
+  leads back to the same question.
+- An outdated catalogue mod's details had no ON/OFF switch beside UPDATE.
+- REMOVE EXTRA FOLDER asked nothing: it asks now, saying which mods there that are on go off (with
+  those needing them), so none is left on and "not installed", blamed on another mod's manifest.
+- The Mods library said "No mods are on" while mods you hid were on, and its search could not find
+  them.
+- Only one UPDATE ALL shows at a time over the Mods library.
 
 ## 1.0.9 — 2026-11-23
 

@@ -1147,18 +1147,39 @@ impl LauncherApp {
     }
 }
 
-/// A slim card over the Mods library: a lamp, its words, and its buttons after them (`buttons`:
-/// what they asked for).
-fn offer_bar(ui: &mut Ui, lamp: Color32, words: &str, buttons: impl FnOnce(&mut Ui) -> Option<Action>) -> Option<Action> {
-    let asked = widgets::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+/// A slim bar over the Mods library: a lamp, its words, and its buttons after them (`buttons`:
+/// what they asked for). A sunk strip with a rule round it, not a card, one line high: its words
+/// cut short where they and the buttons do not fit (whole under the pointer), on a line of their
+/// own over the buttons in a narrow window. The library under it keeps the room.
+pub(super) fn offer_bar(ui: &mut Ui, lamp: Color32, words: &str, buttons: impl Fn(&mut Ui) -> Option<Action>) -> Option<Action> {
+    let asked = egui::Frame::new().fill(INSET).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(3).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = vec2(10.0, 4.0);
+        // (The buttons measured first, unseen, to leave the words what they do not take.)
+        let mut sizer = ui.new_child(egui::UiBuilder::new().id_salt("offer_bar_measure").sizing_pass().invisible().layout(egui::Layout::left_to_right(egui::Align::Center)));
+        buttons(&mut sizer);
+        let taken = sizer.min_rect().width();
+        let room = ui.available_width() - taken - 10.0 - 10.0 - 2.0 * 10.0;
+        let lamp_at = |ui: &mut Ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
             ui.painter().add(ta_ui::metal::lamp(rect.center(), 3.5, lamp, 1.0));
-            ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
-            buttons(ui)
-        })
-        .inner
+        };
+        if room >= 240.0 {
+            ui.horizontal(|ui| {
+                lamp_at(ui);
+                ui.allocate_ui_with_layout(vec2(room, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(room);
+                    ui.add(egui::Label::new(RichText::new(words).color(TEXT)).truncate());
+                });
+                buttons(ui)
+            }).inner
+        } else {
+            ui.horizontal(|ui| {
+                lamp_at(ui);
+                ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
+            });
+            ui.horizontal_wrapped(|ui| buttons(ui)).inner
+        }
     })
     .inner;
     ui.add_space(space::S);

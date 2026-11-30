@@ -23,6 +23,7 @@ release brought. Every check the launcher runs on a mod is in
 [Getting mods](#getting-mods) ·
 [Turning mods on and off](#turning-mods-on-and-off) ·
 [PLAY on a mod](#play-on-a-mod) ·
+[Mod sets](#mod-sets) ·
 [Load order and dependencies](#load-order-and-dependencies) ·
 [Updates](#updates) ·
 [Removing and hiding](#removing-and-hiding) ·
@@ -64,9 +65,11 @@ The mods that are on are laid over the original game in the load order: where tw
 same file, the one lower in the order wins. Nothing of the original game changes on disk: TA
 Reborn reads TA's files where they are.
 
-The library marks each mod by what it is: **TOTAL CONVERSION** (one of the catalogue's), **MAP
-PACK** (maps imported on the **MAPS** page), **TA ARCHIVE** (a single archive) or **MOD**
-(anything else, your own included). Maps the map editor saves are mods too.
+The library marks each mod by what it is: the catalogue's by what they do to the game (**OVERHAUL**:
+ARM and CORE reworked, hundreds of units added; **NEW RACE**: armies of its own beside them; **TOTAL
+CONVERSION**: another setting altogether), **MAP PACK** (maps imported on the **MAPS** page), **TA
+ARCHIVE** (a single archive) or **MOD** (anything else, your own included). Maps the map editor
+saves are mods too.
 
 ### The MODS page
 
@@ -77,10 +80,12 @@ Open **MODS** in the launcher (Ctrl+2). It has two views:
   spotlight, name, release date, download size) and choose **CARDS** or **LIST**. Choosing a mod
   shows its details beside the library, or in its place on a narrow window. A right-click on a
   card or a row (or Shift+F10) opens everything that can be done with that mod.
-- **LOAD ORDER · n**: the mods that are on, in the order they load.
+- **LOAD ORDER · n**: the mods that are on, in the order they load, and the mod sets.
 
 Over them: **INSTALL FROM FILE…**, **MOD FOLDERS…** and **RESCAN** (F5). Mods that could not be
-read in the last scan are listed under **PROBLEMS (n)**.
+read in the last scan are listed under **PROBLEMS · n**, beside the views' names (folded until
+opened). The mods that are on whose check finds errors are told in one notice once the checks are
+done, with **SHOW**.
 
 ### Getting mods
 
@@ -156,7 +161,15 @@ What the installer does with a package or a folder:
 A TA archive is a mod by itself: its id is its file name without the extension, in lower case.
 
 A mod installed from a file is off: turn it on to play with it. A package that is exactly a
-catalogue mod's tested release installs as that catalogue mod, as **Have the file?** does.
+catalogue mod's tested release installs as that catalogue mod, as **Have the file?** does. One
+named as a catalogue mod's releases are, but not the release tested here (`TotalM1140.zip` beside
+the tested `TotalM1130.zip`, or `Total Mayhem 11.4.zip`), is asked about first: **UPDATE name?**
+where the mod is installed (**INSTALL name?** where it is not), or **AS A MOD OF ITS OWN**
+([Updates](#updates)).
+
+A file dropped on the launcher goes where what it holds belongs, whatever the page: a map archive
+(maps and what they need alone, loose or in TA archives) is imported as a map pack, as **IMPORT
+MAPS…** does; a skin pack (`.taskin`) goes to the skins; anything else is installed as a mod.
 Bringing a mod you have installed already replaces that copy (the same id), and the launcher asks
 first: **REPLACE name?**, or **KEEP**. It can tell before unpacking for a folder, a TA archive or a
 package named like the installed mod; a package whose own `mod.toml` names a mod installed under
@@ -187,21 +200,33 @@ as TA read them.
 | EXTRA FOLDER | A folder you choose with **ADD EXTRA FOLDER…** | Optional; **REMOVE EXTRA FOLDER** forgets it. It cannot be TA's own folder, nor one where most of the folders are not mods (a library of games: each would be taken for a mod); an empty one is taken. |
 
 When two folders hold a mod of the same id, the first one in this order wins, and the other is
-listed under **PROBLEMS**. A mod folder (with or without a `mod.toml`) or a TA archive put in one of
-these folders is found with **RESCAN**. A `.zip` put there is not read: install packages with
-**INSTALL FROM FILE…**.
+listed under **PROBLEMS** (beside **LIBRARY** and **LOAD ORDER**, folded until opened). A mod folder
+(with or without a `mod.toml`) or a TA archive put in one of these folders is found with
+**RESCAN**, or as the launcher comes back to the front. A `.zip`, `.7z` or `.rar` put there is not
+read: **PROBLEMS** names it, and **MOD FOLDERS…** lists it under its folder with **INSTALL**.
+
+**REMOVE EXTRA FOLDER** asks first: nothing in the folder is moved or deleted, and the mods in it
+that are on go off (with the mods that need them), as the question says.
 
 ### Turning mods on and off
 
-The switch in a mod's details (or **TURN ON** and **TURN OFF** in its menu) turns it on or off for
-the next game: the launcher writes the settings, and the game reads them as it starts. A mod
-turned on goes to the bottom of the load order.
+The switch in a mod's details or in its row of the list (or **TURN ON** and **TURN OFF** in its
+menu) turns it on or off for the next game: the launcher writes the settings, and the game reads
+them as it starts. A mod turned on goes to the bottom of the load order; one turned off and on again
+goes back to its place.
+
+Turning a mod on turns on the installed mods it needs (`depends`) with it, each before it, and says
+so. A mod that needs a newer TA Reborn (`requires_reborn`), or a mod installed nowhere, stays off and
+says why; its switch is held.
 
 Turning on a catalogue mod while another is on asks first (**TURN ON name?**): **SWITCH TO name**
 turns the other off, **KEEP BOTH ON** keeps both. Such mods are rarely made to be played together.
+A mod that cannot be on with one that is on (its `conflicts`, or theirs) asks the same way, without
+**KEEP BOTH ON**. Switching turns off the mods that need those it turns off, and the question says
+which.
 
-Turning off a mod that others need says so: they cannot be loaded without it, and the load order
-shows the problem until it is put right ([below](#load-order-and-dependencies)).
+Turning off a mod turns off the mods that are on and need it (they could not be loaded without it),
+and the notice says which. **REMOVE** does the same.
 
 ### PLAY on a mod
 
@@ -210,6 +235,17 @@ the other catalogue mods off (map packs and your own mods stay as they are) and 
 the game does not start (a game running already, an install under way, a load order that does not
 resolve), the load order is put back as it was. The **PLAY** page plays with the mods that are on,
 and names them ("Mods: … → …").
+
+### Mod sets
+
+A mod set is a load order kept by a name. **SAVE AS SET…** on **LOAD ORDER** saves the order on
+(saving under a set's name replaces it; the dialog lists your sets, each with a bin to forget it).
+The **MOD SET** chooser over the load order, and the same on the **PLAY** page's banner once a set
+is saved, makes a set the order on: the mods not in it go off, its own come on in its order, and the
+notice's **UNDO** puts the order back. A mod of the set installed nowhere now stays off (on, it
+would stop the game), and the notice names it. The chooser names the set the order is, or says
+**Unsaved order**. After a battle opened with **USE ITS MODS**, a notice offers to keep its mods as a set.
+Sets are kept in the settings (`[[mods.sets]]`, each a `name` and its `mods`).
 
 ### Load order and dependencies
 
@@ -232,7 +268,9 @@ others. A mod's manifest can name:
 
 When the order cannot be resolved, the problem takes the place of the effective order, with what
 puts it right: **ENABLE name** for a dependency installed but off, **GET name** for one the
-catalogue can download, and **TURN OFF name** for the mod that needs it, for a mod that needs a
+catalogue can download, **SHOW name** for one its card says how to get (its website, a file you
+have), **INSTALL FROM FILE…** for one the catalogue does not know, and **TURN OFF name** for the mod
+that needs it, for a mod that needs a
 newer TA Reborn, and for each of two mods that cannot be on together (turn off either). Until it is
 resolved the launcher does not start the game; a game started another way loads no mod at all, and
 its title screen says why. A mod that is on and cannot be read (a damaged archive) also leaves every
@@ -253,16 +291,25 @@ mod out: the game starts without mods, and its title screen says why.
 ### Updates
 
 Updates come from the catalogue. A catalogue mod older than its tested release shows **UPDATE ·
-size**; the **UPDATES** filter lists them, and **UPDATE ALL · n** installs them all (hidden mods
-aside). An update keeps the mod on or off as it was. One is offered only over a copy whose version
+size** (beside its switch); the **UPDATES** filter lists them, and **UPDATE ALL · n** installs them
+all (hidden mods aside; while the Supreme Commander imports an older TA Reborn made have their own
+**UPDATE ALL** over the library, that one alone shows). Where ModDB cannot be reached, the library
+says so before **GET** is pressed, with **TRY AGAIN**. An update keeps the mod on or off as it was. One is offered only over a copy whose version
 is known and older: never over a newer release you installed yourself. A copy added from TA's
 folder has no known version, so it waits for no update, though its details and its menu offer
 UPDATE where the catalogue can download the release.
 
 When ModDB lists a release newer than the tested one, the mod's details say so (**Newer on
-ModDB: … (not tried here yet)**). **Have the file?** takes only the tested release. A newer file
-installed with **INSTALL FROM FILE…** becomes a mod of its own (named after its file, unless it
-carries a `mod.toml` with the catalogue's id): turn the catalogue's copy off and the new one on.
+ModDB: … (not tried here yet)**). **Have the file?** takes it too: a file that is not the tested
+release (by its size) is asked about first (**UPDATE name?**), then installed as the mod, unchecked,
+its version its own `mod.toml`'s, else unknown (so no update waits over it). A file dropped on the
+window or installed with **INSTALL FROM FILE…** that is named as the mod's releases are is asked
+about the same way, with **AS A MOD OF ITS OWN** to install it beside the catalogue's copy.
+
+An update the launcher installs keeps the version it replaced, one at a time, until the mod's next
+update or its removal (`.<id>.previous` beside it, which the game and the launcher do not read).
+**ROLL BACK TO version** in the mod's details, and **ROLL BACK** in the notice of its update, put it
+back after asking: the version installed now is deleted (an update brings it again).
 
 A mod of your own is updated by installing its new version from its file, which replaces the copy
 installed when it is the same mod (the same id).

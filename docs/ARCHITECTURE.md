@@ -4673,6 +4673,18 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   is, each card with its ribbon and UNHIDE over its picture, UNHIDE ALL beside the switch;
   leaving it chooses again what was chosen before. The game asking for a hidden mod
   (`--mod`, MANAGE SOURCE IN MODS) opens it there (`show_mod_details`).
+  Turning mods on and off goes through `ModList::turn_on` (the installed mods a mod needs,
+  those it needs installed nowhere, the mods on it cannot be on with, a newer TA Reborn it
+  wants) and `ModList::dependents_on` (the mods on that need one, however indirectly, turned off
+  with it); `modlist::Places` keeps where each mod turned off stood, so turned on again it goes
+  back there. Mod sets are load orders kept by name in the settings (`ta_config::Mods::sets`).
+  A file dropped on the window is told by what it holds on a thread of its own
+  (`app/events.rs`, `dropped_kind`: a TA archive opened, a package's listing read with
+  `Unpacker::list`, and where it holds only TA archives, unpacked and those opened): maps alone go
+  to the Maps page's import, anything else is installed as a mod. An update the launcher installs
+  keeps the version it replaced (`ta_vfs::package::install_keeping_previous`, `.<id>.previous`,
+  hidden from discovery) until the mod's next update or its removal, for ROLL BACK
+  (`package::roll_back`); `package::recover` lets go of one whose mod is no longer installed.
 * **Context menus** (`library/menu.rs`): a right-click on a card or a list's row of the Mods,
   Maps or Skins library (or the load order's rows) chooses it and opens a plate of what the
   page offers for it, built afresh each frame from what it is now: a vector mark, the action

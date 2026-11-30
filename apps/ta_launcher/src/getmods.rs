@@ -51,6 +51,10 @@ impl Stage {
 pub enum Source {
     /// A curated catalogue mod: downloaded from its provider, or from the selected local file.
     Catalogue(&'static Entry, Option<PathBuf>),
+    /// A release of a catalogue mod other than the one tested here (a newer one, from the mod's
+    /// site): installed as that mod, its version its package's own (else not known), nothing
+    /// checked against the tested release.
+    Release(&'static Entry, PathBuf),
     /// A package the player brought (an archive or a folder), installed as the mod `id`.
     Package { path: PathBuf, id: String, name: String },
     /// A classic TA archive, kept as a single file in the mods folder.
@@ -65,7 +69,7 @@ impl Source {
     /// The mod's id once installed.
     pub fn id(&self) -> &str {
         match self {
-            Source::Catalogue(entry, _) => entry.id,
+            Source::Catalogue(entry, _) | Source::Release(entry, _) => entry.id,
             Source::Package { id, .. } | Source::Classic { id, .. } => id,
             Source::GameFolder(found) => &found.id,
         }
@@ -88,6 +92,11 @@ impl Source {
         if let Some(entry) = catalogue_release(path) {
             return Some(Source::Catalogue(entry, Some(path.to_path_buf())));
         }
+        // One named as a catalogue mod's releases are (another release of it, a newer one most
+        // likely): as that mod, asked about first.
+        if let Some(entry) = catalogue_named(path) {
+            return Some(Source::Release(entry, path.to_path_buf()));
+        }
         let stem = if path.is_dir() { path.file_name() } else { path.file_stem() }?.to_string_lossy().to_string();
         if !path.is_dir() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| ta_vfs::ARCHIVE_EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
             // Match ta_vfs::mods' implicit manifest, including spaces and underscores (and
@@ -107,6 +116,24 @@ pub fn catalogue_release(path: &Path) -> Option<&'static Entry> {
     if !ta_vfs::PACKAGE_EXTENSIONS.contains(&extension.as_str()) { return None; }
     let bytes = std::fs::metadata(path).ok()?.len();
     catalogue::MODS.iter().find(|entry| entry.file.is_some_and(|file| file.bytes == bytes))
+}
+
+/// The catalogue mod a package (not a folder) seems to be a release of, by its file's name: the
+/// letters before its first figure those of the tested release's file (`TotalM1140.zip` beside
+/// `TotalM1130.zip`), or its name starting with the mod's own name or id (`Total Mayhem 11.4.zip`).
+pub fn catalogue_named(path: &Path) -> Option<&'static Entry> {
+    if path.is_dir() { return None; }
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !ta_vfs::PACKAGE_EXTENSIONS.contains(&extension.as_str()) { return None; }
+    let stem = path.file_stem()?.to_string_lossy().to_lowercase();
+    let leading = |name: &str| name.chars().take_while(|c| !c.is_ascii_digit()).filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let plain = |name: &str| name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let (mine, whole) = (leading(&stem), plain(&stem));
+    catalogue::MODS.iter().filter(|entry| entry.can_import()).find(|entry| {
+        let tested = entry.file.map(|file| leading(Path::new(file.name).file_stem().map_or(file.name, |s| s.to_str().unwrap_or(file.name))));
+        tested.is_some_and(|tested| tested.len() >= 3 && tested == mine)
+            || [entry.name, entry.id].iter().map(|name| plain(name)).any(|name| name.len() >= 4 && whole.starts_with(&name))
+    })
 }
 
 /// The manifest of a mod laid out as one already (`mod.toml` in `dir`), when it reads and its
@@ -401,7 +428,8 @@ fn install(
                 .map_err(|e| if e.kind() == std::io::ErrorKind::Interrupted { Failure::Cancelled } else { Failure::Error(e.to_string()) })?;
             return Ok((0, 0, id.clone()));
         }
-        Source::Catalogue(entry, from) => return install_catalogue(entry, from.as_deref(), mods_dir, cache, send, cancelled, running, game),
+        Source::Catalogue(entry, from) => return install_catalogue(entry, from.as_deref(), true, mods_dir, cache, send, cancelled, running, game),
+        Source::Release(entry, from) => return install_catalogue(entry, Some(from), false, mods_dir, cache, send, cancelled, running, game),
         Source::GameFolder(found) => return install_from_game_folder(found, mods_dir, cache, send, cancelled, running, game),
         Source::Package { path, id, name } => {
             let manifest = ta_vfs::mods::ModManifest {
@@ -574,7 +602,8 @@ fn publish_install(
     if let Some(target) = ta_vfs::package::install_target(mods_dir, &manifest.id) {
         game_holds(game, &target, &manifest.name)?;
     }
-    ta_vfs::package::install_with_commit_guard(plan, manifest, mods_dir, || {
+    // (An update keeps the version it replaces, to roll back to: `ta_vfs::package::roll_back`.)
+    ta_vfs::package::install_keeping_previous(plan, manifest, mods_dir, || {
         let guard = running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if cancelled() {
             return Err(PackageError::Io { path: mods_dir.display().to_string(), source: std::io::ErrorKind::Interrupted.into() });
@@ -708,10 +737,13 @@ impl Drop for InstallWorkspace {
 /// Website-only entries accept a player-selected package through the same safe unpacker
 /// and content planner, without claiming a pinned version or a verified release digest.
 /// The installed version is replaced only after the checked package has unpacked and planned.
+/// Another release than the tested one (`tested` false: a newer one the player brought) installs
+/// as the mod all the same, unchecked, its version its package's own, else not known.
 #[allow(clippy::too_many_arguments)]
 fn install_catalogue(
     entry: &'static Entry,
     from: Option<&Path>,
+    tested: bool,
     mods_dir: &Path,
     cache: &Path,
     send: &dyn Fn(Stage),
@@ -720,7 +752,8 @@ fn install_catalogue(
     game: &AtomicBool,
 ) -> Result<(usize, usize, String), Failure> {
     use ta_ui::i18n::{t, tf};
-    let file = entry.file;
+    // (Another release than the tested one is checked against nothing.)
+    let file = entry.file.filter(|_| tested);
     if !entry.can_import() { return Err(t("There is nothing to download for this mod.").to_string().into()); }
     if from.is_none() && file.is_none_or(|file| !file.can_download()) { return Err(manual_install_message().into()); }
     if file.is_some_and(|file| !ta_vfs::package::safe_component(file.name)) { return Err(t("archive has an invalid file name").to_string().into()); }
@@ -752,8 +785,14 @@ fn install_catalogue(
     let unpacked = workspace.0.join("unpacked");
     unpacker.unpack_cancellable(&archive, &unpacked, cancelled).map_err(unpack_failure)?;
     let plan = ta_vfs::package::plan(&unpacked).map_err(|e| package_error(&e))?;
+    // (Another release's version is its package's own, else not known: never the tested one's.)
+    let version = match file {
+        Some(file) => file.version.to_string(),
+        None if !tested => plan.authored.as_ref().map_or_else(String::new, |own| own.version.trim().to_string()),
+        None => "unverified".to_string(),
+    };
     let catalogue = ta_vfs::mods::ModManifest {
-        id: entry.id.into(), name: entry.name.into(), version: file.map_or("unverified", |file| file.version).into(),
+        id: entry.id.into(), name: entry.name.into(), version,
         description: entry.pitch.into(), authors: vec![entry.team.into()],
         depends: Vec::new(), load_after: Vec::new(), source: entry.page(), rename: BTreeMap::new(), replaces: Vec::new(), ..Default::default()
     };
@@ -1066,6 +1105,10 @@ pub struct Media {
     pub pictures: BTreeMap<&'static str, egui::TextureHandle>,
     /// Each mod's files on ModDB, newest first.
     pub files: BTreeMap<&'static str, Vec<FeedItem>>,
+    /// Whether ModDB answered when last asked ([`Media::probe`]): None until it is known (and
+    /// always, offline: nothing is asked).
+    pub reachable: Option<bool>,
+    probe: Option<Receiver<bool>>,
 }
 
 enum MediaUpdate {
@@ -1079,8 +1122,28 @@ const FEED_AGE: Duration = Duration::from_secs(24 * 3600);
 
 impl Media {
     pub fn new() -> Media {
-        Media { updates: None, started: false, wake: Arc::default(), pictures: BTreeMap::new(), files: BTreeMap::new() }
+        Media { updates: None, started: false, wake: Arc::default(), pictures: BTreeMap::new(), files: BTreeMap::new(), reachable: None, probe: None }
     }
+
+    /// Asks ModDB, where the catalogue's mods are downloaded from, whether it answers (its feed of
+    /// the first mod there), on a thread of its own: the library says so before GET is pressed
+    /// when it does not, and its TRY AGAIN asks again.
+    pub fn probe(&mut self) {
+        if self.probe.is_some() { return; }
+        let (tx, rx) = channel();
+        self.probe = Some(rx);
+        let wake = self.wake.clone();
+        let asked = std::thread::Builder::new().name("moddb probe".into()).spawn(move || {
+            let answered = catalogue::MODS.iter().find_map(Entry::moddb)
+                .is_some_and(|slug| moddb::fetch_text(&moddb::feed_url(slug), None).map_err(|e| log::info!("ModDB does not answer: {e}")).is_ok());
+            let _ = tx.send(answered);
+            if let Ok(wake) = wake.lock() && let Some(ctx) = wake.as_ref() { ctx.request_repaint(); }
+        });
+        if asked.is_err() { self.probe = None; }
+    }
+
+    /// ModDB is being asked whether it answers.
+    pub fn probing(&self) -> bool { self.probe.is_some() }
 
     /// Starts fetching (once); `offline` keeps to the cache.
     pub fn start(&mut self, cache: PathBuf, offline: bool) {
@@ -1088,6 +1151,7 @@ impl Media {
             return;
         }
         self.started = true;
+        if !offline { self.probe(); }
         let (tx, rx) = channel();
         self.updates = Some(rx);
         let wake = self.wake.clone();
@@ -1143,7 +1207,15 @@ impl Media {
         if let Ok(mut wake) = self.wake.lock() && wake.is_none() {
             *wake = Some(ctx.clone());
         }
-        let Some(rx) = &self.updates else { return false };
+        let mut answered = false;
+        if let Some(probe) = &self.probe {
+            match probe.try_recv() {
+                Ok(reachable) => { self.reachable = Some(reachable); self.probe = None; answered = true; }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.probe = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let Some(rx) = &self.updates else { return answered };
         let mut changed = false;
         let mut finished = false;
         loop {
@@ -1172,7 +1244,7 @@ impl Media {
         if finished {
             self.updates = None;
         }
-        changed
+        changed || answered
     }
 
     /// A file on ModDB newer than the one offered, if any.
@@ -1257,6 +1329,39 @@ mod tests {
             "the release's exact size names the mod: the installer checks its digest");
         std::fs::File::create(&path).unwrap().set_len(bytes + 1).unwrap();
         assert!(matches!(Source::package(&path), Some(Source::Package { .. })), "any other package is a mod of its own");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A package named as a catalogue mod's releases are, but not the release tested here (a newer
+    /// one from the mod's site, most likely), installs as that mod once asked: unchecked, its
+    /// version its own manifest's, else not known (never the tested one's, so no update waits).
+    #[test]
+    fn another_release_of_a_catalogue_mod_installs_as_that_mod() {
+        let dir = temp_dir("another_release");
+        for (name, id) in [("TotalM1140.zip", Some("totalmayhem")), ("Total Mayhem 11.4.zip", Some("totalmayhem")), ("TAESC_GOLD_10_3_0_FULL.rar", Some("escalation")),
+            ("Talon_v1.04.zip", Some("talon")), ("TA_Frenzy_1_50.7z", Some("tafrenzy")), ("naval-additions.zip", None), ("my maps.zip", None), ("TotalM1140.ufo", None)] {
+            let path = dir.join(name);
+            std::fs::write(&path, b"a newer release").unwrap();
+            assert_eq!(catalogue_named(&path).map(|entry| entry.id), id, "{name}");
+            match id {
+                Some(id) => assert!(matches!(Source::package(&path), Some(Source::Release(entry, _)) if entry.id == id), "{name}: asked about as the mod"),
+                None => assert!(!matches!(Source::package(&path), Some(Source::Release(..))), "{name}"),
+            }
+        }
+        if ta_vfs::package::Unpacker::find().is_none() { return; }
+        // Installed over an older copy: as the mod, its version not known (the package says none).
+        let entry = catalogue::get("totalmayhem").unwrap();
+        let old = dir.join("mods/totalmayhem");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("mod.toml"), "id = \"totalmayhem\"\nname = \"Total Mayhem\"\nversion = \"11.2.0\"\n").unwrap();
+        let source = dir.join("TotalM1140.zip");
+        std::fs::write(&source, unit_zip()).unwrap();
+        let job = Source::Release(entry, source.clone());
+        let result = install(&job, &dir.join("mods"), &dir.join("cache"), &|stage| assert!(!matches!(stage, Stage::Checking | Stage::Connecting)), &|| false, &Mutex::default(), &AtomicBool::new(false), &Mutex::default()).unwrap();
+        assert_eq!(result, (1, 0, "totalmayhem".into()));
+        let manifest: ta_vfs::mods::ModManifest = toml::from_str(&std::fs::read_to_string(old.join("mod.toml")).unwrap()).unwrap();
+        assert_eq!((manifest.id.as_str(), manifest.name.as_str(), manifest.version.as_str()), ("totalmayhem", "Total Mayhem", ""));
+        assert_eq!(crate::mod_library::waiting_update(entry, Some(&manifest.version)), None, "no update waits over it");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1694,8 +1799,8 @@ mod tests {
 
     #[test]
     fn a_package_is_named_after_its_file() {
-        match Source::package(&Path::new("Downloads").join("TA_Frenzy_1.41.rar")) {
-            Some(Source::Package { id, name, .. }) => assert_eq!((id.as_str(), name.as_str()), ("tafrenzy141", "TA_Frenzy_1.41")),
+        match Source::package(&Path::new("Downloads").join("Mega_Units_1.41.rar")) {
+            Some(Source::Package { id, name, .. }) => assert_eq!((id.as_str(), name.as_str()), ("megaunits141", "Mega_Units_1.41")),
             other => panic!("{other:?}"),
         }
         // (Names in other scripts keep their letters.)

@@ -386,17 +386,18 @@ fn filter_chip(ui: &mut Ui, label: &str, count: usize, color: Color32, on: &mut 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A count of the findings that count: a lamp, lit where there are any, the number and its
-/// name, a way into them (`large`: OVERVIEW's, else the library's).
+/// A count of the findings that count: a lamp, lit where there are any, its name and the number
+/// after it (as FINDINGS' filters have them: "ERRORS 1", never "1 ERRORS"), a way into them
+/// (`large`: OVERVIEW's, else the library's).
 fn count_lamp(ui: &mut Ui, label: &str, count: usize, color: Color32, large: bool) -> egui::Response {
     let (figure, name) = if large { (display(22.0), strong(11.0)) } else { (strong(14.0), strong(10.5)) };
     let number = widgets::galley(ui, RichText::new(grouped(count as u64)).font(figure).color(if count > 0 { TEXT_BRIGHT } else { STEEL }));
     let word = widgets::galley(ui, RichText::new(t(label)).font(name).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
     let lamp = if large { 4.5 } else { 3.5 };
-    let width = lamp * 2.0 + 8.0 + number.size().x + 6.0 + word.size().x + if large { 16.0 } else { 4.0 };
+    let width = lamp * 2.0 + 8.0 + word.size().x + 6.0 + number.size().x + if large { 16.0 } else { 4.0 };
     let height = number.size().y.max(word.size().y) + if large { 10.0 } else { 2.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let words = format!("{} {}", grouped(count as u64), t(label));
+    let words = format!("{} {}", t(label), grouped(count as u64));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &words));
     let painter = ui.painter();
     if large { painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, if response.hovered() { 1.0 } else { 0.0 }, false)); }
@@ -404,9 +405,9 @@ fn count_lamp(ui: &mut Ui, label: &str, count: usize, color: Color32, large: boo
     let left = rect.min.x + if large { 8.0 } else { 0.0 };
     painter.add(metal::lamp(pos2(left + lamp, rect.center().y), lamp, if count > 0 { color } else { STEEL_DIM }, if count > 0 { 1.0 } else { 0.15 }));
     let x = left + lamp * 2.0 + 8.0;
-    let after = x + number.size().x + 6.0;
-    painter.galley(pos2(x, rect.center().y - number.size().y / 2.0), number, TEXT_BRIGHT);
-    painter.galley(pos2(after, rect.center().y - word.size().y / 2.0), word, STEEL);
+    let after = x + word.size().x + 6.0;
+    painter.galley(pos2(x, rect.center().y - word.size().y / 2.0), word, STEEL);
+    painter.galley(pos2(after, rect.center().y - number.size().y / 2.0), number, TEXT_BRIGHT);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

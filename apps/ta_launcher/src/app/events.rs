@@ -72,7 +72,6 @@ impl UpdateWait {
         }
     }
 }
-use crate::modlist;
 use crate::theme::*;
 use crate::widgets::ActionButton;
 
@@ -242,23 +241,29 @@ impl LauncherApp {
             }
         }
         for key in std::mem::take(&mut self.installer.finished) {
-            // (Installed when it was asked for: an update.)
+            // (Installed when it was asked for: an update. A package over a copy of its id, kept.)
             let updated = self.updates_requested.remove(&key);
+            let replaced = self.mods.get(&key).is_some();
             self.refresh_mods();
             let (units, maps, id) = match self.installer.stages.get(&key) {
                 Some(Stage::Done { units, maps, id }) => (*units, *maps, id.clone()),
                 _ => (0, 0, key.clone()),
             };
             match crate::catalogue::get(&key).filter(|_| !self.installer.packages.contains_key(&key)) {
-                // An update keeps the mod on or off as it was (the next game is the one chosen).
+                // An update keeps the mod on or off as it was (the next game is the one chosen); the
+                // version it replaced is kept, to roll back to.
                 Some(entry) if updated => {
-                    self.notify(tf("{name} is updated: {units} units, {maps} maps", &[("name", &entry.name), ("units", &units), ("maps", &maps)]), GREEN);
+                    let text = tf("{name} is updated: {units} units, {maps} maps", &[("name", &entry.name), ("units", &units), ("maps", &maps)]);
+                    if self.mods.previous.contains_key(&id) {
+                        self.notify_with(text, GREEN, ta_ui::i18n::n("ROLL BACK"), Action::RollBack(id.clone()));
+                    } else {
+                        self.notify(text, GREEN);
+                    }
                 }
                 Some(entry) => {
-                    let before = self.config.mods.enabled.clone();
-                    modlist::turn_on_conversion(&mut self.config.mods.enabled, entry.id);
-                    let off: Vec<String> = before.iter().filter(|id| !self.config.mods.enabled.contains(id))
-                        .map(|id| self.mods.get(id).map_or_else(|| id.clone(), |m| m.info.manifest.name.clone())).collect();
+                    // (The other conversions off, with the mods on that need them.)
+                    let off = self.mods.play_conversion(&mut self.config.mods.enabled, &mut self.mod_library.places, entry.id);
+                    let off: Vec<String> = off.iter().map(|id| self.mod_name(id)).collect();
                     if off.is_empty() {
                         self.notify(tf("{name} is installed and on: {units} units, {maps} maps", &[("name", &entry.name), ("units", &units), ("maps", &maps)]), GREEN);
                     } else {
@@ -274,16 +279,25 @@ impl LauncherApp {
                     } else {
                         tf("{name} is installed: {units} units, {maps} maps. Turn it on to play with it.", &[("name", &name), ("units", &units), ("maps", &maps)])
                     };
-                    self.notify(message, GREEN);
+                    // (Over a copy installed before: kept, to roll back to.)
+                    if replaced && self.mods.previous.contains_key(&id) {
+                        self.notify_with(message, GREEN, ta_ui::i18n::n("ROLL BACK"), Action::RollBack(id.clone()));
+                    } else {
+                        self.notify(message, GREEN);
+                    }
                 }
             }
+            // (The mod installed chosen in the library, and brought into view.)
+            self.reveal_mod(&id);
             self.celebrate = Some((id, now));
         }
     }
 
-    /// Files dropped on the window: a saved game is continued, a replay watched, the game's
-    /// folder used as the game's, and anything else installed as a mod.
+    /// Files dropped on the window: a saved game is continued, a replay watched, a skin pack added
+    /// to the skins, the game's folder used as the game's; anything else by what it holds, whatever
+    /// the page: a map archive's maps imported as a map pack, a mod installed.
     pub(super) fn dropped_files(&mut self, ctx: &egui::Context) {
+        self.route_drops(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if self.file_drop_blocked(ctx) {
             if !dropped.is_empty() {
@@ -315,10 +329,51 @@ impl LauncherApp {
                     self.page = Page::Play;
                     self.use_install_folder(&path);
                 }
-                _ if self.page == Page::Maps => self.push(Action::Maps(crate::maps::Action::Import(path))),
-                _ => self.push(Action::InstallPackage(path)),
+                // Any other folder is a mod; a file is looked at on a thread of its own (an archive
+                // opened, a package's listing read), to go where what it holds belongs.
+                _ if path.is_dir() => self.push(Action::InstallPackage(path)),
+                _ => self.look_at_drop(ctx, path),
             }
         }
+    }
+
+    /// A file dropped on the window that is not a battle, a skin pack or the game's folder: what it
+    /// holds looked at on a thread of its own, then it goes where that belongs ([`Self::route_drops`]).
+    fn look_at_drop(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let (tell, told) = std::sync::mpsc::channel();
+        let (cache, wake, looked) = (self.store.dir().join("cache").join("drop-looks"), ctx.clone(), path.clone());
+        let started = std::thread::Builder::new().name("dropped file".into()).spawn(move || {
+            let _ = tell.send(dropped_kind(&looked, &cache));
+            wake.request_repaint();
+        });
+        match started {
+            Ok(_) => self.drops.push((path, told)),
+            // (Not looked at: installed as a mod, as every file was before they were told apart.)
+            Err(_) => self.push(Action::InstallPackage(path)),
+        }
+    }
+
+    /// The files dropped once looked at: maps alone (a map archive, whatever its name) to the Maps
+    /// page's import, as a map pack; anything else installed as a mod.
+    fn route_drops(&mut self, ctx: &egui::Context) {
+        if self.drops.is_empty() { return; }
+        let mut ready = Vec::new();
+        self.drops.retain(|(path, told)| match told.try_recv() {
+            Ok(kind) => { ready.push((path.clone(), kind)); false }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => { ready.push((path.clone(), Dropped::Mod)); false }
+        });
+        for (path, kind) in ready {
+            log::info!("dropped {}: {kind:?}", path.display());
+            match kind {
+                Dropped::Maps => {
+                    self.page = Page::Maps;
+                    self.push(Action::Maps(crate::maps::Action::Import(path)));
+                }
+                Dropped::Mod => self.push(Action::InstallPackage(path)),
+            }
+        }
+        if !self.drops.is_empty() { ctx.request_repaint_after(Duration::from_millis(100)); }
     }
 
     /// A dialog is open over the page: the launcher's own, or the Mods library's screenshots on
@@ -332,7 +387,7 @@ impl LauncherApp {
     /// one of egui's popups, which `modal_open` sees as well.)
     pub(crate) fn question_open(&self) -> bool {
         self.profiles.dialog_open() || self.show_shortcuts || self.whats_new.is_some()
-            || self.confirm_uninstall.is_some() || !self.confirm_replace.is_empty() || self.mod_validation.selected.is_some() || self.conversion_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders
+            || self.confirm_uninstall.is_some() || self.confirm_roll_back.is_some() || !self.confirm_replace.is_empty() || self.mod_validation.selected.is_some() || self.turn_on_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders || self.confirm_clear_extra || self.mod_set_dialog.is_some()
             || self.confirm_close || self.confirm_end_game || self.show_progress
             || self.skins.ask.is_some() || self.supcom.open
     }
@@ -438,6 +493,9 @@ impl LauncherApp {
         };
         let (name, path) = (crate::supcom::mod_name(&entry.info.manifest).to_string(), entry.info.path.clone());
         let (needing, _) = self.mods.needed_by(&id, &self.config.mods.enabled);
+        // (Those on that need it go off with it, as when it is turned off: said here.)
+        let going: Vec<String> = self.mods.dependents_on(&id, &self.config.mods.enabled).iter().map(|other| self.mod_name(other)).collect();
+        let needing: Vec<String> = needing.into_iter().filter(|other| !going.contains(other)).collect();
         // (A catalogue mod downloaded by hand has no GET button to install it again.)
         let catalogued = crate::catalogue::get(&id).is_some_and(|entry| entry.file.is_some_and(|file| file.can_download()));
         let title = tf("REMOVE {name}?", &[("name", &name.to_uppercase())]);
@@ -450,9 +508,12 @@ impl LauncherApp {
                 t("It goes to the Recycle Bin and out of the load order: put it back from there if you change your mind.")
             };
             ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
-            // (The mods that need it: they would not be loaded without it.)
+            // (The mods that need it: those on go off with it; the others cannot come on without it.)
+            if !going.is_empty() {
+                ui.add(egui::Label::new(RichText::new(tf("What needs it goes off with it: {mods}.", &[("mods", &crate::pages::listed(&going))])).color(AMBER)).wrap());
+            }
             if !needing.is_empty() {
-                ui.add(egui::Label::new(RichText::new(tf("{mods} need it: they are not loaded without it.", &[("mods", &crate::pages::listed(&needing))])).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(tf("What needs it cannot be turned on without it: {mods}.", &[("mods", &crate::pages::listed(&needing))])).color(STEEL)).wrap());
             }
             ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
             ui.add_space(6.0);
@@ -473,10 +534,45 @@ impl LauncherApp {
         }
     }
 
+    /// The question before a mod goes back to the version its last update replaced: the version
+    /// installed now goes (an update brings it again).
+    pub(super) fn roll_back_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.confirm_roll_back.clone() else { return };
+        let (Some(entry), Some(before)) = (self.mods.get(&id), self.mods.previous.get(&id)) else {
+            self.confirm_roll_back = None;
+            return;
+        };
+        let shown = |version: &str| if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version.to_string() };
+        let (name, now, before) = (crate::supcom::mod_name(&entry.info.manifest).to_string(), shown(&entry.info.manifest.version), shown(before));
+        let title = tf("ROLL BACK {name}?", &[("name", &name.to_uppercase())]);
+        let (mut go, mut keep) = (false, false);
+        let blocked = self.removal_blocked_for(&id);
+        let response = ta_ui::panel::modal(ctx, "launcher_roll_back", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let text = tf("{name} goes back to the version its last update replaced ({before}). The version installed now ({now}) is deleted: an update brings it again.", &[("name", &name), ("before", &before), ("now", &now)]);
+            ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                go = ui.add_enabled(blocked.is_none(), ActionButton::danger("ROLL BACK")).disabled_tip(blocked.unwrap_or_default()).clicked();
+                keep = ui.add(ActionButton::secondary("KEEP")).clicked();
+            });
+        });
+        if go {
+            self.confirm_roll_back = None;
+            self.roll_back(&id);
+        } else if keep || response.exit {
+            self.confirm_roll_back = None;
+        }
+    }
+
     /// The question before a package the player brought takes the place of the installed mod of
     /// its id: the first of those waiting, the next asked once it is answered.
     pub(super) fn replace_dialog(&mut self, ctx: &egui::Context) {
         let Some(source) = self.confirm_replace.front().cloned() else { return };
+        if let crate::getmods::Source::Release(entry, path) = source {
+            return self.release_dialog(ctx, entry, path);
+        }
         let Some(entry) = self.mods.get(source.id()) else {
             // (No longer installed: nothing in its way.)
             self.confirm_replace.pop_front();
@@ -513,6 +609,61 @@ impl LauncherApp {
                 self.installer.start_into(source, into);
             }
         } else if response.exit {
+            self.confirm_replace.pop_front();
+        }
+    }
+
+    /// The question before another release of a catalogue mod than the one tested here (one the
+    /// player brought, a newer one from its site most likely) installs as that mod: as its update
+    /// where it is installed (on or off as it is), else as its install; or, where the file only
+    /// looked like one of the mod's, as a mod of its own.
+    fn release_dialog(&mut self, ctx: &egui::Context, entry: &'static crate::catalogue::Entry, path: PathBuf) {
+        let installed = self.mods.get(entry.id).map(|m| m.info.manifest.version.clone())
+            .map(|version| if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version });
+        let file = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let name = entry.name;
+        let title = if installed.is_some() { tf("UPDATE {name}?", &[("name", &name.to_uppercase())]) } else { tf("INSTALL {name}?", &[("name", &name.to_uppercase())]) };
+        let (mut go, mut own, mut cancel) = (false, false, false);
+        let busy = self.game_running() || self.installer.busy();
+        let response = ta_ui::panel::modal(ctx, "launcher_release", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let tried = match entry.file {
+                Some(tested) => tf("{file} is not the release of {name} tested here ({version}): TA Reborn has not tried it.", &[("file", &file), ("name", &name), ("version", &tested.version)]),
+                None => tf("TA Reborn has not tried {file}.", &[("file", &file)]),
+            };
+            ui.add(egui::Label::new(RichText::new(tried).color(TEXT)).wrap());
+            if let Some(version) = &installed {
+                ui.add(egui::Label::new(RichText::new(tf("It takes the place of the {name} installed now (version {version}), on or off as it is.", &[("name", &name), ("version", version)])).color(AMBER)).wrap());
+            }
+            ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+                let label = if installed.is_some() { ta_ui::i18n::n("UPDATE") } else { ta_ui::i18n::n("INSTALL") };
+                go = ui.add_enabled(!busy, ActionButton::primary(label)).clicked();
+                own = ui.add_enabled(!busy, ActionButton::secondary("AS A MOD OF ITS OWN")).hover_tip(tf("Install {file} as a mod by itself, beside {name}", &[("file", &file), ("name", &name)])).clicked();
+                cancel = ui.add(ActionButton::secondary("CANCEL")).clicked();
+            });
+        });
+        if go {
+            self.confirm_replace.pop_front();
+            if !self.game_holds_mods(Some(entry.id)) {
+                // (An update keeps the mod on or off; a first install turns it on, as GET does.)
+                if installed.is_some() { self.updates_requested.insert(entry.id.to_string()); } else { self.updates_requested.remove(entry.id); }
+                let into = self.mods.update_folder(entry.id);
+                self.installer.start_into(crate::getmods::Source::Release(entry, path), into);
+            }
+        } else if own {
+            self.confirm_replace.pop_front();
+            let stem = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            match ta_vfs::mods::package_id(&stem) {
+                Some(id) => {
+                    let source = crate::getmods::Source::Package { path, id, name: stem.trim().to_string() };
+                    if self.mods.get(source.id()).is_some() { self.ask_to_replace(source); } else { self.installer.start(source); }
+                }
+                None => self.notify(tf("{path} has no name to install it by", &[("path", &path.display())]), RED),
+            }
+        } else if cancel || response.exit {
             self.confirm_replace.pop_front();
         }
     }
@@ -565,15 +716,12 @@ impl LauncherApp {
             }
             y += step;
         }
-        // The plate in the middle: a lamp, the words, what each kind of file does.
-        let archives = if self.page == Page::Maps {
-            t("A map archive (.ufo .hpi .zip .7z .rar): its maps imported as a map pack")
-        } else {
-            t("A mod's archive (.zip .rar .7z), a TA archive (.ufo .hpi .gp3) or its folder: installed")
-        };
+        // The plate in the middle: a lamp, the words, what each kind of file does (whatever the
+        // page: a file goes where what it holds belongs).
         let lines = [
             t("A skin pack (.taskin): checked and added to your skin library"),
-            archives,
+            t("A map archive (.ufo .hpi .zip .7z .rar): its maps imported as a map pack"),
+            t("A mod's archive (.zip .rar .7z), a TA archive (.ufo .hpi .gp3) or its folder: installed"),
             t("A saved game or a replay: the game opens it"),
             t("Your Total Annihilation folder: the launcher uses it"),
         ];
@@ -582,7 +730,7 @@ impl LauncherApp {
         egui::Area::new(Id::new("launcher_drop_target"))
             .order(Order::Foreground).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                Panel::new(t(if self.page == Page::Maps { "DROP TO IMPORT" } else { "DROP TO INSTALL" }))
+                Panel::new(t("DROP TO INSTALL"))
                     .width((screen.width() - 96.0).clamp(1.0, 780.0))
                     .max_height((screen.height() - 40.0).max(1.0))
                     .show(ui, |ui| {
@@ -592,5 +740,164 @@ impl LauncherApp {
                         }
                     });
             });
+    }
+}
+
+/// What a file dropped on the window holds, as it is routed ([`LauncherApp::dropped_files`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dropped {
+    /// Maps and what they need alone (their features, those features' pictures, models and
+    /// sounds): a map archive, imported as a map pack.
+    Maps,
+    /// Anything else (or what could not be read): installed as a mod.
+    Mod,
+}
+
+/// The kinds of file (extensions) the game reads as its data: a package holding one outside what
+/// a map needs is a mod.
+const GAME_DATA: &[&str] = &["fbi", "tdf", "gui", "cob", "bos", "3do", "gaf", "wav", "pcx", "tnt", "ota", "fnt", "features", "pal", "alp", "lht", "shd"];
+
+/// What a package's listing says it is: maps alone, a mod, or TA archives whose content tells (as
+/// map packs are published: an archive of maps, a read-me beside it).
+#[derive(Debug, PartialEq, Eq)]
+enum Listed { Maps, Mod, Archives }
+
+/// What a package's listing (`paths`, as its unpacker names them) says it is ([`Listed`]).
+fn listed_kind(paths: &[String]) -> Listed {
+    let (mut maps, mut archives) = (false, false);
+    for path in paths {
+        let lower = path.to_lowercase().replace('\\', "/");
+        let parts: Vec<&str> = lower.split('/').filter(|part| !part.is_empty()).collect();
+        let Some(name) = parts.last() else { continue };
+        // (Its author's manifest: a mod, whatever it holds.)
+        if *name == "mod.toml" { return Listed::Mod; }
+        let Some((_, extension)) = name.rsplit_once('.') else { continue };
+        if ta_vfs::ARCHIVE_EXTENSIONS.contains(&extension) {
+            archives = true;
+        } else if GAME_DATA.contains(&extension) {
+            // (From the last of TA's own folders in its path: `My Maps/maps/moon.tnt`.)
+            let data = parts.iter().rposition(|part| ta_vfs::package::TA_FOLDERS.contains(part)).map(|at| parts[at..].join("/"));
+            match data {
+                Some(data) if crate::maps::map_asset(&data) => maps |= extension == "tnt",
+                _ => return Listed::Mod,
+            }
+        }
+    }
+    if archives { Listed::Archives } else if maps { Listed::Maps } else { Listed::Mod }
+}
+
+/// Whether the TA archive at `path` holds maps and what they need alone (and a map at least).
+/// None when it does not open.
+fn archive_holds_maps(path: &std::path::Path) -> Option<bool> {
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_archive(path, "dropped").ok()?;
+    let mut maps = false;
+    for file in vfs.list("", None, true).iter().filter(|file| file.contains('/')) {
+        if !crate::maps::map_asset(file) { return Some(false); }
+        maps |= file.to_ascii_lowercase().ends_with(".tnt");
+    }
+    Some(maps)
+}
+
+/// The most a package may weigh to be unpacked only to look at what its TA archives hold: a bigger
+/// one is taken for a mod (map packs are rarely so big; the installer reads it anyway).
+const LOOK_INSIDE: u64 = 256 << 20;
+
+/// What a file dropped on the window is ([`Dropped`]): a TA archive is opened; a package's listing
+/// is read, and where it holds TA archives and none of the game's data beside them, it is unpacked
+/// into a working folder under `cache` (a package no bigger than [`LOOK_INSIDE`]) and those
+/// archives opened. A folder is a mod.
+fn dropped_kind(path: &std::path::Path, cache: &std::path::Path) -> Dropped {
+    use ta_vfs::package::Unpacker;
+    if path.is_dir() { return Dropped::Mod; }
+    let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if ta_vfs::ARCHIVE_EXTENSIONS.contains(&extension.as_str()) {
+        return if archive_holds_maps(path) == Some(true) { Dropped::Maps } else { Dropped::Mod };
+    }
+    if !ta_vfs::PACKAGE_EXTENSIONS.contains(&extension.as_str()) { return Dropped::Mod; }
+    let Some(unpacker) = Unpacker::find() else { return Dropped::Mod };
+    let Ok(paths) = unpacker.list(path) else { return Dropped::Mod };
+    match listed_kind(&paths) {
+        Listed::Maps => Dropped::Maps,
+        Listed::Mod => Dropped::Mod,
+        Listed::Archives => {
+            if std::fs::metadata(path).map_or(true, |meta| meta.len() > LOOK_INSIDE) { return Dropped::Mod; }
+            static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let work = cache.join(format!("look-{}-{}", std::process::id(), SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            let unpacked = work.join("content");
+            let kind = match unpacker.unpack(path, &unpacked) {
+                Ok(()) => {
+                    let mut found = Vec::new();
+                    let mut pending = vec![unpacked.clone()];
+                    while let Some(dir) = pending.pop() {
+                        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                            let file = entry.path();
+                            if entry.file_type().is_ok_and(|kind| kind.is_dir()) { pending.push(file); }
+                            else if ta_vfs::is_archive_name(&file) { found.push(file); }
+                        }
+                    }
+                    // (Every archive maps alone, and a map among them; an empty placeholder or one
+                    // that does not open makes it a mod's.)
+                    let all = !found.is_empty() && found.iter().all(|archive| archive_holds_maps(archive) == Some(true));
+                    if all { Dropped::Maps } else { Dropped::Mod }
+                }
+                Err(_) => Dropped::Mod,
+            };
+            let _ = std::fs::remove_dir_all(&work);
+            kind
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(list: &[&str]) -> Vec<String> {
+        list.iter().map(|path| path.to_string()).collect()
+    }
+
+    /// A package's listing tells a map archive from a mod: maps and their features alone (in any
+    /// folder of the package's own), a mod by any other game data or its manifest, and TA archives
+    /// alone to be looked inside.
+    #[test]
+    fn a_packages_listing_tells_maps_from_mods() {
+        assert_eq!(listed_kind(&paths(&["Moon Map/maps/Moon.tnt", "Moon Map/maps/Moon.ota", "Moon Map/readme.txt"])), Listed::Maps);
+        assert_eq!(listed_kind(&paths(&["maps/moon.tnt", "features/trees/tree.tdf", "anims/trees.gaf", "objects3d/rock.3do"])), Listed::Maps);
+        assert_eq!(listed_kind(&paths(&["MapPack.ufo", "readme.txt"])), Listed::Archives, "the archives tell");
+        assert_eq!(listed_kind(&paths(&["TotalM/totalm1.ufo", "TotalM/guiM/armcom.gui"])), Listed::Mod, "a folder of its own of game data");
+        assert_eq!(listed_kind(&paths(&["units/armcom.fbi", "maps/moon.tnt"])), Listed::Mod);
+        assert_eq!(listed_kind(&paths(&["My Maps/mod.toml", "My Maps/maps/moon.tnt"])), Listed::Mod, "its author's manifest");
+        assert_eq!(listed_kind(&paths(&["readme.txt", "setup.exe"])), Listed::Mod, "nothing of the game's: the installer says so");
+    }
+
+    /// A file dropped on the window goes where what it holds belongs, whatever the page: a TA
+    /// archive of maps to the map import, one with units (or that does not open) to the mods; a
+    /// package of maps likewise, and one whose archives hold maps once looked inside.
+    #[test]
+    fn a_dropped_file_is_told_by_what_it_holds() {
+        let dir = std::env::temp_dir().join(format!("ta_launcher_drops_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("cache");
+        let maps = ta_vfs::test_archive::bytes(&[("maps/moon.tnt", b"terrain"), ("maps/moon.ota", b"[GlobalHeader]{}"), ("features/rock.tdf", b"[rock]{}")]);
+        let units = ta_vfs::test_archive::bytes(&[("units/armcom.fbi", b"[UNITINFO]{}"), ("maps/moon.tnt", b"terrain")]);
+        std::fs::write(dir.join("Moon.ufo"), &maps).unwrap();
+        std::fs::write(dir.join("Army.ufo"), &units).unwrap();
+        std::fs::write(dir.join("Broken.ufo"), b"not an archive").unwrap();
+        assert_eq!(dropped_kind(&dir.join("Moon.ufo"), &cache), Dropped::Maps);
+        assert_eq!(dropped_kind(&dir.join("Army.ufo"), &cache), Dropped::Mod);
+        assert_eq!(dropped_kind(&dir.join("Broken.ufo"), &cache), Dropped::Mod);
+        assert_eq!(dropped_kind(&dir, &cache), Dropped::Mod, "a folder is a mod");
+        if ta_vfs::package::Unpacker::find().is_some() {
+            std::fs::write(dir.join("loose.zip"), ta_vfs::test_archive::zip(&[("Moon/maps/moon.tnt", b"terrain"), ("Moon/maps/moon.ota", b"{}")])).unwrap();
+            std::fs::write(dir.join("packed.zip"), ta_vfs::test_archive::zip(&[("Moon.ufo", &maps), ("readme.txt", b"a map")])).unwrap();
+            std::fs::write(dir.join("army.zip"), ta_vfs::test_archive::zip(&[("Army.ufo", &units)])).unwrap();
+            assert_eq!(dropped_kind(&dir.join("loose.zip"), &cache), Dropped::Maps);
+            assert_eq!(dropped_kind(&dir.join("packed.zip"), &cache), Dropped::Maps, "its archive holds maps alone");
+            assert_eq!(dropped_kind(&dir.join("army.zip"), &cache), Dropped::Mod);
+            assert!(std::fs::read_dir(&cache).map_or(true, |mut entries| entries.next().is_none()), "nothing left of the look inside");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

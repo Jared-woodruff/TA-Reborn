@@ -1329,9 +1329,63 @@ pub struct Mods {
     /// still loads (the load order lists it).
     #[serde(deserialize_with = "mod_ids")]
     pub hidden: Vec<String>,
+    /// Load orders the player saved by name (the Mods page's SAVE AS SET…), to come back to: each
+    /// its mods in order, as `enabled`'s.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<ModSet>,
 }
 
+/// A load order saved by name ([`Mods::sets`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ModSet {
+    pub name: String,
+    /// Its mods in load order (later ones win), in lower case, each once.
+    #[serde(deserialize_with = "mod_ids")]
+    pub mods: Vec<String>,
+}
+
+/// The most mod sets kept, and the longest name one may have (in characters).
+pub const MOD_SETS: usize = 64;
+pub const MOD_SET_NAME: usize = 48;
+
 impl Mods {
+    /// The set named `name` (its letters in any case, spaces round it aside).
+    pub fn set(&self, name: &str) -> Option<&ModSet> {
+        let name = name.trim().to_lowercase();
+        self.sets.iter().find(|set| set.name.trim().to_lowercase() == name)
+    }
+
+    /// The set whose mods are `enabled`, in its order, if one is.
+    pub fn set_of(&self, enabled: &[String]) -> Option<&ModSet> {
+        self.sets.iter().find(|set| set.mods == enabled)
+    }
+
+    /// Saves `mods` as the set `name` (trimmed, cut to [`MOD_SET_NAME`] characters), in place of
+    /// one of that name, else after the others (the oldest going past [`MOD_SETS`]). False for a
+    /// name of nothing.
+    pub fn save_set(&mut self, name: &str, mods: &[String]) -> bool {
+        let name: String = name.trim().chars().take(MOD_SET_NAME).collect();
+        if name.is_empty() { return false; }
+        let mut kept: Vec<String> = Vec::new();
+        for id in mods.iter().map(|id| id.to_lowercase()) {
+            if !kept.contains(&id) { kept.push(id); }
+        }
+        match self.sets.iter_mut().find(|set| set.name.trim().to_lowercase() == name.to_lowercase()) {
+            Some(set) => { set.name = name; set.mods = kept; }
+            None => {
+                self.sets.push(ModSet { name, mods: kept });
+                if self.sets.len() > MOD_SETS { self.sets.remove(0); }
+            }
+        }
+        true
+    }
+
+    /// Forgets the set named `name`.
+    pub fn remove_set(&mut self, name: &str) {
+        let name = name.trim().to_lowercase();
+        self.sets.retain(|set| set.name.trim().to_lowercase() != name);
+    }
     /// Whether the mod `id` is hidden from the library.
     pub fn is_hidden(&self, id: &str) -> bool {
         let id = id.to_lowercase();
@@ -2356,6 +2410,34 @@ mod tests {
         config.mods.set_hidden("escalation", false);
         assert_eq!(config.mods.hidden, ["battletech"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Mod sets are kept by name (any case of its letters the same name), each its mods in order
+    /// as the enabled ones are kept (lower case, once); a set of the same name is replaced; they
+    /// are written and read back, and a file without them, or a player with none, has none.
+    #[test]
+    fn mod_sets_are_kept_by_name_and_roundtrip() {
+        let old: Config = toml::from_str("[mods]\nenabled = [\"escalation\"]\n").unwrap();
+        assert!(old.mods.sets.is_empty(), "an older settings file has no sets");
+        assert!(!toml::to_string(&Config::default()).unwrap().contains("sets"), "none written for a player with none");
+        let mut mods = Mods::default();
+        let order = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert!(!mods.save_set("   ", &order(&["a"])), "a name of nothing");
+        assert!(mods.save_set(" Escalation night ", &order(&["Escalation", "escaddon", "escalation"])));
+        assert!(mods.save_set("Naval", &order(&["ship-hulls", "naval-additions"])));
+        assert_eq!(mods.sets[0], ModSet { name: "Escalation night".into(), mods: order(&["escalation", "escaddon"]) });
+        assert!(mods.save_set("ESCALATION NIGHT", &order(&["escalation"])));
+        assert_eq!((mods.sets.len(), mods.sets[0].name.as_str(), mods.sets[0].mods.clone()), (2, "ESCALATION NIGHT", order(&["escalation"])), "the same name: replaced");
+        assert_eq!(mods.set("escalation night").map(|set| set.mods.len()), Some(1));
+        assert_eq!(mods.set_of(&order(&["ship-hulls", "naval-additions"])).map(|set| set.name.as_str()), Some("Naval"));
+        assert_eq!(mods.set_of(&order(&["naval-additions", "ship-hulls"])), None, "another order is another set");
+        let mut config = Config { mods: mods.clone(), ..Default::default() };
+        let read: Config = toml::from_str(&toml::to_string_pretty(&config).unwrap()).unwrap();
+        assert_eq!(read.mods.sets, mods.sets);
+        config.mods.remove_set("naval");
+        assert_eq!(config.mods.sets.len(), 1);
+        for n in 0..MOD_SETS + 3 { config.mods.save_set(&format!("Set {n}"), &order(&["a"])); }
+        assert_eq!(config.mods.sets.len(), MOD_SETS, "the oldest go");
     }
 
     #[test]

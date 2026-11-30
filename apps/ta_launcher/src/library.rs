@@ -38,6 +38,22 @@ pub fn search(ui: &mut Ui, query: &mut String, id: Id, hint: &str, width: f32, s
     response
 }
 
+/// What a library shows in its grid's place when nothing passes its search and filters: its
+/// `words` (translated), then, in one row under them, CLEAR FILTERS where a search or a filter is
+/// set (`filters`) and the page's own buttons after it (`more`). Whether CLEAR FILTERS was
+/// pressed. (Every library says it so: its own words, its buttons in the same place.)
+pub fn no_results(ui: &mut Ui, words: &str, filters: bool, more: impl FnOnce(&mut Ui)) -> bool {
+    ui.add_space(space::L);
+    ui.add(egui::Label::new(RichText::new(words).color(STEEL)).wrap());
+    ui.add_space(space::S);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        let clear = filters && ui.add(widgets::ActionButton::secondary("CLEAR FILTERS").height(widgets::CONTROL_HEIGHT)).clicked();
+        more(ui);
+        clear
+    }).inner
+}
+
 // ---- Pictures -----------------------------------------------------------------------------------
 
 /// A picture made for a card, and the size of what it shows where the maker learnt it on the
@@ -773,6 +789,13 @@ pub fn fill_uv(picture: f32, frame: f32) -> Rect {
 /// tall: `title` over `detail`, a lamp and a star at its right; chosen, the brass lead every list
 /// marks its choice with.
 pub fn picture_row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, picture: impl FnOnce(&Ui, Rect)) -> Response {
+    picture_row_keeping(ui, id, rect, aspect, card, 0.0, picture)
+}
+
+/// [`picture_row`] keeping `room` points at the row's right, past its lamps, for a control the
+/// caller puts there (a mod's switch).
+pub fn picture_row_keeping(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, room: f32, picture: impl FnOnce(&Ui, Rect)) -> Response {
+    let kept = room;
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), card.selected, card.spoken));
     widgets::reveal_focus(ui, &response);
@@ -786,7 +809,7 @@ pub fn picture_row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>,
     let frame = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 5.0), vec2(side * aspect, side));
     picture(ui, frame);
     let left = frame.right() + 12.0;
-    let marks = card.lamps.len() as f32 * 14.0 + if card.star { 16.0 } else { 0.0 };
+    let marks = card.lamps.len() as f32 * 14.0 + if card.star { 16.0 } else { 0.0 } + kept;
     let room = (rect.right() - left - 12.0 - marks).max(1.0);
     let colour = if card.selected { AMBER_BRIGHT } else if hot { TEXT_BRIGHT } else { TEXT };
     let line = |text: &str, font: egui::FontId, colour: Color32| egui::WidgetText::from(RichText::new(text).font(font).color(colour))
@@ -804,7 +827,7 @@ pub fn picture_row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>,
     {
         tag(ui, after, text);
     }
-    let mut x = rect.right() - 14.0;
+    let mut x = rect.right() - 14.0 - kept;
     if card.star { star(painter, pos2(x, rect.center().y), 5.5, AMBER_BRIGHT); x -= 16.0; }
     for &lamp in card.lamps {
         painter.add(ta_ui::metal::lamp(pos2(x, rect.center().y), 3.4, lamp, 1.0));
