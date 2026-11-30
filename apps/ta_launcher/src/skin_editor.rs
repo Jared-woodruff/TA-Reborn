@@ -57,15 +57,42 @@ pub fn starting_livery() -> Livery {
     Livery::new(Pattern::Solid, &[Colour::rgb(0x6b705c)])
 }
 
-/// The name offered for a copy of the skin `name` ("Desert copy"), its own part cut short so
-/// the whole fits a skin's name ([`ta_skins::MAX_NAME`] characters).
+/// The name offered for a copy of the skin `name` ("Desert copy"; a copy's copy is numbered,
+/// "Desert copy 2", never "Desert copy copy"), its own part cut short so the whole fits a skin's
+/// name ([`ta_skins::MAX_NAME`] characters).
 pub fn copy_name(name: &str) -> String {
-    let copy = |name: &str| tf("{name} copy", &[("name", &name)]);
-    let whole = copy(name.trim());
+    let (base, number) = copied(name.trim()).unwrap_or((name.trim().to_string(), 0));
+    let copy = |name: &str| match number {
+        0 => tf("{name} copy", &[("name", &name)]),
+        n => tf("{name} copy {n}", &[("name", &name), ("n", &(n + 1))]),
+    };
+    let whole = copy(&base);
     if whole.chars().count() <= ta_skins::MAX_NAME { return whole; }
     let room = ta_skins::MAX_NAME.saturating_sub(copy("").chars().count());
-    let cut: String = name.trim().chars().take(room).collect();
+    let cut: String = base.chars().take(room).collect();
     copy(cut.trim_end())
+}
+
+/// What `name` is a copy of, and its number, where it is one as [`copy_name`] names them
+/// ("Desert copy": Desert, 1; "Desert copy 3": Desert, 3).
+fn copied(name: &str) -> Option<(String, u32)> {
+    // (The words round the name, as the language in use puts them.)
+    const MARK: &str = "\u{1}";
+    let around = |pattern: &str| -> Option<(String, String)> {
+        let (before, after) = pattern.split_once(MARK)?;
+        Some((before.to_string(), after.to_string()))
+    };
+    let (before, after) = around(&tf("{name} copy", &[("name", &MARK)]))?;
+    if let Some(base) = name.strip_prefix(before.as_str()).and_then(|rest| rest.strip_suffix(after.as_str())).filter(|base| !base.trim().is_empty()) {
+        return Some((base.to_string(), 1));
+    }
+    let numbered = tf("{name} copy {n}", &[("name", &MARK), ("n", &MARK)]);
+    let (before, rest) = numbered.split_once(MARK)?;
+    let (between, after) = rest.split_once(MARK)?;
+    let inner = name.strip_prefix(before)?.strip_suffix(after)?;
+    let (base, number) = inner.rsplit_once(between)?;
+    let number: u32 = number.parse().ok().filter(|n| *n >= 2)?;
+    (!base.trim().is_empty()).then(|| (base.to_string(), number))
 }
 
 /// The editor's skin as the preview paints it: its manifest and the images it maps, shared with
@@ -566,5 +593,20 @@ mod tests {
         assert!(copy.starts_with("Operation Long Winter"));
         let wide = "冬".repeat(80);
         assert!(copy_name(&wide).chars().count() <= ta_skins::MAX_NAME);
+    }
+
+    /// A copy's copy is numbered: "Desert copy 2", then 3, never "Desert copy copy"; a name that
+    /// only looks like one ("copy" alone, "Copycat") is copied as any other.
+    #[test]
+    fn a_copys_copy_is_numbered() {
+        assert_eq!(copy_name("Desert copy"), "Desert copy 2");
+        assert_eq!(copy_name("Desert copy 2"), "Desert copy 3");
+        assert_eq!(copy_name("  Desert copy 9 "), "Desert copy 10");
+        assert_eq!(copy_name("copy"), "copy copy");
+        assert_eq!(copy_name("Copycat"), "Copycat copy");
+        assert_eq!(copy_name("Desert copy 1"), "Desert copy 1 copy", "only those numbered from 2, as made");
+        let long = format!("{} copy 7", "Long ".repeat(20));
+        let copy = copy_name(&long);
+        assert!(copy.chars().count() <= ta_skins::MAX_NAME && copy.ends_with(" copy 8"), "{copy}");
     }
 }

@@ -429,8 +429,9 @@ for every way to play, and your battles to continue or watch.
   game without it, so what it breaks counts and what was broken before does not. A right-click on
   any card or row of the Mods, Maps and Skins libraries opens what can be done with it.
 - **Maps**: cards with each map's own terrain, filters by players, size, world and source,
-  favourites, a random pick; details with the numbered start positions, PLAY, SET UP SKIRMISH and
-  EDIT A COPY; map archives imported in a click.
+  favourites (first in the game's map lists too), a random pick; details with the numbered start
+  positions, QUICK BATTLE (your side against the opponents you choose), SET UP SKIRMISH and EDIT
+  A COPY; map archives imported in a click.
 - **Skins**: every skin on your units; use it for your army or the enemy; **make your own** in the
   editor (a pattern from tiles in your colours, palettes, finish and weathering, pictures of your
   own on the armour, all live, with undo) and share `.taskin` packs ([guide](docs/UNIT_SKINS.md)).

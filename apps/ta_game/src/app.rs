@@ -1801,7 +1801,15 @@ impl State {
         let (setup, mut screen) = match (&args.map, mission_setup) {
             (_, Some(setup)) => (setup, Screen::Playing),
             (Some(map), None) => {
-                let mut duel = GameSetup::duel(map);
+                // (The launcher's QUICK BATTLE: the commander's side, the opponents it asked for
+                // and a seed of its own; the same duel every time without them, for captures.)
+                let mut duel = if args.quick_battle() {
+                    let found = assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(map.trim()));
+                    let spots: Vec<(f32, f32)> = found.and_then(|m| m.info.schemas.first()).map(|s| s.start_positions.iter().map(|&(_, x, z)| (x, z)).collect()).unwrap_or_default();
+                    crate::setup::QuickBattle::from_args(&args).setup(map, &crate::setup::side_choices(&assets.data), found.map_or(2, |m| m.start_positions), &spots)
+                } else {
+                    GameSetup::duel(map)
+                };
                 duel.rules.unit_limit = settings.gameplay.unit_limit;
                 // Captures: `TA_TRUE_SIGHT=1` plays it with TA's "true" line of sight;
                 // `TA_MUTATORS=no_rush=5,resources=8` with a skirmish's mutators.
@@ -2383,8 +2391,12 @@ impl State {
         if args.open_skirmish || args.skirmish_map.is_some() {
             menu.open_skirmish();
         }
-        if args.open_campaign {
-            if let Some(c) = assets.campaigns.first() {
+        if let Some(wanted) = &args.open_campaign {
+            // (The campaign named, by its id or title: one of its maps' OPEN THE CAMPAIGN; else
+            // the first.)
+            let wanted = wanted.trim();
+            let named = assets.campaigns.iter().find(|c| !wanted.is_empty() && (c.id.eq_ignore_ascii_case(wanted) || c.title.eq_ignore_ascii_case(wanted)));
+            if let Some(c) = named.or(assets.campaigns.first()) {
                 let id = c.id.clone();
                 menu.campaign.select(&assets, &id, ta_config::CampaignProgress::load().unlocked(&id));
             }

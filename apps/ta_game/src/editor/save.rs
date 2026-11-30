@@ -36,27 +36,17 @@ pub fn file_stem(name: &str) -> String {
 }
 
 /// Stable across saves and distinct for names that share an ASCII slug (including
-/// entirely non-Latin names). Existing editor folders retain their previous IDs.
+/// entirely non-Latin names). Existing editor folders retain their previous IDs. (The rule is
+/// `ta_vfs`'s, which the launcher shares to know the editor's maps.)
 pub fn mod_id(stem: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(stem.to_lowercase().as_bytes());
-    let suffix: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{}-{suffix}", legacy_mod_id(stem))
+    ta_vfs::package::editor_mod_id(stem)
 }
 
 fn legacy_mod_id(stem: &str) -> String {
-    let mut id = String::from("map-");
-    for c in stem.chars() {
-        if c.is_ascii_alphanumeric() {
-            id.push(c.to_ascii_lowercase());
-        } else if !id.ends_with('-') {
-            id.push('-');
-        }
-    }
-    id.trim_end_matches('-').to_string()
+    ta_vfs::package::legacy_editor_mod_id(stem)
 }
 
-const EDITOR_HEADER: &str = "# Written by the TA Reborn map editor.";
+const EDITOR_HEADER: &str = ta_vfs::package::EDITOR_MANIFEST_HEADER;
 
 fn is_link(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)] { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x400 != 0 }

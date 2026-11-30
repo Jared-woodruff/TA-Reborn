@@ -1048,7 +1048,7 @@ mod tests {
         let vfs = std::sync::Arc::new(ta_vfs::Vfs::new());
         let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
         let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
-        let map = crate::setup::MapEntry { name: "ten-starts".into(), title: "Ten starts".into(), description: String::new(), planet: String::new(), size: String::new(), start_positions: 10, origin: Default::default(), info: Default::default() };
+        let map = crate::setup::MapEntry { name: "ten-starts".into(), title: "Ten starts".into(), description: String::new(), planet: String::new(), size: String::new(), start_positions: 10, origin: Default::default(), info: Default::default(), favourite: false };
         let host = Assets { vfs, data, types, maps: vec![map.clone()], selectable_maps: vec![map], campaigns: Vec::new(), data_hash: 7, compatibility: Default::default(), mods: Default::default() };
         let mut client = host.clone();
         client.selectable_maps.clear(); // this client deactivated the host's chosen map

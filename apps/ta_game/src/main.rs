@@ -123,6 +123,22 @@ pub struct Args {
     /// Coast"), skipping the intro and menu.
     #[arg(long)]
     pub map: Option<String>,
+    /// With --map: the player's side (ARM, CORE, or another of the game data's), as the
+    /// launcher's QUICK BATTLE gives the commander's allegiance; ARM when left out.
+    #[arg(long, requires = "map", value_name = "SIDE")]
+    pub side: Option<String>,
+    /// With --map: how many computer players the player faces, allied against them (one when
+    /// left out; at most the map's start positions less the player's).
+    #[arg(long, requires = "map", value_name = "N")]
+    pub opponents: Option<usize>,
+    /// With --map: how well the computer players play: easy, normal (when left out) or hard.
+    #[arg(long, requires = "map", value_name = "LEVEL", value_parser = ["easy", "normal", "hard"])]
+    pub difficulty: Option<String>,
+    /// With --map: the battle's seed (where the players start, and every chance in it), as the
+    /// launcher's QUICK BATTLE draws a new one for each battle. With none of these four, --map
+    /// plays the same duel every time (captures).
+    #[arg(long, requires = "map", value_name = "N")]
+    pub seed: Option<u64>,
     /// Plays the benchmark (its scenes and tests, measured), writes its report to this file and
     /// closes: the launcher's BENCHMARK.
     #[arg(long, value_name = "FILE")]
@@ -141,9 +157,10 @@ pub struct Args {
     /// "Coast To Coast"): the launcher's SET UP SKIRMISH.
     #[arg(long, value_name = "MAP")]
     pub skirmish_map: Option<String>,
-    /// Open the campaign page directly (for captures and testing).
-    #[arg(long, hide = true)]
-    pub open_campaign: bool,
+    /// Open the campaign page directly, at this campaign (its id or title) or the first: the
+    /// launcher's OPEN THE CAMPAIGN, for a campaign's map.
+    #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "", value_name = "CAMPAIGN")]
+    pub open_campaign: Option<String>,
     /// Start a campaign mission directly: "<campaign>:<mission index>", e.g. "arm campaign:0".
     #[arg(long)]
     pub mission: Option<String>,
@@ -277,6 +294,12 @@ impl Args {
     /// a native dialog that would leave their parent waiting for the process forever.
     fn unattended(&self) -> bool {
         self.screenshot.is_some() || self.net_check_tick.is_some() || self.auto_start.is_some() || self.benchmark.is_some()
+    }
+
+    /// `--map` with the player's side, opponents, their difficulty or a seed: a battle set up as
+    /// the launcher's QUICK BATTLE sets it up, not the same duel every time.
+    pub fn quick_battle(&self) -> bool {
+        self.side.is_some() || self.opponents.is_some() || self.difficulty.is_some() || self.seed.is_some()
     }
 
     fn resolve_record_file(&mut self) -> Result<()> {
@@ -642,6 +665,22 @@ mod startup_tests {
         assert!(describe_mod_problem(&ModError::Missing("mymod".into()), &[], &[]).contains("not installed"));
         let text = describe_mod_problem(&ModError::Unreadable { id: "pack".into(), message: "bad header".into() }, &[], &[]);
         assert!(text.contains("could not be read") && text.contains("bad header"), "{text}");
+    }
+
+    /// The launcher's QUICK BATTLE: the side, the opponents, their difficulty and a seed, each with
+    /// `--map` only; `--map` alone stays the same duel. OPEN THE CAMPAIGN names its campaign, or
+    /// none (the first, as the Play page opens it).
+    #[test]
+    fn a_quick_battle_is_asked_for_with_the_map_and_the_campaign_page_by_name() {
+        let args = Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--side", "CORE", "--opponents", "2", "--difficulty", "hard", "--seed", "1234"]).unwrap();
+        assert!(args.quick_battle());
+        assert_eq!((args.side.as_deref(), args.opponents, args.difficulty.as_deref(), args.seed), (Some("CORE"), Some(2), Some("hard"), Some(1234)));
+        assert!(!Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast"]).unwrap().quick_battle(), "--map alone is the duel of the captures");
+        assert!(Args::try_parse_from(["ta-reborn", "--side", "CORE"]).is_err(), "only with a map");
+        assert!(Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--difficulty", "brutal"]).is_err());
+        assert_eq!(Args::try_parse_from(["ta-reborn", "--skip-intro", "--open-campaign"]).unwrap().open_campaign.as_deref(), Some(""));
+        assert_eq!(Args::try_parse_from(["ta-reborn", "--open-campaign", "core campaign", "--skip-intro"]).unwrap().open_campaign.as_deref(), Some("core campaign"));
+        assert_eq!(Args::try_parse_from(["ta-reborn"]).unwrap().open_campaign, None);
     }
 
     #[test]

@@ -580,6 +580,62 @@ impl GameSetup {
     }
 }
 
+/// The launcher's QUICK BATTLE (`--map` with `--side`, `--opponents`, `--difficulty`, `--seed`):
+/// the player on their commander's side against computer players allied on another, starting
+/// where the seed puts them. Chosen once, as the battle is set up: the battle itself plays as
+/// any other, the same on every replay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuickBattle {
+    /// The player's side, a key of [`side_choices`] (another key, or none, is the first side).
+    pub side: String,
+    pub opponents: usize,
+    pub difficulty: ta_ai::Difficulty,
+    pub seed: u64,
+}
+
+impl QuickBattle {
+    /// What the command line asks for: a duel against a Normal computer player on Arm's side
+    /// unless it says otherwise (the seed the duel's, unless one is given).
+    pub fn from_args(args: &crate::Args) -> QuickBattle {
+        let difficulty = match args.difficulty.as_deref() {
+            Some("easy") => ta_ai::Difficulty::Easy,
+            Some("hard") => ta_ai::Difficulty::Hard,
+            _ => ta_ai::Difficulty::Normal,
+        };
+        QuickBattle { side: args.side.clone().unwrap_or_else(|| "ARM".into()), opponents: args.opponents.unwrap_or(1), difficulty, seed: args.seed.unwrap_or(0xC0FFEE) }
+    }
+
+    /// The battle on `map`, whose `available` start positions are at `spots`; `sides` are the
+    /// game data's ([`side_choices`]). The player is first, in their side's colour (the first
+    /// side's blue, the others' red); the computer players, as many as the map has room for (one
+    /// at least, nine at most), on the first other side, each in a colour of its own, all one
+    /// team; everyone's start drawn from the seed (allies side by side where the spots are known).
+    pub fn setup(&self, map: &str, sides: &[SideChoice], available: usize, spots: &[(f32, f32)]) -> GameSetup {
+        let own = sides.iter().position(|s| s.key.eq_ignore_ascii_case(self.side.trim())).unwrap_or(0);
+        let other = if own == 0 { 1.min(sides.len().saturating_sub(1)) } else { 0 };
+        let key = |at: usize| sides.get(at).map_or_else(|| if at == 0 { "ARM".to_string() } else { "CORE".to_string() }, |s| s.key.clone());
+        let colour = |at: usize| at.min(1) as u8;
+        let mut colours = std::iter::once(colour(other)).chain(2..10).filter(|&c| c != colour(own));
+        let opponents = self.opponents.clamp(1, available.saturating_sub(1).clamp(1, 9));
+        let mut players = vec![SlotSetup { side: key(own), color: colour(own), controller: Controller::Human, start: 0, team: 0, name: String::new() }];
+        for start in 1..=opponents {
+            let color = colours.next().unwrap_or(start as u8);
+            players.push(SlotSetup { side: key(other), color, controller: Controller::ai(self.difficulty), start, team: 1, name: String::new() });
+        }
+        assign_starts(&mut players, available, self.seed, true, spots);
+        GameSetup {
+            map: map.to_string(),
+            players,
+            local_player: Some(0),
+            seed: self.seed,
+            mission: None,
+            rules: ta_sim::GameRules { random_starts: true, ..Default::default() },
+            conquest: None,
+            scenario: None,
+        }
+    }
+}
+
 /// Deals out start positions: in slot order, or with random starts `players` of the map's
 /// `available` positions drawn from `seed` (every peer draws the same). In a team game, where
 /// the map's start `spots` are known, allies take neighbouring spots and the teams spread round
@@ -678,16 +734,20 @@ pub struct MapEntry {
     /// Where it comes from (TA's own, an expansion's, TA Reborn's, Supreme Commander's, a mod's).
     pub origin: Origin,
     pub info: MapInfo,
+    /// One of the player's favourites (starred in the launcher's map library): the battles' map
+    /// lists put them first. Only in [`MapEntry::enabled_catalogue`]'s.
+    pub favourite: bool,
 }
 
 impl MapEntry {
     /// A profile can hide a particular source's map from new battle choices without
-    /// deleting data needed by campaigns, existing saves, or editing a copy.
+    /// deleting data needed by campaigns, existing saves, or editing a copy. Its favourites are
+    /// marked.
     pub fn enabled_catalogue(vfs: &Vfs, preferences: &ta_config::maps::Maps) -> Vec<MapEntry> {
         Self::catalogue(vfs).into_iter().filter(|entry| {
             vfs.origin(&format!("maps/{}.tnt", entry.name))
                 .is_none_or(|source| preferences.is_enabled(&source.layer, &entry.name))
-        }).collect()
+        }).map(|entry| MapEntry { favourite: preferences.is_favourite(&entry.name), ..entry }).collect()
     }
 
     /// Maps with at least two start positions, sorted by name. Campaign missions (which
@@ -720,6 +780,7 @@ impl MapEntry {
                 name: stem,
                 origin,
                 info,
+                favourite: false,
             });
         }
         out.sort_by_key(|m| m.title.to_ascii_lowercase());
@@ -731,6 +792,43 @@ impl MapEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// QUICK BATTLE: the player on their commander's side, in its colour; the opponents asked for
+    /// (as many as the map has room for) on the other side, allied, each in a colour of its own,
+    /// at the difficulty asked for; everyone's start drawn from the seed, the same seed the same
+    /// battle, another seed elsewhere.
+    #[test]
+    fn a_quick_battle_puts_the_commander_against_the_opponents_asked_for() {
+        let sides = ["ARM", "CORE"].map(|key| SideChoice { key: key.into(), label: key.into() });
+        let spots = [(100.0, 100.0), (900.0, 100.0), (900.0, 900.0), (100.0, 900.0)];
+        let quick = QuickBattle { side: "core".into(), opponents: 2, difficulty: ta_ai::Difficulty::Hard, seed: 77 };
+        let setup = quick.setup("Twin Lakes", &sides, 4, &spots);
+        let me = &setup.players[0];
+        assert_eq!((me.side.as_str(), me.color, me.controller, me.team), ("CORE", 1, Controller::Human, 0));
+        assert_eq!(setup.local_player, Some(0));
+        assert_eq!(setup.players.len(), 3);
+        for them in &setup.players[1..] {
+            assert_eq!((them.side.as_str(), them.controller, them.team), ("ARM", Controller::ai(ta_ai::Difficulty::Hard), 1));
+            assert_ne!(them.color, me.color);
+        }
+        assert_ne!(setup.players[1].color, setup.players[2].color);
+        let mut starts: Vec<usize> = setup.players.iter().map(|p| p.start).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        assert!(starts.len() == 3 && starts.iter().all(|&s| s < 4), "{starts:?}");
+        assert_eq!(setup.seed, 77);
+        assert!(setup.rules.random_starts);
+        let seats = |setup: &GameSetup| setup.players.iter().map(|p| (p.side.clone(), p.color, p.start, p.team)).collect::<Vec<_>>();
+        assert_eq!(seats(&quick.setup("Twin Lakes", &sides, 4, &spots)), seats(&setup), "the same seed, the same battle");
+        let places: std::collections::BTreeSet<Vec<usize>> = (0..16).map(|seed| QuickBattle { seed, ..quick.clone() }.setup("Twin Lakes", &sides, 4, &spots).players.iter().map(|p| p.start).collect()).collect();
+        assert!(places.len() > 1, "a new seed, new starts");
+        // As many as the map has room for, one at least; an Arm commander (or an unknown side)
+        // against Core, in blue.
+        let crowded = QuickBattle { side: "ARM".into(), opponents: 7, difficulty: ta_ai::Difficulty::Easy, seed: 1 }.setup("Duel", &sides, 2, &spots[..2]);
+        assert_eq!(crowded.players.iter().map(|p| (p.side.as_str(), p.color)).collect::<Vec<_>>(), [("ARM", 0), ("CORE", 1)]);
+        let none = QuickBattle { side: "TAL".into(), opponents: 0, difficulty: ta_ai::Difficulty::Normal, seed: 1 }.setup("Duel", &sides, 2, &[]);
+        assert_eq!(none.players.iter().map(|p| p.side.as_str()).collect::<Vec<_>>(), ["ARM", "CORE"]);
+    }
 
     #[test]
     fn disabled_source_maps_leave_saved_game_and_editor_data_available() {
@@ -751,6 +849,11 @@ mod tests {
         assert_eq!(vfs.read("maps/moon.tnt").unwrap(), b"terrain is still mounted", "saved games and editing retain terrain");
         preferences.set_enabled("changed", "moon", true);
         assert_eq!(MapEntry::enabled_catalogue(&vfs, &preferences).len(), 1);
+        // (A map starred in the launcher is one of the battles' favourites, whatever its source.)
+        assert!(!MapEntry::enabled_catalogue(&vfs, &preferences)[0].favourite);
+        preferences.set_favourite("Moon", true);
+        assert!(MapEntry::enabled_catalogue(&vfs, &preferences)[0].favourite);
+        assert!(!MapEntry::catalogue(&vfs)[0].favourite, "the authoritative list is everyone's");
         drop(vfs); std::fs::remove_dir_all(root).unwrap();
     }
 

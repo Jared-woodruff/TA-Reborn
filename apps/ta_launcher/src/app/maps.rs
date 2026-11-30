@@ -65,19 +65,60 @@ impl LauncherApp {
         if self.maps.loaded_for.as_ref() != Some(&key) || self.maps.needs_scan {
             self.maps.loaded_for = Some(key);
             self.maps.scan(Request { game_dir, builtin: ta_vfs::builtin_dir(),
-                mods: self.mods.mods.iter().map(|entry| entry.info.clone()).collect(), enabled: self.config.mods.enabled.clone() });
+                mods: self.mods.mods.iter().map(|entry| entry.info.clone()).collect(), enabled: self.config.mods.enabled.clone(),
+                user_mods: Some(self.store.dir().join("mods")) });
+        }
+        // (A map just imported, or one a capture names, chosen once the maps are looked through.)
+        self.maps.choose_wanted(&self.config.maps);
+    }
+
+    /// The commander's allegiance: the side their quick battles are fought on (Arm, with no
+    /// commander).
+    pub(crate) fn allegiance(&self) -> ta_config::profiles::Allegiance {
+        self.profiles.active.as_ref().map_or(ta_config::profiles::Allegiance::Arm, |profile| profile.allegiance)
+    }
+
+    /// The game's arguments for a quick battle on the map `stem` (`starts` start positions):
+    /// the commander's side, the opponents and their difficulty as QUICK BATTLE's ▾ has them, and
+    /// a seed of its own (drawn now: the battle is then played out from it, as a replay is).
+    pub(crate) fn quick_battle_args(&self, stem: &str, starts: usize) -> Vec<std::ffi::OsString> {
+        let side = self.allegiance().label();
+        let quick = &self.config.maps.quick_battle;
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64 ^ u64::from(std::process::id()) << 32);
+        ["--map", stem, "--side", side, "--opponents", &quick.opponents_on(starts).to_string(), "--difficulty", quick.level(), "--seed", &seed.to_string()]
+            .into_iter().map(Into::into).collect()
+    }
+
+    /// What the game is started with for `action` on a map (a quick battle, its skirmish page,
+    /// the editor, its campaign), if it can be: the map there to be played or edited.
+    pub(crate) fn map_launch(&self, action: &Action) -> Option<Vec<std::ffi::OsString>> {
+        let key = match action { Action::Edit(key) | Action::Play(key) | Action::Skirmish(key) | Action::Campaign(key) => key, _ => return None };
+        let entry = self.maps.catalogue.entries.iter().find(|entry| entry.key == *key)?;
+        if self.maps.busy() { return None; }
+        let stem = entry.stem.clone();
+        match action {
+            // (Its campaign's page: the mission played from there.)
+            Action::Campaign(_) => (entry.campaign && entry.active)
+                .then(|| vec!["--skip-intro".into(), "--open-campaign".into(), entry.campaign_of.clone().unwrap_or_default().into()]),
+            // (A map whose terrain could not be read is neither played nor edited.)
+            _ if !entry.active || entry.shadowed || entry.unreadable.is_some() => None,
+            Action::Edit(_) => Some(vec!["--editor".into(), stem.into()]),
+            _ if !entry.available(&self.config.maps) => None,
+            // (The skirmish page straight away, as the editor and a battle open.)
+            Action::Skirmish(_) => Some(vec!["--skirmish-map".into(), stem.into(), "--skip-intro".into()]),
+            _ => Some(self.quick_battle_args(&stem, entry.players)),
         }
     }
 
     pub(super) fn maps_action(&mut self, action: Action, frame: &eframe::Frame) {
-        let (edit, skirmish) = (matches!(&action, Action::Edit(_)), matches!(&action, Action::Skirmish(_)));
         match action {
             Action::Rescan => { self.refresh_mods(); self.rescan_maps(); }
             Action::Browse => {
                 if self.maps.busy() || self.installer.busy() || self.game_running() { return; }
-                if let Some(path) = rfd::FileDialog::new().set_title(ta_ui::i18n::t("Import map archive"))
-                    .add_filter(ta_ui::i18n::t("Map archives"), &["ufo", "hpi", "ccx", "gp3", "gpf", "zip", "7z", "rar"]).set_parent(frame).pick_file() {
-                    self.maps_action(Action::Import(path), frame);
+                // (Several at once: each imported in turn.)
+                if let Some(paths) = rfd::FileDialog::new().set_title(ta_ui::i18n::t("Import map archives"))
+                    .add_filter(ta_ui::i18n::t("Map archives"), &["ufo", "hpi", "ccx", "gp3", "gpf", "zip", "7z", "rar"]).set_parent(frame).pick_files() {
+                    for path in paths { self.maps_action(Action::Import(path), frame); }
                 }
             }
             Action::Import(path) => {
@@ -105,13 +146,17 @@ impl LauncherApp {
                     self.config.maps.set_favourite(&entry.stem, favourite);
                 }
             }
-            Action::Edit(key) | Action::Play(key) | Action::Skirmish(key) => {
-                let Some(entry) = self.maps.catalogue.entries.iter().find(|entry| entry.key == key) else { return; };
-                // (A map whose terrain could not be read is neither played nor edited.)
-                if !entry.active || entry.shadowed || entry.unreadable.is_some() || !edit && !entry.available(&self.config.maps) || self.maps.busy() { return; }
-                let stem = entry.stem.clone();
-                let option = if edit { "--editor" } else if skirmish { "--skirmish-map" } else { "--map" };
-                self.play(&[option.into(), stem.into()]);
+            Action::Edit(_) | Action::Play(_) | Action::Skirmish(_) | Action::Campaign(_) => {
+                if let Some(args) = self.map_launch(&action) { self.play(&args); }
+            }
+            Action::Surprise => {
+                if self.maps.busy() || self.game_running() { return; }
+                if let Some(key) = self.maps.surprise(&self.config.maps) {
+                    self.maps_action(Action::Play(key), frame);
+                }
+            }
+            Action::Show(key) => {
+                if self.maps.catalogue.entries.iter().any(|entry| entry.key == key) { self.maps.choose(key, &self.config.maps); }
             }
             Action::New => {
                 if !self.maps.busy() { self.play(&["--editor".into()]); }
@@ -125,7 +170,10 @@ impl LauncherApp {
                 self.show_mod_details(&layer);
             }
             Action::RemovePack(layer) => {
-                if layer.starts_with("map-pack-") { self.actions.push(super::Action::Uninstall(layer)); }
+                // (An imported map pack, or a map of the player's own: no other mod is removed here.)
+                if self.maps.catalogue.entries.iter().any(|entry| entry.layer == layer && entry.removable()) {
+                    self.actions.push(super::Action::Uninstall(layer));
+                }
             }
         }
     }
@@ -212,7 +260,7 @@ mod tests {
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
         app.skins.shutdown();
         assert_eq!(app.profiles.active.as_ref().unwrap().id, first.id);
-        app.maps.scan(Request { game_dir: None, builtin: None, mods: Vec::new(), enabled: Vec::new() });
+        app.maps.scan(Request { game_dir: None, builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None });
         assert!(app.maps.busy(), "a dropped archive may arrive while initial map discovery is active");
         app.maps_action(Action::Import(input.clone()), &eframe::Frame::_new_kittest());
         assert!(app.maps.importing());
@@ -237,6 +285,45 @@ mod tests {
         assert!(app.mods.get(&id).is_some(), "map installation is shared, profile preferences are separate");
         app.skins.shutdown(); drop(app); drop(profiles);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// What the game is started with for a map: a quick battle is the commander's side against
+    /// the opponents asked for (as many as the map has room for), on a seed of its own each time;
+    /// SET UP SKIRMISH goes straight to the skirmish page (no intro), OPEN THE CAMPAIGN to the
+    /// map's campaign, the editor on the map; none where the map cannot be.
+    #[test]
+    fn a_maps_battles_start_as_asked() {
+        let root = temp("launch");
+        let root = std::fs::canonicalize(root).unwrap();
+        let profiles = ProfileStore::open(root.clone()).unwrap();
+        let core = profiles.create("Kestrel", Allegiance::Core, None, &Default::default()).unwrap();
+        profiles.select(&core.id).unwrap();
+        let (_ctx, mut app) = launcher(&root);
+        assert_eq!(app.allegiance(), Allegiance::Core);
+        let source = root.join("source");
+        crate::maps::tests::sample_catalogue(&root);
+        std::fs::create_dir_all(source.join("camps")).unwrap();
+        std::fs::write(source.join("camps/core.tdf"), "[HEADER]{campaignside=CORE;}[MISSION0]{missionfile=ac01.ota;missionname=First Mission;}").unwrap();
+        std::fs::copy(source.join("maps/coast.tnt"), source.join("maps/ac01.tnt")).unwrap();
+        std::fs::copy(source.join("maps/coast.ota"), source.join("maps/ac01.ota")).unwrap();
+        app.maps.catalogue = crate::maps::scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
+        let key = |stem: &str| ta_config::maps::Maps::key("base", stem);
+        let words = |args: Option<Vec<std::ffi::OsString>>| args.map(|args| args.into_iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>());
+        app.config.maps.quick_battle = ta_config::maps::QuickBattle { opponents: 5, difficulty: "hard".into() };
+        let battle = words(app.map_launch(&Action::Play(key("coast")))).expect("a quick battle");
+        assert_eq!(battle[..9], ["--map", "coast", "--side", "CORE", "--opponents", "1", "--difficulty", "hard", "--seed"], "as many as the map's two starts have room for");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let again = words(app.map_launch(&Action::Play(key("coast")))).unwrap();
+        assert_ne!(battle[9], again[9], "a seed of its own each battle");
+        assert_eq!(words(app.map_launch(&Action::Skirmish(key("coast")))).unwrap(), ["--skirmish-map", "coast", "--skip-intro"]);
+        assert_eq!(words(app.map_launch(&Action::Edit(key("coast")))).unwrap(), ["--editor", "coast"]);
+        assert_eq!(words(app.map_launch(&Action::Campaign(key("ac01")))).unwrap(), ["--skip-intro", "--open-campaign", "core"]);
+        assert_eq!(words(app.map_launch(&Action::Play(key("ac01")))), None, "a campaign's map is played through its campaign");
+        assert_eq!(words(app.map_launch(&Action::Campaign(key("coast")))), None);
+        app.config.maps.set_enabled("base", "coast", false);
+        assert_eq!(words(app.map_launch(&Action::Play(key("coast")))), None, "hidden from battles");
+        app.skins.shutdown(); drop(app); drop(profiles);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn temp(name: &str) -> std::path::PathBuf {

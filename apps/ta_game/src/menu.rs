@@ -1694,14 +1694,15 @@ impl Menu {
                                     self.map_choice.clear();
                                 }
                             }
-                            let by_origin = self.map_choice.order == crate::map_list::Order::Origin;
-                            let mut origin = None;
-                            for &i in &shown {
+                            // (The favourites first under their heading; put in order by origin,
+                            // each origin's name over its maps.)
+                            let (headings, counts) = self.map_choice.headings(maps, &shown);
+                            let mut last = None;
+                            for (at, &i) in shown.iter().enumerate() {
                                 let m = &maps[i];
-                                // (Put in order by origin: each origin's name over its maps.)
-                                if by_origin && origin != Some(m.origin) {
-                                    origin = Some(m.origin);
-                                    crate::map_list::heading(ui, m.origin, shown.iter().filter(|&&j| maps[j].origin == m.origin).count());
+                                if let Some(heading) = headings[at].filter(|heading| last != Some(*heading)) {
+                                    last = Some(heading);
+                                    crate::map_list::heading(ui, heading, counts.iter().find(|(h, _)| *h == heading).map_or(0, |(_, n)| *n));
                                 }
                                 let players = RichText::new(format!("{}P", m.start_positions)).font(strong(11.5));
                                 let row = crate::map_list::row(ui, m, i == self.selected_map, players);
