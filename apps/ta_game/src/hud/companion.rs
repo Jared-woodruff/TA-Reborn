@@ -1,13 +1,14 @@
 //! The companion screen's page (its window is `companion.rs`'s): the battle's map at the size of
 //! the screen, beside the intel a commander keeps glancing at. Across the top, the map's name,
 //! the battle's clock and pace and whose battle it is. The map is the minimap's, as large as the
-//! screen has room for: the units, the fog, the view's footprint, attacks and pings; a click looks
-//! there, a right-click sends the selection, Alt+click pings. Beside it: the economy's charts and
-//! what is being built; the forces by group (a click selects them); the factories, what each
-//! makes and how far along, the idle ones first, and the idle constructors (a click on a factory
-//! selects it and looks, NEXT the next idle constructor); the battle's events, newest first, an
-//! attack's with LOOK. Watching (a replay, spectating), the players head to head in place of the
-//! factories. Outside a battle, a card says what will be there.
+//! screen has room for (`companion_map.rs`): the units, the fog, the view's footprint, attacks and
+//! pings; a click looks there, a right-click sends the selection, Alt+click pings. Beside it: the
+//! economy's charts and what is being built; the forces by group (a click selects them); the
+//! factories, what each makes and how far along, the idle ones first, and the idle constructors (a
+//! click on a factory selects it and looks, NEXT the next idle constructor); the battle's events,
+//! newest first, an attack's with LOOK. Watching (a replay, spectating), the players head to head
+//! in place of the factories (`companion_watch.rs`). Outside a battle, and while a saved game
+//! catches up with its battle, a card (`companion_cards.rs`).
 //!
 //! The page is the HUD's own panels drawn again in the companion's interface: a second `Hud`,
 //! whose pictures and skin are loaded there.
@@ -18,8 +19,9 @@ use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal;
 use ta_vfs::Vfs;
 
+use super::companion_cards::CompanionView;
 use super::deck::{force_list, section};
-use super::{Hud};
+use super::Hud;
 use crate::game::Game;
 use crate::minimap::Minimap;
 use crate::theme::*;
@@ -36,14 +38,13 @@ const ROW: f32 = 30.0;
 const EVENT_ROW: f32 = 22.0;
 
 impl Hud {
-    /// The companion screen's page in `ui` (the whole of its window): the battle's, or outside
-    /// one (`waiting`, with the key that opens and closes it) a card saying what will be there.
-    pub fn companion_page(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut Minimap, waiting: Option<&str>) {
+    /// The companion screen's page in `ui` (the whole of its window): the battle's, or the card
+    /// `view` calls for (outside a battle, or while one cannot be shown).
+    pub fn companion_page(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut Minimap, view: CompanionView) {
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
         ui.painter().rect_filled(screen, 0.0, Color32::from_rgb(10, 11, 12));
-        if let Some(key) = waiting {
-            waiting_card(ui, screen, key);
+        if super::companion_cards::card(ui, screen, view, game) {
             return;
         }
         let side = game.sim.players.get(game.hud_player() as usize).map_or("", |p| p.side.as_str());
@@ -58,8 +59,7 @@ impl Hud {
         // (The map's plate: the map drawn as large as it may be, and its legend under it. The
         // plates take what the map leaves filling the page's height, two columns of them at
         // least where a map of 40% of the width leaves room for two, else one.)
-        let legend = 18.0;
-        let chrome = legend + 2.0 * PAD + 6.0;
+        let chrome = super::companion_map::LEGEND + 2.0 * PAD + 6.0;
         let map_wanted = (page.height() - chrome) / aspect.max(0.2) + 2.0 * PAD;
         let least = 2.0 * COLUMN_LEAST + GAP;
         let two = page.width() - least - GAP >= page.width() * 0.4;
@@ -71,14 +71,8 @@ impl Hud {
         let events_under = page.height() - map_height - GAP >= 100.0;
         let map = Rect::from_min_size(page.min, vec2(map_room, if events_under { map_height } else { page.height() }));
         let rest = Rect::from_min_max(pos2(map.right() + GAP, page.top()), page.max);
-        self.companion_plate(ui, map, true, |_, ui| {
-            let room = ui.available_rect_before_wrap();
-            let mut inner = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(room.min, vec2(room.width(), room.height() - legend))));
-            let drawn = minimap.draw(&mut inner, game, camera, room.width(), room.height() - legend);
-            ui.painter().add(crate::hud_skin::bezel(drawn, 4.0, true));
-            ui.painter().text(pos2(room.center().x, room.bottom() - 2.0), Align2::CENTER_BOTTOM, t("Click: look · Right-click: send the selection · Alt+click: ping"), body(11.5), pal().steel);
-        });
-        let watching = game.spectator || game.playback.is_some();
+        let watching = super::companion_watch::watching(game);
+        self.companion_plate(ui, map, true, |hud, ui| hud.companion_map(ui, vfs, game, camera, minimap, watching));
         // The columns of plates: (what, its share of its column's height).
         let mut first = Vec::new();
         let mut second = Vec::new();
@@ -152,65 +146,6 @@ impl Hud {
             ui.add_space(6.0);
         }
         self.economy_charts(ui, &ctx, vfs, game, 96.0);
-    }
-
-    /// The players (a replay, spectating): a card each, their colour, name and side and their
-    /// army's worth (a bar against the largest) over what they make a second, their units and
-    /// kills and what their factories build.
-    fn players_plate(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &Game) {
-        section(ui, "PLAYERS");
-        let ctx = ui.ctx().clone();
-        let players = super::cast::standings(game);
-        let playing: Vec<&super::cast::Standing> = players.iter().filter(|s| game.setup.players.get(s.player as usize).is_some()).collect();
-        let most = playing.iter().map(|s| s.army).fold(1.0f32, f32::max);
-        let width = ui.available_width();
-        let card = 46.0;
-        let fit = ((ui.available_height() + 4.0) / (card + 4.0)).floor().max(1.0) as usize;
-        ui.spacing_mut().item_spacing.y = 4.0;
-        for s in playing.iter().take(fit) {
-            let pics: Vec<(Option<super::UnitPic>, f32)> = s.making.iter().take(3).map(|&(kind, done)| (self.unit_pic_of(&ctx, vfs, game, kind, 18.0, s.player), done)).collect();
-            let (rect, _) = ui.allocate_exact_size(vec2(width, card), Sense::hover());
-            let p = ui.painter();
-            p.rect_filled(rect, 3.0, Color32::from_black_alpha(70));
-            p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, card - 8.0)), 1.5, s.colour);
-            let top = rect.top() + 13.0;
-            let name_colour = if s.defeated { pal().steel_dim } else { super::cast::readable(s.colour) };
-            let name = p.layout_no_wrap(s.name.clone(), strong(13.5), name_colour);
-            let name_width = name.size().x;
-            p.galley(pos2(rect.left() + 12.0, top - name.size().y / 2.0), name, Color32::WHITE);
-            p.text(pos2(rect.left() + 18.0 + name_width, top + 1.0), Align2::LEFT_CENTER, &s.side, strong(10.0), pal().steel);
-            p.text(pos2(rect.right() - 8.0, top), Align2::RIGHT_CENTER, grouped(s.army), strong(13.0), pal().text_bright);
-            // The army's worth against the largest, under the name.
-            let bar = Rect::from_min_max(pos2(rect.left() + 12.0, top + 9.0), pos2(rect.right() - 8.0, top + 12.0));
-            p.rect_filled(bar, 1.0, pal().inset);
-            p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * (s.army / most).clamp(0.0, 1.0), bar.height())), 1.0, s.colour);
-            let line = rect.bottom() - 11.0;
-            let mut x = rect.left() + 12.0;
-            for (text, colour) in [(format!("+{:.1}", s.metal), pal().metal_bar), (format!("+{:.0}", s.energy), pal().energy_bar), (tf("{count} units", &[("count", &s.units)]), pal().text), (tf("{count} kills", &[("count", &s.kills)]), pal().accent)] {
-                let g = p.layout_no_wrap(text, strong(11.0), colour);
-                let w = g.size().x;
-                p.galley(pos2(x, line - g.size().y / 2.0), g, colour);
-                x += w + 10.0;
-            }
-            let mut px = rect.right() - 8.0 - 18.0;
-            for (pic, done) in pics.iter().rev() {
-                if px < x {
-                    break;
-                }
-                let r = Rect::from_min_size(pos2(px, line - 9.0), vec2(18.0, 18.0));
-                match pic {
-                    Some(pic) => pic.paint(p, r, Color32::WHITE),
-                    None => {
-                        p.rect_filled(r, 2.0, pal().inset);
-                    }
-                }
-                p.rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() - 2.0), vec2(r.width() * done, 2.0)), 0.0, pal().good);
-                px -= 21.0;
-            }
-        }
-        if playing.len() > fit {
-            ui.label(RichText::new(tf("{count} more", &[("count", &(playing.len() - fit))])).font(body(11.5)).color(pal().steel));
-        }
     }
 
     /// The factories, what each makes and how far along (the idle first), a click on one
@@ -313,11 +248,6 @@ impl Hud {
     }
 }
 
-/// 12,345.
-fn grouped(v: f32) -> String {
-    ta_ui::i18n::grouped(v.max(0.0).round() as u64)
-}
-
 /// What the page shows of the battle in a plate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plate {
@@ -409,25 +339,24 @@ fn lit_brass(colour: Color32) -> Color32 {
     retinted(colour, AMBER_DEEP, pal().accent_deep)
 }
 
-/// Outside a battle: the emblem, the screen's name, and what will be there.
-fn waiting_card(ui: &mut egui::Ui, screen: Rect, key: &str) {
-    let ctx = ui.ctx().clone();
-    let id = egui::Id::new("companion_emblem");
-    let emblem = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-        let image = egui::ColorImage::from_rgba_unmultiplied([128, 128], &ta_ui::icon::emblem_rgba(128));
-        let texture = ctx.load_texture("companion_emblem", image, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
-        texture
-    });
-    let p = ui.painter();
-    let mid = screen.center();
-    let band = Rect::from_center_size(mid, vec2(screen.width(), 150.0));
-    p.image(emblem.id(), Rect::from_center_size(pos2(mid.x, band.top() - 62.0), vec2(96.0, 96.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    p.rect_filled(band, 0.0, Color32::from_rgb(18, 19, 20));
-    for y in [band.top(), band.bottom()] {
-        p.hline((mid.x - 260.0)..=(mid.x + 260.0), y, Stroke::new(1.0, pal().accent.gamma_multiply(0.5)));
+/// The interface's zoom on a companion screen `width` by `height` physical pixels, `scale` of
+/// them a point on its display: its page laid out on 600 points high (or 1,024 wide), as the
+/// battle's interface is.
+pub fn companion_zoom(width: f32, height: f32, scale: f32) -> f32 {
+    let native = scale.max(0.5);
+    (width / native / 1024.0).min(height / native / 600.0).clamp(0.6, 4.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_is_laid_out_on_six_hundred_points_high() {
+        assert!((companion_zoom(1920.0, 1080.0, 1.0) - 1.8).abs() < 1e-4);
+        assert!((companion_zoom(3840.0, 2160.0, 2.0) - 1.8).abs() < 1e-4, "the display's own scale taken out");
+        assert!((companion_zoom(1080.0, 1920.0, 1.0) - 1080.0 / 1024.0).abs() < 1e-4, "or 1,024 wide, standing up");
+        assert_eq!(companion_zoom(320.0, 200.0, 1.0), 0.6, "never smaller than this");
+        assert_eq!(companion_zoom(8000.0, 8000.0, 0.1), 4.0, "nor larger");
     }
-    p.text(pos2(mid.x, mid.y - 34.0), Align2::CENTER_CENTER, t("COMPANION SCREEN"), display(30.0), pal().accent);
-    p.text(pos2(mid.x, mid.y + 10.0), Align2::CENTER_CENTER, t("The battle's map and intel appear here when a battle begins"), body(15.0), pal().text);
-    p.text(pos2(mid.x, mid.y + 40.0), Align2::CENTER_CENTER, tf("{key} opens and closes this screen", &[("key", &key)]), body(13.0), pal().steel);
 }
