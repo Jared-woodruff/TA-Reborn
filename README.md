@@ -321,7 +321,8 @@ the economy by itself. And every key, command and habit of TA's is still there.
 - **Two cameras**: a modern 3D camera that turns and tilts, or TA's own top-down view (F5).
 - **The companion screen** (Alt+C) puts the battle's map at full size on a second display beside the
   economy, your forces, your factories and the battle's events; a click there looks or orders, and
-  it never takes the keyboard from the battle.
+  the battle's keys work whichever window has the keyboard. With one display, Alt+C shows it over
+  the battle.
 - Rebindable keys, left- or right-button orders, gamepads (the Steam Deck's too), colour-blind
   colours, interface scaling and reduced motion ([accessibility guide](docs/ACCESSIBILITY.md)).
 

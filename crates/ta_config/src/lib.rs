@@ -484,7 +484,7 @@ impl Keys {
         ("game_menu", "Menu: save, options, statistics", "F2"),
         ("screenshot", "Screenshot", "F12"),
         ("photo_mode", "Photo mode", "F11"),
-        ("companion", "Companion screen: the map and intel in a window of their own (on a second display)", "Alt+C"),
+        ("companion", "Companion screen: the map and intel on a second display (over the battle with one)", "Alt+C"),
         ("quit", "Quit", "F10"),
     ];
 
@@ -1523,6 +1523,13 @@ pub struct Gameplay {
     /// Battles open the companion screen (the map and intel) on a second display, when there
     /// is one.
     pub companion: bool,
+    /// The display the companion screen fills, by the name the system gives it (on Windows
+    /// `\\.\DISPLAY2`); "" (or one not there, or the battle's own): another display than the
+    /// battle's.
+    pub companion_display: String,
+    /// The player has been told once that a second display can show the companion screen (its
+    /// key), at a battle's start: not again.
+    pub companion_hint_shown: bool,
     /// What plays behind the title menu.
     pub menu_backdrop: MenuBackdrop,
     /// How the menus look.
@@ -1577,6 +1584,8 @@ impl Default for Gameplay {
             start_tips: true,
             coach_muted: Vec::new(),
             companion: false,
+            companion_display: String::new(),
+            companion_hint_shown: false,
             menu_backdrop: MenuBackdrop::Film,
             menu_theme: MenuTheme::Reborn,
         }
@@ -2786,6 +2795,22 @@ minimalist_first_person = true
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, config);
         assert!(!back.gameplay.start_tips && back.gameplay.coach_muted.len() == 2);
+    }
+
+    /// The companion screen's display, and the hint of its key once given, are kept; a settings
+    /// file from before them has the companion on another display than the battle's, and the
+    /// hint still to give.
+    #[test]
+    fn the_companion_screens_display_and_hint_are_kept() {
+        let mut config = Config::default();
+        config.gameplay.companion_display = r"\\.\DISPLAY2".into();
+        config.gameplay.companion_hint_shown = true;
+        let text = toml::to_string_pretty(&config).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.gameplay.companion_display, r"\\.\DISPLAY2");
+        assert!(back.gameplay.companion_hint_shown);
+        let old: Config = toml::from_str("[gameplay]\ncompanion = true\n").unwrap();
+        assert!(old.gameplay.companion && old.gameplay.companion_display.is_empty() && !old.gameplay.companion_hint_shown);
     }
 
     #[test]

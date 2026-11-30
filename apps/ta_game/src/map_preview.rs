@@ -20,6 +20,12 @@ pub struct Picture {
     pub area: (f32, f32),
 }
 
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Picture").field("area", &self.area).finish_non_exhaustive()
+    }
+}
+
 impl Picture {
     /// The picture's shape, width over height.
     pub fn aspect(&self) -> f32 {
@@ -44,24 +50,53 @@ fn cache(ctx: &egui::Context) -> Cache {
 
 /// The picture of map `name` for showing `long_side` points along its longer side.
 pub fn picture(ctx: &egui::Context, assets: &Assets, name: &str, long_side: f32) -> Option<Picture> {
-    // (In steps of 64 pixels: a page shown a little smaller or larger keeps its picture.)
-    let pixels = ((long_side * ctx.pixels_per_point() / 64.0).ceil() as u32 * 64).clamp(64, 2048);
+    kept(ctx, name, long_side, || Some((assets.vfs.read_opt(&format!("maps/{name}.tnt")).and_then(|b| TntMap::parse(&b).ok())?, assets.data.palette.clone())))
+}
+
+/// [`picture`], the map read and drawn on a worker from the first: none until it is drawn (where
+/// the frame must not wait for the map's file: a battle loading, on the companion screen).
+pub fn picture_soon(ctx: &egui::Context, assets: &Assets, name: &str, long_side: f32) -> Option<Picture> {
+    let pixels = pixels_for(ctx, long_side);
+    let cache = cache(ctx);
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = cache.entry((name.to_ascii_lowercase(), pixels)).or_insert_with(|| {
+        let (send, drawing) = std::sync::mpsc::channel();
+        let (vfs, palette, path, repaint) = (assets.vfs.clone(), assets.data.palette.clone(), format!("maps/{name}.tnt"), ctx.clone());
+        rayon::spawn(move || {
+            let Some(map) = vfs.read_opt(&path).and_then(|b| TntMap::parse(&b).ok()) else { return };
+            if send.send(ta_render::map_preview::render(&map, &palette, pixels)).is_ok() {
+                repaint.request_repaint();
+            }
+        });
+        Entry { picture: None, drawing: Some(drawing) }
+    });
+    drawn(ctx, entry, name, pixels)
+}
+
+/// [`picture`] of a map already read (`map`, named `name`: a battle's), in `palette`.
+pub fn picture_of(ctx: &egui::Context, name: &str, map: &TntMap, palette: &ta_formats::image::Palette, long_side: f32) -> Option<Picture> {
+    kept(ctx, name, long_side, || Some((map.clone(), palette.clone())))
+}
+
+/// The picture of map `name` as kept for `long_side` points, made the first time from the map
+/// and its palette as `read` gives them.
+fn kept(ctx: &egui::Context, name: &str, long_side: f32, read: impl FnOnce() -> Option<(TntMap, ta_formats::image::Palette)>) -> Option<Picture> {
+    let pixels = pixels_for(ctx, long_side);
     let key = (name.to_ascii_lowercase(), pixels);
     let cache = cache(ctx);
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
     let entry = cache.entry(key).or_insert_with(|| {
-        let Some(map) = assets.vfs.read_opt(&format!("maps/{name}.tnt")).and_then(|b| TntMap::parse(&b).ok()) else { return Entry::default() };
+        let Some((map, palette)) = read() else { return Entry::default() };
         // TA's minimap for now (the same ground), the picture drawn from the art meanwhile.
         let (aw, ah) = map.minimap_area_px();
         let mm = &map.minimap;
         let (w, h) = (mm.width.max(1) as usize, mm.height.max(1) as usize);
         // (Its pixels made up to that size: egui stops the game on a picture they do not fill.)
-        let mut rgba = mm.to_rgba(&assets.data.palette);
+        let mut rgba = mm.to_rgba(&palette);
         rgba.resize(w * h * 4, 0);
         let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
         let quick = Picture { texture: ctx.load_texture(format!("map-minimap-{name}"), image, egui::TextureOptions::LINEAR), area: (aw as f32, ah as f32) };
         let (send, drawing) = std::sync::mpsc::channel();
-        let palette = assets.data.palette.clone();
         let repaint = ctx.clone();
         rayon::spawn(move || {
             if send.send(ta_render::map_preview::render(&map, &palette, pixels)).is_ok() {
@@ -70,6 +105,17 @@ pub fn picture(ctx: &egui::Context, assets: &Assets, name: &str, long_side: f32)
         });
         Entry { picture: Some(quick), drawing: Some(drawing) }
     });
+    drawn(ctx, entry, name, pixels)
+}
+
+/// The pixels along its longer side of a picture shown `long_side` points along it: in steps of
+/// 64 (a page shown a little smaller or larger keeps its picture).
+fn pixels_for(ctx: &egui::Context, long_side: f32) -> u32 {
+    ((long_side * ctx.pixels_per_point() / 64.0).ceil() as u32 * 64).clamp(64, 2048)
+}
+
+/// An entry's picture, the drawing taken in once it has come.
+fn drawn(ctx: &egui::Context, entry: &mut Entry, name: &str, pixels: u32) -> Option<Picture> {
     if let Some(p) = entry.drawing.as_ref().and_then(|d| d.try_recv().ok()) {
         let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
         entry.picture = Some(Picture { texture: ctx.load_texture(format!("map-picture-{name}-{pixels}"), image, egui::TextureOptions::LINEAR), area: p.area });

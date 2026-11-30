@@ -289,6 +289,14 @@
   view. Under it a card for every player, and tabs: PRODUCTION (what every player's factories
   build), MOMENTS (a replay's big moments, SEEK jumping to one) and ACTION (the fights now and
   the notable kills, LOOK). A click on a player's card sees through their eyes; again, everything.
+- COMPANION DISPLAY in Options, INTERFACE: the display the companion screen fills, kept by its
+  name; AUTOMATIC takes one other than the battle's.
+- With one display, the companion screen's key (Alt+C), or the pause menu's button, shows its page
+  over the whole battle window: the battle goes on under it, and Alt+C, Escape or its close button
+  puts it away.
+- While a battle loads, the companion screen shows its map and its name with the stage of loading
+  the battle's window shows; while a saved game catches up, its map, the battle's time played
+  through of the time saved, and the same share as the battle window's LOADING SAVED GAME.
 
 - The companion screen's events are coloured by what they are (trouble red, what was done green,
   the interface's routine word dimmed), keep their place for LOOK (signals, reinforcements, waves,
@@ -443,6 +451,16 @@
 - Watching a replay or spectating, the battle's event history and the companion screen's EVENTS
   tell of every player's units under attack and their notable losses, the player named, with
   LOOK. The notices over the battle stay as they were.
+- The companion screen's card in the menus and the map editor shows a sketch of its page, its key,
+  the display it fills and whether every battle opens it. Its cards have a close button, as its
+  page does.
+- The companion screen takes the Forged Alliance menu theme's colours, as the battle's HUD does.
+- The companion screen moves to another display when its own is unplugged or the battle's window
+  comes onto it; with the battle's display the only one left, it closes and says Alt+C shows its
+  page over the battle. It is not drawn while minimised.
+- The companion screen is drawn less often only while its frames hold the battle up (its page's
+  making counted now), and as often again once they are quick; its time is in the developer
+  panel's frame timings.
 
 - The companion screen fits its screen: standing up, and on a 5:4 screen, the map goes across the
   top with the plates under it; a tall map (Rock Alley, Ice Scream) has a narrower panel and a
@@ -831,6 +849,16 @@
   FORCES say whose they are. Players named alike (computer players of one difficulty) are
   numbered there, in the events and on the cast's scoreboard ("AI (Hard) 2"), which says
   "1 UNIT" and "1 KILL" now.
+- On macOS, Linux and the Steam Deck, a click on the companion screen took the keyboard from the
+  battle: its keys go on to the battle, so the battle's keys work whichever window has them.
+- Alt+F4 over the companion screen opened the battle's leave menu: it closes the companion screen.
+- The companion screen froze while a battle loaded (after RESTART or REMATCH, the old battle stood
+  on it, its clock stopped), and in the map editor.
+- The hint that Alt+C opens the companion screen on a second display came at every start: it comes
+  once.
+- On Windows, Alt+click on the companion screen's map pinged nothing (its window never has the
+  keyboard, so it never heard Alt): its clicks take the keys held in the battle's window, so
+  Alt+click pings, Shift+click queues and Ctrl+click sets a control group there.
 
 ## 1.0.9 — 2026-11-23
 
