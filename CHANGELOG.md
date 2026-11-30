@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- OPTIMISE FOR THIS PC at the top of the launcher's Settings, GRAPHICS: what the latest benchmark
+  of this computer recommends, each setting it would change, before and after, APPLY and UNDO; a
+  QUICK RUN where there is none of this graphics card and version, or the last is another's. The
+  first start's card leads there.
+- The Benchmark page has STOP while a run is under way: it closes the game the run started, no
+  report kept.
 - [MODDING.md](docs/MODDING.md) has an index of TA Reborn's own keys that came with the Supreme
   Commander factions ("TA Reborn's own keys, at a glance"): the sounds, the weapons' looks and
   effects, the abilities, the shields and the logistics, each key with what gives it and its
@@ -205,6 +211,18 @@
   Multiplayer and replays need everyone on this build.
 
 ### Changed
+- The benchmark's APPLY THESE SETTINGS lists every setting it changes, before and after (the
+  level's shadows, effects, water, trees, weather and the rest, not five of them), keeps your own
+  for UNDO until anything changes, and is offered only for a run of this graphics card and version
+  of TA Reborn (another's says why). RUN AGAIN after a quick run runs a quick run, FULL RUN beside
+  it. The score cards' figures take two rows rather than being cut short, and unit counts are
+  grouped (20,000).
+- The Supreme Commander import's first step fills its window: the factions' commanders on their
+  colours and the music's sound drawn as pictures beside the menus' and the maps', each part with
+  what it makes of your copy. What to make says that the music and the menus' look switch
+  SOUNDTRACK and MENU THEME to Forged Alliance's; the import says which part of how many is being
+  made and what all of them take (UPDATE ALL too); PLAY A SKIRMISH at the end opens the skirmish on
+  a map it made.
 - The jukebox on a short screen (most windows at the interface's usual size) stands in two
   columns, the player beside its tracks, so the tracks are in sight without scrolling its panel;
   which music plays (THE GAME'S, BOTH, YOURS) is then beside its buttons at its foot, a drop-down
@@ -257,6 +275,18 @@
   Multiplayer and replays need everyone on this build.
 
 ### Fixed
+- RUN BENCHMARK looked ready while a mod's install, a map import or a Supreme Commander import
+  would refuse it: it says why under the buttons now. A run that does not start says why on the
+  Benchmark page rather than going to Play.
+- Supreme Commander's UPDATE ALL without Forged Alliance on the computer waited for it forever,
+  holding PLAY and the benchmark up until STOP: it looks for the game first, makes nothing without
+  it, says what is needed, and holds nothing up. The Mods page's bar says when the game is not
+  found, and has NOT NOW (until the next version).
+- The Supreme Commander maps the wizard had still to make as the launcher closed were forgotten at
+  the next start once the map pack existed: they are offered again with the maps' part, and the
+  MAPS tab keeps them chosen.
+- The Supreme Commander import's choice said "Tick a part to make." with every box held for want
+  of the game: it says why.
 - From a second review of the simulation:
   - A destroyed building's wreck held none of its ground (since the review fix below to wrecks
     over buildings): tanks drove through it and new buildings went up on it. It takes the building's
