@@ -1436,13 +1436,19 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             && let Some(companion) = state.companion.as_mut().filter(|c| c.id() == id)
         {
             let battle = self.active_load.is_none() && self.args.screenshot.is_none();
+            // (A text field of the battle's with the keys, its chat: what is typed over the
+            // companion is the field's, `companion::to_battle`.)
+            let (interface, input) = crate::companion::to_battle(&event, battle && state.egui.ctx.text_edit_focused());
+            if interface {
+                let _ = state.egui.state.on_window_event(&state.window, &event);
+            }
             match companion.event(&event) {
                 crate::companion::Route::Close => {
                     state.companion = None;
                     state.game.companion_open = state.companion_overlay.as_ref().is_some_and(|o| o.open);
                     log::info!("companion screen closed");
                 }
-                crate::companion::Route::Battle if battle => state.input.on_event(&event, true, false),
+                crate::companion::Route::Battle if battle && input => state.input.on_event(&event, true, false),
                 crate::companion::Route::LetGo if battle => state.input.let_go_of_keys(),
                 _ => {}
             }
@@ -5683,12 +5689,14 @@ impl State {
         if companion_key || std::mem::take(&mut self.game.companion_toggle) {
             self.toggle_companion(event_loop);
         }
-        // (Its page over the battle: put away by Escape, which then does nothing else; and when the
+        // (Its page over the battle: put away by Escape, which then does nothing else; when the
         // battle's interface is not drawn: the battle left or decided, photo mode, a unit ridden in,
-        // the highlights, a film being made.)
+        // the highlights, a film being made; and under a menu it would hide: the pause menu, the
+        // options, the battle's leave question.)
         let over_the_battle = self.screen == Screen::Playing && self.game.outcome.is_none() && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none() && self.film.is_none();
+        let menu = self.in_game_menu || self.options_open;
         if let Some(overlay) = self.companion_overlay.as_mut().filter(|o| o.open)
-            && (!over_the_battle || self.input.pressed(KeyCode::Escape))
+            && !overlay_stays(over_the_battle, self.input.pressed(KeyCode::Escape), menu)
         {
             overlay.open = false;
             self.input.claim_keys(&[KeyCode::Escape]);
@@ -9298,6 +9306,14 @@ impl State {
 }
 
 
+/// Whether the companion screen's page stays over the battle (one display): while the battle's
+/// interface is drawn under it (`over_the_battle`), until Escape puts it away (`escape`), and not
+/// once a menu opens over the battle (`menu`: the pause menu, the options), which it would hide
+/// and leave the battle paused behind it.
+fn overlay_stays(over_the_battle: bool, escape: bool, menu: bool) -> bool {
+    over_the_battle && !escape && !menu
+}
+
 /// The modifiers held in the battle's window (`m`), as its interface knows them: the companion
 /// screen's clicks have them while it has not the keyboard (`Companion::frame`).
 fn held_modifiers(m: winit::keyboard::ModifiersState) -> egui::Modifiers {
@@ -10128,6 +10144,17 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The companion screen's page over the battle (one display) goes away under a menu opened over
+    /// the battle (the pause menu, F10, or the leave question), which it would hide while the
+    /// battle stood paused behind it; and with Escape, and once the battle's interface is gone.
+    #[test]
+    fn the_companions_page_over_the_battle_gives_way_to_a_menu() {
+        assert!(overlay_stays(true, false, false));
+        assert!(!overlay_stays(true, false, true), "the pause menu opened");
+        assert!(!overlay_stays(true, true, false), "Escape");
+        assert!(!overlay_stays(false, false, false), "the battle decided, photo mode...");
+    }
 
     /// Zooming out stops once the whole map is in view (nothing beyond it but the dark), on a
     /// big map as far as before, and a larger window takes in no more of the map than a smaller.

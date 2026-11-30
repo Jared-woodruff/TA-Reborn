@@ -182,6 +182,19 @@ fn route(kind: Kind, typing: bool) -> (bool, Route) {
     }
 }
 
+/// Where in the battle an event the companion's window passes on goes, `typing` while a text field
+/// of the battle's interface has the keys (its chat, opened by Enter pressed over the companion):
+/// (to its interface, to its input). Typing, the keys, the modifiers and an input method's text
+/// go to its interface, the field; a key pressed goes to its input only while nothing types; a key
+/// let go of and the modifiers go to its input always, so that none stays held there.
+pub fn to_battle(event: &WindowEvent, typing: bool) -> (bool, bool) {
+    match kind(event) {
+        Kind::KeyDown => (typing, !typing),
+        Kind::KeyUp | Kind::Modifiers => (typing, true),
+        _ => (typing && matches!(event, WindowEvent::Ime(_)), true),
+    }
+}
+
 /// How often the companion is drawn: as often as its display allows ([`pace_for`]), half as often
 /// each time three frames in a row held the battle up ([`HOLDS_UP`]), and twice as often again,
 /// up to its display's pace, after [`RECOVERS`] frames in a row that did not.
@@ -719,6 +732,20 @@ mod tests {
     /// has the keyboard), not to the companion's own interface as well; let go of, to both, as the
     /// modifiers are; a text field of the companion's keeps the keys pressed in it. Its keyboard
     /// lost lets go of the keys it held in the battle; the pointer and the wheel are its own.
+    #[test]
+    fn what_is_typed_over_it_goes_to_the_battles_chat() {
+        use winit::event::Ime;
+        let ime = WindowEvent::Ime(Ime::Commit("é".into()));
+        let modifiers = WindowEvent::ModifiersChanged(winit::keyboard::ModifiersState::SHIFT.into());
+        // The battle's chat open: what is typed is the chat's, the modifiers both's.
+        assert_eq!(to_battle(&ime, true), (true, true));
+        assert_eq!(to_battle(&modifiers, true), (true, true));
+        // Nothing typing: the keys are the battle's input's, an input method's text no one's.
+        assert_eq!(to_battle(&ime, false), (false, true));
+        assert_eq!(to_battle(&modifiers, false), (false, true));
+        assert_eq!(to_battle(&WindowEvent::Focused(true), true), (false, true), "not the keyboard's");
+    }
+
     #[test]
     fn its_keys_go_on_to_the_battle() {
         assert_eq!(route(Kind::KeyDown, false), (false, Route::Battle));
