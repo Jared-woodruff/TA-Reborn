@@ -22,6 +22,9 @@ mod ground_line;
 mod cheats;
 mod comms;
 mod companion;
+mod companion_cards;
+mod companion_map;
+mod companion_watch;
 mod conquest;
 pub(crate) mod domain;
 mod economy;
@@ -36,6 +39,8 @@ pub(crate) mod shield;
 mod scenario;
 mod deck;
 
+pub(crate) use companion::companion_zoom;
+pub(crate) use companion_cards::CompanionView;
 pub(crate) use deck::{Purpose, activity};
 
 

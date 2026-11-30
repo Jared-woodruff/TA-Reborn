@@ -389,6 +389,9 @@
 
 
 ### Fixed
+- While a saved game catches up with its battle, the companion screen shows how far along it is
+  instead of every player's economy, units and production from the record. Watching a replay
+  or spectating, its map no longer says a right-click sends the selection.
 - RUN BENCHMARK looked ready while a mod's install, a map import or a Supreme Commander import
   would refuse it: it says why under the buttons now. A run that does not start says why on the
   Benchmark page rather than going to Play.

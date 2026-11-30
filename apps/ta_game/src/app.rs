@@ -8275,11 +8275,11 @@ impl State {
         }
         let (game, camera, vfs) = (&mut self.game, &mut self.camera, &self.assets.vfs);
         companion.snapshot = snapshot;
-        let waiting = (!battle).then_some(key.as_str());
+        let view = if battle { crate::hud::CompanionView::Battle } else { crate::hud::CompanionView::Menu { key: &key } };
         // (While a film is made the companion is only looked at: its map and its LOOK buttons
         // moved the film's camera.)
         let input = self.film.is_none();
-        if let Some(sound) = companion.frame(&self.renderer.gpu, &self.egui.ctx, input, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, waiting)) {
+        if let Some(sound) = companion.frame(&self.renderer.gpu, &self.egui.ctx, input, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, view)) {
             self.audio.play_interface(sound.event());
         }
         // (Its own close button.)

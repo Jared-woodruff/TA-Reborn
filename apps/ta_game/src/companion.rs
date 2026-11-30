@@ -146,10 +146,7 @@ impl Companion {
             // (Perhaps on another display now.)
             self.every = pace(&self.window);
         }
-        // Laid out on 600 points high (or 1,024 wide), as the battle's interface is.
-        let native = (self.window.scale_factor() as f32).max(0.5);
-        let zoom = (size.width as f32 / native / 1024.0).min(size.height as f32 / native / 600.0).clamp(0.6, 4.0);
-        crate::theme::set_zoom(&self.ctx, zoom);
+        crate::theme::set_zoom(&self.ctx, crate::hud::companion_zoom(size.width as f32, size.height as f32, self.window.scale_factor() as f32));
         // (A HUD: in the battle's palette and font, a mod's theme's where it has one, as the
         // battle window's HUD is.)
         ta_ui::theme::follow_fonts(&self.ctx, battle);
