@@ -94,6 +94,8 @@ pub struct Hud {
     /// screen's height, as last drawn: the director frames fights under it).
     feed: cast::Feed,
     board_share: Option<f32>,
+    /// The companion screen's players plate while watching: its tab, the fights found lately.
+    watch: companion_watch::Watch,
     /// The replay's EXPORT VIDEO dialog while open, its choices (kept from one film to the next)
     /// and a film asked for.
     film_dialog: Option<crate::film::FilmDialog>,
@@ -2805,15 +2807,22 @@ pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_p
     out
 }
 
-/// Picks whose vision a spectator (or replay) shows.
+/// Picks whose vision a spectator (or replay) shows. A beaten player watching their team fight
+/// on sees what the team sees: they pick whose figures among the team.
 fn vision_picker(ui: &mut egui::Ui, game: &mut Game) {
     let names: Vec<String> = (0..game.sim.players.len() as u8).map(|i| format!("{} · {}", game.player_label(i), game.sim.players[i as usize].side)).collect();
-    let current = game.view_as.and_then(|i| names.get(i as usize)).map_or(ta_ui::i18n::t("Vision: everything").to_string(), |n| ta_ui::i18n::tf("Vision: {player}", &[("player", n)]));
+    let everything = game.sees_everything();
+    let current = match game.view_as.and_then(|i| Some((i, names.get(i as usize)?))) {
+        Some((i, n)) if game.may_watch(i) => ta_ui::i18n::tf("Vision: {player}", &[("player", n)]),
+        _ if everything => ta_ui::i18n::t("Vision: everything").to_string(),
+        _ => ta_ui::i18n::t("Vision: your team").to_string(),
+    };
+    let choices: Vec<bool> = (0..names.len()).map(|i| game.may_watch(i as u8)).collect();
     egui::ComboBox::from_id_salt("replay_vision").selected_text(current).width(190.0).show_ui(ui, |ui| {
-        if ui.selectable_label(game.view_as.is_none(), ta_ui::i18n::t("Everything")).clicked() {
+        if everything && ui.selectable_label(game.view_as.is_none(), ta_ui::i18n::t("Everything")).clicked() {
             game.view_as = None;
         }
-        for (i, n) in names.iter().enumerate() {
+        for (i, n) in names.iter().enumerate().filter(|&(i, _)| choices[i]) {
             if ui.selectable_label(game.view_as == Some(i as u8), n).clicked() {
                 game.view_as = Some(i as u8);
             }
@@ -2967,9 +2976,13 @@ fn transport(ui: &mut egui::Ui, kind: Transport, label: String) -> egui::Respons
 /// has played, a mark every minute (every five on a long battle), and a handle. A click or a
 /// drag returns the tick to go to (a drag when it is let go: going back replays from the start).
 /// The cast's switch: the players head to head, the kills and a directing camera (which it
-/// turns on with it).
+/// turns on with it). None for a beaten player watching their team fight on: the cast shows
+/// every player's figures.
 fn cast_switch(ui: &mut egui::Ui, game: &mut Game) {
     use ta_ui::i18n::t;
+    if game.team_bound().is_some() {
+        return;
+    }
     let was = game.cast;
     ta_ui::widgets::check_box(ui, &mut game.cast);
     ui.label(egui::RichText::new(t("Cast view")).font(crate::theme::body(13.0)).color(pal().text))

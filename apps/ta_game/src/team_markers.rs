@@ -59,9 +59,10 @@ impl Marker {
 }
 
 /// A playing user's side stays theirs even with a reveal cheat. Spectators may explicitly
-/// watch a player's side; in the unrestricted view no player is declared an enemy.
+/// watch a player's side (a beaten player watching their team watches the team's); in the
+/// unrestricted view no player is declared an enemy.
 fn viewpoint(game: &Game) -> Option<u8> {
-    if game.spectator { game.view_as } else { Some(game.local_player) }
+    if game.spectator { game.viewer() } else { Some(game.local_player) }
 }
 
 pub(crate) fn player(game: &Game, owner: u8) -> Marker {

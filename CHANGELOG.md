@@ -283,6 +283,12 @@
   your radar and sonar outlined; switches under it lay the METAL and SIGHT layers over it, and
   RANGES, what your defences and sensors reach. A legend under the map says what its marks and
   shades are, and what can be done on it while the pointer is there.
+- Watching a replay or spectating, the companion screen is a caster's console, so the battle
+  window can be streamed clean: a replay's time and end over its timeline with its big moments
+  marked, its transport and speed (LIVE when spectating); SEE ALL, FOLLOW the action and the CAST
+  view. Under it a card for every player, and tabs: PRODUCTION (what every player's factories
+  build), MOMENTS (a replay's big moments, SEEK jumping to one) and ACTION (the fights now and
+  the notable kills, LOOK). A click on a player's card sees through their eyes; again, everything.
 
 - The companion screen's events are coloured by what they are (trouble red, what was done green,
   the interface's routine word dimmed), keep their place for LOOK (signals, reinforcements, waves,
@@ -430,6 +436,13 @@
   ground, the map's trees and rocks shade the ground as they do on the battlefield, attacks show as
   larger, brighter rings, and the map fades in once drawn rather than TA's small minimap showing
   blown up first.
+- A beaten player who keeps watching a team game sees what their team sees while it fights on, in
+  the battle and on the companion screen: the team's fog of war, its economy and forces (an
+  ally's, the first still in or the one picked), and of the enemy only who they are; everything
+  once the team is out or the battle is over. They saw everything at once.
+- Watching a replay or spectating, the battle's event history and the companion screen's EVENTS
+  tell of every player's units under attack and their notable losses, the player named, with
+  LOOK. The notices over the battle stay as they were.
 
 - The companion screen fits its screen: standing up, and on a 5:4 screen, the map goes across the
   top with the plates under it; a tall map (Rock Alley, Ice Scream) has a narrower panel and a
@@ -812,6 +825,12 @@
   the battle's records.
 - At the battle's end the companion screen carried on as if nothing had happened, and once your
   forces were wiped out it showed empty plates.
+- Watching, the companion screen's players: every player has a card (a defeated one no longer
+  hid a live one behind "1 more"), the live first by army; the big number says ARMY; "1 unit"
+  and "1 kill" are said so; German keeps the pictures of what is being built; its ECONOMY and
+  FORCES say whose they are. Players named alike (computer players of one difficulty) are
+  numbered there, in the events and on the cast's scoreboard ("AI (Hard) 2"), which says
+  "1 UNIT" and "1 KILL" now.
 
 ## 1.0.9 — 2026-11-23
 

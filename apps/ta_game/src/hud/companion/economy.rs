@@ -87,6 +87,8 @@ impl Hud {
                     *span = choice;
                 }
             }
+            // (Watching: whose figures these are.)
+            super::super::companion_watch::whose_mark(ui, game);
         });
         let owner = game.hud_player();
         let Some(p) = game.sim.players.get(owner as usize) else { return };

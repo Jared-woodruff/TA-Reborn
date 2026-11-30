@@ -269,7 +269,7 @@ impl Hud {
     /// them).
     pub(super) fn companion_forces(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, forces: &[Force]) {
         let ctx = ui.ctx().clone();
-        section(ui, "FORCES");
+        super::super::companion_watch::heading(ui, "FORCES", game);
         if shows_groups(game) {
             self.group_slots(ui, vfs, game);
         }

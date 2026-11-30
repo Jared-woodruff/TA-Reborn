@@ -700,6 +700,9 @@ pub struct Game {
     /// up by its feed, and the replay's big moments found ahead (`replay_scan.rs`).
     pub cast: bool,
     pub cast_kills: Vec<KillNote>,
+    /// Watching: what the battle's history has been told (attacks and notable kills, the player
+    /// named), and the kills lately for the companion screen's feed (`game/watching.rs`).
+    pub told: watching::Told,
     /// The companion screen is open, and the pause menu asked for it opened or closed.
     pub companion_open: bool,
     pub companion_toggle: bool,
@@ -1093,6 +1096,7 @@ impl Game {
             action_held: 0.0,
             cast: false,
             cast_kills: Vec::new(),
+            told: Default::default(),
             companion_open: false,
             companion_toggle: false,
             replay_scan: None,
@@ -1160,10 +1164,13 @@ impl Game {
             .collect()
     }
 
-    /// Whose eyes the view uses: the local player, or nobody (spectators see everything).
+    /// Whose eyes the view uses: the local player's, or a spectator's choice (`view_as`; none:
+    /// everything). A beaten player watching their team fight on sees what the team sees
+    /// (`game/watching.rs`).
     pub fn viewer(&self) -> Option<u8> {
         if self.spectator {
-            return self.view_as;
+            // (Only the seat decides the eyes: the team shares them.)
+            return watching::eyes(self.view_as, self.team_bound().map(|me| (me, 0))).vision;
         }
         match self.view_cheats.reveal {
             crate::chat::Reveal::All => None,
@@ -1172,9 +1179,10 @@ impl Game {
         }
     }
 
-    /// Whose economy the HUD shows: the local player, or the one a spectator watches.
+    /// Whose economy the HUD shows: the local player, or the one a spectator watches (a beaten
+    /// player watching their team: one of the team, `game/watching.rs`).
     pub fn hud_player(&self) -> u8 {
-        if self.spectator { self.view_as.unwrap_or(0) } else { self.local_player }
+        if self.spectator { self.watcher().figures } else { self.local_player }
     }
 
     /// Replays: jumps ahead `ticks` (never past the end) without effects or sounds.
@@ -1495,7 +1503,7 @@ impl Game {
                     [player, x, z, k] => (player, x, z, crate::signals::of_index(k as u8)),
                     _ => continue,
                 };
-                if let Some(kind) = kind && (self.spectator || player as u8 != me && self.sim.allied(player as u8, me)) {
+                if let Some(kind) = kind && (self.sees_everything() || player as u8 != me && self.sim.allied(player as u8, me)) {
                     let y = self.sim.world.height_at(Fx::from_int(x as i64), Fx::from_int(z as i64)).to_f32();
                     let at = Vec3::new(x as f32, y, z as f32);
                     self.pings.push(crate::signals::Ping { at, from: from.clone(), time: now, kind });
@@ -1504,10 +1512,11 @@ impl Game {
                 }
                 continue;
             }
-            // Allies-only lines: shown to the sender's allies and to spectators.
+            // Allies-only lines: shown to the sender's allies and to spectators (a beaten player
+            // watching their team: the team's only).
             let (from, text, player) = match text.strip_prefix(ALLY_PREFIX).and_then(|rest| rest.split_once(' ')) {
                 Some((player, line)) => match player.parse::<u8>() {
-                    Ok(p) if self.spectator || self.sim.allied(p, me) => (ta_ui::i18n::tf("{name} (allies)", &[("name", &from)]), line.to_string(), Some(p)),
+                    Ok(p) if self.sees_everything() || self.sim.allied(p, me) => (ta_ui::i18n::tf("{name} (allies)", &[("name", &from)]), line.to_string(), Some(p)),
                     _ => continue,
                 },
                 None => {
@@ -1712,6 +1721,7 @@ impl Game {
         self.last_ally_notice = None;
         self.messages.clear();
         self.event_history.clear();
+        self.told = Default::default();
         self.tally.chronicle.forget_after(tick);
         self.scene.skin_viewer = self.hud_player();
         self.scene.after_tick(&self.sim);
@@ -1798,8 +1808,15 @@ impl Game {
                 }
             }
             for e in events {
-                if watching && let SimEvent::UnitDestroyed { type_id, owner, killer, .. } = &e {
-                    self.note_kill(*type_id, *owner, *killer);
+                // Watching (a replay, spectating): the notable kills for the cast's feed, and told
+                // to the history (not those taken off the map: reclaimed, given up).
+                if watching
+                    && let SimEvent::UnitDestroyed { type_id, owner, killer, pos, removed, .. } = &e
+                    && let Some(note) = self.note_kill(*type_id, *owner, *killer)
+                    && !*removed
+                    && self.spectator
+                {
+                    self.watched_kill(note, *killer, *pos, now);
                 }
                 self.profile_progress.note(&e, &self.sim, self.local_player);
                 if let Some(c) = self.chatter.as_mut() {
@@ -1807,6 +1824,11 @@ impl Game {
                 }
                 if let SimEvent::UnderAttack { player, pos, unit } = &e && *player == self.local_player && !self.spectator {
                     self.units_attacked(Vec3::from_array(pos.to_f32()), *unit, now);
+                }
+                // Watching: every player's units under attack, told to the history with the player
+                // named (the battle's own notices stay a player's).
+                if let SimEvent::UnderAttack { player, pos, unit } = &e && self.spectator {
+                    self.watched_attack(*player, Vec3::from_array(pos.to_f32()), *unit, now);
                 }
                 // An ally attacked (at most once in ten seconds each): where, and F3 looks.
                 if let SimEvent::UnderAttack { player, pos, .. } = &e
@@ -1854,7 +1876,7 @@ impl Game {
                 // An ally's signal (ours were shown as we gave them): on the map, in a word,
                 // and F3 looks at it.
                 if let SimEvent::Signal { player, kind, at } = &e
-                    && (self.spectator || self.sim.allied(*player, self.local_player))
+                    && (self.sees_everything() || self.sim.allied(*player, self.local_player))
                 {
                     let now = self.sim.tick as f32 / 30.0;
                     let at = Vec3::from_array(at.to_f32());
@@ -2030,7 +2052,10 @@ impl Game {
                 None => self.countdown_said = None,
             }
         }
-        self.selection.retain(|&id| self.sim.unit(id).is_some() && self.sim.unit(id).is_some_and(|u| u.owner == self.local_player || self.spectator));
+        // (A beaten player watching their team keeps only what the team sees.)
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.retain(|&id| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player || self.spectator && self.may_pick_watching(u)));
+        self.selection = selection;
         let (sim, me, spectator) = (&self.sim, self.local_player, self.spectator);
         for group in &mut self.groups {
             group.retain(|&id| sim.unit(id).is_some_and(|u| spectator || u.owner == me));
@@ -2630,6 +2655,8 @@ impl Game {
                         let p = self.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
                         Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())
                     })
+                    // (A beaten player watching their team picks what the team sees.)
+                    .filter(|u| !self.spectator || self.may_pick_watching(u))
                     .map(|u| u.id)
                     .collect();
                 if !shift {
@@ -3510,9 +3537,10 @@ impl Game {
     }
 
     /// Whether the interface may show a player's economy and army: our own and our allies',
-    /// everyone's to spectators and once the game is over.
+    /// everyone's to spectators and once the game is over (to a beaten player watching their
+    /// team fight on, still only the team's).
     pub fn may_inspect(&self, player: u8) -> bool {
-        self.spectator || self.outcome.is_some() || self.sim.allied(player, self.local_player)
+        self.sees_everything() || self.outcome.is_some() || self.sim.allied(player, self.local_player)
     }
 
     /// The cursor TA would show: the pending order's, else what a click with the order button
@@ -3588,19 +3616,22 @@ impl Game {
     /// Where the fighting is thickest: the middle of the busiest 512-pixel patch (with its
     /// neighbours) of units shooting at something the viewer can see.
     /// A kill worth the cast's feed: a Commander, a costly unit (200 metal and up), a costly
-    /// building (400 and up); not a feature. Kept for the feed to take up (the last 40).
-    fn note_kill(&mut self, victim: usize, victim_owner: u8, killer: Option<UnitId>) {
+    /// building (400 and up); not a feature. Kept for the feed to take up (the last 40); the note
+    /// kept, if it was.
+    fn note_kill(&mut self, victim: usize, victim_owner: u8, killer: Option<UnitId>) -> Option<KillNote> {
         let t = self.sim.types.get(victim);
         let cost = t.cost_metal.to_f32();
         let building = t.locomotion == ta_sim::Locomotion::Static;
         if t.def.is_feature || !(t.def.is_commander || cost >= 200.0 && !building || building && cost >= 400.0) {
-            return;
+            return None;
         }
         let killer = killer.and_then(|k| self.sim.unit(k)).map(|k| (k.type_id, k.owner));
-        self.cast_kills.push(KillNote { victim, victim_owner, killer, tick: self.sim.tick });
+        let note = KillNote { victim, victim_owner, killer, tick: self.sim.tick };
+        self.cast_kills.push(note);
         if self.cast_kills.len() > 40 {
             self.cast_kills.remove(0);
         }
+        Some(note)
     }
 
     /// The fights going on, the busiest first: places where units seen are firing, in 512-unit
@@ -5116,6 +5147,7 @@ mod abilities;
 mod clicks;
 pub(crate) mod nuclear;
 pub mod duty;
+pub(crate) mod watching;
 
 #[cfg(all(test, target_os = "windows"))]
 mod input_tests;

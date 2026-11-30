@@ -205,9 +205,25 @@ fn native_watching_a_skirmish_team_requires_a_survivor_for_victory() {
         game.watching_team = true;
         game.team_won = false;
         game.outcome = None;
+        game.view_as = None;
         game.after_update();
         assert_eq!(game.outcome, expected, "ally lost={ally_lost}, enemy lost={enemy_lost}");
         assert_eq!(game.team_won, expected == Some(Outcome::Victory));
+        // While the team fights on, the beaten player sees what the team sees, and the team's
+        // figures only (an ally's, theirs gone); once it is decided, everything.
+        match expected {
+            None => {
+                assert_eq!(game.viewer(), Some(0), "the team's eyes");
+                assert_eq!(game.hud_player(), 1, "the ally's figures");
+                assert!(game.may_inspect(1) && !game.may_inspect(2), "the team's figures, not the enemy's");
+                game.view_as = Some(2);
+                assert_eq!((game.viewer(), game.hud_player()), (Some(0), 1), "never the enemy's eyes or figures");
+            }
+            Some(_) => {
+                assert_eq!(game.viewer(), None, "everything once the battle is decided");
+                assert!(game.may_inspect(2));
+            }
+        }
     }
 }
 
