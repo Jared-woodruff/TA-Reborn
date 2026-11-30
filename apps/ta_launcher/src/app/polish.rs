@@ -53,9 +53,49 @@ impl LauncherApp {
             && ui.ctx().memory(|m| m.is_above_modal_layer(ui.layer_id()))
     }
 
+    /// Ctrl+F (a pad's Y) on a page with no search of its own (Play, Profile, Benchmark, About):
+    /// the Settings page's search, the keys in it, which finds the launcher's pages, mods, maps and
+    /// skins as well as its settings. Not under a dialog.
+    pub(super) fn find_anywhere(&mut self, ctx: &egui::Context) {
+        if !matches!(self.page, Page::Play | Page::Profile | Page::Benchmark | Page::About) || self.modal_open(ctx) || self.film.is_some() {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, egui::Key::F)) {
+            ta_ui::sound::play(ctx, ta_ui::sound::UiSound::Tab);
+            self.open_page(Page::Settings);
+            ta_ui::settings::SettingsView::focus_search(ctx);
+        }
+    }
+
     pub(super) fn shortcuts_button(&mut self, ui: &mut Ui) {
         let ready = !self.modal_open(ui.ctx()) && !self.settings_view.capturing();
         if ui.add_enabled_ui(ready, |ui| keycap(ui, "F1")).inner.hover_tip(t("KEYBOARD SHORTCUTS")).clicked() { self.show_shortcuts = true; }
+    }
+
+    /// Beside the F1 key, while the keys or a pad work the launcher (the mouse has the hints under
+    /// the pointer): what the control with the focus is for, and first why it is off when it is
+    /// (its hints, `ta_ui::tooltip::focus_hint`); on a text field in gamescope, with no hint of its
+    /// own, that Steam+X brings up the on-screen keyboard. One line, at most `room` wide.
+    pub(super) fn focus_hint_ui(&self, ui: &mut Ui, room: f32) {
+        if room < 60.0 || !crate::pad::keys_in_use(ui.ctx()) {
+            return;
+        }
+        let (reason, mut hint) = ta_ui::tooltip::focus_hint(ui.ctx()).map_or((None, None), |focused| (focused.reason, focused.hint));
+        if hint.is_none() && self.steam_keyboard.is_some() && ui.ctx().text_edit_focused() {
+            hint = Some(t("Steam+X brings up Steam's on-screen keyboard").to_string());
+        }
+        if reason.is_none() && hint.is_none() {
+            return;
+        }
+        let mut job = egui::text::LayoutJob::default();
+        let font = body(11.5);
+        if let Some(reason) = &reason {
+            job.append(reason, 0.0, egui::TextFormat::simple(font.clone(), AMBER));
+        }
+        if let Some(hint) = &hint {
+            job.append(hint, if reason.is_some() { 12.0 } else { 0.0 }, egui::TextFormat::simple(font, TEXT));
+        }
+        ui.allocate_ui(vec2(room, 20.0), |ui| ui.add(egui::Label::new(job).truncate()));
     }
 
     pub(super) fn shortcuts_dialog(&mut self, ctx: &egui::Context) {
@@ -65,27 +105,33 @@ impl LauncherApp {
                 .width((ctx.content_rect().width() - 64.0).clamp(1.0, 460.0))
                 .max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             let ctx = ui.ctx().clone();
-            for page in super::PAGES {
-                shortcut_row(ui, &page_shortcut(&ctx, page), page_label(page));
-            }
-            ui.separator();
-            shortcut_row(ui, t("Enter"), n("Start the game from the Play page"));
-            shortcut_row(ui, "F5", n("Refresh game files, mods, maps or skins on the current page"));
-            shortcut_row(ui, &keys(&ctx, Modifiers::COMMAND, "F"), n("Search mods, maps, skins or settings"));
-            shortcut_row(ui, t("Esc"), n("Clear the focused search or close a dialog"));
-            shortcut_row(ui, &either(t("Tab").to_string(), keys(&ctx, Modifiers::SHIFT, t("Tab"))), n("Move keyboard focus"));
-            shortcut_row(ui, "F1", "KEYBOARD SHORTCUTS");
-            ui.separator();
-            ui.label(widgets::caption("CONTROLLER"));
-            for (buttons, what) in controller_rows() {
-                shortcut_row(ui, &buttons, what);
-            }
+            // The keys in groups (a caption over some), in one column as wide as the widest of them.
+            let mut groups: Vec<(Option<&str>, KeyRows)> = vec![
+                (None, super::PAGES.iter().map(|&page| (page_shortcut(&ctx, page), page_label(page))).collect()),
+                (None, vec![
+                    (t("Enter").to_string(), n("Start the game from the Play page")),
+                    ("F5".to_string(), n("Refresh game files, mods, maps or skins on the current page")),
+                    (keys(&ctx, Modifiers::COMMAND, "F"), n("Search mods, maps, skins or settings")),
+                    (t("Esc").to_string(), n("Clear the focused search or close a dialog")),
+                    (either(t("Tab").to_string(), keys(&ctx, Modifiers::SHIFT, t("Tab"))), n("Move keyboard focus")),
+                    ("F1".to_string(), n("KEYBOARD SHORTCUTS")),
+                ]),
+                (Some(n("CONTROLLER")), controller_rows().to_vec()),
+            ];
             let here = self.page_keys(&ctx);
             if !here.is_empty() {
-                ui.separator();
-                ui.label(widgets::caption("ON THIS PAGE"));
-                for (keys, what) in here {
-                    shortcut_row(ui, &keys, what);
+                groups.push((Some(n("ON THIS PAGE")), here));
+            }
+            let column = key_column(ui, groups.iter().flat_map(|(_, rows)| rows.iter().map(|(key, _)| key.as_str())));
+            for (i, (caption, rows)) in groups.iter().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                if let Some(caption) = caption {
+                    ui.label(widgets::caption(caption));
+                }
+                for (key, what) in rows {
+                    shortcut_row(ui, key, what, column);
                 }
             }
         });
@@ -346,11 +392,22 @@ fn controller_rows() -> [(String, &'static str); 9] {
     ]
 }
 
-/// A key (as shown: [`keys`]) and what it does (`label`, translated here).
-fn shortcut_row(ui: &mut Ui, key: &str, label: &str) {
+/// The keys' column of the shortcuts' list: as wide as the widest of `keys` and a gap (each on one
+/// line: "D-pad / Left stick" whole), 112 points at least and at most 45% of the room.
+fn key_column<'a>(ui: &Ui, keys: impl Iterator<Item = &'a str>) -> f32 {
+    let widest = keys.map(|key| widgets::galley(ui, RichText::new(key).font(mono(11.5))).size().x + 12.0).fold(112.0, f32::max);
+    widest.min((ui.available_width() * 0.45).max(112.0)).ceil()
+}
+
+/// Rows of the shortcuts' list: a key as shown ([`keys`]) and what it does (translated as shown).
+type KeyRows = Vec<(String, &'static str)>;
+
+/// A key (as shown: [`keys`]) in a column `column` wide, and what it does (`label`, translated
+/// here).
+fn shortcut_row(ui: &mut Ui, key: &str, label: &str, column: f32) {
     ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(vec2(112.0, 18.0), egui::Layout::top_down(Align::Min), |ui| {
-            ui.set_width(112.0);
+        ui.allocate_ui_with_layout(vec2(column, 18.0), egui::Layout::top_down(Align::Min), |ui| {
+            ui.set_width(column);
             ui.add(egui::Label::new(RichText::new(key).font(mono(11.5)).color(AMBER)).wrap());
         });
         ui.add(egui::Label::new(RichText::new(t(label)).color(TEXT)).wrap());
@@ -484,6 +541,149 @@ mod tests {
         let refused = update(&app);
         assert!(!refused.work && refused.color == RED && !refused.text.contains("9.9.9"), "{}", refused.text);
         app.download = None;
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A launcher in a scratch folder (the game not found).
+    fn scratch(name: &str) -> (egui::Context, LauncherApp, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("ta_polish_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = root.join("config.toml");
+        let ctx = egui::Context::default();
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
+            crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]));
+        app.skins.shutdown();
+        (ctx, app, root)
+    }
+
+    /// A frame of the launcher at 1120×720 with `events`: every text it painted where it can be
+    /// seen (clipped out, left out), and where.
+    fn painted(ctx: &egui::Context, app: &mut LauncherApp, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        painted_at(ctx, app, vec2(1120.0, 720.0), events)
+    }
+
+    /// [`painted`] in a window of `size`.
+    fn painted_at(ctx: &egui::Context, app: &mut LauncherApp, size: egui::Vec2, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        use eframe::App as _;
+        let mut frame = eframe::Frame::_new_kittest();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            app.logic(ui.ctx(), &mut frame);
+            app.ui(ui, &mut frame);
+        });
+        output.textures_delta.clear();
+        fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    if clip.intersects(rect) { out.push((text.galley.text().to_string(), rect)); }
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, out)),
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        output.shapes.iter().for_each(|clipped| collect(&clipped.shape, clipped.clip_rect, &mut texts));
+        texts
+    }
+
+    fn key(key: egui::Key, modifiers: Modifiers) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]
+    }
+
+    /// With the keys (or a pad) the footer says, beside F1, what the control with the focus is for,
+    /// and why a disabled one is off: Tab stops on the benchmark's RUN BENCHMARK, off with the game
+    /// missing, and the footer gives its reason. Once the mouse moves the footer says nothing of
+    /// it: the pointer has its hints.
+    #[test]
+    fn the_footer_says_why_the_focused_control_is_off() {
+        for size in [vec2(1120.0, 720.0), vec2(1280.0, 800.0), vec2(1920.0, 1080.0)] {
+            let (ctx, mut app, root) = scratch("focus_hint");
+            app.open_page(Page::Benchmark);
+            let reason = "The original game is needed: see the Play page.";
+            // (On the footer's row, beside F1: never wrapped under it, out of sight.)
+            let beside_f1 = |texts: &[(String, Rect)]| {
+                let f1 = texts.iter().find(|(text, rect)| text == "F1" && rect.min.y > size.y - 44.0).map(|(_, rect)| *rect);
+                f1.is_some_and(|f1| texts.iter().any(|(text, rect)| text.contains(reason) && (rect.center().y - f1.center().y).abs() < 8.0
+                    && rect.left() > f1.right() && rect.max.y <= size.y))
+            };
+            assert!(!beside_f1(&painted_at(&ctx, &mut app, size, Vec::new())), "nothing has the focus: no hint");
+            let mut said = false;
+            for _ in 0..80 {
+                painted_at(&ctx, &mut app, size, key(egui::Key::Tab, Modifiers::NONE));
+                // (The footer is drawn before the page: what the page's control says shows a frame on.)
+                if beside_f1(&painted_at(&ctx, &mut app, size, Vec::new())) {
+                    said = true;
+                    break;
+                }
+            }
+            assert!(said, "{size:?}: Tab reaches RUN BENCHMARK, and the footer says beside F1 why it is off");
+            assert!(ctx.memory(|m| m.focused()).is_some(), "the disabled button has the focus (its stand-in)");
+            let texts = painted_at(&ctx, &mut app, size, key(egui::Key::Enter, Modifiers::NONE));
+            assert!(app.actions.is_empty() && app.benchmarks.running.is_none(), "Enter on it does nothing");
+            assert!(beside_f1(&texts) || beside_f1(&painted_at(&ctx, &mut app, size, Vec::new())));
+            painted_at(&ctx, &mut app, size, vec![egui::Event::PointerMoved(egui::pos2(560.0, 300.0))]);
+            assert!(!beside_f1(&painted_at(&ctx, &mut app, size, Vec::new())), "the mouse in use: no hint in the footer");
+            drop(app);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// A focused control with a hint of its own (an item of the rail, its key) has it said in the
+    /// footer too, not only a disabled one's reason.
+    #[test]
+    fn the_footer_says_what_a_rail_item_is_for() {
+        let (ctx, mut app, root) = scratch("rail_hint");
+        app.open_page(Page::Benchmark);
+        painted(&ctx, &mut app, Vec::new());
+        let mut said = Vec::new();
+        for _ in 0..30 {
+            painted(&ctx, &mut app, key(egui::Key::Tab, Modifiers::NONE));
+            let texts = painted(&ctx, &mut app, Vec::new());
+            said.extend(texts.into_iter().filter(|(text, rect)| text.starts_with("Ctrl+") && rect.min.y > 720.0 - 44.0).map(|(text, _)| text));
+        }
+        assert!(said.iter().any(|text| text == "Ctrl+2") && said.iter().any(|text| text == "Ctrl+7"), "the rail's keys said as Tab goes down it: {said:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The shortcuts' keys have a column as wide as the widest: "D-pad / Left stick" on one line.
+    #[test]
+    fn the_shortcuts_keys_each_keep_to_one_line() {
+        let (ctx, mut app, root) = scratch("shortcuts_column");
+        app.show_shortcuts = true;
+        painted(&ctx, &mut app, Vec::new());
+        let texts = painted(&ctx, &mut app, Vec::new());
+        let pad = texts.iter().find(|(text, _)| text == "D-pad / Left stick").expect("the controller's first row");
+        let page = texts.iter().find(|(text, _)| text == "Ctrl+1").expect("the first page's key");
+        assert!(pad.1.height() < 20.0, "on one line: {pad:?}");
+        assert!((pad.1.left() - page.1.left()).abs() < 0.5, "in the keys' column: {pad:?} {page:?}");
+        let play = text_row(&texts, "PLAY", page.1);
+        assert!(play.is_some_and(|(_, rect)| rect.left() > pad.1.right()), "what they do after the widest key: {play:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A text of `texts` level with `beside` (on its row).
+    fn text_row<'a>(texts: &'a [(String, Rect)], text: &str, beside: Rect) -> Option<&'a (String, Rect)> {
+        texts.iter().find(|(t, rect)| t == text && (rect.center().y - beside.center().y).abs() < 6.0)
+    }
+
+    /// Ctrl+F (a pad's Y) on a page with no search of its own opens the Settings page's search,
+    /// the keys in it; on the libraries it is their own search's.
+    #[test]
+    fn ctrl_f_elsewhere_opens_the_one_search() {
+        let (ctx, mut app, root) = scratch("find_anywhere");
+        painted(&ctx, &mut app, Vec::new());
+        painted(&ctx, &mut app, key(egui::Key::F, Modifiers::COMMAND));
+        assert_eq!(app.page, Page::Settings);
+        painted(&ctx, &mut app, Vec::new());
+        assert!(ctx.text_edit_focused(), "the keys in the search");
+        app.open_page(Page::Mods);
+        painted(&ctx, &mut app, Vec::new());
+        painted(&ctx, &mut app, key(egui::Key::F, Modifiers::COMMAND));
+        assert_eq!(app.page, Page::Mods, "the library's own search");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

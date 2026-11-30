@@ -78,6 +78,7 @@ impl ProfileEditor {
         let form_height = (ui.available_height() - below).max(64.0);
         let area = egui::ScrollArea::vertical().id_salt("profile_identity_form")
             .max_height(form_height).min_scrolled_height(64.0).auto_shrink([false, true]);
+        let mut entered = false;
         crate::scroll::show(ui, area, crate::scroll::Behind::Plate, |ui| {
             ui.add(egui::Label::new(RichText::new(t("Your profile keeps your settings, saves and career separate from other players on this device."))
                 .color(STEEL).size(13.0)).wrap());
@@ -85,18 +86,19 @@ impl ProfileEditor {
             let texture = self.avatar.clone().or_else(|| {
                 (self.editing && !self.clear_avatar).then(|| crate::portrait::texture(ui.ctx())).flatten()
             });
+            let mut name = None;
             if ui.available_width() >= 340.0 {
                 ui.horizontal_top(|ui| {
                     avatar_picture(ui, texture.as_ref(), self.allegiance, 96.0)
                         .hover_tip(t("Your picture"));
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
-                        self.name_field(ui);
+                        name = Some(self.name_field(ui));
                         self.picture_actions(ui, texture.is_some());
                     });
                 });
             } else {
-                self.name_field(ui);
+                name = Some(self.name_field(ui));
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - 72.0) / 2.0).max(0.0));
                     avatar_picture(ui, texture.as_ref(), self.allegiance, 72.0)
@@ -114,12 +116,20 @@ impl ProfileEditor {
                 .margin(egui::Margin::symmetric(10, 6)).vertical_align(egui::Align::Center));
             ui.ctx().accesskit_node_builder(motto.id, |node| node.set_label(t("MOTTO")));
             if motto.changed() { self.error = None; }
+            // Enter in the name or the motto: the profile is made (or saved) when it can be; else,
+            // only a side wanting, the keys go on to the sides.
+            entered = [name.as_ref(), Some(&motto)].into_iter().flatten()
+                .any(|field| field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
             ui.add_space(8.0);
             ui.label(widgets::caption("ALLEGIANCE"));
             let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
             ui.horizontal(|ui| {
                 for side in [Allegiance::Arm, Allegiance::Core] {
-                    if faction_choice(ui, side, self.allegiance == Some(side), width).clicked() {
+                    let choice = faction_choice(ui, side, self.allegiance == Some(side), width);
+                    if side == Allegiance::Arm && entered && self.allegiance.is_none() && self.missing_side_only() {
+                        choice.request_focus();
+                    }
+                    if choice.clicked() {
                         self.allegiance = Some(side);
                         self.error = None;
                     }
@@ -138,23 +148,34 @@ impl ProfileEditor {
         if let Some(missing) = missing {
             ui.add(egui::Label::new(hint_text(&missing)).wrap());
         }
-        if button.clicked() {
+        // (Enter where the button would be off does what it says under it instead: nothing.)
+        if button.clicked() || (entered && valid && ui.is_enabled()) {
             return Some(ProfileDraft { name: self.name.trim().to_owned(), motto: self.motto.trim().to_owned(), allegiance: self.allegiance.unwrap(),
                 avatar_png: self.avatar_png.clone(), clear_avatar: self.clear_avatar });
         }
         None
     }
 
+    /// Whether a side is all the profile still needs (the name and the motto will do).
+    fn missing_side_only(&self) -> bool {
+        self.allegiance.is_none() && self.missing_with(Some(Allegiance::Arm)).is_none()
+    }
+
     /// What is still needed before the profile can be saved, if anything: a name (not another
     /// commander's), a motto short enough, a side.
     fn missing(&self) -> Option<String> {
+        self.missing_with(self.allegiance)
+    }
+
+    /// [`ProfileEditor::missing`] with this side chosen.
+    fn missing_with(&self, allegiance: Option<Allegiance>) -> Option<String> {
         if ta_config::profiles::clean_name(&self.name).is_err() {
             Some(t("Type your commander's name (1 to 24 characters)").to_string())
         } else if let Some(other) = self.taken.iter().find(|other| ta_config::profiles::same_name(other, self.name.trim())) {
             Some(tf("Another commander on this device is called {name}: choose another name.", &[("name", other)]))
         } else if ta_config::profiles::clean_motto(&self.motto).is_err() {
             Some(t("Shorten the motto").to_string())
-        } else if self.allegiance.is_none() {
+        } else if allegiance.is_none() {
             Some(t("Choose Arm or Core").to_string())
         } else {
             None
@@ -335,6 +356,16 @@ pub fn rank_line(rank: &Rank) -> String {
     }
 }
 
+/// [`rank_line`] with the level first, "Level 32 · Staff Sergeant": for a place too narrow for the
+/// whole line, where the title is cut and the level kept.
+pub fn rank_line_level_first(rank: &Rank) -> String {
+    if rank.stars > 0 {
+        tf("Level {level} · {rank} ★{stars}", &[("rank", &t(rank.title)), ("stars", &rank.stars), ("level", &rank.level)])
+    } else {
+        tf("Level {level} · {rank}", &[("rank", &t(rank.title)), ("level", &rank.level)])
+    }
+}
+
 /// "Next rank: Master Sergeant at level 35", or how far to the next service star.
 pub fn next_rank_text(rank: &Rank) -> String {
     match rank.next {
@@ -441,6 +472,42 @@ mod tests {
         let top = rank(rank_threshold(100) + 3 * STAR_XP + 250);
         assert_eq!(rank_line(&top), "Commander ★3 · Level 100");
         assert_eq!(progress_text(&top), "250 / 100,000 XP to the next star");
+        // (Where the line is cut, the level first.)
+        assert_eq!(rank_line_level_first(&rank(rank_threshold(32))), "Level 32 · Staff Sergeant");
+        assert_eq!(rank_line_level_first(&top), "Level 100 · Commander ★3");
+    }
+
+    /// Enter in the name (or the motto) makes the profile when nothing is missing, as CREATE
+    /// PROFILE does; with only a side to choose, the keys go on to the sides, and nothing is made;
+    /// with no name, nothing either.
+    #[test]
+    fn enter_in_the_name_makes_the_profile() {
+        let enter = vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        for (name, side) in [("Kestrel", Some(Allegiance::Arm)), ("Kestrel", None), ("", Some(Allegiance::Core))] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut editor = ProfileEditor::new(None);
+            editor.name = name.into();
+            editor.allegiance = side;
+            let mut run = |events: Vec<egui::Event>| {
+                let mut draft = None;
+                ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(460.0, 700.0))), events, ..Default::default() }, |ui| draft = editor.show(ui))
+                    .drop_without_applying_deltas();
+                draft
+            };
+            assert!(run(Vec::new()).is_none());
+            assert!(ctx.text_edit_focused(), "the name has the keys as the editor opens");
+            let draft = run(enter.clone());
+            match (name, side) {
+                ("Kestrel", Some(side)) => assert!(draft.as_ref().is_some_and(|d| d.name == "Kestrel" && d.allegiance == side), "made"),
+                ("Kestrel", None) => {
+                    assert!(draft.is_none(), "a side is still to be chosen");
+                    run(Vec::new());
+                    assert!(ctx.memory(|m| m.focused()).is_some() && !ctx.text_edit_focused(), "the keys on the sides");
+                }
+                _ => assert!(draft.is_none(), "no name: nothing made"),
+            }
+        }
     }
 
     #[test]

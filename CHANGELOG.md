@@ -218,6 +218,18 @@
     `CanTeleport`, drones that are none or of a unit nobody defines, a factory that moves standing
     or without build power, and pieces these keys name that the model has not.
   Multiplayer and replays need everyone on this build.
+- The launcher's footer says, beside F1, what the control with the keyboard's focus is for, and
+  first why it is off when it is, while the keys or a controller work the launcher (the mouse
+  keeps its hints under the pointer). Buttons that are off take the focus too, so that Tab and
+  the d-pad stop on them.
+- On a Steam Deck in Game Mode the launcher brings up Steam's on-screen keyboard as a text field
+  takes the focus (CREATE PROFILE's name, a search), and puts it away after; the footer says
+  Steam+X brings it up.
+- The launcher's Settings search, and Ctrl+F (a controller's Y) on its pages with no search of
+  their own, find its pages, and its mods, maps and skins by name, as well as its settings:
+  "benchmark" leads to the Benchmark page, "skin" to the Skins page, a map's name to the map.
+- The Profile page's MATCH HISTORY has WATCH on a battle whose replay is still in the profile's
+  folder, and so has the game's commander dossier.
 
 ### Changed
 - A map that cannot be played offers what puts it right where QUICK BATTLE would be: TURN ON its
@@ -281,6 +293,13 @@
   extractors and factories no longer start costly upgrades three at a time on an income that
   cannot pay for them. Any computer player keeps artillery to under a third of its army.
   Multiplayer and replays need everyone on this build.
+- The launcher's profile control grows into the header's free room to show a long name and its
+  rank whole; where it must cut the rank's line, the level comes before the title.
+- The launcher's questions (closing it, removing or replacing a mod, a skin's unsaved changes,
+  resetting the settings) have their buttons in one order: what cannot be undone first, the way
+  out last.
+- The credits write the team's roles out (DEVELOPMENT, QUALITY ASSURANCE, VOICE), on the About page
+  and in the game's credits; About's link to the game's store on GOG is called GOG.
 
 ### Fixed
 - SET UP SKIRMISH on the Maps page played the intro before the skirmish page.
@@ -289,6 +308,14 @@
 - A new skin's first SAVE kept the name it was given without asking, and SAVE AS… then offered
   "Desert copy copy": the first SAVE asks for its name, and a copy of a copy is numbered
   ("Desert copy 2").
+- Enter in CREATE PROFILE's name makes the profile; with only a side left to choose, the keys go
+  on to the sides.
+- The launcher's profile menu in its smallest window hid NEW PROFILE, EDIT PROFILE and MANAGE
+  PROFILES below its edge: they stay in sight, the dossier is more compact in a short window, and
+  a long list of commanders scrolls above them.
+- The launcher's library pages (Mods, Maps, Skins, Profile) put their heading's buttons the other
+  way round in a wide window: one order at every size, the main action first.
+- "D-pad / Left stick" no longer wraps in the launcher's list of keys and buttons.
 - From a second review of the simulation:
   - A destroyed building's wreck held none of its ground (since the review fix below to wrecks
     over buildings): tanks drove through it and new buildings went up on it. It takes the building's

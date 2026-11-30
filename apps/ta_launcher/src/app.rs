@@ -120,7 +120,7 @@ fn starts_group(page: Page) -> bool {
     matches!(page, Page::Mods | Page::Profile | Page::Settings)
 }
 
-fn page_label(page: Page) -> &'static str {
+pub(crate) fn page_label(page: Page) -> &'static str {
     match page {
         Page::Play => ta_ui::i18n::n("PLAY"),
         Page::Mods => ta_ui::i18n::n("MODS"),
@@ -469,6 +469,9 @@ pub struct LauncherApp {
     menu_key: bool,
     /// The gamepads, read while the settings have them on (not in captures, films or tests).
     pad: Option<crate::pad::Pad>,
+    /// Steam's on-screen keyboard, brought up for the text fields in gamescope (SteamOS's Game
+    /// Mode; never in tests).
+    pub(crate) steam_keyboard: Option<crate::pad::SteamKeyboard>,
     /// Pages the pad's bumpers turned, for the next shortcuts (back is negative).
     pad_pages: i32,
     /// The copy of an unreadable settings file the player was told of (see `tell_recovery`).
@@ -664,6 +667,7 @@ impl LauncherApp {
             paced: None,
             menu_key: false,
             pad: None,
+            steam_keyboard: (ta_config::hardware::gamescope() && !cfg!(test)).then(Default::default),
             pad_pages: 0,
             backup_told: None,
             config,
@@ -1966,7 +1970,13 @@ impl LauncherApp {
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6))).show(ui, |ui| {
                 let rect = ui.max_rect();
                 ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                let profile_width = (rect.width() * 0.46).clamp(180.0, 250.0);
+                // The profile control as wide as its name and rank want (a share of the window at
+                // least), in the room the name, the music's control and PLAY leave it.
+                let play = if self.page != Page::Play && self.detection.install().is_some() { 92.0 + 12.0 } else { 0.0 };
+                let name = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0))).size().x;
+                let least = (rect.width() * 0.46).clamp(180.0, 250.0);
+                let room = rect.width() - (name + 70.0 + ui.spacing().item_spacing.x + 12.0) - play;
+                let profile_width = self.profile_widget_width(ui).clamp(least, room.max(least));
                 let profile_rect = Rect::from_min_max(pos2(rect.max.x - profile_width, rect.min.y), rect.max);
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
                 self.profile_widget(&mut profile);
@@ -2164,7 +2174,8 @@ impl LauncherApp {
         }
     }
 
-    /// The question when the window is closed with work at risk: KEEP OPEN or CLOSE ANYWAY.
+    /// The question when the window is closed with work at risk: CLOSE ANYWAY or KEEP OPEN (as
+    /// every question of the launcher's, what cannot be undone first, the way out last).
     fn close_dialog(&mut self, ctx: &egui::Context) {
         if !self.confirm_close {
             return;
@@ -2184,11 +2195,11 @@ impl LauncherApp {
             }
             ui.add_space(space::M);
             ui.horizontal(|ui| {
-                if ui.add(widgets::ActionButton::primary("KEEP OPEN")).clicked() {
-                    self.confirm_close = false;
-                }
                 if ui.add(widgets::ActionButton::danger("CLOSE ANYWAY")).clicked() {
                     close = true;
+                }
+                if ui.add(widgets::ActionButton::secondary("KEEP OPEN")).clicked() {
+                    self.confirm_close = false;
                 }
             });
         });
@@ -2374,6 +2385,10 @@ impl LauncherApp {
         let status = self.save_status_label();
         ui.horizontal_wrapped(|ui| {
             self.shortcuts_button(ui);
+            // (What the focused control is for, keys or a pad in use: the rest of the row, less
+            // what the settings' word takes when there is one; never wrapped under it.)
+            let room = ui.available_size_before_wrap().x * if status.is_some() { 0.55 } else { 1.0 } - 8.0;
+            self.focus_hint_ui(ui, room);
             let Some((label, color)) = status else { return };
             let mark = match &self.store.status {
                 SaveStatus::Failed(_) => '×', SaveStatus::Saved(_) if self.store.load_error.is_none() => '✓',
@@ -2490,7 +2505,11 @@ impl LauncherApp {
                 widgets::focus_ring(ui, &logo, logo_bounds.expand(3.0));
                 self.website_link(logo);
 
-                let profile_rect = Rect::from_min_max(pos2(band.max.x - 288.0, band.center().y - 26.0), pos2(band.max.x - 24.0, band.center().y + 26.0));
+                // The profile control as wide as its name and rank want, in the room between the
+                // logo and the music's control: 264 points at least.
+                let room = band.max.x - 24.0 - (logo_bounds.max.x + 32.0) - (84.0 + 16.0);
+                let width = self.profile_widget_width(ui).clamp(264.0, room.clamp(264.0, 440.0));
+                let profile_rect = Rect::from_min_max(pos2(band.max.x - 24.0 - width, band.center().y - 26.0), pos2(band.max.x - 24.0, band.center().y + 26.0));
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
                 self.profile_widget(&mut profile);
                 // The music, a click away.
@@ -3225,6 +3244,10 @@ impl eframe::App for LauncherApp {
         }
         self.ambient_frame = now;
         ta_ui::tooltip::set_pointer_clearance(&ctx, crate::cursor::tooltip_clearance(&ctx, &self.config));
+        // The hints follow the keyboard's focus here (the footer says what the focused control is
+        // for, the keys or a pad in use), disabled buttons taking the focus too.
+        ta_ui::tooltip::follow_focus(&ctx, true);
+        crate::pad::note_input(&ctx);
         ta_ui::seasonal::begin(&ctx, &self.config.launcher, self.config.gameplay.reduced_flashes);
         self.film_steps(&ctx);
         self.fit_to_screen(&ctx);
@@ -3237,6 +3260,7 @@ impl eframe::App for LauncherApp {
         self.banner_picture(&ctx);
         self.dropped_files(&ctx);
         self.shortcuts(&ctx);
+        self.find_anywhere(&ctx);
         // (Away from the Mods library: its screenshots on the whole window close, the preview the
         // player started or stopped is forgotten, and what only the library shows is let go.)
         if self.page != Page::Mods || self.mods_tab != ModsTab::Library {
@@ -3317,6 +3341,14 @@ impl eframe::App for LauncherApp {
             }
         }
         self.store.tick(&mut self.config, &ctx);
+        // (Steam's on-screen keyboard for the text field with the focus, in gamescope.)
+        if let Some(keyboard) = &mut self.steam_keyboard {
+            keyboard.frame(&ctx, |url| {
+                if let Err(error) = open::that_detached(url) {
+                    log::warn!("Steam's on-screen keyboard could not be asked for ({url}): {error}");
+                }
+            });
+        }
         // (A name being typed on the Settings page is not taken back half typed: it becomes
         // the profile's once the page is left, the game starts or the launcher closes.)
         if self.page != Page::Settings {

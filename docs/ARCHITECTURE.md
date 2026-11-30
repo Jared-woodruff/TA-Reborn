@@ -2698,6 +2698,25 @@ where the units go (`hud/domain.rs`, below).
   (and the system's, `ViewportCommand::CursorPosition`); the triggers scroll what is under
   it; X is Shift+F10 (a card's menu), Y Ctrl+F (the search), View F1 (the list of keys and
   buttons, with the controller's). Never in captures, films or tests.
+  **Hints that follow the focus** (`ta_ui::tooltip::follow_focus`, on in the launcher only): the
+  text given to `hover_tip`, `side_tip` and `disabled_tip` is kept for the control with the
+  focus (`focus_hint`), and the footer shows it beside F1 while the keys or a pad were used last
+  (`pad::note_input`, `keys_in_use`: a key, against a pointer moved over 3 points or a click).
+  egui gives up a disabled widget's focus, so a ta_ui button drawn disabled (`ActionButton`,
+  `glyph_button`, `play_button_width`) registers a **stand-in** (`tooltip::stand_in`): a widget of
+  its own over it, from a `Ui` of its own on the same layer, sensing only the focus, named for
+  screen readers as the button; Tab and the d-pad stop on it, Enter does nothing. Off, nothing of
+  it happens: the game's menus and HUD are as they were.
+  **Steam's on-screen keyboard** (`pad::SteamKeyboard`): in gamescope (SteamOS's Game Mode,
+  `hardware::gamescope`) a text field taking the focus opens
+  `steam://open/keyboard?XPosition=..&YPosition=..&Width=..&Height=..&Mode=0` (the field's place in
+  pixels, as SDL's X11 backend asks for it) and losing it `steam://close/keyboard`; the footer says
+  Steam+X brings it up, should that not work.
+  **One search**: Ctrl+F on a page with no search of its own (Play, Profile, Benchmark, About)
+  opens the Settings page's, whose results list what the launcher finds elsewhere over the settings
+  (`ta_ui::settings::SettingsView::set_found`, `pages/settings.rs` `search_elsewhere`): its pages, by
+  their names and what is on them, and by name its mods (the catalogue's too), maps and skins,
+  three of each and then the rest in their library's own search. The game gives none.
 
 * **Mouse buttons** (`gameplay.order_button`): the right button gives orders (the
   default), or the left one, as in TA's original interface. Then a click on our own unit

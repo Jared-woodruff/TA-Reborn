@@ -531,8 +531,9 @@ impl LauncherApp {
                     ui.add(egui::Label::new(RichText::new(t("This skin has changes that are not saved.")).color(TEXT)).wrap());
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        save = ui.add_enabled(!self.skins.busy(), ActionButton::primary("SAVE")).clicked();
+                        // (What cannot be undone first, the way out last, as in every question.)
                         discard = ui.add(ActionButton::danger("DISCARD CHANGES")).clicked();
+                        save = ui.add_enabled(!self.skins.busy(), ActionButton::primary("SAVE")).clicked();
                         if ui.add(ActionButton::secondary("KEEP EDITING")).clicked() { self.skins.ask = None; }
                     });
                 });

@@ -162,6 +162,22 @@ pub struct SettingsView {
     /// The other commanders' names on this device (the launcher's): a name one of them has is
     /// said at once to be one the profile cannot take.
     taken_names: Vec<String>,
+    /// Places outside the settings the search finds too, as the host gives them each frame
+    /// ([`SettingsView::set_found`]: the launcher's pages, and its mods, maps and skins by name),
+    /// listed over the settings that match; and the one clicked, for the host to go to
+    /// ([`SettingsView::take_found`]). The game gives none.
+    found: Vec<Found>,
+    found_clicked: Option<usize>,
+}
+
+/// A place outside the settings that a search finds ([`SettingsView::set_found`]): what it is
+/// (`kind`, translated where it is shown: "PAGE", "MAP"...), its name as shown, and more about it
+/// (a map's source; may be empty).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub kind: &'static str,
+    pub name: String,
+    pub detail: String,
 }
 
 impl SettingsView {
@@ -186,6 +202,28 @@ impl SettingsView {
     /// Searches for `text` (captures).
     pub fn set_search(&mut self, text: &str) {
         self.search = text.to_string();
+    }
+
+    /// What is searched for, as typed (trimmed; empty: no search).
+    pub fn search_text(&self) -> &str {
+        self.search.trim()
+    }
+
+    /// Places outside the settings the search finds too, listed over the settings that match, a
+    /// click away ([`SettingsView::take_found`]); given each frame (none: as the game has it).
+    pub fn set_found(&mut self, found: Vec<Found>) {
+        self.found = found;
+    }
+
+    /// The place of those given ([`SettingsView::set_found`]) the player clicked, once.
+    pub fn take_found(&mut self) -> Option<usize> {
+        self.found_clicked.take()
+    }
+
+    /// Puts the keys in the search box (a host's Ctrl+F from elsewhere: the search is laid out
+    /// in the frame to come).
+    pub fn focus_search(ctx: &egui::Context) {
+        ctx.memory_mut(|m| m.request_focus(search_id()));
     }
 
     /// A key is awaited for an action: the keyboard is the settings' until it comes.
@@ -433,6 +471,13 @@ impl SettingsView {
         // Every slider's value in a box of one width, wide enough for the widest value.
         let value_box = widgets::value_box_width(ui, &[t("Unlimited"), "480 fps", "20000", "100%", "0.00×"]).min(control_width(ui.available_width() - 24.0) * 0.4);
         let mut rows = Rows { words, pending: None, shown: 0, jump: None, value_box };
+        // What the host found elsewhere first: a page, a mod, a map is what a name is looked for as.
+        if rows.searching() && !self.found.is_empty() {
+            if let Some(clicked) = found_links(ui, &self.found) {
+                self.found_clicked = Some(clicked);
+            }
+            rows.shown += self.found.len();
+        }
         let categories: Vec<Category> = if rows.searching() { Category::shown(!host.in_game).collect() } else { vec![self.category] };
         let graphics_before = config.graphics.clone();
         let mut level_picked = false;
@@ -658,6 +703,35 @@ fn search_heading(ui: &mut Ui, category: Category, first: bool) -> bool {
     // (Never the last thing in sight: kept with the top of the row that follows.)
     crate::scroll::keep_together(ui, egui::Rect::from_x_y_ranges(response.rect.x_range(), response.rect.min.y..=ui.cursor().min.y + 12.0));
     response.clicked()
+}
+
+/// The places outside the settings a search found ([`SettingsView::set_found`]), under a caption:
+/// each a link as a category's heading is (a rivet, its name, an arrow) with what it is beside
+/// it. The one clicked (or given Enter), if any.
+fn found_links(ui: &mut Ui, found: &[Found]) -> Option<usize> {
+    ui.label(caption("ELSEWHERE IN THE LAUNCHER"));
+    ui.add_space(4.0);
+    let mut clicked = None;
+    for (i, place) in found.iter().enumerate() {
+        let link = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (mark, _) = ui.allocate_exact_size(vec2(8.0, 15.0), Sense::hover());
+                ui.painter().add(metal::rivet(mark.center(), 3.2));
+                let link = ui.add(Label::new(RichText::new(format!("{}  ›", place.name)).font(strong(13.5)).color(AMBER_BRIGHT)).truncate().sense(Sense::click()));
+                widgets::focus_ring(ui, &link, link.rect.expand(1.0));
+                let kind = if place.detail.is_empty() { t(place.kind).to_string() } else { format!("{} · {}", t(place.kind), place.detail) };
+                ui.add(Label::new(RichText::new(kind).font(body(12.0)).color(STEEL)).truncate());
+                link.on_hover_cursor(egui::CursorIcon::PointingHand)
+            })
+            .inner;
+        ui.add_space(2.0);
+        if link.clicked() {
+            clicked = Some(i);
+        }
+    }
+    ui.add_space(10.0);
+    clicked
 }
 
 /// A setting: its name and what it does on the left, the control on the right. Nothing is
@@ -1478,6 +1552,29 @@ mod tests {
         view.search = "zzzz".into();
         let (_, texts) = frame(&mut view, &mut config, &host());
         assert!(texts.iter().any(|t| t.starts_with("Nothing matches")));
+    }
+
+    /// What a host finds elsewhere for a search (the launcher's pages, mods, maps and skins) is
+    /// listed over the settings that match it, and a search that finds only that does not say
+    /// nothing matches. The game gives nothing: its search is as it was.
+    #[test]
+    fn a_search_lists_what_the_host_found_elsewhere() {
+        let mut config = Config::default();
+        let mut view = SettingsView { search: "benchmark".into(), ..Default::default() };
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t.starts_with("Nothing matches")), "no setting is about it: {texts:?}");
+        assert!(!texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"));
+        view.set_found(vec![Found { kind: "PAGE", name: "BENCHMARK".into(), detail: String::new() }, Found { kind: "MAP", name: "Benchmark Ridge".into(), detail: "TA Reborn".into() }]);
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "BENCHMARK  ›") && texts.iter().any(|t| t == "Benchmark Ridge  ›"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "MAP · TA Reborn"), "what each is: {texts:?}");
+        assert!(!texts.iter().any(|t| t.starts_with("Nothing matches")), "{texts:?}");
+        assert_eq!(view.take_found(), None, "nothing clicked");
+        // (No search, nothing of it shows.)
+        view.search.clear();
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(!texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"));
     }
 
     #[test]

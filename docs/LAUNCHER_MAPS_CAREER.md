@@ -37,7 +37,10 @@ the Commander's kills, the highest incomes and the largest army in one battle); 
 units by completed constructions and factions by eligible playing time; and the latest
 battles. Numbers are grouped as the interface's language writes them. Campaign shows existing completion progress alongside newly verified
 victories. Match History contains recorded modes, maps, factions, results, duration,
-kills, constructions and XP. Achievements shows how many are earned of each tier and the
+kills, constructions and XP; a battle whose replay is still in the profile's folder has
+**Watch** (the replays are found by the match their trailer names, the newest of a match's),
+which opens it as the Play page's Watch does, asking first when it was made with other mods.
+Achievements shows how many are earned of each tier and the
 latest earned, and lists them all with their badges (greyed until earned): filtered by
 category and progress, searched, and sorted by list order, recently earned, nearest to
 earning or rarest tier. A chosen achievement's page shows its badge large, its progress or
@@ -46,7 +49,14 @@ and battle time. Large histories are paginated.
 
 The launcher footer keeps settings-save feedback on the left and
 “Total Annihilation is © its respective owners.” on the right. It no longer displays
-the personal configuration path. The main and navigation Play controls include their
+the personal configuration path. While the keys or a gamepad work the launcher, the footer
+says beside **F1** what the control with the focus is for, and first why it is off when it is
+(the mouse keeps its hints under the pointer); buttons that are off take the focus too.
+
+The header's profile control is as wide as the commander's name and rank want, in the room
+between the logo and the music; cut, the rank's line keeps the level before the title
+(“Level 45 · Lieutenant Colonel”). Its menu keeps **New Profile**, **Edit Profile** and
+**Manage Profiles** in sight under the dossier and the commanders, which scroll. The main and navigation Play controls include their
 own game-data readiness indicator.
 
 ## Maps library
