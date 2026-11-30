@@ -59,6 +59,8 @@ Quotes: „…”. Keep · × – … → % /.
 | autosave | autozapis |
 | map editor | edytor map |
 | mod | mod (mody) |
+| package (a mod's download, as the launcher installs it) | pakiet |
+| the game passes this one over (a later definition it ignores: the mod check) | gra pomija tę definicję |
 | archives | archiwum |
 | encyclopaedia | encyklopedia |
 | timeline | oś czasu |

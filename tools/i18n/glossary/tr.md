@@ -58,6 +58,8 @@ Percent before the number: %{pct}. Seconds "sn", minutes "dk".
 | map editor / tile / feature | harita düzenleyici / karo / nesne |
 | tile set | karo seti |
 | mod / load order | mod / yükleme sırası |
+| package (a mod's download, as the launcher installs it) | paket |
+| the game passes this one over (a later definition it ignores: the mod check) | oyun bunu yok sayar |
 | archives (encyclopaedia) | arşiv |
 | timeline | zaman çizelgesi |
 | credits | emeği geçenler |

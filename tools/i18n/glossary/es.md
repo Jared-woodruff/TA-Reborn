@@ -55,6 +55,8 @@ Krogoth, Empyrrean, Lava Run...) en inglés: el juego los muestra tal cual viene
 | tile set | teselas (TILE SET: TESELAS; "Teselas de este mapa: {n}") |
 | start positions | posiciones iniciales |
 | mod / archives | mod / archivos |
+| package (a mod's download, as the launcher installs it) | paquete |
+| the game passes this one over (a later definition it ignores: the mod check) | el juego omite esta definición |
 | encyclopaedia / timeline / credits | enciclopedia / cronología / créditos |
 | jukebox / launcher | gramola / lanzador |
 | settings / options / defaults | ajustes / opciones / por defecto |

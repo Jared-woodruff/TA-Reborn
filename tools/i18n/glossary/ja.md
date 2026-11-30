@@ -37,6 +37,8 @@ Unit, map and planet names stay in English (they appear in English in game).
 | replay / highlights | リプレイ / ハイライト |
 | save / saved game / load / autosave | セーブ / セーブデータ / ロード / オートセーブ |
 | map editor / mod | マップエディター / MOD |
+| package (a mod's download, as the launcher installs it) | パッケージ |
+| the game passes this one over (a later definition it ignores: the mod check) | ゲームはこちらの定義を無視します |
 | archives / timeline / credits / jukebox | アーカイブ / 年表 / クレジット / ジュークボックス |
 | launcher / settings / options | ランチャー / 設定 / オプション |
 | controls / key bindings | 操作 / キー設定 |
