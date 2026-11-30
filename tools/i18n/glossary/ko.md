@@ -810,3 +810,29 @@ enhancement's), a factory that moves 이동식 공장. A unit's name before a pa
 | factory that moves (MobileFactory) | 이동식 공장 |
 | logistics (the mod check's report) | 병참 |
 | piece (a model's) / the model's middle | 부품 (as the scripts' findings) / 모델의 중심 |
+
+## Ways back in, mod sets, quick battles, the Settings search (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/mods.rs`, `pages/benchmark.rs`, `pages/settings.rs`, `app/events.rs`)
+
+A mod set's name goes in quotes before a noun ('{name}' 모드 세트를), so no particle follows it; a search's
+words likewise ('{search}' 검색 결과). Search keyword lists (the other words a page or a setting is found by)
+are the Korean words a player would type, space-separated, not the English list word for word (the English
+words are matched as well).
+
+| English | 한국어 |
+|---|---|
+| ROLL BACK (a mod to the version its last update replaced) / ROLL BACK TO {version} / ROLL BACK {name}? | 롤백 / {version} 버전으로 롤백 / {name} 모드를 롤백할까요? (the notice: 업데이트 이전 버전으로 되돌렸습니다) |
+| mod set / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order / forget (a set) | 모드 세트 / 모드 세트 / 세트로 저장… / 내 세트 / 저장되지 않은 순서 / 지우기 |
+| WAYS BACK IN (after a crash) / WAYS BACK IN BELOW / SEE BELOW (the PLAY button's well) | 복귀 방법 / 아래 복귀 방법 참조 / 아래 참조 |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | 자동 저장에서 이어하기 / 충돌 시점까지 보기 / 모드 없이 시도 |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN / starts the game once | 안전 그래픽 / Direct3D 12로 시도 / Vulkan으로 시도 / 게임을 한 번만 시작 |
+| NEXT MISSION / ALL SAVES AND REPLAYS | 다음 임무 / 모든 저장 게임과 리플레이 |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | 로드 순서에 문제가 있음 / 모드 확인 필요 / 바로잡기 / 로드 순서 확인 |
+| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾) / you (a quick battle's line) | 상대 / 운에 맡기기 / 나 (나({side})와 컴퓨터 플레이어 1명({level})이) |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | 이 PC에 최적화 / 적용될 변경 사항 / 적용된 변경 사항 / 벤치마크 보고서 |
+| ELSEWHERE IN THE LAUNCHER / PAGE, SKIN (a search result's kind) | 런처의 다른 곳 / 탭 (as the launcher's pages), 스킨 |
+| OVERHAUL (a mod's kind, beside NEW RACE 새 종족, TOTAL CONVERSION 토털 컨버전) | 오버홀 |
+| SHOW HIDDEN (the mods hidden from the library) | 숨긴 모드 보기 |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | 모드가 아니라 모드의 다운로드 파일 / 별도의 모드로 |
+| DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 개발 / 품질 보증 / 음성 |
+| Level {level} · {rank} (the level first) | 레벨 {level} · {rank} |
+| SKIP THE INTRO / on-screen keyboard (Steam's) | 인트로 건너뛰기 / 화상 키보드 (Windows' name) |

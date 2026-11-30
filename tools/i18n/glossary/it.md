@@ -782,3 +782,34 @@ agrees with Logistica: "Si gioca come la descrive docs/MODDING.md". Straight apo
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) | slot (invariable, as the enhancements') / slot di trasporto; sizes as labels: piccoli: {small}, medi: {medium}, grandi: {large} |
 | factory that moves (MobileFactory) | fabbrica mobile |
 | TA Reborn's logistics (the report's overview) | Logistica di TA Reborn |
+
+## Le vie per riprendere, i set di mod, la battaglia rapida e OTTIMIZZA PER QUESTO PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app.rs`, `app/events.rs`)
+
+The mod is feminine, so "what needs it" (the mods that depend on it, any number) is "ciò che ne ha bisogno …
+con essa" and "what it needs" is "ciò di cui ha bisogno". A map's "mod or map pack" in one sentence is worded
+through its origine (f.), so nothing agrees with two genders: "L'origine di questa mappa, una mod o un
+pacchetto di mappe, è disattivata: attivala". A mod's download is il download (m.: installalo). A
+placeholder may appear no more often than in the English (merge.py counts them). Straight apostrophes, as
+the launcher's other strings. The search keyword lists are matched with the English ones too: Italian
+words (and the English ones players type, fps), lower case.
+
+| English | Italiano |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) / SEE BELOW | PER RIPRENDERE / VEDI OPZIONI SOTTO / VEDI SOTTO |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | CONTINUA DALL'AUTOSALVATAGGIO / GUARDA FINO AL CRASH / PROVA SENZA MOD |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN; once (for one start) | GRAFICA SICURA / PROVA DIRECT3D 12 / PROVA VULKAN; una volta |
+| NEXT MISSION / ALL SAVES AND REPLAYS | PROSSIMA MISSIONE / TUTTI I SALVATAGGI E REPLAY |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | PROBLEMA NELL'ORDINE DI CARICAMENTO / MOD DA VERIFICARE (as CARRIERA DA VERIFICARE) / RISOLVI / VERIFICA ORDINE DI CARICAMENTO |
+| mod set (a named load order) / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order | set di mod (il set, as set di tessere) / SET DI MOD / SALVA COME SET… / I TUOI SET / Ordine non salvato |
+| roll back (a mod to the version its update replaced) / ROLL BACK TO {version} | ripristinare la versione precedente (RIPRISTINA, RIPRISTINARE {name}?) / RIPRISTINA LA {version} |
+| AS A MOD OF ITS OWN / a mod's download (a package not installed yet) | COME MOD A SÉ / il download di una mod |
+| SHOW HIDDEN / SHOW {name} / MANAGE {name} IN MODS / TURN ON {name} | MOSTRA NASCOSTE / MOSTRA {name} / GESTISCI {name} IN MOD / ATTIVA {name} |
+| OVERHAUL (a mod kind, beside NEW RACE, TOTAL CONVERSION) | RIFACIMENTO |
+| QUICK BATTLE's options: OPPONENTS / SURPRISE ME | AVVERSARI / SORPRENDIMI |
+| EDIT MAP / REMOVE MAP (one's own map) / CAMPAIGN MISSIONS / OPEN THE CAMPAIGN | MODIFICA MAPPA / RIMUOVI MAPPA / MISSIONI DI CAMPAGNA / APRI LA CAMPAGNA |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | OTTIMIZZA PER QUESTO PC / MODIFICHE DA APPLICARE / MODIFICHE APPLICATE / REPORT DEL BENCHMARK |
+| The benchmark run {when} … ({when}: poco fa, ieri, 2 g fa) | Il benchmark eseguito {when} … |
+| ELSEWHERE IN THE LAUNCHER / the search's kinds PAGE, SKIN | ALTROVE NEL LAUNCHER / PAGINA, SKIN |
+| SKIP THE INTRO | SALTA L'INTRO |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | SVILUPPO / CONTROLLO QUALITÀ / VOCE |
+| Level {level} · {rank} (the level first) | Livello {level} · {rank} |

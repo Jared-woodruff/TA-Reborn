@@ -763,3 +763,32 @@ over some seconds, paid before it goes) is заряд ("накопичивши �
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) | слот (as the enhancements') / транспортні слоти; sizes: малих: {small}, середніх: {medium}, великих: {large} |
 | factory that moves (MobileFactory) | пересувний завод ("{unit} — пересувний завод") |
 | TA Reborn's logistics (the report's overview) | Логістика TA Reborn |
+
+## The launcher's ways back in, mod sets, quick battle and OPTIMISE FOR THIS PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app/events.rs`, `pages/settings.rs`)
+
+Notices and dialog lines read for one mod or several: "те, що від нього залежить: {mods}", "те, що йому потрібно: {mods}", never a plural pronoun before the list; impersonal -но/-то forms where a name's gender would otherwise show ("Мод {name} увімкнено").
+
+| English | Українська |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) | ЯК ПОВЕРНУТИСЯ ДО ГРИ / ЯК ПОВЕРНУТИСЯ ДО ГРИ — НИЖЧЕ; SEE BELOW: ДИВ. НИЖЧЕ (as the banner's) |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS / SAFE GRAPHICS | ПРОДОВЖИТИ З АВТОЗБЕРЕЖЕННЯ / ДИВИТИСЯ ДО ЗБОЮ / СПРОБУВАТИ БЕЗ МОДІВ / БЕЗПЕЧНА ГРАФІКА |
+| TRY DIRECT3D 12 / TRY VULKAN / starts the game once | СПРОБУВАТИ DIRECT3D 12 / СПРОБУВАТИ VULKAN / "Запускає гру один раз…" |
+| NEXT MISSION / ALL SAVES AND REPLAYS | НАСТУПНА МІСІЯ / УСІ ЗБЕРЕЖЕННЯ Й ПОВТОРИ |
+| SURPRISE ME (a quick battle on a random favourite) / OPPONENTS | ЗДИВУЙ МЕНЕ (the player speaking to the launcher) / СУПРОТИВНИКИ |
+| mod set (a load order kept by a name) / MOD SET / YOUR SETS / Unsaved order | набір модів / НАБІР МОДІВ / ВАШІ НАБОРИ / Незбережений порядок |
+| SAVE AS SET… (the button) / SAVE AS SET (its dialog's title) | ЗБЕРЕГТИ НАБІР… / ЗБЕРЕГТИ ЯК НАБІР |
+| ROLL BACK (an update) / ROLL BACK {name}? / ROLL BACK TO {version} | ВІДКОТИТИ / ВІДКОТИТИ {name}? / ВІДКОТИТИ ДО {version}; "Мод {name} повернуто до версії, що була до оновлення" |
+| OPTIMISE FOR THIS PC / BENCHMARK REPORT (the card's link) | ОПТИМІЗУВАТИ ДЛЯ ЦЬОГО ПК / ЗВІТ БЕНЧМАРКУ |
+| WHAT APPLY CHANGES / WHAT APPLY CHANGED (over the list of changes) / before APPLY | ЩО ЗМІНИТЬСЯ / ЩО ЗМІНИЛОСЯ / до застосування |
+| a level in a sentence (the run recommends {level}) | якість графіки «{level}» (as за якості «Висока») |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / CHECK THE LOAD ORDER / FIX IT | ПРОБЛЕМА З ПОРЯДКОМ ЗАВАНТАЖЕННЯ / МОДИ ПОТРЕБУЮТЬ УВАГИ / ПЕРЕВІРТЕ ПОРЯДОК ЗАВАНТАЖЕННЯ / ВИПРАВИТИ |
+| SHOW HIDDEN / MANAGE {name} IN MODS / TURN ON {name} / SHOW {name} | ПОКАЗАТИ ПРИХОВАНІ / {name} В МОДАХ (as ДЖЕРЕЛО В МОДАХ) / УВІМКНУТИ {name} / ПОКАЗАТИ {name} |
+| EDIT MAP / REMOVE MAP (beside ЗМІНИТИ КОПІЮ, ВИЛУЧИТИ ПАКЕТ КАРТ) | ЗМІНИТИ КАРТУ / ВИЛУЧИТИ КАРТУ |
+| OVERHAUL (a mod kind beside НОВА РАСА, ПОВНА КОНВЕРСІЯ) | ПЕРЕРОБЛЕННЯ (as "переробляє всю гру"; not ПЕРЕРОБКА, the reclaim order) |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | завантажений пакет моду, а не мод / ЯК ОКРЕМИЙ МОД |
+| ELSEWHERE IN THE LAUNCHER / kinds PAGE, SKIN (the Settings search) | В ІНШИХ РОЗДІЛАХ ЛАУНЧЕРА / СТОРІНКА, СКІН |
+| SKIP THE INTRO / intro movies | ПРОПУСКАТИ ЗАСТАВКУ / вступні ролики |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | РОЗРОБКА / КОНТРОЛЬ ЯКОСТІ / ОЗВУЧЕННЯ ("Озвучення: {name}") |
+| CAMPAIGN MISSIONS (the Maps library's section) | МІСІЇ КАМПАНІЙ |
+| {name} copy {n} (a skin's copy) | {name} (копія {n}): {name} before {n}, as the editor reads the number back |
+| search keyword lists (a page's, a setting's) | Ukrainian words players type, lower case, space-separated, stems too ("оптимізація оптимізувати", "пк", колір and кольори); the English words stay searchable beside them |

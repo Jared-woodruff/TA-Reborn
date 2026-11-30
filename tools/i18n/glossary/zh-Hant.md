@@ -679,3 +679,29 @@ reference follow {name} 無人機 (no 的), as {name} 模型.
 | factory that moves (MobileFactory) | 移動工廠 |
 | logistics (the mod check's report) | 後勤 |
 | piece (a model's) / the model's middle | 零件 (as the scripts' findings) / 模型的中心 |
+
+## Ways back in, mod sets, quick battles, the Settings search (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/mods.rs`, `pages/benchmark.rs`, `pages/settings.rs`, `app/events.rs`)
+
+A mod set (a named load order) is 模組組合, 組合 once the context is clear (儲存為組合…, 你的組合); its name in
+「」 in sentences. Search keyword lists (the other words a page or a setting is found by) are the words a
+Taiwanese player would type, space-separated, not the English list word for word (the English words are matched
+as well); they may add the mainland word players also type (皮膚, 優化).
+
+| English | 繁體中文 |
+|---|---|
+| ROLL BACK (a mod to the version its last update replaced) / ROLL BACK TO {version} / ROLL BACK {name}? | 回復舊版 (as Windows' 回復驅動程式) / 回復至 {version} / 要將 {name} 回復為舊版嗎？ |
+| mod set / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order / forget (a set) | 模組組合 / 模組組合 / 儲存為組合… / 你的組合 / 未儲存的順序 / 刪除 |
+| WAYS BACK IN (after a crash) / WAYS BACK IN BELOW / SEE BELOW (the PLAY button's well) | 重返遊戲的途徑 / 重返途徑見下方 / 詳見下方 |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | 從自動存檔繼續 / 觀看至當機 / 嘗試不載入模組 |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN / starts the game once | 安全畫質 / 嘗試 Direct3D 12 / 嘗試 Vulkan / 僅啟動遊戲一次 |
+| NEXT MISSION / ALL SAVES AND REPLAYS | 下一個任務 / 所有存檔與重播 |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | 載入順序有問題 / 模組需要處理 / 前往修正 / 檢查載入順序 |
+| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾) | 對手 / 隨機來一場 |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | 針對這台電腦最佳化 / 將套用的變更 / 已套用的變更 / 效能測試報告 |
+| ELSEWHERE IN THE LAUNCHER / PAGE, SKIN (a search result's kind) | 啟動器中的其他位置 / 頁面、造型 |
+| OVERHAUL (a mod's kind, beside NEW RACE 新種族, TOTAL CONVERSION 全面改造) | 大改版 |
+| SHOW HIDDEN (the mods hidden from the library) | 顯示已隱藏 |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | 模組的下載檔案，而非模組 / 作為獨立模組 |
+| DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 開發 / 品質保證 / 配音 |
+| Level {level} · {rank} (the level first) | 等級 {level} · {rank} |
+| SKIP THE INTRO / on-screen keyboard (Steam's) | 跳過開場動畫 / 螢幕鍵盤 |

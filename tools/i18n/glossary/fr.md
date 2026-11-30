@@ -816,3 +816,33 @@ with Logistique: "Jouée comme le décrit docs/MODDING.md".
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) | emplacement / emplacements de transport; sizes as labels: petits : {small}, moyens : {medium}, grands : {large} |
 | factory that moves (MobileFactory) | usine mobile |
 | TA Reborn's logistics (the report's overview) | Logistique de TA Reborn |
+
+## Les façons de reprendre, les listes de mods, la bataille rapide et OPTIMISER POUR CE PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app.rs`, `app/events.rs`)
+
+A mod is le mod, so "what needs it" (the mods that depend on it, any number) is "ce qui en dépend" and "what
+it needs" is "ce dont il a besoin". A map's mod or map pack are both masculine: "un mod ou un pack de cartes
+désactivé. Activez-le". A placeholder may appear no more often than in the English (merge.py counts them).
+Straight apostrophes and no-break spaces, as the launcher's other strings; the skins' notices keep ’. The
+search keyword lists are matched with the English ones too: French words, with the unaccented spellings
+players type (as the earlier lists), lower case.
+
+| English | Français |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) / SEE BELOW | POUR REPRENDRE / OPTIONS CI-DESSOUS / VOIR CI-DESSOUS |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | REPRENDRE LA SAUVEGARDE AUTO / REVOIR JUSQU'AU PLANTAGE / ESSAYER SANS MODS |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN; once (for one start) | GRAPHISMES SANS ÉCHEC (as mode sans échec) / ESSAYER DIRECT3D 12 / ESSAYER VULKAN; une fois |
+| NEXT MISSION / ALL SAVES AND REPLAYS | MISSION SUIVANTE / SAUVEGARDES ET REPLAYS |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | PROBLÈME D'ORDRE DE CHARGEMENT / MODS À VÉRIFIER (as CARRIÈRE À VÉRIFIER) / CORRIGER / VOIR L'ORDRE DE CHARGEMENT |
+| mod set (a named load order) / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order | liste de mods (f.) / LISTE DE MODS / SAUVER EN LISTE… / VOS LISTES / Ordre non enregistré |
+| roll back (a mod to the version its update replaced) / ROLL BACK TO {version} | rétrograder (RÉTROGRADER, RÉTROGRADER {name} ?) / RÉTROGRADER EN {version} |
+| AS A MOD OF ITS OWN / a mod's download (a package not installed yet) | COMME UN MOD À PART / le fichier téléchargé d'un mod |
+| SHOW HIDDEN / SHOW {name} / MANAGE {name} IN MODS / TURN ON {name} | VOIR LES MASQUÉS / VOIR {name} / GÉRER {name} DANS MODS / ACTIVER {name} |
+| OVERHAUL (a mod kind, beside NEW RACE, TOTAL CONVERSION) | REFONTE |
+| QUICK BATTLE's options: OPPONENTS / SURPRISE ME | ADVERSAIRES / SURPRENEZ-MOI |
+| EDIT MAP / REMOVE MAP (one's own map) / CAMPAIGN MISSIONS / OPEN THE CAMPAIGN | MODIFIER LA CARTE / RETIRER LA CARTE / MISSIONS DE CAMPAGNE / OUVRIR LA CAMPAGNE |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | OPTIMISER POUR CE PC / CHANGEMENTS À APPLIQUER / CHANGEMENTS APPLIQUÉS / RAPPORT DU BENCHMARK |
+| The benchmark run {when} … ({when}: à l'instant, hier, il y a 2 j) | Le passage du benchmark effectué {when} … |
+| ELSEWHERE IN THE LAUNCHER / the search's kinds PAGE, SKIN | AILLEURS DANS LE LANCEUR / PAGE, APPARENCE |
+| SKIP THE INTRO | PASSER L'INTRO |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | DÉVELOPPEMENT / ASSURANCE QUALITÉ / VOIX |
+| Level {level} · {rank} (the level first) | Niveau {level} · {rank} |
