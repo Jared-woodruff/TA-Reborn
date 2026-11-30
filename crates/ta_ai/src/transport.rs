@@ -58,7 +58,8 @@ pub(crate) struct Rider {
     /// Seen aboard (set down once it is off again).
     pub aboard: bool,
     pub since: u64,
-    /// Where it was picked up (set down far from there, it is across).
+    /// Where it was picked up (set down on other ground, from which it cannot walk back there,
+    /// it is across).
     pub from: FxVec3,
 }
 
@@ -192,7 +193,7 @@ impl SkirmishAi {
 
     /// Enemy buildings that shoot at aircraft: position, reach, cost.
     fn aa_sites(&self) -> Vec<(FxVec3, i64, i64)> {
-        self.enemy_buildings.iter().filter(|(_, _, t)| self.info[*t].air_dps > 0).map(|&(_, p, t)| (p, 560, self.info[t].cost)).collect()
+        self.enemy_buildings.iter().filter(|(_, _, t, _)| self.info[*t].air_dps > 0).map(|&(_, p, t, _)| (p, 560, self.info[t].cost)).collect()
     }
 
     /// A spot near `target` to set units of movement class `spec` down: ground they can
@@ -231,7 +232,7 @@ impl SkirmishAi {
                 };
                 // Enemy buildings near the spot besides the target may have guards we haven't
                 // seen yet.
-                let crowd = self.enemy_buildings.iter().filter(|(_, q, _)| q.within_xz(p, fx(300)) && !q.within_xz(target, fx(64))).count() as i64;
+                let crowd = self.enemy_buildings.iter().filter(|(_, q, _, _)| q.within_xz(p, fx(300)) && !q.within_xz(target, fx(64))).count() as i64;
                 let score = danger * 2 + crowd * 150 + d / 4 + (r - off).abs();
                 if best.is_none_or(|(bs, _)| score < bs) {
                     best = Some((score, p));
@@ -253,7 +254,7 @@ impl SkirmishAi {
         let sites = if *way == Way::Air { self.aa_sites() } else { Vec::new() };
         let takes = |defence: i64| if finish { defence <= strength } else { defence * 3 <= strength * 2 };
         let mut cands: Vec<(i64, u32, FxVec3)> = Vec::new();
-        for &(id, p, t) in &self.enemy_buildings {
+        for &(id, p, t, _) in &self.enemy_buildings {
             if !self.info[t].land || self.cleared.iter().any(|(c, _)| c.within_xz(p, fx(300))) {
                 continue;
             }
@@ -264,7 +265,7 @@ impl SkirmishAi {
             let value = self.target_value(t) + if finish && self.info[t].role == Role::Factory { 3000 } else { 0 };
             cands.push((dist(near, p) / 2 + defence * 2 + self.aa_cover(&sites, p) * 2 - value, id.slot, p));
         }
-        if let Some((_, p, _)) = self.enemy_commander.filter(|_| finish) {
+        if let Some((_, p, _, _)) = self.enemy_commander.filter(|_| finish) {
             let defence = self.defence_at(p);
             if takes(defence) {
                 cands.push((dist(near, p) / 2 + defence * 2 + self.aa_cover(&sites, p) * 2 - 6000, u32::MAX, p));
@@ -276,7 +277,7 @@ impl SkirmishAi {
                 return Some((p, lz, true));
             }
         }
-        if self.enemy_buildings.iter().any(|(_, _, t)| self.info[*t].land) {
+        if self.enemy_buildings.iter().any(|(_, _, t, _)| self.info[*t].land) {
             return None;
         }
         // Nothing known over there yet: the nearest enemy start.
@@ -294,7 +295,7 @@ impl SkirmishAi {
             return p;
         }
         let from = self.transport_pad(sim);
-        let unknown = self.enemy_bases.iter().any(|b| b.within_xz(lift.target, fx(64))) && !self.enemy_buildings.iter().any(|(_, p, _)| p.within_xz(lift.target, fx(250)));
+        let unknown = self.enemy_bases.iter().any(|b| b.within_xz(lift.target, fx(64))) && !self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(lift.target, fx(250)));
         let off = if unknown && way != Way::Air { LANDING_DISTANCE_UNKNOWN } else { LANDING_DISTANCE };
         let lz = self.landing_zone(sim, lift.target, &spec, from, &way, off);
         if let Some(l) = self.lift.as_mut() {
@@ -342,8 +343,12 @@ impl SkirmishAi {
                 }
                 Some(_) => false,
                 None if r.aboard => {
-                    // Off again: across, or back home (a landing that failed).
-                    if !u.pos.within_xz(r.from, fx(1200)) {
+                    // Off again: across (on other ground than where it was picked up: another
+                    // movement region, however near, up a cliff), or back home (a landing that
+                    // failed, or a lift over: set down at the rally point, however far that is
+                    // from the post it was picked up at).
+                    let ground = |p: FxVec3| self.info[u.type_id].spec.map(|sp| map::region_at(&sim.world, &sp, p));
+                    if ground(u.pos) != ground(r.from) {
                         set_down.push(r.unit);
                     }
                     false
@@ -619,7 +624,7 @@ impl SkirmishAi {
     /// Whether an enemy building still stands near a lift's target (or it is an enemy start
     /// nobody has found empty yet).
     fn target_standing(&self, _sim: &Sim, target: FxVec3) -> bool {
-        self.enemy_buildings.iter().any(|(_, p, _)| p.within_xz(target, fx(250)))
+        self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(target, fx(250)))
             || self.enemy_bases.iter().any(|b| b.within_xz(target, fx(64))) && !self.cleared.iter().any(|(c, _)| c.within_xz(target, fx(300)))
     }
 
@@ -641,7 +646,7 @@ impl SkirmishAi {
         let Some(&probe) = idle.first() else { return };
         let Some(centre) = self.landed_centre(sim) else { return };
         let strength: i64 = group.iter().map(|u| self.info[u.type_id].cost).sum();
-        if idle.len() * 2 >= group.len() && self.opposition(s, centre) == 0 && !self.enemy_buildings.iter().any(|(_, p, _)| p.within_xz(centre, fx(400))) {
+        if idle.len() * 2 >= group.len() && self.opposition(s, centre) == 0 && !self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(centre, fx(400))) {
             self.cleared.push((centre, s.now + 3 * MINUTE));
         }
         let finish = if self.dominant(s) { self.finishing_target(sim, &idle) } else { None };

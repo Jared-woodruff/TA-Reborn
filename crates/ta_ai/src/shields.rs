@@ -18,12 +18,12 @@ impl SkirmishAi {
     /// What the enemy's domes we know of add to the guard of a place: each over it, its generator's
     /// cost twice (an army's shells and missiles burst on it, the generator under it).
     pub(crate) fn dome_guard(&self, pos: FxVec3) -> i64 {
-        self.enemy_buildings.iter().filter(|(_, p, t)| self.info[*t].dome > 0 && p.within_xz(pos, fx(self.info[*t].dome))).map(|(_, _, t)| self.info[*t].cost * 2).sum()
+        self.enemy_buildings.iter().filter(|(_, p, t, _)| self.info[*t].dome > 0 && p.within_xz(pos, fx(self.info[*t].dome))).map(|(_, _, t, _)| self.info[*t].cost * 2).sum()
     }
 
     /// Whether a place is under a dome of the enemy's we know of (finished: a frame has none up).
     pub(crate) fn under_enemy_dome(&self, pos: FxVec3) -> bool {
-        self.enemy_buildings.iter().any(|(id, p, t)| self.info[*t].dome > 0 && !self.enemy_frames.contains(id) && p.within_xz(pos, fx(self.info[*t].dome * 9 / 10)))
+        self.enemy_buildings.iter().any(|(id, p, t, _)| self.info[*t].dome > 0 && !self.enemy_frames.contains(id) && p.within_xz(pos, fx(self.info[*t].dome * 9 / 10)))
     }
 
     /// A shield generator by what of ours most wants one, if one is due: from [`SHIELD_MINUTE`] on

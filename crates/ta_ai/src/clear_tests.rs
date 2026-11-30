@@ -111,3 +111,23 @@ fn with_no_constructor_to_send_the_army_breaks_the_wreckage_up() {
     }
     assert!(onward, "the gunners went on");
 }
+
+/// The scout is not drafted to fire on wreckage: it is on its way to look at the enemy's starts
+/// (drafted, it had its tour given again at the next think and was drafted again, every think).
+#[test]
+fn the_scout_is_not_drafted_to_fire_on_the_wreckage() {
+    let (sim, wrecks, tanks) = shut_pass(false, false);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    ai.ground_scout = Some(tanks[1]);
+    let f = wrecks[1];
+    let goal = FxVec3::from_ints(56 * 16, 60, 30 * 16);
+    ai.blockers.push(clear::Blocker { feature: f, pos: sim.features[f].pos, goal, found: 0, seen: 0, builder: None, gunners: Vec::new() });
+    let mut out = Vec::new();
+    ai.fire_on_blockers(&sim, &ai.survey(&sim), &mut out);
+    let gunners: Vec<UnitId> = out.iter().filter_map(|c| match c {
+        Command::Order { units, order: Order::Attack(Target::Ground(_)), .. } => Some(units.clone()),
+        _ => None,
+    }).flatten().collect();
+    assert!(!gunners.is_empty(), "the army fires on it: {out:?}");
+    assert!(!gunners.contains(&tanks[1]), "but not the scout: {out:?}");
+}

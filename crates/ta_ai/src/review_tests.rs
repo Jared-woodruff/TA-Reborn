@@ -181,7 +181,7 @@ fn outbound_air_strikes_keep_their_ledger_until_the_queued_attack_finishes() {
     let at = sim.unit(target).unwrap().pos;
     sim.give_orders(plane, [Order::Move(at), Order::Attack(Target::Unit(target))]);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.enemy_buildings.push((target, at, sim.unit(target).unwrap().type_id));
+    ai.enemy_buildings.push((target, at, sim.unit(target).unwrap().type_id, 1));
     ai.air_strike = Some(crate::army::AirStrike { targets: vec![(target, 100)], planes: vec![(plane, 100)], started: 0 });
     ai.run_air(&sim, &ai.survey(&sim), &mut Vec::new());
     assert!(ai.air_strike.is_some(), "an outbound approach near home is still part of the strike");
@@ -258,7 +258,7 @@ fn an_air_scouts_new_tour_is_not_overwritten_by_the_air_wings_strike() {
     ai.enemy_bases = vec![sim.unit(target).unwrap().pos];
     ai.enemy_base_seen = vec![false];
     ai.enemy_base_owners = vec![u8::MAX];
-    ai.enemy_buildings.push((target, sim.unit(target).unwrap().pos, sim.unit(target).unwrap().type_id));
+    ai.enemy_buildings.push((target, sim.unit(target).unwrap().pos, sim.unit(target).unwrap().type_id, 1));
     let s = ai.survey(&sim);
     let mut out = Vec::new();
     ai.run_scouting(&sim, &s, &mut out);
@@ -359,4 +359,161 @@ fn repair_duties_do_not_replace_a_builders_pending_construction_order() {
     assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Build { .. }, .. } if units.contains(&builder))), "the builder should have a new construction job");
     ai.run_repairs(&sim, &s, &mut out);
     assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(_), .. } if units.contains(&builder))), "repairs must not cancel a construction order issued earlier in this think");
+}
+
+/// An attack that falls back goes home: Hard's concentrated fire, later in the same think, gives
+/// no new order to a unit ordered earlier in it (it gave an attack and the old fight, in place of
+/// the retreat; so too for a wave sent in, or units sent to meet a raid).
+#[test]
+fn concentrated_fire_does_not_take_back_the_same_thinks_retreat() {
+    let mut sim = fixture_map(2, 128, |_| {});
+    sim.los_enabled = false;
+    let ours: Vec<UnitId> = (0..2).map(|k| put(&mut sim, "TANK", 0, 1400 + 30 * k, 1400)).collect();
+    for k in 0..6 {
+        put(&mut sim, "TANK", 1, 1380 + 30 * k, 1540);
+    }
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    ai.base = FxVec3::from_ints(200, 0, 200);
+    ai.rally = FxVec3::from_ints(300, 0, 300);
+    ai.attacking = ours.clone();
+    let mut out = Vec::new();
+    ai.run_army(&sim, &ai.survey(&sim), &mut out);
+    assert!(ai.attacking.is_empty(), "outmatched, the attack falls back: {out:?}");
+    for id in ours {
+        let last = out.iter().rev().find_map(|c| match c {
+            Command::Order { units, order, queue: false, .. } if units.contains(&id) => Some(order),
+            _ => None,
+        });
+        assert_eq!(last, Some(&Order::Move(ai.rally)), "the retreat stands: {out:?}");
+    }
+}
+
+/// An extractor upgrade goes only where the better extractor can stand: an advanced constructor's
+/// land extractor never in place of one under water (the old one was taken apart, then the new one
+/// could not go there, and the deposit was left bare).
+#[test]
+fn a_land_extractor_upgrade_leaves_the_extractors_under_water_alone() {
+    // The constructor's factory made a better extractor (on land), the bomber an extractor under
+    // water as good as the land one.
+    let base = fixture_edit(|d| {
+        let moho = d.unit_id("FACTORY").unwrap();
+        d.units[moho].build_options.clear();
+        d.units[moho].extracts_metal = 4.0;
+        let wet = d.unit_id("BOMBER").unwrap();
+        let wet = &mut d.units[wet];
+        (wet.can_fly, wet.can_move, wet.max_velocity) = (false, false, 0.0);
+        wet.weapons = Default::default();
+        wet.extracts_metal = 1.0;
+        wet.min_water_depth = 10.0;
+        (wet.footprint_x, wet.footprint_z) = (2, 2);
+    });
+    // Dry land west of x 640, the sea east of it.
+    let heights = (0..4096).map(|i| if i % 64 < 40 { 60 } else { 0 }).collect();
+    let map = TntMap { width: 64, height: 64, sea_level: 50, heights, features: vec![FEATURE_NONE; 4096], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let setup: Vec<_> = (0..2).map(|color| PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: fx(1000), energy: fx(1000), ai: false }).collect();
+    let mut sim = Sim::new(base.types.clone(), base.data.clone(), &map, &MapInfo::default(), 0, &setup, 7);
+    // (Metal everywhere: deposits all over, on land and under the sea.)
+    sim.world.metal.fill(200);
+    let builder = put(&mut sim, "BUILDER", 0, 560, 300);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let nearest = |ai: &SkirmishAi, x: i64, z: i64| (0..ai.deposits.len()).min_by_key(|&k| dist(ai.deposits[k].pos, FxVec3::from_ints(x, 0, z))).unwrap();
+    let (wet, dry) = (nearest(&ai, 690, 300), nearest(&ai, 560, 420));
+    let sea = sim.world.sea_level;
+    let under = |k: usize| sim.world.height_at(ai.deposits[k].pos.x, ai.deposits[k].pos.z) < sea;
+    assert!(under(wet) && !under(dry));
+    let (wet_pos, dry_pos) = (ai.deposits[wet].pos, ai.deposits[dry].pos);
+    sim.spawn_unit(sim.types.id("BOMBER").unwrap(), 0, wet_pos, 0, true).unwrap();
+    let old = sim.spawn_unit(sim.types.id("EXTRACTOR").unwrap(), 0, dry_pos, 0, true).unwrap();
+    // (The one under water nearer home: taken first, were it not under water.)
+    ai.base = wet_pos;
+    sim.players[0].economy.metal_income = fx(20);
+    let s = ai.survey(&sim);
+    ai.remember(&sim, &s);
+    assert!(ai.deposits[wet].ours.is_some() && ai.deposits[dry].ours.is_some_and(|o| o.0 == old));
+    let b = sim.unit(builder).unwrap();
+    let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o) && ai.info[o].land).collect();
+    let moho = sim.types.id("FACTORY").unwrap();
+    assert_eq!((ai.info[moho].role, ai.info[sim.types.id("BOMBER").unwrap()].role), (Role::Extractor, Role::Extractor));
+    // (The better one cannot stand under the sea: on a free deposit there, too deep.)
+    let free = ai.deposits[nearest(&ai, 690, 600)].pos;
+    assert_eq!(sim.placement_error(moho, free), Some(ta_sim::world::PlacementError::TooDeep));
+    let task = ai.upgrade_task(&sim, &s, b, &opts);
+    assert!(matches!(task, Some(Task::Upgrade(k, id, t)) if k == dry && id == old && t == moho), "the one on dry land: {task:?}");
+}
+
+/// A player out of the game takes what is remembered of it along (as every player is told of it):
+/// its buildings are no targets, its army no strength to be met, its Commander no quarry, and the
+/// metal it mined is free; another enemy's are kept.
+#[test]
+fn what_is_remembered_of_a_defeated_enemy_is_forgotten() {
+    let mut sim = fixture_players(3, |_| {});
+    sim.world.metal.fill(200);
+    put(&mut sim, "BUILDER", 0, 150, 150);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let mined = ai.deposits.iter().min_by_key(|d| dist(d.pos, FxVec3::from_ints(800, 0, 300))).unwrap().pos;
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let theirs = [
+        put(&mut sim, "FACTORY", 1, 800, 200),
+        sim.spawn_unit(extractor, 1, mined, 0, true).unwrap(),
+        put(&mut sim, "COMMANDER", 1, 700, 300),
+        put(&mut sim, "TANK", 1, 700, 400),
+    ];
+    let other = put(&mut sim, "FACTORY", 2, 800, 800);
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    ai.remember(&sim, &ai.survey(&sim));
+    assert!(ai.enemy_buildings.iter().any(|b| b.0 == theirs[0]) && ai.enemy_buildings.iter().any(|b| b.0 == other));
+    assert!(ai.enemy_army.iter().any(|a| a.0 == theirs[3]) && ai.enemy_commander.is_some_and(|c| c.0 == theirs[2]));
+    assert!(ai.deposits.iter().any(|d| d.owner == Some(1)));
+    // Beaten out of our sight: its units blew up where we could not see them.
+    sim.vision.rebuild(&[]);
+    for id in theirs {
+        sim.remove_unit(id);
+    }
+    sim.players[1].defeated = true;
+    ai.remember(&sim, &ai.survey(&sim));
+    ai.forget_defeated(&sim);
+    assert!(!ai.enemy_buildings.iter().any(|b| theirs.contains(&b.0)), "its buildings are forgotten");
+    assert!(ai.enemy_buildings.iter().any(|b| b.0 == other), "the other enemy's are kept");
+    assert!(!ai.enemy_army.iter().any(|a| theirs.contains(&a.0)), "its army is forgotten");
+    assert!(ai.enemy_commander.is_none(), "its Commander is no quarry");
+    assert!(ai.deposits.iter().all(|d| d.owner != Some(1)), "its metal is free");
+}
+
+/// Riders set down on the ground they were picked up from are home again (a lift over, its load
+/// set down at the rally point however far that is from their post), not units landed across,
+/// which fight on over there and never come home; across is other ground, however near (up a
+/// cliff from where they were picked up).
+#[test]
+fn riders_set_down_on_their_own_ground_are_home_not_landed_across() {
+    let base = fixture_edit(|d| {
+        let plane = d.unit_id("BOMBER").unwrap();
+        d.units[plane].transport_capacity = 1;
+        d.units[plane].can_load = true;
+        let tank = d.unit_id("TANK").unwrap();
+        d.units[tank].max_slope = 12.0;
+    });
+    // 2,048 px across: low land west of x 1,600 and east of x 1,760, the sea between, and in the
+    // west a plateau from z 1,600 up a cliff.
+    let n = 128 * 128;
+    let heights = (0..n).map(|i| if (100..110).contains(&(i % 128)) { 0 } else if i / 128 >= 100 && i % 128 < 100 { 250 } else { 60 }).collect();
+    let map = TntMap { width: 128, height: 128, sea_level: 50, heights, features: vec![FEATURE_NONE; n], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let setup: Vec<_> = (0..2).map(|color| PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: fx(1000), energy: fx(1000), ai: false }).collect();
+    let mut sim = Sim::new(base.types.clone(), base.data.clone(), &map, &MapInfo::default(), 0, &setup, 7);
+    for p in &mut sim.players {
+        p.endless = true;
+    }
+    let plane = put(&mut sim, "BOMBER", 0, 200, 200);
+    let home = put(&mut sim, "TANK", 0, 1400, 1500);
+    let across = put(&mut sim, "TANK", 0, 1900, 300);
+    let up = put(&mut sim, "TANK", 0, 300, 1720);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let (post, foot) = (FxVec3::from_ints(150, 60, 150), FxVec3::from_ints(300, 60, 1576));
+    for (unit, from) in [(home, post), (across, post), (up, foot)] {
+        ai.riders.push(crate::transport::Rider { unit, transport: plane, aboard: true, since: 0, from });
+    }
+    ai.run_transports(&sim, &ai.survey(&sim), &mut Vec::new());
+    assert!(ai.riders.is_empty());
+    assert!(!ai.landed.contains(&home), "set down on the ground it was picked up from: home again");
+    assert!(ai.landed.contains(&across), "set down across the water: landed over there");
+    assert!(ai.landed.contains(&up), "set down up the cliff from the foot of it: landed up there");
 }

@@ -48,7 +48,7 @@ fn a_torpedo_fleet_does_not_commit_to_bombarding_dry_buildings() {
     let target = sim.spawn_unit(kind, 1, at, 0, true).unwrap();
     sim.tick = 5 * MINUTE;
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.enemy_buildings.push((target, at, kind));
+    ai.enemy_buildings.push((target, at, kind, 1));
     let post = FxVec3::from_ints(200, 120, 300);
     ai.naval = Some(crate::navy::Naval { yard: sim.types.id("FACTORY").unwrap(), site: post, post, reaches: true });
     let mut out = Vec::new();
@@ -104,4 +104,54 @@ fn the_naval_waiting_post_is_reachable_open_water_off_the_shipyard() {
         let spec = sim.move_spec(sim.types.id(name).unwrap());
         assert!(sim.world.passable(&spec, World::pos_to_anchor(plan.post, spec.footprint), None), "the waiting post must fit {name}'s footprint and draft: site {:?}, post {:?}", plan.site, plan.post);
     }
+}
+
+/// The coast above (the sea north of z 480), the fixture's factory made a shipyard and its tanks
+/// ships: the shipyard is the fixture's constructor's to build, its Commander builds nothing.
+fn yard_coast() -> Sim {
+    let base = fixture_edit(|data| {
+        let yard = data.unit_id("FACTORY").unwrap();
+        data.units[yard].floater = true;
+        data.units[yard].min_water_depth = 10.0;
+        let ship = data.unit_id("TANK").unwrap();
+        data.units[ship].floater = true;
+        data.units[ship].min_water_depth = 10.0;
+        data.units[ship].max_water_depth = 255.0;
+    });
+    let heights = (0..4096).map(|i| if i / 64 < 24 { 20 } else if i / 64 < 30 { 100 } else { 150 }).collect();
+    let map = TntMap { width: 64, height: 64, sea_level: 120, heights, features: vec![FEATURE_NONE; 4096], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let setups: Vec<_> = [(200, 650), (800, 650)].iter().enumerate().map(|(i, &(x, z))| PlayerSetup { side: "ARM".into(), color: i as u8, start: FxVec3::from_ints(x, 150, z), metal: fx(1000), energy: fx(1000), ai: true }).collect();
+    Sim::new(base.types.clone(), base.data.clone(), &map, &MapInfo::default(), 0, &setups, 7)
+}
+
+/// A shipyard is planned from any builder's options: a constructor's, where the Commander's hold
+/// none (it was given up at the first look, for good, having asked the Commander alone).
+#[test]
+fn a_shipyard_is_planned_by_a_constructor_when_the_commander_has_none() {
+    let mut sim = yard_coast();
+    sim.spawn_unit(sim.types.id("COMMANDER").unwrap(), 0, FxVec3::from_ints(200, 150, 650), 0, true).unwrap();
+    sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(260, 150, 650), 0, true).unwrap();
+    sim.tick = MINUTE;
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    ai.plan_navy(&sim, &ai.survey(&sim));
+    assert!(ai.naval.is_some(), "the constructor's shipyard is planned");
+}
+
+/// Looks for a shipyard's site with no builder about to put one up (none yet, the Commander lost)
+/// use up none of the few tries: a constructor that comes later still has the yard planned.
+#[test]
+fn looks_for_a_shipyard_with_no_builder_about_use_up_no_tries() {
+    let mut sim = yard_coast();
+    // (A building of ours: a player still in the game.)
+    sim.spawn_unit(sim.types.id("EXTRACTOR").unwrap(), 0, FxVec3::from_ints(200, 150, 800), 0, true).unwrap();
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    for minute in 1..=4 {
+        sim.tick = minute * MINUTE;
+        ai.plan_navy(&sim, &ai.survey(&sim));
+    }
+    assert!(ai.naval.is_none(), "nobody to build it");
+    sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(260, 150, 650), 0, true).unwrap();
+    sim.tick = 5 * MINUTE;
+    ai.plan_navy(&sim, &ai.survey(&sim));
+    assert!(ai.naval.is_some(), "a constructor at last: the shipyard is planned");
 }

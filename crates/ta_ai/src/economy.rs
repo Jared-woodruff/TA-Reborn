@@ -1414,7 +1414,9 @@ impl SkirmishAi {
     }
 
     /// An extractor of ours worth replacing with a better one we can build (richest safe
-    /// deposits first), when metal and power allow.
+    /// deposits first), when metal and power allow; only where the better one can stand, as for
+    /// a free deposit (`pick_deposit`): a land extractor on dry land, one built under water under
+    /// it (the old one would be taken down for nothing).
     pub(crate) fn upgrade_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize]) -> Option<Task> {
         if self.upgrades.len() >= self.p.upgrades || s.m_inc < fx(12) || self.energy_avg < Fx::from_ratio(3, 10) {
             return None;
@@ -1429,10 +1431,14 @@ impl SkirmishAi {
         let spec = self.info[b.type_id].spec;
         let region = spec.map(|sp| map::region_at(&sim.world, &sp, b.pos));
         let slack = Self::build_slack(sim, b, best_ext);
+        let (sea, land) = (sim.world.sea_level, self.info[best_ext].land);
         let mut cands: Vec<(i64, usize, UnitId)> = Vec::new();
         for (i, d) in self.deposits.iter().enumerate() {
             let Some((old, t)) = d.ours else { continue };
             if sim.types.get(t).extracts_metal * 2 > rate || d.avoid_until > s.now || d.losses > 2 || self.threat.at(d.pos) > 0 {
+                continue;
+            }
+            if (sim.world.height_at(d.pos.x, d.pos.z) < sea) == land {
                 continue;
             }
             // (One that upgrades in place is upgraded so: `run_upgrades_in_place`.)

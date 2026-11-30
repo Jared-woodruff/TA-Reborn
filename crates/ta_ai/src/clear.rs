@@ -221,8 +221,8 @@ impl SkirmishAi {
     }
 
     /// The army fires on wreckage in its way that no constructor will clear soon: the nearest
-    /// few of its armed surface units (each then goes on where it was going once the wreck is
-    /// gone: see `find_blockers`).
+    /// few of its armed surface units but the scouts (each then goes on where it was going once
+    /// the wreck is gone: see `find_blockers`).
     pub(crate) fn fire_on_blockers(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let ordered = ordered_units(out);
@@ -239,6 +239,8 @@ impl SkirmishAi {
                     .army
                     .iter()
                     .filter(|u| matches!(self.info[u.type_id].kind, Locomotion::Ground | Locomotion::Hover) && self.info[u.type_id].ground_dps > 0)
+                    // (Not a scout: it is on its way to look.)
+                    .filter(|u| Some(u.id) != self.ground_scout && Some(u.id) != self.scout)
                     .filter(|u| !ordered.contains(&u.id) && !taken.contains(&u.id) && !gunners.contains(&u.id) && u.pos.within_xz(at, fx(ARMY_REACH)) && !self.repairing.iter().any(|r| r.0 == u.id))
                     .filter(|u| u.weapons.iter().all(|w| w.target.is_none()) && self.unit_reaches(sim, u, at))
                     .map(|u| (dist(u.pos, at), u.id))
