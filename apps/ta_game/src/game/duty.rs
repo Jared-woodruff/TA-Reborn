@@ -275,7 +275,7 @@ impl Game {
                 DutyEvent::Idle { unit, duty, why } => {
                     let text = tf("{duty} · {line}", &[("duty", &t(label(duty))), ("line", &idle_words(why))]);
                     let at = self.sim.unit(unit).map(|u| super::Link::Place(glam::Vec3::from_array(u.pos.to_f32())));
-                    super::post_to(&mut self.messages, &mut self.event_history, self.sim.tick, text, 6.0, super::Tone::Note, at);
+                    super::post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 6.0, super::Tone::Note, at, crate::battle_history::Topic::General);
                 }
             }
         }

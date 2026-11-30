@@ -1,4 +1,7 @@
 //! Retained, bounded battle notices. Presentation only; not part of saves or lockstep state.
+//! Each keeps the tone it was put up in, where a click on it goes (if anywhere) and what it is
+//! about: the history window and the companion screen colour them, LOOK goes there, and the
+//! companion screen's filters sort them.
 
 use std::collections::VecDeque;
 
@@ -6,6 +9,7 @@ use egui::{Color32, RichText};
 use ta_ui::i18n::{t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 
+use crate::game::{Link, Tone};
 use crate::theme::*;
 
 const CAPACITY: usize = 200;
@@ -13,12 +17,32 @@ const FILTER_CHAR_LIMIT: usize = 1024;
 
 fn filter_id(revision: u64) -> egui::Id { egui::Id::new(("battle_history_filter", revision)) }
 
+/// What a notice is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Topic {
+    /// The interface's own word: saved, a group set, an order refused (routine).
+    #[default]
+    General,
+    /// The fighting: an attack on our units or an ally's, a wave, a missile.
+    Combat,
+    /// What the player must see at once: the Commander under attack, a nuclear launch.
+    Alarm,
+    /// The stores: run dry, resources sent and received.
+    Economy,
+    /// The allies: their signals, gifts and fate.
+    Allies,
+}
+
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub tick: u64,
     pub text: String,
     pub repeats: u32,
     pub serial: u64,
+    /// The tone it went up in, and where a click on it goes (an attack's place, a unit).
+    pub tone: Tone,
+    pub link: Option<Link>,
+    pub topic: Topic,
 }
 
 pub struct History {
@@ -37,7 +61,9 @@ impl Default for History {
 }
 
 impl History {
-    pub fn record(&mut self, tick: u64, text: &str) {
+    /// A notice put up at `tick`, in `tone`, about `topic`, pointing at `link`. The same one again
+    /// within two seconds is counted on the last (pointing at the newest place).
+    pub fn record(&mut self, tick: u64, text: &str, tone: Tone, link: Option<Link>, topic: Topic) {
         self.serial = self.serial.saturating_add(1);
         let text: String = text.chars().take(1024).collect();
         if let Some(last) = self.entries.back_mut()
@@ -46,10 +72,13 @@ impl History {
             last.tick = tick;
             last.repeats = last.repeats.saturating_add(1);
             last.serial = self.serial;
+            if link.is_some() {
+                last.link = link;
+            }
             return;
         }
         if self.entries.len() == CAPACITY { self.entries.pop_front(); }
-        self.entries.push_back(Entry { tick, text, repeats: 1, serial: self.serial });
+        self.entries.push_back(Entry { tick, text, repeats: 1, serial: self.serial, tone, link, topic });
     }
 
     pub fn clear(&mut self) { self.entries.clear(); self.revision = next_revision(); }
@@ -66,11 +95,12 @@ pub struct HistoryWindow {
 
 impl HistoryWindow {
     /// The window, while `open`: the notices newest first, each at its time in the battle (a
-    /// repeat counted), found by what they say; `summary` (the resources and the selection, as
-    /// the screen reader hears them) over them. Escape, the close cross or a click outside closes
-    /// it.
-    pub fn show(&mut self, ctx: &egui::Context, history: &History, open: &mut bool, summary: &str) {
-        if !*open { return; }
+    /// repeat counted) in its tone's colour, found by what they say; `summary` (the resources and
+    /// the selection, as the screen reader hears them) over them. Escape, the close cross or a
+    /// click outside closes it; so does LOOK on a notice that points somewhere, which returns
+    /// where.
+    pub fn show(&mut self, ctx: &egui::Context, history: &History, open: &mut bool, summary: &str) -> Option<Link> {
+        if !*open { return None; }
         if self.revision != Some(history.revision()) {
             self.revision = Some(history.revision());
             self.filter.clear();
@@ -79,6 +109,7 @@ impl HistoryWindow {
         let count = history.entries().count();
         let subtitle = if count == 1 { t("1 NOTICE").to_string() } else { tf("{n} NOTICES", &[("n", &count)]) };
         let page = Panel::new("BATTLE EVENT HISTORY").subtitle(&subtitle).width((screen.width() - 120.0).clamp(280.0, 640.0)).exit(Exit::Close);
+        let mut look = None;
         let response = panel::modal(ctx, "battle_history", page, true, |ui| {
             ui.label(RichText::new(summary).color(STEEL));
             ui.add_space(8.0);
@@ -118,7 +149,9 @@ impl HistoryWindow {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut found = 0;
                 for entry in history.entries().rev().filter(|e| query.is_empty() || e.text.to_lowercase().contains(&query)) {
-                    ui.push_id(entry.serial, |ui| notice(ui, entry, found % 2 == 1));
+                    if ui.push_id(entry.serial, |ui| notice(ui, entry, found % 2 == 1)).inner {
+                        look = entry.link;
+                    }
                     found += 1;
                 }
                 if found == 0 {
@@ -141,7 +174,8 @@ impl HistoryWindow {
             ui.add_space(8.0);
             ui.label(RichText::new(tf("Newest first; repeated notices are grouped. Keeps the latest {count} notices for this battle session.", &[("count", &CAPACITY)])).font(body(12.0)).color(STEEL_DIM));
         });
-        if response.exit { *open = false; }
+        if response.exit || look.is_some() { *open = false; }
+        look
     }
 }
 
@@ -157,10 +191,23 @@ fn log_mark(painter: &egui::Painter, rect: egui::Rect, colour: Color32) {
     }
 }
 
+/// The colour a notice's words are in: red for trouble, green for what was done, dimmer for the
+/// interface's routine word (as the notices under the top bar have them).
+pub fn ink(entry: &Entry) -> Color32 {
+    match entry.tone {
+        Tone::Trouble => retinted(Color32::from_rgb(255, 132, 112), RED, pal().bad),
+        Tone::Done => pal().good,
+        Tone::Note if entry.topic == Topic::General => pal().steel,
+        Tone::Note => pal().text,
+    }
+}
+
 /// A notice in the list: its time in the battle (and how often it came, when more than once) in
-/// a column of its own, what it said beside it; every other one a shade lighter.
-fn notice(ui: &mut egui::Ui, entry: &Entry, shaded: bool) {
+/// a column of its own, what it said beside it in its tone's colour, and LOOK at the right of one
+/// that points somewhere (true when that was clicked); every other one a shade lighter.
+fn notice(ui: &mut egui::Ui, entry: &Entry, shaded: bool) -> bool {
     let fill = if shaded { Color32::from_white_alpha(5) } else { Color32::TRANSPARENT };
+    let mut look = false;
     egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
@@ -169,9 +216,20 @@ fn notice(ui: &mut egui::Ui, entry: &Entry, shaded: bool) {
             if entry.repeats > 1 {
                 ui.label(RichText::new(format!("×{}", entry.repeats)).font(strong(12.0)).color(AMBER_BRIGHT));
             }
-            ui.add(egui::Label::new(RichText::new(&entry.text).color(TEXT)).wrap());
+            let chip = crate::hint::chip_size(ui.painter());
+            let room = (ui.available_width() - if entry.link.is_some() { chip.x + 8.0 } else { 0.0 }).max(40.0);
+            ui.allocate_ui_with_layout(egui::vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(room);
+                ui.add(egui::Label::new(RichText::new(&entry.text).color(ink(entry))).wrap());
+            });
+            if entry.link.is_some() {
+                let (rect, response) = ui.allocate_exact_size(chip, egui::Sense::click());
+                crate::hint::paint_chip(ui.painter(), rect, response.hovered(), 1.0);
+                look = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Look there")).clicked();
+            }
         });
     });
+    look
 }
 
 #[cfg(test)]
@@ -192,7 +250,9 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
                 events,
                 ..Default::default()
-            }, |ui| window.show(ui.ctx(), &history, &mut open, "Resources"));
+            }, |ui| {
+                window.show(ui.ctx(), &history, &mut open, "Resources");
+            });
             output.textures_delta.clear();
             output
         };
@@ -219,34 +279,59 @@ mod tests {
         assert!(window.filter.is_empty(), "native replacement can also clear the query");
     }
 
+    /// A plain notice: no place, the interface's own word.
+    fn note(history: &mut History, tick: u64, text: &str) {
+        history.record(tick, text, Tone::Note, None, Topic::General);
+    }
+
     #[test]
     fn history_retains_expired_notices_and_bounds_memory() {
         let mut history = History::default();
-        for tick in 0..250 { history.record(tick, &format!("Notice {tick}")); }
+        for tick in 0..250 { note(&mut history, tick, &format!("Notice {tick}")); }
         assert_eq!(history.entries.len(), CAPACITY);
         assert_eq!(history.entries.front().unwrap().tick, 50);
         assert_eq!(history.latest().unwrap().text, "Notice 249");
-        history.record(260, &"é".repeat(3000));
+        note(&mut history, 260, &"é".repeat(3000));
         assert_eq!(history.latest().unwrap().text.chars().count(), 1024);
     }
 
     #[test]
     fn history_coalesces_only_recent_consecutive_repeats() {
         let mut history = History::default();
-        history.record(30, "Attack");
-        history.record(60, "Attack");
+        note(&mut history, 30, "Attack");
+        note(&mut history, 60, "Attack");
         assert_eq!(history.entries.len(), 1);
         assert_eq!(history.latest().unwrap().repeats, 2);
-        history.record(61, "Resources");
-        history.record(62, "Attack");
-        history.record(200, "Attack");
+        note(&mut history, 61, "Resources");
+        note(&mut history, 62, "Attack");
+        note(&mut history, 200, "Attack");
         assert_eq!(history.entries.len(), 4);
         let last = history.latest().unwrap().serial;
         let revision = history.revision();
         history.clear();
         assert_ne!(history.revision(), revision);
         assert_ne!(History::default().revision(), revision);
-        history.record(0, "New timeline");
+        note(&mut history, 0, "New timeline");
         assert!(history.latest().unwrap().serial > last, "readers can distinguish entries after a rewind");
+    }
+
+    /// A notice keeps its tone, its place and what it is about; one counted again points at the
+    /// newest place (a fight moving on), and one without a place keeps the last it had.
+    #[test]
+    fn a_notice_keeps_its_tone_its_place_and_its_topic() {
+        let mut history = History::default();
+        let here = Link::Place(glam::Vec3::new(100.0, 0.0, 200.0));
+        let there = Link::Place(glam::Vec3::new(900.0, 0.0, 50.0));
+        history.record(30, "Units under attack", Tone::Note, Some(here), Topic::Combat);
+        let e = history.latest().unwrap();
+        assert_eq!((e.tone, e.link, e.topic), (Tone::Note, Some(here), Topic::Combat));
+        history.record(40, "Units under attack", Tone::Note, Some(there), Topic::Combat);
+        assert_eq!((history.entries.len(), history.latest().unwrap().link), (1, Some(there)));
+        history.record(45, "Units under attack", Tone::Note, None, Topic::Combat);
+        assert_eq!(history.latest().unwrap().link, Some(there));
+        history.record(50, "YOUR COMMANDER IS UNDER ATTACK", Tone::Trouble, None, Topic::Alarm);
+        let e = history.latest().unwrap();
+        assert_eq!((e.tone, e.link, e.topic), (Tone::Trouble, None, Topic::Alarm));
+        assert_ne!(ink(e), ink(&Entry { tone: Tone::Note, topic: Topic::General, ..e.clone() }), "trouble reads apart from routine");
     }
 }

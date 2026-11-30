@@ -128,6 +128,22 @@ impl Debrief {
     pub fn best_type(&self) -> Option<usize> {
         self.summary.as_ref()?.best.map(|b| b.type_id)
     }
+
+    /// The battle as it stood when it was decided, once its result has been drawn (the battle goes
+    /// on behind it). A result shown elsewhere (the companion screen's) reports this, as the
+    /// result screen does.
+    pub fn decided(&self) -> Option<Decided<'_>> {
+        let s = self.summary.as_ref()?;
+        Some(Decided { tick: self.tick, players: &s.players, finals: &s.finals })
+    }
+}
+
+/// The battle as it stood when it was decided ([`Debrief::decided`]): that tick, and every player
+/// (by seat) with their last readings then.
+pub struct Decided<'a> {
+    pub tick: u64,
+    pub players: &'a [ta_sim::Player],
+    pub finals: &'a [Option<ta_sim::StatSample>],
 }
 
 /// The summary's figures and words, and every player's totals and readings as they were when

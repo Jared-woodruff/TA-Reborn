@@ -372,7 +372,12 @@ pub fn briefing_text(ui: &mut egui::Ui, brief: &[(BriefColor, String)]) {
 
 /// A mission goal in plain words.
 pub fn describe(goal: &Goal, assets: &Assets) -> String {
-    let name = |u: &str| assets.data.unit(u).map(|d| d.display_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| u.to_string());
+    describe_in(goal, &assets.data)
+}
+
+/// [`describe`] with the units named from `data` (a battle's own: the companion screen's goals).
+pub fn describe_in(goal: &Goal, data: &ta_data::GameData) -> String {
+    let name = |u: &str| data.unit(u).map(|d| d.display_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| u.to_string());
     let time = |s: f32| {
         let s = s.max(0.0) as u32;
         format!("{}:{:02}", s / 60, s % 60)
@@ -389,7 +394,7 @@ pub fn describe(goal: &Goal, assets: &Assets) -> String {
         Goal::CaptureUnitType(unit) => tf("Capture the {unit}", &[("unit", &name(unit))]),
         Goal::BuildUnitType(unit) => tf("Build a {unit}", &[("unit", &name(unit))]),
         // A building named: one raised there (Guardian Hill's Punisher).
-        Goal::MoveUnitToRadius { unit: Some(unit), .. } if assets.data.unit(unit).is_some_and(|d| !d.can_fly && (!d.can_move || d.max_velocity <= 0.0)) => {
+        Goal::MoveUnitToRadius { unit: Some(unit), .. } if data.unit(unit).is_some_and(|d| !d.can_fly && (!d.can_move || d.max_velocity <= 0.0)) => {
             tf("Build a {unit} in the marked area", &[("unit", &name(unit))])
         }
         Goal::MoveUnitToRadius { unit: Some(unit), .. } => tf("Bring the {unit} to the marked area", &[("unit", &name(unit))]),

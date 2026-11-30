@@ -266,6 +266,26 @@
 - The Mods library's list has each installed mod's switch in its row, and screen readers are told
   whether a mod is on.
 
+- The companion screen's events are coloured by what they are (trouble red, what was done green,
+  the interface's routine word dimmed), keep their place for LOOK (signals, reinforcements, waves,
+  missiles intercepted and launched too), and can be narrowed to COMBAT, ECONOMY or ALLIES; a line
+  each, the whole of it on the pointer, scrolling. The battle's BATTLE EVENT HISTORY colours them
+  too, with LOOK on those that happened somewhere.
+- An alarm across the top of the companion screen while your Commander is under attack or a
+  nuclear launch is detected, with LOOK.
+- The companion screen's economy says what spends the most now, when each thing under
+  construction will be done (or that it goes nowhere), and charts the whole battle as well as the
+  last three minutes (3 MIN, BATTLE), your allies' income in their colours.
+- The companion screen's forces have the control groups (a click selects one, Shift adds it,
+  Ctrl+click sets it) and the selection as the deck shows it.
+- In a team game the companion screen has your allies: their army, income and Commander's health,
+  UNDER ATTACK with LOOK, SHARE and GIVE.
+- When the battle is decided the companion screen shows its result (VICTORY, DEFEAT, a
+  mission's), the battle's time and your figures, and under them the battle's statistics with
+  their graphs, in place of the plates.
+- The companion screen's header names the battle as the menus do (a mission's name, the map's
+  title), shows the battle's speed beside its clock, and a campaign mission's or a scenario's goals
+  under them.
 
 ### Changed
 - The benchmark's APPLY THESE SETTINGS lists every setting it changes, before and after (the
@@ -387,6 +407,22 @@
 - The mod installed is chosen in the library and shown; mods changed by hand in a mods folder are
   found as the launcher comes back to the front.
 
+- The companion screen fits its screen: standing up, and on a 5:4 screen, the map goes across the
+  top with the plates under it; a tall map (Rock Alley, Ice Scream) has a narrower panel and a
+  third column of plates beside it, a wide one (Shore to Shore) goes across the page; and each
+  plate is as tall as what it holds, the events taking what is left. Watching, the players have a
+  column of their own.
+- A larger companion screen shows more rather than the same larger: its lettering is as large as
+  the display's own scaling makes the desktop's (1.8 times), so a 1440p or 4K screen has more room
+  for the map and the plates, a 1080p one as before.
+- The companion screen's production groups factories of one kind doing one thing in a row with
+  their count, says STALLED on those whose build goes nowhere and when the rest will be done,
+  scrolls in place of "N more", and counts the idle constructors and factories as the battle does
+  (NEXT for each).
+- The companion screen's economy shows what comes in and what is spent, as the top bar does, not
+  the difference; a store running dry turns its row red, STALLING under its gauge.
+- The forces' Commander's health is in its health's colour once it is worn (the deck's and the
+  companion screen's).
 
 ### Fixed
 - While a saved game catches up with its battle, the companion screen shows how far along it is
@@ -744,6 +780,14 @@
 - The Mods library said "No mods are on" while mods you hid were on, and its search could not find
   them.
 - Only one UPDATE ALL shows at a time over the Mods library.
+- The companion screen's economy ran past its plate's edge in narrow columns and in German
+  (STALLIN, ENGPAS), and its events were cut mid-line with the next line's tops showing.
+- LOOK on the companion screen's events went to the last attack whatever the event (an autosave in
+  the same second looked at it); it shows only on events that happened somewhere, and goes there.
+- The companion screen's charts were empty when it was opened during a battle: they start from
+  the battle's records.
+- At the battle's end the companion screen carried on as if nothing had happened, and once your
+  forces were wiped out it showed empty plates.
 
 ## 1.0.9 — 2026-11-23
 

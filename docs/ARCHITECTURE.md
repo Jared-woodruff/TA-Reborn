@@ -4101,17 +4101,32 @@ where the units go (`hud/domain.rs`, below).
   on the taskbar), so a click on it looks or orders while the keyboard stays the battle's.
   `App::window_event` hands it its own window's events first; closing it closes only it.
   `State::companion_frame` draws it after the battle's frame, some thirty times a second:
-  `Hud::companion_page` lays out a header (the map, the clock and pace, whose battle, a close
-  button: a display it fills has no other), the minimap as large as filling the page's height
-  leaves room for two columns of plates of 230 points at least (one on a narrow screen; its
-  clicks act on the battle: look, send the selection, ping), and the plates: the economy (the
-  top bar's stores over the deck's charts, taller), the forces (one column where they fit;
-  the deck's force rows now cut their names short of their counts), production (the
-  factories, the idle first, a click selecting and looking; the idle constructors' line a
-  click to the next one), the events (the battle history, newest first, an attack's with
-  LOOK at the alert posted with it; under the map when a wide map leaves 100 points there),
-  and while watching the players' cards (name, side, army worth against the largest, income,
-  units, kills, what they build) in place of production. Its key
+  `Hud::companion_page` lays out a header (the battle's title, the clock and pace, whose battle,
+  a close button: a display it fills has no other; a mission's or a scenario's goals under
+  them; over them in red while the Commander is under attack or a nuclear launch is detected,
+  the alarm, with LOOK), then the map and the plates by `hud/companion/layout.rs` (pure, tested
+  on every screen and map shape): the map beside the plates, as large as two columns of 230
+  points at the least (and their 30% of a wide page) leave it, a third column beside a tall
+  map, a plate under a wide one; or the map across the top (standing up, 5:4, Shore to Shore),
+  the columns under it and a plate beside it: whichever shows the map the larger. Its clicks act
+  on the battle (look, send the selection, ping). Each plate is as tall as what it holds
+  (`layout::stack`; the columns split so that each holds its plates whole where it can,
+  `layout::partition`): the economy (the stores with income and spending as the top bar has
+  them, a stalling store's row red; what spends the most, `Sim::unit_flows` by kind every ten
+  ticks; the charts of the last three minutes, started from `PlayerStats::history` when the
+  page is new to a battle under way, or of the whole battle with the allies' income; what is
+  being built and its time left, `hud/eta.rs`), the forces (the control groups, the deck's card
+  of the selection, the groups), production (the factories by kind and what they do, STALLED,
+  the time left, scrolling; the idle constructors and factories as `Game::idle_builders` and
+  `idle_factories` count them), the allies in a team game (army, income, Commander, UNDER
+  ATTACK with LOOK, SHARE, GIVE) and the events (`battle_history::Entry` keeps each notice's
+  tone, place and topic, as `game.rs`'s `post_on` puts it up; `post_to`, an attack's, is the
+  fighting's, or an alarm in trouble's tone: coloured, filtered, LOOK where there is a place).
+  What it counts among the units it counts in one pass a tick (`companion/command.rs`'s
+  `Census`). Watching, the players' cards are a column of their own; the battle decided, its
+  result and statistics (`stats.rs`'s table and graphs) take the plates' place. Its zoom
+  (`companion_zoom`): the display's own scaling 1.8 times, as far as 1,024 by 600 points (600
+  by 1,024 standing up) still fit: a larger screen shows more. Its key
   (`companion`, Alt+C) or the pause menu opens and closes it (`Game::companion_toggle`); the
   `gameplay.companion` setting opens it with every battle when there is a second display, and
   otherwise a battle with one says once that it can be had; changed in the options, it is followed

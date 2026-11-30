@@ -58,7 +58,7 @@ const FORCE_COLUMN: f32 = 176.0;
 const FORCE_COLUMN_NARROW: f32 = 140.0;
 const FORCE_ROW_LEAST: f32 = 25.0;
 /// Ticks the groups of the forces' plate are kept (their counts, health and idle marks).
-const FORCES_EVERY: u64 = 6;
+pub(super) const FORCES_EVERY: u64 = 6;
 const FORCE_CAPTION: f32 = 22.0;
 /// The build menu's pictures: three across at the least, the largest, the smallest before they
 /// go on pages, the gap between them; and the most across.
@@ -73,6 +73,8 @@ const PAGER: f32 = 18.0;
 const WHEEL_STEP: f32 = 40.0;
 /// Orders that fight, in the activity line.
 const FIGHTING: Color32 = Color32::from_rgb(236, 128, 96);
+/// Below this share of its health the Commander's in the forces' plate is in its health's colour.
+const COMMANDER_WORN: f32 = 0.75;
 
 /// The economy's last minutes: metal in and out, energy in and out (per second), one sample
 /// a second of game time, each the mean of the frames drawn in that second; and the economy as
@@ -162,6 +164,46 @@ impl EconomyTrend {
             *sum += v;
         }
         self.frames += 1;
+    }
+
+    /// Whether it holds no readings yet (a HUD new to a battle under way: the companion screen's,
+    /// opened mid-battle).
+    pub(super) fn is_empty(&self) -> bool {
+        self.samples.is_empty() && self.frames == 0
+    }
+
+    /// Whether it would start from the battle's records (see [`EconomyTrend::seed`]) at `tick`,
+    /// `player`'s economy shown: holding none of this battle's readings for them (new, another
+    /// player watched, the battle gone back), and the battle a minute in.
+    pub(super) fn wants_seed(&self, player: u8, tick: u64) -> bool {
+        tick >= 60 * 30 && (self.is_empty() || player != self.player || tick / 30 < self.second)
+    }
+
+    /// The minutes before it was kept, from the battle's records (`history`, `player`'s, one every
+    /// thirty seconds) up to `tick`: the incomes a second at a time between them. What was spent
+    /// was not recorded: those seconds' spending is left out of the charts (NaN).
+    pub(super) fn seed(&mut self, history: &[ta_sim::StatSample], player: u8, tick: u64) {
+        let second = tick / 30;
+        *self = EconomyTrend { player, second, ..Default::default() };
+        let Some(first) = history.first() else { return };
+        let income = |t: f64| -> [f32; 2] {
+            let after = history.iter().position(|s| s.tick as f64 >= t);
+            let at = |s: &ta_sim::StatSample| [s.metal_income.to_f32(), s.energy_income.to_f32()];
+            match after {
+                None => history.last().map_or([0.0; 2], at),
+                Some(0) => at(first),
+                Some(k) => {
+                    let (a, b) = (&history[k - 1], &history[k]);
+                    let w = ((t - a.tick as f64) / (b.tick as f64 - a.tick as f64).max(1.0)) as f32;
+                    let (a, b) = (at(a), at(b));
+                    [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]
+                }
+            }
+        };
+        for s in second.saturating_sub(HISTORY as u64)..second {
+            let [metal, energy] = income((s * 30 + 30) as f64);
+            self.samples.push_back([metal, f32::NAN, energy, f32::NAN]);
+        }
     }
 
     /// The readings to chart, each at its time (seconds from the chart's left edge), and the
@@ -487,7 +529,7 @@ impl Hud {
     /// The player's forces for this frame: the groups as they were within the last few ticks (a
     /// pass over every unit of a big battle was not to be made every frame), the selection's
     /// share as it is now. (`deck` keeps them again when it has drawn them.)
-    fn forces_now(&mut self, game: &Game, key: (u8, u64, u64)) -> Vec<Force> {
+    pub(super) fn forces_now(&mut self, game: &Game, key: (u8, u64, u64)) -> Vec<Force> {
         let mut forces = match self.forces_cache.take() {
             Some((k, forces)) if k == key => forces,
             _ => force_list(game),
@@ -509,23 +551,10 @@ impl Hud {
         self.force_grid(ui, ctx, vfs, game, forces, columns, FORCE_ROW_LEAST);
     }
 
-    /// The forces by group, a row each (two columns of them past four); a click selects one.
-    pub(super) fn forces(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force]) {
-        section(ui, "FORCES");
-        if forces.is_empty() {
-            ui.label(RichText::new(t("No units left.")).font(body(12.0)).color(pal().steel_dim));
-            return;
-        }
-        // (Two columns past four groups, unless one column of them fits: the companion screen's.)
-        let one_fits = forces.len() as f32 * 35.0 <= ui.available_height();
-        let columns = if forces.len() > 4 && !one_fits { 2 } else { 1 };
-        self.force_grid(ui, ctx, vfs, game, forces, columns, 32.0);
-    }
-
     /// The groups in `columns` of rows between `least` and 42 points tall, as the room lets them
     /// be; a click on one acts on it.
     #[allow(clippy::too_many_arguments)]
-    fn force_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force], columns: usize, least: f32) {
+    pub(super) fn force_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force], columns: usize, least: f32) {
         let mut action = None;
         let columns = columns.clamp(1, forces.len().max(1));
         let width = ((ui.available_width() - 4.0 * (columns - 1) as f32) / columns as f32).floor();
@@ -555,36 +584,6 @@ impl Hud {
                     if f.group == Group::Commander || a == ForceClick::Look {
                         game.focus_request = middle_of(game, &f.ids);
                     }
-                }
-            }
-        }
-    }
-
-    /// The economy's charts, metal over energy, and under them what is being built (or the
-    /// battle so far): the economy panel's and the companion screen's; the charts at most
-    /// `tallest` high.
-    pub(super) fn economy_charts(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, tallest: f32) {
-        let owner = game.hud_player();
-        let building = game.sim.units().any(|u| u.owner == owner && !u.dead && !u.is_complete());
-        // (The charts share the room the row under them leaves.)
-        let under = if building { 52.0 } else { 34.0 };
-        let chart = ((ui.available_height() - under - 4.0) / 2.0).floor().clamp(30.0, tallest.max(30.0));
-        self.trend_chart(ui, n("METAL"), pal().metal_bar, 0, chart);
-        ui.add_space(4.0);
-        self.trend_chart(ui, n("ENERGY"), pal().energy_bar, 2, chart);
-        if building {
-            self.under_construction(ui, ctx, vfs, game);
-        } else if let Some(p) = game.sim.players.get(owner as usize) {
-            ui.add_space(4.0);
-            let (rect, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 30.0), egui::Sense::hover());
-            let painter = ui.painter();
-            let third = rect.width() / 3.0;
-            for (i, (label, value)) in [(n("BUILT"), p.stats.built), (n("LOST"), p.stats.lost), (n("KILLS"), p.stats.kills)].into_iter().enumerate() {
-                let x = rect.left() + third * (i as f32 + 0.5);
-                painter.text(Pos2::new(x, rect.top()), Align2::CENTER_TOP, value.to_string(), display(16.0), pal().text_bright);
-                painter.text(Pos2::new(x, rect.bottom()), Align2::CENTER_BOTTOM, t(label), strong(9.5), pal().steel);
-                if i > 0 {
-                    painter.add(metal::seam_down((rect.left() + third * i as f32).round(), rect.y_range().shrink(3.0)));
                 }
             }
         }
@@ -667,9 +666,12 @@ impl Hud {
         let foot = Rect::from_min_max(Pos2::new(x, rect.bottom() - 7.0), Pos2::new(rect.right() - 7.0, rect.bottom() - 5.0));
         painter.rect_filled(foot, CornerRadius::ZERO, Color32::from_black_alpha(150));
         painter.rect_filled(Rect::from_min_size(foot.min, EVec2::new(foot.width() * fraction, foot.height())), CornerRadius::ZERO, hud_skin::health_color(fraction));
-        // The size at the end (the Commander's health instead, when there is one).
-        let size = if f.group == Group::Commander && f.ids.len() == 1 { format!("{:.0}%", (fraction * 100.0).floor()) } else { f.ids.len().to_string() };
-        let size = painter.text(Pos2::new(rect.right() - 8.0, mid), Align2::RIGHT_CENTER, size, display(16.0), pal().text_bright);
+        // The size at the end (the Commander's health instead, when there is one: in its health's
+        // colour once it is worn, so that a Commander in danger stands out).
+        let commander = f.group == Group::Commander && f.ids.len() == 1;
+        let size = if commander { format!("{:.0}%", (fraction * 100.0).floor()) } else { f.ids.len().to_string() };
+        let tone = if commander && fraction < COMMANDER_WORN { hud_skin::health_color(fraction) } else { pal().text_bright };
+        let size = painter.text(Pos2::new(rect.right() - 8.0, mid), Align2::RIGHT_CENTER, size, display(16.0), tone);
         let mut idle = None;
         if f.idle > 0 {
             // (The mark's word goes where the name would not fit beside it: its lamp and number.)
@@ -760,7 +762,7 @@ impl Hud {
     }
 
     /// One `part` of the selection: its card, its group and queue, its build menu.
-    fn selection_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, part: Part) {
+    pub(super) fn selection_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, part: Part) {
         let Some(u) = game.selection.iter().find_map(|&id| game.sim.unit(id)) else { return };
         let (first, owner) = (u.id, u.owner);
         let ty = game.sim.unit_type(u).clone();
@@ -2300,6 +2302,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A trend kept from the middle of a battle (the companion screen opened late) starts from the
+    /// battle's records: the last three minutes of income, a second at a time on the line between
+    /// two records, and no spending (it was not recorded) until its own readings come.
+    #[test]
+    fn a_trend_opened_mid_battle_starts_from_the_records() {
+        let record = |tick: u64, metal: i64| ta_sim::StatSample { tick, metal_income: Fx::from_int(metal), energy_income: Fx::from_int(metal * 10), ..Default::default() };
+        let history: Vec<ta_sim::StatSample> = (0..=16).map(|k| record(900 * k, 2 * k as i64)).collect();
+        let mut trend = EconomyTrend::default();
+        assert!(trend.is_empty());
+        trend.seed(&history, 0, 8 * 60 * 30);
+        assert!(!trend.is_empty());
+        let (readings, span) = trend.readings();
+        assert_eq!(span, HISTORY as f32, "three minutes of them");
+        // Halfway between the records at 7:00 (28) and 7:30 (30): 29.
+        let (_, at) = readings.iter().find(|(t, _)| (*t - 135.0).abs() < 0.01).copied().unwrap();
+        assert!((at[0] - 29.0).abs() < 0.01 && (at[2] - 290.0).abs() < 0.1, "{at:?}");
+        assert!(at[1].is_nan() && at[3].is_nan(), "no spending was recorded");
+        // Nothing recorded yet (the first seconds of a battle): nothing to start from.
+        let mut early = EconomyTrend::default();
+        early.seed(&[], 0, 300);
+        assert!(early.is_empty());
     }
 
     /// The forces' plate holds one column while the groups fit one above another and two when they

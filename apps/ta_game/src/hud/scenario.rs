@@ -31,6 +31,51 @@ fn thousands(v: f32) -> String {
     out
 }
 
+/// One of a scenario's goals as it stands: what it asks, how it stands (a clock, a tally; empty
+/// for none), how far along (some have a bar), whether meeting it wins (else loses), and whether
+/// its clock is in its last minute.
+pub(super) struct GoalLine {
+    pub text: String,
+    pub value: String,
+    pub bar: Option<f32>,
+    pub winning: bool,
+    pub urgent: bool,
+}
+
+/// The scenario's goals as they stand, those that win first (none outside a scenario): the goals'
+/// panel's, and the companion screen's.
+pub(super) fn goal_lines(game: &Game) -> Vec<GoalLine> {
+    let (Some(run), Some(rules)) = (&game.scenario, &game.sim.mission) else { return Vec::new() };
+    let now = game.sim.tick;
+    let me = game.local_player as usize;
+    let mine = game.sim.players.get(me).map_or(0.0, |p| p.stats.metal_produced.to_f32());
+    let theirs = game.sim.players.iter().filter(|p| game.sim.is_enemy(p.index, game.local_player)).map(|p| p.stats.metal_produced.to_f32()).fold(0.0, f32::max);
+    let mut lines = Vec::new();
+    for ((goal, winning), objective) in run.victory.iter().map(|g| (g, true)).chain(run.defeat.iter().map(|g| (g, false))).zip(rules.victory.iter().chain(&rules.defeat)) {
+        let held = rules.hold_time(objective);
+        let (text, value, bar): (String, String, Option<f32>) = match goal {
+            GoalView::Survive { ticks } => (t("Survive").into(), clock(ticks.saturating_sub(now)), None),
+            GoalView::Time { ticks } => (t("Time left").into(), clock(ticks.saturating_sub(now)), None),
+            GoalView::Hold { ticks } => (t("Hold the marked ground").into(), format!("{} / {}", clock(held), clock(*ticks)), Some(held as f32 / *ticks.max(&1) as f32)),
+            GoalView::EnemyHolds { ticks } => (t("The enemy's hold").into(), format!("{} / {}", clock(held), clock(*ticks)), Some(held as f32 / *ticks.max(&1) as f32)),
+            GoalView::Reach { what } => (tf("Get {what} to the marked point", &[("what", what)]), String::new(), None),
+            GoalView::Destroy { what } => {
+                // The last few, once they are marked.
+                let left = if game.last_enemies.is_empty() { String::new() } else { tf("{n} left", &[("n", &game.last_enemies.len())]) };
+                (tf("Destroy {what}", &[("what", what)]), left, None)
+            }
+            // (As the scenarios page words it: "Destroy every Krogoth", not "Destroy Krogoth".)
+            GoalView::DestroyEvery { unit } => (tf("Destroy every {unit}", &[("unit", unit)]), String::new(), None),
+            GoalView::Lose { what } => (tf("Don't lose {what}", &[("what", what)]), String::new(), None),
+            GoalView::Metal { metal } => (t("Metal made").into(), format!("{} / {}", thousands(mine), thousands(*metal)), Some(mine / metal.max(1.0))),
+            GoalView::EnemyMetal { metal } => (t("The enemy's metal").into(), format!("{} / {}", thousands(theirs), thousands(*metal)), Some(theirs / metal.max(1.0))),
+        };
+        let urgent = matches!(goal, GoalView::Time { ticks } if ticks.saturating_sub(now) < 60 * 30);
+        lines.push(GoalLine { text, value, bar, winning, urgent });
+    }
+    lines
+}
+
 impl Hud {
     /// The ceasefire a skirmish opens with (its mutators' no rush): what it holds back, and
     /// how long it has to run.
@@ -79,32 +124,8 @@ impl Hud {
                 ui.label(RichText::new(ta_ui::i18n::upper(ta_ui::i18n::t(&run.title))).font(strong(13.0)).color(pal().accent_bright).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
                 ui.label(RichText::new(difficulty).font(strong(11.0)).color(pal().steel));
             });
-            let me = game.local_player as usize;
-            let mine = game.sim.players.get(me).map_or(0.0, |p| p.stats.metal_produced.to_f32());
-            let theirs = game.sim.players.iter().filter(|p| game.sim.is_enemy(p.index, game.local_player)).map(|p| p.stats.metal_produced.to_f32()).fold(0.0, f32::max);
-            for ((goal, winning), objective) in run.victory.iter().map(|g| (g, true)).chain(run.defeat.iter().map(|g| (g, false)))
-                .zip(rules.victory.iter().chain(&rules.defeat))
-            {
+            for GoalLine { text, value, bar, winning, urgent } in goal_lines(game) {
                 let color = if winning { pal().good } else { pal().bad };
-                let held = rules.hold_time(objective);
-                let (text, value, bar): (String, String, Option<f32>) = match goal {
-                    GoalView::Survive { ticks } => (t("Survive").into(), clock(ticks.saturating_sub(now)), None),
-                    GoalView::Time { ticks } => (t("Time left").into(), clock(ticks.saturating_sub(now)), None),
-                    GoalView::Hold { ticks } => (t("Hold the marked ground").into(), format!("{} / {}", clock(held), clock(*ticks)), Some(held as f32 / *ticks.max(&1) as f32)),
-                    GoalView::EnemyHolds { ticks } => (t("The enemy's hold").into(), format!("{} / {}", clock(held), clock(*ticks)), Some(held as f32 / *ticks.max(&1) as f32)),
-                    GoalView::Reach { what } => (tf("Get {what} to the marked point", &[("what", what)]), String::new(), None),
-                    GoalView::Destroy { what } => {
-                        // The last few, once they are marked.
-                        let left = if game.last_enemies.is_empty() { String::new() } else { tf("{n} left", &[("n", &game.last_enemies.len())]) };
-                        (tf("Destroy {what}", &[("what", what)]), left, None)
-                    }
-                    // (As the scenarios page words it: "Destroy every Krogoth", not "Destroy
-                    // Krogoth".)
-                    GoalView::DestroyEvery { unit } => (tf("Destroy every {unit}", &[("unit", unit)]), String::new(), None),
-                    GoalView::Lose { what } => (tf("Don't lose {what}", &[("what", what)]), String::new(), None),
-                    GoalView::Metal { metal } => (t("Metal made").into(), format!("{} / {}", thousands(mine), thousands(*metal)), Some(mine / metal.max(1.0))),
-                    GoalView::EnemyMetal { metal } => (t("The enemy's metal").into(), format!("{} / {}", thousands(theirs), thousands(*metal)), Some(theirs / metal.max(1.0))),
-                };
                 ui.horizontal_top(|ui| {
                     let (dot, _) = ui.allocate_exact_size(EVec2::new(8.0, 14.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), 3.0, color);
@@ -113,7 +134,6 @@ impl Hud {
                         ui.add(egui::Label::new(RichText::new(text).font(body(13.0)).color(pal().text_bright)).wrap());
                         if !value.is_empty() {
                             // A clock running out goes red in its last minute.
-                            let urgent = matches!(goal, GoalView::Time { ticks } if ticks.saturating_sub(now) < 60 * 30);
                             ui.add(egui::Label::new(RichText::new(value).font(mono(13.0)).color(if urgent { pal().bad } else { pal().text })).wrap());
                         }
                     });
