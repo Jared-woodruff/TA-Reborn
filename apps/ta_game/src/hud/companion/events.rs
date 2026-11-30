@@ -83,21 +83,53 @@ pub(super) fn events(ui: &mut egui::Ui, game: &mut Game, filter: &mut Filter) {
 fn switches(ui: &mut egui::Ui, filter: &mut Filter) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, SWITCHES - 4.0), Sense::hover());
-    let each = ((width - 3.0 * 3.0) / 4.0).floor();
+    let words: Vec<f32> = Filter::ALL.iter().map(|&(_, label, _)| ui.painter().layout_no_wrap(t(label).to_string(), strong(10.0), Color32::WHITE).size().x).collect();
+    let widths = switch_widths(&words, width, 3.0);
+    let mut x = rect.left();
     for (k, (choice, label, tip)) in Filter::ALL.into_iter().enumerate() {
-        let r = Rect::from_min_size(pos2(rect.left() + k as f32 * (each + 3.0), rect.top()), vec2(if k == 3 { rect.right() - (rect.left() + 3.0 * (each + 3.0)) } else { each }, rect.height()));
+        // (The last as far as the row's end.)
+        let w = if k + 1 == widths.len() { rect.right() - x } else { widths[k] };
+        let r = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
+        x += w + 3.0;
         let on = *filter == choice;
         let response = ui.interact(r, ui.id().with(("event_filter", k)), Sense::click());
         let hot = if response.hovered() { 1.0 } else { 0.0 };
         ui.painter().add(ta_ui::metal::slab(ui.ctx(), r, ta_ui::metal::Slab::Steel, hot, on || response.is_pointer_button_down_on()));
         let colour = if on { pal().accent_bright } else { ta_ui::metal::Slab::Steel.text(hot) };
-        let galley = crate::hud_icons::lettering(ui.painter(), t(label), 10.0, r.width() - 6.0, colour);
+        let galley = switch_word(ui.painter(), t(label), r.width() - 6.0, colour);
         ta_ui::metal::slab_text(&ui.painter().with_clip_rect(r.shrink(1.0)), r.center(), galley, true, colour, on);
         if response.on_hover_text(t(tip)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
             *filter = choice;
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
         }
     }
+}
+
+/// The switches' widths across `width` points, `gap` between them (`words`: each one's word's
+/// width at 10 points): equal where every word fits its share, else each as wide as its word
+/// (a long translation's taking room from a short one's), all made narrower alike to fit.
+fn switch_widths(words: &[f32], width: f32, gap: f32) -> Vec<f32> {
+    let n = words.len().max(1) as f32;
+    let room = width - gap * (n - 1.0);
+    let equal = (room / n).floor();
+    if words.iter().all(|&w| w + 6.0 <= equal) {
+        return vec![equal; words.len()];
+    }
+    let wanted: f32 = words.iter().map(|w| w + 10.0).sum();
+    words.iter().map(|w| ((w + 10.0) * room / wanted.max(1.0)).floor()).collect()
+}
+
+/// The lettering's size for a switch's word `wide` points wide at 10 points in `room` points: 10,
+/// or smaller as far as 8 where a long translation needs it.
+fn switch_size(wide: f32, room: f32) -> f32 {
+    if wide <= room { 10.0 } else { (10.0 * room / wide.max(1.0)).max(8.0) }
+}
+
+/// A switch's word in `room` points ([`switch_size`]), cut short only past the smallest; never
+/// broken over two lines (in a narrow column, German's ÖKONOMIE read "ÖKONOMI" over "E").
+fn switch_word(painter: &egui::Painter, text: &str, room: f32, colour: Color32) -> std::sync::Arc<egui::Galley> {
+    let wide = painter.layout_no_wrap(text.to_string(), strong(10.0), colour).size().x;
+    super::one_line(painter, text.to_string(), strong(switch_size(wide, room)), colour, room)
 }
 
 /// An event's line, `width` wide: its time (lit while fresh), its tone's mark, what it said on one
@@ -154,6 +186,25 @@ fn line(ui: &mut egui::Ui, entry: &Entry, now: u64, width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The filters share their row equally where every word fits, and by their words' widths
+    /// where one does not (German's VERBÜNDETE beside ALLE), never wider than the row.
+    #[test]
+    fn a_long_filter_word_takes_room_from_a_short_one() {
+        assert_eq!(switch_widths(&[20.0, 30.0, 30.0, 30.0], 209.0, 3.0), vec![50.0; 4], "all fit: equal");
+        let widths = switch_widths(&[30.0, 38.0, 62.0, 72.0], 209.0, 3.0);
+        assert!(widths[3] > widths[0] + 20.0, "{widths:?}");
+        assert!(widths.iter().sum::<f32>() + 9.0 <= 209.0, "{widths:?}");
+    }
+
+    /// A filter's word fits its switch: smaller where a translation is long, never under 8 points
+    /// (cut short past that, never broken over two lines).
+    #[test]
+    fn a_long_filter_word_is_made_smaller_to_fit() {
+        assert_eq!(switch_size(40.0, 50.0), 10.0, "fits as it is");
+        assert!((switch_size(60.0, 54.0) - 9.0).abs() < 1e-4, "a little smaller");
+        assert_eq!(switch_size(90.0, 40.0), 8.0, "no smaller than 8");
+    }
 
     /// The switches keep what they say: the fighting (alarms with it), the economy, the allies;
     /// every event with none.

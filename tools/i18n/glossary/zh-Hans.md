@@ -441,6 +441,28 @@ full-width punctuation ({unit} 已终结。 / 拜拜啦，{unit}！).
 | Click: look · Right-click: send the selection · Alt+click: ping | 单击：查看 · 右键单击：派遣选中单位 · Alt+单击：标记 (ping 标记, as 在地图上为队友标记位置) |
 | EVENTS (the event log panel) / Nothing yet. / LOOK (an attack's button) | 事件 / 暂无事件。 / 查看 |
 | {count} more (rows that do not fit) | 还有 {count} 个 |
+| COMPANION DISPLAY (the option: which monitor it fills) / AUTOMATIC | 副屏显示器 / 自动 (in sentences “自动”) |
+| Display {number} (a monitor, as Windows numbers them) / {display} (not connected) | 显示器 {number} / {display}（未连接） |
+| the menu card's KEY / DISPLAY / EVERY BATTLE | 快捷键 / 显示 / 每场战斗 |
+| Options, INTERFACE: COMPANION SCREEN (where a setting is) | 选项 · 界面：副屏 |
+| map switches METAL / SIGHT / RANGES / WHOLE MAP | 金属 / 视野 / 范围显示 / 全图 (FRAME MAP stays 显示全图) |
+| the map's legend: unit, constructor, aircraft, ship, building, factory, defence | 单位、建造者、飞机、舰船、建筑、工厂、防御 (as DEFENCES 防御) |
+| the legend: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | 雷达信号 (as the minimap's help), 视野外, 未探索, 雷达范围, 金属, 残骸, 最后目击 |
+| the map's controls line: Middle-drag: move the view / Right-drag: line up / Right-click: send | 中键拖动：移动视图 / 右键拖动：沿线展开 (as Formation: spread along the line) / 右键单击：派遣 |
+| economy chart switches BATTLE / 3 MIN / SPENDING MOST | 战斗 / 3 分钟 / 支出最多 |
+| STALLED (a factory's build going nowhere) / UPGRADING | 停滞 (as the store's STALLING) / 升级中 |
+| with nothing to build (a factory) | 无事可做 (as the coach's 有工厂无事可做) |
+| SHARE / GIVE / GIVE {n} (the allies' plate) | 分享 / 赠送 / 赠送 {n} (as 赠送选中的 {n} 个单位) |
+| factories counted (the production tab) | 座: 1 座工厂运转中, {n} 座工厂，{idle} 座空闲 |
+| the caster's console: REPLAY / LIVE / FOLLOW / CAST | 回放 / 实时 / 跟随 / 解说 (as Cast view 解说视图) |
+| SEE ALL (no fog of war) | 全局视野 (Vision: everything stays 视野：全部) |
+| tabs PRODUCTION / MOMENTS / ACTION | 生产 / 精彩时刻 (as the replay's big moments) / 战况 |
+| SEEK (jump to a moment) / FIGHTS NOW / KILLS / ARMY | 跳转 / 当前交战 / 击杀 / 军队 |
+| notable kills | 重要击杀 (as the cast's tooltip) |
+| YOUR TEAM'S EYES / Vision: your team (a beaten player watching the team) | 你的队伍视野 / 视野：你的队伍 |
+| Figures hidden (an enemy's, to a beaten player) | 数据已隐藏 |
+| see through a player's eyes | 以该玩家的视野观看 |
+| Look there / Look at the fight / Look where it fell (LOOK's tips) | 查看该位置 / 查看交战 / 查看被摧毁的位置 |
 
 ## The benchmark's scenes, tests and report (`crates/ta_ui/src/benchmark.rs`, `pages/benchmark.rs`)
 

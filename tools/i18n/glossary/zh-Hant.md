@@ -423,6 +423,28 @@ No measure word before `{unit}` where it can be avoided (那個 {unit} for "that
 | EVENTS (the event log panel) / LOOK (an attack row's button) | 事件 (as 戰鬥事件紀錄) / 查看 |
 | send the selection (right-click) / ping (Alt+click) | 派遣選取的單位 / 標記 |
 | Its key (Alt+C) / a window of their own | 快捷鍵（Alt+C） / 獨立視窗 |
+| COMPANION DISPLAY (the option: which monitor it fills) / AUTOMATIC | 輔助畫面螢幕 / 自動 (in sentences 「自動」) |
+| Display {number} (a monitor, numbered as Windows numbers them) / {display} (not connected) | 螢幕 {number} (display stays 螢幕, as 第二台螢幕) / {display}（未連接） |
+| the menu card's KEY / DISPLAY / EVERY BATTLE | 快捷鍵 / 顯示 / 每場戰鬥 |
+| Options, INTERFACE: COMPANION SCREEN (where a setting is) | 選項 · 介面：輔助畫面 |
+| map switches METAL / SIGHT / RANGES / WHOLE MAP | 金屬 / 視野 / 範圍顯示 / 全圖 (FRAME MAP stays 顯示全圖) |
+| the map's legend: unit, constructor, aircraft, ship, building, factory, defence | 單位、建造者、飛機、船艦、建築、工廠、防禦 (as DEFENCES 防禦) |
+| the legend: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | 雷達訊號 (as the minimap's help), 視野外, 未探索, 雷達範圍, 金屬, 殘骸, 最後目擊 |
+| the map's controls line: Double-click / Middle-drag: move the view / Right-drag: line up / Right-click: send | 按兩下 / 中鍵拖曳：移動視圖 / 右鍵拖曳：沿線散開 (as Formation: spread along the line) / 右鍵：派遣 |
+| economy chart switches BATTLE / 3 MIN / SPENDING MOST | 戰鬥 / 3 分鐘 (not 3 分: reads as points) / 支出最多 |
+| STALLED (a factory's build going nowhere) / UPGRADING | 停滯 (the store's STALLING stays 短缺) / 升級中 |
+| with nothing to build (a factory) | 沒有建造任務 (as the coach's) |
+| SHARE / GIVE / GIVE {n} (the allies' plate) | 分享 / 給予 / 給予 {n} (as 給予選取的 {n} 個單位) |
+| factories counted (the production tab) | 座: 1 座工廠運作中, {n} 座工廠，{idle} 座閒置 |
+| the caster's console: REPLAY / LIVE / FOLLOW / CAST | 重播 / 即時 / 跟隨 / 解說 (as Cast view 解說視圖) |
+| SEE ALL (no fog of war) | 全域視野 (Vision: everything stays 視野：全部) |
+| tabs PRODUCTION / MOMENTS / ACTION | 生產 / 精彩時刻 (as the replay's big moments) / 戰況 |
+| SEEK (jump to a moment) / FIGHTS NOW / KILLS / ARMY | 跳轉 (as 用進度條跳轉) / 目前交戰 / 擊殺 / 軍隊 |
+| notable kills | 重要擊殺 (as the cast's tooltip) |
+| YOUR TEAM'S EYES / Vision: your team (a beaten player watching the team) | 你的隊伍視野 / 視野：你的隊伍 |
+| Figures hidden (an enemy's, to a beaten player) | 數據已隱藏 |
+| see through a player's eyes | 以該玩家的視野觀看 |
+| Look there / Look at the fight / Look where it fell (LOOK's tips) | 查看該位置 / 查看交戰 / 查看被摧毀的位置 |
 
 ## The benchmark's scenes, tests and report (`ta_ui/src/benchmark.rs`, `pages/benchmark.rs`)
 

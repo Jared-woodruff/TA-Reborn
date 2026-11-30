@@ -458,6 +458,24 @@ After the caption ЮНІТИ the name stands as a genitive ("юніти TA Rebor
 | EVENTS (its panel: the battle's event log) | ПОДІЇ |
 | LOOK (a 44 px button: the view to an attack) | ПОКАЗ (as показати; ПОКАЗАТИ and ГЛЯНУТИ do not fit) |
 | Click: look · Right-click: send the selection · Alt+click: ping | ЛКМ: показати · ПКМ: відправити виділені · Alt+ЛКМ: позначити точку |
+| COMPANION DISPLAY (the option: the display it fills) / Display {number} / {display} (not connected) | СУПУТНІЙ МОНІТОР (beside СУПУТНІЙ ЕКРАН; МОНІТОР СУПУТНЬОГО ЕКРАНА is 1.5 times the English) / Монітор {number} / {display} (не під'єднано): -но, so a model's name needs no gender |
+| the menu card's captions KEY / DISPLAY / EVERY BATTLE | КЛАВІША / ЕКРАН (the shared key: the settings category) / У КОЖНІЙ БИТВІ ("З початком битви відкривається на цьому моніторі"); the way to the option: "Параметри · ІНТЕРФЕЙС: СУПУТНІЙ ЕКРАН" (as "Параметри · Керування: …") |
+| the map's switches WHOLE MAP / RANGES / SIGHT / METAL | УСЯ КАРТА / ДАЛЬНОСТІ / ПОЛЕ ЗОРУ / МЕТАЛ |
+| the map's legend (lower case, beside each mark) | юніт, будівельник, авіація, корабель, будівля, завод, оборона; радарна ціль (as "Атакує радарну ціль"; the hover card: Радарна ціль), поза полем зору, не розвідано (never seen), зона радара, метал, уламки, помічено раніше (last seen: an enemy building's remembered mark) |
+| the map's controls line | ЛКМ: показати · Тягнути ЛКМ: виділити · ПКМ: відправити · Тягнути ПКМ: вишикувати в лінію · Коліщатко: масштаб · Тягнути СКМ: зсувати вигляд (as Move the view) · Двічі ЛКМ: уся карта · Alt+ЛКМ: позначити точку |
+| the charts' span 3 MIN / BATTLE / a reading (every thirty seconds) | 3 ХВ / БИТВА / замір |
+| SPENDING MOST (the units spending the most) | НАЙБІЛЬШІ ВИТРАТИ; a row's tip "{name}: загальні витрати — …" (one unit or several) |
+| a factory row's STALLED / UPGRADING (beside ВІЛЬНІ) | ДЕФІЦИТ (as the economy's STALLING; red where the time would be) / МОДЕРНІЗАЦІЯ ("{name}: модернізується"); with nothing to build: нема чого будувати |
+| SHARE / GIVE (the allies' plate, side by side) | ПЕРЕДАТИ / ВІДДАТИ ("ВІДДАТИ {n}"): two verbs, so the buttons differ |
+| watching's lines about a player | "{player}: Командир під атакою", "{player}: під атакою", "{player} втрачає {unit}" (as "{player} втрачає Командира") |
+| caster's console: REPLAY / LIVE / SPECTATING / YOUR TEAM'S EYES | ПОВТОР / ТРИВАЄ / СПОСТЕРЕЖЕННЯ / ОЧИМА КОМАНДИ (a beaten player watching their team; the vision menu: "Видимість: ваша команда") |
+| the console's chips SEE ALL / FOLLOW / CAST | БАЧИТИ ВСЕ / СТЕЖИТИ / ТРАНСЛЯЦІЯ (as "Режим трансляції") |
+| tabs PRODUCTION / MOMENTS / ACTION; ACTION's sections FIGHTS NOW / KILLS | ВИРОБНИЦТВО / МОМЕНТИ / БОЇ; ІДУТЬ БОЇ / ЗНИЩЕНО |
+| SEEK (a moment's 46 px button, as LOOK's ПОКАЗ) | ПЕРЕХ. (ПЕРЕХІД measures 43 px and ПЕРЕЙТИ 45.8: the whole button); the tip: "Перемотати на кілька секунд до цього моменту" (as Перемотування повтору) |
+| a player's card: ARMY / Figures hidden / see through their eyes | АРМІЯ / Дані приховано / дивитися очима гравця ("Ви дивитеся очима цього гравця") |
+| counts on the console | "1 юніт" / "Юніти: {count}" (as 1 КОМПОЗИЦІЯ / КОМПОЗИЦІЙ: {n}); "1 завод у роботі" / "Заводів у роботі: {n}" / "Заводів: {n}, вільних: {idle}"; "Стріляє 1 юніт" / "Юнітів, що стріляють: {n}"; the cast bar's UNIT / KILL after a figure: ЮНІТ / ЗНИЩЕНО (as KILLS) |
+| notable kills / Look where it fell / Look there | важливі знищення / Показати місце загибелі / Показати це місце |
+| CAMPAIGN MISSION (the page's title) | МІСІЯ КАМПАНІЇ |
 
 ## The benchmark: eight scenes and two tests (`benchmark.rs` in the game, the launcher and ta_ui)
 

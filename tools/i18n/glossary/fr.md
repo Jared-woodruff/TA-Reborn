@@ -456,6 +456,33 @@ chatter lines kept their straight apostrophes.
 | {count} more (rows that do not fit) | {count} de plus (as "Clic : un de plus") |
 | Click: look · Right-click: send the selection · Alt+click: ping | Clic : centrer la vue · Clic droit : envoyer la sélection · Alt+clic : signaler (ping = signaler) |
 
+The page's later words (`companion/`, `companion_map.rs`, `companion_watch.rs`, `companion_cards.rs`).
+The map's legend is lower case. A player's card is "un joueur" in the tips ("Un clic sur un joueur"):
+carte would read as the map beside it. A factory row's tips name the factory ("sélectionner l'usine")
+rather than agree a pronoun with {name}; "{unit} destroyed" is "unité {unit} détruite", as "l'unité
+{unit}". Straight apostrophes and no-break spaces, as the HUD's other strings.
+
+| English | Français |
+|---|---|
+| COMPANION DISPLAY (the option: which monitor it fills) | MONITEUR COMPAGNON (beside ÉCRAN COMPAGNON) |
+| Display {number} (a monitor, as Windows numbers it) / (not connected) | Écran {number} (as Windows' own display settings) / (non connecté) |
+| KEY / DISPLAY / EVERY BATTLE (the menu card's captions) | TOUCHE / AFFICHAGE / CHAQUE BATAILLE |
+| WHOLE MAP (switch) / METAL, SIGHT, RANGES | CARTE ENTIÈRE / MÉTAL, VUE, PORTÉES |
+| legend: unit, constructor, aircraft, ship, building, factory, defence | unité, constructeur, avion, navire, bâtiment, usine, défense |
+| legend: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | contact radar, hors de vue, jamais vu, portée radar, métal, épave, déjà repéré |
+| Drag: select / Right-drag: line up (a formation line) / Middle-drag: move the view / Wheel: zoom | Glisser : sélectionner / Clic droit + glisser : aligner / Clic milieu + glisser : déplacer la vue / Molette : zoom |
+| 3 MIN / BATTLE (the charts' span) / SPENDING MOST | 3 MIN / BATAILLE / GROSSES DÉPENSES (no adjective to agree with the units) |
+| STALLED (a factory's build, short of resources) / UPGRADING (a factory) | À L'ARRÊT (as une usine à l'arrêt) / MISE À NIVEAU |
+| with nothing to build / making {unit} (a factory) | sans rien à construire / produit {unit} (as "Produit : {name}") |
+| GIVE / GIVE {n} (units to an ally) / them (the ally, in its tips) | DONNER / DONNER {n} / cet allié |
+| figures (a player's numbers) / Figures hidden | chiffres / Chiffres masqués |
+| caster's console: REPLAY / LIVE / SEE ALL / FOLLOW / CAST | REPLAY / DIRECT / TOUT VOIR / SUIVRE / DIFFUSION (as Vue diffusion) |
+| tabs PRODUCTION / MOMENTS / ACTION; FIGHTS NOW / KILLS | PRODUCTION / MOMENTS (grands moments) / ACTION; COMBATS EN COURS / DÉTRUITES |
+| SEEK (jumps to a big moment) | ALLER ("Aller quelques secondes avant ce moment") |
+| see through a player's eyes / YOUR TEAM'S EYES / Vision: your team | voir ce que voit un joueur / VUE DE VOTRE ÉQUIPE / Vision : votre équipe |
+| at work (factories) / Nothing being built | en activité / Rien en construction |
+| {player}: under attack (a watched player's units) | {player} : unités attaquées (no participle agreeing with the player) |
+
 ## The benchmark's scenes and tests (`benchmark.rs`, `pages/benchmark.rs`, `ta_ui/src/benchmark.rs`)
 
 The effect names are the settings' own (REFLETS DE L'EAU, SURFACES HD...) written as labels. They

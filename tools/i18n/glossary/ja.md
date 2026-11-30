@@ -403,6 +403,26 @@ The dialog's choices are short nouns; the notes under them are polite sentences 
 | EVENTS (panel) / LOOK (an attack's tag: the view goes there, as「{key}で確認」) | イベント / 確認 |
 | Click: look (the map's hint, noun actions) / send the selection | クリック：カメラ移動 / 選択中のユニットを派遣 |
 | {count} more (rows that do not fit) | ほか{count}件 |
+| COMPANION DISPLAY (the option: the display it fills) / Display {number} / {display} (not connected) | サブ画面の表示先 / ディスプレイ {number} (as Windows' display settings) / {display}（未接続） |
+| the menu card's captions KEY / DISPLAY / EVERY BATTLE | キー / 画面 (the shared key) / 戦闘開始時 (戦闘が始まるとこのディスプレイで開きます); the way to the option: 「オプション」→「インターフェース」→「サブ画面」 |
+| the map's switches WHOLE MAP / RANGES / SIGHT / METAL | 全体表示 (as FRAME MAP) / 射程表示 / 視界 / 金属 |
+| the map's legend (beside each mark) | ユニット、建設ユニット、航空機、艦船、建物、工場、防衛施設; レーダー反応 (as "レーダー反応を攻撃中"; the hover card too), 視界外, 未探索 (never seen), レーダー範囲, 金属 (as the METAL switch), 残骸, 最終確認位置 (last seen: an enemy building's remembered mark) |
+| the map's controls line (noun actions) | クリック：カメラ移動 · ドラッグ：選択 · 右クリック：派遣 · 右ドラッグ：整列 · ホイール：ズーム · 中ボタンドラッグ：視点移動 · ダブルクリック：マップ全体 · Alt+クリック：ピン |
+| the charts' span 3 MIN / BATTLE / a reading every thirty seconds | 3分 / 戦闘 / 30秒ごとに記録 |
+| SPENDING MOST (the units spending the most) | 支出上位 |
+| a factory row's STALLED / UPGRADING (beside 待機) | 資源不足 (STALLING alone is 不足) / アップグレード中; with nothing to build: 生産するものがありません; making {unit}: {unit}を生産中 |
+| SHARE / GIVE (the allies' plate, side by side) | 共有 / 譲渡 ("譲渡 {n}", as "選択中のユニットを譲渡") |
+| watching's lines about a player | "{player}：コマンダーが攻撃を受けています", "{player}：攻撃を受けています", "{player}が{unit}を失いました" (as "{player}がコマンダーを失いました") |
+| caster's console: REPLAY / SPECTATING / YOUR TEAM'S EYES | リプレイ / 観戦中 / チームの視界 (a beaten player watching their team; the vision menu: 視界：自チーム) |
+| the console's chips SEE ALL / FOLLOW / CAST | 全視界 / 追跡 / 実況 (as 実況ビュー) |
+| tabs PRODUCTION / MOMENTS / ACTION; ACTION's sections FIGHTS NOW / KILLS | 生産 / 見どころ / 戦況; 進行中の戦闘 / 撃破 |
+| SEEK (a moment's 46 px button) / its tip | ジャンプ / この場面の数秒前へジャンプ |
+| a player's card: Figures hidden / see through their eyes | 数値は非表示 / このプレイヤーの視界で見る |
+| counts on the console | 1ユニット, {count}ユニット; 稼働中の工場：{n}, 工場：{n}（待機中：{idle}）, 工場なし; {n}ユニットが射撃中; the cast bar's UNIT / KILL after a figure: ユニット / 撃破 (as UNITS / KILLS) |
+| notable kills / Look where it fell / Look at the fight / Look there | 注目の撃破 / 撃破地点にカメラを移動 / 戦闘地点にカメラを移動 / その場所にカメラを移動 |
+| CAMPAIGN MISSION (the page's title) | キャンペーンミッション |
+
+Shared keys used in two places, worded for both: ARMY is the deck's group of land units and the console's and the cast's army worth, 軍勢 (forces: beside 航空機 and 艦隊 in the deck, and before a number on the cards); LIVE is photo mode's pace (静止 / スロー / ライブ) and the console's mark for watching a battle live rather than a replay, ライブ.
 
 ## The benchmark's scenes and tests (`crates/ta_ui/src/benchmark.rs`, `pages/benchmark.rs`)
 
@@ -435,7 +455,7 @@ The looks' names sit on small tiles: a word or two (ナチュラル, 夕映え, 
 |---|---|
 | THE BATTLE (the pause menu's group; photo mode's caption) / YOUR FORCES (the pause menu's card) | 戦闘 / 自軍戦力 (as Your forces) |
 | SCREENSHOT (a key's hint) | スクリーンショット |
-| the battle FROZEN / SLOW / LIVE (photo mode) | 静止 / スロー / 等速 (subtitle 戦闘はスローで進行中, beside 戦闘は一時停止中, 戦闘は進行中) |
+| the battle FROZEN / SLOW / LIVE (photo mode) | 静止 / スロー / ライブ (subtitle 戦闘はスローで進行中, beside 戦闘は一時停止中, 戦闘は進行中) |
 | THE WORLD'S (weather as the world has it, as THE BATTLE'S OWN 戦闘の時刻) / RAIN | 世界の天候 / 雨 |
 | long lens / wide lens / TILT (the horizon's) | 望遠レンズ / 広角レンズ / 傾き |
 | looks NATURAL / CINEMATIC / WAR FILM / NOIR / VINTAGE | ナチュラル / シネマティック / 戦争映画 / ノワール / ヴィンテージ |

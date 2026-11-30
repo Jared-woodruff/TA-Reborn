@@ -461,6 +461,20 @@ player): „Od tamtej pory trenuję”, „Nie chciało mi się sprawdzać”, �
 | LOOK (moves the battle's view there; 44 px tag) | POKAŻ (as „Pokaż ostatni atak”) |
 | Click: look · Right-click: send the selection · Alt+click: ping | LPM: pokaż · PPM: wyślij zaznaczone · Alt+LPM: oznacz miejsce |
 | {count} more (rows that do not fit: players or factories) | …i jeszcze {count} (no noun, so no gender or number) |
+| COMPANION DISPLAY (the option: which display it fills) / Display {number} / {display} (not connected) | MONITOR TOWARZYSZĄCY (under EKRAN TOWARZYSZĄCY; AUTOMATYCZNY agrees with monitor) / Monitor {number} / {display} (niepodłączony) |
+| the menu card's captions KEY / DISPLAY / EVERY BATTLE | KLAWISZ / EKRAN / W KAŻDEJ BITWIE |
+| switches under the map METAL / SIGHT / RANGES / WHOLE MAP | METAL / WZROK / ZASIĘGI / CAŁA MAPA |
+| the map's legend (lower case) | jednostka, konstruktor, samolot, okręt, budynek, fabryka, obrona, kontakt radarowy, niewidoczne (out of sight), niezbadane (never seen, as niezbadana mapa), zasięg radaru, metal, wrak, ostatnio widziany (agrees with budynek) |
+| the map's controls: Drag / Right-drag: line up / Wheel: zoom / Middle-drag / Double-click | Przeciąganie LPM: zaznacz / Przeciąganie PPM: rozstaw w linii / Kółko: przybliżanie / Przeciąganie ŚPM / Dwuklik |
+| economy chips BATTLE / 3 MIN; SPENDING MOST | BITWA / 3 MIN; NAJWIĘCEJ WYDAJĄ |
+| a factory's row IDLE / UPGRADING / STALLED (its build going nowhere for lack of resources) | BEZCZYNNE / ULEPSZANIE / PRZESTÓJ |
+| SHARE / GIVE, GIVE {n} (the allies' plate) | PODZIEL SIĘ / PRZEKAŻ, PRZEKAŻ {n} (as „Przekaż zaznaczoną jednostkę”) |
+| the caster's console (watching): REPLAY / LIVE / SEE ALL / FOLLOW / CAST | POWTÓRKA / NA ŻYWO / WSZYSTKO (as „Widok: wszystko”) / ŚLEDŹ / TRANSMISJA (as „Widok transmisji”) |
+| its tabs PRODUCTION / MOMENTS / ACTION; SEEK (jumps to a big moment) / LOOK | PRODUKCJA / MOMENTY / AKCJA; SKOCZ / POKAŻ |
+| FIGHTS NOW / KILLS / notable kills | BIEŻĄCE WALKI / ZNISZCZONE / ważne zniszczenia |
+| UNIT / KILL after the number 1 (the cast's row, beside JEDNOSTKI, ZNISZCZONE) | JEDNOSTKA / ZNISZCZONA (agrees with jednostka) |
+| YOUR TEAM'S EYES / Vision: your team / see through a player's eyes | OCZAMI DRUŻYNY / Widok: twoja drużyna / oczami gracza („Widok oczami tego gracza”) |
+| Figures hidden (an enemy's card, to a beaten player) | Dane ukryte |
 
 ## The benchmark's eight scenes and two tests (`ta_ui/benchmark.rs`, launcher `pages/benchmark.rs`)
 

@@ -408,6 +408,19 @@ agree with the speaker or the player are avoided where easy ("Bora pro segundo r
 | EVENTS (the event log panel) / Nothing yet. | EVENTOS / Nada ainda. |
 | {count} units / {count} kills (a player's card) | Unidades: {count} / Abates: {count} |
 | {count} more (rows that do not fit) | E mais {count} |
+| COMPANION DISPLAY (the option: which display it fills) / Display {number} / {display} (not connected) | MONITOR COMPLEMENTAR (under TELA COMPLEMENTAR) / Monitor {number} / {display} (não conectado) |
+| the menu card's captions KEY / DISPLAY / EVERY BATTLE | TECLA / TELA / TODA BATALHA |
+| switches under the map METAL / SIGHT / RANGES / WHOLE MAP | METAL / VISÃO / ALCANCES / MAPA TODO |
+| the map's legend (lower case) | unidade, construtor, aeronave, navio, edifício, fábrica, defesa, contato de radar, fora de vista, nunca visto, alcance do radar, metal, destroço, visto por último |
+| the map's controls: Drag / Right-click: send / Right-drag: line up / Wheel: zoom / Double-click | Arrastar: selecionar / Clique direito: enviar / Arrastar (direito): formar linha / Roda: zoom / Clique duplo |
+| economy chips BATTLE / 3 MIN; SPENDING MOST | BATALHA / 3 MIN; MAIORES GASTOS |
+| a factory's row IDLE / UPGRADING / STALLED (its build going nowhere for lack of resources) | OCIOSAS / APRIMORANDO / TRAVADA (a construção) |
+| SHARE / GIVE, GIVE {n} (the allies' plate) | DIVIDIR / DAR, DAR {n} (as "Dar a unidade selecionada") |
+| the caster's console (watching): REPLAY / LIVE / SEE ALL / FOLLOW / CAST | REPLAY / AO VIVO / VER TUDO / SEGUIR / TRANSMISSÃO (as "Visão de transmissão") |
+| its tabs PRODUCTION / MOMENTS / ACTION; SEEK (jumps to a big moment) | PRODUÇÃO / MOMENTOS / AÇÃO; IR (not PULAR, which reads as "skip"; VER is LOOK) |
+| FIGHTS NOW / KILLS / notable kills | LUTAS AGORA / ABATES / abates importantes |
+| YOUR TEAM'S EYES / Vision: your team / see through a player's eyes | VISÃO DA SUA EQUIPE / Visão: sua equipe / ver pelos olhos do jogador |
+| Figures hidden (an enemy's card, to a beaten player) | Dados ocultos |
 
 ## The benchmark's scenes and tests (`ta_ui/benchmark.rs`, the game's plate, the launcher's report)
 

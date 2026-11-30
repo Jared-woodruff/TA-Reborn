@@ -405,6 +405,32 @@ A second window beside the battle (the map and intel, on a second display). Stra
 | {count} units / {count} kills (a player's card) | Unità: {count} / Uccisioni: {count} (label forms, right for any number) |
 | {count} more (rows that do not fit: players or factories) | {count} in più (no gender, no number) |
 
+The page's later words (`companion/`, `companion_map.rs`, `companion_watch.rs`, `companion_cards.rs`).
+The map's legend is lower case. A player's card is "un giocatore" in the tips ("Un clic su un
+giocatore"): scheda already names the build menu's tabs. A factory row's tips name "la fabbrica"
+rather than agree a pronoun with {name}; "{unit} destroyed" is "{unit} distrutto", masculine as the
+chatter's "{unit} terminato". Straight apostrophes.
+
+| English | Italiano |
+|---|---|
+| COMPANION DISPLAY (the option: which monitor it fills) | MONITOR AUSILIARIO (beside SCHERMO AUSILIARIO) |
+| Display {number} (a monitor, as Windows numbers it) / (not connected) | Schermo {number} (as Windows' own display settings, and the card's SCHERMO) / (non collegato) |
+| KEY / DISPLAY / EVERY BATTLE (the menu card's captions) | TASTO / SCHERMO / OGNI BATTAGLIA |
+| WHOLE MAP (switch) / METAL, SIGHT, RANGES | MAPPA INTERA / METALLO, VISTA, GITTATE |
+| legend: unit, constructor, aircraft, ship, building, factory, defence | unità, costruttore, velivolo, nave, edificio, fabbrica, difesa |
+| legend: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | contatto radar, fuori vista, mai visto, portata radar, metallo, relitto, già avvistato |
+| Drag: select / Right-drag: line up (a formation line) / Middle-drag: move the view / Wheel: zoom | Trascina: seleziona / Trascina col destro: allinea / Trascina col centrale: sposta la visuale / Rotella: zoom |
+| 3 MIN / BATTLE (the charts' span) / SPENDING MOST | 3 MIN / BATTAGLIA / MAGGIORI USCITE (uscite, as spending) |
+| STALLED (a factory's build, short of resources) / UPGRADING (a factory) | IN STALLO (as la produzione è in stallo) / MIGLIORAMENTO |
+| with nothing to build / making {unit} (a factory) | senza nulla da costruire / produce {unit} (as "Produce: {name}") |
+| GIVE / GIVE {n} (units to an ally) / them (the ally, in its tips) | CEDI / CEDI {n} (as "ti ha ceduto") / questo alleato |
+| figures (a player's numbers) / Figures hidden | dati (as Nome e dati) / Dati nascosti |
+| caster's console: REPLAY / LIVE / SEE ALL / FOLLOW / CAST | REPLAY / LIVE / VEDI TUTTO (beside VEDI) / SEGUI / TRASMISSIONE (as Vista trasmissione) |
+| tabs PRODUCTION / MOMENTS / ACTION; FIGHTS NOW / KILLS | PRODUZIONE / MOMENTI (grandi momenti) / AZIONE; SCONTRI IN CORSO / UCCISIONI |
+| SEEK (jumps to a big moment; a 46 px button beside VEDI) | VAI ("Vai a pochi secondi prima del momento") |
+| see through a player's eyes / YOUR TEAM'S EYES / Vision: your team | vedere ciò che vede un giocatore / VISIONE DI SQUADRA / Visione: la tua squadra |
+| at work (factories) / idle in a count / Nothing being built | al lavoro / in attesa ("{n} fabbriche, {idle} in attesa") / Niente in costruzione |
+
 ## The benchmark's scenes and tests (`crates/ta_ui/src/benchmark.rs`, `pages/benchmark.rs`, `apps/ta_game/src/benchmark.rs`)
 
 A run stays a test (as TEST PRECEDENTI), so the two kinds are test rapido / test completo. The
