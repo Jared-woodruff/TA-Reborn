@@ -2361,7 +2361,18 @@ where the units go (`hud/domain.rs`, below).
   driver) is reported the same way by an unhandled-exception filter naming the module that
   failed, the game's (`report_native_crashes`) and the launcher's (`native_crash.rs`). Installed programs carry no symbols, so their frames read `<unknown>`; the
   build script keeps each release's `.pdb` files in `TA-Reborn-<version>-symbols.zip`,
-  and address minus load address is the offset to look up there.
+  and address minus load address is the offset to look up there. The launcher tells a game that
+  went wrong on its Play page (`launch.rs`, `pages/play.rs`): a crash's report with the game's
+  log kept beside it (`logs\crash-game.log`: a game started again writes `game.log` anew), the
+  game's own last error line read from its log, and the ways back in: CONTINUE FROM AUTOSAVE (the
+  autosave written in that run), WATCH TO THE CRASH (the replay the game kept as it crashed,
+  named at the report's end), TRY WITHOUT MODS (`--no-mods`), SAFE GRAPHICS (`--safe-graphics`:
+  a window, Low, no ray tracing, vsync, over the settings for that run, never saved:
+  `Config::change_for_this_run`) and, on Windows, the other graphics API (`WGPU_BACKEND` on the
+  child: Direct3D 12 where the log says it drew with Vulkan, the game's first choice, and back).
+  Starting the game it leaves `logs\game-started`, taken away once it sees the game end: still
+  there at its next start (it closed as the game started, "When the game starts: Close"), a crash
+  report written since is told then.
 * **The title menu's film** (`backdrop.rs`; Settings · Interface · MENU BACKDROP, FILM or
   BATTLE): behind the title menu a film of short scenes, each staged live on one of TA Reborn's
   worlds, a world a visit to the menu (`Plan::choose`, `worlds_in_turn`: the one after the
@@ -3514,8 +3525,9 @@ where the units go (`hud/domain.rs`, below).
   for bit; missions and scenarios keep it off). The skirmish page shows them under two tabs,
   RULES and MUTATORS (`menu::battle_options`, the lobby's too), keeps the last setup in the
   profile's `skirmish.toml` (`Menu::keep_skirmish`, `restore_skirmish`: map, players, rules,
-  not the unit limit the settings give), picks a map at random with room for the players and
-  sets the teams at a click (free for all, the player against the rest).
+  not the unit limit the settings give; `--rematch`, the launcher's REMATCH, starts it again at
+  once: `Menu::rematch`), picks a map at random with room for the players and sets the teams at
+  a click (free for all, the player against the rest).
 * **Mutators** (`ta_sim::Mutators` in `GameRules`, `Sim::set_mutators`, mutators.rs), as
   Supreme Commander: Forged Alliance's lobby offered: income in quarters of TA's (applied per
   unit in the economy's tick), build power so many times (`mutator_work_rate`), damage divided

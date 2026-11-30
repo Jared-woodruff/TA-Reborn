@@ -158,12 +158,21 @@ pub struct Args {
     #[arg(long, value_name = "MAP")]
     pub skirmish_map: Option<String>,
     /// Open the campaign page directly, at this campaign (its id or title) or the first: the
-    /// launcher's OPEN THE CAMPAIGN, for a campaign's map.
+    /// launcher's OPEN THE CAMPAIGN, for a campaign's map; with `--mission`, at that mission's
+    /// briefing (the launcher's NEXT MISSION) rather than starting it.
     #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "", value_name = "CAMPAIGN")]
     pub open_campaign: Option<String>,
     /// Start a campaign mission directly: "<campaign>:<mission index>", e.g. "arm campaign:0".
     #[arg(long)]
     pub mission: Option<String>,
+    /// Start the skirmish last set up again, straight into battle (the launcher's REMATCH); the
+    /// skirmish page when there is none to play again.
+    #[arg(long, hide = true)]
+    pub rematch: bool,
+    /// Start in a window at the Low graphics level, without ray tracing and with vsync, for this
+    /// run only: the settings are not changed (the launcher's SAFE GRAPHICS, after a crash).
+    #[arg(long)]
+    pub safe_graphics: bool,
     /// Start a scenario directly, by its id ("last-stand"); `TA_SCENARIO_DIFFICULTY`
     /// easy|normal|hard.
     #[arg(long)]
@@ -350,6 +359,16 @@ fn describe_mod_problem(e: &ta_vfs::mods::ModError, available: &[ta_vfs::mods::M
         ModError::NeedsNewer { module, version } => tf("{name} needs TA Reborn {version} or later: update TA Reborn, or turn the mod off", &[("name", &name(module)), ("version", version)]),
         ModError::Manifest { .. } | ModError::Depth(_) | ModError::Duplicate { .. } => e.to_string(),
     }
+}
+
+/// The graphics a crash is least likely in (`--safe-graphics`): a window, the Low level, no ray
+/// tracing, and vsync.
+fn safe_graphics(g: &mut ta_config::Graphics) {
+    g.window_mode = ta_config::WindowMode::Windowed;
+    ta_config::Preset::Low.apply(g);
+    g.preset = ta_config::Preset::Low;
+    g.ray_tracing = false;
+    g.vsync = true;
 }
 
 /// The original game's folder (its loose files: the readmes the credits come from).
@@ -558,6 +577,11 @@ fn run() -> Result<()> {
     let mut config = ta_config::Config::load();
     if config.sanitize() { log::warn!("invalid settings were restored to supported ranges"); }
     if let Some(profile) = &profile { config.gameplay.player_name = profile.name.clone(); }
+    // (The graphics a crash is least likely in, for this run alone: the player's are kept.)
+    if args.safe_graphics {
+        config.change_for_this_run(|c| safe_graphics(&mut c.graphics));
+        log::info!("safe graphics for this run: in a window, the Low level, no ray tracing, vsync");
+    }
     // The interface's language (`TA_LANG` overrides it, e.g. for captures).
     let language = std::env::var("TA_LANG").unwrap_or_else(|_| config.gameplay.language.clone());
     if let Err(e) = ta_ui::i18n::set_language(&language, &ta_ui::i18n::language_dirs(&ta_config::config_dir())) {
@@ -681,6 +705,20 @@ mod startup_tests {
         assert_eq!(Args::try_parse_from(["ta-reborn", "--skip-intro", "--open-campaign"]).unwrap().open_campaign.as_deref(), Some(""));
         assert_eq!(Args::try_parse_from(["ta-reborn", "--open-campaign", "core campaign", "--skip-intro"]).unwrap().open_campaign.as_deref(), Some("core campaign"));
         assert_eq!(Args::try_parse_from(["ta-reborn"]).unwrap().open_campaign, None);
+    }
+
+    /// The launcher's SAFE GRAPHICS: a window, the Low level, no ray tracing, vsync, over the
+    /// player's settings for the run (none of it saved: `Config::change_for_this_run`).
+    #[test]
+    fn safe_graphics_are_a_window_at_low_without_ray_tracing() {
+        let args = Args::try_parse_from(["ta-reborn", "--safe-graphics"]).unwrap();
+        assert!(args.safe_graphics && !Args::try_parse_from(["ta-reborn"]).unwrap().safe_graphics);
+        let mut g = ta_config::Graphics { window_mode: ta_config::WindowMode::Fullscreen, ray_tracing: true, vsync: false, ..Default::default() };
+        ta_config::Preset::Ultra.apply(&mut g);
+        g.preset = ta_config::Preset::Ultra;
+        safe_graphics(&mut g);
+        assert_eq!((g.window_mode, g.preset, g.ray_tracing, g.vsync), (ta_config::WindowMode::Windowed, ta_config::Preset::Low, false, true));
+        assert_eq!(g.matching_preset(), ta_config::Preset::Low, "the Low level's options with it");
     }
 
     #[test]

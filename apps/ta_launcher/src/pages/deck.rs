@@ -134,10 +134,47 @@ impl Mode {
     }
 }
 
+/// How many lines a tile gives what it is, at most ([`mode_tile_height`] makes room for them).
+const HINT_ROWS: usize = 3;
+/// The room a tile leaves above and below its words, at the least.
+const TILE_PAD: f32 = 12.0;
+
+/// The radius of a tile `height` tall's glyph well.
+fn well_radius(height: f32) -> f32 {
+    (height * 0.27).clamp(13.0, 21.0)
+}
+
+/// The width a tile `width` across and `height` tall leaves its words, right of its glyph.
+fn words_room(width: f32, height: f32) -> f32 {
+    (width - 14.0 - 2.0 * well_radius(height) - 12.0 - 12.0).max(1.0)
+}
+
+/// A tile's name (fitted to `room`, larger in a tile `height` tall) and its line on what it is
+/// (`hint`, wrapped to [`HINT_ROWS`] lines at most, cut short where it runs on), translated.
+fn tile_words(ui: &Ui, label: &str, hint: Option<&str>, room: f32, height: f32, colour: Color32) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
+    let title = widgets::fitted_galley(ui, |size| egui::RichText::new(t(label)).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), if height >= 64.0 { 15.5 } else { 14.0 }, room, 0.75);
+    let detail = hint.map(|hint| {
+        let mut job = LayoutJob::simple(t(hint).to_string(), body(12.5), colour, room);
+        job.wrap.max_rows = HINT_ROWS;
+        job.wrap.break_anywhere = false;
+        ui.painter().layout_job(job)
+    });
+    (title, detail)
+}
+
+/// The height tiles `width` across need for `label` and `hint` (all of it, up to [`HINT_ROWS`]
+/// lines, in the language in use), at least `least`: tiles side by side take the tallest's.
+pub(super) fn mode_tile_height(ui: &Ui, label: &str, hint: &str, width: f32, least: f32) -> f32 {
+    // (Laid out with the widest well a taller tile has: never more lines than it will need.)
+    let (title, detail) = tile_words(ui, label, Some(hint), words_room(width, f32::MAX), least, STEEL);
+    let words = title.size().y + detail.map_or(0.0, |detail| 3.0 + detail.size().y);
+    (words + 2.0 * TILE_PAD).ceil().max(least)
+}
+
 /// A way into the game as a tile `size` across: its glyph in a round well, its name, and (when
-/// `hint` is given) a line or two on what it is, cut short where it runs on. Brass when it is the
-/// way to go (`primary`). `label` and `hint` are translated here. It rises a little and lights
-/// under the pointer, a gleam crossing it and a brass rule opening along its foot. Honours
+/// `hint` is given) up to three lines on what it is, cut short where they run on. Brass when it
+/// is the way to go (`primary`). `label` and `hint` are translated here. It rises a little and
+/// lights under the pointer, a gleam crossing it and a brass rule opening along its foot. Honours
 /// `ui.add_enabled_ui(false, …)`.
 pub(super) fn mode_tile(ui: &mut Ui, mode: Mode, label: &str, hint: Option<&str>, size: Vec2, primary: bool) -> Response {
     let enabled = ui.is_enabled();
@@ -180,7 +217,7 @@ pub(super) fn mode_tile(ui: &mut Ui, mode: Mode, label: &str, hint: Option<&str>
         painter.line_segment([pos2(r.center().x - half, y), pos2(r.center().x + half, y)], Stroke::new(2.0, AMBER.gamma_multiply(0.9)));
     }
     // The glyph in its well.
-    let well_r = (r.height() * 0.27).clamp(13.0, 21.0);
+    let well_r = well_radius(r.height());
     let well = pos2(r.min.x + 14.0 + well_r, r.center().y);
     if primary {
         painter.circle_filled(well, well_r, Color32::from_rgb(118, 88, 32));
@@ -199,14 +236,8 @@ pub(super) fn mode_tile(ui: &mut Ui, mode: Mode, label: &str, hint: Option<&str>
     paint_mode_glyph(&painter, mode, well + down_by, well_r / 19.0, glyph_colour);
     // Its name and what it is.
     let left = well.x + well_r + 12.0;
-    let room = (r.max.x - left - 12.0).max(1.0);
-    let title = widgets::fitted_galley(ui, |size| egui::RichText::new(name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), if r.height() >= 64.0 { 15.5 } else { 14.0 }, room, 0.75);
-    let detail = hint.map(|hint| {
-        let mut job = LayoutJob::simple(t(hint).to_string(), body(12.5), if primary { Color32::from_rgb(64, 46, 14) } else { STEEL }, room);
-        job.wrap.max_rows = 2;
-        job.wrap.break_anywhere = false;
-        painter.layout_job(job)
-    });
+    let room = words_room(r.width(), r.height());
+    let (title, detail) = tile_words(ui, label, hint, room, r.height(), if primary { Color32::from_rgb(64, 46, 14) } else { STEEL });
     let height = title.size().y + detail.as_ref().map_or(0.0, |d| 3.0 + d.size().y);
     let mut y = r.center().y - height / 2.0 + down_by.y;
     // (Lettered as the buttons are: a dark edge under light letters, a light one under dark.)
@@ -293,6 +324,23 @@ pub(super) fn paint_mode_glyph(painter: &Painter, mode: Mode, c: Pos2, scale: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tile says what it is in up to three lines: tiles side by side are as tall as the longest
+    /// one's words need (in a narrow window, in a longer language), as tall as they ever were
+    /// where two lines do, and never cut short at two.
+    #[test]
+    fn tiles_grow_for_their_words_to_three_lines() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(mode_tile_height(ui, "SKIRMISH", "Choose a map", 320.0, 76.0), 76.0, "two lines: as before");
+            let three = mode_tile_height(ui, "SKIRMISH", &"many words ".repeat(12), 220.0, 76.0);
+            assert!(three > 76.0, "{three}");
+            assert_eq!(mode_tile_height(ui, "SKIRMISH", &"many words ".repeat(40), 220.0, 76.0), three, "three lines at most");
+        });
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn the_maps_window_keeps_inside_the_picture_and_fills_the_banner() {

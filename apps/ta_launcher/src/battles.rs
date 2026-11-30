@@ -1,8 +1,10 @@
 //! The player's own battles, for the Play page: recent saved games (to continue), recent
-//! replays (to watch) and the newest picture taken in the game (behind the Play banner). The
-//! folders are only listed; of a record, its last few hundred bytes are read (its title, its
-//! length and when it was saved, which bincode writes last) and its first four (the version of
-//! the game that wrote it); the picture is decoded on a thread of its own.
+//! replays (to watch) and the newest picture taken in the game (behind the Play banner); and the
+//! ways back into what the player was fighting: the skirmish last set up (REMATCH) and the
+//! campaign's next mission (NEXT MISSION). The folders are only listed; of a record, its last few
+//! hundred bytes are read (its title, its length and when it was saved, which bincode writes
+//! last) and its first four (the version of the game that wrote it); the picture is decoded, and
+//! the next mission looked for, on threads of their own.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -22,6 +24,9 @@ pub struct Record {
     /// The file layout is readable and, for saves, the simulation revision can resume.
     /// The game still validates actual map/mod compatibility before loading it.
     pub playable: bool,
+    /// Made by this version's simulation: a save of another no longer plays, a replay of another
+    /// plays back approximately ("Compatibility playback", as the game says).
+    pub current: bool,
     /// The mods it was made with, in load order (records from version 46; `None` before, when
     /// they did not say).
     pub mods: Option<Vec<ta_config::records::RecordMod>>,
@@ -43,6 +48,35 @@ pub struct Battles {
     pub backdrop: Option<(PathBuf, egui::TextureHandle)>,
     /// The folders being looked at again ([`Battles::refresh`]).
     refreshing: Option<Receiver<Refreshed>>,
+    /// The skirmish last set up, to play again (REMATCH).
+    pub rematch: Option<Rematch>,
+    /// The campaign mission to play next (NEXT MISSION), once looked for; what it was looked for
+    /// with, and the look under way ([`Battles::want_next_mission`]).
+    pub next_mission: Option<NextMission>,
+    next_asked: Option<String>,
+    next_job: Option<Receiver<Option<NextMission>>>,
+}
+
+/// The skirmish last set up, as the game keeps it beside the profile's settings
+/// (`skirmish.toml`): REMATCH starts it again (`--rematch`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rematch {
+    /// Its map's name.
+    pub map: String,
+    /// How many play in it (the seats not closed).
+    pub players: usize,
+}
+
+/// The campaign's mission to play next, its briefing a click away (NEXT MISSION: the game's
+/// `--open-campaign --mission "<campaign>:<index>"`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NextMission {
+    /// The campaign's id, as the game names it.
+    pub campaign: String,
+    pub title: String,
+    /// The mission's place in it, from 0; and how many it has.
+    pub index: usize,
+    pub missions: usize,
 }
 
 /// What looking at the folders again found: the recent saves and replays (the newest, and those
@@ -51,6 +85,7 @@ struct Refreshed {
     saves: (Option<Record>, Vec<Record>),
     replays: (Option<Record>, Vec<Record>),
     picture: Option<Option<(PathBuf, egui::ColorImage)>>,
+    rematch: Option<Rematch>,
 }
 
 /// The picture's longest side once loaded (it fills a banner a window wide).
@@ -87,6 +122,10 @@ impl Battles {
             picture,
             backdrop: None,
             refreshing: None,
+            rematch: read_rematch(settings_dir),
+            next_mission: None,
+            next_asked: None,
+            next_job: None,
         }
     }
 
@@ -95,6 +134,7 @@ impl Battles {
     /// what is shown once [`Battles::poll`] takes it in.
     pub fn refresh(&mut self) {
         let (saves, replays, pictures) = (self.saves_dir.clone(), self.replays_dir.clone(), self.pictures_dir.clone());
+        let settings = saves.parent().map(Path::to_path_buf);
         // (Not the pictures while the first is still being read: it comes as it was going to.)
         let pictures = self.picture.is_none().then_some(pictures);
         let shown = self.backdrop.as_ref().map(|(path, _)| path.clone());
@@ -104,6 +144,7 @@ impl Battles {
                 saves: recent_records(&saves, "tasav"),
                 replays: recent_records(&replays, "tarep"),
                 picture: pictures.and_then(|dir| newest_picture(newest_first(&dir, &PICTURES), shown.as_deref())),
+                rematch: settings.as_deref().and_then(read_rematch),
             });
         });
         match spawned {
@@ -118,7 +159,7 @@ impl Battles {
         if ctx.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
             self.refresh();
         }
-        let refreshed = self.take_refresh(ctx);
+        let refreshed = self.take_refresh(ctx) | self.take_next_mission(ctx);
         let Some(rx) = &self.picture else { return refreshed };
         match rx.try_recv() {
             Ok(picture) => {
@@ -149,6 +190,7 @@ impl Battles {
                 self.refreshing = None;
                 (self.save, self.older_saves) = found.saves;
                 (self.replay, self.older_replays) = found.replays;
+                self.rematch = found.rematch;
                 if let Some(picture) = found.picture {
                     self.backdrop = picture.map(|(path, image)| (path, ctx.load_texture("launcher-backdrop", image, egui::TextureOptions::LINEAR)));
                 }
@@ -170,6 +212,89 @@ impl Battles {
     pub fn loading(&self) -> bool {
         self.picture.is_some()
     }
+
+    /// Asks for the campaign mission to play next (NEXT MISSION), for the commander `profile`
+    /// (its store and id) of the install at `install` with the mods `enabled` of those
+    /// `available` (read only when it is asked): looked for on a thread of its own, again only
+    /// when these change (these battles are looked at anew after each game, the career and the
+    /// progress with them).
+    pub fn want_next_mission(&mut self, profile: Option<(ta_config::profiles::ProfileStore, String)>, install: Option<PathBuf>, enabled: &[String], available: impl FnOnce() -> Vec<ta_vfs::mods::ModInfo>) {
+        let key = format!("{:?}|{install:?}|{enabled:?}", profile.as_ref().map(|(_, id)| id));
+        if self.next_asked.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.next_asked = Some(key);
+        self.next_job = None;
+        let (Some((store, id)), Some(install), Some(settings)) = (profile, install, self.saves_dir.parent().map(Path::to_path_buf)) else {
+            self.next_mission = None;
+            return;
+        };
+        let (enabled, available) = (enabled.to_vec(), available());
+        let (tx, rx) = channel();
+        let spawned = std::thread::Builder::new().name("launcher next mission".into()).spawn(move || {
+            let _ = tx.send(next_mission(&store, &id, &settings, &install, &enabled, &available));
+        });
+        match spawned {
+            Ok(_) => self.next_job = Some(rx),
+            Err(e) => log::warn!("could not look for the next mission: {e}"),
+        }
+    }
+
+    /// The next mission, taken in once it has been looked for; true when it was.
+    fn take_next_mission(&mut self, ctx: &egui::Context) -> bool {
+        let Some(rx) = &self.next_job else { return false };
+        match rx.try_recv() {
+            Ok(found) => {
+                self.next_job = None;
+                self.next_mission = found;
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.next_job = None;
+                false
+            }
+        }
+    }
+}
+
+/// The skirmish the game kept as last set up, in the profile's folder `settings` (its map, and
+/// the seats that play: at least two, or there is no battle to play again).
+fn read_rematch(settings: &Path) -> Option<Rematch> {
+    let path = settings.join("skirmish.toml");
+    // (A few hundred bytes; a file far larger is no skirmish the game kept.)
+    if std::fs::metadata(&path).ok()?.len() > 64 << 10 { return None; }
+    let kept: toml::Table = std::fs::read_to_string(&path).ok()?.parse().ok()?;
+    let map = kept.get("map")?.as_str()?.trim().to_string();
+    let players = kept.get("slots")?.as_array()?.iter().filter(|seat| seat.get("kind").and_then(|k| k.as_str()).is_some_and(|k| k != "closed")).count();
+    (!map.is_empty() && players >= 2).then_some(Rematch { map, players })
+}
+
+/// The campaign mission the commander `id` is to play next: of the campaign of the last mission
+/// their career records (its match history), the first not won yet (its progress, `progress.toml`
+/// in `settings`), as the install's campaigns with the mods `enabled` have it. None without such a
+/// battle, or once that campaign is won.
+fn next_mission(store: &ta_config::profiles::ProfileStore, id: &str, settings: &Path, install: &Path, enabled: &[String], available: &[ta_vfs::mods::ModInfo]) -> Option<NextMission> {
+    let last = last_campaign(&store.history(id).ok()?)?;
+    let progress: ta_config::CampaignProgress = std::fs::read_to_string(settings.join("progress.toml")).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default();
+    let index = progress.completed.iter().find(|(campaign, _)| campaign.eq_ignore_ascii_case(&last)).map_or(0, |(_, done)| *done);
+    // (The game's campaigns, and any the mods on add, as the game reads them.)
+    let game = ta_vfs::mods::mount_enabled(Some(install), ta_vfs::builtin_dir().as_deref(), enabled, available);
+    game.install.ok()?;
+    let campaign = ta_data::mission::campaigns(&game.vfs).into_iter().find(|c| c.id.eq_ignore_ascii_case(&last))?;
+    // (Its title as the game's menus write it: "Core Contingency – Arm".)
+    let title = campaign.title.replace(" - ", " \u{2013} ");
+    (index < campaign.missions.len()).then_some(NextMission { missions: campaign.missions.len(), campaign: campaign.id, title, index })
+}
+
+/// The campaign of the last mission a career's history records (by when it was last played).
+fn last_campaign(history: &[ta_config::profiles::MatchRecord]) -> Option<String> {
+    history.iter().filter(|m| m.context.mode == ta_config::profiles::MatchMode::Campaign)
+        .filter_map(|m| Some((m.updated_at, &m.context.mission.as_ref()?.campaign)))
+        .max_by_key(|(at, _)| *at).map(|(_, campaign)| campaign.clone())
 }
 
 /// Of the pictures `newest_first`, the newest that reads, unless it is the one `shown` (`None`:
@@ -265,16 +390,27 @@ pub fn read_record(path: &Path) -> Option<Record> {
         ((1_577_836_800..7_258_118_400).contains(&saved_at) && end_tick < ta_config::MAX_RECORD_TICKS).then(|| (title.to_string(), end_tick, saved_at))
     })?;
     let stem = path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
+    let autosave = stem.eq_ignore_ascii_case("autosave");
+    // (The game titled its autosaves "Autosave · <battle>" before: the AUTOSAVE tag says it.)
+    let title = match title.strip_prefix(AUTOSAVE_TITLE) {
+        Some(battle) if autosave && !battle.trim().is_empty() => battle.to_string(),
+        _ => title,
+    };
+    let current = ta_config::records::simulation_compatible(version, metadata.as_ref());
     Some(Record {
         path: path.to_path_buf(),
         title,
         length: end_tick / 30,
         when: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(saved_at),
-        autosave: stem.eq_ignore_ascii_case("autosave"),
-        playable: replay || ta_config::records::simulation_compatible(version, metadata.as_ref()),
+        autosave,
+        playable: replay || current,
+        current,
         mods,
     })
 }
+
+/// How the game began its autosaves' titles before they were the battle's alone.
+const AUTOSAVE_TITLE: &str = "Autosave · ";
 
 /// A battle the player asked to continue or watch that was made with other mods than those on:
 /// asked about first ([`mod_check`]).
@@ -685,6 +821,69 @@ mod tests {
             assert_eq!(older.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Battle 10", "Battle 9", "Battle 8", "Battle 7", "Battle 6"]);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An autosave is titled by its battle alone (the AUTOSAVE tag says it is one): the game's
+    /// older ones, "Autosave · <battle>", are read so too; another record keeps its title whole.
+    #[test]
+    fn an_autosaves_title_is_its_battles() {
+        let dir = temp_dir("autosave_title");
+        let body = |title: &str| record(ta_config::RECORD_VERSION, false, &[2; 100], 1800, 1_761_000_000, title);
+        std::fs::write(dir.join("autosave.tasav"), body("Autosave · Coast To Coast — 2 players")).unwrap();
+        assert_eq!(read_record(&dir.join("autosave.tasav")).unwrap().title, "Coast To Coast — 2 players");
+        std::fs::write(dir.join("autosave.tasav"), body("Coast To Coast — 2 players")).unwrap();
+        assert_eq!(read_record(&dir.join("autosave.tasav")).unwrap().title, "Coast To Coast — 2 players");
+        std::fs::write(dir.join("named.tasav"), body("Autosave · mine")).unwrap();
+        assert_eq!(read_record(&dir.join("named.tasav")).unwrap().title, "Autosave · mine", "a save of the player's own, named so");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A record of another version's simulation is marked: a save of it no longer plays, a replay
+    /// of it does, approximately.
+    #[test]
+    fn a_replay_of_an_earlier_version_is_marked_as_one() {
+        let dir = temp_dir("earlier_replay");
+        let path = dir.join("battle.tarep");
+        std::fs::write(&path, record(39, true, &[2; 100], 1800, 1_761_000_000, "Battle")).unwrap();
+        let old = read_record(&path).unwrap();
+        assert_eq!((old.playable, old.current), (true, false));
+        std::fs::write(&path, record(ta_config::RECORD_VERSION, true, &[2; 100], 1800, 1_761_000_000, "Battle")).unwrap();
+        assert!(read_record(&path).unwrap().current);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// REMATCH: the skirmish the game kept (its map, and the seats that play); none without two
+    /// players, nor from what is no skirmish.
+    #[test]
+    fn the_skirmish_kept_is_read_for_a_rematch() {
+        let dir = temp_dir("rematch");
+        assert_eq!(read_rematch(&dir), None, "none kept");
+        let seat = |kind: &str| format!("[[slots]]\nkind = \"{kind}\"\nside = \"ARM\"\ncolor = 0\nteam = 0\npersona = \"\"\n");
+        std::fs::write(dir.join("skirmish.toml"), format!("map = \"Coast To Coast\"\n{}{}{}", seat("player"), seat("hard"), seat("closed"))).unwrap();
+        assert_eq!(read_rematch(&dir), Some(Rematch { map: "Coast To Coast".into(), players: 2 }));
+        let battles = Battles::scan(&dir, dir.join("pictures"));
+        assert_eq!(battles.rematch.map(|r| r.map).as_deref(), Some("Coast To Coast"));
+        std::fs::write(dir.join("skirmish.toml"), format!("map = \"Coast To Coast\"\n{}{}", seat("player"), seat("closed"))).unwrap();
+        assert_eq!(read_rematch(&dir), None, "one player: no battle");
+        std::fs::write(dir.join("skirmish.toml"), "map = = broken").unwrap();
+        assert_eq!(read_rematch(&dir), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// NEXT MISSION: the campaign of the last campaign battle the career records, by when it
+    /// was last played; none without one.
+    #[test]
+    fn the_next_mission_is_of_the_campaign_last_played() {
+        use ta_config::profiles::{CampaignMission, MatchContext, MatchMode, MatchRecord};
+        let played = |mode: MatchMode, campaign: Option<&str>, at: u64| MatchRecord {
+            id: format!("match{at}"),
+            context: MatchContext { mode, mission: campaign.map(|c| CampaignMission { campaign: c.into(), index: 3 }), ..Default::default() },
+            counters: Default::default(), earned_xp: 0, started_at: at, updated_at: at,
+        };
+        assert_eq!(last_campaign(&[]), None);
+        assert_eq!(last_campaign(&[played(MatchMode::Skirmish, None, 9)]), None, "skirmishes are no campaign");
+        let history = [played(MatchMode::Campaign, Some("arm campaign"), 5), played(MatchMode::Campaign, Some("core campaign"), 7), played(MatchMode::Skirmish, None, 9)];
+        assert_eq!(last_campaign(&history).as_deref(), Some("core campaign"));
     }
 
     #[test]

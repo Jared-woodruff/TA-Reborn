@@ -320,6 +320,8 @@ impl PartialEq for SaveBaseline {
 pub struct Launcher {
     /// What the launcher does once the game has started.
     pub on_play: OnPlay,
+    /// PLAY goes straight to the game's menus, past TA's intro movies.
+    pub skip_intro: bool,
     /// Seasonal decoration is enabled by default in the launcher and loading screens.
     pub seasonal_effects: bool,
     /// Automatic follows the calendar; a named theme can be enjoyed at any time.
@@ -345,6 +347,7 @@ impl Default for Launcher {
     fn default() -> Self {
         Self {
             on_play: OnPlay::default(),
+            skip_intro: false,
             seasonal_effects: true,
             seasonal_theme: SeasonalTheme::default(),
             themed_cursor: true,
@@ -1824,6 +1827,21 @@ impl Config {
         SettingsTransaction::open(path)?.save(self)
     }
 
+    /// Changes this run's settings without making them the player's: what `change` sets is taken
+    /// as saved already, so that no save ([`Config::save_keeping_launcher`]) writes it over the
+    /// file (the game's safe graphics, for one start). What the player changes after it is saved
+    /// as ever.
+    pub fn change_for_this_run(&mut self, change: impl FnOnce(&mut Config)) {
+        let before = toml::Value::try_from(&*self).ok();
+        change(self);
+        let (Some(before), Ok(after)) = (before, toml::Value::try_from(&*self)) else { return };
+        let mut baseline = self.save_baseline.0.lock().unwrap_or_else(|e| e.into_inner());
+        // (The values as loaded, or the defaults a save compares with when none were.)
+        let Some(mut base) = baseline.as_deref().cloned().or_else(|| toml::Value::try_from(Config::default()).ok()) else { return };
+        put_changes(&before, &after, &mut base);
+        *baseline = Some(std::sync::Arc::new(base));
+    }
+
     fn write_to(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         check_settings_size(text.len() as u64)?;
@@ -1943,7 +1961,7 @@ mod preset_tests {
     #[test]
     fn the_launcher_takes_the_shared_keys_and_only_those() {
         // (Every field set apart from its default: a new one has to be set here too.)
-        let other = Launcher { on_play: OnPlay::Close, seasonal_effects: false, seasonal_theme: SeasonalTheme::Halloween, themed_cursor: false,
+        let other = Launcher { on_play: OnPlay::Close, skip_intro: true, seasonal_effects: false, seasonal_theme: SeasonalTheme::Halloween, themed_cursor: false,
             window: Some([800.0, 600.0]), maximized: true, seen_version: "9.9.9".into(), experimental_features: true };
         let mut mine = Launcher::default();
         mine.take_shared(&other);
@@ -1954,6 +1972,43 @@ mod preset_tests {
             assert_eq!(mine.get(key), expected, "{key}");
             assert!(SHARED_LAUNCHER_KEYS.contains(&key.as_str()) || default.get(key) != Some(theirs), "{key} is set apart from its default");
         }
+    }
+
+    /// Settings changed for one run (the game's safe graphics) are never saved over the player's:
+    /// a save after them writes what the player changed since, not them.
+    #[test]
+    fn settings_changed_for_this_run_are_not_saved() {
+        let dir = std::env::temp_dir().join(format!("ta_config_this_run_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut theirs = Config::default();
+        theirs.graphics.window_mode = WindowMode::Fullscreen;
+        theirs.graphics.ray_tracing = true;
+        theirs.graphics.msaa = 8;
+        theirs.save_to(&path).unwrap();
+        let mut run = Config::load_from(&path);
+        run.change_for_this_run(|c| {
+            c.graphics.window_mode = WindowMode::Windowed;
+            c.graphics.ray_tracing = false;
+            c.graphics.msaa = 1;
+        });
+        assert_eq!((run.graphics.window_mode, run.graphics.ray_tracing, run.graphics.msaa), (WindowMode::Windowed, false, 1));
+        run.audio.music = 0.25;
+        run.save_keeping_launcher(&path).unwrap();
+        let saved = Config::load_from(&path);
+        assert_eq!((saved.graphics.window_mode, saved.graphics.ray_tracing, saved.graphics.msaa), (WindowMode::Fullscreen, true, 8), "the player's own");
+        assert_eq!(saved.audio.music, 0.25, "what the player changed in the run");
+        // (Changed again by the player in the run: that is theirs, and saved.)
+        run.graphics.msaa = 2;
+        run.save_keeping_launcher(&path).unwrap();
+        assert_eq!(Config::load_from(&path).graphics.msaa, 2);
+        // (Settings never read from a file: the defaults stay what a save over one compares with.)
+        let mut fresh = Config::default();
+        fresh.change_for_this_run(|c| c.graphics.vsync = !c.graphics.vsync);
+        fresh.audio.music = 0.5;
+        fresh.save_keeping_launcher(&path).unwrap();
+        assert_eq!((Config::load_from(&path).graphics.vsync, Config::load_from(&path).audio.music), (Config::default().graphics.vsync, 0.5));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

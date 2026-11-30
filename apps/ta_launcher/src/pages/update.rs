@@ -30,7 +30,7 @@ impl LauncherApp {
             ui.horizontal(|ui| {
                 let (lamp, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                 ui.painter().add(ta_ui::metal::lamp(lamp.center(), 4.5, SKY, 1.0));
-                ui.label(RichText::new(tf("VERSION {version} IS OUT", &[("version", &release.number())])).font(strong(13.0)).color(SKY).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+                ui.label(RichText::new(tf("TA REBORN v{version} IS OUT", &[("version", &release.number())])).font(strong(13.0)).color(SKY).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
                 if !coming {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(CORNER_LAMP);
@@ -126,12 +126,24 @@ impl LauncherApp {
                 }
             }
         });
+        // (Said before it is too late: what the release cannot say is whether its simulation is
+        // another, but every new version so far has had one.)
+        if matches!(step, None | Some(Step::Failed(_) | Step::Ready(_))) && self.saves_left_behind() {
+            wrapped(ui, t("Your saved games will most likely not continue after the update: a saved battle continues only on the version of TA Reborn that made it. Finish the ones you want to first (replays can still be watched)."), AMBER);
+        }
         if let Some(Step::Failed(e)) = &step {
             wrapped(ui, &tf("The update failed: {error}", &[("error", e)]), RED);
         }
         if let Some(e) = &self.update_error {
             wrapped(ui, &tf("The update did not start: {error}", &[("error", e)]), RED);
         }
+    }
+
+    /// Whether the player has saved games this version still continues, among the newest that
+    /// YOUR BATTLES lists (those before them were made no later): an update would most likely
+    /// leave them behind.
+    pub(crate) fn saves_left_behind(&self) -> bool {
+        self.battles.save.iter().chain(&self.battles.older_saves).any(|save| save.playable)
     }
 
     /// Whether this launcher can install `release` itself: Setup installed it, and the release

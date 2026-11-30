@@ -446,7 +446,9 @@ for every way to play, and your battles to continue or watch.
   and memory against an RTX 4080 with a Ryzen 9 5950X (10,000 each), and the settings that hold 60
   frames a second; a quick run takes about a minute and a half.
 - **And**: quick starts for skirmish, campaign, tutorial and the map editor; your recent saves and
-  replays, each naming the mods it needs; TA's calmer music playing quietly; seasonal dress at
+  replays, each naming the mods it needs, a rematch of your last skirmish and your campaign's next
+  mission; after a crash, the ways back in (its autosave, its replay to the crash, safe graphics,
+  the game without mods); TA's calmer music playing quietly; seasonal dress at
   Halloween, Christmas and the New Year; brass pointers that breathe; keyboard help on F1 and
   search on Ctrl+F; an About page with the credits and the way to the website.
 

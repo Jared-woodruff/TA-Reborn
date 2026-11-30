@@ -152,7 +152,8 @@ impl LauncherApp {
         ui.add_space(space::S);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            stamp(ui, &tf("VERSION {version}", &[("version", &env!("CARGO_PKG_VERSION"))]), CREAM);
+            // (The version as it is written everywhere: "v1.0.9".)
+            stamp(ui, &crate::update::display_version(env!("CARGO_PKG_VERSION")), CREAM);
             let commit = env!("TA_BUILD_COMMIT");
             if !commit.is_empty() {
                 stamp(ui, &tf("BUILD {commit}", &[("commit", &commit)]), STEEL);
@@ -190,7 +191,7 @@ impl LauncherApp {
             wrapped(ui, &self.update.describe(), if colour == STEEL { STEEL } else { TEXT });
         }
         if let Some(r) = &available
-            && !r.title.is_empty()
+            && r.title_says_more()
         {
             wrapped(ui, &r.title, TEXT_BRIGHT);
         }
