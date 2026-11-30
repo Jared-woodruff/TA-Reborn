@@ -187,8 +187,8 @@ impl LauncherApp {
             Place::Map(key) => {
                 self.open_page(Page::Maps);
                 self.maps.details_open = true;
-                self.maps.selected = key.clone();
-                self.maps.reveal(key);
+                // (The filters that would hide it cleared: else the page chose another in its place.)
+                self.maps.choose(key, &self.config.maps);
             }
             Place::Skin(id) => {
                 self.open_page(Page::Skins);
@@ -379,6 +379,31 @@ mod tests {
             ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(20.0 + frame as f64 * 0.05), events, ..Default::default() }, |ui| app.settings_page(ui)).drop_without_applying_deltas();
         }
         assert_eq!(app.page, Page::Benchmark, "the click goes to the page");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A map the Settings search found opens though the Maps page's own search would hide it: its
+    /// filters are cleared (else the page chose another map in its place, or none).
+    #[test]
+    fn a_map_found_by_the_settings_search_opens_whatever_the_maps_page_filters() {
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ta_settings_search_map_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
+            crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]));
+        app.skins.shutdown();
+        app.maps.catalogue = crate::maps::tests::sample_catalogue(&root);
+        let coast = app.maps.catalogue.entries.iter().find(|entry| entry.title == "Coast").map(|entry| entry.key.clone()).expect("Coast");
+        // (The Maps page left searching for another map: the sample's maps are both on the Moon.)
+        app.maps.query = "base".into();
+        assert!(!app.maps.visible(&app.config.maps).iter().any(|&at| app.maps.catalogue.entries[at].key == coast), "Coast hidden by the search");
+        app.go_to(Place::Map(coast.clone()), "coast");
+        assert_eq!(app.page, Page::Maps);
+        assert_eq!(app.maps.selected, coast, "the map found is the one chosen");
+        assert!(!app.maps.filtered(), "the search that hid it is cleared");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

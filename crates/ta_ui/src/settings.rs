@@ -786,7 +786,7 @@ pub fn control_width(width: f32) -> f32 {
 
 /// Below this width a row's control goes under its name instead of beside it (the name and
 /// what it does would otherwise wrap into a narrow column).
-const SIDE_BY_SIDE: f32 = 460.0;
+pub(crate) const SIDE_BY_SIDE: f32 = 460.0;
 
 /// A row: `label` and `hint` on the left, the control on the right (or below them, when
 /// narrow); it lights up under the pointer and a seam runs under it.
