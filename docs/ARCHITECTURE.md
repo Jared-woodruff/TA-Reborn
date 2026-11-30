@@ -4760,11 +4760,21 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   Krogoth. `Report::recommend` takes the highest level whose slowest 1% held 90% of 60 frames
   a second, MSAA no more than tested, vertical sync when the game outruns the screen, and a
   unit limit no higher than the processor keeps up with (two players at it, a tick within
-  25 ms, cost growing as units^1.2); APPLY THESE SETTINGS writes them into config.toml.
+  25 ms, cost growing as units^1.2); APPLY THESE SETTINGS writes them into config.toml, every
+  setting it changes listed before and after (`ta_ui::benchmark::changes`), the player's own kept
+  in memory for UNDO until anything it set changes (`Benchmarks::apply`, `undo_offered`), and only
+  for a run of the graphics card the game last started on and this version (`benchmarks::stale`).
   The page shows the scores (dials), the run in time (frame rate and its slowest frames over
   the processor's and the graphics card's milliseconds, each part's band, the values under
   the pointer), each battle, the settings test, the recommendation, the computer and the
-  last ten runs (forty kept). `--autobenchmark` runs it as the launcher starts.
+  last ten runs (forty kept). RUN AGAIN runs as the run shown ran (quick or full), the other kind
+  beside it; what keeps a run from starting (`LauncherApp::start_waits_for`, as PLAY is told it)
+  is said under the buttons, and a run that does not start says why on the page; STOP ends a run
+  under way, closing its game. The settings' GRAPHICS shows OPTIMISE FOR THIS PC
+  (`ta_ui::benchmark::optimise_card`, given through `settings::Host::optimise`, the launcher's
+  alone): the latest run of this computer (`Benchmarks::latest_for`), its changes, APPLY and UNDO,
+  or QUICK RUN where there is none. `--autobenchmark` runs it as the launcher starts;
+  `--show benchmark-running[:quick]` shows a run under way for a capture.
 * **Loading** (`ta_game::loading`, `ta_ui::loading`): the game paints a dark, animated
   loading screen before revealing its native window. Renderer creation, asset loading,
   initial menu warm-up, maps and benchmark scene setup run on a worker; the window's

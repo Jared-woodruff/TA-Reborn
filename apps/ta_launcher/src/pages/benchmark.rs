@@ -4,6 +4,8 @@
 //! the run in time, where the graphics card's time goes, what each effect costs, the frames'
 //! times, the settings test, this computer, and the runs before.
 
+use std::path::PathBuf;
+
 use ta_ui::tooltip::TooltipExt as _;
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Mesh, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use ta_config::Preset;
@@ -88,9 +90,38 @@ fn clock(seconds: f32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// A level's name in a sentence ("High").
-fn level_name(level: Preset) -> String {
-    t(level.label()).chars().enumerate().map(|(i, c)| if i == 0 { c } else { c.to_lowercase().next().unwrap_or(c) }).collect()
+/// How the recommended level held in the settings test, in a sentence (its slowest frames
+/// against the frame rate aimed for).
+fn held_words(rec: &Recommendation) -> String {
+    let figures = [("fps", format!("{:.0}", rec.expected_fps)), ("target", format!("{:.0}", rec.target_fps))];
+    let figures: Vec<(&str, &dyn std::fmt::Display)> = figures.iter().map(|(k, v)| (*k, v as &dyn std::fmt::Display)).collect();
+    if rec.notes.contains(&Note::BelowTarget) {
+        tf("Its slowest frames came at {fps} a second in the test, short of {target}: the picture is drawn at a lower resolution", &figures)
+    } else if rec.expected_fps.round() >= rec.target_fps.round() {
+        tf("Its slowest frames held {fps} a second in the test, above the {target} it aims for", &figures)
+    } else {
+        tf("Its slowest frames held {fps} a second in the test, near enough the {target} it aims for to stay smooth", &figures)
+    }
+}
+
+/// What a run recommends, in its five headline settings (the level sets the rest), the unit
+/// limit no higher than the player's `limit`.
+fn recommended_rows(ui: &mut Ui, rec: &Recommendation, limit: u32) {
+    let on_off = |on: bool| if on { t("On") } else { t("Off") };
+    let samples = |m: u32| if m <= 1 { t("Off").to_string() } else { format!("{m}×") };
+    let rows: [(&str, String); 5] = [
+        (n("GRAPHICS LEVEL"), ta_ui::benchmark::level_name(rec.level)),
+        (n("ANTIALIASING"), samples(rec.msaa)),
+        (n("RENDER SCALE"), format!("{:.0}%", rec.render_scale * 100.0)),
+        (n("VERTICAL SYNC"), on_off(rec.vsync).to_string()),
+        (n("UNIT LIMIT"), tf("{n} a player", &[("n", &ta_ui::i18n::grouped(limit.min(rec.unit_limit) as u64))])),
+    ];
+    let width = caption_width(ui, &rows.iter().map(|r| r.0).collect::<Vec<_>>());
+    for (label, value) in rows {
+        field_with(ui, label, width, |ui| {
+            ui.label(RichText::new(&value).font(strong(13.5)).color(TEXT_BRIGHT));
+        });
+    }
 }
 
 /// A round step for an axis about `raw` long.
@@ -157,7 +188,7 @@ impl LauncherApp {
             tf("{fps} frames a second in the scenes", &[("fps", &format!("{:.0}", report.overall().fps))]),
         ];
         let cpu_lines = [
-            tf("{ms} ms a simulation tick for {units} units", &[("ms", &format!("{:.2}", big.tick_ms)), ("units", &big.units)]),
+            tf("{ms} ms a simulation tick for {units} units", &[("ms", &format!("{:.2}", big.tick_ms)), ("units", &ta_ui::i18n::grouped(big.units as u64))]),
             tf("{ms} ms of other work a frame", &[("ms", &format!("{:.2}", r.prep_ms()))]),
         ];
         let m = &report.memory;
@@ -165,11 +196,17 @@ impl LauncherApp {
             tf("Copies at {gbs} GB/s", &[("gbs", &format!("{:.1}", m.bandwidth_gbs))]),
             tf("Reads at random in {ns} ns", &[("ns", &format!("{:.0}", m.latency_ns))]),
         ];
+        // (Each figure's line takes the rows the most of the three cards needs for it, as they
+        // were laid out the frame before: side by side, the cards stand the same height.)
+        let rows_id = egui::Id::new("launcher_benchmark_score_rows");
+        let rows: [usize; 2] = ui.ctx().data(|d| d.get_temp(rows_id)).unwrap_or([1, 1]);
+        let mut needed = [1usize; 2];
+        let mut most = |used: [usize; 2]| needed = [needed[0].max(used[0]), needed[1].max(used[1])];
         if ui.available_width() >= 760.0 {
             widgets::columns(ui, 3, |columns| {
-                score_card(&mut columns[0], n("GRAPHICS CARD"), scores.gpu, GPU, &gpu_name, &gpu_lines);
-                score_card(&mut columns[1], n("PROCESSOR"), scores.cpu, CPU, &cpu_name, &cpu_lines);
-                score_card(&mut columns[2], n("MEMORY"), scores.ram, RAM, &ram_name, &ram_lines);
+                most(score_card(&mut columns[0], n("GRAPHICS CARD"), scores.gpu, GPU, &gpu_name, &gpu_lines, rows));
+                most(score_card(&mut columns[1], n("PROCESSOR"), scores.cpu, CPU, &cpu_name, &cpu_lines, rows));
+                most(score_card(&mut columns[2], n("MEMORY"), scores.ram, RAM, &ram_name, &ram_lines, rows));
             });
         } else {
             for (title, score, color, name, lines) in [
@@ -177,14 +214,18 @@ impl LauncherApp {
                 (n("PROCESSOR"), scores.cpu, CPU, &cpu_name, &cpu_lines),
                 (n("MEMORY"), scores.ram, RAM, &ram_name, &ram_lines),
             ] {
-                score_card(ui, title, score, color, name, lines);
+                most(score_card(ui, title, score, color, name, lines, [1, 1]));
                 ui.add_space(space::S);
             }
+        }
+        if needed != rows {
+            ui.ctx().data_mut(|d| d.insert_temp(rows_id, needed));
+            ui.ctx().request_repaint();
         }
         ui.add_space(14.0);
         let rec = crate::benchmarks::recommendation(&report);
         if let Some(measured) = &rec {
-            self.recommendation_card(ui, measured);
+            self.recommendation_card(ui, &report, measured);
             ui.add_space(14.0);
         }
         if report.first() {
@@ -248,23 +289,52 @@ impl LauncherApp {
     }
 
     /// The banner: the overall score and its class (or what the benchmark is, or that it is
-    /// running), and the button that runs it.
+    /// running), and the buttons that run it: RUN AGAIN as the run shown was (a quick run's
+    /// quick), the other kind of run beside it, and why they cannot be pressed now, in words;
+    /// STOP while a run is under way.
     fn benchmark_hero(&mut self, ui: &mut Ui) {
-        let running = self.benchmarks.running.is_some() && self.game.is_running();
+        // (A run under way: the game the launcher started for it, or one shown so for a capture.)
+        let running = self.benchmarks.running.is_some() && self.game_running();
         let report = self.benchmarks.report().cloned();
         let stacked = ui.available_width() < 620.0;
-        let height = if stacked { if report.is_some() && !running { 332.0 } else { 320.0 } }
+        let compact = ui.available_width() < 720.0;
+        let installed = self.detection.install().is_some();
+        // (What keeps a run from starting: as PLAY is told it.)
+        let why = if running {
+            None
+        } else if !installed {
+            Some(t("The original game is needed: see the Play page."))
+        } else if self.game_running() {
+            Some(t("The game is running. Close it to run the benchmark."))
+        } else {
+            self.start_waits_for().map(t)
+        };
+        // RUN AGAIN as the run shown was; the other kind beside it.
+        let quick_shown = report.as_ref().is_some_and(|r| r.mode == Mode::Quick);
+        let (label, again, tip) = match &report {
+            Some(_) if quick_shown => (n("RUN AGAIN"), Action::QuickBenchmark, n("The quick run again: the scores alone, about a minute and a half; Esc in the game stops it")),
+            Some(_) => (n("RUN AGAIN"), Action::Benchmark, n("Every scene and both tests: about five minutes; Esc in the game stops it")),
+            None => (n("RUN BENCHMARK"), Action::Benchmark, n("Every scene and both tests: about five minutes; Esc in the game stops it")),
+        };
+        let (other_label, other, other_tip) = if quick_shown {
+            (n("FULL RUN"), Action::Benchmark, n("Every scene and both tests: about five minutes; Esc in the game stops it"))
+        } else {
+            (n("QUICK RUN"), Action::QuickBenchmark, n("The scores alone: about a minute and a half"))
+        };
+        // (Alike, and as wide as the longest label needs: a translation never spills out.)
+        let need = |ui: &Ui, text: &str, size: f32| widgets::galley(ui, RichText::new(t(text)).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0;
+        let width = (if compact { 180.0f32 } else { 220.0 }).max(need(ui, label, 15.0)).max(need(ui, other_label, 13.5)).max(need(ui, "STOP", 15.0));
+        // (The banner grows by the words of why, under the buttons.)
+        let why_height = why.map_or(0.0, |why| widgets::wrapped_galley(ui, RichText::new(why).font(body(12.0)), width).size().y + space::XS);
+        let height = why_height + if stacked { if report.is_some() && !running { 332.0 } else { 320.0 } }
             else if report.is_some() && !running { 196.0 } else { 172.0 };
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let painter = ui.painter();
         painter.add(metal::plate(ui.ctx(), rect, PANEL));
         painter.add(metal::pipe_frame(rect, HERO_PIPE));
-        let compact = rect.width() < 720.0;
         let inset = metal::pipe_inset(HERO_PIPE) + space::XL;
         let mut content = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(inset, inset - space::S))).layout(if stacked { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) }));
         let ui = &mut content;
-        let installed = self.detection.install().is_some();
-        let busy = self.game_running();
         ui.vertical(|ui| {
             ui.set_max_width(if stacked { ui.available_width() } else { (ui.available_width() - if compact { 220.0 } else { 280.0 }).max(1.0) });
             // A lamp and what is going on.
@@ -341,31 +411,40 @@ impl LauncherApp {
         });
         if stacked { ui.add_space(space::S); }
         ui.with_layout(Layout::top_down(if stacked { Align::Min } else { Align::Max }), |ui| {
-            // (The two buttons: 52 and 34 high, 4 apart.)
+            // (STOP, 52 high; or the two buttons, 52 and 34 high, 4 apart, and why under them.)
+            let buttons = if running { 52.0 } else { 90.0 + why_height };
             if !stacked {
-                ui.add_space(((ui.available_height() - 90.0) * 0.5).max(0.0));
+                ui.add_space(((ui.available_height() - buttons) * 0.5).max(0.0));
             }
-            let why_not = |button: egui::Response, ok: &str| if !installed {
-                button.disabled_tip(t("The original game is needed: see the Play page."))
-            } else if busy {
-                button.disabled_tip(t("The game is running. Close it to run the benchmark."))
-            } else {
-                button.hover_tip(t(ok))
+            if running {
+                let stop = ui.add(ActionButton::secondary("STOP").size(width, 52.0)).hover_tip(t("Ends the run at once: the game closes, and no report is kept"));
+                if stop.clicked() {
+                    self.push(Action::StopBenchmark);
+                }
+                return;
+            }
+            let ready = why.is_none();
+            let explained = |button: egui::Response, ok: &str| match why {
+                Some(why) => button.disabled_tip(why),
+                None => button.hover_tip(t(ok)),
             };
-            let label = if report.is_some() { n("RUN AGAIN") } else { n("RUN BENCHMARK") };
-            // (Alike, and as wide as the longer label needs: a translation never spills out.)
-            let need = |ui: &Ui, text: &str, size: f32| widgets::galley(ui, RichText::new(t(text)).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0;
-            let width = (if compact { 180.0f32 } else { 220.0 }).max(need(ui, label, 15.0)).max(need(ui, "QUICK RUN", 13.5));
-            let full = why_not(ui.add_enabled(installed && !busy, ActionButton::primary(label).size(width, 52.0)), n("Every scene and both tests: about five minutes; Esc in the game stops it"));
-            if full.clicked() {
+            let main = explained(ui.add_enabled(ready, ActionButton::primary(label).size(width, 52.0)), tip);
+            if main.clicked() {
                 ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::BigButton);
-                self.push(Action::Benchmark);
+                self.push(again);
             }
             ui.add_space(space::XS);
-            let quick = why_not(ui.add_enabled(installed && !busy, ActionButton::secondary("QUICK RUN").size(width, 34.0)), n("The scores alone: about a minute and a half"));
-            if quick.clicked() {
+            let second = explained(ui.add_enabled(ready, ActionButton::secondary(other_label).size(width, 34.0)), other_tip);
+            if second.clicked() {
                 ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::BigButton);
-                self.push(Action::QuickBenchmark);
+                self.push(other);
+            }
+            // (Why they cannot be pressed, in words: a greyed button takes no keys to say it.)
+            if let Some(why) = why {
+                ui.add_space(space::XS);
+                ui.allocate_ui_with_layout(vec2(width, why_height), Layout::top_down(Align::Min), |ui| {
+                    ui.add(egui::Label::new(RichText::new(why).font(body(12.0)).color(AMBER)).wrap());
+                });
             }
         });
     }
@@ -412,14 +491,15 @@ impl LauncherApp {
         }
     }
 
-    /// The last run ended without a report: why.
+    /// The last run ended without a report, or did not start at all: why.
     fn benchmark_stopped(&mut self, ui: &mut Ui) {
         let Some(why) = self.benchmarks.stopped.clone() else { return };
+        let title = if self.benchmarks.not_started { t("THE BENCHMARK DID NOT START") } else { t("NO REPORT") };
         let mut dismiss = false;
         widgets::card_accent(ui, Some(AMBER), |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Absent);
-                ui.label(RichText::new(t("NO REPORT")).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+                ui.label(RichText::new(title).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(18.0);
                     dismiss = widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(t("Dismiss")).clicked();
@@ -430,16 +510,23 @@ impl LauncherApp {
         ui.add_space(14.0);
         if dismiss {
             self.benchmarks.stopped = None;
+            self.benchmarks.not_started = false;
         }
     }
 
-    /// The settings the run recommends, against the player's, and the button that applies them.
-    fn recommendation_card(&mut self, ui: &mut Ui, rec: &Recommendation) {
+    /// The settings the run recommends, against the player's: each setting APPLY changes, before
+    /// and after, and the button that applies them, only for a run of this graphics card and
+    /// version of TA Reborn (another's says so); once applied, what it changed and UNDO, until
+    /// anything changes.
+    fn recommendation_card(&mut self, ui: &mut Ui, report: &Report, rec: &Recommendation) {
         let g = self.config.graphics.clone();
         let limit = self.config.gameplay.unit_limit;
-        let applied = rec.applied(&g, limit);
-        let mut apply = false;
-        widgets::card_accent(ui, Some(GREEN), |ui| {
+        let stale = crate::benchmarks::stale(report, &g.gpu);
+        let undo = self.benchmarks.undo_offered(&g, limit);
+        let (after, after_limit) = ta_ui::benchmark::applied(rec, &g, limit);
+        let pending = ta_ui::benchmark::changes((&g, limit), (&after, after_limit));
+        let mut asked = None;
+        widgets::card_accent(ui, Some(if stale.is_some() { AMBER } else { GREEN }), |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Ok);
                 ui.label(RichText::new(t("RECOMMENDED SETTINGS")).font(strong(13.0)).color(GREEN).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
@@ -447,39 +534,31 @@ impl LauncherApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 metal::embossed_label(ui, RichText::new(t(rec.level.label())).font(display(30.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)), TEXT_BRIGHT);
-                let figures = [("fps", format!("{:.0}", rec.expected_fps)), ("target", format!("{:.0}", rec.target_fps))];
-                let figures: Vec<(&str, &dyn std::fmt::Display)> = figures.iter().map(|(k, v)| (*k, v as &dyn std::fmt::Display)).collect();
-                let held = if rec.notes.contains(&Note::BelowTarget) {
-                    tf("Its slowest frames came at {fps} a second in the test, short of {target}: the picture is drawn at a lower resolution", &figures)
-                } else if rec.expected_fps.round() >= rec.target_fps.round() {
-                    tf("Its slowest frames held {fps} a second in the test, above the {target} it aims for", &figures)
-                } else {
-                    tf("Its slowest frames held {fps} a second in the test, near enough the {target} it aims for to stay smooth", &figures)
-                };
-                ui.label(RichText::new(held).color(TEXT));
+                ui.label(RichText::new(held_words(rec)).color(TEXT));
             });
             ui.add_space(space::S);
-            let on_off = |on: bool| if on { t("On") } else { t("Off") };
-            let samples = |m: u32| if m <= 1 { t("Off").to_string() } else { format!("{m}×") };
-            let rows: [(&str, String, String); 5] = [
-                (n("GRAPHICS LEVEL"), level_name(rec.level), level_name(g.preset)),
-                (n("ANTIALIASING"), samples(rec.msaa), samples(g.msaa)),
-                (n("RENDER SCALE"), format!("{:.0}%", rec.render_scale * 100.0), format!("{:.0}%", g.render_scale * 100.0)),
-                (n("VERTICAL SYNC"), on_off(rec.vsync).to_string(), on_off(g.vsync).to_string()),
-                (n("UNIT LIMIT"), tf("{n} a player", &[("n", &limit.min(rec.unit_limit))]), tf("{n} a player", &[("n", &limit)])),
-            ];
-            let width = caption_width(ui, &rows.iter().map(|r| r.0).collect::<Vec<_>>());
-            for (label, wanted, now) in rows {
-                field_with(ui, label, width, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&wanted).font(strong(13.5)).color(TEXT_BRIGHT));
-                        if wanted != now {
-                            ui.label(RichText::new(tf("now {value}", &[("value", &now)])).color(STEEL));
-                        }
-                    });
-                });
+            match (&stale, pending.is_empty(), &undo) {
+                // (Another computer's, or another version's: what it recommends, not to apply.)
+                (Some(stale), _, _) => {
+                    recommended_rows(ui, rec, limit);
+                    let why = match stale {
+                        crate::benchmarks::Stale::Card(gpu) => tf("This run was on another graphics card, the {gpu}: run the benchmark on this one for its settings.", &[("gpu", gpu)]),
+                        crate::benchmarks::Stale::Version(version) => tf("This run was in TA Reborn {version}: run the benchmark again for this version's settings.", &[("version", version)]),
+                    };
+                    wrapped(ui, &why, AMBER);
+                }
+                (None, false, _) => {
+                    ta_ui::benchmark::changes_heading(ui, n("WHAT APPLY CHANGES"));
+                    ta_ui::benchmark::changes_list(ui, &pending);
+                }
+                (None, true, Some((before, before_limit))) => {
+                    ta_ui::benchmark::changes_heading(ui, n("WHAT APPLY CHANGED"));
+                    ta_ui::benchmark::changes_list(ui, &ta_ui::benchmark::changes((before, *before_limit), (&g, limit)));
+                }
+                (None, true, None) => recommended_rows(ui, rec, limit),
             }
-            wrapped(ui, &tf("The processor keeps up with battles of {n} units a player (two players at it).", &[("n", &rec.unit_limit)]), STEEL);
+            ui.add_space(space::XS);
+            wrapped(ui, &tf("The processor keeps up with battles of {n} units a player (two players at it).", &[("n", &ta_ui::i18n::grouped(rec.unit_limit as u64))]), STEEL);
             for note in &rec.notes {
                 let text = match note {
                     Note::GpuBound => n("The graphics card sets the pace: a lower level gains the most frames."),
@@ -498,15 +577,33 @@ impl LauncherApp {
                     ui.add(egui::Label::new(RichText::new(t(text)).color(TEXT)).wrap());
                 });
             }
+            if stale.is_some() {
+                return;
+            }
             ui.add_space(space::S);
-            ui.horizontal(|ui| {
-                let label = if applied { n("✔ APPLIED") } else { n("APPLY THESE SETTINGS") };
-                let button = ui.add_enabled(!applied, ActionButton::primary(label));
-                apply = button.hover_tip(t("The next game starts with them; they stay yours to change in Settings")).clicked();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                if !pending.is_empty() {
+                    let apply = ui.add(ActionButton::primary("APPLY THESE SETTINGS")).hover_tip(t("The next game starts with them; they stay yours to change in Settings"));
+                    if apply.clicked() {
+                        asked = Some(ta_ui::benchmark::Optimised::Apply);
+                    }
+                } else {
+                    ui.add_enabled(false, ActionButton::primary("✔ APPLIED"));
+                    if undo.is_some() && ui.add(ActionButton::secondary("UNDO")).hover_tip(t("Your settings back as they were before APPLY")).clicked() {
+                        asked = Some(ta_ui::benchmark::Optimised::Undo);
+                    }
+                }
             });
         });
-        if apply {
-            self.push(Action::ApplyRecommendation);
+        match asked {
+            Some(ta_ui::benchmark::Optimised::Apply) => {
+                if let Some(path) = self.benchmarks.report_path() {
+                    self.push(Action::ApplyRecommendation(path.to_path_buf()));
+                }
+            }
+            Some(ta_ui::benchmark::Optimised::Undo) => self.push(Action::UndoRecommendation),
+            _ => {}
         }
     }
 
@@ -607,6 +704,118 @@ impl LauncherApp {
         ui.ctx().data_mut(|d| d.insert_temp(all_id, all));
         pick
     }
+}
+
+/// OPTIMISE FOR THIS PC as the settings' card shows it (`ta_ui::benchmark::optimise_card`):
+/// the latest run of this computer that recommends settings, else why there is none; UNDO's
+/// settings; why QUICK RUN cannot be pressed now.
+pub(crate) struct OptimiseState {
+    /// The run's report file, its recommendation, and what it found in a sentence.
+    run: Option<(PathBuf, Recommendation, String)>,
+    none: String,
+    undo: Option<(ta_config::Graphics, u32)>,
+    held: Option<String>,
+}
+
+impl OptimiseState {
+    /// The card's view of it.
+    pub(crate) fn card(&self) -> ta_ui::benchmark::Optimise<'_> {
+        ta_ui::benchmark::Optimise {
+            recommendation: self.run.as_ref().map(|(_, rec, words)| (rec, words.as_str())),
+            none: &self.none,
+            undo: self.undo.as_ref().map(|(g, limit)| (g, *limit)),
+            held: self.held.as_deref(),
+        }
+    }
+}
+
+impl LauncherApp {
+    /// APPLY: the settings the run of the report `file` recommends put into the player's, those
+    /// before kept for UNDO. Not for a run of another graphics card or version of TA Reborn.
+    pub(crate) fn apply_recommendation(&mut self, file: &std::path::Path) {
+        let rec = match self.benchmarks.run(file) {
+            Some(report) if crate::benchmarks::stale(report, &self.config.graphics.gpu).is_none() => crate::benchmarks::recommendation(report),
+            _ => None,
+        };
+        let Some(rec) = rec else { return };
+        if self.benchmarks.apply(&rec, &mut self.config.graphics, &mut self.config.gameplay.unit_limit) {
+            self.notify(tf("Recommended settings applied ({level} graphics): the next game starts with them", &[("level", &t(rec.level.label()))]), GREEN);
+        }
+    }
+
+    /// UNDO: the settings as they were before APPLY, while nothing changed since.
+    pub(crate) fn undo_recommendation(&mut self) {
+        if self.benchmarks.undo(&mut self.config.graphics, &mut self.config.gameplay.unit_limit) {
+            self.notify("Your settings are back as they were before APPLY", AMBER);
+        }
+    }
+
+    /// Settings, GRAPHICS: OPTIMISE FOR THIS PC at its top (the first start's card leads there).
+    pub(crate) fn open_optimise(&mut self) {
+        self.settings_view.open(ta_ui::settings::Category::Graphics);
+        self.page = crate::app::Page::Settings;
+    }
+
+    /// OPTIMISE FOR THIS PC's state for the settings' card.
+    pub(crate) fn optimise_state(&mut self) -> OptimiseState {
+        let gpu = self.config.graphics.gpu.clone();
+        let run = self.benchmarks.latest_for(&gpu).map(|(path, report, rec)| {
+            let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(report.when);
+            let words = tf("The benchmark run {when} recommends {level} graphics for this computer: its slowest frames held {fps} a second in the test.",
+                &[("when", &crate::battles::age(when)), ("level", &ta_ui::benchmark::level_name(rec.level)), ("fps", &format!("{:.0}", rec.expected_fps))]);
+            (path.to_path_buf(), rec, words)
+        });
+        let none = match self.benchmarks.runs.first() {
+            None => t("No benchmark of this computer yet. A quick run, about a minute and a half, measures it and recommends its settings.").to_string(),
+            Some((_, latest)) => match crate::benchmarks::stale(latest, &gpu) {
+                Some(crate::benchmarks::Stale::Card(card)) => tf("The last benchmark ran on another graphics card, the {gpu}. A quick run on this one recommends its settings.", &[("gpu", &card)]),
+                Some(crate::benchmarks::Stale::Version(version)) => tf("The last benchmark ran in TA Reborn {version}. A quick run in this version recommends its settings.", &[("version", &version)]),
+                None => t("The last benchmark has no settings test to go by. A quick run measures one and recommends its settings.").to_string(),
+            },
+        };
+        let undo = self.benchmarks.undo_offered(&self.config.graphics, self.config.gameplay.unit_limit);
+        let held = if self.benchmarks.running.is_some() && self.game_running() {
+            Some(t("The benchmark is running: its settings come when it ends.").to_string())
+        } else if self.detection.install().is_none() {
+            Some(t("The original game is needed: see the Play page.").to_string())
+        } else if self.game_running() {
+            Some(t("The game is running. Close it to run the benchmark.").to_string())
+        } else {
+            self.start_waits_for().map(|why| t(why).to_string())
+        };
+        OptimiseState { run, none, undo, held }
+    }
+
+    /// What OPTIMISE FOR THIS PC asked for (`state`: as it showed it), done.
+    pub(crate) fn take_optimised(&mut self, asked: Option<ta_ui::benchmark::Optimised>, state: &OptimiseState) {
+        use ta_ui::benchmark::Optimised;
+        let run = state.run.as_ref().map(|(path, ..)| path.clone());
+        match (asked, run) {
+            (Some(Optimised::Apply), Some(path)) => self.push(Action::ApplyRecommendation(path)),
+            (Some(Optimised::Undo), _) => self.push(Action::UndoRecommendation),
+            (Some(Optimised::QuickRun), _) => self.push(Action::QuickBenchmark),
+            // (The run it comes of, shown from the top of the Benchmark page.)
+            (Some(Optimised::Report), Some(path)) => {
+                if let Some(i) = self.benchmarks.runs.iter().position(|(file, _)| *file == path) {
+                    self.benchmarks.shown = i;
+                }
+                self.page = crate::app::Page::Benchmark;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The first start's card's buttons: SETTINGS, and OPTIMISE FOR THIS PC beside it (Settings,
+/// GRAPHICS, where the benchmark's settings for this computer are). Which was pressed.
+pub(super) fn first_run_buttons(ui: &mut Ui) -> (bool, bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let settings = ui.add(ActionButton::secondary("SETTINGS")).clicked();
+        let optimise = ui.add(ActionButton::secondary("OPTIMISE FOR THIS PC")).hover_tip(t("The settings the benchmark recommends for this computer, each change shown, applied with a click (Settings, Graphics)")).clicked();
+        (settings, optimise)
+    })
+    .inner
 }
 
 /// A compact, readable report for pasting into a message. Use the selected report's settings
@@ -772,9 +981,10 @@ fn short_cpu(name: &str) -> String {
 }
 
 /// A sub-score: its dial, the part measured and what was measured of it. Each line keeps to its
-/// room (the name two lines, each figure one, all of it a hover away), so the three cards stand
-/// the same height side by side.
-fn score_card(ui: &mut Ui, title: &str, score: u32, color: Color32, name: &str, lines: &[String]) {
+/// room, all of it a hover away where cut: the name two rows, each figure the rows it needs up to
+/// two, and no fewer than `rows` (the most the cards beside it need: they stand the same height).
+/// The rows each figure needs here.
+fn score_card(ui: &mut Ui, title: &str, score: u32, color: Color32, name: &str, lines: &[String; 2], rows: [usize; 2]) -> [usize; 2] {
     widgets::card(ui, |ui| {
         widgets::card_title(ui, title);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), Sense::hover());
@@ -801,25 +1011,27 @@ fn score_card(ui: &mut Ui, title: &str, score: u32, color: Color32, name: &str, 
         painter.line_segment([c + dir * (radius - 9.0), c + dir * (radius + 9.0)], Stroke::new(2.0, TEXT_BRIGHT));
         painter.text(c + vec2(0.0, -6.0), Align2::CENTER_BOTTOM, score.to_string(), display(30.0), TEXT_BRIGHT);
         ui.add_space(space::XS);
-        let kept = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32, rows: usize| {
+        // (`most` rows at most, `least` taken at least: the rows it needs.)
+        let kept = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32, most: usize, least: usize| {
             let width = ui.available_width().max(1.0);
             let mut job = egui::text::LayoutJob::simple(text.to_string(), font.clone(), color, width);
-            job.wrap.max_rows = rows;
+            job.wrap.max_rows = most;
             job.wrap.break_anywhere = false;
             let galley = ui.fonts_mut(|f| f.layout_job(job));
-            let height = ui.fonts_mut(|f| f.row_height(&font)) * rows as f32;
+            let needed = galley.rows.len().clamp(1, most);
+            let height = ui.fonts_mut(|f| f.row_height(&font)) * needed.max(least).min(most) as f32;
             let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             let elided = galley.elided;
             ui.painter().galley(rect.min, galley, color);
             if elided {
                 response.on_hover_text(text);
             }
+            needed
         };
-        kept(ui, name, strong(13.0), TEXT_BRIGHT, 2);
-        for line in lines {
-            kept(ui, line, body(12.5), STEEL, 1);
-        }
-    });
+        kept(ui, name, strong(13.0), TEXT_BRIGHT, 2, 2);
+        [kept(ui, &lines[0], body(12.5), STEEL, 2, rows[0]), kept(ui, &lines[1], body(12.5), STEEL, 2, rows[1])]
+    })
+    .inner
 }
 
 /// The run in time: the frame rate (its slowest frame's band below it, the target's line) over
@@ -951,7 +1163,7 @@ fn timeline(ui: &mut Ui, r: &Report) {
                 ui.label(RichText::new(format!("{} · {}", part_title(id), clock(s.t))).font(strong(12.0)).color(TEXT_BRIGHT));
                 ui.label(RichText::new(tf("{fps} frames a second (the slowest at {low})", &[("fps", &format!("{:.0}", s.fps)), ("low", &format!("{:.0}", s.low))])).color(FPS));
                 ui.label(RichText::new(tf("Processor {cpu} ms · graphics card {gpu} ms", &[("cpu", &format!("{:.1}", s.cpu_ms)), ("gpu", &format!("{:.1}", s.gpu_ms))])).color(TEXT));
-                ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &s.units)])).color(STEEL));
+                ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &ta_ui::i18n::grouped(s.units as u64))])).color(STEEL));
             });
         }
     }
@@ -1005,7 +1217,7 @@ fn battles_table(ui: &mut Ui, r: &Report) {
                     figure(ui, if r.gpu_timed { ms(format!("{:.1}", s.gpu_ms)) } else { "—".into() }, GPU);
                     figure(ui, ms(format!("{:.2}", s.tick_ms)), CPU.gamma_multiply(0.7));
                 }
-                figure(ui, s.units.to_string(), TEXT);
+                figure(ui, ta_ui::i18n::grouped(s.units as u64), TEXT);
                 ui.end_row();
             }
         });
@@ -1132,7 +1344,7 @@ fn scene_card(ui: &mut Ui, r: &Report, part: &ta_config::benchmark::Part, pictur
         ui.label(RichText::new(format!("{title} · {subtitle}")).font(strong(12.0)).color(TEXT_BRIGHT));
         ui.label(RichText::new(tf("{fps} frames a second · 1% low {low1} · 0.1% low {low01}", &[("fps", &format!("{:.0}", s.fps)), ("low1", &format!("{:.0}", s.low1)), ("low01", &format!("{:.0}", s.low01))])).color(FPS));
         ui.label(RichText::new(tf("Processor {cpu} ms · graphics card {gpu} ms a frame", &[("cpu", &format!("{:.1}", s.cpu_ms)), ("gpu", &format!("{:.1}", s.gpu_ms))])).color(TEXT));
-        ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units at most", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &s.units)])).color(STEEL));
+        ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units at most", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &ta_ui::i18n::grouped(s.units as u64))])).color(STEEL));
         if s.hitches > 0 {
             ui.label(RichText::new(tf("{n} stutters", &[("n", &s.hitches)])).color(AMBER));
         }
@@ -1350,7 +1562,7 @@ fn system_card(ui: &mut Ui, r: &Report) {
         // (Measured on Windows only.)
         if r.memory.peak_mb > 0 {
             field_with(ui, n("THE GAME USED"), width, |ui| {
-                wrapped(ui, &tf("{mb} MB of memory at most", &[("mb", &r.memory.peak_mb)]), TEXT);
+                wrapped(ui, &tf("{mb} MB of memory at most", &[("mb", &ta_ui::i18n::grouped(r.memory.peak_mb))]), TEXT);
             });
         }
         if !r.left_out.is_empty() {
@@ -1612,5 +1824,210 @@ mod tests {
         let summary = report_summary(&legacy);
         assert!(summary.contains("Unit skin: Reborn"));
         assert!(!summary.contains("Compare scores with the same unit skin."));
+    }
+
+    /// A launcher of its own (offline, no game found by itself), and its folder.
+    fn launcher(name: &str) -> (std::path::PathBuf, egui::Context, LauncherApp) {
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ta_launcher_bench_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]);
+        let ctx = egui::Context::default();
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        ta_ui::motion::set_reduced(&ctx, true);
+        (root, ctx, app)
+    }
+
+    /// TA's own install, as the launcher finds it (empty files: enough to start nothing).
+    fn fake_ta(app: &mut LauncherApp, root: &std::path::Path) {
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        for file in ta_vfs::install::REQUIRED_FILES {
+            std::fs::write(game.join(file), b"").unwrap();
+        }
+        app.detection = crate::detect::detect(Some(&game), true);
+        assert!(app.detection.install().is_some());
+    }
+
+    /// A run of this version that recommends settings: every level measured, Medium the highest
+    /// holding 60 frames a second (`mode`: how long a run), on the graphics card `gpu`.
+    fn run(mode: Mode, gpu: &str) -> Report {
+        use ta_config::benchmark::{CONTENT, LevelRun, Part, System};
+        let stats = |fps: f32| Stats { frames: 1000, fps, low1: fps * 0.8, frame_ms: 1000.0 / fps, ..Default::default() };
+        Report {
+            format: 2, content: CONTENT, mode, version: env!("CARGO_PKG_VERSION").into(), when: 1_790_000_000, tested_msaa: 4,
+            system: System { gpu: gpu.into(), ..Default::default() },
+            parts: vec![Part { id: "swarm".into(), stats: Stats { units: 20_000, tick_ms: 14.8, ..stats(90.0) }, ..Default::default() }],
+            levels: LEVELS.iter().zip([200.0, 90.0, 60.0, 50.0]).map(|(&level, fps)| LevelRun { level, stats: stats(fps) }).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// A frame of the page in a window `width` points wide (`events` given it): every word drawn,
+    /// and where.
+    fn page(ctx: &egui::Context, app: &mut LauncherApp, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        fn walk(shape: &Shape, into: &mut Vec<(String, Rect)>) {
+            match shape {
+                Shape::Text(text) => into.push((text.galley.text().to_string(), text.galley.rect.translate(text.pos.to_vec2()))),
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 5000.0))), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.benchmark_page(ui));
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn has(texts: &[(String, Rect)], words: &str) -> bool {
+        texts.iter().any(|(text, _)| text == words)
+    }
+
+    /// A click on `words` (pressed, then let go a frame later): the actions it asked for.
+    fn click(ctx: &egui::Context, app: &mut LauncherApp, words: &str) -> Vec<Action> {
+        let texts = page(ctx, app, Vec::new());
+        let at = texts.iter().find(|(text, _)| text == words).unwrap_or_else(|| panic!("{words}: {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1.center();
+        let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        app.actions.clear();
+        page(ctx, app, vec![egui::Event::PointerMoved(at), press(true)]);
+        page(ctx, app, vec![press(false)]);
+        std::mem::take(&mut app.actions)
+    }
+
+    /// APPLY lists every setting it changes, before and after, and keeps the player's settings for
+    /// UNDO, which puts them back while nothing changed since; a change after APPLY forgets them.
+    /// A run of another graphics card or version recommends, and says why it is not applied.
+    #[test]
+    fn apply_lists_every_change_undo_puts_them_back_and_only_this_computers_runs_apply() {
+        let (root, ctx, mut app) = launcher("apply");
+        // (The graphics card the game last started on: the run's.)
+        app.config.graphics.gpu = "Test GPU".into();
+        let file = root.join("run.json");
+        app.benchmarks.runs.push((file.clone(), run(Mode::Full, "Test GPU")));
+        // The player's own settings: High's, the trees and the weather off.
+        Preset::High.apply(&mut app.config.graphics);
+        (app.config.graphics.trees_3d, app.config.graphics.weather) = (false, false);
+        app.config.graphics.preset = app.config.graphics.matching_preset();
+        app.config.gameplay.unit_limit = 20_000;
+        let mine = (app.config.graphics.clone(), app.config.gameplay.unit_limit);
+        for _ in 0..3 {
+            page(&ctx, &mut app, Vec::new());
+        }
+        let texts = page(&ctx, &mut app, Vec::new());
+        for words in ["WHAT APPLY CHANGES", "GRAPHICS LEVEL", "SHADOWS", "3D TREES AND ROCKS", "WEATHER", "AMBIENT OCCLUSION", "UNIT LIMIT", "APPLY THESE SETTINGS"] {
+            assert!(has(&texts, words), "{words}: {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        }
+        assert!(has(&texts, "20,000 a player") && has(&texts, "Custom"), "before, as the player has them");
+        assert!(matches!(click(&ctx, &mut app, "APPLY THESE SETTINGS").as_slice(), [Action::ApplyRecommendation(asked)] if *asked == file));
+        app.apply_recommendation(&file);
+        assert!(app.config.graphics.trees_3d && app.config.gameplay.unit_limit < 20_000, "applied");
+        let texts = page(&ctx, &mut app, Vec::new());
+        for words in ["WHAT APPLY CHANGED", "✔ APPLIED", "UNDO"] {
+            assert!(has(&texts, words), "{words}");
+        }
+        assert!(matches!(click(&ctx, &mut app, "UNDO").as_slice(), [Action::UndoRecommendation]));
+        app.undo_recommendation();
+        assert_eq!((app.config.graphics.clone(), app.config.gameplay.unit_limit), mine, "put back as they were");
+        // Applied again, then a setting changed: UNDO is no more.
+        app.apply_recommendation(&file);
+        app.config.graphics.bloom = !app.config.graphics.bloom;
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(!has(&texts, "UNDO"));
+        let changed = app.config.graphics.clone();
+        app.undo_recommendation();
+        assert_eq!(app.config.graphics, changed, "nothing put back over the change");
+        // Another graphics card's run: what it recommends, why it is not applied, no APPLY.
+        app.config.graphics = mine.0.clone();
+        app.config.graphics.gpu = "Another GPU".into();
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(has(&texts, "This run was on another graphics card, the Test GPU: run the benchmark on this one for its settings."));
+        assert!(!has(&texts, "APPLY THESE SETTINGS"));
+        app.apply_recommendation(&file);
+        assert!(!app.config.graphics.trees_3d, "not applied");
+        // Another version's.
+        app.config.graphics.gpu = "Test GPU".into();
+        app.benchmarks.runs[0].1.version = "0.9.0".into();
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(has(&texts, "This run was in TA Reborn 0.9.0: run the benchmark again for this version's settings."));
+        assert!(!has(&texts, "APPLY THESE SETTINGS"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// RUN AGAIN runs again as the run shown ran (a quick run's quick, the full run beside it);
+    /// what keeps a run from starting is said under the buttons, and a run asked for anyway stays
+    /// on the page saying why it did not start; a run under way has STOP.
+    #[test]
+    fn run_again_runs_as_the_run_shown_ran_a_refused_run_says_why_and_a_run_stops() {
+        let (root, ctx, mut app) = launcher("runs");
+        fake_ta(&mut app, &root);
+        app.benchmarks.runs.push((root.join("quick.json"), run(Mode::Quick, "")));
+        for _ in 0..3 {
+            page(&ctx, &mut app, Vec::new());
+        }
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(has(&texts, "RUN AGAIN") && has(&texts, "FULL RUN"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        assert!(matches!(click(&ctx, &mut app, "RUN AGAIN").as_slice(), [Action::QuickBenchmark]), "a quick run again");
+        assert!(matches!(click(&ctx, &mut app, "FULL RUN").as_slice(), [Action::Benchmark]));
+        app.benchmarks.runs[0].1.mode = Mode::Full;
+        assert!(matches!(click(&ctx, &mut app, "RUN AGAIN").as_slice(), [Action::Benchmark]), "a full run again");
+        assert!(matches!(click(&ctx, &mut app, "QUICK RUN").as_slice(), [Action::QuickBenchmark]));
+        // The Supreme Commander import's next part about to start: why, in words; no run starts.
+        app.supcom.wizard.open(crate::supcom_wizard::Kind::First, &[crate::supcom::Tab::Music]);
+        app.supcom.wizard.begin(vec![crate::supcom::Tab::Music]);
+        let why = "Wait for the Supreme Commander imports being made, then start the game.";
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(has(&texts, why), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        assert!(click(&ctx, &mut app, "RUN AGAIN").is_empty(), "held");
+        app.page = crate::app::Page::Benchmark;
+        app.apply(Action::Benchmark, &eframe::Frame::_new_kittest());
+        assert_eq!(app.page, crate::app::Page::Benchmark, "a run refused stays on its page");
+        assert!(app.benchmarks.not_started && app.benchmarks.stopped.as_deref() == Some(why) && app.benchmarks.running.is_none());
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(has(&texts, "THE BENCHMARK DID NOT START"));
+        // A run under way: STOP, which ends it.
+        app.supcom.wizard = Default::default();
+        app.show("benchmark-running");
+        let texts = page(&ctx, &mut app, Vec::new());
+        assert!(has(&texts, "STOP") && !has(&texts, "RUN AGAIN"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        assert!(matches!(click(&ctx, &mut app, "STOP").as_slice(), [Action::StopBenchmark]));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// OPTIMISE FOR THIS PC in Settings, GRAPHICS: the latest run of this computer, with its
+    /// report a click away; none of this graphics card or version: why, and QUICK RUN. The first
+    /// start's card leads there.
+    #[test]
+    fn optimise_for_this_pc_takes_the_latest_run_of_this_computer() {
+        use ta_ui::benchmark::Optimised;
+        let (root, _ctx, mut app) = launcher("optimise");
+        fake_ta(&mut app, &root);
+        let state = app.optimise_state();
+        assert!(state.run.is_none() && state.none.starts_with("No benchmark of this computer yet."));
+        app.config.graphics.gpu = "This GPU".into();
+        app.benchmarks.runs.push((root.join("theirs.json"), run(Mode::Full, "Another GPU")));
+        app.benchmarks.runs.push((root.join("ours.json"), run(Mode::Quick, "This GPU")));
+        let state = app.optimise_state();
+        assert_eq!(state.run.as_ref().map(|(path, ..)| path.clone()), Some(root.join("ours.json")), "this computer's, though not the newest");
+        app.take_optimised(Some(Optimised::Report), &state);
+        assert_eq!((app.page, app.benchmarks.shown), (crate::app::Page::Benchmark, 1), "its report shown");
+        app.take_optimised(Some(Optimised::Apply), &state);
+        assert!(matches!(app.actions.pop(), Some(Action::ApplyRecommendation(asked)) if asked == root.join("ours.json")));
+        app.benchmarks.runs.pop();
+        let state = app.optimise_state();
+        assert!(state.run.is_none() && state.none.starts_with("The last benchmark ran on another graphics card, the Another GPU."), "{}", state.none);
+        app.take_optimised(Some(Optimised::QuickRun), &state);
+        assert!(matches!(app.actions.pop(), Some(Action::QuickBenchmark)));
+        app.open_optimise();
+        assert_eq!((app.page, app.settings_view.category()), (crate::app::Page::Settings, ta_ui::settings::Category::Graphics));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

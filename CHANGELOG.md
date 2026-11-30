@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- OPTIMISE FOR THIS PC at the top of the launcher's Settings, GRAPHICS: what the latest benchmark
+  of this computer recommends, each setting it would change, before and after, APPLY and UNDO; a
+  QUICK RUN where there is none of this graphics card and version, or the last is another's. The
+  first start's card leads there.
+- The Benchmark page has STOP while a run is under way: it closes the game the run started, no
+  report kept.
 - QUICK BATTLE on the launcher's Maps page is a battle of your own: you play your commander's
   side, against as many computer players as you ask for with the ▾ beside it (allied against
   you, as many as the map has room for) at the difficulty you ask for, both kept for each
@@ -232,6 +238,18 @@
   folder, and so has the game's commander dossier.
 
 ### Changed
+- The benchmark's APPLY THESE SETTINGS lists every setting it changes, before and after (the
+  level's shadows, effects, water, trees, weather and the rest, not five of them), keeps your own
+  for UNDO until anything changes, and is offered only for a run of this graphics card and version
+  of TA Reborn (another's says why). RUN AGAIN after a quick run runs a quick run, FULL RUN beside
+  it. The score cards' figures take two rows rather than being cut short, and unit counts are
+  grouped (20,000).
+- The Supreme Commander import's first step fills its window: the factions' commanders on their
+  colours and the music's sound drawn as pictures beside the menus' and the maps', each part with
+  what it makes of your copy. What to make says that the music and the menus' look switch
+  SOUNDTRACK and MENU THEME to Forged Alliance's; the import says which part of how many is being
+  made and what all of them take (UPDATE ALL too); PLAY A SKIRMISH at the end opens the skirmish on
+  a map it made.
 - A map that cannot be played offers what puts it right where QUICK BATTLE would be: TURN ON its
   mod or map pack, OFFER IN BATTLES (one you hid), OPEN THE CAMPAIGN (a campaign's mission: the
   game opens on its campaign's page) or SHOW THE VERSION PLAYED (one another source replaces).
@@ -302,6 +320,18 @@
   and in the game's credits; About's link to the game's store on GOG is called GOG.
 
 ### Fixed
+- RUN BENCHMARK looked ready while a mod's install, a map import or a Supreme Commander import
+  would refuse it: it says why under the buttons now. A run that does not start says why on the
+  Benchmark page rather than going to Play.
+- Supreme Commander's UPDATE ALL without Forged Alliance on the computer waited for it forever,
+  holding PLAY and the benchmark up until STOP: it looks for the game first, makes nothing without
+  it, says what is needed, and holds nothing up. The Mods page's bar says when the game is not
+  found, and has NOT NOW (until the next version).
+- The Supreme Commander maps the wizard had still to make as the launcher closed were forgotten at
+  the next start once the map pack existed: they are offered again with the maps' part, and the
+  MAPS tab keeps them chosen.
+- The Supreme Commander import's choice said "Tick a part to make." with every box held for want
+  of the game: it says why.
 - SET UP SKIRMISH on the Maps page played the intro before the skirmish page.
 - An overridden map said to "change the mod load order", which could not help TA's or TA Reborn's
   own maps: it names the mod or map pack whose version battles use, and what would play this one.

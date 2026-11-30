@@ -99,6 +99,9 @@ impl Fate {
 pub struct Part {
     pub tab: Tab,
     pub fate: Fate,
+    /// What it takes, about: on the disk (bytes) and to make (seconds), as its choice was when it
+    /// started (once made, its choice is no longer what it was).
+    pub estimate: Option<(u64, u64)>,
 }
 
 /// The wizard: its step, the parts it offers and those ticked, and its import, a part at a time.
@@ -122,20 +125,31 @@ pub struct Wizard {
     /// A capture's (`--show supcom-wizard:<step>`): the step to go on to by itself once the game
     /// is looked through, the import begun (all ticked) for its last two.
     pub auto: Option<Step>,
-    /// A capture's: the maps the maps' part makes, by their folders' names (a few: all 54 take
-    /// twenty minutes).
+    /// The maps the maps' part makes, by their folders' names: a capture's few (all 54 take
+    /// twenty minutes), or those left waiting as the launcher last closed.
     pub maps_only: Option<Vec<String>>,
+    /// UPDATE ALL's import, held until the game is found: begun then, by itself (without it,
+    /// nothing is under way and the dialog says what is needed).
+    pub awaiting_game: bool,
 }
 
 impl Wizard {
     /// Opens it as `kind`, offering the parts of `parts` (made in [`ORDER`]), all of them ticked;
-    /// an update's import begun at once.
+    /// an update's import begun once the game is found ([`Wizard::begin_found`]).
     pub fn open(&mut self, kind: Kind, parts: &[Tab]) {
         let offered: Vec<Tab> = ORDER.into_iter().filter(|tab| parts.contains(tab)).collect();
-        *self = Wizard { shown: true, kind, step: Step::of(kind)[0], ticked: offered.clone(), offered, ..Default::default() };
-        if kind == Kind::Update {
-            self.begin(self.ticked.clone());
+        *self = Wizard { shown: true, kind, step: Step::of(kind)[0], ticked: offered.clone(), offered, awaiting_game: kind == Kind::Update, ..Default::default() };
+    }
+
+    /// UPDATE ALL's import begun, the game found (`found`; the looks in): its parts made in turn.
+    /// Whether it was held until now.
+    pub fn begin_found(&mut self, found: bool) -> bool {
+        if !self.awaiting_game || !found {
+            return false;
         }
+        self.awaiting_game = false;
+        self.begin(self.ticked.clone());
+        true
     }
 
     pub fn is_ticked(&self, tab: Tab) -> bool {
@@ -152,7 +166,7 @@ impl Wizard {
 
     /// The import begun, of the parts of `parts` (in [`ORDER`]), each waiting its turn.
     pub fn begin(&mut self, parts: Vec<Tab>) {
-        self.parts = ORDER.into_iter().filter(|tab| parts.contains(tab)).map(|tab| Part { tab, fate: Fate::Waiting(None) }).collect();
+        self.parts = ORDER.into_iter().filter(|tab| parts.contains(tab)).map(|tab| Part { tab, fate: Fate::Waiting(None), estimate: None }).collect();
         self.step = Step::Import;
         self.stopping = false;
         self.unseen = false;
@@ -161,6 +175,13 @@ impl Wizard {
     /// Its import is under way: a part waiting its turn, asked about or being made.
     pub fn running(&self) -> bool {
         self.step == Step::Import && self.parts.iter().any(|p| !p.fate.over())
+    }
+
+    /// Its import is at work, or about to be: a part being made or asked about, or the next one
+    /// about to start. Parts only waiting (for the game to be found, for it to close, for an
+    /// install) hold nothing up: the game may start meanwhile, and they wait for it in turn.
+    pub fn at_work(&self) -> bool {
+        self.in_hand().is_some() || (self.running() && self.parts.iter().find(|p| matches!(p.fate, Fate::Waiting(_))).is_some_and(|p| p.fate == Fate::Waiting(None)))
     }
 
     /// The part in hand: being made, or asked about.
@@ -190,6 +211,19 @@ impl Wizard {
         if let Some(part) = self.parts.iter_mut().find(|p| p.tab == tab) {
             part.fate = fate;
         }
+    }
+
+    /// Keeps what the part `tab` takes, as its choice says it as it starts.
+    pub fn set_estimate(&mut self, tab: Tab, bytes: u64, seconds: u64) {
+        if let Some(part) = self.parts.iter_mut().find(|p| p.tab == tab) {
+            part.estimate = Some((bytes, seconds));
+        }
+    }
+
+    /// Which part of how many is in hand ("part 2 of 4"), while one is.
+    pub fn part_number(&self) -> Option<(usize, usize)> {
+        let tab = self.in_hand()?;
+        Some((self.parts.iter().position(|p| p.tab == tab)? + 1, self.parts.len()))
     }
 
     /// STOP: the import ends once the part in hand is made.
@@ -250,9 +284,10 @@ impl Wizard {
     }
 }
 
-/// The Mods page's offer of the wizard: once Forged Alliance is found on the computer and none of
+/// The Mods page's offer of the wizard: once Forged Alliance is found on this computer and none of
 /// its imports is made, until the player takes it up or puts it away (kept in the launcher's
-/// settings, `supcom.toml`). Never a dialog opened by itself.
+/// settings, `supcom.toml`). Never a dialog opened by itself. Its look for the game tells the
+/// UPDATE ALL bar too, which says when the game is not found.
 #[derive(Default)]
 pub struct Offer {
     /// Taken up or put away, this launch or before.
@@ -261,6 +296,8 @@ pub struct Offer {
     seek: Option<mpsc::Receiver<bool>>,
     /// Whether the game was found.
     pub found: Option<bool>,
+    /// The UPDATE ALL bar put away (NOT NOW) in this version, as the settings keep it (read once).
+    update_later: Option<bool>,
 }
 
 impl Offer {
@@ -268,10 +305,10 @@ impl Offer {
         Offer { done, ..Default::default() }
     }
 
-    /// Looks for the game once (on a worker), while the offer may still be made: never in the
-    /// launcher's tests, which never look for this computer's copy.
+    /// Looks for the game once (on a worker), where the offer may still be made or the UPDATE ALL
+    /// bar is shown: never in the launcher's tests, which never look for this computer's copy.
     pub fn seek(&mut self) {
-        if self.done || self.found.is_some() || self.seek.is_some() || cfg!(test) {
+        if self.found.is_some() || self.seek.is_some() || cfg!(test) {
             return;
         }
         let (send, receive) = mpsc::channel();
@@ -311,6 +348,18 @@ impl Offer {
     pub fn pretend(&mut self, found: bool) {
         self.found = Some(found);
     }
+
+    /// Whether the UPDATE ALL bar was put away in this version (`store_dir`: the launcher's
+    /// settings, read the first time).
+    pub fn update_later(&mut self, store_dir: &std::path::Path) -> bool {
+        *self.update_later.get_or_insert_with(|| crate::supcom::load_update_later(store_dir))
+    }
+
+    /// The UPDATE ALL bar put away (NOT NOW) until the next version, here and in the settings.
+    pub fn put_away_update(&mut self, store_dir: &std::path::Path) -> std::io::Result<()> {
+        self.update_later = Some(true);
+        crate::supcom::save_update_later(store_dir)
+    }
 }
 
 #[cfg(test)]
@@ -343,12 +392,39 @@ mod tests {
         assert!(wizard.unseen && wizard.step == Step::Done);
         wizard.close();
         assert!(!wizard.shown && wizard.parts.is_empty(), "put away once over");
-        // An update: straight to the import, of the parts offered.
+        // An update: straight to the import, of the parts offered, once the game is found;
+        // without it nothing is under way, and closed it is put away.
         wizard.open(Kind::Update, &[Tab::Music, Tab::Factions]);
         assert_eq!(wizard.step, Step::Import);
+        assert!(wizard.awaiting_game && wizard.parts.is_empty() && !wizard.running() && !wizard.at_work());
+        assert!(!wizard.begin_found(false), "not without the game");
+        wizard.close();
+        assert!(!wizard.shown, "nothing under way: put away");
+        wizard.open(Kind::Update, &[Tab::Music, Tab::Factions]);
+        assert!(wizard.begin_found(true) && !wizard.awaiting_game);
         assert_eq!(wizard.parts.iter().map(|p| p.tab).collect::<Vec<_>>(), [Tab::Factions, Tab::Music]);
         wizard.close();
         assert!(wizard.shown && wizard.running(), "under way, it goes on with the dialog closed");
+    }
+
+    /// A part in hand, or the next about to start, holds the game back (it would be made under
+    /// it); parts only waiting, for the game to be found or to close, hold nothing up. Which part
+    /// of how many is in hand.
+    #[test]
+    fn only_a_part_at_work_holds_the_game_back() {
+        let mut wizard = Wizard::default();
+        wizard.open(Kind::First, &ORDER);
+        wizard.begin(vec![Tab::Factions, Tab::Music, Tab::Maps]);
+        assert!(wizard.at_work(), "the first about to start");
+        wizard.set(Tab::Factions, Fate::Making);
+        assert!(wizard.at_work());
+        assert_eq!(wizard.part_number(), Some((1, 3)));
+        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: String::new(), failed: Vec::new() });
+        wizard.set(Tab::Music, Fate::Waiting(Some("Waiting for Supreme Commander: Forged Alliance to be found.".into())));
+        assert!(wizard.running() && !wizard.at_work(), "waiting for the game: running, holding nothing up");
+        assert_eq!(wizard.part_number(), None);
+        wizard.set(Tab::Music, Fate::Making);
+        assert_eq!(wizard.part_number(), Some((2, 3)));
     }
 
     /// How the import went, all told: well, partly (some parts failed or made only some), badly

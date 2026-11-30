@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ta_config::Graphics;
 use ta_config::benchmark::{Mode, Recommendation, Report, Stats, LEVELS};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,8 +32,45 @@ pub struct Benchmarks {
     pub running_mode: Mode,
     /// The last run ended without a report: why.
     pub stopped: Option<String>,
+    /// The last run asked for did not start at all (`stopped` says why).
+    pub not_started: bool,
+    /// The settings as they were before the last APPLY, and as it left them: UNDO puts them back
+    /// while they are still as it left them (the next change, here or in the game, ends it).
+    undo: Option<Undo>,
     /// The scenes' pictures read so far (none: not there, or not a picture).
     pictures: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
+}
+
+/// The settings APPLY changed (the graphics, the unit limit): as they were, and as it left them.
+#[derive(Clone)]
+struct Undo {
+    before: (Graphics, u32),
+    after: (Graphics, u32),
+}
+
+/// What a recommendation sets ([`Recommendation::apply`]): the graphics level and its options,
+/// vertical sync, and the unit limit.
+fn recommended_part(g: &Graphics, limit: u32) -> impl PartialEq {
+    ((g.preset, g.vsync, limit), (g.msaa, g.shadows, g.effects, g.render_scale.to_bits()), (g.bloom, g.weather, g.cloud_shadows, g.hd_surfaces, g.trees_3d, g.ambient_occlusion, g.heat_haze, g.water_reflections))
+}
+
+/// Why a report's settings are not for this computer as it is now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stale {
+    /// They were measured on another graphics card (its name).
+    Card(String),
+    /// In another version of TA Reborn (its version).
+    Version(String),
+}
+
+/// Whether `report`'s settings are for this computer now: the graphics card the game last started
+/// on (`gpu`; any where it is not known yet) and this version of TA Reborn.
+pub fn stale(report: &Report, gpu: &str) -> Option<Stale> {
+    let (theirs, ours) = (report.system.gpu.trim(), gpu.trim());
+    if !theirs.is_empty() && !ours.is_empty() && !theirs.eq_ignore_ascii_case(ours) {
+        return Some(Stale::Card(theirs.to_string()));
+    }
+    (report.version != env!("CARGO_PKG_VERSION")).then(|| Stale::Version(report.version.clone()))
 }
 
 impl Benchmarks {
@@ -63,6 +101,53 @@ impl Benchmarks {
         self.runs.get(self.shown).map(|(path, _)| path.as_path())
     }
 
+    /// The newest run of this computer as it is now (the graphics card `gpu`, this version) that
+    /// recommends settings: its file, its report and its recommendation.
+    pub fn latest_for(&self, gpu: &str) -> Option<(&Path, &Report, Recommendation)> {
+        self.runs.iter().find_map(|(path, report)| {
+            let rec = recommendation(report).filter(|_| stale(report, gpu).is_none())?;
+            Some((path.as_path(), report, rec))
+        })
+    }
+
+    /// The run of the report `file`, if it is one of those kept.
+    pub fn run(&self, file: &Path) -> Option<&Report> {
+        self.runs.iter().find(|(path, _)| path == file).map(|(_, report)| report)
+    }
+
+    /// APPLY: `rec` put into the graphics `g` and the unit limit `limit`, those before kept for
+    /// UNDO. Whether anything changed.
+    pub fn apply(&mut self, rec: &Recommendation, g: &mut Graphics, limit: &mut u32) -> bool {
+        let before = (g.clone(), *limit);
+        rec.apply(g, limit);
+        if recommended_part(g, *limit) == recommended_part(&before.0, before.1) {
+            return false;
+        }
+        self.undo = Some(Undo { before, after: (g.clone(), *limit) });
+        true
+    }
+
+    /// The settings UNDO would put back (the graphics, the unit limit), while it can: the settings
+    /// `g` and `limit` still as APPLY left them. Anything changed since, it is forgotten.
+    pub fn undo_offered(&mut self, g: &Graphics, limit: u32) -> Option<(Graphics, u32)> {
+        if self.undo.as_ref().is_some_and(|undo| recommended_part(&undo.after.0, undo.after.1) != recommended_part(g, limit)) {
+            self.undo = None;
+        }
+        self.undo.as_ref().map(|undo| undo.before.clone())
+    }
+
+    /// UNDO: what APPLY changed in `g` and `limit` put back as it was. Whether it could be.
+    pub fn undo(&mut self, g: &mut Graphics, limit: &mut u32) -> bool {
+        let Some((before, before_limit)) = self.undo_offered(g, *limit) else { return false };
+        // (Only what APPLY sets: the rest is as it is now, the graphics card the game noted say.)
+        (g.preset, g.vsync, g.msaa, g.shadows, g.effects, g.render_scale) = (before.preset, before.vsync, before.msaa, before.shadows, before.effects, before.render_scale);
+        (g.bloom, g.weather, g.cloud_shadows, g.hd_surfaces, g.trees_3d) = (before.bloom, before.weather, before.cloud_shadows, before.hd_surfaces, before.trees_3d);
+        (g.ambient_occlusion, g.heat_haze, g.water_reflections) = (before.ambient_occlusion, before.heat_haze, before.water_reflections);
+        *limit = before_limit;
+        self.undo = None;
+        true
+    }
+
     /// Where the next run's report goes (named by when it starts).
     pub fn next_file(&self) -> PathBuf {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -73,6 +158,7 @@ impl Benchmarks {
     /// The run under way ended: its report taken in and shown (true), or why there is none.
     pub fn finished(&mut self, why_not: impl FnOnce() -> String) -> bool {
         let Some(file) = self.running.take() else { return false };
+        self.not_started = false;
         match read(&file) {
             Some(report) => {
                 log::info!("benchmark: {} (graphics card {}, processor {}, memory {}): {}", report.scores().overall, report.scores().gpu, report.scores().cpu, report.scores().ram, file.display());
@@ -203,6 +289,42 @@ mod tests {
         assert_eq!(b.report_path(), Some(b.dir.join("benchmark-500.json").as_path()));
         let _ = std::fs::remove_dir_all(dir);
     }
+    /// A run's settings are this computer's while its graphics card is the one the game last
+    /// started on (any, before the game has said) and its version this one. UNDO puts back only
+    /// what APPLY set, and only while nothing of it changed since.
+    #[test]
+    fn a_runs_settings_are_this_computers_and_undo_puts_back_only_what_apply_set() {
+        use ta_config::benchmark::LevelRun;
+        let mut run = report(0);
+        run.version = env!("CARGO_PKG_VERSION").into();
+        run.system.gpu = "Test GPU".into();
+        assert_eq!(stale(&run, ""), None, "not known yet: any");
+        assert_eq!(stale(&run, " test gpu "), None);
+        assert_eq!(stale(&run, "Another GPU"), Some(Stale::Card("Test GPU".into())));
+        run.version = "0.9.0".into();
+        assert_eq!(stale(&run, "Test GPU"), Some(Stale::Version("0.9.0".into())));
+        run.version = env!("CARGO_PKG_VERSION").into();
+        run.levels = LEVELS.iter().zip([200.0, 90.0, 60.0, 50.0]).map(|(&level, fps)| LevelRun { level, stats: Stats { frames: 100, fps, low1: fps * 0.8, ..Default::default() } }).collect();
+        let mut b = Benchmarks { runs: vec![(PathBuf::from("run.json"), run)], ..Default::default() };
+        let rec = b.latest_for("Test GPU").map(|(_, _, rec)| rec).expect("this computer's");
+        assert!(b.latest_for("Another GPU").is_none());
+        let (mut g, mut limit) = (Graphics::default(), 20_000);
+        let mine = (g.clone(), limit);
+        assert!(b.apply(&rec, &mut g, &mut limit) && rec.applied(&g, limit));
+        assert!(!b.apply(&rec, &mut g, &mut limit), "applied already: nothing more to keep");
+        assert_eq!(b.undo_offered(&g, limit), Some(mine.clone()));
+        // (The game noting its graphics card is no change of APPLY's.)
+        g.gpu = "Test GPU".into();
+        assert!(b.undo(&mut g, &mut limit));
+        assert_eq!((g.preset, g.msaa, g.shadows, limit), (mine.0.preset, mine.0.msaa, mine.0.shadows, mine.1));
+        assert_eq!(g.gpu, "Test GPU", "what APPLY did not set is left as it is");
+        assert!(!b.undo(&mut g, &mut limit), "once");
+        // A change since APPLY: UNDO is forgotten.
+        b.apply(&rec, &mut g, &mut limit);
+        g.trees_3d = !g.trees_3d;
+        assert_eq!(b.undo_offered(&g, limit), None);
+    }
+
     #[test]
     fn incomplete_settings_tests_never_override_player_settings() {
         use ta_config::benchmark::LevelRun;
