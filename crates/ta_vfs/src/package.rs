@@ -1374,6 +1374,41 @@ pub fn recover(mods_dir: &Path) -> Vec<String> {
 /// half way left is put right ([`restore_editor_backups`]) only while no save holds it.
 pub const EDITOR_SAVE_LOCK: &str = ".editor-save.lock";
 
+/// The first line of a `mod.toml` the map editor writes: a map mod of the editor's own.
+pub const EDITOR_MANIFEST_HEADER: &str = "# Written by the TA Reborn map editor.";
+
+/// The id of the mod the map editor saves the map `stem` as: stable across saves and distinct
+/// for names that share an ASCII slug (including entirely non-Latin names).
+pub fn editor_mod_id(stem: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(stem.to_lowercase().as_bytes());
+    let suffix: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{suffix}", legacy_editor_mod_id(stem))
+}
+
+/// The id earlier editors gave the map `stem`'s mod (folders saved then keep it).
+pub fn legacy_editor_mod_id(stem: &str) -> String {
+    let mut id = String::from("map-");
+    for c in stem.chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c.to_ascii_lowercase());
+        } else if !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    id.trim_end_matches('-').to_string()
+}
+
+/// Whether the mod `id` in `dir` is one the map editor saved of the map `stem`: its id one the
+/// editor gives that map, and its `mod.toml` the editor's ([`EDITOR_MANIFEST_HEADER`]).
+pub fn editor_made(dir: &Path, id: &str, stem: &str) -> bool {
+    use std::io::Read;
+    let mut start = [0u8; EDITOR_MANIFEST_HEADER.len()];
+    (id == legacy_editor_mod_id(stem) || id == editor_mod_id(stem)) && dir.is_dir()
+        && std::fs::File::open(dir.join("mod.toml")).and_then(|mut file| file.read_exact(&mut start)).is_ok()
+        && start == EDITOR_MANIFEST_HEADER.as_bytes()
+}
+
 /// The folder the map editor moves the previous copy of a map's folder (`folder`, in the mods
 /// folder) aside to while it puts the new copy in its place (`work`: the save's own working name,
 /// `.editor-<pid>-<n>`): named after the map's folder, so that a save stopped between its two

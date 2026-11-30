@@ -1269,6 +1269,7 @@ mod tests {
                 start_positions: 2 + i % 3,
                 origin: Default::default(),
                 info: Default::default(),
+                favourite: false,
             })
             .collect()
     }

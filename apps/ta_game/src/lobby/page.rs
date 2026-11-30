@@ -306,13 +306,14 @@ impl NetLobby {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     let maps = &assets.selectable_maps;
                     let shown = self.map_choice.shown(maps);
-                    let by_origin = self.map_choice.order == crate::map_list::Order::Origin;
-                    let mut origin = None;
-                    for m in shown.iter().map(|&i| &maps[i]) {
-                        // (Put in order by origin: each origin's name over its maps.)
-                        if by_origin && origin != Some(m.origin) {
-                            origin = Some(m.origin);
-                            crate::map_list::heading(ui, m.origin, shown.iter().filter(|&&j| maps[j].origin == m.origin).count());
+                    // (The favourites first under their heading; put in order by origin, each
+                    // origin's name over its maps.)
+                    let (headings, counts) = self.map_choice.headings(maps, &shown);
+                    let mut last = None;
+                    for (at, m) in shown.iter().map(|&i| &maps[i]).enumerate() {
+                        if let Some(heading) = headings[at].filter(|heading| last != Some(*heading)) {
+                            last = Some(heading);
+                            crate::map_list::heading(ui, heading, counts.iter().find(|(h, _)| *h == heading).map_or(0, |(_, n)| *n));
                         }
                         let lacking: Vec<String> = transport.map_or_else(Vec::new, |h| people.iter().filter_map(|(peer, name)| {
                             let status = MapStatus::of(own_maps.get(&m.name).copied(), h.peer_map(*peer, &m.name));

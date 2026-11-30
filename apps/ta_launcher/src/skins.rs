@@ -1,7 +1,7 @@
 //! Skin library work stays off the UI thread. Only one operation can touch the library at
 //! a time, and closing the launcher waits for its atomic file operation to finish.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::JoinHandle;
@@ -143,6 +143,8 @@ struct Job {
     label: &'static str,
     selecting: bool,
     editing: bool,
+    /// A share file imported: its outcome is told with the others of its batch.
+    importing: bool,
     receive: Receiver<Result<Completed, String>>,
     worker: JoinHandle<()>,
 }
@@ -151,8 +153,25 @@ pub struct Feedback {
     pub message: String,
     pub error: bool,
     pub warning: Option<String>,
-    /// Successful exports and saved folders remain a click away after the toast fades.
+    /// Successful exports remain a click away after the toast fades (and a folder left behind).
     pub path: Option<PathBuf>,
+    /// The skin just imported or saved (by id): the armies can be dressed in it from here.
+    pub skin: Option<String>,
+}
+
+impl Feedback {
+    /// Words alone (an error's, or what was done), nothing to open or use.
+    pub fn said(message: String, error: bool) -> Feedback {
+        Feedback { message, error, warning: None, path: None, skin: None }
+    }
+}
+
+/// What a batch of imports brought in, by name.
+fn imported_message(names: &[String]) -> String {
+    match names {
+        [name] => tf("{name} is imported.", &[("name", name)]),
+        names => tf("{names} are imported.", &[("names", &crate::pages::listed(names))]),
+    }
 }
 
 /// A question the Skins page is asking.
@@ -190,6 +209,13 @@ pub struct Library {
     pub save_as_focused: bool,
     selected: Option<(Side, String)>,
     job: Option<Job>,
+    /// Share files waiting to be imported (several dropped at once), each in turn: not while a
+    /// question about one is asked.
+    imports: VecDeque<(PathBuf, PathBuf)>,
+    /// The names of the skins the imports under way have brought in, and what went wrong, to tell
+    /// them together.
+    imported: Vec<String>,
+    import_errors: Vec<String>,
 }
 
 impl Library {
@@ -207,6 +233,9 @@ impl Library {
             save_as_focused: false,
             selected: None,
             job: None,
+            imports: VecDeque::new(),
+            imported: Vec::new(),
+            import_errors: Vec::new(),
         };
         library.start(root, Operation::Scan(selected));
         library
@@ -230,7 +259,7 @@ impl Library {
     #[cfg(test)]
     pub fn pretend_busy(&mut self) -> Box<dyn std::any::Any> {
         let (send, receive) = mpsc::channel::<Result<Completed, String>>();
-        self.job = Some(Job { label: "test", selecting: false, editing: false, receive, worker: std::thread::spawn(|| {}) });
+        self.job = Some(Job { label: "test", selecting: false, editing: false, importing: false, receive, worker: std::thread::spawn(|| {}) });
         Box::new(send)
     }
 
@@ -252,13 +281,16 @@ impl Library {
 
     pub fn start(&mut self, root: PathBuf, operation: Operation) {
         if self.busy() {
-            self.feedback = Some(Feedback { message: t("Wait for the current skin operation to finish, then try again.").into(), error: true, warning: None, path: None });
+            self.feedback = Some(Feedback::said(t("Wait for the current skin operation to finish, then try again.").into(), true));
             return;
         }
         let label = operation.label();
         let selecting = matches!(&operation, Operation::Select(_) | Operation::SelectEnemy(_));
         let editing = matches!(&operation, Operation::Open(_) | Operation::Add { .. } | Operation::Update { .. } | Operation::ReadImage { .. });
-        let quiet = matches!(&operation, Operation::Scan(_) | Operation::ReadImage { .. } | Operation::Open(_));
+        let importing = matches!(&operation, Operation::Import(_) | Operation::ImportReplacing(_) | Operation::ImportKeepingBoth(_));
+        // (An import of a batch keeps what the batch has told so far.)
+        let quiet = matches!(&operation, Operation::Scan(_) | Operation::ReadImage { .. } | Operation::Open(_))
+            || importing && !(self.imported.is_empty() && self.import_errors.is_empty());
         // (A save in place takes away the pictures this editor wrote that the skin no longer maps.)
         let stale = match (&operation, &self.editor) {
             (Operation::Update { manifest, .. }, Some(editor)) => editor.stale(manifest),
@@ -271,29 +303,51 @@ impl Library {
         }) {
             Ok(worker) => {
                 if !quiet { self.feedback = None; }
-                self.job = Some(Job { label, selecting, editing, receive, worker });
+                self.job = Some(Job { label, selecting, editing, importing, receive, worker });
             }
-            Err(error) => self.feedback = Some(Feedback { message: tf("Could not start skin operation: {error}", &[("error", &error)]), error: true, warning: None, path: None }),
+            Err(error) => self.feedback = Some(Feedback::said(tf("Could not start skin operation: {error}", &[("error", &error)]), true)),
         }
+    }
+
+    /// Imports the share file `file` into the skins folder `root`: now, or after the skin work
+    /// under way and the files dropped before it (several dropped at once are imported in turn).
+    pub fn import(&mut self, root: PathBuf, file: PathBuf) {
+        if self.imports.is_empty() && self.job.as_ref().is_none_or(|job| !job.importing) && self.ask.is_none() {
+            // (A batch of its own: what came of the last is not told with it.)
+            self.imported.clear();
+            self.import_errors.clear();
+        }
+        self.imports.push_back((root, file));
+        self.next_import();
+    }
+
+    /// The next share file waiting, once nothing else is under way or asked.
+    fn next_import(&mut self) {
+        if self.busy() || self.ask.is_some() { return; }
+        if let Some((root, file)) = self.imports.pop_front() { self.start(root, Operation::Import(file)); }
     }
 
     /// Returns true once an operation completed. Scans retain earlier feedback so Refresh
     /// does not silently dismiss a failed import or the location of a successful export.
     pub fn poll(&mut self) -> bool {
+        // (A question answered with no import, CANCEL: the next file goes on.)
+        if self.job.is_none() { self.next_import(); }
         let Some(job) = &self.job else { return false };
         let result = match job.receive.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => Err(t("The skin operation stopped unexpectedly. Please try again.").into()),
         };
+        let importing = self.job.as_ref().is_some_and(|job| job.importing);
         if let Some(job) = self.job.take() {
             let _ = job.worker.join();
         }
-        self.complete(result);
+        self.complete(result, importing);
+        self.next_import();
         true
     }
 
-    fn complete(&mut self, result: Result<Completed, String>) {
+    fn complete(&mut self, result: Result<Completed, String>, importing: bool) {
         self.feedback = match result {
             Ok(Completed::Scanned(catalog)) => {
                 // (Nothing is drawn again for a skin whose files are as they were; a thumbnail
@@ -303,14 +357,28 @@ impl Library {
                 return;
             }
             Ok(Completed::Selected(side, id)) => {
+                // (Named, with the army it dresses.)
+                let name = crate::pages::builtin_skin_name(&id).or_else(|| self.catalog.entries.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone())).unwrap_or_else(|| id.clone());
+                let message = match side {
+                    Side::Friendly => tf("Your units wear {name} from the next game or benchmark.", &[("name", &name)]),
+                    Side::Enemy => tf("Enemy units wear {name} from the next game or benchmark.", &[("name", &name)]),
+                };
                 self.selected = Some((side, id));
-                Some(Feedback { message: t("Skin selected for the next game or benchmark launch").into(), error: false, warning: None, path: None })
+                Some(Feedback::said(message, false))
             }
             Ok(Completed::Imported { entry, catalog, aside }) => {
                 self.browser.inspecting = entry.id.clone();
                 self.browser.reveal = Some(entry.id.clone());
                 self.catalog = catalog;
-                let mut feedback = Feedback { message: tf("{name} is imported. Choose a side to apply it next time you launch.", &[("name", &entry.name)]), error: false, warning: None, path: entry.path.clone() };
+                self.imported.push(entry.name.clone());
+                // (Several dropped at once: named together, what went wrong with some above them;
+                // the armies dressed in one alone.)
+                let message = imported_message(&self.imported);
+                let mut feedback = Feedback { message, error: false, warning: None, path: None, skin: (self.imported.len() == 1).then(|| entry.id.clone()) };
+                if !self.import_errors.is_empty() {
+                    feedback.message = format!("{}\n{}", self.import_errors.join("\n"), feedback.message);
+                    feedback.error = true;
+                }
                 if let Some(aside) = aside {
                     // The skin replaced goes to the Recycle Bin: its folder may hold its maker's own files.
                     let recycled = if cfg!(test) {
@@ -333,7 +401,7 @@ impl Library {
                 self.ask = Some(Ask::Replace { file, id, name });
                 None
             }
-            Ok(Completed::Exported(path)) => Some(Feedback { message: t("Skin exported. Share the .taskin file with other players.").into(), error: false, warning: None, path: Some(path) }),
+            Ok(Completed::Exported(path)) => Some(Feedback { path: Some(path), ..Feedback::said(t("Skin exported. Share the .taskin file with other players.").into(), false) }),
             Ok(Completed::Opened(pack, files)) => {
                 let id = pack.manifest.id.clone();
                 let mut editor = Editor::open(pack, Some(id));
@@ -350,18 +418,25 @@ impl Library {
                 if std::mem::take(&mut self.leaving) && self.editor.as_ref().is_some_and(|editor| !editor.changed()) {
                     self.editor = None;
                 }
-                Some(Feedback { message: tf("{name} is saved.", &[("name", &entry.name)]), error: false, warning, path: entry.path })
+                Some(Feedback { message: tf("{name} is saved.", &[("name", &entry.name)]), error: false, warning, path: None, skin: Some(entry.id.clone()) })
             }
             Ok(Completed::Image { scope, texture, image, fitted }) => {
                 let Some(editor) = &mut self.editor else { return };
                 editor.assign(scope.as_deref(), &texture, image, 0.0);
                 if !fitted { return; }
-                Some(Feedback { message: t("The picture was made square, sized to a power of two and opaque to fit a skin.").into(), error: false, warning: None, path: None })
+                Some(Feedback::said(t("The picture was made square, sized to a power of two and opaque to fit a skin.").into(), false))
+            }
+            Err(error) if importing => {
+                // (Told with the batch's others: one that failed is not hidden by those after it.)
+                self.import_errors.push(error);
+                let mut message = self.import_errors.join("\n");
+                if !self.imported.is_empty() { message = format!("{message}\n{}", imported_message(&self.imported)); }
+                Some(Feedback::said(message, true))
             }
             Err(error) => {
                 // (A save that failed keeps the editor open, its error shown there.)
                 self.leaving = false;
-                Some(Feedback { message: error, error: true, warning: None, path: None })
+                Some(Feedback::said(error, true))
             }
         };
     }
@@ -372,7 +447,7 @@ impl Library {
             // Selection validation can finish after the window's final frame. Preserve its
             // result so on_exit can save the chosen skin before flushing the profile.
             let result = job.receive.try_recv().unwrap_or_else(|_| Err(t("The skin operation stopped unexpectedly. Please try again.").into()));
-            self.complete(result);
+            self.complete(result, job.importing);
         }
     }
 
@@ -766,6 +841,50 @@ mod tests {
         assert!(!root.join("camo/working.psd").exists());
         let hidden: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
         assert!(hidden.is_empty(), "the skin replaced is gone from the folder: {hidden:?}");
+        drop(library);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Several share files dropped at once are imported each in turn, named together, one that
+    /// fails said above them (not hidden by those after it); one alone is offered to the armies.
+    /// A skin chosen for an army says which, by name.
+    #[test]
+    fn several_share_files_are_imported_in_turn_and_told_together() {
+        let dir = sandbox("several");
+        let (root, elsewhere) = (dir.join("skins"), dir.join("elsewhere"));
+        let files: Vec<PathBuf> = [("dune", "Dune", "builtin:desert"), ("harbour", "Harbour", "builtin:navy")].iter().map(|(id, name, livery)| {
+            let mut pack = ta_skins::load(livery, &elsewhere).unwrap();
+            (pack.manifest.id, pack.manifest.name) = (id.to_string(), name.to_string());
+            ta_skins::add(&pack, &elsewhere).unwrap();
+            let file = dir.join(format!("{id}.taskin"));
+            ta_skins::export(id, &elsewhere, &file).unwrap();
+            file
+        }).collect();
+        let mut library = Library::new(root.clone(), ["reborn".into(), "reborn".into()]);
+        finish(&mut library);
+        library.import(root.clone(), files[0].clone());
+        library.import(root.clone(), dir.join("missing.taskin"));
+        library.import(root.clone(), files[1].clone());
+        finish(&mut library);
+        assert!(ta_skins::load("dune", &root).is_ok() && ta_skins::load("harbour", &root).is_ok(), "both imported");
+        let feedback = library.feedback.as_ref().unwrap();
+        assert!(feedback.error && feedback.message.contains("missing.taskin") && feedback.message.ends_with("Dune and Harbour are imported."), "{}", feedback.message);
+        assert_eq!(library.browser.inspecting, "harbour");
+        // One alone: named, and offered to the armies.
+        let mut pack = ta_skins::load("builtin:tiger", &elsewhere).unwrap();
+        (pack.manifest.id, pack.manifest.name) = ("stripes".into(), "Stripes".into());
+        ta_skins::add(&pack, &elsewhere).unwrap();
+        ta_skins::export("stripes", &elsewhere, &dir.join("stripes.taskin")).unwrap();
+        library.import(root.clone(), dir.join("stripes.taskin"));
+        finish(&mut library);
+        let feedback = library.feedback.as_ref().unwrap();
+        assert_eq!((feedback.message.as_str(), feedback.error, feedback.skin.as_deref(), feedback.path.as_ref()), ("Stripes is imported.", false, Some("stripes"), None));
+        library.start(root.clone(), Operation::Select("stripes".into()));
+        finish(&mut library);
+        assert_eq!(library.feedback.as_ref().unwrap().message, "Your units wear Stripes from the next game or benchmark.");
+        library.start(root, Operation::SelectEnemy("builtin:desert".into()));
+        finish(&mut library);
+        assert_eq!(library.feedback.as_ref().unwrap().message, "Enemy units wear Desert from the next game or benchmark.");
         drop(library);
         std::fs::remove_dir_all(dir).unwrap();
     }

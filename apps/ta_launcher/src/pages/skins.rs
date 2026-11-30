@@ -74,7 +74,11 @@ impl LauncherApp {
             let left = Rect::from_min_size(top, vec2(library, height));
             let right = Rect::from_min_size(pos2(top.x + library + gap, top.y), vec2(details, height));
             ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(Layout::top_down(Align::Min)), |ui| self.skin_library(ui, &visible, height));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| self.skin_details(ui, height));
+            // (Nothing beside a library that shows none: not the skin chosen before, which the
+            // search left out. It is chosen still, for when the search is cleared.)
+            if !visible.is_empty() {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| self.skin_details(ui, height));
+            }
             ui.allocate_rect(left.union(right), Sense::hover());
         } else {
             self.skin_library(ui, &visible, height);
@@ -158,10 +162,11 @@ impl LauncherApp {
         });
     }
 
-    /// What an import, an export or a save came to (until dismissed).
+    /// What an import, an export or a save came to (until dismissed): a skin just imported or
+    /// saved offered to either army.
     fn skins_feedback(&mut self, ui: &mut Ui) {
         let Some(feedback) = &self.skins.feedback else { return };
-        let (message, warning, path, error) = (feedback.message.clone(), feedback.warning.clone(), feedback.path.clone(), feedback.error);
+        let (message, warning, path, error, skin) = (feedback.message.clone(), feedback.warning.clone(), feedback.path.clone(), feedback.error, feedback.skin.clone());
         ui.horizontal_top(|ui| {
             let link = widgets::galley(ui, RichText::new(t("DISMISS")).font(strong(11.5))).size().x + 16.0;
             ui.allocate_ui_with_layout(vec2((ui.available_width() - link).max(1.0), 0.0), Layout::top_down(Align::Min), |ui| {
@@ -171,10 +176,25 @@ impl LauncherApp {
                     let folder = if path.is_dir() { path.clone() } else { path.parent().unwrap_or(path).to_path_buf() };
                     self.push(Action::OpenPath(folder));
                 }
+                if let Some(id) = skin.filter(|_| !error) { self.skin_use_links(ui, &id); }
             });
             if widgets::text_link(ui, "DISMISS").clicked() { self.skins.feedback = None; }
         });
         ui.add_space(space::XS);
+    }
+
+    /// USE FOR YOUR UNITS and USE FOR ENEMIES for the skin `id` (one just imported or saved), as
+    /// links: those it is not used for already.
+    pub(super) fn skin_use_links(&mut self, ui: &mut Ui, id: &str) {
+        let (own, enemy) = (self.config.graphics.unit_skin == id, self.config.graphics.enemy_skin() == id);
+        if own && enemy { return; }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(14.0, 6.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            let idle = !self.skins.busy();
+            if !own && ui.add_enabled_ui(idle, |ui| widgets::text_link(ui, "USE FOR YOUR UNITS")).inner.clicked() { self.push(Action::SelectSkin(id.to_string())); }
+            if !enemy && ui.add_enabled_ui(idle, |ui| widgets::text_link(ui, "USE FOR ENEMIES")).inner.clicked() { self.push(Action::SelectEnemySkin(id.to_string())); }
+        });
     }
 
     /// The armies' skins (click one to see it), and whether the enemy's follows yours.
@@ -272,7 +292,24 @@ impl LauncherApp {
     fn skin_library(&mut self, ui: &mut Ui, visible: &[usize], height: f32) {
         if visible.is_empty() {
             ui.add_space(space::L);
-            super::wrapped(ui, t("No skins match this search. Try another name or clear the filters."), STEEL);
+            let query = self.skins.browser.query.trim();
+            // (None of one's own yet is no search gone wrong: how to have one. Else, as the other
+            // libraries say it: what was asked for, then CLEAR FILTERS under it.)
+            let none_of_yours = self.skins.browser.filter == Filter::Custom && !self.skins.catalog.entries.iter().any(|entry| !entry.builtin);
+            if none_of_yours && query.is_empty() {
+                super::wrapped(ui, t("You have no skins of your own yet. Paint one, or import one someone shared; CUSTOMIZE on a built-in skin makes a copy of it to change."), STEEL);
+                ui.add_space(space::S);
+                let idle = !self.skins.busy();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    if ui.add_enabled(idle, ActionButton::primary("NEW SKIN").height(30.0)).hover_tip(t("Paint a skin of your own in the editor")).clicked() { self.push(Action::NewSkin); }
+                    if ui.add_enabled(idle, ActionButton::secondary("IMPORT SKIN…").height(30.0)).hover_tip(t("Add a skin someone shared (a .taskin file). You can also drop one on this page.")).clicked() { self.push(Action::BrowseSkin); }
+                });
+                return;
+            }
+            let words = if query.is_empty() { t("Nothing matches these filters.").to_string() } else { tf("Nothing matches “{search}”.", &[("search", &query)]) };
+            super::wrapped(ui, &words, STEEL);
+            ui.add_space(space::XS);
             if widgets::text_link(ui, "CLEAR FILTERS").clicked() {
                 self.skins.browser.query.clear();
                 self.skins.browser.filter = Filter::All;
@@ -540,8 +577,10 @@ impl LauncherApp {
                 if save {
                     self.skins.ask = None;
                     self.push(Action::SaveSkinAs(name.trim().to_string()));
-                } else if response.exit {
+                } else if response.exit || self.skins.ask.is_none() {
+                    // (Not named, not saved: leaving the editor, asked for, does not happen either.)
                     self.skins.ask = None;
+                    self.skins.leaving = false;
                 } else if self.skins.ask.is_some() {
                     self.skins.ask = Some(Ask::SaveAs(name));
                 }
@@ -972,6 +1011,93 @@ mod tests {
         app.skins.shutdown();
         assert_eq!(app.skins.browser.inspecting, "harbour-2");
         assert!(ta_skins::load("harbour-2", &root).is_ok() && ta_skins::load("harbour", &root).is_ok());
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A skin just imported (or saved) is offered to either army from what says so, not its
+    /// folder; one an army wears already is offered to the other alone.
+    #[test]
+    fn a_skin_just_imported_is_offered_to_either_army() {
+        let (folder, ctx, mut app) = app("use_after_import");
+        app.skins.catalog = ta_skins::list(&folder.join("skins"));
+        app.config.graphics.enemy_unit_skin = "builtin:navy".into();
+        app.skins.feedback = Some(crate::skins::Feedback { skin: Some("builtin:navy".into()), ..crate::skins::Feedback::said("Navy is imported.".into(), false) });
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let shown = frame_with_dialogs(&ctx, &mut app, Vec::new());
+        // (What the notice offers: between its words and DISMISS.)
+        let words: Vec<&str> = shown.iter().map(|(text, _)| text.as_str()).collect();
+        let from = words.iter().position(|text| *text == "Navy is imported.").expect("the notice");
+        let to = from + words[from..].iter().position(|text| *text == "DISMISS").expect("DISMISS");
+        assert_eq!(words[from + 1..to], ["USE FOR YOUR UNITS"], "not its folder, nor the army that wears it already");
+        let at = shown[from + 1].1.center();
+        for events in click(at) { frame_with_dialogs(&ctx, &mut app, events); }
+        assert!(matches!(app.actions.as_slice(), [Action::SelectSkin(id)] if id == "builtin:navy"), "{:?}", app.actions);
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// YOUR SKINS with none of one's own says so, and how to have one (no search gone wrong); a
+    /// search that finds nothing says what was asked for, CLEAR FILTERS under it, and the details
+    /// of the skin chosen before are not left beside it.
+    #[test]
+    fn an_empty_library_says_why_and_keeps_no_details() {
+        let (folder, ctx, mut app) = app("empty_views");
+        app.skins.catalog = ta_skins::list(&folder.join("skins"));
+        app.skins.browser.inspecting = "builtin:tiger".into();
+        app.skins.browser.filter = Filter::Custom;
+        let labels = render(&ctx, &mut app, 1280.0, 900.0, Vec::new());
+        assert!(labels.contains("You have no skins of your own yet."), "{labels}");
+        let after = labels.split("You have no skins of your own yet.").nth(1).unwrap_or_default();
+        assert!(after.contains("NEW SKIN\nIMPORT SKIN…\n"), "offered there: {after}");
+        assert!(!labels.contains("Nothing matches") && !labels.contains("CLEAR FILTERS"));
+        app.skins.browser.filter = Filter::All;
+        app.skins.browser.query = "zzqx".into();
+        let labels = render(&ctx, &mut app, 1280.0, 900.0, Vec::new());
+        assert!(labels.contains("Nothing matches “zzqx”.\nCLEAR FILTERS"), "{labels}");
+        assert!(!labels.contains("Burnt orange slashed with black stripes.") && !labels.contains("CUSTOMIZE"), "no details of the skin chosen before");
+        assert_eq!(app.skins.browser.inspecting, "builtin:tiger", "still chosen, for when the search is cleared");
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A new skin's first SAVE asks for its name (the one it has, to type over), as SAVE AS does
+    /// on it, never "Desert copy copy"; once saved, SAVE AS offers a numbered copy.
+    #[test]
+    fn a_new_skins_first_save_asks_for_its_name() {
+        let (folder, ctx, mut app) = app("first_save");
+        app.skins.catalog = ta_skins::list(&folder.join("skins"));
+        let mut pack = ta_skins::load("builtin:desert", &folder).unwrap();
+        pack.manifest.name = crate::skin_editor::copy_name("Desert");
+        app.skins.editor = Some(crate::skin_editor::Editor::open(pack, None));
+        app.apply(Action::SaveSkin, &eframe::Frame::_new_kittest());
+        assert_eq!(app.skins.ask, Some(Ask::SaveAs("Desert copy".into())), "named first");
+        assert!(!app.skins.busy(), "nothing saved yet");
+        app.skins.ask = None;
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let shown = frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let save_as = shown.iter().find(|(text, _)| text == "SAVE AS…").expect("SAVE AS…").1.center();
+        for events in click(save_as) { frame_with_dialogs(&ctx, &mut app, events); }
+        assert_eq!(app.skins.ask, Some(Ask::SaveAs("Desert copy".into())), "the name it has, not a copy of it");
+        // Leaving with SAVE, the name asked and the question then cancelled: still in the editor.
+        app.skins.ask = Some(Ask::Leave);
+        app.skins.leaving = true;
+        app.apply(Action::SaveSkin, &eframe::Frame::_new_kittest());
+        app.skins.ask = None;
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        app.skins.ask = Some(Ask::SaveAs("Desert copy".into()));
+        frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let shown = frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let cancel = shown.iter().find(|(text, _)| text == "CANCEL").expect("CANCEL").1.center();
+        for events in click(cancel) { frame_with_dialogs(&ctx, &mut app, events); }
+        assert!(app.skins.ask.is_none() && !app.skins.leaving && app.skins.editor.is_some(), "not named, not saved, not left");
+        // Saved once: SAVE AS offers a numbered copy.
+        if let Some(editor) = app.skins.editor.as_mut() { editor.id = Some("desert-copy".into()); }
+        for _ in 0..2 { frame_with_dialogs(&ctx, &mut app, Vec::new()); }
+        let shown = frame_with_dialogs(&ctx, &mut app, Vec::new());
+        let save_as = shown.iter().find(|(text, _)| text == "SAVE AS…").expect("SAVE AS…").1.center();
+        for events in click(save_as) { frame_with_dialogs(&ctx, &mut app, events); }
+        assert_eq!(app.skins.ask, Some(Ask::SaveAs("Desert copy 2".into())));
         drop(app);
         let _ = std::fs::remove_dir_all(folder);
     }

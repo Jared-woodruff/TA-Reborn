@@ -29,8 +29,15 @@ pub enum Action {
     Rescan, Browse, Import(PathBuf), Toggle(String), Favourite(String), Edit(String), Play(String), Skirmish(String), New, Random,
     /// The Mods page, at the mod or map pack (by layer) that supplies a map.
     ManageSource(String),
-    /// An imported map pack (by layer) to the Recycle Bin, after asking.
+    /// An imported map pack, or a map of the player's own (by layer), to the Recycle Bin, after
+    /// asking.
     RemovePack(String),
+    /// A quick battle on one of the favourites, or any map for battles, chosen at random.
+    Surprise,
+    /// The game's campaign page, at the campaign of a campaign's map (by key).
+    Campaign(String),
+    /// The map (by key) chosen in the library and brought into view.
+    Show(String),
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
@@ -86,7 +93,16 @@ pub struct Entry {
     pub path: PathBuf,
     pub active: bool,
     pub shadowed: bool,
+    /// Where it is shadowed: the source whose map of this name the game plays (by layer).
+    pub replaced_by: Option<String>,
     pub campaign: bool,
+    /// The campaign whose mission it is (its id), where one names it.
+    pub campaign_of: Option<String>,
+    /// A map the player made in the map editor (its mod in their mods folder, written by the
+    /// editor): the editor opens it to save over, not a copy.
+    pub own: bool,
+    /// Another map of the library has its name (another source's): its source is told with it.
+    pub namesake: bool,
     pub min_wind: f64,
     pub max_wind: f64,
     pub tidal: f64,
@@ -121,6 +137,8 @@ impl Entry {
     }
     /// An imported map pack, which the library can remove.
     pub fn pack(&self) -> bool { self.layer.starts_with("map-pack-") }
+    /// What the library can remove of it: an imported map pack, or a map of the player's own.
+    pub fn removable(&self) -> bool { self.pack() || self.own }
     /// One of TA Reborn's own maps (`assets/reborn/maps`, mounted over the game).
     pub fn reborn(&self) -> bool { self.layer == ta_vfs::BUILTIN_LAYER }
     /// The ribbon over its card: TA Reborn's own maps', and those made from Supreme Commander's.
@@ -132,15 +150,18 @@ impl Entry {
         }
     }
     /// Where the map stands in the library: the player's favourites first, then TA Reborn's own
-    /// maps, then the rest.
+    /// maps, then the rest for battles, the campaigns' missions last.
     pub fn group(&self, preferences: &ta_config::maps::Maps) -> Group {
-        if preferences.is_favourite(&self.stem) { Group::Favourite } else if self.reborn() { Group::Reborn } else { Group::Other }
+        if preferences.is_favourite(&self.stem) { Group::Favourite }
+        else if self.reborn() { Group::Reborn }
+        else if self.campaign { Group::Campaign }
+        else { Group::Other }
     }
 }
 
 /// The library's sections, in their order (see [`Entry::group`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Group { Favourite, Reborn, Other }
+pub enum Group { Favourite, Reborn, Other, Campaign }
 
 /// Cells to the menus' units.
 pub fn units((width, height): (u32, u32)) -> (u32, u32) {
@@ -153,6 +174,8 @@ pub struct Request {
     pub builtin: Option<PathBuf>,
     pub mods: Vec<ModInfo>,
     pub enabled: Vec<String>,
+    /// The player's own mods folder, where the map editor saves their maps.
+    pub user_mods: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -185,6 +208,8 @@ pub struct Library {
     pub details: Pictures,
     /// On a narrow page, the selected map's details are open in place of the library.
     pub details_open: bool,
+    /// QUICK BATTLE's ▾ to open as the details are next drawn (a capture's `--show quick-battle`).
+    pub open_quick_battle: bool,
     /// The map whose card had the keys last frame: the selection follows the keys as they move.
     pub focused: Option<String>,
     notice: Option<(String, bool)>,
@@ -201,6 +226,18 @@ pub struct Library {
     imported: VecDeque<String>,
     pending_imports: VecDeque<(PathBuf, PathBuf)>,
     import_errors: Vec<String>,
+    /// The maps the imports under way have brought in so far (their names), to tell them together.
+    import_batch: Vec<String>,
+    /// A map to choose once the maps have been looked through again.
+    wanted: Option<Wanted>,
+}
+
+/// A map the library is to choose once it has it: the first of an import (its pack and its
+/// stem), or one named (a capture's `--show map:<name>`).
+#[derive(Clone, Debug, PartialEq)]
+enum Wanted {
+    Imported { layer: String, stem: String },
+    Named(String),
 }
 
 impl Default for Library {
@@ -208,9 +245,9 @@ impl Default for Library {
         Self { catalogue: Catalogue::default(), query: String::new(), filter: Filter::default(), source: String::new(), players: Players::default(),
             size: Size::default(), world: String::new(), favourites: false, sort: Sort::default(), view: View::default(), selected: String::new(),
             feedback: None, needs_scan: false, released: false, loaded_for: None, cache: None, played: BTreeMap::new(),
-            thumbs: Pictures::new("map cards", 2, 192), details: Pictures::new("map details", 1, 6), details_open: false, focused: None, notice: None,
+            thumbs: Pictures::new("map cards", 2, 192), details: Pictures::new("map details", 1, 6), details_open: false, open_quick_battle: false, focused: None, notice: None,
             history: None, history_for: None, visible: None, generation: 0, unreadable_marks: 0, reveal_selected: None, job: None, imported: VecDeque::new(),
-            pending_imports: VecDeque::new(), import_errors: Vec::new() }
+            pending_imports: VecDeque::new(), import_errors: Vec::new(), import_batch: Vec::new(), wanted: None }
     }
 }
 
@@ -224,7 +261,10 @@ impl JobKind {
         }
     }
 }
-enum Completed { Scan(Box<Catalogue>), Import(String, usize) }
+/// An import's maps, by stem and name.
+type ImportedMaps = Vec<(String, String)>;
+
+enum Completed { Scan(Box<Catalogue>), Import(String, ImportedMaps) }
 
 impl Library {
     /// Discovery or an import is under way (pictures and play history are not counted: they
@@ -271,7 +311,7 @@ impl Library {
         let (send, receive) = mpsc::channel();
         self.job = Some(Job { receive, worker: std::thread::spawn(|| {}), kind: JobKind::Import });
         let id = id.to_string();
-        Box::new(move || { let _ = send.send(Ok(Completed::Import(id, 1))); })
+        Box::new(move || { let _ = send.send(Ok(Completed::Import(id, vec![("moon".into(), "Moon".into())]))); })
     }
     pub fn status(&self) -> Option<&'static str> { self.job.as_ref().map(|job| job.kind.label()).or_else(|| self.importing().then(|| JobKind::Import.label())) }
     fn start(&mut self, kind: JobKind, work: impl FnOnce() -> Result<Completed> + Send + 'static) {
@@ -306,7 +346,7 @@ impl Library {
         self.start(JobKind::Scan, move || scan(request).map(|catalogue| Completed::Scan(Box::new(catalogue))));
     }
     pub fn import(&mut self, path: PathBuf, root: PathBuf) {
-        if !self.importing() { self.feedback = None; self.import_errors.clear(); }
+        if !self.importing() { self.feedback = None; self.import_errors.clear(); self.import_batch.clear(); }
         let active = usize::from(self.job.as_ref().is_some_and(|job| matches!(job.kind, JobKind::Import)));
         if self.pending_imports.len() + active >= MAX_QUEUED_IMPORTS {
             self.failed(JobKind::Import, ta_ui::i18n::t("The map import queue is full. Wait for an import to finish, then try again.").into());
@@ -319,8 +359,8 @@ impl Library {
         if self.job.is_some() { return; }
         let Some((path, root)) = self.pending_imports.pop_front() else { return; };
         self.start(JobKind::Import, move || {
-            let (id, count) = import(&path, &root).with_context(|| path.display().to_string())?;
-            Ok(Completed::Import(id, count))
+            let (id, maps) = import(&path, &root).with_context(|| path.display().to_string())?;
+            Ok(Completed::Import(id, maps))
         });
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -363,12 +403,16 @@ impl Library {
                 self.prune_pictures();
                 self.prefetch();
             }
-            Ok(Completed::Import(id, count)) => {
-                if self.import_errors.is_empty() {
-                    let message = ta_ui::i18n::tf("Imported {n} maps. The map pack is now enabled for this profile.", &[("n", &count)]);
-                    self.notice = Some((message.clone(), false));
-                    self.feedback = Some((message, false));
+            Ok(Completed::Import(id, maps)) => {
+                // (The batch's first map is chosen once the maps are looked through again, and
+                // the batch's maps named together, its errors kept above them.)
+                if self.import_batch.is_empty() && let Some((stem, _)) = maps.first() {
+                    self.wanted = Some(Wanted::Imported { layer: id.clone(), stem: stem.clone() });
                 }
+                self.import_batch.extend(maps.into_iter().map(|(_, title)| title));
+                let message = imported_message(&self.import_batch);
+                self.notice = Some((message.clone(), false));
+                self.feedback = Some(if self.import_errors.is_empty() { (message, false) } else { (format!("{}\n{message}", self.import_errors.join("\n")), true) });
                 self.imported.push_back(id); self.needs_scan = true;
             }
             Err(error) => self.failed(job.kind, error),
@@ -382,7 +426,10 @@ impl Library {
                 // Keep a batch's errors visible even when later files succeed. The
                 // queue is bounded; repeated overflow drops do not grow this report.
                 if self.import_errors.len() <= MAX_QUEUED_IMPORTS && !self.import_errors.contains(&error) { self.import_errors.push(error.clone()); }
-                self.feedback = Some((self.import_errors.join("\n"), true));
+                // (The maps the batch has brought in so far still named under them.)
+                let mut told = self.import_errors.join("\n");
+                if !self.import_batch.is_empty() { told = format!("{told}\n{}", imported_message(&self.import_batch)); }
+                self.feedback = Some((told, true));
                 self.notice = Some((error, true));
             }
             JobKind::Scan => {
@@ -507,16 +554,17 @@ impl Library {
             Sort::Recent => visible.sort_by_cached_key(|index| (std::cmp::Reverse(self.last_played(&entries[*index])), name(index))),
             Sort::Source => visible.sort_by_cached_key(|index| (entries[*index].source.to_lowercase(), name(index))),
         }
-        // The favourites first, then TA Reborn's own maps, each in the order chosen.
+        // The favourites first, then TA Reborn's own maps, the campaigns' missions last, each in
+        // the order chosen.
         visible.sort_by_key(|index| entries[*index].group(preferences));
         self.visible = Some((stamp, visible.clone()));
         visible
     }
 
     /// How many of `visible` (in [`Library::visible`]'s order) each section holds: the
-    /// favourites, TA Reborn's maps, the rest.
-    pub fn groups(&self, visible: &[usize], preferences: &ta_config::maps::Maps) -> [usize; 3] {
-        let mut counts = [0; 3];
+    /// favourites, TA Reborn's maps, the rest for battles, the campaigns' missions.
+    pub fn groups(&self, visible: &[usize], preferences: &ta_config::maps::Maps) -> [usize; 4] {
+        let mut counts = [0; 4];
         for index in visible {
             counts[self.catalogue.entries[*index].group(preferences) as usize] += 1;
         }
@@ -540,10 +588,63 @@ impl Library {
         let others: Vec<usize> = pool.iter().copied().filter(|index| self.catalogue.entries[*index].key != self.selected).collect();
         let pool = if others.is_empty() { pool } else { others };
         if pool.is_empty() { return; }
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
-        let pick = pool[(seed ^ (seed >> 29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize % pool.len()];
+        let pick = pool[random(pool.len())];
         self.selected = self.catalogue.entries[pick].key.clone();
         self.reveal_selected = Some(self.selected.clone());
+    }
+
+    /// SURPRISE ME: one of the favourites that can be played, chosen at random, else any map
+    /// for battles (whatever the filters show), chosen and brought into view; its key, if there
+    /// is one at all.
+    pub fn surprise(&mut self, preferences: &ta_config::maps::Maps) -> Option<String> {
+        let playable: Vec<&Entry> = self.catalogue.entries.iter().filter(|entry| entry.available(preferences)).collect();
+        let favourites: Vec<&Entry> = playable.iter().copied().filter(|entry| preferences.is_favourite(&entry.stem)).collect();
+        let pool = if favourites.is_empty() { playable } else { favourites };
+        let key = pool.get(random(pool.len().max(1)))?.key.clone();
+        self.choose(key.clone(), preferences);
+        Some(key)
+    }
+
+    /// Chooses the map `key` and brings it into view: the filters that would hide it are cleared.
+    pub fn choose(&mut self, key: String, preferences: &ta_config::maps::Maps) {
+        if !self.visible(preferences).iter().any(|&at| self.catalogue.entries[at].key == key) { self.clear_filters(); }
+        self.selected = key.clone();
+        self.reveal_selected = Some(key);
+    }
+
+    /// Every map shown again: no search, no filter (the order and the view kept).
+    pub fn clear_filters(&mut self) {
+        self.query.clear();
+        self.filter = Filter::All;
+        self.source.clear();
+        self.players = Players::Any;
+        self.size = Size::Any;
+        self.world.clear();
+        self.favourites = false;
+    }
+
+    /// Whether any search or filter leaves maps out.
+    pub fn filtered(&self) -> bool {
+        !self.query.is_empty() || self.filter != Filter::All || !self.source.is_empty() || self.players != Players::Any
+            || self.size != Size::Any || !self.world.is_empty() || self.favourites
+    }
+
+    /// The map named `name` (its file's name or its title), to choose once the library has it.
+    pub fn want(&mut self, name: &str) { self.wanted = Some(Wanted::Named(name.trim().to_string())); }
+
+    /// Chooses the map waited for (the first of an import, one named), once the maps have been
+    /// looked through again, bringing it into view.
+    pub fn choose_wanted(&mut self, preferences: &ta_config::maps::Maps) {
+        if self.wanted.is_none() || self.loaded_for.is_none() || self.needs_scan || self.busy() { return; }
+        let found = self.catalogue.entries.iter().find(|entry| match self.wanted.as_ref() {
+            Some(Wanted::Imported { layer, stem }) => entry.layer == *layer && entry.stem.eq_ignore_ascii_case(stem),
+            Some(Wanted::Named(name)) => entry.stem.eq_ignore_ascii_case(name) || entry.title.eq_ignore_ascii_case(name) || entry.key == *name,
+            None => false,
+        }).map(|entry| entry.key.clone());
+        self.wanted = None;
+        if let Some(key) = found {
+            self.choose(key, preferences);
+        }
     }
 
     /// The card picture of the catalogue's map `index`, asked for if it is not made yet; and
@@ -594,6 +695,23 @@ impl Drop for Library {
 /// What a map's card picture is cached under (its terrain's identity and the picture's size).
 fn card_cache_key(picture: &str) -> String { format!("{picture}|{CARD_SIDE}") }
 
+/// A number below `below` (more than nought), drawn from the clock: a choice made at random for
+/// the player (RANDOM, SURPRISE ME), never in a battle.
+fn random(below: usize) -> usize {
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
+    (seed ^ (seed >> 29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize % below.max(1)
+}
+
+/// What an import brought in, by name: one map, or a few, or how many.
+fn imported_message(maps: &[String]) -> String {
+    use ta_ui::i18n::tf;
+    match maps {
+        [one] => tf("{map} is imported.", &[("map", one)]),
+        few if few.len() <= 4 => tf("{maps} are imported.", &[("maps", &crate::pages::listed(few))]),
+        many => tf("{n} maps are imported: {maps} and more.", &[("n", &many.len()), ("maps", &crate::pages::listed(&many[..3]))]),
+    }
+}
+
 /// A map's name as a battle records it, in lower case without its folder or extension.
 fn normal_stem(map: &str) -> String {
     let map = map.trim().replace('\\', "/").to_ascii_lowercase();
@@ -639,7 +757,17 @@ fn accepts(entry: &Entry, preferences: &ta_config::maps::Maps, query: &str, filt
         Filter::Unavailable => !available && !entry.campaign,
         Filter::Campaign => entry.campaign,
     };
-    shown && (query.is_empty() || query.split_whitespace().all(|word| entry.search.contains(word)))
+    shown && (query.is_empty() || query.split_whitespace().all(|word| begins_a_word(&entry.search, word)))
+}
+
+/// Whether `word` begins a word of `text` (both in lower case): "for" finds "forest", "ore" does
+/// not. In writing without spaces between its words (Chinese, Japanese), anywhere.
+fn begins_a_word(text: &str, word: &str) -> bool {
+    let unspaced = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}');
+    text.match_indices(word).any(|(at, _)| {
+        text[..at].chars().next_back().is_none_or(|before| !before.is_alphanumeric() || unspaced(before))
+            || word.chars().next().is_some_and(unspaced)
+    })
 }
 
 /// Whether `entry` passes the status filter, the source and the search (the other filters
@@ -691,6 +819,7 @@ fn mount(vfs: &mut Vfs, info: &ModInfo) -> Result<()> {
 pub fn scan(request: Request) -> Result<Catalogue> {
     let mut out = Catalogue::default();
     let mut sources = Vec::new();
+    let user_mods = request.user_mods.as_deref().and_then(|folder| std::fs::canonicalize(folder).ok());
     // What the game plays with, mounted as the game mounts it: the install less the archives the
     // mods on replace, Reborn's own maps, the mods (all of them, or none if one does not read).
     let game = ta_vfs::mods::mount_enabled(request.game_dir.as_deref(), request.builtin.as_deref(), &request.enabled, &request.mods);
@@ -744,7 +873,8 @@ pub fn scan(request: Request) -> Result<Catalogue> {
         for path in vfs.list("maps", Some("tnt"), false) {
             let stem = path.trim_start_matches("maps/").trim_end_matches(".tnt").to_string();
             let Some(origin) = vfs.origin(&path) else { continue; };
-            let shadowed = active && effective.origin(&path).is_some_and(|winner| winner.layer != origin.layer);
+            let winner = effective.origin(&path).map(|winner| winner.layer.clone());
+            let shadowed = active && winner.as_ref().is_some_and(|winner| *winner != origin.layer);
             // An enabled mod can replace only an OTA or the shared palette. Active
             // terrain must describe and preview the same layered data the game loads;
             // disabled/overridden versions remain inspectable as their own source.
@@ -757,9 +887,9 @@ pub fn scan(request: Request) -> Result<Catalogue> {
             let listed = info.schemas.first().map_or(0, |schema| schema.start_positions.len());
             let designed = info.num_players.split(|c: char| !c.is_ascii_digit()).filter_map(|number| number.parse::<usize>().ok()).max();
             let players = designed.map_or(listed, |count| count.min(listed));
-            let campaign_name = campaigns.get(&stem);
-            let campaign = campaign_name.is_some() || is_campaign(&stem);
-            let title = map_title(&info.name, campaign_name.map(String::as_str), &stem);
+            let mission = campaigns.get(&stem);
+            let campaign = mission.is_some() || is_campaign(&stem);
+            let title = map_title(&info.name, mission.map(|(name, _)| name.as_str()), &stem);
             let (palette, palette_id) = if active && !shadowed { shared.clone() } else { own.clone().unwrap_or_else(|| shared.clone()) };
             let picture = format!("{}|{stem}|{}|{}|{palette_id}|v{PICTURE_VERSION}", origin.layer, origin.path.display(), file_stamp(&origin.path, &path));
             let starts = info.schemas.first().map_or_else(Vec::new, |schema| schema.start_positions.iter().take(players).map(|(_, x, z)| (*x, *z)).collect());
@@ -775,29 +905,47 @@ pub fn scan(request: Request) -> Result<Catalogue> {
                 _ => source.clone(),
             };
             let search = [title.as_str(), info.description.as_str(), info.planet.as_str(), source.as_str(), stem.as_str(), ta_ui::i18n::t(map_origin.name()), map_origin.name()].map(|text| text.to_lowercase()).join("\n");
+            // (One of the player's own: the map editor's save in their mods folder.)
+            let own = origin.layer.starts_with("map-") && user_mods.is_some()
+                && origin.path.parent().and_then(|folder| std::fs::canonicalize(folder).ok()) == user_mods
+                && editor_made(&origin.path, &origin.layer, &stem);
             out.entries.push(Entry {
                 key: ta_config::maps::Maps::key(&origin.layer, &stem),
                 typed: typed_size(&info.size).or_else(|| typed_size(&info.description)),
                 blurb: ta_data::map::blurb(&info.description),
                 title, stem, planet: info.planet, size: info.size, starts,
                 players, source, origin: map_origin, layer: origin.layer.clone(), path: origin.path.clone(),
-                active, shadowed, campaign, min_wind: info.min_wind, max_wind: info.max_wind, tidal: info.tidal_strength,
+                active, shadowed, replaced_by: winner.filter(|_| shadowed), campaign, campaign_of: mission.map(|(_, campaign)| campaign.clone()),
+                own, namesake: false, min_wind: info.min_wind, max_wind: info.max_wind, tidal: info.tidal_strength,
                 gravity: info.gravity, lava: info.lava_world, water_damage: if info.water_does_damage { info.water_damage.max(0.0) } else { 0.0 },
                 picture, unreadable: None, palette, search, vfs: assets.clone(),
             });
         }
     }
     out.entries.sort_by_cached_key(|entry| (entry.title.to_lowercase(), entry.source.to_lowercase()));
+    // (Maps of one name from more than one source: each tells its source with its name.)
+    for at in 0..out.entries.len() {
+        let title = out.entries[at].title.to_lowercase();
+        let near = |other: usize| out.entries.get(other).is_some_and(|entry| entry.title.to_lowercase() == title);
+        out.entries[at].namesake = near(at + 1) || at.checked_sub(1).is_some_and(near);
+    }
     Ok(out)
 }
 
-fn campaign_maps(vfs: &Vfs) -> BTreeMap<String, String> {
+/// Whether the map `stem` of the mod folder `dir` (the mod `id`) is one the map editor saved, as
+/// the editor itself knows its own (`ta_vfs::package::editor_made`, the rule its saves follow).
+fn editor_made(dir: &Path, id: &str, stem: &str) -> bool {
+    ta_vfs::package::editor_made(dir, id, stem)
+}
+
+/// The campaigns' maps, by stem: the mission's name, and its campaign's id.
+fn campaign_maps(vfs: &Vfs) -> BTreeMap<String, (String, String)> {
     let mut maps = BTreeMap::new();
     for campaign in ta_data::mission::campaigns(vfs) {
         for mission in campaign.missions {
             let file = ta_vfs::normalize(&mission.file);
             let stem = file.trim_start_matches("maps/").trim_end_matches(".ota").to_string();
-            let name = maps.entry(stem).or_insert_with(String::new);
+            let (name, _) = maps.entry(stem).or_insert_with(|| (String::new(), campaign.id.clone()));
             if usable_title(name).is_none() { *name = mission.name; }
         }
     }
@@ -908,7 +1056,7 @@ mod import_errors {
         WORKSPACE_LINK, NO_WORKSPACE, TOO_MANY_FILES, UNSAFE_PATH];
 }
 
-pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, usize)> {
+pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, ImportedMaps)> {
     use ta_ui::i18n::t;
     let metadata = std::fs::symlink_metadata(path).context(t(import_errors::OPENING))?;
     ensure!(metadata.is_file() && !is_link(&metadata), "{}", t(import_errors::ORDINARY_FILE));
@@ -939,7 +1087,8 @@ pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, usize)> {
     install_map_data(&vfs, mods_dir, &workspace.0, path.file_stem().and_then(|name| name.to_str()).unwrap_or("Map pack"))
 }
 
-fn install_map_data(vfs: &Vfs, mods_dir: &Path, workspace: &Path, name: &str) -> Result<(String, usize)> {
+/// Installs the maps of `vfs` as a map pack: its id, and its maps (by stem and name, in order).
+fn install_map_data(vfs: &Vfs, mods_dir: &Path, workspace: &Path, name: &str) -> Result<(String, ImportedMaps)> {
     use ta_ui::i18n::{t, tf};
     // The archive containers and readmes themselves are not game data. Root files
     // and documentation are never installed, including any bundled executables.
@@ -976,7 +1125,14 @@ fn install_map_data(vfs: &Vfs, mods_dir: &Path, workspace: &Path, name: &str) ->
     // The existing package transaction validates paths, locks the pack, stages files,
     // and rolls back a failed replacement. Only the private copy is moved.
     package::install(&package::plan(&payload)?, &manifest, mods_dir)?;
-    Ok((id, maps.len()))
+    // (Named as the library names them: by their own name, else by their file's.)
+    let named = maps.iter().map(|path| {
+        let stem = path.trim_start_matches("maps/").trim_end_matches(".tnt").to_string();
+        let info = ta_data::MapInfo::from_ota(&tdf::parse_bytes(&vfs.read_opt(&format!("maps/{stem}.ota")).unwrap_or_default()));
+        let title = map_title(&info.name, None, &stem);
+        (stem, title)
+    }).collect();
+    Ok((id, named))
 }
 
 #[cfg(test)]
@@ -1011,7 +1167,7 @@ pub(crate) mod tests {
         }
     }
     impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
-    fn terrain() -> Vec<u8> {
+    pub(crate) fn terrain() -> Vec<u8> {
         let width = 16;
         let height = 16;
         TntMap { width, height, sea_level: 0, tiles: vec![Box::new([12; 1024])], tile_map: vec![0; (width * height / 4) as usize],
@@ -1024,7 +1180,9 @@ pub(crate) mod tests {
         write_map_archive_named(path, "moon");
     }
     fn write_map_archive_named(path: &Path, stem: &str) {
-        let files = [(format!("maps/{stem}.tnt"), terrain()), (format!("maps/{stem}.ota"), b"[GlobalHeader]{missionname=Moon;numplayers=2;[Schema 0]{[specials]{[special0]{specialwhat=StartPos1;}[special1]{specialwhat=StartPos2;}}}}".to_vec())];
+        // (Named after its file: "moon" is Moon.)
+        let title = map_title("", None, stem);
+        let files = [(format!("maps/{stem}.tnt"), terrain()), (format!("maps/{stem}.ota"), format!("[GlobalHeader]{{missionname={title};numplayers=2;[Schema 0]{{[specials]{{[special0]{{specialwhat=StartPos1;}}[special1]{{specialwhat=StartPos2;}}}}}}}}").into_bytes())];
         let directory_end = 28 + files.len() * 9 + files.iter().map(|(name, _)| name.len() + 1 + 9).sum::<usize>();
         let mut bytes = vec![0u8; directory_end];
         fn put(bytes: &mut [u8], at: usize, value: usize) { bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes()); }
@@ -1054,7 +1212,7 @@ pub(crate) mod tests {
         let source = root.join("source");
         map(&source, "coast", "Coast");
         map(&source, "moon", "Moon Base");
-        scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap()
+        scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap()
     }
     fn info(root: PathBuf, id: &str) -> ModInfo {
         ModInfo { path: root, kind: ModKind::Directory, manifest: ModManifest {
@@ -1080,7 +1238,7 @@ pub(crate) mod tests {
         // (The pack as an import makes it, named so: another mod of its id keeps its own name.)
         let mut made = info(pack, "map-pack-supreme-commander");
         made.manifest.name = "Supreme Commander maps".into();
-        let catalogue = scan(Request { game_dir: Some(base), builtin: None, mods: vec![made], enabled: vec!["map-pack-supreme-commander".into()] }).unwrap();
+        let catalogue = scan(Request { game_dir: Some(base), builtin: None, mods: vec![made], enabled: vec!["map-pack-supreme-commander".into()], user_mods: None }).unwrap();
         let of = |stem: &str| catalogue.entries.iter().find(|entry| entry.stem == stem).map(|entry| (entry.origin, entry.source.clone(), entry.ribbon())).unwrap();
         assert_eq!(of("coast"), (Origin::TotalAnnihilation, "Total Annihilation".into(), None));
         assert_eq!(of("lakes"), (Origin::CoreContingency, "Core Contingency".into(), None));
@@ -1100,7 +1258,7 @@ pub(crate) mod tests {
         let active = temp.0.join("active"); let disabled = temp.0.join("disabled");
         map(&base, "Coast", "Original Coast"); map(&base, "ac1", "First Mission");
         map(&builtin, "Reborn", "Reborn Terrain"); map(&active, "Coast", "Modified Coast"); map(&disabled, "Moon", "Silent Moon");
-        let catalogue = scan(Request { game_dir: Some(base), builtin: Some(builtin), mods: vec![info(active, "active"), info(disabled, "disabled")], enabled: vec!["active".into()] }).unwrap();
+        let catalogue = scan(Request { game_dir: Some(base), builtin: Some(builtin), mods: vec![info(active, "active"), info(disabled, "disabled")], enabled: vec!["active".into()], user_mods: None }).unwrap();
         assert_eq!(catalogue.entries.len(), 5);
         let find = |layer: &str, stem: &str| catalogue.entries.iter().find(|entry| entry.layer == layer && entry.stem == stem).unwrap();
         assert!(find("base", "coast").shadowed);
@@ -1124,6 +1282,114 @@ pub(crate) mod tests {
         assert!(!matches(find("disabled", "moon"), &preferences, "moon", Filter::Available, ""));
     }
 
+    /// A search finds words by their beginning: "ore" is no word of "Dark Forest"'s, "for" begins
+    /// one; in writing without spaces between its words, anywhere.
+    #[test]
+    fn a_search_finds_words_by_their_beginning() {
+        assert!(begins_a_word("dark forest", "for") && !begins_a_word("dark forest", "ore"));
+        assert!(begins_a_word("10: cool down", "cool") && begins_a_word("10: cool down", "10"));
+        assert!(begins_a_word("seton's clutch", "clutch") && begins_a_word("coast to coast\ntotal annihilation", "anni"));
+        assert!(begins_a_word("砂漠の嵐", "の嵐"), "no spaces between the words: anywhere");
+        let temp = Temp::new(); let source = temp.0.join("source");
+        map(&source, "forest", "Dark Forest"); map(&source, "ore", "Ore Fields"); map(&source, "core", "Core Prime");
+        let catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
+        let preferences = ta_config::maps::Maps::default();
+        let found = |query: &str| catalogue.entries.iter().filter(|entry| matches(entry, &preferences, query, Filter::All, "")).map(|entry| entry.title.clone()).collect::<Vec<_>>();
+        assert_eq!(found("ore"), ["Ore Fields"], "not Dark Forest's nor Core Prime's");
+        assert_eq!(found("dark for"), ["Dark Forest"]);
+        assert_eq!(found("ORE fi"), ["Ore Fields"]);
+    }
+
+    /// The library opens on the maps for battles: the campaigns' missions after them, under their
+    /// own heading (a favourite one with the favourites); the CAMPAIGN filter shows them alone.
+    #[test]
+    fn campaign_missions_come_after_the_maps_for_battles() {
+        let temp = Temp::new();
+        let base = temp.0.join("base"); let builtin = temp.0.join("builtin");
+        map(&base, "ac01", "10: Cool Down"); map(&base, "ac02", "11: Ice Cold"); map(&base, "zinc", "Zinc Flats");
+        map(&builtin, "reborn", "Reborn Terrain");
+        let mut library = Library::default();
+        library.catalogue = scan(Request { game_dir: Some(base), builtin: Some(builtin), mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
+        let mut preferences = ta_config::maps::Maps::default();
+        let titles = |library: &mut Library, preferences: &ta_config::maps::Maps| library.visible(preferences).into_iter().map(|index| library.catalogue.entries[index].title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&mut library, &preferences), ["Reborn Terrain", "Zinc Flats", "10: Cool Down", "11: Ice Cold"]);
+        let visible = library.visible(&preferences);
+        assert_eq!(library.groups(&visible, &preferences), [0, 1, 1, 2]);
+        preferences.set_favourite("ac02", true);
+        assert_eq!(titles(&mut library, &preferences)[0], "11: Ice Cold", "a favourite mission is a favourite");
+        library.filter = Filter::Campaign;
+        assert_eq!(titles(&mut library, &preferences), ["11: Ice Cold", "10: Cool Down"]);
+    }
+
+    /// Maps of one name from two sources each tell where they come from; the one the game does not
+    /// play knows which source's it plays.
+    #[test]
+    fn maps_of_one_name_are_told_apart() {
+        let temp = Temp::new();
+        let base = temp.0.join("base"); let remix = temp.0.join("remix");
+        map(&base, "Mossvale", "Mossvale"); map(&base, "Moon", "Moon Base"); map(&remix, "Mossvale", "Mossvale");
+        let catalogue = scan(Request { game_dir: Some(base), builtin: None, mods: vec![info(remix, "remix")], enabled: vec!["remix".into()], user_mods: None }).unwrap();
+        let find = |layer: &str, stem: &str| catalogue.entries.iter().find(|entry| entry.layer == layer && entry.stem == stem).unwrap();
+        assert!(find("base", "mossvale").namesake && find("remix", "mossvale").namesake);
+        assert!(!find("base", "moon").namesake);
+        assert_eq!((find("base", "mossvale").shadowed, find("base", "mossvale").replaced_by.as_deref()), (true, Some("remix")));
+        assert_eq!(find("remix", "mossvale").replaced_by, None);
+    }
+
+    /// A map the player made in the map editor is theirs: its mod in their mods folder, written
+    /// by the editor, under the id the editor gives it. Not an imported pack, nor the editor's
+    /// folder under another id, nor anything outside their folder.
+    #[test]
+    fn the_players_own_maps_are_the_editors_in_their_mods_folder() {
+        let temp = Temp::new();
+        let mods = temp.0.join("mods");
+        let manifest = |dir: &Path, text: &str| std::fs::write(dir.join("mod.toml"), text).unwrap();
+        let own = mods.join("Ridgeback"); map(&own, "Ridgeback", "Ridgeback");
+        manifest(&own, "# Written by the TA Reborn map editor.\nid = \"map-ridgeback-a1d62ec2d7a0f9ad\"\nname = \"Ridgeback (map)\"\n");
+        let older = mods.join("Old Ridge"); map(&older, "Old Ridge", "Old Ridge");
+        manifest(&older, "# Written by the TA Reborn map editor.\nid = \"map-old-ridge\"\nname = \"Old Ridge (map)\"\n");
+        let other = mods.join("Copied"); map(&other, "Copied", "Copied");
+        manifest(&other, "# Written by the TA Reborn map editor.\nid = \"map-something-else\"\nname = \"Copied (map)\"\n");
+        let pack = mods.join("map-pack-moon"); map(&pack, "Moon", "Moon");
+        manifest(&pack, "id = \"map-pack-moon\"\nname = \"Moon pack\"\n");
+        let (found, errors) = ta_vfs::mods::scan(&mods);
+        assert!(errors.is_empty(), "{errors:?}");
+        let enabled: Vec<String> = found.iter().map(|info| info.manifest.id.clone()).collect();
+        let request = Request { game_dir: None, builtin: None, mods: found, enabled, user_mods: Some(mods.clone()) };
+        let catalogue = scan(request.clone()).unwrap();
+        let own_of = |catalogue: &Catalogue, stem: &str| catalogue.entries.iter().find(|entry| entry.stem == stem).map(|entry| (entry.own, entry.removable())).unwrap();
+        assert_eq!(own_of(&catalogue, "ridgeback"), (true, true));
+        assert_eq!(own_of(&catalogue, "old ridge"), (true, true), "the editor's older ids are its own too");
+        assert_eq!(own_of(&catalogue, "copied"), (false, false), "another map's id: the editor would not save over it");
+        assert_eq!(own_of(&catalogue, "moon"), (false, true), "a pack is removed, not the player's own");
+        let elsewhere = scan(Request { user_mods: Some(temp.0.join("another")), ..request }).unwrap();
+        assert_eq!(own_of(&elsewhere, "ridgeback"), (false, false), "not in the player's own folder");
+    }
+
+    /// SURPRISE ME: one of the favourites that can be played, else any map for battles, whatever
+    /// the filters show (cleared to show it); nothing with no map to play.
+    #[test]
+    fn surprise_me_takes_a_favourite_else_any_map_for_battles() {
+        let temp = Temp::new(); let source = temp.0.join("source");
+        map(&source, "coast", "Coast"); map(&source, "moon", "Moon Base"); map(&source, "ac1", "First Mission");
+        let mut library = Library::default();
+        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
+        let mut preferences = ta_config::maps::Maps::default();
+        for _ in 0..6 {
+            let key = library.surprise(&preferences).unwrap();
+            assert!(key.ends_with("|coast") || key.ends_with("|moon"), "{key}");
+            assert_eq!(library.selected, key);
+        }
+        preferences.set_favourite("moon", true);
+        preferences.set_favourite("ac1", true);
+        library.query = "first".into();
+        for _ in 0..6 { assert!(library.surprise(&preferences).unwrap().ends_with("|moon"), "the favourite that can be played"); }
+        assert!(library.query.is_empty() && library.take_selection_to_reveal().is_some(), "shown, the search cleared");
+        preferences.set_enabled("base", "moon", false);
+        preferences.set_enabled("base", "coast", false);
+        assert_eq!(library.surprise(&preferences), None, "none to play");
+    }
+
     #[test]
     fn favourites_come_first_then_reborn_maps_then_the_rest() {
         let temp = Temp::new();
@@ -1131,7 +1397,7 @@ pub(crate) mod tests {
         map(&base, "aardvark", "Aardvark Run"); map(&base, "zinc", "Zinc Flats"); map(&base, "moon", "Moon Base");
         map(&builtin, "reborn", "Reborn Terrain"); map(&builtin, "highland", "Highland Rift");
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: Some(base), builtin: Some(builtin), mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        library.catalogue = scan(Request { game_dir: Some(base), builtin: Some(builtin), mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let mut preferences = ta_config::maps::Maps::default();
         preferences.set_favourite("zinc", true);
         preferences.set_favourite("reborn", true);
@@ -1139,7 +1405,7 @@ pub(crate) mod tests {
         let titles: Vec<&str> = visible.iter().map(|&index| library.catalogue.entries[index].title.as_str()).collect();
         // Each section in the order chosen (by name): a favourite of Reborn's own is a favourite.
         assert_eq!(titles, ["Reborn Terrain", "Zinc Flats", "Highland Rift", "Aardvark Run", "Moon Base"]);
-        assert_eq!(library.groups(&visible, &preferences), [2, 1, 2]);
+        assert_eq!(library.groups(&visible, &preferences), [2, 1, 2, 0]);
         assert!(library.catalogue.entries[visible[2]].reborn() && !library.catalogue.entries[visible[3]].reborn());
         // The first featured map is the one chosen when nothing is.
         library.reconcile_selection(&preferences);
@@ -1156,7 +1422,7 @@ pub(crate) mod tests {
             .replace("[special1]{specialwhat=StartPos2;XPos=128;ZPos=128;}", "[special1]{specialwhat=StartPos2;XPos=128;ZPos=128;} [special2]{specialwhat=StartPos3;} [special3]{specialwhat=StartPos4;}")).unwrap();
         std::fs::write(ota("duel"), std::fs::read_to_string(ota("duel")).unwrap().replace("numplayers=2,3,4;", "numplayers=2; size=6 x 6;")).unwrap();
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let mut preferences = ta_config::maps::Maps::default();
         let titles = |library: &mut Library, preferences: &ta_config::maps::Maps| library.visible(preferences).into_iter()
             .map(|index| library.catalogue.entries[index].title.clone()).collect::<Vec<_>>();
@@ -1208,7 +1474,7 @@ pub(crate) mod tests {
     #[test]
     fn map_pictures_are_drawn_from_the_terrain_and_kept_with_its_size() {
         let temp = Temp::new(); let source = temp.0.join("source"); map(&source, "moon", "Moon");
-        let catalogue = scan(Request { game_dir: Some(source.clone()), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        let catalogue = scan(Request { game_dir: Some(source.clone()), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let entry = &catalogue.entries[0];
         let cache = temp.0.join("cache");
         let made = make_picture(entry, Some(cache.clone()), 64)().unwrap();
@@ -1234,7 +1500,7 @@ pub(crate) mod tests {
         map(&source, "coast", "Coast"); map(&source, "broken", "Broken Map");
         std::fs::write(source.join("maps/broken.tnt"), b"broken").unwrap();
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let preferences = ta_config::maps::Maps::default();
         let find = |library: &Library, stem: &str| library.catalogue.entries.iter().find(|entry| entry.stem == stem).unwrap().clone();
         assert!(find(&library, "broken").available(&preferences), "nothing known of its terrain yet");
@@ -1281,7 +1547,7 @@ pub(crate) mod tests {
         std::fs::File::options().write(true).open(&abandoned).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
         let mut library = Library::default();
         library.cache = Some(cache.clone());
-        library.scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() });
+        library.scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None });
         let ctx = egui::Context::default();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while (library.busy() || !library.thumbs.idle()) && std::time::Instant::now() < until {
@@ -1321,7 +1587,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_mod_order_does_not_advertise_unmounted_maps() {
         let temp = Temp::new(); let source = temp.0.join("source"); map(&source, "Moon", "Moon");
-        let catalogue = scan(Request { game_dir: None, builtin: None, mods: vec![info(source, "source")], enabled: vec!["missing".into(), "source".into()] }).unwrap();
+        let catalogue = scan(Request { game_dir: None, builtin: None, mods: vec![info(source, "source")], enabled: vec!["missing".into(), "source".into()], user_mods: None }).unwrap();
         assert!(!catalogue.warnings.is_empty());
         assert!(!catalogue.entries[0].active);
     }
@@ -1339,7 +1605,7 @@ pub(crate) mod tests {
             std::fs::write(root.join("palettes/palette.pal"), palette).unwrap();
         }
         let catalogue = scan(Request { game_dir: Some(base), builtin: None,
-            mods: vec![info(patch, "patch"), info(disabled, "disabled")], enabled: vec!["patch".into()] }).unwrap();
+            mods: vec![info(patch, "patch"), info(disabled, "disabled")], enabled: vec!["patch".into()], user_mods: None }).unwrap();
         let active = catalogue.entries.iter().find(|entry| entry.layer == "base").unwrap();
         assert_eq!(active.title, "Patched Moon", "an OTA-only patch changes the playable map's metadata");
         assert_eq!(active.players, 1);
@@ -1362,12 +1628,13 @@ pub(crate) mod tests {
         std::fs::write(base.join("camps/story.tdf"),
             "[HEADER]{campaignside=CORE;}[MISSION0]{missionfile=Rainforest Construction.OTA;missionname=Rainforest Construction;}[MISSION1]{missionfile=EXP1AC01.ota;missionname=A New Beginning;}").unwrap();
         let catalogue = scan(Request { game_dir: Some(base), builtin: None,
-            mods: vec![info(disabled, "disabled")], enabled: Vec::new() }).unwrap();
+            mods: vec![info(disabled, "disabled")], enabled: Vec::new(), user_mods: None }).unwrap();
         assert_eq!(catalogue.entries.len(), 5, "placeholder metadata must not remove terrain from the library");
         let find = |layer: &str, stem: &str| catalogue.entries.iter().find(|entry| entry.layer == layer && entry.stem == stem).unwrap();
         assert_eq!(find("base", "rainforest construction").title, "Rainforest Construction");
         assert!(find("base", "rainforest construction").campaign, "Battle Tactics uses descriptive filenames, not campaign prefixes");
         assert_eq!(find("base", "exp1ac01").title, "A New Beginning");
+        assert_eq!(find("base", "exp1ac01").campaign_of.as_deref(), Some("story"), "its campaign, to open on");
         assert_eq!(find("base", "unlabelled valley").title, "Unlabelled Valley");
         assert_eq!(find("base", "question mark").title, "Where to now?", "real titles may contain question marks");
         assert!(!find("disabled", "rainforest construction").campaign, "disabled versions use their own campaign metadata");
@@ -1386,7 +1653,7 @@ pub(crate) mod tests {
         let mut preferences = ta_config::maps::Maps::default();
         preferences.set_enabled("base", "coast", false);
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         library.reconcile_selection(&preferences);
         assert!(library.selected.ends_with("|moon"), "default selection skips editor-only, deactivated and campaign maps");
         library.selected = ta_config::maps::Maps::key("base", "editor");
@@ -1405,7 +1672,7 @@ pub(crate) mod tests {
         let temp = Temp::new(); let source = temp.0.join("source");
         map(&source, "Moon", "Moon"); map(&source, "ac1", "First Mission");
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let preferences = ta_config::maps::Maps::default();
         library.reconcile_selection(&preferences);
         library.filter = Filter::Campaign; library.reconcile_selection(&preferences);
@@ -1422,7 +1689,7 @@ pub(crate) mod tests {
         let temp = Temp::new(); let source = temp.0.join("source");
         map(&source, "coast", "Coast"); map(&source, "moon", "Silent Moon");
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        library.catalogue = scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let preferences = ta_config::maps::Maps::default();
         library.reconcile_selection(&preferences);
         assert_eq!(library.take_selection_to_reveal(), Some(library.selected.clone()));
@@ -1482,8 +1749,8 @@ pub(crate) mod tests {
         junction(&settings, &elsewhere);
         let archive = temp.0.join("moon.ufo");
         write_map_archive(&archive);
-        let (_, count) = import(&archive, &settings.join("mods")).expect("a settings folder behind a link imports maps");
-        assert_eq!(count, 1);
+        let (_, maps) = import(&archive, &settings.join("mods")).expect("a settings folder behind a link imports maps");
+        assert_eq!(maps.len(), 1);
         assert!(elsewhere.join("mods").is_dir(), "the pack is installed where the link leads");
         // (The launcher's own working folder made a link: refused, nothing written through it.)
         let outside = temp.0.join("outside");
@@ -1514,7 +1781,7 @@ name = \"Moon pack\"
         let (found, errors) = ta_vfs::mods::scan(&mods);
         assert!(errors.is_empty(), "{errors:?}");
         let mut library = Library::default();
-        library.catalogue = scan(Request { game_dir: None, builtin: None, mods: found, enabled: vec!["moonpack".into()] }).unwrap();
+        library.catalogue = scan(Request { game_dir: None, builtin: None, mods: found, enabled: vec!["moonpack".into()], user_mods: None }).unwrap();
         assert!(library.catalogue.entries.iter().any(|entry| entry.stem == "moon"));
         let aside = mods.join(".moonpack.old");
         assert!(std::fs::rename(&folder, &aside).is_err(), "the mounted archive keeps its folder where it is");
@@ -1545,8 +1812,8 @@ name = \"Moon pack\"
         let mut vfs = Vfs::new(); vfs.mount_mod_dir(&source, "import").unwrap();
         let mods = temp.0.join("mods");
         let work = Workspace::new(&temp.0.join("work")).unwrap();
-        let (id, count) = install_map_data(&vfs, &mods, &work.0, "My maps").unwrap();
-        assert_eq!(count, 1);
+        let (id, maps) = install_map_data(&vfs, &mods, &work.0, "My maps").unwrap();
+        assert_eq!(maps, [("moon".to_string(), "Moon".to_string())], "each map by its stem and its name");
         assert!(mods.join(&id).join("mod.toml").is_file());
         assert_eq!(std::fs::read(mods.join(&id).join("maps/moon.tnt")).unwrap(), bytes);
         assert_eq!(std::fs::read(source.join("maps/Moon.tnt")).unwrap(), bytes);
@@ -1617,7 +1884,23 @@ name = \"Moon pack\"
         assert_eq!(std::fs::read(second).unwrap(), originals[1]);
         let (message, error) = library.feedback.as_ref().unwrap();
         assert!(*error && message.contains("missing.ufo"), "later success must not hide an earlier file's failure");
+        assert!(message.ends_with("Moon and Mars are imported."), "the maps imported named together: {message}");
         assert!(!library.busy() && !library.importing());
+        // The batch's first map is chosen once the maps are looked through again, shown whatever
+        // the filters.
+        let (found, _) = ta_vfs::mods::scan(&root);
+        library.catalogue = scan(Request { game_dir: None, builtin: None, mods: found, enabled: imported.clone(), user_mods: None }).unwrap();
+        library.loaded_for = Some(String::new());
+        let preferences = ta_config::maps::Maps::default();
+        library.choose_wanted(&preferences);
+        assert!(library.selected.is_empty(), "not before the maps are looked through again");
+        library.needs_scan = false;
+        library.query = "mars".into();
+        library.choose_wanted(&preferences);
+        assert_eq!(library.selected, ta_config::maps::Maps::key(&imported[0], "moon"));
+        assert!(library.query.is_empty() && library.take_selection_to_reveal().is_some());
+        library.choose_wanted(&preferences);
+        assert!(library.take_selection_to_reveal().is_none(), "chosen once");
     }
 
     #[test]
@@ -1655,7 +1938,7 @@ name = \"Moon pack\"
     #[ignore = "reads the TA install"]
     fn typed_sizes_match_the_terrain() {
         let Some(game) = crate::detect::detect(None, false).install().map(|install| install.root.clone()) else { return };
-        let catalogue = scan(Request { game_dir: Some(game), builtin: None, mods: Vec::new(), enabled: Vec::new() }).unwrap();
+        let catalogue = scan(Request { game_dir: Some(game), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let (mut same, mut typed) = (0, 0);
         for entry in &catalogue.entries {
             let Some(said) = entry.typed else { continue };
