@@ -182,6 +182,27 @@ impl Unpacker {
         Ok(())
     }
 
+    /// The paths `archive` holds, by the tool's listing (files and folders alike, `/` between
+    /// folders, as the archive names them), read without unpacking anything: what a file dropped
+    /// on the launcher is can be told by them.
+    pub fn list(&self, archive: &Path) -> Result<Vec<String>, PackageError> {
+        let archive = std::fs::canonicalize(archive).map_err(io(archive))?;
+        let file = archive.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
+        let failed = |message: String| PackageError::Unpack { tool: self.name().into(), file: file.clone(), message };
+        // (Named as for unpacking, beside a folder of the system's own for passing files.)
+        let named = Named::new(self, &archive, &std::env::temp_dir().join(format!("ta-reborn-list-{}", std::process::id()))).map_err(io(&archive))?;
+        let output = self.command(&named, true).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| failed(e.to_string()))?;
+        if !output.status.success() {
+            return Err(failed(format!("listing ended with {}", output.status)));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let paths = text.lines().map(|line| line.trim_end_matches('\r'));
+        Ok(match self {
+            Unpacker::SevenZip(_) => paths.filter_map(|line| line.strip_prefix("Path = ")).map(|path| path.replace('\\', "/")).collect(),
+            Unpacker::Tar(_) => paths.filter(|line| !line.trim().is_empty()).map(|path| path.replace('\\', "/")).collect(),
+        })
+    }
+
     /// The tool's command, to list the archive's entries or to unpack it, given `named`.
     fn command(&self, named: &Named, list: bool) -> Command {
         let mut command = match self {
@@ -909,7 +930,7 @@ pub fn install(plan: &Plan, manifest: &ModManifest, mods_dir: &Path) -> Result<P
 /// pack's maps kept are linked into it, each counted whole.
 pub fn install_made(made: &Path, manifest: &ModManifest, mods_dir: &Path) -> Result<PathBuf, PackageError> {
     let plan = plan_within(made, usize::MAX, u64::MAX)?;
-    install_within(&plan, manifest, mods_dir, || Ok(()), usize::MAX, u64::MAX)
+    install_within(&plan, manifest, mods_dir, || Ok(()), usize::MAX, u64::MAX, false)
 }
 
 /// The folder of `mods_dir` the mod `id` is installed in: where that mod is already (the copy the
@@ -940,7 +961,80 @@ pub fn install_with_commit_guard<G>(
     mods_dir: &Path,
     before_commit: impl FnOnce() -> Result<G, PackageError>,
 ) -> Result<PathBuf, PackageError> {
-    install_within(plan, manifest, mods_dir, before_commit, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES)
+    install_within(plan, manifest, mods_dir, before_commit, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES, false)
+}
+
+/// [`install_with_commit_guard`], the version it replaces (an update's) kept as the mod's previous
+/// one ([`previous_version`]), in place of one kept before: the mod can be rolled back to it
+/// ([`roll_back`]) until its next update, or its removal ([`forget_previous`]).
+pub fn install_keeping_previous<G>(
+    plan: &Plan,
+    manifest: &ModManifest,
+    mods_dir: &Path,
+    before_commit: impl FnOnce() -> Result<G, PackageError>,
+) -> Result<PathBuf, PackageError> {
+    install_within(plan, manifest, mods_dir, before_commit, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES, true)
+}
+
+/// Where an update of the mod `id` keeps the version it replaced: hidden from discovery, as the
+/// installer's working folders are, and never a folder an install takes.
+fn previous_dir(mods_dir: &Path, id: &str) -> PathBuf {
+    mods_dir.join(format!(".{}.previous", id.to_lowercase()))
+}
+
+/// The version of the mod `id` an update in `mods_dir` set aside, when there is one: its folder,
+/// and its version as its manifest says (empty where it says none).
+pub fn previous_version(mods_dir: &Path, id: &str) -> Option<(PathBuf, String)> {
+    let previous = previous_dir(mods_dir, id);
+    let meta = std::fs::symlink_metadata(&previous).ok()?;
+    if crate::is_link(&meta) || !meta.is_dir() { return None; }
+    match crate::mods::read_mod(&previous) {
+        // (Its manifest names the mod; a version installed by hand may have none.)
+        Ok(Some(info)) if info.manifest.id == id.to_lowercase() || !crate::mods::manifest_path(&previous).exists() => {
+            let version = if crate::mods::manifest_path(&previous).exists() { info.manifest.version } else { String::new() };
+            Some((previous, version))
+        }
+        _ => None,
+    }
+}
+
+/// Puts the version of the mod `id` an update set aside ([`previous_version`]) back in place of
+/// the one installed now, which goes: moved out of the way at once, as a folder of no mod's that
+/// the caller deletes (the next start sweeps it away where it does not: [`recover`]). The mod's
+/// folder, and that one.
+pub fn roll_back(mods_dir: &Path, id: &str) -> Result<(PathBuf, PathBuf), PackageError> {
+    let id = id.to_lowercase();
+    let _transaction = lock_install(mods_dir, &id)?;
+    let (previous, _) = previous_version(mods_dir, &id).ok_or_else(|| PackageError::Unsafe(format!("{id} has no version set aside to go back to")))?;
+    let _publishing = lock_publication(mods_dir)?;
+    let target = crate::mods::scan(mods_dir).0.into_iter().find(|m| m.manifest.id == id && m.kind == crate::mods::ModKind::Directory)
+        .map(|m| m.path).ok_or_else(|| PackageError::Unsafe(format!("{id} is not installed as a folder in {}", mods_dir.display())))?;
+    // (The version installed now goes aside as an update's swap sets it aside, `.<id>.old`: where
+    // the two steps are stopped between, [`recover`] puts it back, the version kept to roll back to
+    // staying too. Under a trash name it was deleted, and the version kept with it, the mod then
+    // installed nowhere.)
+    let gone = mods_dir.join(format!(".{id}.old"));
+    if std::fs::symlink_metadata(&gone).is_ok() {
+        discard(mods_dir, &gone)?;
+    }
+    rename_patiently(&target, &gone).map_err(io(&target))?;
+    if let Err(error) = rename_patiently(&previous, &target) {
+        let _ = rename_patiently(&gone, &target);
+        return Err(io(&previous)(error));
+    }
+    #[cfg(unix)]
+    let _ = std::fs::File::open(mods_dir).and_then(|dir| dir.sync_all());
+    Ok((target, gone))
+}
+
+/// Discards the version of the mod `id` an update set aside, where there is one (the mod
+/// removed: nothing to go back to).
+pub fn forget_previous(mods_dir: &Path, id: &str) -> Result<(), PackageError> {
+    let previous = previous_dir(mods_dir, id);
+    match std::fs::symlink_metadata(&previous) {
+        Ok(meta) if !crate::is_link(&meta) && meta.is_dir() => discard(mods_dir, &previous),
+        _ => Ok(()),
+    }
 }
 
 /// [`install_with_commit_guard`], the content held to these limits ([`check_tree`]).
@@ -951,6 +1045,7 @@ fn install_within<G>(
     before_commit: impl FnOnce() -> Result<G, PackageError>,
     max_entries: usize,
     max_bytes: u64,
+    keep: bool,
 ) -> Result<PathBuf, PackageError> {
     // Discovery and profile settings use lower-case IDs. Publication, transaction locks
     // and the manifest must use that same identity even for callers constructing metadata.
@@ -1136,7 +1231,18 @@ fn install_within<G>(
     // (The swap itself on the disk too, where a folder can be flushed.)
     #[cfg(unix)]
     let _ = std::fs::File::open(mods_dir).and_then(|dir| dir.sync_all());
-    let _ = discard(mods_dir, &old);
+    // The version replaced kept as the mod's previous one where it is asked for (an older one kept
+    // before goes), else gone.
+    let replaced = old.exists();
+    let kept = keep && replaced && {
+        let previous = previous_dir(mods_dir, &manifest.id);
+        discard(mods_dir, &previous).is_ok() && rename_patiently(&old, &previous).is_ok()
+    };
+    if !kept {
+        let _ = discard(mods_dir, &old);
+        // (Replaced without being kept: a version kept before is not the one before this any more.)
+        if replaced { let _ = discard(mods_dir, &previous_dir(mods_dir, &manifest.id)); }
+    }
     Ok(target)
 }
 
@@ -1173,13 +1279,19 @@ pub(crate) const TRASH_PREFIX: &str = ".trash-";
 /// discards the copy of a map it replaced so too.)
 pub fn discard(mods_dir: &Path, path: &Path) -> Result<(), PackageError> {
     if std::fs::symlink_metadata(path).is_err() { return Ok(()); }
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let trash = mods_dir.join(format!("{TRASH_PREFIX}{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let trash = trash_path(mods_dir);
     rename_patiently(path, &trash).map_err(io(path))?;
     // (Best effort: what stays behind is swept away by the next start.)
     let _ = std::fs::remove_dir_all(&trash);
     Ok(())
+}
+
+/// A name in `mods_dir` for a version being discarded (`.trash-<pid>-<time>-<n>`): no mod's, and
+/// swept away by [`recover`] where it is left.
+fn trash_path(mods_dir: &Path) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    mods_dir.join(format!("{TRASH_PREFIX}{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
 /// Clears Windows' read-only mark of the file at `path`, if it has one: files from a CD, and
@@ -1298,8 +1410,9 @@ fn open_lock(path: PathBuf) -> Result<(PathBuf, std::fs::File), PackageError> {
 /// switched off) left in `mods_dir`, for each mod no install is at work on now (its lock free):
 /// a copy staged and never published (`.<id>.installing`) is removed; the previous version moved
 /// aside for the swap (`.<id>.old`) goes back when it is the only copy left (stopped between the
-/// swap's two steps: the scan hides it, so the mod was gone), else it is removed. What was done,
-/// for the log.
+/// swap's two steps: the scan hides it, so the mod was gone), else it is removed. A version an
+/// update kept to roll back to (`.<id>.previous`) stays while the mod is installed, and goes once
+/// it is not. What was done, for the log.
 pub fn recover(mods_dir: &Path) -> Vec<String> {
     let mut done = Vec::new();
     let Ok(entries) = std::fs::read_dir(mods_dir) else { return done };
@@ -1357,6 +1470,19 @@ pub fn recover(mods_dir: &Path) -> Vec<String> {
                 Ok(()) => done.push(format!("restored {id} (its update had stopped half way) to {}", target.display())),
                 Err(e) => done.push(format!("could not restore {id} from {}: {e}", old.display())),
             }
+        }
+    }
+    // (A version an update set aside, of a mod no longer installed here (removed by hand): nothing
+    // to go back to.)
+    for entry in &entries {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_prefix('.').and_then(|name| name.strip_suffix(".previous")).filter(|id| safe_component(id)) else { continue };
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+        let Some(_lock) = try_lock_install(mods_dir, id) else { continue };
+        if crate::mods::scan(mods_dir).0.iter().any(|m| m.manifest.id == id) { continue; }
+        match discard(mods_dir, &entry.path()) {
+            Ok(()) => done.push(format!("removed the version {id} had before its update: {id} is no longer installed")),
+            Err(e) => done.push(format!("could not remove the version {id} had before its update: {e}")),
         }
     }
     // (A map editor's save stopped half way: put right while no editor saves, its lock free.)
@@ -2098,6 +2224,61 @@ banner = \"docs/banner.png\"
         let own = plan.authored.clone().unwrap();
         let dir = install(&plan, &own, &base.join("mods")).expect("pictures and documents share docs/");
         assert!(dir.join("docs/banner.png").is_file() && dir.join("docs/Readme.txt").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// An update that keeps its previous version (the launcher's) sets the version it replaces
+    /// aside, hidden from discovery: one at a time, the next update's in its place. Rolled back to,
+    /// it is the mod again (the version left moved out of the way); an install that does not keep
+    /// it, the mod's removal, or the next start once the mod is gone, let it go.
+    #[test]
+    fn an_update_keeps_one_previous_version_to_roll_back_to() {
+        let base = std::env::temp_dir().join(format!("ta_package_previous_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mods = base.join("mods");
+        let keep = |text: &[u8], version: &str| install_keeping_previous(&content(&base, text), &manifest("keep", version), &mods, || Ok(())).unwrap();
+        let live = keep(b"one", "1");
+        assert_eq!(previous_version(&mods, "keep"), None, "a first install replaces nothing");
+        keep(b"two", "2");
+        assert_eq!(previous_version(&mods, "keep").map(|(_, version)| version), Some("1".to_string()));
+        assert_eq!(crate::mods::scan(&mods).0.len(), 1, "hidden from discovery");
+        keep(b"three", "3");
+        assert_eq!(previous_version(&mods, "keep").map(|(_, version)| version), Some("2".to_string()), "one kept: the next update's in its place");
+        let (folder, gone) = roll_back(&mods, "keep").unwrap();
+        assert_eq!(folder, live);
+        assert_eq!(gone, mods.join(".keep.old"), "set aside as an update's swap is, which the next start puts back if it must");
+        assert_eq!(std::fs::read(live.join("units/NEW.FBI")).unwrap(), b"two", "the version before is the mod again");
+        assert_eq!(std::fs::read(gone.join("units/NEW.FBI")).unwrap(), b"three", "the one left moved out of the way");
+        assert!(crate::mods::install_work_directory(&gone) && previous_version(&mods, "keep").is_none());
+        std::fs::remove_dir_all(&gone).unwrap();
+        assert!(roll_back(&mods, "keep").is_err(), "nothing more to go back to");
+        // A roll back stopped between its two steps (the version installed set aside, the one kept
+        // not yet in its place) loses neither: the next start puts the installed one back, and
+        // the one kept stays to roll back to.
+        keep(b"rolled", "r1");
+        keep(b"current", "r2");
+        std::fs::rename(&live, mods.join(".keep.old")).unwrap();
+        assert!(crate::mods::scan(&mods).0.is_empty(), "stopped half way: no copy of the mod in sight");
+        recover(&mods);
+        let restored = crate::mods::scan(&mods).0.into_iter().find(|m| m.manifest.id == "keep").expect("the installed version put back").path;
+        assert_eq!(std::fs::read(restored.join("units/NEW.FBI")).unwrap(), b"current");
+        assert_eq!(previous_version(&mods, "keep").map(|(_, version)| version), Some("r1".to_string()), "the version kept stays");
+        keep(b"four", "4");
+        install(&content(&base, b"five"), &manifest("keep", "5"), &mods).unwrap();
+        assert_eq!(previous_version(&mods, "keep"), None, "replaced without being kept: the one before is not that any more");
+        keep(b"six", "6");
+        forget_previous(&mods, "keep").unwrap();
+        assert_eq!(previous_version(&mods, "keep"), None, "the mod removed: nothing to go back to");
+        // A version kept of a mod since removed by hand goes at the next start; one of a mod still
+        // installed stays.
+        keep(b"seven", "7");
+        assert!(previous_version(&mods, "keep").is_some());
+        recover(&mods);
+        assert!(previous_version(&mods, "keep").is_some(), "the mod is installed: kept");
+        std::fs::remove_dir_all(&live).unwrap();
+        let done = recover(&mods);
+        assert_eq!(previous_version(&mods, "keep"), None, "{done:?}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -27,6 +27,8 @@ use crate::widgets::{self, ActionButton, Glyph, Mark};
 pub(super) const SPLIT: f32 = 760.0;
 /// A card's banner, over its width.
 const WELL: f32 = 0.5;
+/// The room a row of the list keeps at its right for an installed mod's switch.
+const ROW_SWITCH: f32 = 60.0;
 
 /// The Mods page's context menu (the library's cards and rows, the load order's rows).
 pub(super) fn mod_menu_id() -> Id {
@@ -50,6 +52,12 @@ impl LauncherApp {
     pub(crate) fn mods_page(&mut self, ui: &mut Ui) {
         self.media.start(self.store.dir().join("cache").join("moddb"), self.offline);
         let ctx = ui.ctx().clone();
+        // (The window back in front: mods changed by hand meanwhile, an update unpacked into a mods
+        // folder, are found, and their versions seen.)
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        let was = ctx.data(|data| data.get_temp::<bool>(Id::new("mods_page_focused")));
+        ctx.data_mut(|data| data.insert_temp(Id::new("mods_page_focused"), focused));
+        if focused && was == Some(false) { self.discover_mods(); }
         // (The installs' news is taken in by the app, whatever the page.)
         if self.media.poll(&ctx) { ctx.request_repaint(); }
         self.mod_media.get_mut().poll(&ctx);
@@ -102,7 +110,8 @@ impl LauncherApp {
         });
     }
 
-    /// The page's two views: the library, and the load order of the mods that are on.
+    /// The page's two views: the library, and the load order of the mods that are on; after them,
+    /// where the last scan found any, the switch that unfolds its problems under them.
     fn mods_tabs(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 26.0;
@@ -122,28 +131,33 @@ impl LauncherApp {
                     self.mods_tab = tab;
                 }
             }
+            if !self.mods.problems.is_empty() {
+                let open = problems_open(ui.ctx());
+                if problems_switch(ui, self.mods.problems.len(), open).clicked() {
+                    ui.ctx().data_mut(|data| data.insert_temp(problems_id(), !open));
+                }
+            }
         });
         ui.add_space(space::S);
     }
 
-    /// Mods that could not be read in the last scan, folded away.
+    /// Mods that could not be read in the last scan (and downloads left in a mods folder), as the
+    /// switch beside the tabs unfolds them.
     fn mod_problems(&mut self, ui: &mut Ui) {
-        if self.mods.problems.is_empty() { return; }
-        let title = tf("PROBLEMS ({n})", &[("n", &self.mods.problems.len())]);
-        egui::CollapsingHeader::new(RichText::new(title).font(strong(12.5)).color(RED)).id_salt("mod_problems").show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("mod_problems_list").max_height(160.0).show(ui, |ui| {
-                for problem in &self.mods.problems {
-                    ui.horizontal_top(|ui| {
-                        widgets::status_mark(ui, Mark::Error);
-                        // Multi-line messages (TOML errors) point at columns with `^`; keep them aligned.
-                        let text = RichText::new(sentence(problem)).color(TEXT);
-                        let text = if problem.contains('\n') { text.font(mono(12.0)) } else { text };
-                        ui.add(egui::Label::new(text).wrap());
-                    });
-                }
-            });
-            ui.label(RichText::new(t("Fix the files, then press Rescan. Broken mods are skipped.")).color(STEEL));
+        if self.mods.problems.is_empty() || !problems_open(ui.ctx()) { return; }
+        egui::ScrollArea::vertical().id_salt("mod_problems_list").max_height(160.0).show(ui, |ui| {
+            for problem in &self.mods.problems {
+                ui.horizontal_top(|ui| {
+                    widgets::status_mark(ui, Mark::Error);
+                    // Multi-line messages (TOML errors) point at columns with `^`; keep them aligned.
+                    let text = RichText::new(sentence(problem)).color(TEXT);
+                    let text = if problem.contains('\n') { text.font(mono(12.0)) } else { text };
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            }
         });
+        ui.label(RichText::new(t("Fix the files, then press Rescan. Broken mods are skipped.")).color(STEEL));
+        ui.add_space(space::S);
     }
 
     /// The mods the original game's folder holds, made for engines of their own, that are not
@@ -232,6 +246,16 @@ impl LauncherApp {
         if self.mod_library.hidden_view && mod_library::counts(&self.mods, &self.config.mods.hidden).1 == 0 {
             self.mod_library.show_hidden(false);
         }
+        // (ModDB not answering: said before GET is pressed, with a way to ask again.)
+        if !self.offline && self.media.reachable == Some(false) {
+            let probing = self.media.probing();
+            let asked = super::supcom_wizard::offer_bar(ui, AMBER, t("ModDB cannot be reached: GET and UPDATE wait for it. Check your connection, then try again."), |ui| {
+                let button = ui.add_enabled(!probing, ActionButton::secondary("TRY AGAIN").height(28.0));
+                let button = if probing { button.disabled_tip(t("Asking ModDB…")) } else { button.hover_tip(t("Ask ModDB again")) };
+                button.clicked().then_some(Action::RetryModDb)
+            });
+            if let Some(action) = asked { self.push(action); }
+        }
         self.mod_toolbar(ui);
         let visible = self.visible_mods();
         self.mod_library.reconcile(&visible);
@@ -257,6 +281,14 @@ impl LauncherApp {
         let status = |id: &str| self.mod_validation.status(id);
         let facts = mod_library::Facts { mods: &self.mods, enabled: &self.config.mods.enabled, status: &status, hidden: &self.config.mods.hidden };
         self.mod_library.visible(&facts)
+    }
+
+    /// Whether mods the player hid pass the library's search and filter as they are set now
+    /// (HIDDEN would list them).
+    fn hidden_mods_match(&self) -> bool {
+        let status = |id: &str| self.mod_validation.status(id);
+        let facts = mod_library::Facts { mods: &self.mods, enabled: &self.config.mods.enabled, status: &status, hidden: &self.config.mods.hidden };
+        mod_library::items(&self.mods).iter().any(|item| mod_library::accepts(item, &self.mod_library.query, self.mod_library.filter, true, &facts))
     }
 
     /// Hides a mod from the library, or puts it back: nothing else of it changes (installed, on
@@ -289,6 +321,17 @@ impl LauncherApp {
         }
     }
 
+    /// The library at the mod `id` (one just installed): chosen and brought into view, in HIDDEN
+    /// where it is hidden; a search or a filter that would leave it out cleared.
+    pub(crate) fn reveal_mod(&mut self, id: &str) {
+        self.mod_library.show_hidden(self.config.mods.is_hidden(id));
+        if !self.visible_mods().iter().any(|item| item.id == id) {
+            self.mod_library.query.clear();
+            self.mod_library.filter = Filter::All;
+        }
+        self.mod_library.choose(id);
+    }
+
     /// Every hidden mod back in the library.
     pub(crate) fn unhide_all_mods(&mut self) {
         if self.config.mods.hidden.is_empty() { return; }
@@ -319,6 +362,13 @@ impl LauncherApp {
             self.installer.stages.get(entry.id).is_none_or(|stage| !stage.active())
                 && mod_library::waiting_update(entry, self.mods.updatable_version(entry.id)).is_some() && !self.config.mods.is_hidden(entry.id)
         }).collect();
+        // (Not while the Supreme Commander imports an older TA Reborn made have their UPDATE ALL over
+        // the library: one UPDATE ALL at a time. Nor while ModDB does not answer.)
+        // (As `supcom_offers` shows its bar: NOT NOW puts it away, and the library's UPDATE ALL is
+        // the one then.)
+        let supcom_bar = !(self.supcom.any_importing() || self.supcom.wizard.running()) && !self.supcom_outdated().is_empty()
+            && !self.supcom.offer.update_later(&self.store.dir());
+        let offered = !updates.is_empty() && self.downloads_wait().is_none() && !supcom_bar;
         let (library, hidden) = mod_library::counts(&self.mods, &self.config.mods.hidden);
         let hidden_view = self.mod_library.hidden_view;
         let shown = self.visible_mods().len();
@@ -351,7 +401,7 @@ impl LauncherApp {
                     }
                 }
             }
-            if !updates.is_empty() && !self.offline && !hidden_view {
+            if offered && !hidden_view {
                 let label = tf("UPDATE ALL · {n}", &[("n", &updates.len())]);
                 let width = widgets::galley(ui, RichText::new(&label).font(strong(13.5))).size().x + 34.0;
                 room(ui, width);
@@ -385,28 +435,47 @@ impl LauncherApp {
     /// The mods on show, as cards or as the rows of a list.
     fn mod_grid(&mut self, ui: &mut Ui, visible: &[Item], height: f32) {
         if visible.is_empty() {
-            ui.add_space(space::L);
             let searching = !self.mod_library.query.trim().is_empty();
-            if self.mod_library.hidden_view {
-                super::wrapped(ui, t("No hidden mods match this search. Try another name or clear the filters."), STEEL);
-            } else if self.mods.mods.is_empty() && self.mod_library.filter == Filter::Installed {
+            let filter = self.mod_library.filter;
+            if !self.mod_library.hidden_view && self.mods.mods.is_empty() && filter == Filter::Installed && !searching {
+                ui.add_space(space::L);
                 super::wrapped(ui, t("No mods installed. GET one from ALL, drop a mod's archive on this window, or put a mod folder (with a mod.toml) or a classic .ufo, .hpi, .ccx or .gp3 archive in one of your MOD FOLDERS… and press RESCAN."), STEEL);
                 ui.add_space(space::S);
                 ui.label(widgets::caption("MOD.TOML EXAMPLE"));
                 egui::Frame::new().fill(INSET).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(2)).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(MANIFEST_EXAMPLE).font(mono(12.0)).color(TEXT)).wrap());
                 });
+                return;
+            }
+            // (Mods the player hid are out of the library, but not out of the game: where they
+            // would have matched, said, and the way to them.)
+            let hidden_match = !self.mod_library.hidden_view && self.hidden_mods_match();
+            let words = if self.mod_library.hidden_view {
+                n("No hidden mods match this search. Try another name or clear the filters.")
+            } else if hidden_match && filter == Filter::Enabled && !searching {
+                n("No mods in the library are on, but mods you hid are: they load all the same. SHOW HIDDEN lists them.")
+            } else if hidden_match {
+                n("No mods in the library match, but mods you hid do. SHOW HIDDEN lists them.")
             } else {
                 // (Each filter empty says what that means, unless a search emptied it.)
-                let empty = match self.mod_library.filter {
+                match filter {
                     _ if searching => n("No mods match this search. Try another name or clear the filters."),
                     Filter::Enabled => n("No mods are on: the game plays as it came."),
                     Filter::Updates => n("Everything is up to date."),
                     Filter::PlaysWell => n("None of your mods has passed its check yet: MOD INFO checks one."),
                     _ => n("No mods match this search. Try another name or clear the filters."),
-                };
-                super::wrapped(ui, t(empty), STEEL);
+                }
+            };
+            let mut show_hidden = false;
+            let clear = library::no_results(ui, t(words), self.mod_library.filters_set(), |ui| {
+                show_hidden = hidden_match && ui.add(ActionButton::secondary("SHOW HIDDEN").height(widgets::CONTROL_HEIGHT))
+                    .hover_tip(t("List the mods you hid from the library, as searched and filtered here")).clicked();
+            });
+            if clear {
+                self.mod_library.query.clear();
+                self.mod_library.filter = Filter::All;
             }
+            if show_hidden { self.mod_library.show_hidden(true); }
             return;
         }
         let reveal = self.mod_library.take_reveal().and_then(|id| visible.iter().position(|item| item.id == id));
@@ -432,10 +501,18 @@ impl LauncherApp {
         let mut focused = None;
         let mut asked = None;
         let mut unhide = None;
+        let mut toggled = None;
         library::grid(ui, Id::new("mod_library_grid"), visible.len(), layout, height, reveal, |ui, at, rect| {
             let item = &visible[at];
-            let (detail, lamps, check) = this.mod_card_words(item);
-            let spoken = match check { Some(check) => format!("{}, {detail}, {}", item.name, t(check)), None => format!("{}, {detail}", item.name) };
+            let (detail, mut lamps, check) = this.mod_card_words(item);
+            // (To screen readers, whether it is on, as its lamp and its switch show.)
+            let on = this.config.mods.enabled.contains(&item.id);
+            let state = t(if on { "ON" } else if item.installed { "OFF" } else { "NOT INSTALLED" });
+            let spoken = match check { Some(check) => format!("{}, {state}, {detail}, {}", item.name, t(check)), None => format!("{}, {state}, {detail}", item.name) };
+            // (A row of the list has the switch of an installed mod at its right: its lamp for on or
+            // off is the switch's own.)
+            let switch = view == View::List && item.installed;
+            if switch { lamps.retain(|lamp| *lamp != GREEN && *lamp != STEEL); }
             // (In HIDDEN each card says so, and has its way back.)
             let card = Card { title: &item.name, detail: &detail, lamps: &lamps, star: false, selected: item.id == this.mod_library.selected, spoken: &spoken,
                 ribbon: ribbon.then_some(hidden_word.as_str()) };
@@ -444,8 +521,16 @@ impl LauncherApp {
             let paint = |ui: &Ui, frame: Rect| { this.paint_banner(ui, frame, item, false, over); };
             let response = match view {
                 View::Grid => library::card(ui, id, rect, well, card, paint),
-                View::List => library::picture_row(ui, id, rect, 1.8, card, paint),
+                View::List => library::picture_row_keeping(ui, id, rect, 1.8, card, if switch { ROW_SWITCH } else { 0.0 }, paint),
             };
+            if switch {
+                let spot = Rect::from_center_size(pos2(rect.right() - 12.0 - 24.0, rect.center().y), vec2(48.0, 22.0));
+                let why = this.switch_blocked(&item.id);
+                let mut turned = on;
+                let response = ui.put(spot, |ui: &mut Ui| ui.add_enabled_ui(why.is_none(), |ui| widgets::toggle_named(ui, &mut turned, &item.name)).inner);
+                let response = match why { Some(why) => response.disabled_tip(why), None => response.hover_tip(t("Turn the mod on or off for the next game")) };
+                if response.changed() { toggled = Some((item.id.clone(), turned)); }
+            }
             if hidden_view && unhide_button(ui, id, rect, view) {
                 unhide = Some(item.id.clone());
             }
@@ -476,6 +561,7 @@ impl LauncherApp {
         if let Some(id) = chosen { self.mod_library.selected = id; }
         if opened { self.mod_library.details_open = true; }
         if let Some(id) = unhide { self.push(Action::HideMod(id, false)); }
+        if let Some((id, on)) = toggled { self.push(if on { Action::EnableMod(id) } else { Action::DisableMod(id) }); }
         // A right-click (or Shift+F10) chooses the mod and opens what can be done with it.
         if let Some((id, at, from)) = asked {
             self.mod_library.selected = id.clone();
@@ -540,7 +626,7 @@ impl LauncherApp {
         if let Some(entry) = catalogue {
             let stage = self.installer.stages.get(entry.id).filter(|stage| stage.active());
             let version = installed.as_ref().map(|entry| entry.info.manifest.version.clone());
-            let offline = self.offline.then(|| t("The launcher is offline."));
+            let offline = self.downloads_wait();
             let held = running.then(|| t("Close the game first: it may be using this mod."))
                 .or_else(|| self.mods.in_game_folder(id).then(|| t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")));
             let update = entry.file.filter(|file| file.can_download() && mod_library::update(entry, version.as_deref()).is_some());
@@ -575,7 +661,8 @@ impl LauncherApp {
             if on {
                 menu.add(n("TURN OFF"), Icon::Switch(false), ModChoice::Do(Action::DisableMod(id.into())));
             } else {
-                menu.add(n("TURN ON"), Icon::Switch(true), ModChoice::Do(Action::EnableMod(id.into())));
+                let why = self.switch_blocked(id);
+                menu.add(n("TURN ON"), Icon::Switch(true), ModChoice::Do(Action::EnableMod(id.into()))).unless(why.as_deref());
             }
         } else if on {
             // (On in the settings, installed nowhere: the load order's NOT FOUND.)
@@ -684,6 +771,7 @@ impl LauncherApp {
         let mut media = self.mod_media.borrow_mut();
         let banner = own.and_then(|info| media.banner(info));
         let icon = own.and_then(|info| media.icon(info));
+        let own_banner = banner.is_some();
         let (texture, bundled) = match banner {
             Some(banner) => (Some(banner), false),
             None => (item.catalogue.and_then(|entry| self.media.pictures.get(entry.id)).cloned(), item.catalogue.is_some_and(|entry| entry.bundled_image().is_some())),
@@ -702,14 +790,17 @@ impl LauncherApp {
         drop(media);
         let showing = shown.is_some();
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(frame));
+        // (On the details the mod's own pictures show whole, in bars where the frame is wider than
+        // they are: its 2:1 banner's lettering is never cut. A card's fill it.)
+        let whole = badge && own.is_some();
         match shown {
             Some((frame_texture, next)) => {
-                getmods::paint_picture(&painter, frame, Some(&frame_texture), &item.id, &item.name, false, 0.0, None);
+                getmods::paint_picture(&painter, frame, Some(&frame_texture), &item.id, &item.name, whole, 0.0, None);
                 let next = std::time::Duration::from_secs_f32(next.max(0.01));
                 // (Asked for with motion reduced, it plays though idle animations hold still.)
                 if reduced { ctx.request_repaint_after(next); } else { ta_ui::motion::next_frame(&ctx, next); }
             }
-            None => getmods::paint_picture(&painter, frame, texture.as_ref(), &item.id, &item.name, bundled, 0.0, icon.as_ref()),
+            None => getmods::paint_picture(&painter, frame, texture.as_ref(), &item.id, &item.name, bundled || whole && own_banner, 0.0, icon.as_ref()),
         }
         painter.add(ta_ui::metal::well(frame, Color32::TRANSPARENT));
         // (A Supreme Commander import's kind on its card, the word its name is cut before there:
@@ -766,6 +857,14 @@ impl LauncherApp {
         }
     }
 
+    /// Why the catalogue's downloads (GET, UPDATE) wait, when they do: the launcher is offline, or
+    /// ModDB did not answer when last asked.
+    pub(crate) fn downloads_wait(&self) -> Option<&'static str> {
+        if self.offline { Some(t("The launcher is offline.")) }
+        else if self.media.reachable == Some(false) { Some(t("ModDB cannot be reached: check your connection.")) }
+        else { None }
+    }
+
     /// Why a mod cannot be removed now, if it cannot.
     /// Why the Maps page's work (imports, a new map, a rescan) waits, when it does.
     pub(crate) fn maps_busy_reason(&self) -> Option<&'static str> {
@@ -818,7 +917,8 @@ impl LauncherApp {
                     ui.allocate_ui_with_layout(vec2(left, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(left);
                         ui.spacing_mut().item_spacing.y = 7.0;
-                        let (rect, _) = ui.allocate_exact_size(vec2(left, (left * 0.56).round()), Sense::hover());
+                        // (2:1, as a mod's banner is made.)
+                        let (rect, _) = ui.allocate_exact_size(vec2(left, (left * 0.5).round()), Sense::hover());
                         play = play.or(self.paint_banner(ui, rect, &item, true, false));
                         self.mod_about(ui, &item, &mut actions);
                     });
@@ -830,7 +930,10 @@ impl LauncherApp {
                     });
                 });
             } else {
-                let (rect, _) = ui.allocate_exact_size(vec2(width, (width * 0.4).clamp(100.0, 200.0).min(height * 0.4)), Sense::hover());
+                // (2:1, as a mod's banner is made, but for no more than about two fifths of the
+                // pane: a short one shows the banner whole between bars, the mod's switch in view.)
+                let full = (width * 0.5).round();
+                let (rect, _) = ui.allocate_exact_size(vec2(width, full.min((height * 0.4).max(100.0))), Sense::hover());
                 play = play.or(self.paint_banner(ui, rect, &item, true, false));
                 self.mod_heading(ui, &item, &mut actions);
                 ui.add_space(space::XS);
@@ -876,7 +979,7 @@ impl LauncherApp {
                 let blocked = self.removal_blocked_for(&item.id);
                 let held = self.game_running().then(|| t("Close the game first: it may be using this mod."))
                     .or_else(|| self.mods.in_game_folder(&item.id).then(|| t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")));
-                if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, !self.offline, self.game_running(), blocked, held) {
+                if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, self.downloads_wait().is_none(), self.game_running(), blocked, held) {
                     actions.push(match action {
                         CardAction::Get => Action::GetMod(entry.id),
                         CardAction::Cancel => Action::CancelInstall(entry.id.into()),
@@ -905,7 +1008,11 @@ impl LauncherApp {
                         actions.push(Action::SupcomOpen(tab));
                     }
                     let mut toggled = on;
-                    if widgets::toggle_named(ui, &mut toggled, crate::supcom::mod_name(manifest)).hover_tip(t("Turn the mod on or off for the next game")).changed() {
+                    // (Off where it cannot come on: a newer TA Reborn wanted, said on its switch.)
+                    let why = self.switch_blocked(&item.id);
+                    let switch = ui.add_enabled_ui(why.is_none(), |ui| widgets::toggle_named(ui, &mut toggled, crate::supcom::mod_name(manifest))).inner;
+                    let switch = match &why { Some(why) => switch.disabled_tip(why.as_str()), None => switch.hover_tip(t("Turn the mod on or off for the next game")) };
+                    if switch.changed() {
                         actions.push(if toggled { Action::EnableMod(item.id.clone()) } else { Action::DisableMod(item.id.clone()) });
                     }
                     ui.label(RichText::new(t(if on { "ON" } else { "OFF" })).font(strong(12.0)).color(if on { GREEN } else { STEEL }));
@@ -917,6 +1024,16 @@ impl LauncherApp {
                 });
             }
             (None, None) => return,
+        }
+        // The version its last update replaced, kept to go back to (asked first: the one installed
+        // now goes).
+        if let Some(version) = self.mods.previous.get(&item.id) {
+            let shown = if version.trim().is_empty() || version == "unverified" { t("Unknown") } else { version.as_str() };
+            let blocked = self.removal_blocked_for(&item.id);
+            let words = tf("ROLL BACK TO {version}", &[("version", &shown)]);
+            let link = ui.add_enabled_ui(blocked.is_none(), |ui| widgets::text_link(ui, &words)).inner;
+            let link = match blocked { Some(why) => link.disabled_tip(why), None => link.hover_tip(t("Put back the version its last update replaced")) };
+            if link.clicked() { actions.push(Action::RollBack(item.id.clone())); }
         }
         // Out of the library, or back in it: nothing else of the mod changes.
         let hidden = self.config.mods.is_hidden(&item.id);
@@ -996,12 +1113,13 @@ impl LauncherApp {
                         ui.add(egui::Label::new(RichText::new(tf("Its factions: {factions}", &[("factions", &super::listed(&sides))])).color(STEEL)).wrap());
                     }
                 }
+                // (The mods by their names: the installed copy's, else the catalogue's.)
                 if !manifest.depends.is_empty() {
-                    let names: Vec<String> = manifest.depends.iter().map(|id| self.mods.get(id).map_or(id.clone(), |m| m.info.manifest.name.clone())).collect();
+                    let names: Vec<String> = manifest.depends.iter().map(|id| self.mod_name(id)).collect();
                     ui.add(egui::Label::new(RichText::new(tf("requires {mods}", &[("mods", &super::listed(&names))])).color(STEEL)).wrap());
                 }
                 if !manifest.conflicts.is_empty() {
-                    let names: Vec<String> = manifest.conflicts.iter().map(|id| self.mods.get(id).map_or(id.clone(), |m| m.info.manifest.name.clone())).collect();
+                    let names: Vec<String> = manifest.conflicts.iter().map(|id| self.mod_name(id)).collect();
                     ui.add(egui::Label::new(RichText::new(tf("cannot be on with {mods}", &[("mods", &super::listed(&names))])).color(STEEL)).wrap());
                 }
                 if !manifest.requires_reborn.trim().is_empty() {
@@ -1359,6 +1477,8 @@ impl LauncherApp {
     pub(crate) fn mod_folders_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_mod_folders { return; }
         let folders = self.mods.folders.clone();
+        let packages = self.mods.packages.clone();
+        let blocked = self.removal_blocked();
         let extra = self.config.mods.extra_dir.clone();
         let mut actions = Vec::new();
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 640.0);
@@ -1368,7 +1488,7 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.add(egui::Label::new(RichText::new(t("Mods are found in these folders, looked through in this order: where two hold a mod of the same id, the first one wins.")).color(TEXT)).wrap());
             ui.add_space(space::S);
-            for folder in &folders {
+            for (index, folder) in folders.iter().enumerate() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(widgets::caption(&ta_ui::i18n::upper(folder_label(folder.label))));
                     widgets::tag(ui, if folder.exists { "FOUND" } else { "NOT CREATED" }, if folder.exists { GREEN } else { STEEL });
@@ -1377,6 +1497,18 @@ impl LauncherApp {
                     if ui.add_enabled(can_open, ActionButton::secondary("OPEN").height(26.0)).clicked() { actions.push(Action::OpenFolder(folder.path.clone())); }
                 });
                 path_label(ui, &folder.path, if folder.exists { TEXT } else { STEEL });
+                // (Downloads put in it as they came: not mods until installed. Each with its INSTALL.)
+                for (_, package) in packages.iter().filter(|(at, _)| *at == index) {
+                    ui.horizontal_wrapped(|ui| {
+                        let (lamp, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
+                        ui.painter().add(ta_ui::metal::lamp(lamp.center(), 3.5, AMBER, 1.0));
+                        let file = package.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                        ui.label(RichText::new(tf("{file}: a mod's download, not a mod", &[("file", &file)])).color(AMBER));
+                        let install = ui.add_enabled(blocked.is_none(), ActionButton::primary("INSTALL").height(26.0));
+                        let install = match blocked { Some(why) => install.disabled_tip(why), None => install.hover_tip(t("Install it as a mod (the download is left where it is)")) };
+                        if install.clicked() { actions.push(Action::InstallPackage(package.clone())); }
+                    });
+                }
                 ui.add_space(space::S);
             }
             if extra.is_none() {
@@ -1394,31 +1526,142 @@ impl LauncherApp {
         for action in actions { self.push(action); }
     }
 
-    /// Before a second total conversion goes on: turn the other off, or keep both.
-    pub(crate) fn conversion_dialog(&mut self, ctx: &egui::Context) {
-        let Some((id, others)) = self.conversion_prompt.clone() else { return };
-        let name = |id: &str| crate::catalogue::get(id).map_or(id.to_string(), |entry| entry.name.to_string());
-        let (new, old) = (name(&id), super::listed(&others.iter().map(|id| name(id)).collect::<Vec<_>>()));
-        let title = tf("TURN ON {name}?", &[("name", &ta_ui::i18n::upper(&new))]);
-        let mut choice = None;
+    /// The mods of the extra folder that are on, and the mods on that need them: what removing the
+    /// folder turns off (none of them would be found).
+    fn extra_folder_mods_on(&self) -> (Vec<String>, Vec<String>) {
+        let enabled = &self.config.mods.enabled;
+        let theirs: Vec<String> = enabled.iter()
+            .filter(|id| self.mods.get(id).is_some_and(|entry| self.mods.folder_label(entry) == modlist::EXTRA_FOLDER_LABEL))
+            .cloned().collect();
+        let mut needing: Vec<String> = Vec::new();
+        for id in &theirs {
+            for other in self.mods.dependents_on(id, enabled) {
+                if !theirs.contains(&other) && !needing.contains(&other) { needing.push(other); }
+            }
+        }
+        (theirs, needing)
+    }
+
+    /// REMOVE EXTRA FOLDER's question: the folder is no longer looked in (what is in it stays where
+    /// it is), and its mods that are on go off, with the mods that need them, as it says.
+    pub(crate) fn clear_extra_dialog(&mut self, ctx: &egui::Context) {
+        if !self.confirm_clear_extra { return; }
+        let Some(folder) = self.config.mods.extra_dir.clone() else {
+            self.confirm_clear_extra = false;
+            return;
+        };
+        let (theirs, needing) = self.extra_folder_mods_on();
+        let names = |ids: &[String]| super::listed(&ids.iter().map(|id| self.mod_name(id)).collect::<Vec<_>>());
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 560.0);
-        let response = ta_ui::panel::modal(ctx, "launcher_conversion", Panel::new(&title).exit(Exit::Close).width(width).accent(AMBER), true, |ui| {
+        let (mut remove, mut keep) = (false, false);
+        let title = t("REMOVE THE EXTRA FOLDER?").to_string();
+        let response = ta_ui::panel::modal(ctx, "launcher_clear_extra", Panel::new(&title).exit(Exit::Close).width(width).accent(AMBER), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.add(egui::Label::new(RichText::new(tf("{name} remakes the whole game, as {others} does: such mods are rarely made to be played together.", &[("name", &new), ("others", &old)])).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(t("TA Reborn stops looking for mods in this folder. Nothing in it is moved or deleted: add it again to use its mods.")).color(TEXT)).wrap());
+            path_label(ui, &folder, STEEL);
+            if !theirs.is_empty() {
+                ui.add(egui::Label::new(RichText::new(tf("Its mods that are on go off: {mods}.", &[("mods", &names(&theirs))])).color(AMBER)).wrap());
+            }
+            if !needing.is_empty() {
+                ui.add(egui::Label::new(RichText::new(tf("What needs them goes off too: {mods}.", &[("mods", &names(&needing))])).color(AMBER)).wrap());
+            }
+            ui.add_space(space::XS);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                remove = ui.add(ActionButton::danger("REMOVE")).clicked();
+                keep = ui.add(ActionButton::secondary("KEEP")).clicked();
+            });
+        });
+        if keep {
+            self.confirm_clear_extra = false;
+        } else if remove {
+            self.confirm_clear_extra = false;
+            let off: Vec<String> = theirs.into_iter().chain(needing).collect();
+            modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.mod_library.places);
+            self.config.mods.extra_dir = None;
+            self.refresh_mods();
+            self.notify(t("The extra folder is removed: its mods are no longer looked for."), GREEN);
+        } else if response.exit {
+            self.confirm_clear_extra = false;
+        }
+    }
+
+    /// Why the mod `id`, off, cannot be switched on: it needs a newer TA Reborn than this (the
+    /// game would leave it out). None for a mod that is on, or that can be.
+    pub(crate) fn switch_blocked(&self, id: &str) -> Option<String> {
+        if self.config.mods.enabled.iter().any(|on| on == id) { return None; }
+        let needs = self.mods.get(id)?.info.manifest.requires_reborn.trim().to_string();
+        (ta_vfs::mods::version_older(ta_vfs::mods::REBORN_VERSION, &needs) == Some(true))
+            .then(|| tf("It needs TA Reborn {version} or later: this is {current}. Update TA Reborn to play it.", &[("version", &needs), ("current", &ta_vfs::mods::REBORN_VERSION)]))
+    }
+
+    /// A mod's name as the library shows it: its own (a Supreme Commander import's in this
+    /// language), else the catalogue's, else its id.
+    pub(crate) fn mod_name(&self, id: &str) -> String {
+        match self.mods.get(id) {
+            Some(entry) => crate::supcom::mod_name(&entry.info.manifest).to_string(),
+            None => crate::catalogue::get(id).map_or_else(|| id.to_string(), |entry| entry.name.to_string()),
+        }
+    }
+
+    /// Before a mod goes on while mods it should not be on with are on: a second total conversion
+    /// (turn the other off, or keep both), or a mod it cannot be on with (turn that off). What
+    /// goes off with them (the mods on that need them) and what comes on with it (what it needs)
+    /// are said.
+    pub(crate) fn turn_on_dialog(&mut self, ctx: &egui::Context) {
+        let Some(question) = self.turn_on_prompt.clone() else { return };
+        let enabled = self.config.mods.enabled.clone();
+        let names = |ids: &[String]| super::listed(&ids.iter().map(|id| self.mod_name(id)).collect::<Vec<_>>());
+        let new = self.mod_name(&question.id);
+        let others = question.others();
+        let needs = self.mods.turn_on(&question.id, &enabled).needs;
+        // (The mods on that need those going off go with them.)
+        let mut going: Vec<String> = Vec::new();
+        for other in &others {
+            for dependent in self.mods.dependents_on(other, &enabled) {
+                if dependent != question.id && !needs.contains(&dependent) && !others.contains(&dependent) && !going.contains(&dependent) { going.push(dependent); }
+            }
+        }
+        let title = tf("TURN ON {name}?", &[("name", &ta_ui::i18n::upper(&new))]);
+        let (mut choice, mut cancel) = (None, false);
+        let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 560.0);
+        let accent = if question.conflicts.is_empty() { AMBER } else { RED };
+        let response = ta_ui::panel::modal(ctx, "launcher_conversion", Panel::new(&title).exit(Exit::Close).width(width).accent(accent), true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let line = |ui: &mut Ui, text: String, colour: Color32| { ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap()); };
+            if !question.conflicts.is_empty() {
+                line(ui, tf("{name} cannot be on with {others}: they change the same things in ways that break each other.", &[("name", &new), ("others", &names(&question.conflicts))]), TEXT);
+            }
+            let conversions: Vec<String> = question.conversions.iter().filter(|id| !question.conflicts.contains(id)).cloned().collect();
+            if !conversions.is_empty() {
+                line(ui, tf("{name} remakes the whole game, as {others} does: such mods are rarely made to be played together.", &[("name", &new), ("others", &names(&conversions))]), TEXT);
+            }
+            if !going.is_empty() {
+                line(ui, tf("Switching also turns off {mods} (needing {others}).", &[("mods", &names(&going)), ("others", &names(&others))]), AMBER);
+            }
+            if !needs.is_empty() {
+                line(ui, tf("What it needs comes on with it: {mods}.", &[("mods", &names(&needs))]), STEEL);
+            }
             ui.add_space(space::XS);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if ui.add(ActionButton::primary(&tf("SWITCH TO {name}", &[("name", &ta_ui::i18n::upper(&new))]))).hover_tip(tf("Turn {others} off", &[("others", &old)])).clicked() { choice = Some(true); }
-                if ui.add(ActionButton::secondary("KEEP BOTH ON")).clicked() { choice = Some(false); }
-                if ui.add(ActionButton::secondary("CANCEL")).clicked() { self.conversion_prompt = None; }
+                if ui.add(ActionButton::primary(&tf("SWITCH TO {name}", &[("name", &ta_ui::i18n::upper(&new))]))).hover_tip(tf("Turn {others} off", &[("others", &names(&others))])).clicked() { choice = Some(true); }
+                // (Two conversions may stay on together; mods that cannot be on together may not.)
+                if question.conflicts.is_empty() && ui.add(ActionButton::secondary("KEEP BOTH ON")).clicked() { choice = Some(false); }
+                if ui.add(ActionButton::secondary("CANCEL")).clicked() { cancel = true; }
             });
         });
-        if let Some(switch) = choice {
-            self.conversion_prompt = None;
-            if switch { modlist::turn_on_conversion(&mut self.config.mods.enabled, &id); }
-            else { modlist::set_enabled(&mut self.config.mods.enabled, &id, true); }
+        if cancel {
+            self.turn_on_prompt = None;
+        } else if let Some(switch) = choice {
+            self.turn_on_prompt = None;
+            if switch {
+                self.mods.switch_to(&mut self.config.mods.enabled, &mut self.mod_library.places, &question.id, &others);
+            } else {
+                self.turn_on_with_needs(&question.id, &needs);
+            }
         } else if response.exit {
-            self.conversion_prompt = None;
+            self.turn_on_prompt = None;
         }
     }
 }
@@ -1507,6 +1750,39 @@ fn unhide_width(ui: &Ui) -> f32 {
     unhide_text(ui).size().x + 34.0
 }
 
+/// Where the page keeps whether its problems are unfolded.
+fn problems_id() -> Id {
+    Id::new("mod_problems_open")
+}
+
+/// Whether the page's problems are unfolded (folded when it opens).
+fn problems_open(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(problems_id())).unwrap_or(false)
+}
+
+/// The switch beside the page's tabs that unfolds the last scan's problems: an arrow (down while
+/// they show), PROBLEMS and how many, in red; to screen readers a button that says whether they
+/// show.
+fn problems_switch(ui: &mut Ui, count: usize, open: bool) -> egui::Response {
+    let label = tf("PROBLEMS · {n}", &[("n", &count)]);
+    let text = widgets::galley(ui, RichText::new(&label).font(strong(12.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+    let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 22.0, text.size().y + 12.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, &label));
+    widgets::reveal_focus(ui, &response);
+    let hot = response.hovered() || response.has_focus();
+    let colour = if hot { RED.lerp_to_gamma(TEXT_BRIGHT, 0.35) } else { RED };
+    let painter = ui.painter();
+    let tip = pos2(rect.left() + 6.0, rect.center().y);
+    let arrow = if open { vec![tip + vec2(-4.0, -2.5), tip + vec2(4.0, -2.5), tip + vec2(0.0, 3.0)] } else { vec![tip + vec2(-2.5, -4.0), tip + vec2(3.0, 0.0), tip + vec2(-2.5, 4.0)] };
+    painter.add(egui::Shape::convex_polygon(arrow, colour, Stroke::NONE));
+    painter.galley(pos2(rect.left() + 18.0, rect.center().y - text.size().y / 2.0), text, colour);
+    widgets::focus_ring(ui, &response, rect.expand(2.0));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .hover_tip(t(if open { "Fold the problems away" } else { "What the last look through the mod folders found wrong" }));
+    if response.clicked() { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
+    response
+}
+
 /// A tab over a page: its label in large letters, underlined in brass when it is the one shown.
 fn page_tab(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let text = widgets::galley(ui, RichText::new(label).font(display(20.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
@@ -1584,12 +1860,12 @@ mod tests {
         // A second total conversion asks first; a mod of the player's own does not.
         app.config.mods.enabled.push("escalation".into());
         app.enable_mod("totalmayhem");
-        assert_eq!(app.conversion_prompt, Some(("totalmayhem".to_string(), vec!["escalation".to_string()])));
-        app.conversion_prompt = None;
+        assert_eq!(app.turn_on_prompt, Some(modlist::TurnOnQuestion { id: "totalmayhem".into(), conversions: vec!["escalation".into()], conflicts: Vec::new() }));
+        app.turn_on_prompt = None;
         app.config.mods.enabled.retain(|id| id != "escalation");
         app.config.mods.enabled.retain(|id| id != "tweaks");
         app.enable_mod("tweaks");
-        assert!(app.conversion_prompt.is_none() && app.config.mods.enabled.iter().any(|id| id == "tweaks"));
+        assert!(app.turn_on_prompt.is_none() && app.config.mods.enabled.iter().any(|id| id == "tweaks"));
         // The load order: Alt with the arrow keys moves the mod with the keys; a mod that is not
         // installed stays listed until it is taken out.
         app.mods_tab = ModsTab::LoadOrder;
@@ -2033,11 +2309,14 @@ preview = \"media/moving.gif\"
 
     /// A load order that does not resolve offers what puts it right: to turn off either of two
     /// mods that cannot be on together, the mod that needs a newer TA Reborn, and the one that
-    /// needs a mod installed nowhere (said to be not installed, nothing offered to turn on).
+    /// needs a mod installed nowhere (said to be not installed, nothing offered to turn on); that
+    /// mod named as the catalogue names it, its card offered, or, unknown to the catalogue, a
+    /// file to install it from.
     #[test]
     fn a_load_order_that_does_not_resolve_offers_to_turn_mods_off() {
         let (ctx, mut app, dir) = launcher("order_fixes", &[("clash-a", "conflicts = [\"clash-b\"]\n", &[]), ("clash-b", "", &[]),
-            ("future", "requires_reborn = \"99.0\"\n", &[]), ("lonely", "depends = [\"ghost-mod\"]\n", &[])]);
+            ("future", "requires_reborn = \"99.0\"\n", &[]), ("lonely", "depends = [\"ghost-mod\"]\n", &[]),
+            ("addon", "depends = [\"escalation\"]\n", &[])]);
         app.mods_tab = ModsTab::LoadOrder;
         let shown_with = |app: &mut LauncherApp, enabled: &[&str]| {
             app.config.mods.enabled = enabled.iter().map(|id| id.to_string()).collect();
@@ -2052,9 +2331,392 @@ preview = \"media/moving.gif\"
         let shown = shown_with(&mut app, &["lonely"]);
         assert!(shown.iter().any(|(text, _)| text.contains("needs ghost-mod, which is not installed")), "{shown:?}");
         assert!(has(&shown, "TURN OFF LONELY MOD") && !shown.iter().any(|(text, _)| text.starts_with("ENABLE")), "nothing to turn on");
+        let problem = shown.iter().find(|(text, _)| text.contains("needs ghost-mod")).unwrap().1;
+        assert!(shown.iter().any(|(text, rect)| text == "INSTALL FROM FILE…" && rect.min.y > problem.min.y), "with its fixes: {shown:?}");
+        let addon = shown_with(&mut app, &["addon"]);
+        assert!(addon.iter().any(|(text, _)| text.contains("needs TA: Escalation, which is not installed")), "{addon:?}");
+        assert!(has(&addon, "SHOW TA: ESCALATION") && has(&addon, "TURN OFF ADDON MOD"), "{addon:?}");
+        shown_with(&mut app, &["lonely"]);
         let at = shown.iter().find(|(text, _)| text == "TURN OFF LONELY MOD").unwrap().1.center();
         for events in click(at) { whole_frame(&ctx, &mut app, events); }
         assert!(app.config.mods.enabled.is_empty(), "turned off");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The words shown, as a list, and where the first of `label` is.
+    fn at(shown: &[(String, Rect)], label: &str) -> Option<Pos2> {
+        shown.iter().find(|(text, _)| text == label).map(|(_, rect)| rect.center())
+    }
+
+    /// A few whole frames, the last one's words.
+    fn settle(ctx: &egui::Context, app: &mut LauncherApp) -> Vec<(String, Rect)> {
+        for _ in 0..3 { whole_frame(ctx, app, Vec::new()); }
+        whole_frame(ctx, app, Vec::new()).0
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| id.to_string()).collect()
+    }
+
+    /// The mod just installed is chosen in the library and brought into view: a search or a
+    /// filter that would leave it out cleared, the grid scrolled to its card.
+    #[test]
+    fn the_mod_installed_is_chosen_and_brought_into_view() {
+        let names: Vec<String> = (0..30).map(|i| format!("filler{i:02}")).collect();
+        let mut mods: Vec<(&str, &str, &[&str])> = names.iter().map(|id| (id.as_str(), "", &[][..])).collect();
+        mods.push(("zulu", "", &[]));
+        let (ctx, mut app, dir) = launcher("reveal", &mods);
+        let card = |ctx: &egui::Context| ctx.read_response(Id::new(("mod_card", "zulu"))).map(|response| response.rect);
+        settle(&ctx, &mut app);
+        assert!(card(&ctx).is_none_or(|rect| rect.min.y >= 900.0), "out of view at first: {:?}", card(&ctx));
+        app.mod_library.query = "filler".into();
+        app.mod_library.filter = Filter::Enabled;
+        settle(&ctx, &mut app);
+        app.reveal_mod("zulu");
+        assert_eq!(app.mod_library.selected, "zulu");
+        assert!(app.mod_library.query.is_empty() && app.mod_library.filter == Filter::All, "what left it out cleared");
+        settle(&ctx, &mut app);
+        let rect = card(&ctx).expect("its card drawn");
+        assert!(rect.min.y >= 0.0 && rect.max.y <= 900.0, "in view: {rect:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Where the Supreme Commander imports an older TA Reborn made offer their UPDATE ALL over the
+    /// library, the toolbar's (the catalogue's updates) gives way: one UPDATE ALL at a time.
+    #[test]
+    fn one_update_all_shows_at_a_time() {
+        let (ctx, mut app, dir) = launcher("update_all", &[("totalmayhem", "version = \"1.0\"\n", &[])]);
+        // (Started as offline: nothing is asked of the network here; then taken to be online.)
+        app.media.start(dir.join("cache"), true);
+        app.offline = false;
+        app.media.reachable = Some(true);
+        let page = |app: &mut LauncherApp| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 900.0))), ..Default::default() };
+            let mut shown = Vec::new();
+            for _ in 0..4 {
+                let mut output = ctx.run_ui(input.clone(), |ui| app.mods_page(ui));
+                output.textures_delta.clear();
+                shown = texts(&output);
+            }
+            shown
+        };
+        // (The buttons, each once: a button's words are drawn twice, embossed.)
+        let update_all = |shown: &[(String, Rect)]| {
+            let mut buttons: Vec<Pos2> = Vec::new();
+            for (_, rect) in shown.iter().filter(|(text, _)| text.starts_with("UPDATE ALL")) {
+                if !buttons.iter().any(|at| at.distance(rect.center()) < 4.0) { buttons.push(rect.center()); }
+            }
+            buttons.len()
+        };
+        assert_eq!(update_all(&page(&mut app)), 1, "the catalogue's");
+        let (id, name) = (crate::supcom_factions::MOD_ID, crate::supcom_factions::MOD_NAME);
+        let folder = dir.join("mods").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"0\"\n")).unwrap();
+        app.refresh_mods();
+        let shown = page(&mut app);
+        assert!(shown.iter().any(|(text, _)| text.starts_with("Supreme Commander imports were made by an older TA Reborn")), "the imports' bar: {shown:?}");
+        assert_eq!(update_all(&shown), 1, "its UPDATE ALL alone: {shown:?}");
+        // Its bar put away (NOT NOW): the catalogue's UPDATE ALL is the one again.
+        let store = app.store.dir();
+        app.supcom.offer.put_away_update(&store).unwrap();
+        let shown = page(&mut app);
+        assert!(!shown.iter().any(|(text, _)| text.starts_with("Supreme Commander imports were made by an older TA Reborn")), "the bar put away: {shown:?}");
+        assert_eq!(update_all(&shown), 1, "the catalogue's again: {shown:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A catalogue mod updated by hand while the launcher waits behind (the release copied over
+    /// in a file manager) is seen as the window comes back to the front: no update offered over it.
+    #[test]
+    fn an_update_made_by_hand_is_seen_as_the_window_comes_back() {
+        let entry = crate::catalogue::get("totalmayhem").unwrap();
+        let tested = entry.file.unwrap().version;
+        let (ctx, mut app, dir) = launcher("by_hand", &[("totalmayhem", "version = \"1.0\"\n", &[])]);
+        let offered = |app: &LauncherApp| mod_library::update(entry, app.mods.updatable_version("totalmayhem"));
+        // (The page alone, the window in front or behind: nothing else of the launcher's looks
+        // through the mods meanwhile.)
+        let page = |app: &mut LauncherApp, focused: bool| {
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 900.0))), focused, ..Default::default() };
+            input.viewports.entry(input.viewport_id).or_default().focused = Some(focused);
+            ctx.run_ui(input, |ui| app.mods_page(ui)).textures_delta.clear();
+        };
+        page(&mut app, true);
+        assert_eq!(offered(&app), Some(tested), "an older copy is offered its update");
+        page(&mut app, false);
+        std::fs::write(dir.join("mods/totalmayhem/mod.toml"), format!("id = \"totalmayhem\"\nname = \"Total Mayhem\"\nversion = \"{tested}\"\n")).unwrap();
+        page(&mut app, false);
+        assert_eq!(offered(&app), Some(tested), "not looked for while the window is behind");
+        page(&mut app, true);
+        assert_eq!(offered(&app), None, "seen as the window comes back");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Turning a mod off takes the mods on that need it with it, and says so; turning one on brings
+    /// what it needs, each back in its place. SWITCH TO a second conversion takes the add-ons of the
+    /// one it turns off too: the load order stays whole, and no fix leads back to the question. A
+    /// mod it cannot be on with asks first (no KEEP BOTH ON); one that needs a newer TA Reborn, or a
+    /// mod installed nowhere, stays off and says why, its switch held.
+    #[test]
+    fn turning_mods_on_and_off_keeps_the_load_order_whole() {
+        let (ctx, mut app, dir) = launcher("on_off", &[("escalation", "", &[]), ("escaddon", "depends = [\"escalation\"]\n", &[]), ("totalmayhem", "", &[]),
+            ("rival", "conflicts = [\"escaddon\"]\n", &[]), ("future", "requires_reborn = \"99.0\"\n", &[]), ("maps", "", &[]), ("lonely", "depends = [\"ghost-mod\"]\n", &[])]);
+        app.config.mods.enabled = ids(&["maps", "escalation", "escaddon"]);
+        app.disable_mod("escalation");
+        assert_eq!(app.config.mods.enabled, ["maps"], "its add-on went off with it");
+        assert!(app.last_notice_words().is_some_and(|(text, _)| text == "escalation mod is off, with what needs it: escaddon mod."), "{:?}", app.last_notice_words());
+        app.enable_mod("escaddon");
+        assert_eq!(app.config.mods.enabled, ["maps", "escalation", "escaddon"], "what it needs comes on with it, each in its place");
+        assert!(app.last_notice_words().is_some_and(|(text, _)| text == "escaddon mod is on, and with it escalation mod, which it needs."), "{:?}", app.last_notice_words());
+        app.mods.refresh(&app.config.mods.enabled);
+        assert!(matches!(app.mods.resolution, Resolution::Ok(_)));
+        // A second conversion asks; SWITCH TO turns the first off with its add-on.
+        app.enable_mod("totalmayhem");
+        assert_eq!(app.turn_on_prompt, Some(modlist::TurnOnQuestion { id: "totalmayhem".into(), conversions: ids(&["escalation"]), conflicts: Vec::new() }));
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "Switching also turns off escaddon mod (needing escalation mod).").is_some(), "said before it is done: {shown:?}");
+        let switch = at(&shown, "SWITCH TO TOTALMAYHEM MOD").expect("its switch");
+        for events in click(switch) { whole_frame(&ctx, &mut app, events); }
+        assert_eq!(app.config.mods.enabled, ["maps", "totalmayhem"]);
+        app.mods.refresh(&app.config.mods.enabled);
+        assert!(matches!(app.mods.resolution, Resolution::Ok(_)), "no add-on left without what it needs: {:?}", app.mods.resolution);
+        // A mod it cannot be on with: asked, and no keeping both.
+        app.config.mods.enabled = ids(&["escalation", "escaddon"]);
+        app.enable_mod("rival");
+        assert_eq!(app.turn_on_prompt.as_ref().map(|q| q.conflicts.clone()), Some(ids(&["escaddon"])));
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "KEEP BOTH ON").is_none() && at(&shown, "SWITCH TO RIVAL MOD").is_some(), "{shown:?}");
+        for events in click(at(&shown, "CANCEL").unwrap()) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.turn_on_prompt.is_none() && app.config.mods.enabled == ["escalation", "escaddon"], "cancelled: as it was");
+        // A newer TA Reborn wanted, or a mod installed nowhere: it stays off, and says why.
+        app.enable_mod("future");
+        assert!(!app.config.mods.enabled.iter().any(|id| id == "future"));
+        assert!(app.last_notice_words().is_some_and(|(text, _)| text.contains("needs TA Reborn 99.0 or later")), "{:?}", app.last_notice_words());
+        assert!(app.switch_blocked("future").is_some() && app.switch_blocked("maps").is_none());
+        app.enable_mod("lonely");
+        assert!(!app.config.mods.enabled.iter().any(|id| id == "lonely"));
+        assert!(app.last_notice_words().is_some_and(|(text, _)| text == "lonely mod needs ghost-mod, which is not installed: install it, then turn lonely mod on."), "{:?}", app.last_notice_words());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// REMOVE EXTRA FOLDER asks first, naming the mods there that are on (and those needing them),
+    /// which go off as it is removed: none is left on and not found, blamed on another. A mod's
+    /// download left in a mods folder is said, with its INSTALL.
+    #[test]
+    fn removing_the_extra_folder_asks_and_turns_its_mods_off() {
+        let (ctx, mut app, dir) = launcher("extra", &[("broken", "depends = 5\n", &[]), ("addon", "depends = [\"extramod\"]\n", &[])]);
+        let extra = dir.join("extra");
+        std::fs::create_dir_all(extra.join("extramod")).unwrap();
+        std::fs::write(extra.join("extramod/mod.toml"), "id = \"extramod\"\nname = \"Extra Mod\"\n").unwrap();
+        std::fs::write(extra.join("Downloaded.zip"), ta_vfs::test_archive::zip(&[("units/a.fbi", b"{}")])).unwrap();
+        app.config.mods.extra_dir = Some(extra.clone());
+        app.refresh_mods();
+        app.config.mods.enabled = ids(&["extramod", "addon"]);
+        assert_eq!(app.mods.packages.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>(), [extra.join("Downloaded.zip")]);
+        assert!(app.mods.problems.iter().any(|problem| problem.starts_with("Downloaded.zip is a mod's download")), "{:?}", app.mods.problems);
+        app.show_mod_folders = true;
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "Downloaded.zip: a mod's download, not a mod").is_some() && at(&shown, "INSTALL").is_some(), "its INSTALL: {shown:?}");
+        app.apply(Action::ClearExtraModsDir, &eframe::Frame::_new_kittest());
+        assert!(app.confirm_clear_extra && app.config.mods.extra_dir.is_some(), "asked first");
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "Its mods that are on go off: Extra Mod.").is_some() && at(&shown, "What needs them goes off too: addon mod.").is_some(), "{shown:?}");
+        let remove = shown.iter().rfind(|(text, _)| text == "REMOVE").map(|(_, rect)| rect.center()).expect("its REMOVE");
+        for events in click(remove) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.config.mods.extra_dir.is_none() && app.config.mods.enabled.is_empty(), "{:?}", app.config.mods.enabled);
+        app.mods.refresh(&app.config.mods.enabled);
+        assert!(matches!(app.mods.resolution, Resolution::Ok(_)), "nothing on and not found, blamed on the broken manifest: {:?}", app.mods.resolution);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Mods the player hid are out of the library, not out of the game: the ON filter with only
+    /// hidden ones on, or a search only hidden ones match, says so, with SHOW HIDDEN, which lists
+    /// them as searched and filtered. Every library's "nothing matches" has its CLEAR FILTERS there.
+    #[test]
+    fn hidden_mods_are_said_where_the_library_finds_nothing() {
+        let (ctx, mut app, dir) = launcher("hidden_empty", &[("naval", "", &[]), ("tweaks", "", &[])]);
+        app.config.mods.enabled = ids(&["naval"]);
+        app.config.mods.set_hidden("naval", true);
+        app.mod_library.filter = Filter::Enabled;
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "No mods in the library are on, but mods you hid are: they load all the same. SHOW HIDDEN lists them.").is_some(), "{shown:?}");
+        assert!(at(&shown, "CLEAR FILTERS").is_some());
+        for events in click(at(&shown, "SHOW HIDDEN").expect("its way to them")) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.mod_library.hidden_view && app.mod_library.filter == Filter::Enabled, "listed, as filtered");
+        app.mod_library.show_hidden(false);
+        app.mod_library.filter = Filter::All;
+        app.mod_library.query = "naval".into();
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "No mods in the library match, but mods you hid do. SHOW HIDDEN lists them.").is_some(), "{shown:?}");
+        app.mod_library.query = "nothing like it".into();
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "No mods match this search. Try another name or clear the filters.").is_some() && at(&shown, "SHOW HIDDEN").is_none());
+        // (The button in the grid's place: the toolbar has a link of that name too.)
+        let clear = shown.iter().rfind(|(text, _)| text == "CLEAR FILTERS").map(|(_, rect)| rect.center()).unwrap();
+        for events in click(clear) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.mod_library.query.is_empty());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// In the list each installed mod's row has its switch, named for screen readers by the mod
+    /// (its card says whether it is on); and the last scan's problems unfold from beside the tabs.
+    #[test]
+    fn a_rows_switch_turns_its_mod_on_or_off_and_problems_unfold_beside_the_tabs() {
+        let (ctx, mut app, dir) = launcher("rows", &[("naval", "", &[]), ("broken", "depends = 5\n", &[])]);
+        app.config.mods.enabled = ids(&["naval"]);
+        app.mod_library.view = View::List;
+        app.mod_library.query = "naval".into();
+        let shown = settle(&ctx, &mut app);
+        let row = ctx.read_response(Id::new(("mod_card", "naval"))).expect("its row").rect;
+        let switch = pos2(row.right() - 36.0, row.center().y);
+        for events in click(switch) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.config.mods.enabled.is_empty(), "turned off by its row's switch: {:?}", app.config.mods.enabled);
+        assert_eq!(app.mod_library.selected, "naval");
+        // Folded by the switch beside the tabs.
+        assert!(at(&shown, "Fix the files, then press Rescan. Broken mods are skipped.").is_none());
+        let problems = at(&shown, "PROBLEMS · 1").expect("beside the tabs");
+        for events in click(problems) { whole_frame(&ctx, &mut app, events); }
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "Fix the files, then press Rescan. Broken mods are skipped.").is_some(), "unfolded");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// SAVE AS SET… keeps the load order by a name (Enter or SAVE), the same name saving over it;
+    /// the chooser makes a set the order on (the mods not in it off), and the notice's UNDO puts the
+    /// order back. The Play page has the chooser once a set is saved.
+    #[test]
+    fn mod_sets_keep_load_orders_by_name() {
+        let (ctx, mut app, dir) = launcher("sets", &[("naval", "", &[]), ("tweaks", "", &[]), ("hulls", "", &[]), ("ghostship", "depends = [\"ghost\"]
+", &[])]);
+        app.config.mods.enabled = ids(&["hulls", "naval"]);
+        app.apply(Action::SaveModSetAs(app.config.mods.enabled.clone()), &eframe::Frame::_new_kittest());
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "SAVE AS SET").is_some(), "{shown:?}");
+        whole_frame(&ctx, &mut app, vec![egui::Event::Text("Naval nights".into())]);
+        whole_frame(&ctx, &mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        assert!(app.mod_set_dialog.is_none(), "Enter saves");
+        assert_eq!(app.config.mods.sets, [ta_config::ModSet { name: "Naval nights".into(), mods: ids(&["hulls", "naval"]) }]);
+        app.config.mods.save_set("Tweaks", &ids(&["tweaks"]));
+        app.use_mod_set("Tweaks");
+        assert_eq!(app.config.mods.enabled, ["tweaks"]);
+        let (words, button) = app.last_notice_words().unwrap();
+        assert_eq!((words.as_str(), button), ("The mod set Tweaks is on: its mods, in its order.", Some("UNDO")));
+        app.apply(Action::UseModOrder(ids(&["hulls", "naval"])), &eframe::Frame::_new_kittest());
+        assert_eq!(app.config.mods.enabled, ["hulls", "naval"], "UNDO: the order as it was");
+        // A mod of a set removed since stays off (on, it would stop the game), and is said.
+        app.config.mods.save_set("Old", &ids(&["ghost", "tweaks"]));
+        app.use_mod_set("Old");
+        assert_eq!(app.config.mods.enabled, ["tweaks"]);
+        let (words, button) = app.last_notice_words().unwrap();
+        assert_eq!((words.as_str(), button), ("The mod set Old is on, but for what is no longer installed: ghost.", Some("UNDO")));
+        // And so does an add-on of the set that needs it (on without it, it stopped the game too).
+        app.config.mods.save_set("Haunted", &ids(&["ghost", "ghostship", "tweaks"]));
+        app.use_mod_set("Haunted");
+        assert_eq!(app.config.mods.enabled, ["tweaks"]);
+        let (words, _) = app.last_notice_words().unwrap();
+        assert_eq!(words, "The mod set Haunted is on, but for what is no longer installed, ghost, and what needs it: ghostship mod.");
+        app.apply(Action::UseModOrder(ids(&["hulls", "naval"])), &eframe::Frame::_new_kittest());
+        // The load order's chooser says which set the order is; the Play page's banner has one too.
+        app.mods_tab = ModsTab::LoadOrder;
+        let shown = settle(&ctx, &mut app);
+        assert!(shown.iter().any(|(text, _)| text.contains("Naval nights")), "the set this order is: {shown:?}");
+        // (The Play page's, as its banner draws it: there once a set is saved.)
+        let chooser = |app: &mut LauncherApp| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.mod_set_chooser(ui, true));
+            output.textures_delta.clear();
+            texts(&output)
+        };
+        assert!(chooser(&mut app).iter().any(|(text, _)| text.contains("MOD SET")), "on the Play page");
+        app.config.mods.sets.clear();
+        assert!(chooser(&mut app).is_empty(), "none without a set");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An update keeps the version it replaced: the mod's details offer ROLL BACK TO it, which asks
+    /// first, then puts it back (the version left goes); the removal of the mod lets it go.
+    #[test]
+    fn a_mod_rolls_back_to_the_version_its_update_replaced() {
+        let (ctx, mut app, dir) = launcher("roll_back", &[]);
+        let mods = dir.join("mods");
+        let source = |version: &str| {
+            let folder = dir.join(format!("source-{version}"));
+            std::fs::create_dir_all(folder.join("units")).unwrap();
+            std::fs::write(folder.join("units/ship.fbi"), version).unwrap();
+            ta_vfs::package::plan(&folder).unwrap()
+        };
+        let manifest = |version: &str| ta_vfs::mods::ModManifest { id: "navy".into(), name: "Navy".into(), version: version.into(), ..Default::default() };
+        for version in ["1.0", "2.0"] {
+            ta_vfs::package::install_keeping_previous(&source(version), &manifest(version), &mods, || Ok(())).unwrap();
+        }
+        app.refresh_mods();
+        assert_eq!(app.mods.previous.get("navy").map(String::as_str), Some("1.0"));
+        app.show_mod_details("navy");
+        let shown = settle(&ctx, &mut app);
+        let link = at(&shown, "ROLL BACK TO 1.0").expect("offered in its details");
+        for events in click(link) { whole_frame(&ctx, &mut app, events); }
+        assert_eq!(app.confirm_roll_back.as_deref(), Some("navy"), "asked first");
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "Navy goes back to the version its last update replaced (1.0). The version installed now (2.0) is deleted: an update brings it again.").is_some(), "{shown:?}");
+        let roll = shown.iter().rfind(|(text, _)| text == "ROLL BACK").map(|(_, rect)| rect.center()).unwrap();
+        for events in click(roll) { whole_frame(&ctx, &mut app, events); }
+        assert_eq!(app.mods.get("navy").map(|m| m.info.manifest.version.as_str()), Some("1.0"), "back to the version before");
+        assert!(app.mods.previous.is_empty() && app.confirm_roll_back.is_none());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Another release of an installed catalogue mod (named as its releases are, not the one tested
+    /// here) asks as an update of it, with a way to install it as a mod of its own instead.
+    #[test]
+    fn another_release_of_an_installed_mod_asks_as_its_update() {
+        let (ctx, mut app, dir) = launcher("release", &[("totalmayhem", "version = \"11.2.0\"\n", &[])]);
+        let package = dir.join("TotalM1140.zip");
+        std::fs::write(&package, b"a newer release").unwrap();
+        app.apply(Action::InstallPackage(package.clone()), &eframe::Frame::_new_kittest());
+        assert!(matches!(app.confirm_replace.front(), Some(crate::getmods::Source::Release(entry, _)) if entry.id == "totalmayhem"), "asked first");
+        assert!(!app.installer.stages.contains_key("totalmayhem"), "nothing installed meanwhile");
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "UPDATE TOTAL MAYHEM?").is_some() && at(&shown, "AS A MOD OF ITS OWN").is_some(), "{shown:?}");
+        assert!(shown.iter().any(|(text, _)| text.starts_with("TotalM1140.zip is not the release of Total Mayhem tested here")), "{shown:?}");
+        for events in click(at(&shown, "CANCEL").unwrap()) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.confirm_replace.is_empty());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Where ModDB did not answer, the library says so before GET is pressed, with TRY AGAIN; GET
+    /// waits, saying why.
+    #[test]
+    fn moddb_not_answering_is_said_before_get() {
+        let (ctx, mut app, dir) = launcher("unreachable", &[]);
+        // (Started as offline: nothing is asked of the network here.)
+        app.media.start(dir.join("cache"), true);
+        app.offline = false;
+        app.media.reachable = Some(false);
+        app.show_mod_details("totalmayhem");
+        // (The page alone: what it asks for is not done, nothing asked of ModDB.)
+        let page = |app: &mut LauncherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 900.0))), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.mods_page(ui));
+            output.textures_delta.clear();
+            texts(&output)
+        };
+        for _ in 0..3 { page(&mut app, Vec::new()); }
+        let shown = page(&mut app, Vec::new());
+        assert!(at(&shown, "ModDB cannot be reached: GET and UPDATE wait for it. Check your connection, then try again.").is_some(), "{shown:?}");
+        assert_eq!(app.downloads_wait(), Some("ModDB cannot be reached: check your connection."));
+        for events in click(at(&shown, "TRY AGAIN").unwrap()) { page(&mut app, events); }
+        let asked = std::mem::take(&mut app.actions);
+        assert!(asked.iter().any(|action| matches!(action, Action::RetryModDb)), "{asked:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

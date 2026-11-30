@@ -233,6 +233,7 @@ impl LauncherApp {
             widgets::fitted_title(ui, title, size, TEXT_BRIGHT);
             ui.add_space(2.0);
             ui.add(egui::Label::new(RichText::new(&summary).color(TEXT)).truncate()).hover_tip(&summary);
+            self.mod_set_chooser(ui, true);
             let last = ui.add(egui::Label::new(RichText::new(&mods).color(TEXT)).truncate()).hover_tip(&mods);
             let height = last.rect.bottom() - top;
             if (height - words_height).abs() > 0.5 {

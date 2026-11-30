@@ -28,7 +28,11 @@ pub enum View { #[default] Grid, List }
 /// What a mod is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// One of the catalogue's: each remakes the whole game.
+    /// One of the catalogue's that reworks ARM and CORE (each remakes the whole game).
+    Overhaul,
+    /// One of the catalogue's that brings armies of its own.
+    NewRace,
+    /// One of the catalogue's set in another world altogether.
     Conversion,
     /// Maps imported on the Maps page.
     MapPack,
@@ -41,6 +45,8 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Overhaul => ta_ui::i18n::n("OVERHAUL"),
+            Self::NewRace => ta_ui::i18n::n("NEW RACE"),
             Self::Conversion => ta_ui::i18n::n("TOTAL CONVERSION"),
             Self::MapPack => ta_ui::i18n::n("MAP PACK"),
             Self::Archive => ta_ui::i18n::n("TA ARCHIVE"),
@@ -63,7 +69,13 @@ pub struct Item {
 
 impl Item {
     pub fn kind(&self, mods: &ModList) -> Kind {
-        if self.catalogue.is_some() { return Kind::Conversion; }
+        if let Some(entry) = self.catalogue {
+            return match entry.kind {
+                catalogue::Kind::Overhaul => Kind::Overhaul,
+                catalogue::Kind::NewRace => Kind::NewRace,
+                catalogue::Kind::Conversion => Kind::Conversion,
+            };
+        }
         match mods.get(&self.id) {
             Some(entry) if entry.id().starts_with("map-pack-") => Kind::MapPack,
             Some(entry) if entry.is_archive() => Kind::Archive,
@@ -410,6 +422,16 @@ impl Drop for ChangesWork {
     fn drop(&mut self) { if let Some((_, _, worker)) = self.running.take() { let _ = worker.join(); } }
 }
 
+/// SAVE AS SET…'s dialog: the name being typed, and the load order it saves (the one on, or a
+/// battle's its USE ITS MODS turned on).
+#[derive(Clone, Debug, Default)]
+pub struct SetDialog {
+    pub name: String,
+    pub mods: Vec<String>,
+    /// The keys go to its name as it opens.
+    pub focus: bool,
+}
+
 /// The page's state: what is looked for and how it is shown, the chosen mod.
 #[derive(Default)]
 pub struct Library {
@@ -434,6 +456,9 @@ pub struct Library {
     pub dragging: Option<(String, usize)>,
     /// A mod just moved in the load order, to bring into view.
     pub order_reveal: Option<String>,
+    /// Where the mods turned off this session stood in the load order: turned on again, each
+    /// goes back there.
+    pub places: crate::modlist::Places,
 }
 
 impl Library {

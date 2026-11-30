@@ -975,7 +975,7 @@ fn is_campaign(stem: &str) -> bool {
 
 /// Only terrain and its feature assets may enter through Maps. Mods containing AI,
 /// units, weapons, palettes or global settings must use the explicit Mods workflow.
-fn map_asset(path: &str) -> bool {
+pub(crate) fn map_asset(path: &str) -> bool {
     let path = ta_vfs::normalize(path);
     // Archive readers validate member names, but a ZIP extracted on Unix can
     // contain literal backslashes in loose filenames. VFS normalization turns
