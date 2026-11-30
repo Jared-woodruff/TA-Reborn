@@ -93,6 +93,15 @@ pub(crate) fn wanted(window: (Vec2, Vec2), pixels: f32, map: Vec2) -> (Rect, u32
     (Rect::from_min_max(egui::pos2(lo.x, lo.y), egui::pos2(hi.x, hi.y)), long.max(16.0) as u32)
 }
 
+/// How sharp (picture pixels a world pixel) a picture made as [`wanted`] asks for a view of
+/// `window` shown `pixels` across is: the screen's, no more than the art's, and no more than its
+/// 4,096 pixels a side leave. A picture as sharp as this is sharp enough: one asked for and made
+/// is never asked for again while the view keeps still.
+pub(crate) fn density(window: (Vec2, Vec2), pixels: f32, map: Vec2) -> f32 {
+    let (area, across) = wanted(window, pixels, map);
+    across as f32 / area.width().max(area.height()).max(1.0)
+}
+
 /// Whether a sharp picture of `area` covers a view showing `window` (world pixels).
 pub(crate) fn covers(area: Rect, window: (Vec2, Vec2)) -> bool {
     let (min, size) = window;
@@ -104,6 +113,23 @@ mod tests {
     use super::*;
 
     const MAP: Vec2 = Vec2::new(4000.0, 2000.0);
+
+    /// A picture made as `wanted` asks is as sharp as `density` asks, however large the screen:
+    /// on one 4,000 pixels across, the picture's 4,096-pixel side short of the screen's density,
+    /// it is not asked for again and again while the view keeps still.
+    #[test]
+    fn a_picture_made_as_asked_is_sharp_enough() {
+        let map = Vec2::new(8000.0, 8000.0);
+        for (window, pixels) in [((Vec2::new(2000.0, 2000.0), Vec2::new(4000.0, 2250.0)), 4000.0), ((Vec2::new(1000.0, 500.0), Vec2::new(500.0, 250.0)), 1200.0), ((Vec2::new(100.0, 100.0), Vec2::new(900.0, 1600.0)), 1080.0)] {
+            let (area, across) = wanted(window, pixels, map);
+            // (As a picture of it is made: its long side `across`, its width over its ground's.)
+            let width = if area.width() >= area.height() { across as f32 } else { across as f32 * area.width() / area.height() };
+            let made = width / area.width();
+            assert!(made >= density(window, pixels, map) * 0.99, "{window:?} on {pixels}: made {made}, wanted {}", density(window, pixels, map));
+        }
+        let capped = density((Vec2::new(2000.0, 2000.0), Vec2::new(4000.0, 2250.0)), 4000.0, map);
+        assert!(capped < 0.8, "the cap leaves it short of the screen's: {capped}");
+    }
 
     #[test]
     fn the_whole_map_at_first() {

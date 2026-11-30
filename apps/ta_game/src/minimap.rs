@@ -292,6 +292,12 @@ const IMPACT_RED: Color32 = Color32::from_rgb(255, 80, 55);
 const FIGHT_ORANGE: Color32 = Color32::from_rgb(255, 128, 40);
 const ATTACK_RED: Color32 = Color32::from_rgb(255, 70, 50);
 
+/// Whether a reach of `r` points round `centre` comes over the map's picture in view (`view`): by
+/// its square round it, which is enough to leave out what is far off.
+fn reaches_view(centre: Pos2, r: f32, view: Rect) -> bool {
+    view.expand(r).contains(centre)
+}
+
 /// A dashed line from `a` to `b`: 3 points drawn, 3 left out.
 fn dashed(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke) {
     let length = a.distance(b);
@@ -509,11 +515,11 @@ impl Minimap {
                 None => self.detail = Some((view::Detail { texture: ctx.load_texture("minimap-detail", image, egui::TextureOptions::LINEAR), area }, density)),
             }
         }
-        // (As sharp as the screen shows it, or the art has it.)
-        let needed = (pixels / window.1.x.max(1.0)).min(1.0);
+        // (As sharp as the screen shows it, or the art has it, as far as a picture of it may be.)
+        let map = Vec2::new(game.map.width_px() as f32, game.map.height_px() as f32);
+        let needed = view::density(window, pixels, map);
         let sharp = self.detail.as_ref().is_some_and(|(d, density)| view::covers(d.area, window) && *density >= needed * 0.8);
         if !sharp && self.drawing.is_none() && now - self.moved >= SETTLE {
-            let map = Vec2::new(game.map.width_px() as f32, game.map.height_px() as f32);
             let (area, across) = view::wanted(window, pixels, map);
             let (send, drawing) = std::sync::mpsc::channel();
             let (art, palette, repaint) = (game.map.clone(), game.sim.data.palette.clone(), ctx.clone());
@@ -730,6 +736,14 @@ impl Minimap {
                 firing.push(Vec3::from_array(p));
             }
             let s = to_screen(p[0], p[2]);
+            // (Our defences and sensors for the RANGES layer, gathered before a mark out of view is
+            // left out: one standing beyond the view may reach over the ground in it.)
+            if companion && shown.ranges && u.owner == me && u.is_complete() && ranged.len() < 1000 {
+                let t = game.sim.unit_type(u);
+                if kinds[u.type_id].get_or_insert_with(|| Kind::of(t)).building {
+                    ranged.push(u.id);
+                }
+            }
             if !in_view.contains(s) {
                 continue;
             }
@@ -753,9 +767,6 @@ impl Minimap {
                         }
                         if !idle.is_empty() && idle.contains(&u.id) {
                             pulses.push((s, size));
-                        }
-                        if shown.ranges && kind.building && u.owner == me && u.is_complete() && ranged.len() < 400 {
-                            ranged.push(u.id);
                         }
                         (Sprite::Icon(kind.shape), size, kind.layer, tint)
                     } else {
@@ -810,6 +821,9 @@ impl Minimap {
                 }
                 for (radius, colour) in reaches {
                     let r = radius * unit;
+                    if !reaches_view(centre, r, rect) {
+                        continue;
+                    }
                     painter.circle_filled(centre, r, crate::hud::ranges::tint(colour, 0.05));
                     painter.circle_stroke(centre, r, Stroke::new(1.0, crate::hud::ranges::tint(colour, 0.6)));
                 }
@@ -1228,6 +1242,16 @@ impl Minimap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A defence's reach is drawn while it comes over the ground in view, though the defence stands
+    /// beyond it (zoomed in on a corner of the map), and left out once it does not.
+    #[test]
+    fn a_reach_from_beyond_the_view_is_drawn_where_it_comes_over_it() {
+        let view = Rect::from_min_size(Pos2::new(100.0, 100.0), EVec2::new(400.0, 300.0));
+        assert!(reaches_view(Pos2::new(300.0, 250.0), 10.0, view), "standing in view");
+        assert!(reaches_view(Pos2::new(40.0, 250.0), 90.0, view), "standing beyond, reaching over");
+        assert!(!reaches_view(Pos2::new(40.0, 250.0), 50.0, view), "standing beyond, short of it");
+    }
 
     fn seen(id: u32, x: f32) -> std::iter::Once<Sighting> {
         std::iter::once(Sighting { id, at: [x, 500.0], bound: None })
