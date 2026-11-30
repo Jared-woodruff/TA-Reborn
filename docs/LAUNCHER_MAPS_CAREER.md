@@ -61,24 +61,29 @@ disabled sources, as cards or as a list. Each card shows a picture of the map's 
 (`ta_render::map_preview`, not TA's stored minimap): pictures are drawn on worker threads,
 those on show first, and kept in `cache/pictures/maps/` beside the settings with the
 terrain's size, keyed by the terrain file, its palette and how pictures are drawn. Search
-by map name, description, world or source (every word must match); filter by availability,
+by map name, description, world or source (every word must begin a word of them: "for" finds
+Forest, "ore" does not; in Chinese and Japanese, anywhere); filter by availability,
 players, size, world, source and favourites; order by name, players, size, when the profile
 last played it, or source. A map's source is what it comes with, by name: the game's own maps
 by where they come from (**Total Annihilation**, **Core Contingency**, **Battle Tactics**;
 `ta_data::map::Origin`), an archive a player put in the game's folder by its file's name,
-**TA Reborn**, or the mod or map pack (the SOURCE filter goes by these names). The arrow keys
-move between cards, choosing each; Enter opens the details on a narrow page.
+**TA Reborn**, or the mod or map pack (the SOURCE filter goes by these names). Maps of one name
+from more than one source say their source first under their name (`Entry::namesake`). The
+arrow keys move between cards, choosing each; Enter opens the details on a narrow page.
 
 Whatever the search, filters and order, the library comes in sections, each under its heading
 with how many it holds (`library::sections`; one section alone has none): **Your
 Favourites** first, then **TA Reborn Maps** (TA Reborn's own maps, `assets/reborn/maps`:
-made for its engine and fair to every start), then **More Maps**, each in the order chosen
+made for its engine and fair to every start), then **More Maps** for battles, and the
+campaigns' missions last, under **Campaign Missions**, each in the order chosen
 (`Entry::group`). TA Reborn's maps carry a brass **REBORN** ribbon on their cards (a tag after
 the name in the list) and a brass frame, and their details a TA Reborn banner; maps made from
 Supreme Commander's (docs/SUPCOM_MAPS.md) a **SUPREME COMMANDER** ribbon (`Entry::ribbon`) and a
 note in their details. In the game, skirmish's and the lobby's map lists tag every map with its
 origin (TA, CC, BT, REBORN, SUPCOM, MOD), show one origin or the expansions together, and order
-by name, origin or players (`apps/ta_game/src/map_list.rs`). The page opens
+by name, origin or players, the profile's favourites first under **Your Favourites**, the rest
+under **More Maps** (or their origins') (`apps/ta_game/src/map_list.rs`; `MapEntry::favourite`,
+read from the profile's `[maps] favourites`). The page opens
 on the first of them all. A card's star, over its picture's corner (always on a favourite's,
 under the pointer on the others'), marks a favourite at once; **F** marks or unmarks the chosen
 map.
@@ -88,25 +93,42 @@ its exact size (in the menus' units of 512 pixels, from the terrain's header; 27
 sizes TA's maps type into their descriptions agree), players, world, wind, tides, gravity,
 an acid sea or a lava world, and its description without the typed size.
 
-- **Import Maps** accepts TA map archives and ZIP, 7z or RAR packages. Map-only content is
-  checked before installation, copied into an isolated workspace, and installed as a
-  separate pack. Nested archives must be extracted individually. Packages containing
-  gameplay modifications belong in Mods.
+- **Import Maps** accepts TA map archives and ZIP, 7z or RAR packages, one or several at once
+  (each imported in turn). Map-only content is checked before installation, copied into an
+  isolated workspace, and installed as a separate pack. Nested archives must be extracted
+  individually. Packages containing gameplay modifications belong in Mods. Once in, the maps
+  imported are named, and the first is chosen in the library (the filters that hid it
+  cleared).
 - **Activate / Deactivate** affects new battle choices for the current profile. Preferences
   identify both the map and its source, so a mod replacement and the original have
   separate settings. Campaigns, saved games and original files remain available.
-- **Play** launches the selected available battle map against a computer player. **Set Up
-  Skirmish** opens the game's skirmish page with the map chosen (`--skirmish-map <name>`).
-  **Edit a Copy** opens it in the map editor; the editor saves a separate map mod. **New
-  Map** opens the editor for a new map. These use the launcher's selected profile and saved
-  settings.
+- **Quick Battle** starts a battle on the selected available map: the commander on their
+  allegiance's side against computer players allied on the other, as many as its **▾** asks
+  (at most the map's starts less one) at the difficulty it asks, both kept in the profile's
+  `[maps.quick_battle]`; everyone starts where a seed the launcher draws for that battle puts
+  them (`--map <name> --side <ARM|CORE> --opponents <n> --difficulty <easy|normal|hard> --seed
+  <n>`; `--map` alone is still the same duel every time, for captures). The **▾**'s
+  **Surprise Me** starts one on one of the favourites that can be played, chosen at random
+  (any map for battles while there are none). **Set Up Skirmish** opens the game's skirmish
+  page with the map chosen (`--skirmish-map <name> --skip-intro`). **Edit a Copy** opens it in
+  the map editor; the editor saves a separate map mod. A map the player made in the editor (its
+  mod in their mods folder, its `mod.toml` the editor's) offers **Edit Map** instead: the
+  editor saves over it. **New Map** opens the editor for a new map. These use the launcher's
+  selected profile and saved settings.
+- A map that cannot be played offers what puts it right in **Quick Battle**'s place: **Turn
+  On** its mod or map pack, **Offer in Battles** (hidden by this profile), **Open the
+  Campaign** (a campaign's map: the game opens on its campaign's page, `--open-campaign
+  <campaign>`), or **Show the Version Played** (overridden: the map of its name from the source
+  the game loads).
 - The star (on the card, in the details, or **F**) marks a favourite map for the current
   profile (whichever source supplies it): the favourites come first in the library.
-  **Remove Map Pack** sends an imported map pack to the Recycle Bin after asking.
+  **Remove Map Pack** sends an imported map pack to the Recycle Bin after asking, and **Remove
+  Map** one of the player's own maps.
   **Manage Source in Mods** opens Mods at the mod or pack a map comes from.
-- A disabled source must first be enabled in **Mods**. An overridden map identifies that
-  another enabled source supplies its effective version. **Show Source Files** opens the
-  containing folder without modifying the original data.
+- An overridden map names the source whose version battles use (`Entry::replaced_by`) and
+  what would play this one: that source turned off, or, where both are mods, this one loaded
+  after it. **Show Source Files** opens the containing folder without modifying the original
+  data.
 
 Map visibility only filters new local battle choices and the host's chooser. The full
 map catalogue remains authoritative for network setup, campaign, scenario and editor

@@ -11,6 +11,35 @@ pub struct Maps {
     /// Maps marked as favourites, by normalized stem: a map is a favourite whichever source
     /// supplies it.
     pub favourites: Vec<String>,
+    /// The launcher's QUICK BATTLE as this commander last set it up.
+    pub quick_battle: QuickBattle,
+}
+
+/// QUICK BATTLE's opponents: how many computer players (as many as a map has room for, when it
+/// has fewer starts) and how well they play.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct QuickBattle {
+    pub opponents: u8,
+    /// "easy", "normal" or "hard" (anything else is normal).
+    pub difficulty: String,
+}
+
+impl Default for QuickBattle {
+    fn default() -> Self { Self { opponents: 1, difficulty: "normal".into() } }
+}
+
+impl QuickBattle {
+    /// The difficulty, as the game's `--difficulty` takes it.
+    pub fn level(&self) -> &'static str {
+        match self.difficulty.trim().to_ascii_lowercase().as_str() { "easy" => "easy", "hard" => "hard", _ => "normal" }
+    }
+
+    /// How many opponents on a map with `starts` start positions: those asked for, as many as
+    /// there is room for, one at least.
+    pub fn opponents_on(&self, starts: usize) -> usize {
+        usize::from(self.opponents).clamp(1, starts.saturating_sub(1).clamp(1, 9))
+    }
 }
 
 impl Maps {
@@ -70,6 +99,21 @@ mod tests {
         assert_eq!(loaded.maps, maps);
         maps.set_favourite("coast to coast", false);
         assert!(maps.favourites.is_empty());
+    }
+
+    /// QUICK BATTLE's opponents, one Normal by default (and in a profile from before it), kept
+    /// as set; as many as a map has room for, one at least.
+    #[test]
+    fn quick_battles_opponents_are_kept_and_fit_the_map() {
+        let old: crate::Config = toml::from_str("[maps]\nfavourites = [\"coast to coast\"]\n").unwrap();
+        assert_eq!((old.maps.quick_battle.opponents, old.maps.quick_battle.level()), (1, "normal"));
+        let mut config = old.clone();
+        config.maps.quick_battle = QuickBattle { opponents: 3, difficulty: "hard".into() };
+        let loaded: crate::Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(loaded.maps.quick_battle, config.maps.quick_battle);
+        assert_eq!((loaded.maps.quick_battle.opponents_on(8), loaded.maps.quick_battle.opponents_on(2), loaded.maps.quick_battle.opponents_on(0)), (3, 1, 1));
+        assert_eq!(QuickBattle { opponents: 0, difficulty: "Brutal".into() }.opponents_on(4), 1);
+        assert_eq!(QuickBattle { opponents: 0, difficulty: "Brutal".into() }.level(), "normal");
     }
 
     #[test]

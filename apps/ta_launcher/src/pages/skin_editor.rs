@@ -121,7 +121,8 @@ impl LauncherApp {
         if !one_row {
             ui.horizontal_wrapped(|ui| save_as = self.skin_editor_buttons(ui, idle, dirty, saved_once, can_undo, can_redo, false));
         }
-        if save_as { self.skins.ask = Some(Ask::SaveAs(crate::skin_editor::copy_name(&name))); }
+        // (A skin never saved is named as it is, not as a copy of itself.)
+        if save_as { self.skins.ask = Some(Ask::SaveAs(if saved_once { crate::skin_editor::copy_name(&name) } else { name.clone() })); }
         let escape = idle && self.search_shortcuts_allowed(ui) && ui.memory(|memory| memory.focused().is_none())
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if back || escape { self.leave_skin_editor(); }
@@ -165,14 +166,15 @@ impl LauncherApp {
         }
     }
 
-    /// What a save or a picture came to.
+    /// What a save or a picture came to: a skin saved offered to either army.
     fn skin_editor_feedback(&mut self, ui: &mut Ui) {
         let Some(feedback) = &self.skins.feedback else { return };
-        let (message, error) = (feedback.message.clone(), feedback.error);
+        let (message, error, skin) = (feedback.message.clone(), feedback.error, feedback.skin.clone());
         ui.horizontal_top(|ui| {
             let link = widgets::galley(ui, RichText::new(t("DISMISS")).font(strong(11.5))).size().x + 16.0;
             ui.allocate_ui_with_layout(vec2((ui.available_width() - link).max(1.0), 0.0), Layout::top_down(Align::Min), |ui| {
                 super::wrapped(ui, &message, if error { RED } else { GREEN });
+                if let Some(id) = skin.filter(|_| !error) { self.skin_use_links(ui, &id); }
             });
             if widgets::text_link(ui, "DISMISS").clicked() { self.skins.feedback = None; }
         });

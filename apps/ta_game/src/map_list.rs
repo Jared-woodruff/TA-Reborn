@@ -1,7 +1,7 @@
 //! The battle's map lists, skirmish's and the lobby's: each map tagged with where it comes from
 //! (TA's own, an expansion's, TA Reborn's, Supreme Commander's, a mod's), and the maps shown
-//! chosen by words and by origin and put in an order, so the right map for a game is quick to
-//! find.
+//! chosen by words and by origin and put in an order, the player's favourites (starred in the
+//! launcher's map library) first, so the right map for a game is quick to find.
 
 use egui::{Color32, Response, RichText, Ui};
 use ta_data::map::Origin;
@@ -95,7 +95,8 @@ impl Choice {
         words.is_empty() || [m.title.as_str(), m.planet.as_str(), t(m.origin.name()), m.origin.name(), t(m.origin.tag())].iter().any(|text| text.to_lowercase().contains(&words))
     }
 
-    /// The maps of `maps` shown, in the order chosen (their places in `maps`, by name there).
+    /// The maps of `maps` shown, in the order chosen (their places in `maps`, by name there), the
+    /// favourites first.
     pub fn shown(&self, maps: &[MapEntry]) -> Vec<usize> {
         let mut shown: Vec<usize> = (0..maps.len()).filter(|&i| self.accepts(&maps[i])).collect();
         // (A stable sort: by name within the same origin, or the same count of players.)
@@ -104,7 +105,32 @@ impl Choice {
             Order::Origin => shown.sort_by_key(|&i| maps[i].origin),
             Order::Players => shown.sort_by_key(|&i| std::cmp::Reverse(maps[i].start_positions)),
         }
+        shown.sort_by_key(|&i| !maps[i].favourite);
         shown
+    }
+
+    /// The heading over map `m` in a list (`favourites`: favourites among those shown): the
+    /// favourites under theirs, and the rest under one of their own after them; by origin, each
+    /// origin under its name; else none.
+    pub fn heading(&self, m: &MapEntry, favourites: bool) -> Option<Heading> {
+        if m.favourite { Some(Heading::Favourites) }
+        else if self.order == Order::Origin { Some(Heading::Origin(m.origin)) }
+        else { favourites.then_some(Heading::More) }
+    }
+
+    /// The headings of the maps `shown` (of `maps`), each map's in turn, and how many maps each
+    /// heading stands over.
+    pub fn headings(&self, maps: &[MapEntry], shown: &[usize]) -> (Vec<Option<Heading>>, Vec<(Heading, usize)>) {
+        let favourites = shown.iter().any(|&i| maps[i].favourite);
+        let each: Vec<Option<Heading>> = shown.iter().map(|&i| self.heading(&maps[i], favourites)).collect();
+        let mut counts: Vec<(Heading, usize)> = Vec::new();
+        for heading in each.iter().flatten() {
+            match counts.iter_mut().find(|(h, _)| h == heading) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((*heading, 1)),
+            }
+        }
+        (each, counts)
     }
 
     /// Whether fewer than all of them are asked for.
@@ -142,6 +168,15 @@ impl Choice {
     }
 }
 
+/// What a heading of a list stands over ([`Choice::heading`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heading {
+    Favourites,
+    /// The rest, after the favourites.
+    More,
+    Origin(Origin),
+}
+
 /// A map's row in a list: its name, its origin's tag and `players` (its count of them, as the
 /// list shows it); its origin said in full under the pointer.
 pub fn row(ui: &mut Ui, m: &MapEntry, selected: bool, players: RichText) -> Response {
@@ -149,13 +184,18 @@ pub fn row(ui: &mut Ui, m: &MapEntry, selected: bool, players: RichText) -> Resp
         .on_hover_text(format!("{}\n{}", t(m.origin.name()), t(m.origin.about())))
 }
 
-/// Over the maps of `origin` in a list put in order by origin: its name and how many there are,
-/// a row's height.
-pub fn heading(ui: &mut Ui, origin: Origin, count: usize) {
+/// Over the maps under `heading` in a list (the favourites, the rest, an origin's): its name and
+/// how many there are, a row's height.
+pub fn heading(ui: &mut Ui, heading: Heading, count: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), panel::LIST_ROW), egui::Sense::hover());
-    let text = tf("{origin} · {n}", &[("origin", &t(origin.name()).to_uppercase()), ("n", &count)]);
-    let words = w::galley(ui, RichText::new(text).font(strong(11.0)).color(color(origin)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-    ui.painter().galley(egui::pos2(rect.min.x + 8.0, rect.max.y - words.size().y - 4.0), words, color(origin));
+    let (name, tint) = match heading {
+        Heading::Favourites => (t("YOUR FAVOURITES").to_string(), AMBER_BRIGHT),
+        Heading::More => (t("MORE MAPS").to_string(), STEEL),
+        Heading::Origin(origin) => (t(origin.name()).to_uppercase(), color(origin)),
+    };
+    let text = tf("{origin} · {n}", &[("origin", &name), ("n", &count)]);
+    let words = w::galley(ui, RichText::new(text).font(strong(11.0)).color(tint).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+    ui.painter().galley(egui::pos2(rect.min.x + 8.0, rect.max.y - words.size().y - 4.0), words, tint);
 }
 
 /// The colour of an origin's tag.
@@ -174,7 +214,7 @@ mod tests {
     use super::*;
 
     fn map(title: &str, origin: Origin, players: usize) -> MapEntry {
-        MapEntry { name: title.to_lowercase(), title: title.into(), description: String::new(), planet: "Green Planet".into(), size: String::new(), start_positions: players, origin, info: Default::default() }
+        MapEntry { name: title.to_lowercase(), title: title.into(), description: String::new(), planet: "Green Planet".into(), size: String::new(), start_positions: players, origin, info: Default::default(), favourite: false }
     }
 
     /// The maps shown: by origin (the expansions together), by words in their names or their
@@ -206,5 +246,35 @@ mod tests {
         assert_eq!(choice.shown(&maps), [0, 3, 5, 1, 2, 4]);
         choice.order = Order::Players;
         assert_eq!(choice.shown(&maps), [1, 2, 4, 3, 0, 5]);
+    }
+
+    /// The maps starred in the launcher come first, under their heading, in whatever order the
+    /// rest are, under theirs; a search still finds only what it finds.
+    #[test]
+    fn the_favourites_come_first_under_their_heading() {
+        let mut maps = vec![
+            map("Coast to Coast", Origin::TotalAnnihilation, 2),
+            map("Crystal Isle", Origin::Reborn, 8),
+            map("Hula Hoop", Origin::CoreContingency, 4),
+            map("Wretched Ridges", Origin::BattleTactics, 2),
+        ];
+        let mut choice = Choice::default();
+        let (headings, _) = choice.headings(&maps, &choice.shown(&maps));
+        assert!(headings.iter().all(Option::is_none), "no favourites, no headings by name");
+        maps[3].favourite = true;
+        maps[2].favourite = true;
+        assert_eq!(choice.shown(&maps), [2, 3, 0, 1]);
+        let (headings, counts) = choice.headings(&maps, &choice.shown(&maps));
+        assert_eq!(headings, [Some(Heading::Favourites), Some(Heading::Favourites), Some(Heading::More), Some(Heading::More)]);
+        assert_eq!(counts, [(Heading::Favourites, 2), (Heading::More, 2)]);
+        choice.order = Order::Players;
+        assert_eq!(choice.shown(&maps), [2, 3, 1, 0]);
+        choice.order = Order::Origin;
+        assert_eq!(choice.shown(&maps), [2, 3, 0, 1]);
+        let (headings, _) = choice.headings(&maps, &choice.shown(&maps));
+        assert_eq!(headings[2..], [Some(Heading::Origin(Origin::TotalAnnihilation)), Some(Heading::Origin(Origin::Reborn))]);
+        choice.words = "crystal".into();
+        assert_eq!(choice.shown(&maps), [1]);
+        assert_eq!(choice.headings(&maps, &[1]).0, [Some(Heading::Origin(Origin::Reborn))]);
     }
 }

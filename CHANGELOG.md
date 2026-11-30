@@ -9,6 +9,21 @@
   first start's card leads there.
 - The Benchmark page has STOP while a run is under way: it closes the game the run started, no
   report kept.
+- QUICK BATTLE on the launcher's Maps page is a battle of your own: you play your commander's
+  side, against as many computer players as you ask for with the ▾ beside it (allied against
+  you, as many as the map has room for) at the difficulty you ask for, both kept for each
+  commander, everyone starting where chance puts them, a new battle each time. The ▾'s SURPRISE
+  ME starts one on one of your favourite maps, chosen at random (any map for battles while you
+  have none).
+- The maps you star in the launcher come first in the game's skirmish and multiplayer map lists,
+  under YOUR FAVOURITES.
+- Your own maps, made in the map editor, can be removed from the Maps page (to the Recycle Bin,
+  after asking), as imported map packs can.
+- IMPORT MAPS… and IMPORT SKIN… take several files at once, and several skins dropped on the
+  launcher are all imported, each in turn. The maps imported are named, and the first is chosen
+  in the library; a skin imported or saved can be put on your units or the enemy's from what
+  says it is done (USE FOR YOUR UNITS, USE FOR ENEMIES), and choosing one says which skin and
+  which army.
 - [MODDING.md](docs/MODDING.md) has an index of TA Reborn's own keys that came with the Supreme
   Commander factions ("TA Reborn's own keys, at a glance"): the sounds, the weapons' looks and
   effects, the abilities, the shields and the logistics, each key with what gives it and its
@@ -223,6 +238,17 @@
   SOUNDTRACK and MENU THEME to Forged Alliance's; the import says which part of how many is being
   made and what all of them take (UPDATE ALL too); PLAY A SKIRMISH at the end opens the skirmish on
   a map it made.
+- A map that cannot be played offers what puts it right where QUICK BATTLE would be: TURN ON its
+  mod or map pack, OFFER IN BATTLES (one you hid), OPEN THE CAMPAIGN (a campaign's mission: the
+  game opens on its campaign's page) or SHOW THE VERSION PLAYED (one another source replaces).
+- The map library opens on the maps for battles: the campaigns' missions come after them, under
+  CAMPAIGN MISSIONS.
+- A map search finds the words that begin with what you type: "ore" no longer finds Forest.
+- Maps of one name from different sources say where each comes from on its card.
+- The Maps and Skins pages say "Nothing matches" what you searched for, with CLEAR FILTERS under
+  it, and Skins no longer shows the skin chosen before beside it; YOUR SKINS with none of your
+  own says how to make or import one.
+- A map you made in the map editor offers EDIT MAP, not EDIT A COPY: the editor saves over it.
 - The jukebox on a short screen (most windows at the interface's usual size) stands in two
   columns, the player beside its tracks, so the tracks are in sight without scrolling its panel;
   which music plays (THE GAME'S, BOTH, YOURS) is then beside its buttons at its foot, a drop-down
@@ -287,6 +313,12 @@
   MAPS tab keeps them chosen.
 - The Supreme Commander import's choice said "Tick a part to make." with every box held for want
   of the game: it says why.
+- SET UP SKIRMISH on the Maps page played the intro before the skirmish page.
+- An overridden map said to "change the mod load order", which could not help TA's or TA Reborn's
+  own maps: it names the mod or map pack whose version battles use, and what would play this one.
+- A new skin's first SAVE kept the name it was given without asking, and SAVE AS… then offered
+  "Desert copy copy": the first SAVE asks for its name, and a copy of a copy is numbered
+  ("Desert copy 2").
 - From a second review of the simulation:
   - A destroyed building's wreck held none of its ground (since the review fix below to wrecks
     over buildings): tanks drove through it and new buildings went up on it. It takes the building's

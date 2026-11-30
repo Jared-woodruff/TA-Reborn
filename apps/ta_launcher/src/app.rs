@@ -845,6 +845,13 @@ impl LauncherApp {
                 }
             }
             ("maps-details", _) => self.maps.details_open = true,
+            // (A map chosen by its name or its file's, once the maps are looked through; QUICK
+            // BATTLE's ▾ open.)
+            ("map", name) => self.maps.want(name),
+            ("quick-battle", name) => {
+                if !name.is_empty() { self.maps.want(name); }
+                self.maps.open_quick_battle = true;
+            }
             ("progress", _) => self.show_progress = true,
             ("search", query) => match self.page {
                 Page::Mods => self.mod_library.query = query.to_string(),
@@ -925,9 +932,11 @@ impl LauncherApp {
             }
             ("skin-new", _) => self.push(Action::NewSkin),
             ("skin-customize", id) => self.push(Action::CustomizeSkin(id.to_string())),
+            // (The name its first SAVE offers to type over: the copy's.)
             ("skin-save-as", id) => {
                 self.push(Action::CustomizeSkin(id.to_string()));
-                self.skins.ask = Some(crate::skins::Ask::SaveAs(ta_ui::i18n::t("My unit skin").into()));
+                let name = crate::pages::builtin_skin_name(id).map_or_else(|| ta_ui::i18n::t("My unit skin").to_string(), |name| crate::skin_editor::copy_name(&name));
+                self.skins.ask = Some(crate::skins::Ask::SaveAs(name));
             }
             ("skin-leave", id) => {
                 self.push(Action::CustomizeSkin(id.to_string()));
@@ -1289,16 +1298,17 @@ impl LauncherApp {
             Action::BrowseSkin => {
                 if self.skins.busy() { return; }
                 let dialog = rfd::FileDialog::new()
-                    .set_title(ta_ui::i18n::t("Choose a skin to import"))
+                    .set_title(ta_ui::i18n::t("Choose skins to import"))
                     .add_filter(ta_ui::i18n::t("TA Reborn skin"), &["taskin"])
                     .set_parent(frame);
-                if let Some(path) = dialog.pick_file() {
-                    self.skins.start(self.store.dir().join("skins"), crate::skins::Operation::Import(path));
+                // (Several at once: each imported in turn.)
+                for path in dialog.pick_files().unwrap_or_default() {
+                    self.skins.import(self.store.dir().join("skins"), path);
                 }
             }
             Action::ImportSkin(path) => {
                 self.page = Page::Skins;
-                self.skins.start(self.store.dir().join("skins"), crate::skins::Operation::Import(path));
+                self.skins.import(self.store.dir().join("skins"), path);
             }
             Action::ExportSkin(id) => {
                 if self.skins.busy() { return; }
@@ -1345,7 +1355,11 @@ impl LauncherApp {
                 let Some(editor) = self.skins.editor.as_ref() else { return };
                 let operation = match &editor.id {
                     Some(_) => crate::skins::Operation::Update { manifest: editor.manifest.clone(), added: editor.added() },
-                    None => crate::skins::Operation::Add { pack: editor.pack(), reference: self.skin_reference() },
+                    // (Saved for the first time: named first, the name it has offered to type over.)
+                    None => {
+                        self.skins.ask = Some(crate::skins::Ask::SaveAs(editor.manifest.name.clone()));
+                        return;
+                    }
                 };
                 self.skins.start(self.store.dir().join("skins"), operation);
             }

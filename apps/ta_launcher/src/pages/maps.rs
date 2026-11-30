@@ -1,9 +1,11 @@
 //! The map library: every map the game can find, as cards with pictures of their own terrain
 //! (or the rows of a list), to search, filter and order; the player's favourites first, then TA
-//! Reborn's own maps (a brass ribbon on each), then the rest, each under its heading; the chosen
-//! map's details beside them (in their place on a narrow page): its large picture with the start
-//! positions, its facts and what can be done with it. A card's star (or F) marks a favourite; a
-//! right-click on a card or a row (or Shift+F10) opens what can be done with that map.
+//! Reborn's own maps (a brass ribbon on each), then the rest for battles, the campaigns' missions
+//! last, each under its heading; the chosen map's details beside them (in their place on a narrow
+//! page): its large picture with the start positions, its facts and what can be done with it:
+//! QUICK BATTLE (its ▾: the opponents and their difficulty, SURPRISE ME), or what puts right why
+//! it cannot be played. A card's star (or F) marks a favourite; a right-click on a card or a row
+//! (or Shift+F10) opens what can be done with that map.
 use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
@@ -37,6 +39,37 @@ const UNREADABLE: &str = n("This map's terrain could not be read: it cannot be p
 enum MapChoice {
     Details,
     Do(Action),
+}
+
+/// What puts right why a map cannot be played, offered where its battles would be
+/// ([`LauncherApp::map_fix`]): its words and tip (translated) and what it does.
+struct Fix {
+    label: String,
+    tip: String,
+    action: Action,
+    /// It starts the game (its campaign's page): not while no game can start.
+    starts_game: bool,
+}
+
+/// A map's editor button: one of the player's own is edited itself (the editor saves over it),
+/// any other as a copy.
+fn edit_label(entry: &Entry) -> &'static str {
+    if entry.own { n("EDIT MAP") } else { n("EDIT A COPY") }
+}
+
+/// What removing a map removes: an imported pack, or one of the player's own maps.
+fn remove_label(entry: &Entry) -> &'static str {
+    if entry.own { n("REMOVE MAP") } else { n("REMOVE MAP PACK") }
+}
+
+/// The QUICK BATTLE ▾'s options (opponents, difficulty, SURPRISE ME).
+fn quick_battle_menu_id() -> Id {
+    Id::new("map_quick_battle_options")
+}
+
+/// A difficulty's name (`easy`, `normal`, `hard`), to translate.
+fn difficulty_name(level: &str) -> &'static str {
+    match level { "easy" => n("Easy"), "hard" => n("Hard"), _ => n("Normal") }
 }
 
 impl LauncherApp {
@@ -104,10 +137,11 @@ impl LauncherApp {
         }
     }
 
-    /// What can be done with a map, as its details offer it: play it, set up a skirmish on it,
-    /// edit a copy; favourite it, offer it in battles or not; its source, its files; remove its
-    /// pack. What cannot apply to it is left out (a campaign map is never offered in battles);
-    /// what cannot be done now says why.
+    /// What can be done with a map, as its details offer it: play it (or what puts right why it
+    /// cannot be played), set up a skirmish on it, edit it or a copy; favourite it, offer it in
+    /// battles or not; its source, its files; remove its pack, or the player's own map. What
+    /// cannot apply to it is left out (a campaign map is never offered in battles); what cannot
+    /// be done now says why.
     fn map_menu_entries(&self, entry: &Entry, wide: bool, idle: bool) -> Menu<MapChoice> {
         let preferences = &self.config.maps;
         let mut menu = Menu::new(entry.title.clone(), format!("{} · {}", map_detail(entry, self.maps.size_of(entry)), t(entry.status(preferences))));
@@ -116,35 +150,27 @@ impl LauncherApp {
             menu.rule();
         }
         let mounted = entry.active && !entry.shadowed;
-        let game = self.detection.install().is_some();
-        let playable = entry.available(preferences);
-        let unreadable = entry.unreadable.is_some().then(|| t(UNREADABLE));
-        let why = if !game { Some(t("Find your Total Annihilation install on the Play page first.")) }
-            else if self.game_running() { Some(t("The game is running.")) }
-            else if !idle { Some(t("Wait for the current map or mod work to finish.")) }
-            else if let Some(busy) = self.map_work_blocked() { Some(busy) }
-            else if mounted && unreadable.is_some() { unreadable }
-            else if !playable { Some(t(entry.status(preferences))) }
-            else { None };
-        menu.add(n("QUICK BATTLE"), Icon::Play, MapChoice::Do(Action::Maps(maps::Action::Play(entry.key.clone())))).main().unless(why);
-        menu.add(n("SET UP SKIRMISH"), Icon::Setup, MapChoice::Do(Action::Maps(maps::Action::Skirmish(entry.key.clone())))).unless(why);
-        let edit_why = if !game { Some(t("Find your Total Annihilation install on the Play page first.")) }
-            else if !idle { self.maps_busy_reason() }
-            else if let Some(busy) = self.map_work_blocked() { Some(busy) }
-            else if !mounted { Some(t(entry.status(preferences))) }
-            else if unreadable.is_some() { unreadable }
-            else { None };
-        menu.add(n("EDIT A COPY"), Icon::Edit, MapChoice::Do(Action::Maps(maps::Action::Edit(entry.key.clone())))).unless(edit_why);
+        match self.map_fix(entry) {
+            // (What puts it right, in the place of the battles it cannot have.)
+            Some(fix) => {
+                let blocked = self.fix_blocked(&fix, idle);
+                let icon = match &fix.action { Action::EnableMod(_) => Icon::Switch(true), Action::Maps(maps::Action::Toggle(_)) => Icon::Eye(true), Action::Maps(maps::Action::Show(_)) => Icon::Details, _ => Icon::Play };
+                menu.add_text(fix.label, icon, MapChoice::Do(fix.action)).main().unless(blocked);
+            }
+            None => {
+                let why = self.map_blocked(entry, idle);
+                menu.add(n("QUICK BATTLE"), Icon::Play, MapChoice::Do(Action::Maps(maps::Action::Play(entry.key.clone())))).main().unless(why);
+                menu.add(n("SET UP SKIRMISH"), Icon::Setup, MapChoice::Do(Action::Maps(maps::Action::Skirmish(entry.key.clone())))).unless(why);
+            }
+        }
+        menu.add(edit_label(entry), Icon::Edit, MapChoice::Do(Action::Maps(maps::Action::Edit(entry.key.clone())))).unless(self.edit_blocked(entry, idle));
         menu.rule();
         let favourite = preferences.is_favourite(&entry.stem);
         let (label, star) = if favourite { (n("Remove from favourites"), false) } else { (n("Add to favourites"), true) };
         menu.add(label, Icon::Star(star), MapChoice::Do(Action::Maps(maps::Action::Favourite(entry.key.clone())))).keys("F");
-        // (Offered in battles or not: a map for battles only, its source on.)
-        if !entry.campaign && entry.players >= 2 {
-            let enabled = preferences.is_enabled(&entry.layer, &entry.stem);
-            let (label, open) = if enabled { (n("HIDE FROM BATTLES"), false) } else { (n("OFFER IN BATTLES"), true) };
-            let why = if !mounted { Some(t(entry.status(preferences))) } else if !idle { self.maps_busy_reason() } else { None };
-            menu.add(label, Icon::Eye(open), MapChoice::Do(Action::Maps(maps::Action::Toggle(entry.key.clone())))).unless(why);
+        // (Hidden from battles: a map for battles only, its source on; offered again, above.)
+        if !entry.campaign && entry.players >= 2 && mounted && preferences.is_enabled(&entry.layer, &entry.stem) {
+            menu.add(n("HIDE FROM BATTLES"), Icon::Eye(false), MapChoice::Do(Action::Maps(maps::Action::Toggle(entry.key.clone())))).unless(if idle { None } else { self.maps_busy_reason() });
         }
         menu.rule();
         let installed = self.mods.get(&entry.layer).is_some();
@@ -153,11 +179,69 @@ impl LauncherApp {
         }
         let path = if entry.path.is_file() { entry.path.parent().unwrap_or(&entry.path).to_path_buf() } else { entry.path.clone() };
         menu.add(n("SHOW SOURCE FILES"), Icon::Folder, MapChoice::Do(Action::OpenPath(path)));
-        if entry.pack() && installed {
+        if entry.removable() && installed {
             menu.rule();
-            menu.add(n("REMOVE MAP PACK"), Icon::Remove, MapChoice::Do(Action::Maps(maps::Action::RemovePack(entry.layer.clone())))).danger().unless(self.map_work_blocked());
+            menu.add(remove_label(entry), Icon::Remove, MapChoice::Do(Action::Maps(maps::Action::RemovePack(entry.layer.clone())))).danger().unless(self.map_work_blocked());
         }
         menu
+    }
+
+    /// Why no battle can start now, whatever the map: no game found, the game running, map, mod
+    /// or Supreme Commander work under way.
+    fn battle_blocked(&self, idle: bool) -> Option<&'static str> {
+        if self.detection.install().is_none() { Some(t("Find your Total Annihilation install on the Play page first.")) }
+            else if self.game_running() { Some(t("The game is running.")) }
+            else if !idle { Some(t("Wait for the current map or mod work to finish.")) }
+            else { self.map_work_blocked() }
+    }
+
+    /// Why no battle can start on `entry` now: [`Self::battle_blocked`], then the map's own state.
+    fn map_blocked(&self, entry: &Entry, idle: bool) -> Option<&'static str> {
+        let mounted = entry.active && !entry.shadowed;
+        self.battle_blocked(idle)
+            .or_else(|| (mounted && entry.unreadable.is_some()).then(|| t(UNREADABLE)))
+            .or_else(|| (!entry.available(&self.config.maps)).then(|| t(entry.status(&self.config.maps))))
+    }
+
+    /// Why `entry` cannot be opened in the editor now.
+    fn edit_blocked(&self, entry: &Entry, idle: bool) -> Option<&'static str> {
+        if self.detection.install().is_none() { Some(t("Find your Total Annihilation install on the Play page first.")) }
+            else if !idle { self.maps_busy_reason() }
+            else if let Some(busy) = self.map_work_blocked() { Some(busy) }
+            else if !(entry.active && !entry.shadowed) { Some(t(entry.status(&self.config.maps))) }
+            else if entry.unreadable.is_some() { Some(t(UNREADABLE)) }
+            else { None }
+    }
+
+    /// What puts right why `entry` cannot be played, where it can be put right from here: its
+    /// source turned on, it offered in battles again, its campaign opened, the version of it the
+    /// game plays shown.
+    fn map_fix(&self, entry: &Entry) -> Option<Fix> {
+        let preferences = &self.config.maps;
+        if !entry.active {
+            // (Off, not on and held back by the load order: that is put right in Mods.)
+            if self.config.mods.enabled.contains(&entry.layer) { return None; }
+            let name = self.mods.get(&entry.layer).map(|source| crate::supcom::mod_name(&source.info.manifest).to_string())?;
+            return Some(Fix { label: tf("TURN ON {name}", &[("name", &ta_ui::i18n::upper(&name))]), tip: tf("{name} is off: turn it on to play its maps.", &[("name", &name)]),
+                action: Action::EnableMod(entry.layer.clone()), starts_game: false });
+        }
+        if entry.shadowed {
+            let key = ta_config::maps::Maps::key(entry.replaced_by.as_deref()?, &entry.stem);
+            return self.maps.catalogue.entries.iter().any(|other| other.key == key).then(|| Fix { label: t("SHOW THE VERSION PLAYED").into(),
+                tip: t("The map of this name that battles use, from the source the game loads it from").into(), action: Action::Maps(maps::Action::Show(key)), starts_game: false });
+        }
+        if entry.unreadable.is_some() { return None; }
+        if entry.campaign {
+            return Some(Fix { label: t("OPEN THE CAMPAIGN").into(), tip: t("Play it as its mission: the game opens on its campaign's page").into(),
+                action: Action::Maps(maps::Action::Campaign(entry.key.clone())), starts_game: true });
+        }
+        (entry.players >= 2 && !preferences.is_enabled(&entry.layer, &entry.stem)).then(|| Fix { label: t("OFFER IN BATTLES").into(),
+            tip: t("Offer it again when you choose a map for a battle (this commander only)").into(), action: Action::Maps(maps::Action::Toggle(entry.key.clone())), starts_game: false })
+    }
+
+    /// Why `fix` cannot be done now: the game cannot start (for a campaign), or map work under way.
+    fn fix_blocked(&self, fix: &Fix, idle: bool) -> Option<&'static str> {
+        if fix.starts_game { self.battle_blocked(idle) } else if !idle { self.maps_busy_reason() } else { None }
     }
 
     /// Why the maps cannot be played or edited now, nor a map pack removed, if they cannot: map or
@@ -174,7 +258,7 @@ impl LauncherApp {
         let busy = self.maps_busy_reason();
         super::library_header(ui, n("MAPS"), n("Explore your installed worlds, manage battle maps and create your own."), short,
             &["IMPORT MAPS…", "SUPREME COMMANDER…", "NEW MAP", "RESCAN"], |ui, height| {
-            if ui.add_enabled(idle, ActionButton::primary("IMPORT MAPS…").height(height)).hover_tip(t("Add maps from a map archive (UFO, HPI, ZIP, 7z or RAR). You can also drop one on this page."))
+            if ui.add_enabled(idle, ActionButton::primary("IMPORT MAPS…").height(height)).hover_tip(t("Add maps from map archives (UFO, HPI, ZIP, 7z or RAR), one or several. You can also drop them on this page."))
                 .disabled_tip(busy.unwrap_or_default()).clicked() {
                 self.push(Action::Maps(maps::Action::Browse));
             }
@@ -296,29 +380,13 @@ impl LauncherApp {
             room(ui, widgets::galley(ui, count.clone()).size().x + 8.0);
             ui.add_space(4.0);
             ui.add(egui::Label::new(count).extend());
-            if self.map_filters_set() {
+            // (Not while the library itself says nothing matches: its CLEAR FILTERS is under that.)
+            if self.maps.filtered() && shown > 0 {
                 room(ui, 110.0);
-                if widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.clear_map_filters(); }
+                if widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.maps.clear_filters(); }
             }
         });
         ui.add_space(space::S);
-    }
-
-    fn map_filters_set(&self) -> bool {
-        let maps = &self.maps;
-        !maps.query.is_empty() || maps.filter != Filter::All || !maps.source.is_empty() || maps.players != Players::Any
-            || maps.size != Size::Any || !maps.world.is_empty() || maps.favourites
-    }
-
-    fn clear_map_filters(&mut self) {
-        let maps = &mut self.maps;
-        maps.query.clear();
-        maps.filter = Filter::All;
-        maps.source.clear();
-        maps.players = Players::Any;
-        maps.size = Size::Any;
-        maps.world.clear();
-        maps.favourites = false;
     }
 
     /// The maps on show, as cards or as the rows of a list.
@@ -331,9 +399,17 @@ impl LauncherApp {
         }
         if visible.is_empty() {
             ui.add_space(space::L);
-            super::wrapped(ui, t(if self.maps.catalogue.entries.is_empty() { "Install your Total Annihilation data or import a map archive to begin." }
-                else { "No maps match. Clear the search or choose another filter." }), STEEL);
-            if self.map_filters_set() && widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.clear_map_filters(); }
+            // (As the other libraries say it: what was asked for, then CLEAR FILTERS under it.)
+            let query = self.maps.query.trim();
+            let words = if self.maps.catalogue.entries.is_empty() { t("Install your Total Annihilation data or import a map archive to begin.").to_string() }
+                else if self.maps.favourites && query.is_empty() && self.config.maps.favourites.is_empty() { t("You have no favourite maps yet: star one (or press F on it) to keep it here, at the top of the library.").to_string() }
+                else if query.is_empty() { t("Nothing matches these filters.").to_string() }
+                else { tf("Nothing matches “{search}”.", &[("search", &query)]) };
+            super::wrapped(ui, &words, STEEL);
+            if self.maps.filtered() {
+                ui.add_space(space::XS);
+                if widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.maps.clear_filters(); }
+            }
             return;
         }
         let reveal = self.maps.take_selection_to_reveal().and_then(|key| visible.iter().position(|index| self.maps.catalogue.entries[*index].key == key));
@@ -344,12 +420,14 @@ impl LauncherApp {
             View::List => library::rows(width, 58.0, 0.0),
         };
         let well = ((layout.card.x - 12.0) * WELL).round();
-        // The favourites first, then TA Reborn's own maps, then the rest (`visible`'s order).
-        let [favourites, reborn, others] = self.maps.groups(visible, &self.config.maps);
+        // The favourites first, then TA Reborn's own maps, then the rest for battles, the
+        // campaigns' missions last (`visible`'s order).
+        let [favourites, reborn, others, missions] = self.maps.groups(visible, &self.config.maps);
         let sections = [
             Section { title: n("YOUR FAVOURITES"), note: None, count: favourites, accent: AMBER_BRIGHT, star: true },
             Section { title: n("TA REBORN MAPS"), note: Some(n("Made for TA Reborn: optimised for its engine, balanced for every start")), count: reborn, accent: AMBER, star: false },
             Section { title: n("MORE MAPS"), note: None, count: others, accent: TEXT, star: false },
+            Section { title: n("CAMPAIGN MISSIONS"), note: Some(n("Played through their campaigns")), count: missions, accent: SKY, star: false },
         ];
         let mut chosen = None;
         let mut opened = false;
@@ -409,7 +487,8 @@ impl LauncherApp {
     /// The chosen map: its picture with the start positions, what can be done with it, its facts.
     fn map_details(&mut self, ui: &mut Ui, height: f32, idle: bool) {
         let Some(entry) = self.maps.catalogue.entries.iter().find(|entry| entry.key == self.maps.selected).cloned() else {
-            if !self.maps.catalogue.entries.is_empty() { super::wrapped(ui, t("Choose a map to see it here."), STEEL); }
+            // (Nothing said beside a library that shows none: it says why.)
+            if !self.maps.visible(&self.config.maps).is_empty() { super::wrapped(ui, t("Choose a map to see it here."), STEEL); }
             return;
         };
         let (picture, failed) = self.maps.details_picture();
@@ -491,46 +570,109 @@ impl LauncherApp {
         self.map_notes(ui, entry);
     }
 
+    /// What the details offer: QUICK BATTLE (its ▾ beside it) and SET UP SKIRMISH, or in their
+    /// place what puts right why the map cannot be played; the editor; hiding it from battles.
     fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, idle: bool) {
         let mounted = entry.active && !entry.shadowed;
-        let game = self.detection.install().is_some();
-        let playable = entry.available(&self.config.maps);
-        let unreadable = entry.unreadable.is_some().then(|| t(UNREADABLE));
-        let why = if !game { Some(t("Find your Total Annihilation install on the Play page first.")) }
-            else if self.game_running() { Some(t("The game is running.")) }
-            else if !idle { Some(t("Wait for the current map or mod work to finish.")) }
-            else if let Some(busy) = self.map_work_blocked() { Some(busy) }
-            else if mounted && unreadable.is_some() { unreadable }
-            else if !playable { Some(t(entry.status(&self.config.maps))) }
-            else { None };
+        let why = self.map_blocked(entry, idle);
+        let fix = self.map_fix(entry);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").min_width(110.0));
-            let play = match why { Some(why) => play.disabled_tip(why), None => play.hover_tip(t("A battle on this map against a computer player")) };
-            if play.clicked() { self.push(Action::Maps(maps::Action::Play(entry.key.clone()))); }
-            let setup = ui.add_enabled(why.is_none(), ActionButton::secondary("SET UP SKIRMISH"));
-            let setup = match why { Some(why) => setup.disabled_tip(why), None => setup.hover_tip(t("Choose the players, teams and rules on the game's skirmish page, with this map chosen")) };
-            if setup.clicked() { self.push(Action::Maps(maps::Action::Skirmish(entry.key.clone()))); }
+            match &fix {
+                Some(fix) => {
+                    let blocked = self.fix_blocked(fix, idle);
+                    let button = ui.add_enabled(blocked.is_none(), ActionButton::primary(&fix.label).min_width(110.0));
+                    if button.hover_tip(&fix.tip).disabled_tip(blocked.unwrap_or_default()).clicked() { self.push(fix.action.clone()); }
+                }
+                None => {
+                    self.quick_battle_button(ui, entry, why, idle);
+                    let setup = ui.add_enabled(why.is_none(), ActionButton::secondary("SET UP SKIRMISH"));
+                    let setup = match why { Some(why) => setup.disabled_tip(why), None => setup.hover_tip(t("Choose the players, teams and rules on the game's skirmish page, with this map chosen")) };
+                    if setup.clicked() { self.push(Action::Maps(maps::Action::Skirmish(entry.key.clone()))); }
+                }
+            }
         });
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            let edit_why = if !game { Some(t("Find your Total Annihilation install on the Play page first.")) }
-                else if !idle { self.maps_busy_reason() }
-                else if let Some(busy) = self.map_work_blocked() { Some(busy) }
-                else if !mounted { Some(t(entry.status(&self.config.maps))) }
-                else if unreadable.is_some() { unreadable }
-                else { None };
-            let edit = ui.add_enabled(game && idle && edit_why.is_none(), ActionButton::secondary("EDIT A COPY").height(28.0));
-            if edit.hover_tip(t("Open a copy of this map in the map editor: saving it makes a map pack of your own")).disabled_tip(edit_why.unwrap_or_default()).clicked() {
+            let edit_why = self.edit_blocked(entry, idle);
+            let tip = if entry.own { t("Open this map of yours in the map editor: saving it saves over it") }
+                else { t("Open a copy of this map in the map editor: saving it makes a map pack of your own") };
+            let edit = ui.add_enabled(edit_why.is_none(), ActionButton::secondary(edit_label(entry)).height(28.0));
+            if edit.hover_tip(tip).disabled_tip(edit_why.unwrap_or_default()).clicked() {
                 self.push(Action::Maps(maps::Action::Edit(entry.key.clone())));
             }
-            if mounted && !entry.campaign && entry.players >= 2 {
-                let enabled = self.config.maps.is_enabled(&entry.layer, &entry.stem);
-                let toggle = ui.add_enabled(idle, ActionButton::secondary(if enabled { "HIDE FROM BATTLES" } else { "OFFER IN BATTLES" }).height(28.0));
+            // (Hidden, it is offered again where its battles would be: above.)
+            if mounted && !entry.campaign && entry.players >= 2 && self.config.maps.is_enabled(&entry.layer, &entry.stem) {
+                let toggle = ui.add_enabled(idle, ActionButton::secondary("HIDE FROM BATTLES").height(28.0));
                 if toggle.hover_tip(t("Hidden, this map is not offered when you choose one for a battle (this commander only). Campaigns, saved games and its files are kept."))
                     .disabled_tip(self.maps_busy_reason().unwrap_or_default()).clicked() {
                     self.push(Action::Maps(maps::Action::Toggle(entry.key.clone())));
                 }
+            }
+        });
+    }
+
+    /// QUICK BATTLE and its ▾ (the opponents, their difficulty, SURPRISE ME), side by side.
+    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, idle: bool) {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").min_width(110.0));
+            let play = match why { Some(why) => play.disabled_tip(why), None => play.hover_tip(self.quick_battle_tip(entry.players)) };
+            if play.clicked() { self.push(Action::Maps(maps::Action::Play(entry.key.clone()))); }
+            let more = widgets::glyph_button(ui, widgets::Glyph::Down, vec2(28.0, play.rect.height()), widgets::Tone::Primary, true);
+            ui.ctx().accesskit_node_builder(more.id, |node| node.set_label(t("Quick battle options")));
+            let more = more.hover_tip(t("Opponents and difficulty, and SURPRISE ME"));
+            if std::mem::take(&mut self.maps.open_quick_battle) { egui::Popup::open_id(ui.ctx(), quick_battle_menu_id()); }
+            egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_START)
+                .width(300.0_f32.min(ui.ctx().content_rect().width() - 24.0))
+                .show(|ui| self.quick_battle_options(ui, entry.players, idle));
+        });
+    }
+
+    /// QUICK BATTLE's tip: who fights whom on a map of `starts` start positions.
+    fn quick_battle_tip(&self, starts: usize) -> String {
+        let quick = &self.config.maps.quick_battle;
+        let side = t(self.allegiance().label());
+        let level = t(difficulty_name(quick.level()));
+        match quick.opponents_on(starts) {
+            1 => tf("You ({side}) against a computer player ({level}) on this map, each starting where chance puts you", &[("side", &side), ("level", &level)]),
+            count => tf("You ({side}) against {n} computer players ({level}) allied on this map, each starting where chance puts you", &[("side", &side), ("n", &count), ("level", &level)]),
+        }
+    }
+
+    /// The ▾'s options: the opponents (as many as a map of `starts` start positions has room for)
+    /// and their difficulty, kept for this commander; SURPRISE ME.
+    fn quick_battle_options(&mut self, ui: &mut Ui, starts: usize, idle: bool) {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            let side = t(self.allegiance().label());
+            ui.add(egui::Label::new(RichText::new(tf("You play {side}, your commander's side.", &[("side", &side)])).color(TEXT)).wrap());
+            ui.label(widgets::caption("OPPONENTS"));
+            let most = starts.saturating_sub(1).clamp(1, 9);
+            if most == 1 {
+                // (No choice to make: said, the choice kept for maps with room for more.)
+                ui.add(egui::Label::new(RichText::new(t("One: this map has room for no more.")).color(STEEL)).wrap());
+            } else {
+                let labels: Vec<String> = (1..=most).map(|count| count.to_string()).collect();
+                let options: Vec<(usize, &str)> = labels.iter().enumerate().map(|(at, label)| (at + 1, label.as_str())).collect();
+                let mut opponents = self.config.maps.quick_battle.opponents_on(starts);
+                if widgets::segmented_fill(ui, &mut opponents, &options).hover_tip(t("Computer players, allied against you (as many as this map has room for)")).changed() {
+                    self.config.maps.quick_battle.opponents = opponents as u8;
+                }
+            }
+            ui.label(widgets::caption("DIFFICULTY"));
+            let mut level = self.config.maps.quick_battle.level();
+            if widgets::segmented_fill(ui, &mut level, &[("easy", "EASY"), ("normal", "NORMAL"), ("hard", "HARD")]).changed() {
+                self.config.maps.quick_battle.difficulty = level.to_string();
+            }
+            ui.add(egui::Label::new(RichText::new(t("Kept for this commander's quick battles.")).small().color(STEEL)).wrap());
+            ui.separator();
+            let why = self.battle_blocked(idle);
+            if ui.add_enabled(why.is_none(), ActionButton::secondary("SURPRISE ME").size(ui.available_width(), 30.0))
+                .hover_tip(t("A quick battle on one of your favourite maps, chosen at random (any map for battles while you have none)"))
+                .disabled_tip(why.unwrap_or_default()).clicked() {
+                self.push(Action::Maps(maps::Action::Surprise));
+                ui.close();
             }
         });
     }
@@ -568,9 +710,13 @@ impl LauncherApp {
     }
 
     fn map_notes(&mut self, ui: &mut Ui, entry: &Entry) {
-        if !entry.active || entry.shadowed {
-            super::wrapped(ui, t(if entry.shadowed { "Another enabled source supplies this map. Change the mod load order to use this version." }
-                else { "This map belongs to a disabled mod or map pack. Enable its source in Mods to play or edit it." }), AMBER);
+        let replacing = entry.replaced_by.as_deref().filter(|_| entry.shadowed).and_then(|layer| self.mods.get(layer).map(|source| (layer.to_string(), crate::supcom::mod_name(&source.info.manifest).to_string())));
+        if entry.shadowed {
+            super::wrapped(ui, &self.override_note(entry), AMBER);
+        } else if !entry.active && self.config.mods.enabled.contains(&entry.layer) {
+            super::wrapped(ui, t("This map's mod or map pack is on, but the mods that are on cannot be loaded together: the LOAD ORDER on the Mods page says why."), AMBER);
+        } else if !entry.active {
+            super::wrapped(ui, t("This map belongs to a mod or map pack that is off. Turn it on to play or edit the map."), AMBER);
         } else if entry.campaign {
             super::wrapped(ui, t("Play this map through its campaign. You can open a copy in the editor."), STEEL);
         }
@@ -579,20 +725,45 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing = vec2(14.0, 6.0);
             // (Each link whole: one that does not fit the line's end goes to the next.)
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            // (The mod whose version is played, where one is: what can be turned off.)
+            if let Some((layer, name)) = &replacing
+                && widgets::text_link(ui, &tf("MANAGE {name} IN MODS", &[("name", &ta_ui::i18n::upper(name))])).clicked() {
+                self.push(Action::Maps(maps::Action::ManageSource(layer.clone())));
+            }
             if installed && widgets::text_link(ui, "MANAGE SOURCE IN MODS").clicked() {
                 self.push(Action::Maps(maps::Action::ManageSource(entry.layer.clone())));
             }
             let path = if entry.path.is_file() { entry.path.parent().unwrap_or(&entry.path).to_path_buf() } else { entry.path.clone() };
             if widgets::text_link(ui, "SHOW SOURCE FILES").hover_tip(path.display().to_string()).clicked() { self.push(Action::OpenPath(path)); }
         });
-        if entry.pack() && installed {
+        if entry.removable() && installed {
             ui.add_space(space::XS);
             let blocked = self.map_work_blocked();
-            if ui.add_enabled(blocked.is_none(), ActionButton::danger("REMOVE MAP PACK").height(28.0))
-                .hover_tip(t("The imported map pack goes to the Recycle Bin, with every map in it."))
+            let tip = if entry.own { t("This map of yours goes to the Recycle Bin: put it back from there if you change your mind.") }
+                else { t("The imported map pack goes to the Recycle Bin, with every map in it.") };
+            if ui.add_enabled(blocked.is_none(), ActionButton::danger(remove_label(entry)).height(28.0)).hover_tip(tip)
                 .disabled_tip(blocked.unwrap_or_default()).clicked() {
                 self.push(Action::Maps(maps::Action::RemovePack(entry.layer.clone())));
             }
+        }
+    }
+
+    /// Why an overridden map is not the one played, by the source whose map of its name is, and
+    /// what would play this one: that source off, or (both mods) this one loaded after it.
+    fn override_note(&self, entry: &Entry) -> String {
+        let winner = entry.replaced_by.as_deref().unwrap_or_default();
+        let name_of = |layer: &str| -> String {
+            match self.mods.get(layer) {
+                Some(source) => crate::supcom::mod_name(&source.info.manifest).to_string(),
+                None if layer == ta_vfs::BUILTIN_LAYER => t("TA Reborn").to_string(),
+                None => t("Total Annihilation").to_string(),
+            }
+        };
+        let (by, this) = (name_of(winner), name_of(&entry.layer));
+        match (self.mods.get(winner).is_some(), self.mods.get(&entry.layer).is_some()) {
+            (true, true) => tf("{mod} has a map of this name too, and loads after {source}: battles use its version. To play this one, load {source} after it in the LOAD ORDER, or turn {mod} off.", &[("mod", &by), ("source", &this)]),
+            (true, false) => tf("{mod} has a map of this name too: battles use its version while it is on. Turn {mod} off to play this one.", &[("mod", &by)]),
+            _ => tf("{mod} has a map of this name too: battles use its version.", &[("mod", &by)]),
         }
     }
 }
@@ -646,9 +817,11 @@ fn supcom_banner(ui: &mut Ui) {
         });
 }
 
-/// A card's line under its title: players, size and world.
+/// A card's line under its title: players, size and world; first, where another source has a
+/// map of its name, where it comes from.
 fn map_detail(entry: &Entry, size: Option<(u32, u32)>) -> String {
     let mut parts = Vec::new();
+    if entry.namesake { parts.push(entry.source.clone()); }
     if entry.players >= 2 { parts.push(tf("{n} players", &[("n", &entry.players)])); }
     else { parts.push(t(if entry.campaign { "Campaign" } else { "Editor only" }).to_string()); }
     if let Some((w, h)) = size { parts.push(format!("{w} × {h}")); }
@@ -876,7 +1049,7 @@ mod tests {
         std::fs::write(root.join("mods/map-pack-test/mod.toml"), "id = \"map-pack-test\"\nname = \"Test maps\"\n").unwrap();
         app.refresh_mods();
         assert!(app.mods.get("map-pack-test").is_some());
-        app.maps.catalogue = crate::maps::scan(crate::maps::Request { game_dir: None, builtin: None, mods: app.mods.mods.iter().map(|m| m.info.clone()).collect(), enabled: vec!["map-pack-test".into()] }).unwrap();
+        app.maps.catalogue = crate::maps::scan(crate::maps::Request { game_dir: None, builtin: None, mods: app.mods.mods.iter().map(|m| m.info.clone()).collect(), enabled: vec!["map-pack-test".into()], user_mods: None }).unwrap();
         app.maps.selected = app.maps.catalogue.entries.iter().find(|entry| entry.stem == "moon").unwrap().key.clone();
         // (The details beside the library, 304 points across: the two links do not fit one line.)
         let size = egui::vec2(800.0, 1400.0);
@@ -897,6 +1070,157 @@ mod tests {
         let shown = page(&ctx, &mut app, size, Vec::new());
         click(&ctx, &mut app, size, rect_of(&shown, "REMOVE MAP PACK").center());
         assert!(matches!(app.actions.as_slice(), [Action::Maps(maps::Action::RemovePack(layer))] if layer == "map-pack-test"), "{:?}", app.actions);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Writes a map pack `id` named `name` with the maps `maps` (stem, title) into the launcher's
+    /// mods folder; `manifest` heads its `mod.toml` (the map editor's own line, or nothing).
+    fn pack(root: &std::path::Path, id: &str, name: &str, maps: &[(&str, &str)], manifest: &str) {
+        let dir = root.join("mods").join(id);
+        std::fs::create_dir_all(dir.join("maps")).unwrap();
+        for (stem, title) in maps {
+            std::fs::write(dir.join("maps").join(format!("{stem}.tnt")), crate::maps::tests::terrain()).unwrap();
+            std::fs::write(dir.join("maps").join(format!("{stem}.ota")), format!(
+                "[GlobalHeader]{{missionname={title}; numplayers=2,3,4; planet=Moon; [Schema 0]{{[specials]{{[special0]{{specialwhat=StartPos1;XPos=32;ZPos=32;}} [special1]{{specialwhat=StartPos2;XPos=128;ZPos=128;}} [special2]{{specialwhat=StartPos3;XPos=64;ZPos=64;}} [special3]{{specialwhat=StartPos4;XPos=96;ZPos=96;}}}}}}}}")).unwrap();
+        }
+        std::fs::write(dir.join("mod.toml"), format!("{manifest}id = \"{id}\"\nname = \"{name}\"\n")).unwrap();
+    }
+
+    /// The launcher's catalogue of the mods folder's maps, with `enabled` on, as the page has it.
+    fn scan_mods(app: &mut LauncherApp, enabled: &[&str]) {
+        app.config.mods.enabled = enabled.iter().map(|id| id.to_string()).collect();
+        app.refresh_mods();
+        app.maps.catalogue = crate::maps::scan(crate::maps::Request { game_dir: None, builtin: None, mods: app.mods.mods.iter().map(|m| m.info.clone()).collect(),
+            enabled: app.config.mods.enabled.clone(), user_mods: Some(app.store.dir().join("mods")) }).unwrap();
+    }
+
+    fn key_of(app: &LauncherApp, layer: &str, stem: &str) -> String {
+        app.maps.catalogue.entries.iter().find(|entry| entry.layer == layer && entry.stem == stem).unwrap_or_else(|| panic!("{layer} {stem}")).key.clone()
+    }
+
+    /// A map that cannot be played offers what puts it right where its battles would be: its
+    /// pack turned on, it offered in battles again, its campaign opened, the version played shown
+    /// (the pack that replaces it named, with what would play this one). Each does it.
+    #[test]
+    fn a_map_that_cannot_be_played_offers_what_puts_it_right() {
+        let (root, ctx, mut app) = launcher_with_game("fixes");
+        pack(&root, "map-pack-a", "Valley Pack", &[("coast", "Coast"), ("ac01", "First Mission"), ("moon", "Moon Base")], "");
+        pack(&root, "map-pack-b", "Coast Remix", &[("coast", "Coast")], "");
+        pack(&root, "map-pack-off", "Old Pack", &[("oldgate", "Oldgate")], "");
+        scan_mods(&mut app, &["map-pack-a", "map-pack-b"]);
+        app.config.maps.set_enabled("map-pack-a", "moon", false);
+        let size = egui::vec2(1280.0, 1800.0);
+        let fix = |app: &mut LauncherApp, key: String, words: &str, said: &[&str]| -> Vec<Action> {
+            app.maps.selected = key;
+            for _ in 0..3 { page(&ctx, app, size, Vec::new()); }
+            let shown = page(&ctx, app, size, Vec::new());
+            for words in said { rect_of(&shown, words); }
+            assert!(!shown.iter().any(|(text, _, _)| text == "QUICK BATTLE"), "{words} in its place: {:?}", shown.iter().map(|t| &t.0).collect::<Vec<_>>());
+            click(&ctx, app, size, rect_of(&shown, words).center());
+            std::mem::take(&mut app.actions)
+        };
+        let oldgate = key_of(&app, "map-pack-off", "oldgate");
+        let actions = fix(&mut app, oldgate, "TURN ON OLD PACK", &[]);
+        assert!(matches!(actions.as_slice(), [Action::EnableMod(id)] if id == "map-pack-off"), "{actions:?}");
+        let moon = key_of(&app, "map-pack-a", "moon");
+        let actions = fix(&mut app, moon.clone(), "OFFER IN BATTLES", &[]);
+        assert!(matches!(actions.as_slice(), [Action::Maps(maps::Action::Toggle(key))] if *key == moon), "{actions:?}");
+        let mission = key_of(&app, "map-pack-a", "ac01");
+        let actions = fix(&mut app, mission.clone(), "OPEN THE CAMPAIGN", &[]);
+        assert!(matches!(actions.as_slice(), [Action::Maps(maps::Action::Campaign(key))] if *key == mission), "{actions:?}");
+        let played = key_of(&app, "map-pack-b", "coast");
+        let note = "Coast Remix has a map of this name too, and loads after Valley Pack: battles use its version. To play this one, load Valley Pack after it in the LOAD ORDER, or turn Coast Remix off.";
+        let replaced = key_of(&app, "map-pack-a", "coast");
+        let actions = fix(&mut app, replaced, "SHOW THE VERSION PLAYED", &[note, "MANAGE COAST REMIX IN MODS"]);
+        assert!(matches!(actions.as_slice(), [Action::Maps(maps::Action::Show(key))] if *key == played), "{actions:?}");
+        // A map that can be played offers its battles, and none of those.
+        app.maps.selected = played;
+        let shown = page(&ctx, &mut app, size, Vec::new());
+        rect_of(&shown, "QUICK BATTLE");
+        assert!(!shown.iter().any(|(text, _, _)| ["OFFER IN BATTLES", "SHOW THE VERSION PLAYED"].contains(&text.as_str())));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A map the player made in the map editor is edited itself (the button says so), and can
+    /// be removed (to the Recycle Bin, after asking, as a map pack is).
+    #[test]
+    fn the_players_own_map_is_edited_itself_and_can_be_removed() {
+        let (root, ctx, mut app) = launcher_with_game("own");
+        pack(&root, "map-ridgeback-a1d62ec2d7a0f9ad", "Ridgeback (map)", &[("ridgeback", "Ridgeback")], "# Written by the TA Reborn map editor.\n");
+        pack(&root, "map-pack-a", "Valley Pack", &[("coast", "Coast")], "");
+        scan_mods(&mut app, &["map-ridgeback-a1d62ec2d7a0f9ad", "map-pack-a"]);
+        let size = egui::vec2(1280.0, 1800.0);
+        app.maps.selected = key_of(&app, "map-ridgeback-a1d62ec2d7a0f9ad", "ridgeback");
+        for _ in 0..3 { page(&ctx, &mut app, size, Vec::new()); }
+        let shown = page(&ctx, &mut app, size, Vec::new());
+        assert!(!shown.iter().any(|(text, _, _)| text == "EDIT A COPY" || text == "REMOVE MAP PACK"));
+        click(&ctx, &mut app, size, rect_of(&shown, "EDIT MAP").center());
+        assert!(matches!(std::mem::take(&mut app.actions).as_slice(), [Action::Maps(maps::Action::Edit(_))]));
+        let shown = page(&ctx, &mut app, size, Vec::new());
+        click(&ctx, &mut app, size, rect_of(&shown, "REMOVE MAP").center());
+        let actions = std::mem::take(&mut app.actions);
+        assert!(matches!(actions.as_slice(), [Action::Maps(maps::Action::RemovePack(layer))] if layer == "map-ridgeback-a1d62ec2d7a0f9ad"), "{actions:?}");
+        app.apply(actions.into_iter().next().unwrap(), &eframe::Frame::_new_kittest());
+        let uninstall = std::mem::take(&mut app.actions).into_iter().next().expect("asked to remove it");
+        app.apply(uninstall, &eframe::Frame::_new_kittest());
+        assert_eq!(app.confirm_uninstall.as_deref(), Some("map-ridgeback-a1d62ec2d7a0f9ad"), "asked first, as a map pack is");
+        // Another's map, a copy.
+        app.confirm_uninstall = None;
+        app.maps.selected = key_of(&app, "map-pack-a", "coast");
+        let shown = page(&ctx, &mut app, size, Vec::new());
+        rect_of(&shown, "EDIT A COPY");
+        rect_of(&shown, "REMOVE MAP PACK");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// QUICK BATTLE's ▾: the opponents (as many as the map has room for) and their difficulty,
+    /// kept for the commander; SURPRISE ME starts one.
+    #[test]
+    fn quick_battles_options_are_kept_and_surprise_me_asks_for_one() {
+        let (root, ctx, mut app) = launcher_with_game("quick");
+        pack(&root, "map-pack-a", "Valley Pack", &[("coast", "Coast")], "");
+        scan_mods(&mut app, &["map-pack-a"]);
+        app.maps.selected = key_of(&app, "map-pack-a", "coast");
+        let size = egui::vec2(1280.0, 1100.0);
+        for _ in 0..3 { page(&ctx, &mut app, size, Vec::new()); }
+        let shown = page(&ctx, &mut app, size, Vec::new());
+        let battle = rect_of(&shown, "QUICK BATTLE");
+        let opened = click(&ctx, &mut app, size, egui::pos2(battle.right() + 32.0, battle.center().y));
+        let (opponents, difficulty) = (rect_of(&opened, "OPPONENTS"), rect_of(&opened, "DIFFICULTY"));
+        rect_of(&opened, "You play ARM, your commander's side.");
+        // (The map's four starts: three opponents at most.)
+        let figure = |shown: &[(String, Rect, usize)], words: &str| shown.iter().find(|(text, rect, _)| text == words && rect.top() > opponents.bottom() && rect.bottom() < difficulty.top()).map(|(_, rect, _)| *rect);
+        assert!(figure(&opened, "3").is_some() && figure(&opened, "4").is_none());
+        let shown = click(&ctx, &mut app, size, figure(&opened, "3").unwrap().center());
+        assert_eq!(app.config.maps.quick_battle.opponents, 3);
+        let shown = click(&ctx, &mut app, size, rect_of(&shown, "HARD").center());
+        assert_eq!(app.config.maps.quick_battle.level(), "hard");
+        click(&ctx, &mut app, size, rect_of(&shown, "SURPRISE ME").center());
+        assert!(matches!(app.actions.as_slice(), [Action::Maps(maps::Action::Surprise)]), "{:?}", app.actions);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Nothing matching says what was asked for, CLEAR FILTERS under it (and not beside the count
+    /// as well), and nothing beside it in the details.
+    #[test]
+    fn nothing_matching_says_what_was_asked_and_clears_the_filters() {
+        let (root, ctx, mut app) = launcher_with_game("nothing");
+        app.maps.catalogue = crate::maps::tests::sample_catalogue(&root);
+        app.maps.query = "zzqx".into();
+        let size = egui::vec2(1280.0, 900.0);
+        for _ in 0..2 { page(&ctx, &mut app, size, Vec::new()); }
+        let shown = page(&ctx, &mut app, size, Vec::new());
+        let said = rect_of(&shown, "Nothing matches “zzqx”.");
+        let links: Vec<Rect> = shown.iter().filter(|(text, _, _)| text == "CLEAR FILTERS").map(|(_, rect, _)| *rect).collect();
+        assert_eq!(links.len(), 1, "one CLEAR FILTERS");
+        assert!(links[0].top() > said.top(), "under the words");
+        assert!(!shown.iter().any(|(text, _, _)| text == "Choose a map to see it here."));
+        click(&ctx, &mut app, size, links[0].center());
+        assert!(app.maps.query.is_empty());
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
