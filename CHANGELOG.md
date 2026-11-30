@@ -265,6 +265,24 @@
   in the Mods page's PROBLEMS, and MOD FOLDERS… lists it with INSTALL.
 - The Mods library's list has each installed mod's switch in its row, and screen readers are told
   whether a mod is on.
+- The companion screen's map marks each unit as the strategic icons do (the Commander a star,
+  constructors and factories hollow, defences hexagons, aircraft triangles, ships diamonds), sized
+  by cost, in its owner's colour inside a dark rim. Your Commander wears a ring of its health, idle
+  constructors and factories pulse, fights in sight glow (a click on one looks at it), and where
+  your units were last attacked stays marked for a minute. Pointing at a mark says what it is,
+  whose, its health and, yours or an ally's, what it is doing; a radar contact is only that.
+- The companion screen's map zooms with the wheel, on the pointer, and moves with the middle
+  button; zoomed in, what it shows is drawn sharp. WHOLE MAP under it, or a double-click, goes
+  back to the whole map.
+- Orders from the companion screen's map: a drag boxes your units in, a drag with the right button
+  lines the selection up along it, the selection's orders show as routes, and the strip under the
+  map arms MOVE, ATTACK, FIGHT, PATROL or GUARD for its next click (and has STOP). Watching, the
+  map only looks.
+- The companion screen's map shows what you know: the map's trees and rocks, metal deposits and
+  wrecks where you have explored, the enemy's buildings where you last saw them, and the reach of
+  your radar and sonar outlined; switches under it lay the METAL and SIGHT layers over it, and
+  RANGES, what your defences and sensors reach. A legend under the map says what its marks and
+  shades are, and what can be done on it while the pointer is there.
 
 - The companion screen's events are coloured by what they are (trouble red, what was done green,
   the interface's routine word dimmed), keep their place for LOOK (signals, reinforcements, waves,
@@ -406,6 +424,12 @@
   the library or to install it from a file as well as to turn the mod off.
 - The mod installed is chosen in the library and shown; mods changed by hand in a mods folder are
   found as the launcher comes back to the front.
+- The companion screen's fog of war has soft, round edges, and ground never seen is shaded
+  lighter, so the land shows through (Metal Heck no longer starts as a black square); the battle's
+  minimap shares the picture. On both maps units have dark rims, so pale colours read on pale
+  ground, the map's trees and rocks shade the ground as they do on the battlefield, attacks show as
+  larger, brighter rings, and the map fades in once drawn rather than TA's small minimap showing
+  blown up first.
 
 - The companion screen fits its screen: standing up, and on a 5:4 screen, the map goes across the
   top with the plates under it; a tall map (Rock Alley, Ice Scream) has a narrower panel and a

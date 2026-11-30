@@ -45,6 +45,8 @@ pub struct Companion {
     resized: bool,
     /// Captures: the next frame's picture is saved there (`TA_COMPANION_SHOT`).
     pub snapshot: Option<std::path::PathBuf>,
+    /// Captures: the mouse's events for the next frame (`TA_COMPANION_MOUSE`).
+    pub scripted: Vec<egui::Event>,
 }
 
 /// What the companion screen does when its setting (`gameplay.companion`) is changed to `on`:
@@ -106,7 +108,7 @@ impl Companion {
             .context("not enough graphics memory for the companion screen")?;
         log::info!("companion screen: {} x {}{}", size.width, size.height, if window.fullscreen().is_some() { " on a second display" } else { "" });
         let every = pace(&window);
-        Ok(Companion { window, surface, config, ctx, input, renderer, hud: Hud::default(), minimap: Minimap::default(), drawn: None, every, slow: 0, resized: false, snapshot: None })
+        Ok(Companion { window, surface, config, ctx, input, renderer, hud: Hud::default(), minimap: Minimap::default(), drawn: None, every, slow: 0, resized: false, snapshot: None, scripted: Vec::new() })
     }
 
     pub fn id(&self) -> WindowId {
@@ -156,6 +158,7 @@ impl Companion {
             raw.events = vec![egui::Event::PointerGone];
             raw.dropped_files.clear();
         }
+        raw.events.extend(self.scripted.drain(..).filter(|_| input));
         let (hud, minimap) = (&mut self.hud, &mut self.minimap);
         let output = self.ctx.run_ui(raw, |ui| ta_ui::theme::hud(ui, |ui| page(ui, hud, minimap)));
         self.input.handle_platform_output(&self.window, output.platform_output);

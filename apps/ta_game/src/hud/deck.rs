@@ -433,7 +433,7 @@ impl Hud {
             // (A map wider than the plate's shape: in the middle of it, top to bottom.)
             let room = Rect::from_center_size(room.center(), EVec2::new(room.width(), (room.width() * aspect).min(room.height())));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(room));
-            let map = minimap.draw(&mut inner, game, camera, room.width(), room.height());
+            let map = minimap.draw(&mut inner, game, camera, room.width(), room.height(), crate::minimap::MapStyle::Battle);
             ui.painter().add(hud_skin::bezel(map, BEZEL, true));
         });
     }
