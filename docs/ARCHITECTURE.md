@@ -1460,7 +1460,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   cluster (`ore::cluster`) standing on it.
 * **Huge maps**: maps go to 16384 cells a side. `Renderer::map_fits` says when the device's
   largest texture is too small for one (the game refuses the battle with that message), and
-  the minimap's fog stays within 1024 texels a side.
+  the minimap's fog stays within 1024 texels a side (`minimap/fog.rs`: up to four texels a vision
+  cell, spread and made crisp again, so its edges are round; made on a worker once each time the
+  sight changes and shared by the battle's minimap and the companion's, which are in different
+  interfaces: the same pixels, a texture each; radar's and sonar's reach traced as lines).
 * **Beams**: additive ribbons for lasers and lightning.
 * **Shields** (`shields.rs`, `shaders/shield.wgsl`): instanced ellipsoids (32 sides round, 16 bands
   down, made in the vertex shader), drawn after the water with the depth test and no depth
@@ -4108,8 +4111,18 @@ where the units go (`hud/domain.rs`, below).
   on every screen and map shape): the map beside the plates, as large as two columns of 230
   points at the least (and their 30% of a wide page) leave it, a third column beside a tall
   map, a plate under a wide one; or the map across the top (standing up, 5:4, Shore to Shore),
-  the columns under it and a plate beside it: whichever shows the map the larger. Its clicks act
-  on the battle (look, send the selection, ping). Each plate is as tall as what it holds
+  the columns under it and a plate beside it: whichever shows the map the larger. The map is
+  `hud/companion_map.rs`'s, the minimap in its `MapStyle::Companion`: the units' marks from an
+  atlas of the strategic icons' shapes made at start (`minimap/marks.rs`, white in a dark rim,
+  tinted per mark, one mesh a layer; what a mark may show is `marks::mark`'s, from `Game::seen`),
+  the Commanders' health, idle units pulsing, fights from `game::fights_of` over the units seen
+  firing (every ten ticks), found in the same one pass over the units as the marks; the map's own
+  trees and rocks laid on its picture as shades, as the map has them (`map_preview::lay`); the
+  wheel zooms on the pointer, the middle button pans (`minimap/view.rs`), and once the view keeps
+  still the ground in it is drawn sharp on a worker, `map_preview::render_area`; a drag boxes
+  units in, a right drag draws a line, `Game::formation_move`; a strip of the selection's orders
+  and the layers METAL, SIGHT and RANGES under it, a legend under that; its clicks act on the
+  battle: look, send the selection, ping. Each plate is as tall as what it holds
   (`layout::stack`; the columns split so that each holds its plates whole where it can,
   `layout::partition`): the economy (the stores with income and spending as the top bar has
   them, a stalling store's row red; what spends the most, `Sim::unit_flows` by kind every ten
@@ -4135,7 +4148,8 @@ where the units go (`hud/domain.rs`, below).
   `--open companion`, a battle `TA_RESULT_MINUTES` in) open it hidden and
   `TA_COMPANION_SIZE` large (1920x1080), and `TA_COMPANION_SHOT=<file>` at
   `TA_COMPANION_AT=<frame>` saves its picture (drawn again offscreen: a window's surface
-  cannot be read back).
+  cannot be read back); `TA_COMPANION_MOUSE` works its mouse at given frames, drawing it then
+  (`minimap/script.rs`), and `TA_COMPANION_MAP_TIMES=1` logs what its map plate costs.
 * **`ta_mp4`**: Media Foundation's sink writer on a thread of its own (COM there, its own
   apartment), the graphics card's encoder where Windows offers one, else its own (the writer
   is opened again without hardware transforms when the first will not take the pictures).

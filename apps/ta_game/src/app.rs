@@ -8247,7 +8247,11 @@ impl State {
         static SHOT: std::sync::OnceLock<Option<(u32, std::path::PathBuf)>> = std::sync::OnceLock::new();
         let shot = SHOT.get_or_init(|| std::env::var("TA_COMPANION_AT").ok().and_then(|v| v.parse::<u32>().ok()).zip(std::env::var_os("TA_COMPANION_SHOT").map(std::path::PathBuf::from)));
         let snapshot = shot.as_ref().filter(|(at, _)| *at == self.frames).map(|(_, path)| path.clone());
-        if !companion.due() && snapshot.is_none() {
+        // (Captures: `TA_COMPANION_MOUSE` works its mouse, in its window's pixels, at those frames.)
+        let size = companion.window.inner_size();
+        let scale = companion.window.scale_factor() as f32;
+        companion.scripted = crate::minimap::companion_mouse(self.frames, crate::hud::companion_zoom(size.width as f32, size.height as f32, scale) * scale);
+        if !companion.due() && snapshot.is_none() && companion.scripted.is_empty() {
             return;
         }
         for key @ (type_id, colour, size, enemy) in companion.hud.take_portrait_requests().into_iter().take(PORTRAITS_PER_FRAME) {

@@ -707,7 +707,7 @@ impl ClassicHud {
         let fit = map * ((SIDE_W - 2.0) / map.x.max(map.y));
         let r = Rect::from_min_size(env.ta.pos((SIDE_W - fit.x) / 2.0, (SIDE_W - fit.y) / 2.0), fit * env.ta.s);
         let mut mini = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        minimap.draw(&mut mini, game, camera, r.width(), f32::INFINITY);
+        minimap.draw(&mut mini, game, camera, r.width(), f32::INFINITY, crate::minimap::MapStyle::Battle);
         if game.selection.is_empty() {
             self.main_page(ui, env, game);
             return;

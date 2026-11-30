@@ -16,9 +16,12 @@ pub struct MapPicture {
     pub height: usize,
     /// Opaque sRGB pixels, row by row.
     pub rgba: Vec<u8>,
-    /// The ground it shows in world pixels, from the map's top left corner (the minimap's
-    /// window: start positions are placed on it as on the minimap).
+    /// The ground it shows in world pixels, from its `origin` (the minimap's window: start
+    /// positions are placed on it as on the minimap).
     pub area: (f32, f32),
+    /// Where that ground begins (world pixels from the map's top left corner: none but
+    /// [`render_area`]'s begin elsewhere).
+    pub origin: (f32, f32),
 }
 
 /// How strongly the heights shade the picture (0: the art as painted).
@@ -27,19 +30,72 @@ const RELIEF: f32 = 0.35;
 /// The picture of `map`'s minimap window, `long_side` pixels along its longer side (at most
 /// the art's own size).
 pub fn render(map: &TntMap, palette: &Palette, long_side: u32) -> MapPicture {
-    render_cells(map, palette, long_side, minimap_window(map.width, map.height))
+    let (ww, wh) = minimap_window(map.width, map.height);
+    render_cells(map, palette, long_side, (0, 0), (ww as usize, wh as usize))
 }
 
 /// The picture of the whole of `map` (the battle's minimap: the minimap's window leaves out
 /// ground the battle shows), `long_side` pixels along its longer side.
 pub fn render_whole(map: &TntMap, palette: &Palette, long_side: u32) -> MapPicture {
-    render_cells(map, palette, long_side, (map.width, map.height))
+    render_cells(map, palette, long_side, (0, 0), (map.width as usize, map.height as usize))
 }
 
-/// The picture of the `ww` × `wh` cells from `map`'s top left.
-fn render_cells(map: &TntMap, palette: &Palette, long_side: u32, (ww, wh): (u32, u32)) -> MapPicture {
-    let art_w = (ww as usize * CELL_SIZE).min(map.width_px() as usize).max(1);
-    let art_h = (wh as usize * CELL_SIZE).min(map.height_px() as usize).max(1);
+/// Something standing on the ground, laid on a map's picture as a shade (a tree, a rock: TA's are
+/// drawn over the ground, not in its art): where (world pixels: x, z), how far it reaches, and how
+/// much of the ground's light it leaves (0..1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shade {
+    pub at: [f32; 2],
+    pub radius: f32,
+    pub light: f32,
+}
+
+/// `shades` laid on `picture`: the ground under each darkened as its light says in its middle,
+/// less and less out to its edge (a canopy's shadow rather than a disc).
+pub fn lay(picture: &mut MapPicture, shades: &[Shade]) {
+    let (w, h) = (picture.width, picture.height);
+    let (sx, sz) = (w as f32 / picture.area.0.max(1.0), h as f32 / picture.area.1.max(1.0));
+    for s in shades {
+        let (cx, cz) = ((s.at[0] - picture.origin.0) * sx, (s.at[1] - picture.origin.1) * sz);
+        let r = (s.radius * sx).max(0.6);
+        if cx + r < 0.0 || cz + r < 0.0 || cx - r > w as f32 || cz - r > h as f32 {
+            continue;
+        }
+        let (x0, x1) = ((cx - r - 1.0).floor().max(0.0) as usize, ((cx + r + 1.0).ceil() as usize).min(w));
+        let (y0, y1) = ((cz - r - 1.0).floor().max(0.0) as usize, ((cz + r + 1.0).ceil() as usize).min(h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cz) / r;
+                let cover = (1.0 - d * d).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    let k = 1.0 - cover * (1.0 - s.light);
+                    for c in &mut picture.rgba[(y * w + x) * 4..][..3] {
+                        *c = (*c as f32 * k).round() as u8;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The picture of the ground `area` of `map` (world pixels: left, top, right, bottom; made whole
+/// cells, on the map), `long_side` pixels along its longer side: the companion's map zoomed in,
+/// what it shows drawn at the size it is shown. Its [`MapPicture::origin`] is where it begins.
+pub fn render_area(map: &TntMap, palette: &Palette, area: [f32; 4], long_side: u32) -> MapPicture {
+    let cell = CELL_SIZE as f32;
+    let (cells_w, cells_h) = (map.width as usize, map.height as usize);
+    let first = |v: f32, most: usize| ((v / cell).floor().max(0.0) as usize).min(most.saturating_sub(1));
+    let last = |v: f32, most: usize| ((v / cell).ceil().max(0.0) as usize).min(most);
+    let (x0, y0) = (first(area[0], cells_w), first(area[1], cells_h));
+    let (x1, y1) = (last(area[2], cells_w).max(x0 + 1), last(area[3], cells_h).max(y0 + 1));
+    render_cells(map, palette, long_side, (x0, y0), (x1 - x0, y1 - y0))
+}
+
+/// The picture of the `ww` × `wh` cells from cell (`cx`, `cy`) of `map`.
+fn render_cells(map: &TntMap, palette: &Palette, long_side: u32, (cx, cy): (usize, usize), (ww, wh): (usize, usize)) -> MapPicture {
+    let origin = (cx * CELL_SIZE, cy * CELL_SIZE);
+    let art_w = (ww * CELL_SIZE).min((map.width_px() as usize).saturating_sub(origin.0)).max(1);
+    let art_h = (wh * CELL_SIZE).min((map.height_px() as usize).saturating_sub(origin.1)).max(1);
     let long = (long_side as usize).clamp(1, art_w.max(art_h));
     let (out_w, out_h) = if art_w >= art_h { (long, (long * art_h / art_w).max(1)) } else { ((long * art_w / art_h).max(1), long) };
     // The art in blocks of `r` pixels (each the mean of its block), as fine as needed for a
@@ -49,29 +105,31 @@ fn render_cells(map: &TntMap, palette: &Palette, long_side: u32, (ww, wh): (u32,
     while r > 1 && (art_w / r < out_w || art_h / r < out_h) {
         r /= 2;
     }
-    let blocks = blocks(map, palette, art_w, art_h, r);
+    let blocks = blocks(map, palette, origin, art_w, art_h, r);
     let (bw, bh) = (art_w.div_ceil(r), art_h.div_ceil(r));
     let picture = area_resample(&blocks, bw, bh, out_w, out_h);
-    let shade = relief(map, art_w, art_h, out_w, out_h);
+    let shade = relief(map, origin, art_w, art_h, out_w, out_h);
     let mut rgba = Vec::with_capacity(out_w * out_h * 4);
     for (c, f) in picture.iter().zip(&shade) {
         rgba.extend([linear_to_srgb(c[0] * f), linear_to_srgb(c[1] * f), linear_to_srgb(c[2] * f), 255]);
     }
-    MapPicture { width: out_w, height: out_h, rgba, area: (art_w as f32, art_h as f32) }
+    MapPicture { width: out_w, height: out_h, rgba, area: (art_w as f32, art_h as f32), origin: (origin.0 as f32, origin.1 as f32) }
 }
 
-/// The art of the window `art_w` × `art_h` in blocks of `r` × `r` pixels, each its mean in
-/// linear light; each tile's blocks worked out once, however often it is laid.
-fn blocks(map: &TntMap, palette: &Palette, art_w: usize, art_h: usize, r: usize) -> Vec<[f32; 3]> {
+/// The art of the window `art_w` × `art_h` from `origin` (art pixels: whole cells) in blocks of
+/// `r` × `r` pixels, each its mean in linear light; each tile's blocks worked out once, however
+/// often it is laid.
+fn blocks(map: &TntMap, palette: &Palette, origin: (usize, usize), art_w: usize, art_h: usize, r: usize) -> Vec<[f32; 3]> {
     let lut = srgb_to_linear_lut();
     let colour: Vec<[f32; 3]> = palette.colors.iter().map(|c| [lut[c[0] as usize], lut[c[1] as usize], lut[c[2] as usize]]).collect();
     let per = TILE_SIZE / r;
     let mut tiles: Vec<Option<Vec<[f32; 3]>>> = vec![None; map.tiles.len()];
     let tiles_across = map.width_px() as usize / TILE_SIZE;
     let (bw, bh) = (art_w.div_ceil(r), art_h.div_ceil(r));
+    let (ox, oy) = origin;
     let mut out = vec![[0.0f32; 3]; bw * bh];
-    for ty in 0..art_h.div_ceil(TILE_SIZE) {
-        for tx in 0..art_w.div_ceil(TILE_SIZE) {
+    for ty in oy / TILE_SIZE..(oy + art_h).div_ceil(TILE_SIZE) {
+        for tx in ox / TILE_SIZE..(ox + art_w).div_ceil(TILE_SIZE) {
             let index = map.tile_map.get(ty * tiles_across + tx).copied().unwrap_or(0) as usize;
             let Some(tile) = map.tiles.get(index) else { continue };
             let means = tiles[index].get_or_insert_with(|| {
@@ -89,15 +147,16 @@ fn blocks(map: &TntMap, palette: &Palette, art_w: usize, art_h: usize, r: usize)
                 means.iter_mut().for_each(|m| m.iter_mut().for_each(|v| *v /= n));
                 means
             });
+            // (The tile's blocks inside the window, where they fall in it.)
             for by in 0..per {
-                let y = ty * per + by;
-                if y >= bh {
-                    break;
+                let py = ty * TILE_SIZE + by * r;
+                if py < oy || py >= oy + art_h {
+                    continue;
                 }
                 for bx in 0..per {
-                    let x = tx * per + bx;
-                    if x < bw {
-                        out[y * bw + x] = means[by * per + bx];
+                    let px = tx * TILE_SIZE + bx * r;
+                    if px >= ox && px < ox + art_w {
+                        out[(py - oy) / r * bw + (px - ox) / r] = means[by * per + bx];
                     }
                 }
             }
@@ -154,8 +213,9 @@ fn area_resample(src: &[[f32; 3]], sw: usize, sh: usize, dw: usize, dh: usize) -
 }
 
 /// How much brighter or darker each output pixel is for the slope under it: lit from the
-/// north-west, flat ground (and the sea's bed) as painted.
-fn relief(map: &TntMap, art_w: usize, art_h: usize, out_w: usize, out_h: usize) -> Vec<f32> {
+/// north-west, flat ground (and the sea's bed) as painted. (The window `art_w` × `art_h` from
+/// `origin`, world pixels.)
+fn relief(map: &TntMap, origin: (usize, usize), art_w: usize, art_h: usize, out_w: usize, out_h: usize) -> Vec<f32> {
     let cell = CELL_SIZE as f32;
     // The heights as a smooth field, in world pixels (a cell's height at its middle).
     let height = |x: f32, z: f32| -> f32 {
@@ -176,7 +236,7 @@ fn relief(map: &TntMap, art_w: usize, art_h: usize, out_w: usize, out_h: usize) 
     let mut out = Vec::with_capacity(out_w * out_h);
     for oy in 0..out_h {
         for ox in 0..out_w {
-            let (x, y) = ((ox as f32 + 0.5) * sx, (oy as f32 + 0.5) * sz);
+            let (x, y) = (origin.0 as f32 + (ox as f32 + 0.5) * sx, origin.1 as f32 + (oy as f32 + 0.5) * sz);
             // (The art draws ground h high h/2 further up: the ground under this pixel.)
             let mut z = y;
             for _ in 0..2 {
@@ -239,6 +299,55 @@ mod tests {
         let p = render_whole(&map(64, [3; TILE_SIZE * TILE_SIZE], 0), &Palette::default(), 128);
         assert_eq!((p.width, p.height), (128, 128));
         assert_eq!(p.area, (64.0 * 16.0, 64.0 * 16.0));
+    }
+
+    /// A part of the map drawn on its own is that part of the whole map's picture, from where it
+    /// begins: the companion's view zoomed in, drawn sharp.
+    #[test]
+    fn a_part_of_the_map_is_drawn_as_the_whole_has_it() {
+        let mut palette = Palette::default();
+        for i in 0..16u8 {
+            palette.colors[i as usize] = [i * 16, 255 - i * 16, (u32::from(i) * 37 % 255) as u8];
+        }
+        // Each tile a colour of its own, the heights rising along the map (relief too).
+        let mut m = map(32, [0; TILE_SIZE * TILE_SIZE], 40);
+        m.tiles = (0..16u8).map(|i| Box::new([i; TILE_SIZE * TILE_SIZE])).collect();
+        m.tile_map = (0..16 * 16).map(|i| (i % 16) as u16).collect();
+        m.heights = (0..32 * 32).map(|i| (i % 32) as u8 * 3).collect();
+        // The whole map at its art's size, and a part of it at the same scale.
+        let whole = render_whole(&m, &palette, 512);
+        let part = render_area(&m, &palette, [100.0, 40.0, 300.0, 200.0], 1000);
+        // (Widened to whole cells: from 96, 32 to 304, 208.)
+        assert_eq!(part.origin, (96.0, 32.0));
+        assert_eq!(part.area, (208.0, 176.0));
+        assert_eq!((part.width, part.height), (208, 176));
+        for (x, y) in [(0, 0), (37, 90), (207, 175), (120, 3)] {
+            let a = &part.rgba[(y * part.width + x) * 4..][..4];
+            let (wx, wy) = (x + 96, y + 32);
+            let b = &whole.rgba[(wy * whole.width + wx) * 4..][..4];
+            assert_eq!(a, b, "at {x}, {y}");
+        }
+        // Off the map's edge: kept on it.
+        let edge = render_area(&m, &palette, [-50.0, 480.0, 600.0, 900.0], 64);
+        assert_eq!(edge.origin, (0.0, 480.0));
+        assert_eq!(edge.area, (512.0, 32.0));
+    }
+
+    /// A tree laid on the picture darkens the ground under it, less towards its edge, and nothing
+    /// beyond; off the picture, nothing at all.
+    #[test]
+    fn a_shade_darkens_the_ground_under_it() {
+        let mut palette = Palette::default();
+        palette.colors[3] = [200, 180, 160];
+        let mut p = render_whole(&map(16, [3; TILE_SIZE * TILE_SIZE], 0), &palette, 256);
+        let before = p.rgba.clone();
+        lay(&mut p, &[Shade { at: [128.0, 128.0], radius: 16.0, light: 0.5 }, Shade { at: [-500.0, 40.0], radius: 16.0, light: 0.0 }]);
+        let at = |rgba: &[u8], x: usize, y: usize| rgba[(y * 256 + x) * 4];
+        assert!(at(&p.rgba, 128, 128).abs_diff((at(&before, 128, 128) as f32 * 0.5).round() as u8) <= 1, "half the light in the middle");
+        assert!(at(&p.rgba, 140, 128) > at(&p.rgba, 128, 128) && at(&p.rgba, 140, 128) < at(&before, 140, 128), "less towards its edge");
+        assert_eq!(at(&p.rgba, 150, 128), at(&before, 150, 128), "nothing beyond it");
+        assert_eq!(&p.rgba[..256 * 4], &before[..256 * 4], "the one off the picture lays nothing");
+        assert!(p.rgba.chunks(4).all(|c| c[3] == 255));
     }
 
     #[test]

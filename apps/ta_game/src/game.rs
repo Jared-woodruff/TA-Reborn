@@ -3606,24 +3606,7 @@ impl Game {
     /// The fights going on, the busiest first: places where units seen are firing, in 512-unit
     /// cells and those round them, with how many fire and how far they spread.
     pub fn fights(&self) -> Vec<Fight> {
-        let mut cells: std::collections::BTreeMap<(i32, i32), Vec<Vec3>> = std::collections::BTreeMap::new();
-        for u in self.sim.units() {
-            if u.weapons.iter().any(|w| w.target.is_some()) && self.seen(u) == Seen::Visible {
-                let p = Vec3::from_array(u.pos.to_f32());
-                cells.entry(((p.x / 512.0).floor() as i32, (p.z / 512.0).floor() as i32)).or_default().push(p);
-            }
-        }
-        let mut out: Vec<Fight> = cells
-            .keys()
-            .map(|&(x, z)| {
-                let points: Vec<Vec3> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (x + dx, z + dz))).filter_map(|c| cells.get(&c)).flatten().copied().collect();
-                let at = points.iter().copied().sum::<Vec3>() / points.len().max(1) as f32;
-                let spread = (points.iter().map(|p| p.distance_squared(at)).sum::<f32>() / points.len().max(1) as f32).sqrt() * 2.0;
-                Fight { at, firing: points.len() as u32, spread: spread.max(200.0) }
-            })
-            .collect();
-        out.sort_by(|a, b| b.firing.cmp(&a.firing).then(a.at.x.total_cmp(&b.at.x)));
-        out
+        fights_of(self.sim.units().filter(|u| u.weapons.iter().any(|w| w.target.is_some()) && self.seen(u) == Seen::Visible).map(|u| Vec3::from_array(u.pos.to_f32())))
     }
 
     /// How busy the fighting is round `at` now: units seen firing within 700 world units.
@@ -4305,7 +4288,7 @@ impl Game {
 
     /// Sends the mobile units of the selection to evenly spaced points along `path`, in the
     /// order they lie along it, so their routes don't cross.
-    fn formation_move(&mut self, path: &[Vec3], queue: bool) {
+    pub(crate) fn formation_move(&mut self, path: &[Vec3], queue: bool) {
         let movers: Vec<(UnitId, Vec3)> = self
             .selection
             .iter()
@@ -4763,6 +4746,35 @@ fn nearest_tour<T>(from: Vec3, mut stops: Vec<(Vec3, T)>, max: usize) -> Vec<T> 
         tour.push(stop);
     }
     tour
+}
+
+/// The fights round `firing`, the places of the units seen firing (as [`Game::fights`] has them),
+/// the busiest first.
+pub(crate) fn fights_of(firing: impl IntoIterator<Item = Vec3>) -> Vec<Fight> {
+    // Each 512-unit cell's units firing: how many, and the sums of their places and of their
+    // places squared, which give the middle and the spread of any cells taken together (a big
+    // battle's thousands are summed once, not gathered again for each cell round them).
+    let mut cells: std::collections::BTreeMap<(i32, i32), (u32, glam::DVec3, f64)> = std::collections::BTreeMap::new();
+    for p in firing {
+        let cell = cells.entry(((p.x / 512.0).floor() as i32, (p.z / 512.0).floor() as i32)).or_insert((0, glam::DVec3::ZERO, 0.0));
+        let p = p.as_dvec3();
+        (cell.0, cell.1, cell.2) = (cell.0 + 1, cell.1 + p, cell.2 + p.length_squared());
+    }
+    let mut out: Vec<Fight> = cells
+        .keys()
+        .map(|&(x, z)| {
+            let (n, sum, squares) = (-1..=1)
+                .flat_map(|dz| (-1..=1).map(move |dx| (x + dx, z + dz)))
+                .filter_map(|c| cells.get(&c))
+                .fold((0, glam::DVec3::ZERO, 0.0), |(n, s, q), &(cn, cs, cq)| (n + cn, s + cs, q + cq));
+            let at = sum / f64::from(n.max(1));
+            // (The mean squared distance from the middle: the mean square less the middle's square.)
+            let spread = (squares / f64::from(n.max(1)) - at.length_squared()).max(0.0).sqrt() * 2.0;
+            Fight { at: at.as_vec3(), firing: n, spread: (spread as f32).max(200.0) }
+        })
+        .collect();
+    out.sort_by(|a, b| b.firing.cmp(&a.firing).then(a.at.x.total_cmp(&b.at.x)));
+    out
 }
 
 /// Total length of a polyline.
