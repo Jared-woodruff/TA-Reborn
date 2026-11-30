@@ -737,3 +737,32 @@ Count, o Piece de um drone.
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) | vaga (as the Conquest's vaga de transporte) / vagas de transporte; sizes as labels: pequenas: {small}, médias: {medium}, grandes: {large} |
 | factory that moves (MobileFactory) | fábrica móvel |
 | TA Reborn's logistics (the report's overview) | Logística do TA Reborn |
+
+## Voltar ao jogo, conjuntos de mods, batalha rápida e OTIMIZAR PARA ESTE PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app.rs`, `app/events.rs`)
+
+A mod is masculine, so "what needs it" (the mods that depend on it, any number) is "o que depende dele" and
+"what it needs" is "o que ele precisa". A mod or a map pack, both masculine: "Ative-o". A placeholder may
+appear no more often than in the English (merge.py counts them). The search keyword lists are matched with
+the English ones too: Portuguese words (and the English ones players type, fps, benchmark, cutscene), lower
+case.
+
+| English | pt-BR |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) / SEE BELOW | VOLTAR AO JOGO / VEJA AS OPÇÕES ABAIXO / VEJA ABAIXO |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | CONTINUAR DO SALVO AUTOMÁTICO (as SALVOS RECENTES) / ASSISTIR ATÉ A FALHA / TENTAR SEM MODS |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN; once (for one start) | GRÁFICOS SEGUROS / TENTAR DIRECT3D 12 / TENTAR VULKAN; uma vez |
+| NEXT MISSION / ALL SAVES AND REPLAYS | PRÓXIMA MISSÃO / TODOS OS SALVOS E REPLAYS |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | PROBLEMA NA ORDEM DE CARREGAMENTO / MODS REQUEREM ATENÇÃO (as CARREIRA REQUER ATENÇÃO) / CORRIGIR / VER ORDEM DE CARREGAMENTO |
+| mod set (a named load order) / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order | conjunto de mods (as conjunto de sons) / CONJUNTO DE MODS / SALVAR CONJUNTO… / SEUS CONJUNTOS / Ordem não salva |
+| roll back (a mod to the version its update replaced) / ROLL BACK TO {version} | reverter (REVERTER, REVERTER {name}?) / REVERTER PARA {version} |
+| AS A MOD OF ITS OWN / a mod's download (a package not installed yet) | COMO MOD PRÓPRIO / o download de um mod |
+| SHOW HIDDEN / SHOW {name} / MANAGE {name} IN MODS / TURN ON {name} | VER OCULTOS / VER {name} / GERENCIAR {name} EM MODS / ATIVAR {name} |
+| OVERHAUL (a mod kind, beside NEW RACE, TOTAL CONVERSION) | REFORMULAÇÃO |
+| QUICK BATTLE's options: OPPONENTS / SURPRISE ME | ADVERSÁRIOS / ME SURPREENDA |
+| EDIT MAP / REMOVE MAP (one's own map) / CAMPAIGN MISSIONS / OPEN THE CAMPAIGN | EDITAR MAPA / REMOVER MAPA / MISSÕES DE CAMPANHA / ABRIR A CAMPANHA |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | OTIMIZAR PARA ESTE PC / MUDANÇAS A APLICAR / MUDANÇAS APLICADAS / RELATÓRIO DO BENCHMARK |
+| The benchmark run {when} … ({when}: agora mesmo, ontem, há 2 d) | O benchmark executado {when} … |
+| ELSEWHERE IN THE LAUNCHER / the search's kinds PAGE, SKIN | NO RESTO DO INICIALIZADOR / PÁGINA, SKIN |
+| SKIP THE INTRO | PULAR A INTRODUÇÃO |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | DESENVOLVIMENTO / GARANTIA DE QUALIDADE / VOZ |
+| Level {level} · {rank} (the level first) | Nível {level} · {rank} |

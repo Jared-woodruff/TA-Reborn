@@ -850,3 +850,34 @@ Unit, eine Count, die Piece einer Drohne.
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) | Transportplatz, Platz / Transportplätze; sizes as labels: klein {small}, mittel {medium}, groß {large} |
 | factory that moves (MobileFactory) | mobile Fabrik |
 | TA Reborn's logistics (the report's overview) | TA Reborns Logistik |
+
+## The launcher's ways back in, mod sets, quick battle and OPTIMISE FOR THIS PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app.rs`, `app/events.rs`)
+
+A mod is die Mod, so "it" is sie/ihr: "what needs it" (the mods that depend on it, any number) is "was auf
+sie angewiesen ist", "what it needs" is "was sie benötigt" (never the other way round). "The mods that are
+on" stays "die aktivierten Mods"; "is on / off" is eingeschaltet / ausgeschaltet. A placeholder may appear
+no more often than in the English (merge.py counts them): where English repeats no name, a bare
+infinitive takes the pronoun's place ("{name} ist ausgeschaltet: Einschalten, um …"), and another map of
+the same name is "jene Karte" beside "diese hier". The search keyword lists are matched with the English
+ones too, so they hold German words (and English ones players type, fps), lower case.
+
+| English | Deutsch |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) / SEE BELOW | WEGE ZURÜCK / WEGE ZURÜCK: SIEHE UNTEN / SIEHE UNTEN |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | AUTOSPEICHERUNG LADEN / BIS ZUM ABSTURZ ANSEHEN / OHNE MODS VERSUCHEN |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN; once (for one start) | SICHERE GRAFIK / DIRECT3D 12 VERSUCHEN / VULKAN VERSUCHEN; einmalig ("Startet das Spiel einmalig …") |
+| NEXT MISSION / ALL SAVES AND REPLAYS | NÄCHSTE MISSION / SPIELSTÄNDE UND REPLAYS |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | PROBLEM MIT DER LADEREIHENFOLGE / PROBLEM MIT DEN MODS (as PROBLEM MIT DER KARRIERE) / BEHEBEN / LADEREIHENFOLGE PRÜFEN |
+| mod set (a named load order) / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order | Mod-Set (das Set) / MOD-SET / SET SPEICHERN… / DEINE SETS / Nicht gespeichert |
+| roll back (a mod to the version its update replaced) / ROLL BACK TO {version} | zurücksetzen (ZURÜCKSETZEN, {name} ZURÜCKSETZEN?) / ZURÜCK AUF {version} |
+| AS A MOD OF ITS OWN / a mod's download (a package not installed yet) | ALS EIGENE MOD / heruntergeladenes Mod-Paket |
+| SHOW HIDDEN / SHOW {name} / MANAGE {name} IN MODS / TURN ON {name} | AUSGEBLENDETE ZEIGEN / {name} ZEIGEN / {name} IN MODS VERWALTEN / {name} EINSCHALTEN |
+| OVERHAUL (a mod kind, beside NEW RACE, TOTAL CONVERSION) | ÜBERARBEITUNG |
+| QUICK BATTLE's options: OPPONENTS / SURPRISE ME | GEGNER / ÜBERRASCH MICH |
+| EDIT MAP / REMOVE MAP (one's own map) / CAMPAIGN MISSIONS / OPEN THE CAMPAIGN | KARTE BEARBEITEN / KARTE ENTFERNEN / KAMPAGNENMISSIONEN / KAMPAGNE ÖFFNEN |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | FÜR DIESEN PC OPTIMIEREN / WAS ÜBERNEHMEN ÄNDERT / WAS ÜBERNEHMEN ÄNDERTE / BENCHMARK-BERICHT |
+| The benchmark run {when} … ({when}: gerade eben, gestern, vor 2 Tg.) | Der Benchmark-Lauf ({when}) … |
+| ELSEWHERE IN THE LAUNCHER / the search's kinds PAGE, SKIN | ANDERSWO IM LAUNCHER / SEITE, SKIN |
+| SKIP THE INTRO | INTRO ÜBERSPRINGEN |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | ENTWICKLUNG / QUALITÄTSSICHERUNG / STIMME |
+| Level {level} · {rank} (the level first) | Stufe {level} · {rank} |

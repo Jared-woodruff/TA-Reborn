@@ -738,3 +738,30 @@ tutar", "{small} küçük".
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) / with slots | yuva / nakliye yuvaları / yuvalı |
 | factory that moves (MobileFactory) | hareketli fabrika |
 | TA Reborn's logistics (the report's overview) | TA Reborn'un lojistiği |
+
+## The launcher's ways back in, mod sets, quick battle and OPTIMISE FOR THIS PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app/events.rs`, `pages/settings.rs`)
+
+Notices and dialog lines read for one mod or several: "ona ihtiyaç duyan her şey: {mods}", "ihtiyaç duyduğu her şey", not a plural pronoun before the list. A button naming something takes a colon: "AÇ: {name}", "GÖSTER: {name}", "MODLARDA YÖNET: {name}".
+
+| English | Türkçe |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) | OYUNA DÖNÜŞ YOLLARI / OYUNA DÖNÜŞ YOLLARI AŞAĞIDA; SEE BELOW: AŞAĞIYA BAK (as the banner's) |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS / SAFE GRAPHICS | OTOMATİK KAYITTAN DEVAM ET / ÇÖKMEYE KADAR İZLE / MODSUZ DENE / GÜVENLİ GRAFİK |
+| TRY DIRECT3D 12 / TRY VULKAN / starts the game once | DIRECT3D 12 İLE DENE / VULKAN İLE DENE / "Oyunu bir kezliğine … başlatır" |
+| NEXT MISSION / ALL SAVES AND REPLAYS | SONRAKİ GÖREV / TÜM KAYITLAR VE TEKRARLAR |
+| SURPRISE ME (a quick battle on a random favourite) / OPPONENTS | BENİ ŞAŞIRT / RAKİPLER |
+| mod set (a load order kept by a name) / MOD SET / YOUR SETS / Unsaved order | mod seti (as karo seti) / MOD SETİ / SETLERİN / Kaydedilmemiş sıra |
+| SAVE AS SET… (the button) / SAVE AS SET (its dialog's title) | SET OLARAK KAYDET… / SET OLARAK KAYDET |
+| ROLL BACK (an update) / ROLL BACK {name}? / ROLL BACK TO {version} | GERİ AL / {name} ÖNCEKİ SÜRÜMÜNE DÖNSÜN MÜ? / {version} SÜRÜMÜNE DÖN; "{name} güncelleme öncesi sürümüne döndü" |
+| OPTIMISE FOR THIS PC / BENCHMARK REPORT (the card's link) | BU PC İÇİN OPTİMİZE ET / PERFORMANS RAPORU |
+| WHAT APPLY CHANGES / WHAT APPLY CHANGED (over the list of changes) / before APPLY | UYGULANACAK DEĞİŞİKLİKLER / UYGULANAN DEĞİŞİKLİKLER / uygulamadan önceki hâli |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / CHECK THE LOAD ORDER / FIX IT | YÜKLEME SIRASINDA BİR SORUN VAR / MODLAR İLGİ BEKLİYOR (as KARİYER İLGİ BEKLİYOR) / YÜKLEME SIRASINI KONTROL ET / DÜZELT |
+| SHOW HIDDEN / EDIT MAP / REMOVE MAP | GİZLİLERİ GÖSTER / HARİTAYI DÜZENLE / HARİTAYI KALDIR |
+| OVERHAUL (a mod kind beside YENİ IRK, TAM DÖNÜŞÜM) | REVİZYON |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | bir modun indirilen paketi, mod değil / AYRI BİR MOD OLARAK |
+| ELSEWHERE IN THE LAUNCHER / kinds PAGE, SKIN (the Settings search) | BAŞLATICIDA BAŞKA YERLERDE / SAYFA, GÖRÜNÜM |
+| SKIP THE INTRO / intro movies | GİRİŞİ ATLA / giriş videoları |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | GELİŞTİRME / KALİTE GÜVENCE / SESLENDİRME ("Seslendirme: {name}") |
+| CAMPAIGN MISSIONS (the Maps library's section) | SEFER GÖREVLERİ |
+| {name} copy {n} (a skin's copy) | {name} kopyası {n}: {name} before {n}, as the editor reads the number back |
+| search keyword lists (a page's, a setting's) | Turkish words players type, lower case, space-separated ("optimize optimizasyon", "pc"); the English words stay searchable beside them |

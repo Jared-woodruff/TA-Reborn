@@ -700,3 +700,28 @@ panel's TELEPORT and WARP are both 传送, as RESURRECT and REVIVE are both 复�
 | factory that moves (MobileFactory) | 移动工厂 |
 | logistics (the mod check's report) | 后勤 |
 | piece (a model's) / the model's middle | 部件 (as the scripts' findings) / 模型的中心 |
+
+## Ways back in, mod sets, quick battles, the Settings search (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/mods.rs`, `pages/benchmark.rs`, `pages/settings.rs`, `app/events.rs`)
+
+A mod set (a named load order) is 模组组合, 组合 once the context is clear (保存为组合…, 你的组合); its name in
+“” in sentences. Search keyword lists (the other words a page or a setting is found by) are the Chinese words
+a player would type, space-separated, not the English list word for word (the English words are matched as well).
+
+| English | 简体中文 |
+|---|---|
+| ROLL BACK (a mod to the version its last update replaced) / ROLL BACK TO {version} / ROLL BACK {name}? | 回退 (as Windows' 回退驱动程序) / 回退到 {version} / 回退 {name}？ |
+| mod set / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order / forget (a set) | 模组组合 / 模组组合 / 保存为组合… / 你的组合 / 未保存的顺序 / 删除 |
+| WAYS BACK IN (after a crash) / WAYS BACK IN BELOW / SEE BELOW (the PLAY button's well) | 重返游戏的途径 / 重返途径见下方 / 详见下方 |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | 从自动存档继续 / 观看至崩溃 / 尝试不加载模组 |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN / starts the game once | 安全画质 / 尝试 Direct3D 12 / 尝试 Vulkan / 仅启动游戏一次 |
+| NEXT MISSION / ALL SAVES AND REPLAYS | 下一个任务 / 全部存档和回放 |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | 加载顺序有问题 / 模组需要处理 / 前往修复 / 检查加载顺序 |
+| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾) | 对手 / 随机来一局 |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | 针对本机优化 / 将应用的更改 / 已应用的更改 / 基准测试报告 |
+| ELSEWHERE IN THE LAUNCHER / PAGE, SKIN (a search result's kind) | 启动器中的其他位置 / 页面、皮肤 |
+| OVERHAUL (a mod's kind, beside NEW RACE 新种族, TOTAL CONVERSION 全面改造) | 大修 (the modders' word for an overhaul mod) |
+| SHOW HIDDEN (the mods hidden from the library) | 显示已隐藏 |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | 模组的下载文件，而非模组 / 作为独立模组 |
+| DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 开发 / 质量保证 / 配音 |
+| Level {level} · {rank} (the level first) | 等级 {level} · {rank} |
+| SKIP THE INTRO / on-screen keyboard (Steam's) | 跳过开场动画 / 屏幕键盘 |

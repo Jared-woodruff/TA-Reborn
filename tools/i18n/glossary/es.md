@@ -803,3 +803,32 @@ carga"). Las claves de mod son masculinas, como "un WorkerTime": su Unit, un Cou
 | slot (de un transporte aéreo, para un pasajero) / transport slots (TransportSlots) | plaza / plazas de transporte; tamaños como etiquetas: pequeñas: {small}, medianas: {medium}, grandes: {large} |
 | factory that moves (MobileFactory) | fábrica móvil |
 | TA Reborn's logistics (el resumen del informe) | Logística de TA Reborn |
+
+## Volver al juego, conjuntos de mods, batalla rápida y OPTIMIZAR PARA ESTE PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app.rs`, `app/events.rs`)
+
+Un mod es masculino: "what needs it" (los mods que dependen de él, cualquier número) es "lo que depende de
+él" y "what it needs" es "lo que necesita". Un mod o un paquete de mapas, ambos masculinos: "Actívalo". Un
+marcador de posición no puede aparecer más veces que en el inglés (merge.py los cuenta). Las listas de
+palabras clave de la búsqueda se comparan también con las inglesas: palabras en español (y las inglesas que
+se teclean, fps, benchmark), en minúscula.
+
+| English | Español |
+|---|---|
+| WAYS BACK IN (rótulo sobre los botones tras un fallo) / WAYS BACK IN BELOW (el pozo de JUGAR) / SEE BELOW | VOLVER AL JUEGO / VER OPCIONES ABAJO / VER ABAJO |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | CONTINUAR DESDE AUTOGUARDADO / VER HASTA EL FALLO / PROBAR SIN MODS |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN; once (para un inicio) | GRÁFICOS SEGUROS / PROBAR DIRECT3D 12 / PROBAR VULKAN; una vez |
+| NEXT MISSION / ALL SAVES AND REPLAYS | SIGUIENTE MISIÓN / PARTIDAS Y REPETICIONES |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | PROBLEMA EN EL ORDEN DE CARGA / MODS CON PROBLEMAS (como CARRERA CON PROBLEMAS) / ARREGLAR / REVISAR EL ORDEN DE CARGA |
+| mod set (un orden de carga con nombre) / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order | conjunto de mods (como conjunto de sonidos) / CONJUNTO DE MODS / GUARDAR CONJUNTO… / TUS CONJUNTOS / Orden sin guardar |
+| roll back (un mod a la versión que sustituyó su actualización) / ROLL BACK TO {version} | revertir (REVERTIR, ¿REVERTIR {name}?) / REVERTIR A {version} |
+| AS A MOD OF ITS OWN / a mod's download (un paquete aún sin instalar) | COMO MOD APARTE / la descarga de un mod |
+| SHOW HIDDEN / SHOW {name} / MANAGE {name} IN MODS / TURN ON {name} | VER OCULTOS / VER {name} / GESTIONAR {name} EN MODS / ACTIVAR {name} |
+| OVERHAUL (tipo de mod, junto a NEW RACE, TOTAL CONVERSION) | REDISEÑO (no REVISIÓN: es la del proyecto) |
+| opciones de QUICK BATTLE: OPPONENTS / SURPRISE ME | RIVALES / SORPRÉNDEME |
+| EDIT MAP / REMOVE MAP (un mapa propio) / CAMPAIGN MISSIONS / OPEN THE CAMPAIGN | EDITAR MAPA / QUITAR MAPA / MISIONES DE CAMPAÑA / ABRIR LA CAMPAÑA |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | OPTIMIZAR PARA ESTE PC / CAMBIOS AL APLICAR / CAMBIOS APLICADOS / INFORME DE LA PRUEBA |
+| The benchmark run {when} … ({when}: hace un momento, ayer, hace 2 d) | La prueba de rendimiento de {when} … |
+| ELSEWHERE IN THE LAUNCHER / tipos de la búsqueda PAGE, SKIN | EN EL RESTO DEL LANZADOR / PÁGINA, ASPECTO |
+| SKIP THE INTRO | SALTAR LA INTRO |
+| créditos DEVELOPMENT / QUALITY ASSURANCE / VOICE | DESARROLLO / CONTROL DE CALIDAD / VOZ |
+| Level {level} · {rank} (el nivel primero) | Nivel {level} · {rank} |

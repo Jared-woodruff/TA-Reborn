@@ -806,3 +806,30 @@ agrees with Logistyka: "Obsługiwana tak, jak opisuje docs/MODDING.md".
 | slot (an air transport's, for one passenger) / transport slots (TransportSlots) | slot (as the enhancements') / sloty transportowe; sizes as labels: małe: {small}, średnie: {medium}, duże: {large} |
 | factory that moves (MobileFactory) | mobilna fabryka |
 | TA Reborn's logistics (the report's overview) | Logistyka TA Reborn |
+
+## The launcher's ways back in, mod sets, quick battle and OPTIMISE FOR THIS PC (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/benchmark.rs`, `app/events.rs`, `pages/settings.rs`)
+
+Notices and dialog lines read for one mod or several: „to, co go wymaga: {mods}”, „to, czego wymaga: {mods}”, not a plural verb before the list.
+
+| English | Polski |
+|---|---|
+| WAYS BACK IN (caption over the buttons after a crash) / WAYS BACK IN BELOW (PLAY's well) | JAK WRÓCIĆ DO GRY / JAK WRÓCIĆ DO GRY – PONIŻEJ; SEE BELOW: SZCZEGÓŁY PONIŻEJ (as the banner's „· SZCZEGÓŁY PONIŻEJ”) |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS / SAFE GRAPHICS | KONTYNUUJ Z AUTOZAPISU / OBEJRZYJ DO AWARII / SPRÓBUJ BEZ MODÓW / BEZPIECZNA GRAFIKA |
+| TRY DIRECT3D 12 / TRY VULKAN / starts the game once | SPRÓBUJ DIRECT3D 12 / SPRÓBUJ VULKAN (not declined: „przez Vulkan”) / „Jednorazowo uruchamia grę…” |
+| NEXT MISSION / ALL SAVES AND REPLAYS | NASTĘPNA MISJA / WSZYSTKIE ZAPISY I POWTÓRKI |
+| SURPRISE ME (a quick battle on a random favourite) / OPPONENTS | ZASKOCZ MNIE / PRZECIWNICY |
+| mod set (a load order kept by a name) / MOD SET / YOUR SETS / Unsaved order | zestaw modów / ZESTAW MODÓW / TWOJE ZESTAWY / Niezapisana kolejność |
+| SAVE AS SET… (the button) / SAVE AS SET (its dialog's title) | ZAPISZ ZESTAW… / ZAPISZ JAKO ZESTAW |
+| ROLL BACK (an update) / ROLL BACK {name}? / ROLL BACK TO {version} | COFNIJ / COFNĄĆ AKTUALIZACJĘ {name}? / WRÓĆ DO WERSJI {version}; „cofnąć aktualizację” in sentences |
+| OPTIMISE FOR THIS PC / BENCHMARK REPORT (the card's link) | OPTYMALIZUJ DLA TEGO PC / RAPORT BENCHMARKU |
+| WHAT APPLY CHANGES / WHAT APPLY CHANGED (over the list of changes) / before APPLY | CO SIĘ ZMIENI / CO SIĘ ZMIENIŁO / sprzed zastosowania |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / CHECK THE LOAD ORDER / FIX IT | PROBLEM Z KOLEJNOŚCIĄ ŁADOWANIA / MODY WYMAGAJĄ UWAGI / SPRAWDŹ KOLEJNOŚĆ ŁADOWANIA / NAPRAW |
+| SHOW HIDDEN / MANAGE {name} IN MODS / TURN ON {name} / SHOW {name} | POKAŻ UKRYTE / {name} W MODACH (as ŹRÓDŁO W MODACH) / WŁĄCZ {name} / POKAŻ {name} |
+| OVERHAUL (a mod kind beside NOWA RASA, TOTALNA KONWERSJA) | PRZEBUDOWA |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | pobrany pakiet moda, nie mod / JAKO OSOBNY MOD |
+| ELSEWHERE IN THE LAUNCHER / kinds PAGE, SKIN (the Settings search) | GDZIE INDZIEJ W LAUNCHERZE / STRONA, SKÓRKA |
+| SKIP THE INTRO | POMIŃ INTRO |
+| credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | PROGRAMOWANIE / KONTROLA JAKOŚCI / GŁOS („Programowanie: {name}”) |
+| CAMPAIGN MISSIONS (the Maps library's section) | MISJE KAMPANII |
+| {name} copy {n} (a skin's copy) | {name} (kopia {n}): {name} before {n}, as the editor reads the number back |
+| search keyword lists (a page's, a setting's) | Polish words players type, lower case, space-separated, stems too („optymalizacja optymalizuj”); the English words stay searchable beside them |

@@ -711,3 +711,28 @@ costs after the colon, as その場で{name}にアップグレード：金属 {m
 | factory that moves (MobileFactory) | 移動式工場 |
 | logistics (the mod check's report) | 兵站 |
 | piece (a model's) / the model's middle | ピース (as the scripts' findings) / モデルの中心 |
+
+## Ways back in, mod sets, quick battles, the Settings search (`pages/play.rs`, `pages/mod_order.rs`, `pages/maps.rs`, `pages/mods.rs`, `pages/benchmark.rs`, `pages/settings.rs`, `app/events.rs`)
+
+A mod set's name sits in 「」 in sentences (MODセット「{name}」). Search keyword lists (the other words a page
+or a setting is found by) are the Japanese words a player would type, space-separated, not the English list
+word for word (the English words are matched as well).
+
+| English | 日本語 |
+|---|---|
+| ROLL BACK (a mod to the version its last update replaced) / ROLL BACK TO {version} / ROLL BACK {name}? | ロールバック / {version}にロールバック / {name}をロールバックしますか？ (the notice: アップデート前のバージョンに戻しました) |
+| mod set / MOD SET / SAVE AS SET… / YOUR SETS / Unsaved order / forget (a set) | MODセット / MODセット / セットとして保存… / 自分のセット / 未保存の順序 / 削除 |
+| WAYS BACK IN (after a crash) / WAYS BACK IN BELOW / SEE BELOW (the PLAY button's well) | 復帰の手段 / 復帰の手段は下記 / 詳細は下記 |
+| CONTINUE FROM AUTOSAVE / WATCH TO THE CRASH / TRY WITHOUT MODS | オートセーブから再開 / クラッシュまで再生 / MODなしで試す |
+| SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN / starts the game once | セーフグラフィック / Direct3D 12で試す / Vulkanで試す / ゲームを1回だけ起動 |
+| NEXT MISSION / ALL SAVES AND REPLAYS | 次のミッション / すべてのセーブとリプレイ |
+| THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | 読み込み順に問題があります / MODの確認が必要です / 修正する / 読み込み順を確認 |
+| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾) / a computer player, {n} computer players | 対戦相手 / おまかせ / コンピューター1人、コンピューター{n}人 |
+| OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | このPCに最適化 / 適用される変更 / 適用された変更 / ベンチマークレポート |
+| ELSEWHERE IN THE LAUNCHER / PAGE, SKIN (a search result's kind) | ランチャーの他の場所 / ページ、スキン |
+| OVERHAUL (a mod's kind, beside NEW RACE 新勢力, TOTAL CONVERSION) | オーバーホール |
+| SHOW HIDDEN (the mods hidden from the library) | 非表示のMODを表示 |
+| a mod's download, not a mod / AS A MOD OF ITS OWN | MODのダウンロードファイル（MODそのものではありません） / 独立したMODとして |
+| DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 開発 / 品質保証 / 音声 |
+| Level {level} · {rank} (the level first) | レベル{level} · {rank} |
+| SKIP THE INTRO / on-screen keyboard (Steam's) | イントロをスキップ / スクリーンキーボード |
