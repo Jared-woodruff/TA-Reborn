@@ -103,6 +103,18 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     let mut menu = Menu::new(&assets);
     menu.restore_skirmish(&assets);
     assert_eq!((menu.slots[1].kind, menu.slots[1].persona), (SlotKind::AiHard, ta_ai::Persona::Balanced));
+    // REMATCH (`--rematch`): the skirmish kept, set up again at once, on its map, as it was.
+    let setup = menu.rematch(&assets).expect("the skirmish kept");
+    assert_eq!((setup.map.as_str(), setup.players.len(), setup.local_player, setup.rules.start_metal), ("First map", 2, Some(0), 5000));
+    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced));
+    // None once its map is no longer on offer, nor for a commander who kept none.
+    let mut without = self::assets();
+    without.selectable_maps.retain(|m| m.name != "First map");
+    let mut menu = Menu::new(&without);
+    menu.restore_skirmish(&without);
+    assert!(menu.rematch(&without).is_none(), "its map gone");
+    std::fs::remove_file(&path).unwrap();
+    assert!(Menu::new(&assets).rematch(&assets).is_none(), "none kept");
 }
 
 /// A scenario of the settings folder that can't be played here (a map or unit the game lacks) is
@@ -199,4 +211,17 @@ fn a_map_joining_the_list_leaves_the_skirmish_on_its_map() {
     assert_eq!(menu.skirmish_map(&assets).as_deref(), Some("First map"), "by its place alone, another map");
     menu.keep_skirmish_map(&assets, &chosen);
     assert_eq!(menu.skirmish_map(&assets).as_deref(), Some("Second map"));
+}
+
+/// The game's autosave is tagged AUTOSAVE in the list of saved games, its title the battle's
+/// alone (as the game writes it now; an older autosave's English "Autosave · " is left out).
+#[test]
+fn the_autosave_is_tagged_and_titled_by_its_battle() {
+    use std::path::Path;
+    let saves = Path::new("profiles").join("p").join("saves");
+    assert_eq!(super::record_heading(&saves.join("autosave.tasav"), true, "Coast To Coast — 2 players"), (true, "Coast To Coast — 2 players"));
+    assert_eq!(super::record_heading(&saves.join("autosave.tasav"), true, "Autosave · Coast To Coast — 2 players"), (true, "Coast To Coast — 2 players"));
+    // (A save the player named is as they named it, whatever it says.)
+    assert_eq!(super::record_heading(&saves.join("1795988990-Coast_To_Coast-a1b2.tasav"), true, "Autosave · before the push"), (false, "Autosave · before the push"));
+    assert_eq!(super::record_heading(&Path::new("replays").join("autosave.tarep"), false, "Autosave · x"), (false, "Autosave · x"));
 }

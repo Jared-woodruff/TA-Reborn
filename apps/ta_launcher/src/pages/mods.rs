@@ -108,8 +108,16 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.x = 26.0;
             let library = tf("LIBRARY · {n}", &[("n", &mod_library::counts(&self.mods, &self.config.mods.hidden).0)]);
             let order = tf("LOAD ORDER · {n}", &[("n", &self.config.mods.enabled.len())]);
+            // (Mods that cannot be loaded together: LOAD ORDER marked with a lamp, as the rail's
+            // MODS is with its "!".)
+            let broken = self.load_order_broken();
             for (tab, label) in [(ModsTab::Library, library), (ModsTab::LoadOrder, order)] {
-                if page_tab(ui, &label, self.mods_tab == tab).clicked() && self.mods_tab != tab {
+                let response = page_tab(ui, &label, self.mods_tab == tab);
+                let response = if tab == ModsTab::LoadOrder && broken {
+                    ui.painter().add(ta_ui::metal::lamp(response.rect.right_top() + vec2(10.0, 9.0), 4.0, AMBER, 1.0));
+                    response.hover_tip(t("The mods that are on cannot be loaded together: what is wrong is shown here, with what puts it right"))
+                } else { response };
+                if response.clicked() && self.mods_tab != tab {
                     ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
                     self.mods_tab = tab;
                 }

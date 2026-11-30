@@ -865,6 +865,7 @@ impl Menu {
                 for (k, &i) in shown.iter().enumerate() {
                     let (path, r) = &self.records[i];
                     let save = r.kind == crate::replay::RecordKind::Save;
+                    let (autosave, title) = record_heading(path, save, &r.title);
                     let Some(verdict) = &r.verdict else { continue };
                     let (hash_matches, simulation_matches) = (verdict.data, verdict.simulation);
                     // (A saved game of another simulation cannot carry on; one of other data or
@@ -892,12 +893,17 @@ impl Menu {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                let (label, color) = if save { (ta_ui::i18n::n("SAVED"), GREEN) } else { (ta_ui::i18n::n("REPLAY"), SKY) };
-                                // (As wide as the wider of the two tags, in the language in use.)
-                                let slot = ["SAVED", "REPLAY"].iter().map(|tag| w::galley(ui, RichText::new(t(tag)).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 12.0).fold(62.0, f32::max);
-                                ui.allocate_ui(vec2(slot, 22.0), |ui| w::tag(ui, label, color));
+                                // (The autosave tagged so: its title is the battle's alone.)
+                                let (label, color) = if autosave { (ta_ui::i18n::n("AUTOSAVE"), GREEN) } else if save { (ta_ui::i18n::n("SAVED"), GREEN) } else { (ta_ui::i18n::n("REPLAY"), SKY) };
+                                // (As wide as the widest of the tags, in the language in use.)
+                                let slot = ["SAVED", "AUTOSAVE", "REPLAY"].iter().map(|tag| w::galley(ui, RichText::new(t(tag)).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 12.0).fold(62.0, f32::max);
+                                // (The slot whole whatever the tag: every row's title starts level.)
+                                ui.allocate_ui(vec2(slot, 22.0), |ui| {
+                                    ui.set_min_width(slot);
+                                    w::tag(ui, label, color)
+                                });
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(&r.title).font(strong(15.0)).color(if compatible { TEXT_BRIGHT } else { STEEL }));
+                                    ui.label(RichText::new(title).font(strong(15.0)).color(if compatible { TEXT_BRIGHT } else { STEEL }));
                                     let mut line = tf("{length} long · {age}", &[("length", &r.duration()), ("age", &format_age(r.saved_at))]);
                                     if !openable {
                                         // (Said below.)
@@ -2014,6 +2020,23 @@ impl Menu {
         }
     }
 
+    /// The skirmish last set up, as [`Menu::restore_skirmish`] took it in, ready to start again
+    /// at once (`--rematch`, the launcher's REMATCH): None when there is none to play again (none
+    /// kept, its map no longer on offer, or its seats no battle as START BATTLE would have it).
+    pub fn rematch(&mut self, assets: &Assets) -> Option<GameSetup> {
+        let text = std::fs::read_to_string(ta_config::player_data_dir().join(KEPT_SKIRMISH)).ok()?;
+        let kept: KeptSkirmish = toml::from_str(&text).ok()?;
+        let index = assets.selectable_maps.iter().position(|m| m.name.eq_ignore_ascii_case(&kept.map))?;
+        self.selected_map = index;
+        let (map, max_players) = (assets.selectable_maps[index].name.clone(), assets.selectable_maps[index].start_positions.min(10));
+        let seats: Vec<&Slot> = self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed).collect();
+        let teams: std::collections::BTreeSet<u8> = seats.iter().map(|s| s.team).collect();
+        if seats.len() < 2 || seats.iter().filter(|s| s.kind == SlotKind::Human).count() > 1 || teams.len() < 2 {
+            return None;
+        }
+        Some(self.build_setup(assets, &map, max_players))
+    }
+
     fn build_setup(&mut self, assets: &Assets, map: &str, max_players: usize) -> GameSetup {
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let sides = crate::setup::side_choices(&assets.data);
@@ -2400,6 +2423,15 @@ fn records_emblem(painter: &egui::Painter, rect: Rect, save: bool, color: Color3
             }
         }
     }
+}
+
+/// A saved game or replay in the list as it is headed: whether it is the game's autosave (its file
+/// `autosave.tasav`, tagged AUTOSAVE), and its title, the battle's (earlier versions began an
+/// autosave's "Autosave · ", in English whatever the language).
+pub(crate) fn record_heading<'a>(path: &std::path::Path, save: bool, title: &'a str) -> (bool, &'a str) {
+    let autosave = save && path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("autosave"));
+    let title = if autosave { title.strip_prefix("Autosave · ").filter(|battle| !battle.trim().is_empty()).unwrap_or(title) } else { title };
+    (autosave, title)
 }
 
 fn format_age(unix: u64) -> String {

@@ -240,6 +240,10 @@ pub enum Action {
     InstallModFromFile(&'static str),
     /// Starts the game with these arguments too (a saved game to continue, a replay to watch).
     PlayWith(Vec<OsString>),
+    /// Starts the game drawing with this graphics API, for that start alone (after a crash).
+    PlayOn(crate::launch::GraphicsApi),
+    /// The Maps page on this map (by its name), chosen: the banner's map of the day.
+    ShowMap(String),
     /// Asks whether to remove an installed mod (by id).
     Uninstall(String),
     /// Installs a mod from an archive or a folder the player brought.
@@ -351,8 +355,13 @@ pub struct LauncherApp {
     pub(crate) report_start: Option<String>,
     /// The window has been fitted to the screen (see [`LauncherApp::fit_to_screen`]).
     fitted: bool,
-    /// The update check (see [`crate::update`]).
+    /// The update check (see [`crate::update`]), and when it was last asked for: while the
+    /// launcher stays open it is asked again now and then ([`UpdateState::asks_again_in`]).
     pub(crate) update: UpdateState,
+    update_asked: Instant,
+    /// The map the Maps page is to choose once it has read its maps (the banner's map of the day,
+    /// clicked: [`LauncherApp::show_map`]).
+    map_wanted: Option<String>,
     /// The new version on its way, whether its setup runs once it is ready (asked for), why it
     /// did not start, and its card put away until the next start.
     pub(crate) download: Option<crate::update::Download>,
@@ -618,6 +627,7 @@ impl LauncherApp {
         // (The Supreme Commander menus' and music's mods as the settings have them: only a change
         // from here on moves MENU THEME and SOUNDTRACK.)
         let followed_mods = crate::supcom::Followed::of(&config);
+        let game = unseen_crash(&store.dir());
         LauncherApp {
             skins: crate::skins::Library::new(store.dir().join("skins"), [config.graphics.unit_skin.clone(), config.graphics.enemy_skin().to_string()]),
             confirm_uninstall: None,
@@ -690,7 +700,7 @@ impl LauncherApp {
             followed_mods,
             supcom_banners: Default::default(),
             held_factions: None,
-            game: GameState::Idle,
+            game,
             browse_error: None,
             actions: match (args.autoplay, args.autobenchmark) {
                 (true, _) => vec![Action::Play],
@@ -716,6 +726,8 @@ impl LauncherApp {
             fitted: args.window_size.is_some() || args.film.is_some(),
             capture: args.screenshot.map(|path| Capture::new(path, args.screenshot_frames)),
             update,
+            update_asked: Instant::now(),
+            map_wanted: None,
             download: None,
             update_go: false,
             update_error: None,
@@ -893,12 +905,22 @@ impl LauncherApp {
             // (A package named like an installed mod, as dropped: the question before it replaces it.)
             ("replace", file) => self.confirm_replace.extend(crate::getmods::Source::package(Path::new(file))),
             ("crash", _) => {
+                // (As if the battle that crashed had left the newest autosave and replay listed,
+                // drawn on Vulkan: the ways back in shown whole.)
+                let autosave = self.battles.save.iter().chain(&self.battles.older_saves).filter(|r| r.autosave).map(|r| r.when).max();
                 self.game = GameState::Exited {
                     code: Some(101),
                     success: false,
                     ran_for: Duration::from_secs(754),
+                    started: autosave.map_or_else(|| SystemTime::now() - Duration::from_secs(754), |when| when - Duration::from_secs(60)),
                     log: Some(self.log_dir().join("game.log")),
-                    crash: Some(launch::Crash { report: self.log_dir().join("crash.txt"), message: "panicked at apps\\ta_game\\src\\app.rs:3386:21: called `Option::unwrap()` on a `None` value".into() }),
+                    crash: Some(launch::Crash {
+                        report: self.log_dir().join("crash.txt"),
+                        message: "panicked at apps\\ta_game\\src\\app.rs:3386:21: called `Option::unwrap()` on a `None` value".into(),
+                        replay: self.battles.replay.as_ref().map(|r| r.path.clone()),
+                    }),
+                    error: None,
+                    api: Some(launch::GraphicsApi::Vulkan),
                 };
             }
             ("drop", _) => self.show_drop = true,
@@ -979,7 +1001,7 @@ impl LauncherApp {
         let text = launch::app_dir().and_then(|dir| crate::news::changelog(&dir)).and_then(|path| std::fs::read_to_string(path).ok());
         let notes = text.as_deref().and_then(|text| {
             let release = crate::news::newest(text)?;
-            Some((release.version.clone(), crate::news::section(text, &release.version)?))
+            Some((crate::update::display_version(&release.version), crate::news::section(text, &release.version)?))
         });
         match notes {
             Some(notes) => self.whats_new = Some(notes),
@@ -1079,6 +1101,19 @@ impl LauncherApp {
             self.sync_mod_validation();
             self.skins.invalidate_preview();
             self.sounds = crate::sounds::Sounds::start(root.filter(|_| self.capture.is_none()), self.film.is_some());
+        }
+    }
+
+    /// The window back in front while Total Annihilation is missing: looked for again (installed,
+    /// or its drive put back, meanwhile), and said so when it is found.
+    fn look_again_for_the_game(&mut self, ctx: &egui::Context) {
+        if self.detection.install().is_some() || !ctx.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+            return;
+        }
+        self.rescan();
+        if self.detection.install().is_some() {
+            let (text, color) = detect::rescan_notice(&self.detection);
+            self.notify(text, color);
         }
     }
 
@@ -1236,6 +1271,8 @@ impl LauncherApp {
                 self.play(&args);
                 self.keep_order_if_started(was_running);
             }
+            Action::PlayOn(api) => self.play_on(&[], Some(api)),
+            Action::ShowMap(name) => self.show_map(&name),
             Action::Uninstall(id) => {
                 // (Not a copy in TA Reborn's program folder: changing it needs an administrator.)
                 if !self.game_running() && !self.installer.busy() && !self.map_import_blocks_mod_changes() && !self.mods.in_game_folder(&id) {
@@ -1423,6 +1460,7 @@ impl LauncherApp {
             // (Not while an update is on its way: its release stays as it was found.)
             Action::CheckUpdates | Action::RefreshUpdates if self.download.is_none() => {
                 self.update = update_check(&self.config, self.offline || self.capture.is_some() || self.film.is_some(), matches!(action, Action::CheckUpdates));
+                self.update_asked = Instant::now();
             }
             Action::CheckUpdates | Action::RefreshUpdates => {}
             Action::Update => self.start_update(),
@@ -1436,7 +1474,7 @@ impl LauncherApp {
                         let url = release.url.clone();
                         self.open_web(&url);
                     } else {
-                        self.whats_new = Some((release.number().to_string(), release.notes.clone()));
+                        self.whats_new = Some((crate::update::display_version(&release.version), release.notes.clone()));
                     }
                 }
             }
@@ -1644,8 +1682,9 @@ impl LauncherApp {
                 if let Some(crash) = launch::crash_report(&logs, seen) {
                     log::warn!("the game followed by its lock crashed: {}", crash.message);
                     let ran_for = SystemTime::now().duration_since(seen).unwrap_or_default();
-                    self.game = GameState::Exited { code: None, success: false, ran_for, log: launch::log_written_since(&logs, seen), crash: Some(crash) };
+                    self.game = launch::gone_wrong(&logs, None, ran_for, seen, launch::log_written_since(&logs, seen), Some(crash), None);
                 }
+                launch::forget_start(&logs);
                 self.game_ended(ctx);
             }
         }
@@ -1700,6 +1739,12 @@ impl LauncherApp {
     }
 
     fn play(&mut self, extra: &[OsString]) {
+        self.play_on(extra, None);
+    }
+
+    /// Starts the game with `extra` arguments, drawing with `api` (`None`: as it chooses), once
+    /// nothing holds it back; TA's intro movies skipped where the settings say so.
+    fn play_on(&mut self, extra: &[OsString], api: Option<launch::GraphicsApi>) {
         // (A profile that cannot be read is said first: where it is the profile list, no
         // commander can be made, and the editor would be no way on.)
         if self.profiles.error.is_some() {
@@ -1765,7 +1810,8 @@ impl LauncherApp {
             self.notify("Total Annihilation was not found, so the game has not started: the Play page shows how to find it.", AMBER);
             return;
         };
-        self.game = launch::launch(&root, &self.log_dir(), &self.store.dir(), self.profiles.active.as_ref().map(|p| p.id.as_str()), extra);
+        let extra = self.start_args(extra);
+        self.game = launch::launch(&root, &self.log_dir(), &self.store.dir(), self.profiles.active.as_ref().map(|p| p.id.as_str()), &extra, api);
         self.installer.set_game_running(self.game.is_running());
         if !self.game.is_running() {
             self.page = Page::Play;
@@ -1784,6 +1830,16 @@ impl LauncherApp {
             }
             _ => {}
         }
+    }
+
+    /// What a start passes the game: `extra`, and `--skip-intro` where Settings, LAUNCHER: SKIP
+    /// THE INTRO has it (once).
+    fn start_args(&self, extra: &[OsString]) -> Vec<OsString> {
+        let mut args = extra.to_vec();
+        if self.config.launcher.skip_intro && !args.iter().any(|a| a == "--skip-intro") {
+            args.push("--skip-intro".into());
+        }
+        args
     }
 
     /// The benchmark: the game started with it (no mods: every run the same game), its report to
@@ -2320,6 +2376,49 @@ impl LauncherApp {
         self.profiles.newcomer()
     }
 
+    /// The mods that are on cannot be loaded together (one missing, one needing another that is
+    /// off...): PLAY will not start the game with them. Said on the Play banner, the rail and the
+    /// LOAD ORDER tab.
+    pub(crate) fn load_order_broken(&self) -> bool {
+        !self.config.mods.enabled.is_empty() && matches!(self.mods.resolution, modlist::Resolution::Err(_))
+    }
+
+    /// The Maps page on the map named `name` (the banner's), chosen once its maps are read: shown
+    /// by a search for it, which brings it into sight whatever was chosen before.
+    pub(crate) fn show_map(&mut self, name: &str) {
+        self.open_page(Page::Maps);
+        self.maps.query = name.to_string();
+        self.map_wanted = Some(name.to_string());
+    }
+
+    /// The map asked for ([`Self::show_map`]) chosen, once the library has read its maps.
+    fn choose_wanted_map(&mut self) {
+        let Some(name) = &self.map_wanted else { return };
+        if self.maps.loaded_for.is_none() || self.maps.busy() {
+            return;
+        }
+        // (The copy the game plays first, where a mod's or a pack's has the same name.)
+        let entries = &self.maps.catalogue.entries;
+        let wanted = |entry: &&crate::maps::Entry| entry.stem.eq_ignore_ascii_case(name) || entry.title.eq_ignore_ascii_case(name);
+        let found = entries.iter().filter(wanted).find(|entry| entry.active && !entry.shadowed).or_else(|| entries.iter().find(wanted));
+        if let Some(key) = found.map(|entry| entry.key.clone()) {
+            self.maps.selected = key.clone();
+            self.maps.reveal(key);
+        }
+        self.map_wanted = None;
+    }
+
+    /// Asks for the campaign mission to play next (YOUR BATTLES' NEXT MISSION), from the active
+    /// commander's career and campaign progress and the install's campaigns with the mods on: on
+    /// a thread of its own, again only when these change ([`crate::battles::Battles::want_next_mission`]).
+    pub(crate) fn want_next_mission(&mut self) {
+        let store = self.profiles.store.clone();
+        let id = self.profiles.active.as_ref().map(|p| p.id.clone());
+        let install = self.detection.install().map(|i| i.root.clone());
+        let mods = &self.mods;
+        self.battles.want_next_mission(store.zip(id), install, &self.config.mods.enabled, || mods.mods.iter().map(|m| m.info.clone()).collect());
+    }
+
     /// Shows `page`, catching up on what may have changed while it was away (mods dropped in
     /// a folder, skins, maps).
     pub(super) fn open_page(&mut self, page: Page) {
@@ -2343,7 +2442,8 @@ impl LauncherApp {
     }
 
     /// What a page's item in the rail flags, and why (its tooltip says): the game not found;
-    /// a mod that is on with errors, else updates waiting; the benchmark running.
+    /// a mod that is on with errors, else mods that cannot be loaded together, else updates
+    /// waiting; the benchmark running.
     fn nav_badge(&self, page: Page) -> (Option<(String, egui::Color32)>, Option<String>) {
         use ta_ui::i18n::{t, tf};
         match page {
@@ -2352,6 +2452,10 @@ impl LauncherApp {
                 let broken = self.config.mods.enabled.iter().filter(|id| matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Ready(ta_data::validation::Status::Errors))).count();
                 if broken > 0 {
                     return (Some(("!".to_owned(), RED)), Some(t("A mod that is on has errors: its MOD INFO lists them").to_string()));
+                }
+                // (A load order that does not resolve: PLAY will not start the game with it.)
+                if self.load_order_broken() {
+                    return (Some(("!".to_owned(), AMBER)), Some(t("The mods that are on cannot be loaded together: LOAD ORDER shows why").to_string()));
                 }
                 // (A hidden mod's update waits in HIDDEN, uncounted, as UPDATE ALL leaves it. The
                 // Supreme Commander imports' mods made by an older converter count: they are made
@@ -2598,10 +2702,12 @@ impl LauncherApp {
                     foot.add_space(space::L);
                     let play = Frame::NONE.inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 14 }).show(&mut foot, |ui| {
                         let running = self.game_running();
-                        let state = if running { widgets::PlayState::Running } else { widgets::PlayState::Ready };
+                        // (Mods that cannot be loaded together, as the Play banner says.)
+                        let broken = !running && self.load_order_broken();
+                        let state = if running { widgets::PlayState::Running } else if broken { widgets::PlayState::Attention(ta_ui::i18n::n("CHECK THE LOAD ORDER")) } else { widgets::PlayState::Ready };
                         let button = widgets::play_button_width(ui, state, ui.available_width());
                         // (While the game runs, it says so, as the compact header's does.)
-                        let tip = if running { "The game is running" } else { "Start the game" };
+                        let tip = if running { "The game is running" } else if broken { "The mods that are on cannot be loaded together: LOAD ORDER shows why" } else { "Start the game" };
                         if button.hover_tip(ta_ui::i18n::t(tip)).clicked() {
                             self.actions.push(Action::Play);
                         }
@@ -2989,6 +3095,26 @@ pub(crate) fn mod_folders(config: &Config, store: &ConfigStore) -> Vec<ModFolder
     modlist::mod_folders(launch::app_dir().as_deref(), &store.dir(), config.mods.extra_dir.as_deref())
 }
 
+/// The game this launcher last started, when it crashed while no launcher watched (the launcher
+/// closed as the game started, as "When the game starts: Close" has it, or was closed): told at
+/// this start as the crash it was, once. A game still running (its lock held) is followed as it
+/// ends instead.
+fn unseen_crash(root: &Path) -> GameState {
+    let logs = root.join("logs");
+    if ta_config::running::held(root) {
+        return GameState::Idle;
+    }
+    match launch::unseen_end(&logs) {
+        Some((started, Some(crash))) => {
+            log::warn!("the game crashed while no launcher watched: {}", crash.message);
+            let ended = std::fs::metadata(&crash.report).and_then(|m| m.modified()).ok();
+            let ran_for = ended.and_then(|at| at.duration_since(started).ok()).unwrap_or_default();
+            launch::gone_wrong(&logs, None, ran_for, started, launch::log_written_since(&logs, started), Some(crash), None)
+        }
+        _ => GameState::Idle,
+    }
+}
+
 /// Offline sessions may inspect a deliberately configured local release, but never contact
 /// a remote source, including after the source or the check preference changes in About.
 fn update_check(config: &Config, offline: bool, manual: bool) -> UpdateState {
@@ -3078,13 +3204,17 @@ impl eframe::App for LauncherApp {
             // (Ended from here: no crash to report.)
             if std::mem::take(&mut self.ending_game) {
                 self.game = GameState::Idle;
+                launch::forget_start(&logs);
                 self.notify("The game was ended", AMBER);
                 self.game_ended(ctx);
             } else if ta_config::running::take_restart(&self.store.dir()) {
-                // (It started itself again, with a battle's mods: the new one is followed.)
+                // (It started itself again, with a battle's mods: the new one is followed, its
+                // start still noted, as the game the launcher started goes on in it.)
                 self.elsewhere = Elsewhere::Restarting(Instant::now(), SystemTime::now());
                 self.elsewhere_checked = None;
             } else {
+                // (Its end seen, and told: nothing to tell at the next start.)
+                launch::forget_start(&logs);
                 self.game_ended(ctx);
             }
         }
@@ -3240,6 +3370,20 @@ impl eframe::App for LauncherApp {
         } else if matches!(self.update, UpdateState::Checking(_)) {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        // (A launcher left open for days learns of a new version as one started would: asked
+        // again now and then, as the start asks, while the settings have it look. A window left
+        // alone draws nothing: it is woken for it.)
+        if let Some(left) = self.update.asks_again_in(self.update_asked.elapsed())
+            && self.config.updates.check && self.download.is_none() && self.capture.is_none() && self.film.is_none()
+        {
+            if left.is_zero() {
+                log::info!("update check: asked again");
+                self.update = update_check(&self.config, self.offline, false);
+                self.update_asked = Instant::now();
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
         self.updates(ctx);
         // (Here, not in `ui`: the music fades out as the window goes down to the taskbar, and
         // goes on to its next track while nothing is drawn.)
@@ -3299,10 +3443,12 @@ impl eframe::App for LauncherApp {
         self.keep_window(&ctx);
         self.sounds.begin_frame(&ctx, &self.config.audio);
         self.skins.browser.preview.begin_frame();
+        self.look_again_for_the_game(&ctx);
         if self.battles.poll(&ctx) {
             ctx.request_repaint();
         }
         self.banner_picture(&ctx);
+        self.choose_wanted_map();
         self.dropped_files(&ctx);
         self.shortcuts(&ctx);
         self.find_anywhere(&ctx);
@@ -4366,15 +4512,18 @@ mod tests {
         assert!(app.detection.install().is_some());
         app.game = GameState::Failed("ta-reborn.exe was not found".into());
         render_all_pages(&ctx, &mut app);
-        app.game = GameState::Exited { code: Some(3), success: false, ran_for: Duration::from_secs(2), log: None, crash: None };
+        app.game = GameState::Exited { code: Some(3), success: false, ran_for: Duration::from_secs(2), started: SystemTime::now(), log: None, crash: None, error: Some("no suitable GPU adapter found".into()), api: None };
         render_all_pages(&ctx, &mut app);
         // A crash, with its report: the card says so and offers the report.
         app.game = GameState::Exited {
             code: Some(101),
             success: false,
             ran_for: Duration::from_secs(600),
+            started: SystemTime::now(),
             log: Some(dir.join("game.log")),
-            crash: Some(launch::Crash { report: dir.join("crash.txt"), message: "panicked at src/app.rs:1:1: boom".into() }),
+            crash: Some(launch::Crash { report: dir.join("crash.txt"), message: "panicked at src/app.rs:1:1: boom".into(), replay: None }),
+            error: None,
+            api: Some(launch::GraphicsApi::Vulkan),
         };
         render_all_pages(&ctx, &mut app);
 
@@ -4731,7 +4880,7 @@ name = \"{}\"
         // (A stand-in for a game that stopped responding.)
         let child = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"])
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
-        app.game = GameState::Running { child, since: Instant::now(), started: std::time::SystemTime::now(), log: None };
+        app.game = GameState::Running { child, since: Instant::now(), started: std::time::SystemTime::now(), log: None, api: None };
         app.push(Action::EndGame);
         frame(&ctx, &mut app, RawInput::default());
         assert!(app.confirm_end_game, "asked first");
@@ -4763,7 +4912,7 @@ name = \"{}\"
         app.config.mods.enabled = vec!["escalation".into()];
         let child = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"])
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
-        app.game = GameState::Running { child, since: Instant::now(), started: std::time::SystemTime::now(), log: None };
+        app.game = GameState::Running { child, since: Instant::now(), started: std::time::SystemTime::now(), log: None, api: None };
         app.push(Action::PlayMod("totalmayhem".into()));
         frame(&ctx, &mut app, RawInput::default());
         assert_eq!(app.config.mods.enabled, ["escalation"], "the order as it was");
@@ -5596,7 +5745,9 @@ name = \"{}\"
         match &app.game {
             GameState::Exited { success: false, crash: Some(crash), log, .. } => {
                 assert!(crash.message.contains("a crash for QA"), "{}", crash.message);
-                assert_eq!(log.as_deref(), Some(logs.join("game.log").as_path()));
+                // (Its log kept beside the report: a game started again writes `game.log` anew.)
+                assert_eq!(log.as_deref(), Some(logs.join("crash-game.log").as_path()));
+                assert_eq!(std::fs::read_to_string(logs.join("crash-game.log")).unwrap(), "INFO TA Reborn 1.0.6\n");
             }
             other => panic!("the crash is told: {other:?}"),
         }
@@ -5684,7 +5835,7 @@ name = \"{}\"
         let dir = temp_dir("battle_gone");
         let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
         app.skins.shutdown();
-        let gone = crate::battles::Record { path: dir.join("saves").join("gone.tasav"), title: "Gone".into(), length: 60, when: SystemTime::now(), autosave: false, playable: true, mods: None };
+        let gone = crate::battles::Record { path: dir.join("saves").join("gone.tasav"), title: "Gone".into(), length: 60, when: SystemTime::now(), autosave: false, playable: true, current: true, mods: None };
         app.open_battle(gone.clone(), "--load");
         assert!(app.actions.is_empty(), "nothing handed to the game");
         assert!(app.last_notice().is_some_and(|notice| notice.text.contains("saved game is no longer there") && notice.color == AMBER));
@@ -5845,7 +5996,7 @@ name = \"{}\"
     fn a_failed_start_keeps_the_launcher_open() {
         let dir = temp_dir("failed_start_stays");
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
-        app.game = GameState::Exited { code: Some(1), success: false, ran_for: Duration::from_millis(100), log: None, crash: None };
+        app.game = GameState::Exited { code: Some(1), success: false, ran_for: Duration::from_millis(100), started: SystemTime::now(), log: None, crash: None, error: None, api: None };
         app.after_launch = Some(ta_config::OnPlay::Close);
         let output = frame(&ctx, &mut app, RawInput::default());
         assert!(!output.viewport_output.values().flat_map(|v| &v.commands).any(|c| matches!(c, egui::ViewportCommand::Close | egui::ViewportCommand::Minimized(true))));
@@ -5925,6 +6076,7 @@ name = \"{}\"
             when: std::time::SystemTime::now() - Duration::from_secs(3000),
             autosave,
             playable,
+            current: playable,
             mods: None,
         };
         app.battles.save = Some(record("Coast To Coast — 2 players", true, true));
@@ -6050,7 +6202,7 @@ name = \"{}\"
         app.download = None;
         app.push(Action::ReleaseNotes);
         frame(&ctx, &mut app, RawInput::default());
-        assert_eq!(app.whats_new.as_ref().map(|(version, _)| version.as_str()), Some("2.2.0"));
+        assert_eq!(app.whats_new.as_ref().map(|(version, _)| version.as_str()), Some("v2.2.0"), "the version as everywhere else");
         frame(&ctx, &mut app, RawInput::default());
         app.whats_new = None;
         app.update_hidden = true;
@@ -6345,6 +6497,168 @@ name = \"{}\"
         assert!(app.mods.get("dropped").is_some(), "the page looked again for mods, as the rail's opening does");
         assert!(!app.reset_activity_scroll, "no scroll request left for the next page");
         app.installer.stages.clear();
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The Play page's words, and the frame's output, after a few frames at the window's usual
+    /// size (its entrance over, the measured heights settled; [`click`] clicks at that size).
+    fn play_page_words(ctx: &egui::Context, app: &mut LauncherApp) -> (Vec<String>, egui::FullOutput) {
+        app.page = Page::Play;
+        app.config.gameplay.reduced_motion = true;
+        let mut output = frame(ctx, app, RawInput::default());
+        for _ in 0..4 {
+            output = frame(ctx, app, RawInput::default());
+        }
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            text_shapes(&clipped.shape, &mut texts);
+        }
+        (texts.into_iter().map(|(text, _)| text).collect(), output)
+    }
+
+    /// Mods that cannot be loaded together (one on needs another that is off) keep PLAY from
+    /// starting the game: the Play page no longer says ALL SYSTEMS GO and GAME DATA VERIFIED, but
+    /// what is wrong, with FIX IT to the load order; the rail's MODS has a "!" for it (not a count
+    /// of updates).
+    #[test]
+    fn mods_that_cannot_be_loaded_together_are_said_on_the_banner_and_the_rail() {
+        let dir = temp_dir("load_order_banner");
+        for (id, manifest) in [("needs_base", "id = 'needs_base'\nname = 'Needs Base'\ndepends = ['basics']\n"), ("basics", "id = 'basics'\nname = 'Basics'\n")] {
+            std::fs::create_dir_all(dir.join("mods").join(id)).unwrap();
+            std::fs::write(dir.join("mods").join(id).join("mod.toml"), manifest).unwrap();
+        }
+        std::fs::write(dir.join("config.toml"), "[mods]\nenabled = ['needs_base']\n").unwrap();
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        ctx.enable_accesskit();
+        assert!(matches!(app.mods.resolution, modlist::Resolution::Err(_)), "the fixture's order does not resolve");
+        assert_eq!(app.nav_badge(Page::Mods).0.map(|(mark, _)| mark).as_deref(), Some("!"), "the rail says so");
+        let (words, output) = play_page_words(&ctx, &mut app);
+        for all_clear in ["ALL SYSTEMS GO", "READY FOR DEPLOYMENT", "GAME DATA VERIFIED"] {
+            assert!(!words.iter().any(|w| w == all_clear), "{all_clear} while the mods cannot load: {words:?}");
+        }
+        let at = spoken_centre(output, "FIX IT").expect("the way to put it right");
+        click(&ctx, &mut app, at);
+        assert_eq!((app.page, app.mods_tab), (Page::Mods, ModsTab::LoadOrder));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With "When the game starts: Close" the launcher is gone as the game runs: a crash then was
+    /// never told. The launcher noted the game's start in the logs; at its next start a crash
+    /// report written since is the crash card, once.
+    #[test]
+    fn a_crash_while_the_launcher_was_closed_is_told_at_its_next_start() {
+        let dir = temp_dir("unseen_crash");
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        // (The launcher started the game and closed; the game crashed after.)
+        std::fs::write(logs.join("game-started"), b"").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(logs.join("game.log"), "[t INFO  ta_render::gpu] GPU: Test card (Vulkan, driver 1)\n").unwrap();
+        std::fs::write(logs.join("crash.txt"), "TA Reborn 1.0.9 crashed: panicked at src/app.rs:1:1:\nboom\nthread: main\n").unwrap();
+        let (_ctx, app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        assert!(matches!(&app.game, GameState::Exited { crash: Some(crash), success: false, .. } if crash.message == "panicked at src/app.rs:1:1: boom"), "{:?}", app.game);
+        drop(app);
+        let (_ctx, app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        assert!(matches!(app.game, GameState::Idle), "told once: {:?}", app.game);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A crash told at the next start keeps the game's log beside its report and reads it: the
+    /// graphics API it drew with (the other is offered), and none of it written over by a start.
+    #[test]
+    fn a_crash_told_at_the_next_start_keeps_its_log() {
+        let dir = temp_dir("unseen_crash_log");
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("game-started"), b"").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(logs.join("game.log"), "[t INFO  ta_render::gpu] GPU: Test card (Vulkan, driver 1)\n").unwrap();
+        std::fs::write(logs.join("crash.txt"), "TA Reborn 1.0.9 crashed: boom\nthread: main\n").unwrap();
+        let (_ctx, app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        let GameState::Exited { log: Some(log), api, .. } = &app.game else { panic!("{:?}", app.game) };
+        assert_eq!((log.clone(), *api), (logs.join("crash-game.log"), Some(launch::GraphicsApi::Vulkan)));
+        assert!(std::fs::read_to_string(log).unwrap().contains("Test card"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Settings, LAUNCHER: SKIP THE INTRO puts `--skip-intro` on every start (once).
+    #[test]
+    fn skip_the_intro_takes_play_past_the_movies() {
+        let dir = temp_dir("skip_intro");
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let args = |app: &LauncherApp, extra: &[&str]| app.start_args(&extra.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(args(&app, &[]), Vec::<OsString>::new(), "off, as it comes");
+        app.config.launcher.skip_intro = true;
+        assert_eq!(args(&app, &[]), [OsString::from("--skip-intro")]);
+        assert_eq!(args(&app, &["--skip-intro", "--open-skirmish"]), ["--skip-intro", "--open-skirmish"].map(OsString::from), "said once");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The window back in front while Total Annihilation is missing: it is looked for again
+    /// (installed meanwhile), and said found.
+    #[test]
+    fn the_game_is_looked_for_again_as_the_window_comes_back() {
+        let dir = temp_dir("refocus_detect");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        assert!(app.detection.install().is_none());
+        app.config.game_dir = Some(fake_game(&dir));
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(app.detection.install().is_none(), "not looked for while the window stays");
+        frame(&ctx, &mut app, RawInput { events: vec![egui::Event::WindowFocused(true)], ..Default::default() });
+        assert!(app.detection.install().is_some(), "found as the window came back");
+        assert!(app.last_notice().is_some_and(|n| n.color == GREEN), "and said so");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The banner's map of the day, clicked: the Maps page, the map chosen once its maps are read.
+    #[test]
+    fn the_map_of_the_day_opens_on_the_maps_page() {
+        let dir = temp_dir("map_of_the_day");
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.apply(Action::ShowMap("moon base".into()), &eframe::Frame::_new_kittest());
+        assert_eq!((app.page, app.maps.query.as_str()), (Page::Maps, "moon base"));
+        app.choose_wanted_map();
+        assert!(app.map_wanted.is_some(), "waits for the maps to be read");
+        // (Its maps read: the map chosen, by its name in any case.)
+        app.maps.catalogue = crate::maps::tests::sample_catalogue(&dir);
+        app.maps.loaded_for = Some(String::new());
+        let wanted = app.maps.catalogue.entries.iter().find(|e| e.title == "Moon Base").map(|e| e.key.clone());
+        assert!(wanted.is_some());
+        app.choose_wanted_map();
+        assert_eq!(Some(app.maps.selected.clone()), wanted);
+        assert!(app.map_wanted.is_none());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The first start's card: SETTINGS opens the Settings page at Graphics, which it is about.
+    #[test]
+    fn the_first_starts_settings_open_on_graphics() {
+        let dir = temp_dir("first_run_settings");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        ctx.enable_accesskit();
+        app.first_run = Some(FirstRun { computer: "Test GPU".into(), level: ta_config::Preset::High, size: (1920, 1080), language: None });
+        app.settings_view.open(ta_ui::settings::Category::Sound);
+        let (_, output) = play_page_words(&ctx, &mut app);
+        // (The card's, in the page: not the rail's SETTINGS.)
+        let nodes = output.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
+        let b = nodes.iter().filter(|(_, node)| node.role() == egui::accesskit::Role::Button && node.label() == Some("SETTINGS"))
+            .filter_map(|(_, node)| node.bounds()).find(|b| b.x0 > f64::from(NAV_WIDTH)).expect("the card's SETTINGS");
+        click(&ctx, &mut app, pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        assert_eq!((app.page, app.settings_view.category()), (Page::Settings, ta_ui::settings::Category::Graphics));
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -1721,7 +1721,8 @@ impl State {
         // Once: the level's render scale for this screen and graphics (a Mac's Retina screen has
         // more pixels than its graphics draw the battlefield at in time; the launcher picked the
         // level before the game had a window, and on a Mac without knowing the screen).
-        if args.screenshot.is_none() {
+        // (Not with safe graphics: their level is this run's alone, nothing to fit or keep.)
+        if args.screenshot.is_none() && !args.safe_graphics {
             let before = settings.graphics.render_scale;
             if settings.graphics.fit_render_scale_once(gpu_kind(info.device_type), &info.name, pixels) {
                 noted = true;
@@ -1730,7 +1731,7 @@ impl State {
                 }
             }
         }
-        if (auto_graphics(&mut settings.graphics, &info, pixels) || noted) && args.screenshot.is_none() && let Err(e) = settings.save() {
+        if (auto_graphics(&mut settings.graphics, &info, pixels) || noted) && args.screenshot.is_none() && !args.safe_graphics && let Err(e) = settings.save() {
             log::warn!("could not save settings: {e}");
         }
         Ok((window, gpu, settings))
@@ -1775,8 +1776,9 @@ impl State {
         };
         // Direct launch (`--map`) skips the front end; otherwise intro then menu.
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_secs());
-        // `--mission "<campaign>:<index>"` starts a campaign mission directly.
-        let mission_setup = args.mission.as_deref().and_then(|spec| {
+        // `--mission "<campaign>:<index>"` starts a campaign mission directly (with
+        // `--open-campaign`, its briefing opens instead: see `State::new`).
+        let mission_setup = args.mission.as_deref().filter(|_| args.open_campaign.is_none()).and_then(|spec| {
             let (name, index) = spec.rsplit_once(':').unwrap_or((spec, "0"));
             let campaign = assets.campaigns.iter().find(|c| c.id.eq_ignore_ascii_case(name.trim()) || c.title.eq_ignore_ascii_case(name.trim()))?;
             let saved = ta_config::CampaignProgress::load().difficulty;
@@ -1829,7 +1831,7 @@ impl State {
             }
             (None, None) => {
                 // (Straight in with a replay or saved game to open, too.)
-                let skip = args.skip_intro || args.screenshot.is_some() || args.host.is_some() || args.join.is_some() || args.load.is_some() || args.replay.is_some();
+                let skip = args.skip_intro || args.rematch || args.screenshot.is_some() || args.host.is_some() || args.join.is_some() || args.load.is_some() || args.replay.is_some();
                 let (setup, plan) = backdrop_setup(&assets, &settings, None, seed);
                 film_plan = plan;
                 (setup, if skip { Screen::Menu } else { Screen::Intro })
@@ -2392,15 +2394,30 @@ impl State {
             menu.open_skirmish();
         }
         if let Some(wanted) = &args.open_campaign {
-            // (The campaign named, by its id or title: one of its maps' OPEN THE CAMPAIGN; else
-            // the first.)
-            let wanted = wanted.trim();
-            let named = assets.campaigns.iter().find(|c| !wanted.is_empty() && (c.id.eq_ignore_ascii_case(wanted) || c.title.eq_ignore_ascii_case(wanted)));
-            if let Some(c) = named.or(assets.campaigns.first()) {
-                let id = c.id.clone();
-                menu.campaign.select(&assets, &id, ta_config::CampaignProgress::load().unlocked(&id));
+            let progress = ta_config::CampaignProgress::load();
+            // (`--mission "<campaign>:<index>"` with it: that mission's briefing, as far as the
+            // campaign has got, the launcher's NEXT MISSION; else the campaign named, by its id
+            // or title, one of its maps' OPEN THE CAMPAIGN, or the first, where it would pick up.)
+            let mission = args.mission.as_deref().and_then(|spec| {
+                let (name, index) = spec.rsplit_once(':')?;
+                let c = assets.campaigns.iter().find(|c| c.id.eq_ignore_ascii_case(name.trim()) || c.title.eq_ignore_ascii_case(name.trim()))?;
+                Some((c.id.clone(), index.trim().parse::<usize>().ok()?.min(progress.unlocked(&c.id))))
+            });
+            match mission {
+                Some((id, index)) => {
+                    menu.campaign.select(&assets, &id, index);
+                    menu.campaign.auto_brief = true;
+                }
+                None => {
+                    let wanted = wanted.trim();
+                    let named = assets.campaigns.iter().find(|c| !wanted.is_empty() && (c.id.eq_ignore_ascii_case(wanted) || c.title.eq_ignore_ascii_case(wanted)));
+                    if let Some(c) = named.or(assets.campaigns.first()) {
+                        let id = c.id.clone();
+                        menu.campaign.select(&assets, &id, progress.unlocked(&id));
+                    }
+                }
             }
-            menu.campaign.set_difficulty(&ta_config::CampaignProgress::load().difficulty);
+            menu.campaign.set_difficulty(&progress.difficulty);
             menu.page = crate::menu::Page::Campaign;
         }
         // (Achievements earlier play has met, an update having brought them, are recorded
@@ -2586,6 +2603,17 @@ impl State {
         // is shown; the battle is the same).
         if std::env::var_os("TA_REVEAL").is_some() {
             state.game.set_reveal(crate::chat::Reveal::All);
+        }
+        // `--rematch`: the skirmish last set up, started again at once; the skirmish page where
+        // there is none to play again (its map gone, say).
+        if args.rematch {
+            match state.menu.rematch(&state.assets) {
+                Some(setup) => state.pending = Some(Transition::StartGame(setup)),
+                None => {
+                    log::warn!("--rematch: no skirmish kept to play again");
+                    state.menu.open_skirmish();
+                }
+            }
         }
         // Captures: a page or dialog open from the start.
         match args.open.as_deref() {
@@ -5461,7 +5489,8 @@ impl State {
             return false;
         }
         let Some(ticks) = g.record.snapshot() else { return false };
-        let title = format!("Autosave · {}", record_title(g, &self.assets));
+        // (Its title the battle's alone: the file, `autosave`, says it is the autosave.)
+        let title = record_title(g, &self.assets);
         let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
         match record.write_as("autosave") {
             Ok(_) => true,
@@ -5986,7 +6015,7 @@ impl State {
         let g = &self.game;
         if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && self.script.is_empty() {
             if self.autosave.due(g.sim.tick, now) && let Some(ticks) = g.record.snapshot() {
-                let title = format!("Autosave · {}", record_title(g, &self.assets));
+                let title = record_title(g, &self.assets);
                 let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
                 match record.write_as("autosave") {
                     Ok(_) => {

@@ -224,6 +224,16 @@
     `CanTeleport`, drones that are none or of a unit nobody defines, a factory that moves standing
     or without build power, and pieces these keys name that the model has not.
   Multiplayer and replays need everyone on this build.
+- Ways back in after the game crashes or does not start, on the Play page: CONTINUE FROM AUTOSAVE
+  (the autosave that game wrote), WATCH TO THE CRASH (the replay the game kept as it crashed),
+  TRY WITHOUT MODS, SAFE GRAPHICS (in a window, at the Low level, without ray tracing and with
+  vsync) and, on Windows, the other graphics API (TRY DIRECT3D 12 or TRY VULKAN), each for that
+  start alone: your settings and mods stay as they are. The card shows the game's own last error,
+  and a crash's game log is kept beside its report, so that trying again does not write over it.
+- YOUR BATTLES gets you back into what you were fighting: REMATCH starts the skirmish you last set
+  up straight into battle, NEXT MISSION opens the briefing of your campaign's next mission, and
+  ALL SAVES AND REPLAYS opens the game's own list of them.
+- Settings, LAUNCHER: SKIP THE INTRO, for PLAY to go straight to the game's menus.
 - The launcher's footer says, beside F1, what the control with the keyboard's focus is for, and
   first why it is off when it is, while the keys or a controller work the launcher (the mouse
   keeps its hints under the pointer). Buttons that are off take the focus too, so that Tab and
@@ -311,6 +321,24 @@
   extractors and factories no longer start costly upgrades three at a time on an income that
   cannot pay for them. Any computer player keeps artillery to under a third of its army.
   Multiplayer and replays need everyone on this build.
+- The Play page's banner says what wants seeing to: after a crash or a start that failed it is
+  headed THE GAME CRASHED, LAUNCH FAILED or THE GAME STOPPED, not READY FOR DEPLOYMENT, and PLAY's
+  lamp is amber. END GAME, while the game runs, is a button of its own beside the time.
+- The cards said once (set up for this computer, a new version out, what an update brought) stand
+  above the Quick Start tiles, where they are seen.
+- Quick Start's tiles grow to three lines where their words need them (in German, in a small
+  window) rather than cutting them short, and SCENARIOS and CONQUEST say what they are in fewer.
+- UPDATE NOW says that your saved games will most likely not continue after the update (a saved
+  battle continues only on the version that made it).
+- TA Reborn's version is written one way everywhere: v1.0.9.
+- The Play banner names the skins your armies wear; its MAP OF THE DAY (or LAST BATTLE) opens that
+  map on the Maps page; the first start's SETTINGS opens on Graphics.
+- A launcher left open asks for a new version again every four hours, and looks for Total
+  Annihilation again as its window comes back to the front while the game is missing.
+- Autosaves are titled by their battle alone, tagged AUTOSAVE in the launcher and in the game's
+  list of saved games; the word in their titles was in English whatever the language.
+- A replay made by an earlier version is marked so in YOUR BATTLES, with the game's own word that it
+  plays back approximately.
 - The launcher's profile control grows into the header's free room to show a long name and its
   rank whole; where it must cut the rank's line, the level comes before the title.
 - The launcher's questions (closing it, removing or replacing a mod, a skin's unsaved changes,
@@ -657,6 +685,11 @@
   not, as in the game.
 - Making the Supreme Commander factions could stop on a copy of the game whose `lua/aibrain.lua`
   has a letter of more than one byte where the announcer's line is read from.
+- With "When the game starts: Close", a crash was never told: the launcher, closed as the game
+  started, now shows it at its next start.
+- The Play page said ALL SYSTEMS GO and GAME DATA VERIFIED while the mods that are on could not be
+  loaded together, and PLAY then refused: its banner is amber with FIX IT to the load order, PLAY
+  says CHECK THE LOAD ORDER, the rail's MODS has a "!" for it, and the LOAD ORDER tab a lamp.
 
 ## 1.0.9 — 2026-11-23
 

@@ -63,6 +63,18 @@ impl Release {
         self.version.trim().trim_start_matches(['v', 'V'])
     }
 
+    /// Whether its title says more than the name and the version already shown ("TA Reborn
+    /// 2.2.0" says nothing more; "Conquest" does): the version is written one way, as
+    /// [`display_version`] writes it.
+    pub fn title_says_more(&self) -> bool {
+        let title = self.title.trim();
+        let rest = ["TA Reborn", "Total Annihilation Reborn"].iter()
+            .find_map(|name| title.get(..name.len()).filter(|head| head.eq_ignore_ascii_case(name)).map(|_| &title[name.len()..]))
+            .unwrap_or(title)
+            .trim();
+        !rest.is_empty() && rest.trim_start_matches(['v', 'V']) != self.number()
+    }
+
     /// Offline updates may only read assets from an explicitly local source.
     pub fn available_offline(&self) -> bool {
         self.local_files && [&self.setup, &self.sums].iter().all(|asset| asset.as_ref().is_some_and(|asset| {
@@ -145,6 +157,15 @@ impl UpdateState {
         true
     }
 
+    /// How long until the source is asked again, `since` it was last asked (zero: now), while the
+    /// launcher stays open (it asks as it starts; one left open for days would never learn of a
+    /// new version): once what it said is settled (up to date, nothing published, or the ask
+    /// failed), [`RECHECK`] after. None while it is being asked, with a new version found (its
+    /// card stays as it is), and with no check to make.
+    pub fn asks_again_in(&self, since: Duration) -> Option<Duration> {
+        matches!(self, UpdateState::UpToDate | UpdateState::Unpublished | UpdateState::Failed(_)).then(|| RECHECK.saturating_sub(since))
+    }
+
     /// A line for the About page.
     pub fn describe(&self) -> String {
         let here = env!("CARGO_PKG_VERSION");
@@ -154,11 +175,14 @@ impl UpdateState {
             UpdateState::Checking(_) => t("Checking for updates…").into(),
             UpdateState::UpToDate => tf("Up to date (v{version})", &[("version", &here)]),
             UpdateState::Unpublished => tf("No release is published yet (this is v{version})", &[("version", &here)]),
-            UpdateState::Available(r) => tf("Version {new} is out (this is v{version})", &[("new", &display_version(&r.version)), ("version", &here)]),
+            UpdateState::Available(r) => tf("TA Reborn v{new} is out (this is v{version})", &[("new", &r.number()), ("version", &here)]),
             UpdateState::Failed(e) => tf("Could not check for updates: {error}", &[("error", e)]),
         }
     }
 }
+
+/// How often a launcher left open asks the update source again ([`UpdateState::asks_again_in`]).
+pub const RECHECK: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// The source's answer, or None when there is nothing there (HTTP 404: a GitHub repository
 /// with no release, or one that is not public).
@@ -704,6 +728,39 @@ mod tests {
     /// A file's address as curl takes it (`file:///C:/...`).
     fn file_url(path: &Path) -> String {
         format!("file:///{}", path.display().to_string().replace('\\', "/").trim_start_matches('/'))
+    }
+
+    /// A launcher left open asks again: once what the source said is settled (up to date, nothing
+    /// published, the ask failed), every [`RECHECK`]; never while asking, nor with a new version
+    /// found (its card stays), nor with checks off.
+    #[test]
+    fn a_launcher_left_open_asks_for_updates_again() {
+        let hour = Duration::from_secs(3600);
+        assert_eq!(UpdateState::UpToDate.asks_again_in(hour), Some(RECHECK - hour));
+        assert_eq!(UpdateState::Unpublished.asks_again_in(RECHECK), Some(Duration::ZERO));
+        assert_eq!(UpdateState::Failed("offline".into()).asks_again_in(RECHECK * 2), Some(Duration::ZERO));
+        assert_eq!(UpdateState::Available(Release::default()).asks_again_in(RECHECK * 2), None);
+        assert_eq!(UpdateState::Off.asks_again_in(RECHECK * 2), None);
+        assert_eq!(UpdateState::NoSource.asks_again_in(RECHECK * 2), None);
+        let (_tx, rx) = mpsc::channel();
+        assert_eq!(UpdateState::Checking(rx).asks_again_in(RECHECK * 2), None);
+    }
+
+    /// The version is written one way, "v2.2.0", whatever the source calls it; a release's title
+    /// is shown only when it says more than the name and the version.
+    #[test]
+    fn the_version_is_written_one_way() {
+        assert_eq!(display_version("2.2.0"), "v2.2.0");
+        assert_eq!(display_version("V2.2.0"), "v2.2.0");
+        let out = UpdateState::Available(Release { version: "v2.2.0".into(), ..Default::default() }).describe();
+        assert!(out.contains("v2.2.0") && !out.contains("Version v") && !out.contains("vv"), "{out}");
+        let titled = |title: &str| Release { version: "v2.2.0".into(), title: title.into(), ..Default::default() };
+        for same in ["", "TA Reborn", "TA Reborn 2.2.0", "TA Reborn v2.2.0", "ta reborn V2.2.0", "Total Annihilation Reborn 2.2.0", "v2.2.0", "2.2.0"] {
+            assert!(!titled(same).title_says_more(), "{same:?} only repeats the name and the version");
+        }
+        for more in ["Conquest", "TA Reborn 2.2.0: Conquest", "TA Reborn 2.1.0"] {
+            assert!(titled(more).title_says_more(), "{more:?} says more");
+        }
     }
 
     #[test]

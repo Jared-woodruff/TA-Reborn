@@ -38,13 +38,15 @@ impl LauncherApp {
                 self.ready_hero(ui);
                 ui.add_space(space::L);
                 self.launch_feedback(ui);
+                // (What is said once, where it is seen: a new version, what this one brought, how
+                // the first start set the game up.)
+                self.update_card(ui);
+                self.news_card(ui);
+                self.first_run_card(ui);
                 part(ui, 0, &mut |ui| self.quick_start(ui));
                 ui.add_space(space::XL);
                 part(ui, 1, &mut |ui| self.battles_card(ui));
                 ui.add_space(14.0);
-                self.update_card(ui);
-                self.news_card(ui);
-                self.first_run_card(ui);
                 if ui.available_width() < 720.0 {
                     self.install_card(ui, &install, 0.0);
                     ui.add_space(space::L);
@@ -114,39 +116,40 @@ impl LauncherApp {
         ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
         painter.add(metal::pipe_frame(rect, HERO_PIPE));
 
-        // (Any game: END GAME only for the one this launcher started.)
-        let running = self.game_running();
-        // (A service record that cannot be read keeps battles from starting: said here, with the way to the Profile page.)
-        let career = !running && self.career_unreadable();
+        let standing = self.standing();
+        let running = standing == Standing::Running;
         let summary = self.settings_summary();
         let mods = self.mods_summary();
         // A child that lays out inside the already-allocated hero without moving our cursor.
         let compact = rect.width() < 720.0;
         let inset = metal::pipe_inset(HERO_PIPE) + space::XL;
-        // Where the picture came from, small in the corner: the photo's name (a link to the
-        // pictures), or the map's.
+        // Where the picture came from, small in the corner, a link: the photo's name (to the
+        // pictures), or the map's (to it on the Maps page).
         let caption = match (&photo, &map) {
-            (Some((path, _)), _) => Some((tf("YOUR PHOTO · {name}", &[("name", &ta_ui::i18n::upper(&path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string())))]), true)),
+            (Some((path, _)), _) => Some((tf("YOUR PHOTO · {name}", &[("name", &ta_ui::i18n::upper(&path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string())))]), None)),
             (None, Some((name, source, _, _))) => Some((match source {
                 crate::hero::Source::LastBattle => tf("LAST BATTLE · {map}", &[("map", &ta_ui::i18n::upper(name))]),
                 crate::hero::Source::OfTheDay => tf("MAP OF THE DAY · {map}", &[("map", &ta_ui::i18n::upper(name))]),
-            }, false)),
+            }, Some(name.clone()))),
             _ => None,
         };
-        if let Some((label, pictures)) = caption && !stacked {
+        if let Some((label, map_name)) = caption && !stacked {
             let caption_rect = Rect::from_min_max(pos2(inside.max.x - inside.width() * 0.42, inside.min.y + 6.0), pos2(inside.max.x - 10.0, inside.min.y + 28.0));
             let mut caption = ui.new_child(UiBuilder::new().max_rect(caption_rect).layout(Layout::right_to_left(Align::Center)));
             caption.set_clip_rect(caption.clip_rect().intersect(caption_rect));
             // (A map's name comes with its picture.)
-            if !pictures {
+            if map_name.is_some() {
                 caption.multiply_opacity(appear);
             }
+            let colour = if map_name.is_none() { STEEL } else { GREEN.gamma_multiply(0.85) };
             let response = egui::Frame::new().fill(Color32::from_black_alpha(150)).corner_radius(2.0).inner_margin(egui::Margin::symmetric(5, 2))
-                .show(&mut caption, |ui| ui.add(egui::Label::new(RichText::new(label).font(strong(10.5)).color(if pictures { STEEL } else { GREEN.gamma_multiply(0.85) }).extra_letter_spacing(ta_ui::i18n::tracking(1.2))).truncate().sense(if pictures { Sense::click() } else { Sense::hover() })))
+                .show(&mut caption, |ui| ui.add(egui::Label::new(RichText::new(label).font(strong(10.5)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(1.2))).truncate().sense(Sense::click())))
                 .inner;
-            if pictures {
-                let response = response.hover_tip(t("Open your pictures")).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if response.clicked() { self.push(Action::OpenFolder(self.battles.pictures_dir.clone())); }
+            widgets::focus_ring(&caption, &response, response.rect.expand(3.0));
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            match map_name {
+                None => if response.hover_tip(t("Open your pictures")).clicked() { self.push(Action::OpenFolder(self.battles.pictures_dir.clone())); },
+                Some(name) => if response.hover_tip(t("Show this map on the Maps page")).clicked() { self.push(Action::ShowMap(name)); },
             }
         }
         let mut content = ui.new_child(
@@ -162,7 +165,8 @@ impl LauncherApp {
                 ui.add_space(((ui.available_height() - words_height) / 2.0).max(0.0));
             }
             let top = ui.cursor().min.y;
-            // A status lamp: green and steady when ready, brass and pulsing while running.
+            // A status lamp: green and steady when ready, brass and pulsing while running, brass
+            // when something wants seeing to, red when no game can start.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
@@ -171,35 +175,62 @@ impl LauncherApp {
                 if pulsing {
                     ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
                 }
-                let wrong = self.game.went_wrong();
-                let colour = if career { RED } else if running || wrong { AMBER } else { GREEN };
+                let colour = match standing {
+                    Standing::Career => RED,
+                    Standing::Ready => GREEN,
+                    Standing::Running | Standing::WentWrong | Standing::LoadOrder => AMBER,
+                };
                 ui.painter().add(metal::lamp(lamp.center(), 4.0, colour, on));
-                let status = match self.game.running_for() {
-                    Some(time) => tf("OPERATION IN PROGRESS · {time}", &[("time", &battles::length(time.as_secs()))]),
-                    None if running => t("OPERATION IN PROGRESS").to_string(),
-                    // (The service record first: whatever else, no game starts till it is put right.)
-                    None if career => t("SERVICE RECORD UNREADABLE").to_string(),
+                let status = match (standing, self.game.running_for()) {
+                    (Standing::Running, Some(time)) => tf("OPERATION IN PROGRESS · {time}", &[("time", &battles::length(time.as_secs()))]),
+                    (Standing::Running, None) => t("OPERATION IN PROGRESS").to_string(),
+                    (Standing::Career, _) => t("SERVICE RECORD UNREADABLE").to_string(),
                     // (No game got going: it did not start, or was not let start.)
-                    None if wrong && launch_failed(&self.game) => t("THE GAME DID NOT START · SEE BELOW").to_string(),
-                    None if wrong => t("THE LAST GAME WENT WRONG · SEE BELOW").to_string(),
-                    None => t("ALL SYSTEMS GO").to_string(),
+                    (Standing::WentWrong, _) if launch_failed(&self.game) => t("THE GAME DID NOT START · SEE BELOW").to_string(),
+                    (Standing::WentWrong, _) => t("THE LAST GAME WENT WRONG · SEE BELOW").to_string(),
+                    (Standing::LoadOrder, _) => t("THE LOAD ORDER HAS A PROBLEM").to_string(),
+                    (Standing::Ready, _) => t("ALL SYSTEMS GO").to_string(),
                 };
                 if running {
                     // (The time ticks over each second.)
                     ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                 }
                 ui.label(RichText::new(status).font(strong(12.5)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(2.2)));
-                // A game that stopped responding can be ended from here (asked first).
-                if self.game.is_running() && widgets::text_link(ui, "END GAME").hover_tip(t("Close the game at once, if it has stopped responding")).clicked() {
-                    self.push(Action::EndGame);
-                }
-                if career && widgets::text_link(ui, "PUT IT RIGHT").hover_tip(t("The Profile page: start a fresh career, the damaged record kept, or try reading it again")).clicked() {
-                    self.show_career_problem();
+                // The way on, a button of its own apart from the words: a game that stopped
+                // responding ended from here (asked first), the service record or the load order
+                // put right.
+                match standing {
+                    Standing::Running if self.game.is_running() => {
+                        ui.add_space(space::M);
+                        if ui.add(ActionButton::danger("END GAME").height(26.0)).hover_tip(t("Close the game at once, if it has stopped responding")).clicked() {
+                            self.push(Action::EndGame);
+                        }
+                    }
+                    Standing::Career => {
+                        ui.add_space(space::M);
+                        if ui.add(ActionButton::secondary("PUT IT RIGHT").height(26.0)).hover_tip(t("The Profile page: start a fresh career, the damaged record kept, or try reading it again")).clicked() {
+                            self.show_career_problem();
+                        }
+                    }
+                    Standing::LoadOrder => {
+                        ui.add_space(space::M);
+                        if ui.add(ActionButton::secondary("FIX IT").height(26.0)).hover_tip(t("The mods that are on, in the order they load: what is wrong is shown there, with what puts it right")).clicked() {
+                            self.show_load_order();
+                        }
+                    }
+                    _ => {}
                 }
             });
             // (Larger in a taller banner.)
             let size = 40.0 + 8.0 * ((tall - 210.0) / 90.0).clamp(0.0, 1.0);
-            widgets::fitted_title(ui, t(if running { "GAME RUNNING" } else if career { "CAREER NEEDS ATTENTION" } else { "READY FOR DEPLOYMENT" }), size, TEXT_BRIGHT);
+            let title = match standing {
+                Standing::Running => t("GAME RUNNING"),
+                Standing::Career => t("CAREER NEEDS ATTENTION"),
+                Standing::WentWrong => outcome_title(&self.game),
+                Standing::LoadOrder => t("MODS NEED ATTENTION"),
+                Standing::Ready => t("READY FOR DEPLOYMENT"),
+            };
+            widgets::fitted_title(ui, title, size, TEXT_BRIGHT);
             ui.add_space(2.0);
             ui.add(egui::Label::new(RichText::new(&summary).color(TEXT)).truncate()).hover_tip(&summary);
             let last = ui.add(egui::Label::new(RichText::new(&mods).color(TEXT)).truncate()).hover_tip(&mods);
@@ -212,7 +243,14 @@ impl LauncherApp {
         if stacked { ui.add_space(space::S); }
         let mut button = Rect::NOTHING;
         ui.with_layout(if stacked { Layout::left_to_right(Align::Center) } else { Layout::right_to_left(Align::Center) }, |ui| {
-            let state = if running { PlayState::Running } else { PlayState::Ready };
+            // (Its well says what wants seeing to: the last game's end, the mods' load order.)
+            let state = match standing {
+                Standing::Running => PlayState::Running,
+                Standing::WentWrong if self.recovery_offered() => PlayState::Attention(n("WAYS BACK IN BELOW")),
+                Standing::WentWrong => PlayState::Attention(n("SEE BELOW")),
+                Standing::LoadOrder => PlayState::Attention(n("CHECK THE LOAD ORDER")),
+                Standing::Career | Standing::Ready => PlayState::Ready,
+            };
             let response = widgets::play_button(ui, state, compact);
             // (Where the gamepad's first move or A puts the focus: PLAY, not a link out.)
             if !running { crate::pad::main_action(ui.ctx(), response.id); }
@@ -220,13 +258,12 @@ impl LauncherApp {
             if response.clicked() {
                 self.push(Action::Play);
             }
-            if running {
-                response.hover_tip(t("The game is running. Close it to launch again."));
-            } else if career {
-                response.hover_tip(t("Your service record must be put right first: the Profile page shows how"));
-            } else {
-                response.hover_tip(t("Start the game (Enter)"));
-            }
+            match standing {
+                Standing::Running => response.hover_tip(t("The game is running. Close it to launch again.")),
+                Standing::Career => response.hover_tip(t("Your service record must be put right first: the Profile page shows how")),
+                Standing::LoadOrder => response.hover_tip(t("The mods that are on cannot be loaded together: the game will not start with them until the load order is put right")),
+                _ => response.hover_tip(t("Start the game (Enter)")),
+            };
         });
         // The scope, whole and clear of both, when there is room for one worth the name (and no
         // picture behind the words; fading as one comes).
@@ -242,10 +279,10 @@ impl LauncherApp {
         }
     }
 
-    /// The ways into the game as tiles (three across, each with a line on what it is; two
-    /// across with their names alone in a narrow window), using the same saved settings and
-    /// launch feedback as Play. A commander yet to finish a battle is led to the tutorial first:
-    /// its tile comes first, in brass.
+    /// The ways into the game as tiles (three across, each with a line or three on what it is,
+    /// all as tall as the tallest's words need; two across with their names alone in a narrow
+    /// window), using the same saved settings and launch feedback as Play. A commander yet to
+    /// finish a battle is led to the tutorial first: its tile comes first, in brass.
     fn quick_start(&mut self, ui: &mut Ui) {
         use deck::Mode;
         let ready = !self.game_running();
@@ -259,14 +296,18 @@ impl LauncherApp {
         let modes: Vec<_> = newcomer.then_some(tutorial).into_iter().chain([
             (Mode::Skirmish, n("SKIRMISH"), n("Choose a map and opponents for a new battle"), &["--skip-intro", "--open-skirmish"][..]),
             (Mode::Campaign, n("CAMPAIGN"), n("Choose an Arm or Core campaign mission"), &["--skip-intro", "--open-campaign"][..]),
-            (Mode::Scenarios, n("SCENARIOS"), n("Battles set up in advance, each with a goal of its own: hold out until dawn, bring down the Titans"), &["--skip-intro", "--open", "scenarios"][..]),
-            (Mode::Conquest, n("CONQUEST"), n("Take a galaxy system by system, your Commander rising with every battle"), &["--skip-intro", "--open", "conquest"][..]),
+            (Mode::Scenarios, n("SCENARIOS"), n("Battles set up in advance, each with a goal of its own"), &["--skip-intro", "--open", "scenarios"][..]),
+            (Mode::Conquest, n("CONQUEST"), n("Take a galaxy, system by system, as your Commander rises"), &["--skip-intro", "--open", "conquest"][..]),
             (Mode::Multiplayer, n("MULTIPLAYER"), n("Host a battle or join one over the network"), &["--skip-intro", "--open", "multiplayer"][..]),
         ]).chain((!newcomer).then_some(tutorial)).collect();
         let width = ui.available_width();
         let full = width >= 560.0;
         let (columns, gap) = (if full { 3 } else { 2 }, 12.0);
-        let size = vec2(((width - gap * (columns - 1) as f32) / columns as f32).floor(), if full { 76.0 } else { 56.0 });
+        let across = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
+        // (Every tile as tall as the tallest's words need: what a longer translation says is
+        // read whole, not cut short.)
+        let tall = if full { modes.iter().map(|&(_, label, hint, _)| deck::mode_tile_height(ui, label, hint, across, 76.0)).fold(76.0, f32::max) } else { 56.0 };
+        let size = vec2(across, tall);
         for row in modes.chunks(columns) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -294,16 +335,31 @@ impl LauncherApp {
             CameraStyle::Modern => t("modern camera"),
             CameraStyle::Classic => t("classic camera"),
         };
-        tf(
+        let settings = tf(
             "{width} × {height} {mode}  ·  {camera}  ·  unit limit {limit}",
             &[("width", &g.width), ("height", &g.height), ("mode", &mode), ("camera", &camera), ("limit", &self.config.gameplay.unit_limit)],
-        )
+        );
+        format!("{settings}  ·  {}", self.skins_summary())
+    }
+
+    /// The skins the armies wear: one for both, or yours and the enemy's.
+    fn skins_summary(&self) -> String {
+        let g = &self.config.graphics;
+        let name = |id: &str| crate::pages::builtin_skin_name(id)
+            .or_else(|| self.skins.catalog.entries.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()))
+            .unwrap_or_else(|| id.to_string());
+        if g.enemy_skin() == g.unit_skin {
+            tf("{skin} skin", &[("skin", &name(&g.unit_skin))])
+        } else {
+            tf("{skin} skin, the enemy {enemy}", &[("skin", &name(&g.unit_skin)), ("enemy", &name(g.enemy_skin()))])
+        }
     }
 
     fn mods_summary(&self) -> String {
         match (&self.mods.resolution, self.config.mods.enabled.len()) {
             (_, 0) => t("No mods enabled — original content only").to_owned(),
-            (Resolution::Err(_), n) => tf("{n} mod(s) enabled — load order has a problem, see Mods", &[("n", &n)]),
+            // (Why, as LOAD ORDER says it: the banner's FIX IT goes there.)
+            (Resolution::Err(problem), _) => tf("Load order: {problem}", &[("problem", problem)]),
             (Resolution::Ok(order), _) => {
                 let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| m.info.manifest.name.as_str())).collect();
                 tf("Mods: {names}", &[("names", &names.join(" → "))])
@@ -376,7 +432,9 @@ impl LauncherApp {
         });
         ui.add_space(14.0);
         if settings {
+            // (The graphics it set, which the card is about.)
             self.page = crate::app::Page::Settings;
+            self.settings_view.open(ta_ui::settings::Category::Graphics);
         }
         if optimise {
             self.open_optimise();
@@ -386,32 +444,88 @@ impl LauncherApp {
         }
     }
 
-    /// The game failed to start, crashed, or stopped with an error: what happened, and its
-    /// crash report and log for a report.
+    /// The banner's word on the state of things, what matters most first ([`Standing`]).
+    fn standing(&self) -> Standing {
+        if self.game_running() {
+            Standing::Running
+        } else if self.career_unreadable() {
+            // (Whatever else, no game starts till the service record is put right.)
+            Standing::Career
+        } else if self.game.went_wrong() {
+            Standing::WentWrong
+        } else if self.load_order_broken() {
+            Standing::LoadOrder
+        } else {
+            Standing::Ready
+        }
+    }
+
+    /// The Mods page's LOAD ORDER, where mods that cannot be loaded together are put right.
+    fn show_load_order(&mut self) {
+        self.open_page(crate::app::Page::Mods);
+        self.mods_tab = crate::app::ModsTab::LoadOrder;
+    }
+
+    /// The ways back in after the game went wrong, the most wanted first: the battle it was
+    /// fighting, continued from the autosave written in that run, or watched up to the crash
+    /// from the replay it kept; the game again without the mods that are on, with safe graphics
+    /// or on the other graphics API, each for that start alone. (A start the launcher refused,
+    /// the mods at odds, can go without them.)
+    fn ways_back_in(&self) -> Vec<WayBack> {
+        let mut ways = Vec::new();
+        match &self.game {
+            GameState::Exited { success: false, started, crash, api, .. } => {
+                // (Written as that run played: on or after it started, a second's grace for the
+                // clocks, and playable.)
+                let saves = self.battles.save.iter().chain(&self.battles.older_saves);
+                if let Some(save) = saves.filter(|r| r.autosave && r.playable).find(|r| r.when + std::time::Duration::from_secs(2) >= *started) {
+                    ways.push(WayBack::Autosave(save.clone()));
+                }
+                let kept = crash.as_ref().and_then(|crash| crash.replay.as_ref());
+                if let Some(replay) = kept.and_then(|path| self.battles.replay.iter().chain(&self.battles.older_replays).find(|r| r.path == *path)) {
+                    ways.push(WayBack::Replay(replay.clone()));
+                }
+                if !self.config.mods.enabled.is_empty() {
+                    ways.push(WayBack::WithoutMods);
+                }
+                ways.push(WayBack::SafeGraphics);
+                if let Some(other) = crate::launch::GraphicsApi::other(*api) {
+                    ways.push(WayBack::Api(other));
+                }
+            }
+            GameState::Failed(_) if self.load_order_broken() => ways.push(WayBack::WithoutMods),
+            _ => {}
+        }
+        ways
+    }
+
+    /// Whether the card below the banner offers ways back in ([`Self::ways_back_in`]).
+    fn recovery_offered(&self) -> bool {
+        !self.ways_back_in().is_empty()
+    }
+
+    /// The game failed to start, crashed, or stopped with an error: what happened (the game's own
+    /// last error, when it said one), the ways back in ([`Self::ways_back_in`]), and its crash
+    /// report and log for a report.
     fn launch_feedback(&mut self, ui: &mut Ui) {
-        let (title, text, log, crash) = match &self.game {
-            GameState::Failed(message) => (t("LAUNCH FAILED"), message.clone(), None, None),
-            GameState::Exited { success: false, code, ran_for, log, crash } => {
+        let (title, text, log, crash, error) = match &self.game {
+            GameState::Failed(message) => (t("LAUNCH FAILED"), message.clone(), None, None, None),
+            GameState::Exited { success: false, code, ran_for, log, crash, error, .. } => {
                 let secs = ran_for.as_secs_f32();
-                let title = if crash.is_some() {
-                    t("THE GAME CRASHED")
-                } else if launch_failed(&self.game) {
-                    t("LAUNCH FAILED")
-                } else {
-                    t("THE GAME STOPPED")
-                };
                 let length = if secs < 60.0 { seconds_in(secs, &ta_ui::i18n::language()) } else { battles::length(ran_for.as_secs()) };
                 let text = match code {
                     Some(c) => tf("The game stopped after {time} with exit code {code}.", &[("time", &length), ("code", c)]),
-                    // (A crash of a game the launcher followed but did not start: neither how long
-                    // it ran nor its exit code is known, only its report.)
+                    // (A crash of a game the launcher followed but did not start, or that crashed
+                    // while no launcher watched: its exit code is not known, only its report.)
                     None if crash.is_some() => t("The game stopped.").to_string(),
                     None => tf("The game stopped after {time}.", &[("time", &length)]),
                 };
-                (title, text, log.clone(), crash.clone())
+                (outcome_title(&self.game), text, log.clone(), crash.clone(), error.clone())
             }
             _ => return,
         };
+        let ways = self.ways_back_in();
+        let ready = !self.game_running();
         widgets::card_accent(ui, Some(RED), |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Error);
@@ -428,21 +542,42 @@ impl LauncherApp {
             if let Some(crash) = &crash {
                 ui.add(egui::Label::new(RichText::new(&crash.message).font(mono(12.0)).color(STEEL)).wrap());
                 wrapped(ui, t("Its crash report has what is needed to look into it: please include it if you report the problem."), STEEL);
+            } else if let Some(error) = &error {
+                // (What the game itself said of why, from its log.)
+                ui.add(egui::Label::new(RichText::new(error).font(mono(12.0)).color(STEEL)).wrap());
+            }
+            if !ways.is_empty() {
+                ui.add_space(4.0);
+                ui.label(caption("WAYS BACK IN"));
+                let chosen = ui.add_enabled_ui(ready, |ui| ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    let mut chosen = None;
+                    for way in &ways {
+                        let (button, tip) = way.button();
+                        if ui.add(button).hover_tip(tip).disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
+                            chosen = Some(way.clone());
+                        }
+                    }
+                    chosen
+                }).inner).inner;
+                if let Some(way) = chosen {
+                    self.take_way_back(way);
+                }
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 // (Mods that cannot be loaded together: where to put them right.)
-                if crash.is_none() && !self.config.mods.enabled.is_empty() && matches!(self.mods.resolution, Resolution::Err(_))
+                if crash.is_none() && self.load_order_broken()
                     && ui.add(ActionButton::secondary("LOAD ORDER")).hover_tip(t("The mods that are on, in the order they load: what is wrong is shown there, with what puts it right")).clicked()
                 {
-                    self.page = crate::app::Page::Mods;
-                    self.mods_tab = crate::app::ModsTab::LoadOrder;
+                    self.show_load_order();
                 }
                 if let Some(crash) = &crash {
                     if ui.add(ActionButton::secondary("OPEN CRASH REPORT")).clicked() {
                         self.push(Action::OpenPath(crash.report.clone()));
                     }
-                    let details = format!("TA Reborn {}\n{}\n{}", crate::version_label(), crash.message, crash.report.display());
+                    let log_line = log.as_ref().map_or(String::new(), |log| format!("\n{}", log.display()));
+                    let details = format!("TA Reborn {}\n{}\n{}{log_line}", crate::version_label(), crash.message, crash.report.display());
                     if ui.add(ActionButton::secondary("COPY DETAILS")).hover_tip(t("The version and the crash, to paste into a report")).clicked() {
                         self.push(Action::Copy(details));
                     }
@@ -461,8 +596,10 @@ impl LauncherApp {
         ui.add_space(14.0);
     }
 
-    /// Recent saved games and replays, each a click away; the folders they are in.
+    /// Recent saved games and replays, each a click away; the ways back into what the player was
+    /// fighting; the folders they are in.
     fn battles_card(&mut self, ui: &mut Ui) {
+        self.want_next_mission();
         let (save, replay) = (self.battles.save.clone(), self.battles.replay.clone());
         let (older_saves, older_replays) = (self.battles.older_saves.clone(), self.battles.older_replays.clone());
         let ready = !self.game_running();
@@ -504,6 +641,7 @@ impl LauncherApp {
             if let Some((record, flag)) = chosen {
                 self.open_battle(record, flag);
             }
+            self.jump_back_in(ui, ready);
             // Their folders, quietly at the foot.
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -516,6 +654,46 @@ impl LauncherApp {
                 }
             });
         });
+    }
+
+    /// The ways back into what the player was fighting, each where it applies: REMATCH (the
+    /// skirmish last set up, straight into battle), NEXT MISSION (the campaign's, from its
+    /// briefing) and ALL SAVES AND REPLAYS (the game's own list of them, to load, watch or delete).
+    fn jump_back_in(&mut self, ui: &mut Ui, ready: bool) {
+        let (rematch, next) = (self.battles.rematch.clone(), self.battles.next_mission.clone());
+        let records = self.battles.save.is_some() || self.battles.replay.is_some();
+        if rematch.is_none() && next.is_none() && !records {
+            return;
+        }
+        ui.add_space(space::S);
+        let start = ui.add_enabled_ui(ready, |ui| ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            let mut start: Option<Vec<String>> = None;
+            let busy = t("The game is running. Close it to launch again.");
+            if let Some(rematch) = &rematch {
+                let tip = tf("{map} with {n} players, as you last set it up: straight into battle", &[("map", &rematch.map), ("n", &rematch.players)]);
+                if ui.add(ActionButton::secondary("REMATCH")).hover_tip(tip).disabled_tip(busy).clicked() {
+                    start = Some(["--skip-intro", "--rematch"].map(String::from).to_vec());
+                }
+                ui.label(RichText::new(&rematch.map).color(STEEL));
+                ui.add_space(space::S);
+            }
+            if let Some(next) = &next {
+                let which = tf("{campaign} · mission {n} of {total}", &[("campaign", &next.title), ("n", &(next.index + 1)), ("total", &next.missions)]);
+                if ui.add(ActionButton::secondary("NEXT MISSION")).hover_tip(t("The briefing, then the mission")).disabled_tip(busy).clicked() {
+                    start = Some(vec!["--skip-intro".into(), "--open-campaign".into(), "--mission".into(), format!("{}:{}", next.campaign, next.index)]);
+                }
+                ui.label(RichText::new(which).color(STEEL));
+                ui.add_space(space::S);
+            }
+            if records && ui.add(ActionButton::secondary("ALL SAVES AND REPLAYS")).hover_tip(t("The game's own list of your saved games and replays: load, watch or delete them")).disabled_tip(busy).clicked() {
+                start = Some(["--skip-intro", "--open", "records"].map(String::from).to_vec());
+            }
+            start
+        }).inner).inner;
+        if let Some(args) = start {
+            self.push(Action::PlayWith(args.into_iter().map(Into::into).collect()));
+        }
     }
 
     /// A battle chosen to continue or watch: opened at once when its mods are as they were (or it
@@ -927,6 +1105,73 @@ fn content_card(ui: &mut Ui, content: &Content, height: f32) -> f32 {
     .inner
 }
 
+/// The banner's word on the state of things, what matters most first: the game running, a
+/// service record that cannot be read (no game starts till it is put right), the last game gone
+/// wrong, mods that cannot be loaded together, or all well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    Running,
+    Career,
+    WentWrong,
+    LoadOrder,
+    Ready,
+}
+
+/// A way back in after the game went wrong ([`LauncherApp::ways_back_in`]).
+#[derive(Clone, Debug, PartialEq)]
+enum WayBack {
+    /// The battle continued from the autosave written in the run that went wrong.
+    Autosave(Record),
+    /// The battle's replay, kept as the game crashed: watched up to the crash.
+    Replay(Record),
+    /// The game again without the mods that are on (`--no-mods`), for that start.
+    WithoutMods,
+    /// The game again in a window at the Low level (`--safe-graphics`), for that start.
+    SafeGraphics,
+    /// The game again on the other graphics API, for that start.
+    Api(crate::launch::GraphicsApi),
+}
+
+impl WayBack {
+    /// Its button (the battle's continued from the autosave in brass: the way most wanted), and
+    /// what it does.
+    fn button(&self) -> (ActionButton<'static>, String) {
+        use crate::launch::GraphicsApi;
+        match self {
+            WayBack::Autosave(record) => (ActionButton::primary("CONTINUE FROM AUTOSAVE"), tf("The battle as it was autosaved, {time} into it", &[("time", &battles::length(record.length))])),
+            WayBack::Replay(_) => (ActionButton::secondary("WATCH TO THE CRASH"), t("The battle's replay, kept as the game crashed: it plays up to the crash").to_string()),
+            WayBack::WithoutMods => (ActionButton::secondary("TRY WITHOUT MODS"), t("Starts the game once without the mods that are on: they stay on for the next start").to_string()),
+            WayBack::SafeGraphics => (ActionButton::secondary("SAFE GRAPHICS"), t("Starts the game once in a window, at the Low graphics level, without ray tracing and with vsync: your settings stay as they are").to_string()),
+            WayBack::Api(GraphicsApi::Direct3d12) => (ActionButton::secondary("TRY DIRECT3D 12"), t("Starts the game once drawing with Direct3D 12 rather than Vulkan: a graphics driver that fails with one may not with the other").to_string()),
+            WayBack::Api(GraphicsApi::Vulkan) => (ActionButton::secondary("TRY VULKAN"), t("Starts the game once drawing with Vulkan rather than Direct3D 12: a graphics driver that fails with one may not with the other").to_string()),
+        }
+    }
+}
+
+impl LauncherApp {
+    /// A way back in taken: the battle opened as YOUR BATTLES opens it (its mods asked about), or
+    /// the game started again for that start as it says.
+    fn take_way_back(&mut self, way: WayBack) {
+        match way {
+            WayBack::Autosave(record) => self.open_battle(record, "--load"),
+            WayBack::Replay(record) => self.open_battle(record, "--replay"),
+            WayBack::WithoutMods => self.push(Action::PlayWith(vec!["--no-mods".into()])),
+            WayBack::SafeGraphics => self.push(Action::PlayWith(vec!["--safe-graphics".into()])),
+            WayBack::Api(api) => self.push(Action::PlayOn(api)),
+        }
+    }
+}
+
+/// What the last game came to, as the Play page heads it: crashed, did not get going, or stopped
+/// with an error.
+fn outcome_title(game: &GameState) -> &'static str {
+    match game {
+        GameState::Exited { crash: Some(_), .. } => t("THE GAME CRASHED"),
+        _ if launch_failed(game) => t("LAUNCH FAILED"),
+        _ => t("THE GAME STOPPED"),
+    }
+}
+
 /// No game got going: it failed to start, was not let start (the settings unsaved, the mods at
 /// odds), or stopped at once without crashing. The Play page says LAUNCH FAILED.
 fn launch_failed(game: &GameState) -> bool {
@@ -958,7 +1203,6 @@ fn step_card(ui: &mut Ui, number: &str, title: &str, text: &str, least: f32, mor
 /// offers recent alternatives and keeps the deliberate choice until its file disappears.
 /// Side by side in a `row`, the slots are as tall as the tallest of them, their buttons level
 /// at the foot.
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn record_slot(ui: &mut Ui, heading: &str, latest: Option<&Record>, older: &[Record], button: &str, flag: &str, ready: bool, mods: &crate::modlist::ModList, row: Option<egui::Id>) -> Option<Record> {
     let mut pressed = None;
@@ -1011,12 +1255,15 @@ fn record_slot(ui: &mut Ui, heading: &str, latest: Option<&Record>, older: &[Rec
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(RichText::new(format!("{}  ·  {}", battles::length(record.length), battles::age(record.when))).color(STEEL));
                 if record.autosave { widgets::tag(ui, "AUTOSAVE", STEEL); }
-                if !record.playable {
+                if !record.current {
                     widgets::tag(ui, "EARLIER VERSION", AMBER);
                 }
             });
             if !record.playable {
-                ui.add(egui::Label::new(RichText::new(t("Made by an earlier version of the game: it no longer plays")).color(AMBER).size(13.0)).wrap());
+                slot_warning(ui, t("Made by an earlier version of the game: it no longer plays"));
+            } else if !record.current {
+                // (A replay of another version is watched as the game says: approximately.)
+                slot_warning(ui, t(OLDER_REPLAY));
             } else if let Some(line) = battles::mod_check(record, mods).and_then(|check| mods_line(&check)) {
                 // Its mods: which, when they are as they were; else what is not.
                 ui.horizontal(|ui| {
@@ -1035,6 +1282,8 @@ fn record_slot(ui: &mut Ui, heading: &str, latest: Option<&Record>, older: &[Rec
                 response.disabled_tip(t("The game is running"))
             } else if !record.playable {
                 response.disabled_tip(t("Made by an earlier version of the game: it no longer plays"))
+            } else if !record.current {
+                response.hover_tip(t(OLDER_REPLAY))
             } else { response };
             if response.clicked() { pressed = Some(record.clone()); }
         } else {
@@ -1081,9 +1330,20 @@ fn seconds_in(secs: f32, code: &str) -> String {
 fn record_details(record: &Record) -> String {
     let mut details = format!("{}  ·  {}", battles::length(record.length), battles::age(record.when));
     if record.autosave { details.push_str(&format!("  ·  {}", t("AUTOSAVE"))); }
-    if !record.playable { details.push_str(&format!("  ·  {}", t("EARLIER VERSION"))); }
+    if !record.current { details.push_str(&format!("  ·  {}", t("EARLIER VERSION"))); }
     details
 }
+
+/// A warning in a battle's slot, wrapped ragged on the right (the slot's justified layout would
+/// spread a wrapped line's words across it).
+fn slot_warning(ui: &mut Ui, text: &str) {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.add(egui::Label::new(RichText::new(text).color(AMBER).size(13.0)).wrap());
+    });
+}
+
+/// What the game says of a replay recorded by another version, as it plays it back.
+const OLDER_REPLAY: &str = n("Recorded with different game data or an older engine. AI, physics and outcomes may differ.");
 
 /// The player's photo behind the banner: filling it (cropped, drifting slowly closer and back
 /// on the idle animations' clock `time`), darkened under the words on the left and along the
@@ -1174,7 +1434,7 @@ mod tests {
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
         app.skins.shutdown();
         let mayhem = ta_config::records::RecordMod { id: "totalmayhem".into(), name: "Total Mayhem".into(), version: "11.3.0".into(), digest: [1; 16] };
-        let save = Record { path: root.join("saves/mayhem.tasav"), title: "With Mayhem".into(), length: 300, when: std::time::SystemTime::now(), autosave: false, playable: true, mods: Some(vec![mayhem.clone()]) };
+        let save = Record { path: root.join("saves/mayhem.tasav"), title: "With Mayhem".into(), length: 300, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: Some(vec![mayhem.clone()]) };
         // (The battle's file is there: one gone is not opened.)
         std::fs::create_dir_all(root.join("saves")).unwrap();
         std::fs::write(&save.path, b"").unwrap();
@@ -1239,7 +1499,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
         app.skins.shutdown();
-        let recent = Record { path: root.join("saves/latest.tasav"), title: "Coast To Coast — 2 players".into(), length: 754, when: std::time::SystemTime::now(), autosave: true, playable: true, mods: None };
+        let recent = Record { path: root.join("saves/latest.tasav"), title: "Coast To Coast — 2 players".into(), length: 754, when: std::time::SystemTime::now(), autosave: true, playable: true, current: true, mods: None };
         app.battles.save = Some(recent.clone());
         app.battles.older_saves = vec![Record { path: root.join("saves/older.tasav"), ..recent }];
         ctx.enable_accesskit();
@@ -1266,6 +1526,165 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn app_in(name: &str) -> (std::path::PathBuf, egui::Context, LauncherApp) {
+        let root = std::env::temp_dir().join(format!("ta_launcher_play_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("saves")).unwrap();
+        std::fs::create_dir_all(root.join("replays")).unwrap();
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]);
+        let ctx = egui::Context::default();
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        (root, ctx, app)
+    }
+
+    /// After a crash, the ways back in, the battle first: continued from the autosave written as
+    /// that game played (not an older one), or watched to the crash from the replay the game kept;
+    /// then the game again without the mods that are on, with safe graphics, and (on Windows) on
+    /// the other graphics API, each for that start. Each starts what it says. A start the
+    /// launcher refused, the mods at odds, can go without them; others offer nothing.
+    #[test]
+    fn a_crash_offers_the_ways_back_in() {
+        use crate::launch::{Crash, GraphicsApi};
+        let (root, _ctx, mut app) = app_in("ways_back");
+        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
+        let record = |path: PathBuf, when: std::time::SystemTime, autosave: bool| {
+            std::fs::write(&path, b"").unwrap();
+            Record { path, title: "Coast To Coast — 2 players".into(), length: 600, when, autosave, playable: true, current: true, mods: None }
+        };
+        let autosave = record(root.join("saves/autosave.tasav"), started + std::time::Duration::from_secs(300), true);
+        let replay = record(root.join("replays/crashed.tarep"), started + std::time::Duration::from_secs(600), false);
+        app.battles.save = Some(autosave.clone());
+        app.battles.replay = Some(replay.clone());
+        app.config.mods.enabled = vec!["gone".into()];
+        app.mods.refresh(&app.config.mods.enabled);
+        let crashed = |api| GameState::Exited {
+            code: Some(101), success: false, ran_for: std::time::Duration::from_secs(900), started, log: None,
+            crash: Some(Crash { report: root.join("crash.txt"), message: "boom".into(), replay: Some(replay.path.clone()) }), error: None, api,
+        };
+        app.game = crashed(Some(GraphicsApi::Vulkan));
+        let mut expected = vec![WayBack::Autosave(autosave.clone()), WayBack::Replay(replay.clone()), WayBack::WithoutMods, WayBack::SafeGraphics];
+        if cfg!(windows) { expected.push(WayBack::Api(GraphicsApi::Direct3d12)); }
+        assert_eq!(app.ways_back_in(), expected);
+        assert!(app.recovery_offered());
+        // Each starts what it says.
+        let started_with = |app: &mut LauncherApp, way: WayBack| {
+            app.take_way_back(way);
+            app.actions.drain(..).map(|action| match action {
+                Action::PlayWith(args) => args.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "),
+                Action::PlayOn(api) => format!("{api:?}"),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(started_with(&mut app, WayBack::Autosave(autosave.clone())), [format!("--load {}", autosave.path.display())]);
+        assert_eq!(started_with(&mut app, WayBack::Replay(replay.clone())), [format!("--replay {}", replay.path.display())]);
+        assert_eq!(started_with(&mut app, WayBack::WithoutMods), ["--no-mods"]);
+        assert_eq!(started_with(&mut app, WayBack::SafeGraphics), ["--safe-graphics"]);
+        assert_eq!(started_with(&mut app, WayBack::Api(GraphicsApi::Direct3d12)), ["Direct3d12"]);
+        // An autosave older than that game is another battle's; drawn with Direct3D 12, Vulkan is
+        // the one to try.
+        app.battles.save = Some(Record { when: started - std::time::Duration::from_secs(60), ..autosave });
+        app.game = crashed(Some(GraphicsApi::Direct3d12));
+        let ways = app.ways_back_in();
+        assert!(!ways.iter().any(|way| matches!(way, WayBack::Autosave(_))), "{ways:?}");
+        assert_eq!(ways.last() == Some(&WayBack::Api(GraphicsApi::Vulkan)), cfg!(windows));
+        // A start refused for the mods: without them; another refusal: nothing to try.
+        app.game = GameState::Failed("The mods that are on cannot be loaded together".into());
+        assert_eq!(app.ways_back_in(), [WayBack::WithoutMods]);
+        app.config.mods.enabled.clear();
+        app.mods.refresh(&app.config.mods.enabled);
+        app.game = GameState::Failed("Your settings could not be saved".into());
+        assert!(app.ways_back_in().is_empty() && !app.recovery_offered());
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// YOUR BATTLES gets the player back in, each way only where it applies: REMATCH with a
+    /// skirmish kept, NEXT MISSION with a campaign under way, ALL SAVES AND REPLAYS with any; each
+    /// starts the game where it says.
+    #[test]
+    fn your_battles_get_you_back_in() {
+        use egui::accesskit::{Action as Ask, ActionRequest, NodeId, Role, TreeId};
+        let (root, ctx, mut app) = app_in("back_in");
+        ctx.enable_accesskit();
+        let frame = |app: &mut LauncherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 1600.0))), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.battles_card(ui));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default()
+        };
+        let button = |nodes: &[(NodeId, egui::accesskit::Node)], name: &str| nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(name)).map(|(id, _)| *id);
+        let ways = ["REMATCH", "NEXT MISSION", "ALL SAVES AND REPLAYS"];
+        let nodes = frame(&mut app, Vec::new());
+        assert!(ways.iter().all(|way| button(&nodes, way).is_none()), "nothing to go back to");
+        app.battles.rematch = Some(battles::Rematch { map: "Coast To Coast".into(), players: 3 });
+        app.battles.next_mission = Some(battles::NextMission { campaign: "arm campaign".into(), title: "Arm Campaign".into(), index: 18, missions: 25 });
+        app.battles.replay = Some(Record { path: root.join("replays/a.tarep"), title: "A".into(), length: 60, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: None });
+        let mut nodes = frame(&mut app, Vec::new());
+        for _ in 0..2 { nodes = frame(&mut app, Vec::new()); }
+        for (way, args) in ways.iter().zip(["--skip-intro --rematch", "--skip-intro --open-campaign --mission arm campaign:18", "--skip-intro --open records"]) {
+            let id = button(&nodes, way).unwrap_or_else(|| panic!("{way}"));
+            frame(&mut app, vec![egui::Event::AccessKitActionRequest(ActionRequest { action: Ask::Click, target_tree: TreeId::ROOT, target_node: id, data: None })]);
+            let started: Vec<String> = app.actions.drain(..).filter_map(|action| match action {
+                Action::PlayWith(args) => Some(args.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")),
+                _ => None,
+            }).collect();
+            assert_eq!(started, [args], "{way}");
+            nodes = frame(&mut app, Vec::new());
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The banner says what wants seeing to, what matters most first: the game running, the
+    /// service record, the last game gone wrong, mods that cannot load together, else all well.
+    #[test]
+    fn the_banner_stands_by_what_matters_most() {
+        let (root, _ctx, mut app) = app_in("standing");
+        assert_eq!(app.standing(), Standing::Ready);
+        app.config.mods.enabled = vec!["gone".into()];
+        app.mods.refresh(&app.config.mods.enabled);
+        assert_eq!(app.standing(), Standing::LoadOrder);
+        app.game = GameState::Failed("refused".into());
+        assert_eq!(app.standing(), Standing::WentWrong, "the last game's end first");
+        app.show("running");
+        assert_eq!(app.standing(), Standing::Running);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// UPDATE NOW says that saved games this version continues will most likely not continue
+    /// after the update; without such saves it says nothing of them.
+    #[test]
+    fn an_update_warns_of_the_saved_games_it_leaves_behind() {
+        let (root, ctx, mut app) = app_in("update_saves");
+        app.show("update");
+        fn texts(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(text) => { out.push_str(text.galley.text()); out.push('\n'); }
+                egui::Shape::Vec(shapes) => for shape in shapes { texts(shape, out); },
+                _ => {}
+            }
+        }
+        let words = |app: &mut LauncherApp| {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 1400.0))), ..Default::default() }, |ui| app.update_card(ui));
+            output.textures_delta.clear();
+            let mut out = String::new();
+            for clipped in &output.shapes { texts(&clipped.shape, &mut out); }
+            out
+        };
+        assert!(!words(&mut app).contains("will most likely not continue"), "no saves, no word of them");
+        let save = Record { path: root.join("saves/battle.tasav"), title: "Battle".into(), length: 60, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: None };
+        app.battles.save = Some(save.clone());
+        assert!(app.saves_left_behind());
+        assert!(words(&mut app).contains("will most likely not continue"));
+        // (Saves an earlier version made are behind already: nothing left behind.)
+        app.battles.save = Some(Record { playable: false, current: false, ..save });
+        assert!(!app.saves_left_behind());
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// Seconds as the language writes them: a decimal comma where the language groups thousands
     /// with a point or a space, a point elsewhere.
     #[test]
@@ -1282,14 +1701,17 @@ mod tests {
     #[test]
     fn a_launch_that_failed_is_told_as_one() {
         let exited = |secs: u64, crash: bool| GameState::Exited {
-            code: Some(1), success: false, ran_for: std::time::Duration::from_secs(secs), log: None,
-            crash: crash.then(|| crate::launch::Crash { report: PathBuf::from("crash.txt"), message: "boom".into() }),
+            code: Some(1), success: false, ran_for: std::time::Duration::from_secs(secs), started: std::time::SystemTime::now(), log: None,
+            crash: crash.then(|| crate::launch::Crash { report: PathBuf::from("crash.txt"), message: "boom".into(), replay: None }),
+            error: None, api: None,
         };
         assert!(launch_failed(&GameState::Failed("ta-reborn.exe was not found".into())));
         assert!(launch_failed(&exited(2, false)));
         assert!(!launch_failed(&exited(2, true)), "a crash at once is a crash");
         assert!(!launch_failed(&exited(600, false)));
         assert!(!launch_failed(&GameState::Idle));
+        // (Headed so, on the banner as on its card.)
+        assert_eq!([outcome_title(&exited(2, false)), outcome_title(&exited(2, true)), outcome_title(&exited(600, false))], ["LAUNCH FAILED", "THE GAME CRASHED", "THE GAME STOPPED"]);
     }
 
     #[test]
@@ -1297,7 +1719,7 @@ mod tests {
         let make = |name: &str| Record {
             path: PathBuf::from("profiles/commander/saves").join(name),
             title: "Same map — 2 players".into(), length: 120, when: std::time::SystemTime::UNIX_EPOCH,
-            autosave: false, playable: true, mods: None,
+            autosave: false, playable: true, current: true, mods: None,
         };
         let newest = make("newest.tasav");
         let older = make("older.tasav");
@@ -1342,10 +1764,10 @@ mod tests {
         app.skins.shutdown();
         let recent = Record {
             path: root.join("saves/latest.tasav"), title: "A very long battlefield title with a complete saved game description that should fit the chooser".into(),
-            length: 3725, when: std::time::SystemTime::now(), autosave: true, playable: true, mods: None,
+            length: 3725, when: std::time::SystemTime::now(), autosave: true, playable: true, current: true, mods: None,
         };
         app.battles.save = Some(recent.clone());
-        app.battles.older_saves = vec![Record { path: root.join("saves/older.tasav"), playable: false, ..recent }];
+        app.battles.older_saves = vec![Record { path: root.join("saves/older.tasav"), playable: false, current: false, ..recent }];
         for ready in [true, false] {
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 1800.0))), ..Default::default() };

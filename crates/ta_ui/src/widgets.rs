@@ -736,6 +736,10 @@ pub fn paint_glyph(painter: &Painter, glyph: Glyph, c: Pos2, scale: f32, color: 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayState {
     Ready,
+    /// Ready, but something wants seeing to first (the last game went wrong, the mods cannot be
+    /// loaded together): the brass button as ready, its well's words these, amber (translated
+    /// here: `n(..)` them where they are given).
+    Attention(&'static str),
     Running,
     /// No valid install: shown, but inert.
     Unavailable,
@@ -750,11 +754,12 @@ pub fn play_button(ui: &mut Ui, state: PlayState, compact: bool) -> Response {
 /// The status has a dark, high-contrast well beneath the brass action rather than
 /// competing with its label. Width is bounded for compact navigation and translations.
 pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response {
-    let ready = state == PlayState::Ready;
+    let ready = matches!(state, PlayState::Ready | PlayState::Attention(_));
     let width = width.min(ui.available_width()).max(1.0);
     let compact = width < 240.0;
     let status = match state {
         PlayState::Ready => n("GAME DATA VERIFIED"),
+        PlayState::Attention(words) => words,
         PlayState::Running => n("GAME RUNNING"),
         PlayState::Unavailable => n("ORIGINAL GAME NOT FOUND"),
     };
@@ -781,7 +786,7 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
     let size = if width < 190.0 { 27.0 } else if compact { 32.0 } else { 40.0 };
     let action_rect = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - status_height));
     match state {
-        PlayState::Ready => {
+        PlayState::Ready | PlayState::Attention(_) => {
             painter.add(metal::slab(ui.ctx(), rect, Slab::Brass, hover, down));
             // Now and then a gleam runs across the brass (not while the window is in the
             // background).
@@ -817,7 +822,7 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
     let status_rect = Rect::from_min_max(pos2(rect.min.x + 3.0, action_rect.max.y), rect.max - vec2(3.0, 3.0));
     painter.rect_filled(status_rect, CornerRadius::same(1), BG_DEEP);
     painter.hline(status_rect.x_range(), status_rect.min.y, Stroke::new(1.0, Color32::from_black_alpha(170)));
-    let status_color = match state { PlayState::Ready => GREEN, PlayState::Running => AMBER, PlayState::Unavailable => STEEL };
+    let status_color = match state { PlayState::Ready => GREEN, PlayState::Attention(_) | PlayState::Running => AMBER, PlayState::Unavailable => STEEL };
     let row_width = status_text.size().x + 13.0;
     let start = status_rect.center().x - row_width / 2.0;
     painter.add(metal::lamp(pos2(start + 3.0, status_rect.center().y), 2.6, status_color, 1.0));

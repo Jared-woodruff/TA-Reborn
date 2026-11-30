@@ -1044,6 +1044,7 @@ fn launcher(ui: &mut Ui, rows: &mut Rows, launcher: &mut Launcher, a: &mut Audio
     setting_row(ui, rows, "WHEN THE GAME STARTS", "What the launcher does once you press Play (minimised, it comes back when the game ends)", "launcher minimise minimize close hide stay open taskbar", |ui| {
         widgets::segmented_fill(ui, &mut launcher.on_play, &[(OnPlay::Stay, n("STAY OPEN")), (OnPlay::Minimise, n("MINIMISE")), (OnPlay::Close, n("CLOSE"))]);
     });
+    toggle_row(ui, rows, "SKIP THE INTRO", "Play goes straight to the game's menus, past TA's intro movies (Escape skips them in the game too)", "launcher intro movies video cutscene skip menu start quick", &mut launcher.skip_intro);
     toggle_row(ui, rows, "LAUNCHER MUSIC", "TA's calmer music, quietly, while the launcher is open; it fades out while you play. The note at the top of the launcher turns it on and off", "launcher background music soundtrack quiet ambient", &mut a.launcher_music);
     setting_row(ui, rows, "LAUNCHER MUSIC VOLUME", "A share of the music volume", "launcher background music loudness quiet", |ui| percent(ui, &mut a.launcher_music_volume, limits::VOLUME, value_box));
     toggle_row(ui, rows, "LAUNCHER SOUNDS", "TA's own button sounds in the launcher, from your install", "launcher clicks ui sound effects", &mut a.launcher_sounds);
@@ -1414,6 +1415,7 @@ fn restore(category: Category, config: &mut Config) {
         Category::Launcher => {
             // (The seasons are Interface's: both the game and the launcher show them.)
             config.launcher.on_play = d.launcher.on_play;
+            config.launcher.skip_intro = d.launcher.skip_intro;
             config.launcher.themed_cursor = d.launcher.themed_cursor;
             config.launcher.experimental_features = d.launcher.experimental_features;
             config.audio.launcher_sounds = d.audio.launcher_sounds;
@@ -1737,18 +1739,24 @@ mod tests {
         let mut view = SettingsView::default();
         view.open(Category::Launcher);
         let (_, texts) = frame(&mut view, &mut config, &launcher);
-        for row in ["WHEN THE GAME STARTS", "LAUNCHER MUSIC", "LOOK FOR UPDATES", "THEMED LAUNCHER CURSORS", "ENABLE EXPERIMENTAL FEATURES"] {
+        for row in ["WHEN THE GAME STARTS", "SKIP THE INTRO", "LAUNCHER MUSIC", "LOOK FOR UPDATES", "THEMED LAUNCHER CURSORS", "ENABLE EXPERIMENTAL FEATURES"] {
             assert!(texts.iter().any(|text| text == row), "{row}: {texts:?}");
         }
         config.audio.launcher_music = !config.audio.launcher_music;
         config.audio.master = 0.25;
         config.updates.check = !config.updates.check;
+        config.launcher.skip_intro = !config.launcher.skip_intro;
         restore(Category::Sound, &mut config);
         assert_eq!(config.audio.master, Config::default().audio.master);
         assert_ne!(config.audio.launcher_music, Config::default().audio.launcher_music, "the Sound category's defaults leave the launcher's music");
         restore(Category::Launcher, &mut config);
         assert_eq!(config.audio.launcher_music, Config::default().audio.launcher_music);
         assert_eq!(config.updates.check, Config::default().updates.check);
+        assert_eq!(config.launcher.skip_intro, Config::default().launcher.skip_intro);
+        // (Found by what a player would look for.)
+        let mut view = SettingsView { search: "intro movies".into(), ..Default::default() };
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        assert!(texts.iter().any(|text| text == "SKIP THE INTRO"), "{texts:?}");
     }
 
     /// The seasons deck the game's loading screens and title menu as well as the launcher, so
