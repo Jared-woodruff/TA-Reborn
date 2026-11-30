@@ -543,7 +543,9 @@ impl Hud {
         game.minimap_aim = None;
         // Register the modal before other HUD areas so their controls cannot act behind it.
         let summary = if game.history_open { crate::accessibility::battle_summary(game) } else { String::new() };
-        self.history.show(&ctx, &game.event_history, &mut game.history_open, &summary);
+        if let Some(link) = self.history.show(&ctx, &game.event_history, &mut game.history_open, &summary) {
+            self.follow = Some(link);
+        }
         if !self.classic {
             self.skin.load(&ctx, vfs, &game.sim.players[game.hud_player() as usize].side, &self.theme_pictures);
             self.trend.sample(game);
@@ -2883,53 +2885,6 @@ impl Store {
         }
         tip
     }
-}
-
-/// A resource: its store as a bar with the amount in it, how fast it changes, and a warning
-/// when it runs dry or overflows; the details on the pointer.
-fn resource_bar(ui: &mut egui::Ui, name: &str, s: Store, color: Color32, bar_width: f32, time: f64, tight: bool) {
-    use crate::theme::*;
-    use ta_ui::i18n::tf;
-    let response = ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(ta_ui::widgets::caption(name).color(color));
-            let frac = if s.capacity > 0.0 { (s.amount / s.capacity).clamp(0.0, 1.0) } else { 0.0 };
-            let (rect, _) = ui.allocate_exact_size(EVec2::new(bar_width, 12.0), egui::Sense::hover());
-            // Recessed, marked in quarters; a stalling store's bar glows red.
-            ui.painter().add(hud_skin::gauge(rect, frac, color, 4));
-            if s.state == StoreState::Stalling {
-                let pulse = (0.55 + 0.45 * (time * 5.0).sin()) as f32;
-                ui.painter().rect_stroke(rect.expand(1.5), CornerRadius::same(2), Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), egui::StrokeKind::Outside);
-                ui.ctx().request_repaint();
-            }
-            ui.label(egui::RichText::new(format!("{:.0}", s.amount)).font(strong(13.0)).color(pal().text_bright));
-            let net = s.income - s.wanted;
-            let rate = if net >= 0.0 { format!("+{net:.1}") } else { format!("{net:.1}") };
-            let rate_color = match s.state {
-                StoreState::Stalling => pal().bad,
-                StoreState::Draining(secs) if secs < 20 => pal().bad,
-                StoreState::Draining(_) => pal().accent_bright,
-                _ if net > 0.05 => pal().good,
-                _ => pal().steel,
-            };
-            ui.label(egui::RichText::new(rate).font(strong(12.0)).color(rate_color));
-            match s.state {
-                StoreState::Stalling => {
-                    ta_ui::widgets::tag(ui, n("STALLING"), pal().bad);
-                }
-                StoreState::Full if !tight => {
-                    ta_ui::widgets::tag(ui, n("FULL"), pal().steel);
-                }
-                StoreState::Draining(secs) if secs < 20 => {
-                    ta_ui::widgets::tag(ui, &tf("EMPTY IN {secs} S", &[("secs", &secs)]), pal().bad);
-                }
-                _ => {}
-            }
-        })
-        .response;
-    let tip = s.tip();
-    response.on_hover_text(tip);
 }
 
 /// A caption and its value, side by side ("UNITS 12 / 1500").

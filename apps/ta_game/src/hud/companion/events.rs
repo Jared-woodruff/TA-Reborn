@@ -1,0 +1,169 @@
+//! The companion screen's events: the battle's notices newest first, a line each (cut short, the
+//! whole of it on the pointer), in their tone's colour, the interface's routine word dimmed;
+//! LOOK on those that happened somewhere. Switches over them keep the fighting, the economy or the
+//! allies alone; the list scrolls.
+
+use egui::{Color32, Rect, RichText, Sense, pos2, vec2};
+use ta_ui::i18n::{n, t};
+
+use super::layout::{Plate, Want};
+use crate::battle_history::{Entry, Topic, ink};
+use crate::game::{Game, Tone};
+use crate::theme::*;
+
+/// An event's line, and the switches' row.
+const ROW: f32 = 22.0;
+const SWITCHES: f32 = 24.0;
+/// The seconds an event is fresh for (its time lit).
+const FRESH: u64 = 10;
+
+/// Which events the list keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Filter {
+    #[default]
+    All,
+    Combat,
+    Economy,
+    Allies,
+}
+
+impl Filter {
+    const ALL: [(Filter, &'static str, &'static str); 4] = [
+        (Filter::All, n("ALL"), n("Every event")),
+        (Filter::Combat, n("COMBAT"), n("Attacks, alarms, waves and missiles")),
+        (Filter::Economy, n("ECONOMY"), n("Stores run dry, resources sent and received")),
+        (Filter::Allies, n("ALLIES"), n("Your allies' signals, gifts and fate")),
+    ];
+
+    /// Whether an event about `topic` is kept.
+    pub(super) fn keeps(self, topic: Topic) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Combat => matches!(topic, Topic::Combat | Topic::Alarm),
+            Filter::Economy => topic == Topic::Economy,
+            Filter::Allies => topic == Topic::Allies,
+        }
+    }
+}
+
+/// What the events' plate would hold: a few lines at the least, more where there is room.
+pub(super) fn want() -> Want {
+    Want::new(Plate::Events, 26.0 + SWITCHES + 4.0 * (ROW + 2.0), 26.0 + SWITCHES + 9.0 * (ROW + 2.0), true)
+}
+
+/// The events' plate (see the module's notes); `filter` its switches' (a click changes it).
+pub(super) fn events(ui: &mut egui::Ui, game: &mut Game, filter: &mut Filter) {
+    crate::hud::deck::section(ui, "EVENTS");
+    switches(ui, filter);
+    ui.add_space(4.0);
+    let kept: Vec<&Entry> = game.event_history.entries().rev().filter(|e| filter.keeps(e.topic)).collect();
+    if kept.is_empty() {
+        let none = if *filter == Filter::All { t("Nothing yet.") } else { t("Nothing of this kind yet.") };
+        ui.label(RichText::new(none).font(body(12.5)).color(pal().steel_dim));
+        return;
+    }
+    let now = game.sim.tick;
+    let mut look = None;
+    let shown = egui::ScrollArea::vertical().id_salt(("companion_events", *filter as u8)).auto_shrink([false, false]).show_rows(ui, ROW, kept.len(), |ui, range| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let width = ui.available_width();
+        for entry in &kept[range] {
+            if line(ui, entry, now, width) {
+                look = entry.link;
+            }
+        }
+    });
+    super::more_below(ui, &shown, ROW + 2.0);
+    if let Some(link) = look {
+        game.follow(link);
+    }
+}
+
+/// The switches across the plate, as wide as they share it; the one shown lit.
+fn switches(ui: &mut egui::Ui, filter: &mut Filter) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, SWITCHES - 4.0), Sense::hover());
+    let each = ((width - 3.0 * 3.0) / 4.0).floor();
+    for (k, (choice, label, tip)) in Filter::ALL.into_iter().enumerate() {
+        let r = Rect::from_min_size(pos2(rect.left() + k as f32 * (each + 3.0), rect.top()), vec2(if k == 3 { rect.right() - (rect.left() + 3.0 * (each + 3.0)) } else { each }, rect.height()));
+        let on = *filter == choice;
+        let response = ui.interact(r, ui.id().with(("event_filter", k)), Sense::click());
+        let hot = if response.hovered() { 1.0 } else { 0.0 };
+        ui.painter().add(ta_ui::metal::slab(ui.ctx(), r, ta_ui::metal::Slab::Steel, hot, on || response.is_pointer_button_down_on()));
+        let colour = if on { pal().accent_bright } else { ta_ui::metal::Slab::Steel.text(hot) };
+        let galley = crate::hud_icons::lettering(ui.painter(), t(label), 10.0, r.width() - 6.0, colour);
+        ta_ui::metal::slab_text(&ui.painter().with_clip_rect(r.shrink(1.0)), r.center(), galley, true, colour, on);
+        if response.on_hover_text(t(tip)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+            *filter = choice;
+            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+        }
+    }
+}
+
+/// An event's line, `width` wide: its time (lit while fresh), its tone's mark, what it said on one
+/// line in its tone's colour (the whole of it on the pointer), how often it came, and LOOK where it
+/// happened somewhere; true when LOOK was clicked.
+fn line(ui: &mut egui::Ui, entry: &Entry, now: u64, width: f32) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+    let fresh = now.saturating_sub(entry.tick) < FRESH * 30;
+    let routine = entry.topic == Topic::General && entry.tone != Tone::Trouble;
+    let p = ui.painter();
+    if entry.topic == Topic::Alarm {
+        p.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(120, 24, 16, 60));
+    }
+    let time = p.layout_no_wrap(super::clock(entry.tick), strong(11.0), if fresh { pal().accent_bright } else { pal().steel });
+    let time_w = time.size().x;
+    p.galley(pos2(rect.left(), rect.center().y - time.size().y / 2.0), time, pal().steel);
+    // Its tone's mark: red trouble, green done, amber news; none for the routine.
+    let mark = match entry.tone {
+        _ if routine => None,
+        Tone::Trouble => Some(pal().bad),
+        Tone::Done => Some(pal().good),
+        Tone::Note => Some(pal().accent),
+    };
+    let x = rect.left() + time_w.max(34.0) + 6.0;
+    if let Some(colour) = mark {
+        p.rect_filled(Rect::from_min_size(pos2(x, rect.center().y - 6.0), vec2(3.0, 12.0)), 1.0, colour);
+    }
+    let look = 44.0;
+    let mut right = rect.right() - if entry.link.is_some() { look + 6.0 } else { 0.0 };
+    if entry.repeats > 1 {
+        let times = p.layout_no_wrap(format!("×{}", entry.repeats), strong(11.0), pal().accent_bright);
+        right -= times.size().x;
+        p.galley(pos2(right, rect.center().y - times.size().y / 2.0), times, pal().accent_bright);
+        right -= 6.0;
+    }
+    let colour = if routine { pal().steel_dim } else { ink(entry) };
+    let colour = if fresh || routine { colour } else { colour.gamma_multiply(0.9) };
+    let text_x = x + 9.0;
+    let galley = super::one_line(p, entry.text.clone(), body(12.0), colour, right - text_x);
+    let cut = galley.elided;
+    p.galley(pos2(text_x, rect.center().y - galley.size().y / 2.0), galley, colour);
+    let mut clicked = false;
+    if entry.link.is_some() {
+        let button = Rect::from_min_size(pos2(rect.right() - look, rect.top() + 2.0), vec2(look, ROW - 4.0));
+        clicked = super::look_button(ui, button, ui.id().with(("look", entry.serial)));
+    }
+    // (The whole of it on the pointer, where it was cut short.)
+    if cut || entry.repeats > 1 {
+        response.on_hover_text(entry.text.clone());
+    }
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The switches keep what they say: the fighting (alarms with it), the economy, the allies;
+    /// every event with none.
+    #[test]
+    fn each_switch_keeps_its_own() {
+        let topics = [Topic::General, Topic::Combat, Topic::Alarm, Topic::Economy, Topic::Allies];
+        let kept = |f: Filter| topics.iter().filter(|&&t| f.keeps(t)).copied().collect::<Vec<_>>();
+        assert_eq!(kept(Filter::All), topics.to_vec());
+        assert_eq!(kept(Filter::Combat), vec![Topic::Combat, Topic::Alarm]);
+        assert_eq!(kept(Filter::Economy), vec![Topic::Economy]);
+        assert_eq!(kept(Filter::Allies), vec![Topic::Allies]);
+    }
+}

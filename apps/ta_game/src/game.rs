@@ -10,6 +10,7 @@ use ta_render::{Camera, DrawInstance, Renderer};
 use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Seen, Sim, SimEvent, Unit, UnitId};
 use winit::keyboard::KeyCode;
 
+use crate::battle_history::Topic;
 use crate::input::{DRAG_THRESHOLD, Input, MouseButtonId};
 use crate::scene::Scene;
 use crate::setup::{Assets, Controller, GameSetup};
@@ -1499,7 +1500,7 @@ impl Game {
                     let at = Vec3::new(x as f32, y, z as f32);
                     self.pings.push(crate::signals::Ping { at, from: from.clone(), time: now, kind });
                     self.push_alert(at, now);
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, crate::signals::notice(kind, &from), 4.0, Tone::Note, Some(Link::Place(at)));
+                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, crate::signals::notice(kind, &from), 4.0, Tone::Note, Some(Link::Place(at)), Topic::Allies);
                 }
                 continue;
             }
@@ -1793,7 +1794,7 @@ impl Game {
                     None
                 };
                 if let Some(text) = notice {
-                    post(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 6.0);
+                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 6.0, Tone::Note, None, Topic::Combat);
                 }
             }
             for e in events {
@@ -1835,7 +1836,7 @@ impl Game {
                     } else {
                         ta_ui::i18n::tf("Sent {what} to {player}", &[("player", &self.player_label(*to)), ("what", &what)])
                     };
-                    post(&mut self.messages, &mut self.event_history, self.sim.tick, text, 4.0);
+                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 4.0, Tone::Note, None, Topic::Economy);
                 }
                 // An ally out of the battle (a computer ally says its goodbye).
                 if let SimEvent::PlayerDefeated { player } = &e
@@ -1844,7 +1845,7 @@ impl Game {
                     && self.sim.allied(*player, self.local_player)
                 {
                     let who = self.player_label(*player);
-                    post(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Your ally {player} has been defeated", &[("player", &who)]), 5.0);
+                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Your ally {player} has been defeated", &[("player", &who)]), 5.0, Tone::Note, None, Topic::Allies);
                     if self.is_computer(*player) && self.playback.is_none() {
                         let from = ta_ui::i18n::tf("{name} (allies)", &[("name", &who)]);
                         self.post_chat(crate::chat::ChatLine::said(from, ta_ui::i18n::t("I'm out. It's up to you now.").to_string(), Some(*player)));
@@ -1863,7 +1864,7 @@ impl Game {
                     self.pings.push(crate::signals::Ping { at, from: who.clone(), time: now, kind: *kind });
                     if !ours {
                         self.push_alert(at, now);
-                        post_to(&mut self.messages, &mut self.event_history, self.sim.tick, crate::signals::notice(*kind, &who), 4.0, Tone::Note, Some(Link::Place(at)));
+                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, crate::signals::notice(*kind, &who), 4.0, Tone::Note, Some(Link::Place(at)), Topic::Allies);
                     }
                 }
                 if let SimEvent::UnitsGiven { from, to, count } = &e {
@@ -1871,11 +1872,11 @@ impl Game {
                     if !self.spectator && *to == self.local_player {
                         let who = self.player_label(*from);
                         let text = if *count == 1 { tf("{player} gave you a unit", &[("player", &who)]) } else { tf("{player} gave you {n} units", &[("player", &who), ("n", count)]) };
-                        post(&mut self.messages, &mut self.event_history, self.sim.tick, text, 5.0);
+                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 5.0, Tone::Note, None, Topic::Allies);
                     } else if !self.spectator && *from == self.local_player {
                         let who = self.player_label(*to);
                         let text = if *count == 1 { tf("Gave a unit to {player}", &[("player", &who)]) } else { tf("Gave {n} units to {player}", &[("player", &who), ("n", count)]) };
-                        post(&mut self.messages, &mut self.event_history, self.sim.tick, text, 4.0);
+                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 4.0, Tone::Note, None, Topic::Allies);
                     }
                 }
                 // Reinforcements for us or an ally: where they came in (Backspace looks).
@@ -1913,7 +1914,9 @@ impl Game {
                         let known = owner.is_some_and(|owner| nuclear::destination_known(&self.sim, self.viewer(), owner));
                         let text = if known { ta_ui::i18n::t("Nuclear missile launched") } else { ta_ui::i18n::t("Nuclear launch detected!") };
                         let link = known.then(|| Link::Place(Vec3::from_array(target.to_f32())));
-                        post_to(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 6.0, Tone::Note, link);
+                        // (One whose target is unknown, an enemy's, is an alarm.)
+                        let topic = if known { Topic::Combat } else { Topic::Alarm };
+                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 6.0, Tone::Note, link, topic);
                     }
                 }
                 if let SimEvent::PieceExplode { unit, type_id, model_piece, .. } = e {
@@ -1966,7 +1969,7 @@ impl Game {
                         self.ui_sounds.push("OUTOFRANGE");
                     }
                     let stands = self.sim.unit(*unit).map(|u| Link::Place(Vec3::from_array(u.pos.to_f32())));
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Cannot comply: {reason}", &[("reason", &ta_ui::i18n::t(reason))]), 4.0, Tone::Trouble, stands);
+                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Cannot comply: {reason}", &[("reason", &ta_ui::i18n::t(reason))]), 4.0, Tone::Trouble, stands, Topic::General);
                 }
                 self.tally.note(&e, &self.sim);
                 if !officers {
@@ -2097,7 +2100,7 @@ impl Game {
                 // The classic resource bar has no STALLING label: expose the same warning
                 // in text for both interfaces, even with sound muted or unavailable.
                 let text = if k == 0 { ta_ui::i18n::t("Metal depleted: construction slowed") } else { ta_ui::i18n::t("Energy depleted: construction slowed") };
-                post(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 5.0);
+                post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 5.0, Tone::Note, None, Topic::Economy);
             }
         }
     }
@@ -4595,13 +4598,23 @@ fn post(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History
 
 /// [`post`] in a tone of its own.
 fn post_as(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History, tick: u64, text: String, secs: f32, tone: Tone) {
-    post_to(messages, history, tick, text, secs, tone, None);
+    post_on(messages, history, tick, text, secs, tone, None, Topic::General);
 }
 
-/// [`post_as`] with somewhere to go when it is clicked. The same one still showing points at the
-/// newest place.
+/// [`post_as`] with somewhere to go when it is clicked: news of the fighting (an attack on our
+/// units or an ally's), an alarm in trouble's tone (the Commander's). Other news with a place
+/// goes up with [`post_on`], which says what it is about.
 fn post_to(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History, tick: u64, text: String, secs: f32, tone: Tone, link: Option<Link>) {
-    history.record(tick, &text);
+    let topic = if tone == Tone::Trouble { Topic::Alarm } else { Topic::Combat };
+    post_on(messages, history, tick, text, secs, tone, link, topic);
+}
+
+/// [`post_as`] about `topic` (the history keeps it, for the companion screen's filters), with
+/// somewhere to go when it is clicked, if anywhere. The same one still showing points at the
+/// newest place.
+#[allow(clippy::too_many_arguments)]
+fn post_on(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History, tick: u64, text: String, secs: f32, tone: Tone, link: Option<Link>, topic: Topic) {
+    history.record(tick, &text, tone, link, topic);
     match messages.iter_mut().find(|m| m.text == text) {
         Some(m) => {
             m.secs = m.secs.max(secs);
