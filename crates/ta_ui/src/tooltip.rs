@@ -1,7 +1,12 @@
 //! Hints on a plate of the launcher's metal (a brass edge along the top), anchored at the pointer
 //! with room for the themed cursor and viewport-edge fallback; and side hints for a rail's items,
 //! beside the item so that they cover neither it nor its neighbours.
-use egui::{Context, Frame, Id, Margin, RectAlign, Response, Shape, Stroke, Tooltip, Ui, WidgetText};
+//!
+//! Where a host turns it on ([`follow_focus`], the launcher), the hints follow the keyboard's
+//! focus too: what the focused control's hints say is kept ([`focus_hint`]) for a line of the
+//! host's own (the launcher's footer), and a disabled control takes the focus all the same
+//! ([`stand_in`]), so that Tab and a pad's d-pad stop on it and that line can say why it is off.
+use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Stroke, Tooltip, Ui, UiBuilder, WidgetText};
 
 use crate::{
     metal,
@@ -63,12 +68,15 @@ pub trait TooltipExt: Sized {
 
 impl TooltipExt for Response {
     fn hover_tip(self, text: impl Into<WidgetText>) -> Self {
+        let text = noted(&self, text, false);
         self.hover_tip_ui(|ui| {
             ui.add(egui::Label::new(text).wrap());
         })
     }
 
     fn disabled_tip(self, text: impl Into<WidgetText>) -> Self {
+        // (Only a control that is off is off for this reason: the same call is made on it on.)
+        let text = if self.enabled() { text.into() } else { noted(&self, text, true) };
         tooltip(&self, true).show(|ui| {
             plate(ui, |ui| {
                 ui.add(egui::Label::new(text).wrap());
@@ -83,9 +91,117 @@ impl TooltipExt for Response {
     }
 
     fn side_tip(self, text: impl Into<WidgetText>) -> Self {
+        let text = noted(&self, text, false);
         side_hint(&self, text);
         self
     }
+}
+
+// ---- Hints that follow the keyboard's focus ----------------------------------------------------
+
+/// Where a context keeps whether its hints follow the keyboard's focus, and the focused control's.
+const FOLLOW: &str = "ta_ui::tooltip::follow_focus";
+const FOCUSED: &str = "ta_ui::tooltip::focused_hint";
+
+/// Turns the hints that follow the keyboard's focus on (or off): the focused control's hints are
+/// kept for the host to show ([`focus_hint`]), and a disabled control takes the focus all the same
+/// ([`stand_in`]). Off unless a host turns it on: the game's menus and HUD are as they always were.
+pub fn follow_focus(ctx: &Context, on: bool) {
+    ctx.data_mut(|data| data.insert_temp(Id::new(FOLLOW), on));
+}
+
+/// Whether the hints follow the keyboard's focus ([`follow_focus`]).
+pub fn follows_focus(ctx: &Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(Id::new(FOLLOW))).unwrap_or(false)
+}
+
+/// What the focused control's hints say, as given to [`TooltipExt::hover_tip`],
+/// [`TooltipExt::side_tip`] and [`TooltipExt::disabled_tip`] when it was last drawn: why it is
+/// off (`reason`), and what it is for (`hint`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusHint {
+    /// The control with the focus (a disabled one's [`stand_in`]).
+    pub id: Id,
+    pub reason: Option<String>,
+    pub hint: Option<String>,
+    /// The pass it was drawn in.
+    pass: u64,
+}
+
+impl Default for FocusHint {
+    fn default() -> Self {
+        FocusHint { id: Id::NULL, reason: None, hint: None, pass: 0 }
+    }
+}
+
+/// The focused control's hints ([`FocusHint`]), where the hints follow the focus and it has any:
+/// as drawn in this pass or the last (a host's line drawn before the page has the last's).
+pub fn focus_hint(ctx: &Context) -> Option<FocusHint> {
+    if !follows_focus(ctx) {
+        return None;
+    }
+    let focused = ctx.memory(|memory| memory.focused())?;
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<FocusHint>(Id::new(FOCUSED)))
+        .filter(|hint| hint.id == focused && hint.pass + 1 >= pass && (hint.reason.is_some() || hint.hint.is_some()))
+}
+
+/// The id of the stand-in that takes the keyboard's focus for the disabled control `id`.
+fn stand_in_id(id: Id) -> Id {
+    id.with("ta_ui::tooltip::stand_in")
+}
+
+/// A disabled control's stand-in for the keyboard's focus, where hints follow it
+/// ([`follow_focus`]): egui gives up a disabled control's focus, so a widget of its own over the
+/// control takes it, sensing nothing else (no click; Enter does nothing). The control is drawn
+/// focused while its stand-in has the focus, named by it for screen readers, and its hints are
+/// the focused control's ([`focus_hint`]). `None` for a control that is enabled, or where hints
+/// do not follow the focus: the control is as it always was.
+pub fn stand_in(ui: &Ui, response: &Response) -> Option<Response> {
+    if response.enabled() || !follows_focus(ui.ctx()) || ui.is_sizing_pass() || !ui.is_visible() {
+        return None;
+    }
+    let id = stand_in_id(response.id);
+    // (Out of the disabled `ui`, in a `Ui` of its own on the same layer: a disabled `ui`'s widgets
+    // never take the focus. It stands in the accessibility tree where the control does.)
+    let mut host = Ui::new(ui.ctx().clone(), id.with("host"), UiBuilder::new().layer_id(ui.layer_id()).max_rect(response.rect).accessibility_parent(ui.unique_id()));
+    host.set_clip_rect(ui.clip_rect());
+    Some(host.interact(response.rect, id, Sense::focusable_noninteractive()))
+}
+
+/// How a control that does nothing now (`works` false) is allocated where hints follow the focus:
+/// taking the focus itself in an enabled `ui` (a control off by its own say), sensing the pointer
+/// alone in a disabled one, its [`stand_in`] taking the focus (a widget that took it too would
+/// show in the accessibility tree twice). `None` otherwise: as it always was.
+pub fn off_sense(ui: &Ui, works: bool) -> Option<Sense> {
+    (!works && follows_focus(ui.ctx())).then(|| if ui.is_enabled() { Sense::focusable_noninteractive() } else { Sense::hover() })
+}
+
+/// `text`, kept as what the control `response` says when it has the focus (itself or its
+/// [`stand_in`]) where the hints follow it ([`focus_hint`]): why it is off (`disabled`), or what it
+/// is for.
+fn noted(response: &Response, text: impl Into<WidgetText>, disabled: bool) -> WidgetText {
+    let text = text.into();
+    let ctx = &response.ctx;
+    if !follows_focus(ctx) || text.text().trim().is_empty() {
+        return text;
+    }
+    let Some(focused) = ctx.memory(|memory| memory.focused()).filter(|&id| id == response.id || id == stand_in_id(response.id)) else { return text };
+    let pass = ctx.cumulative_pass_nr();
+    let moved = ctx.data_mut(|data| {
+        let kept = data.get_temp_mut_or_default::<FocusHint>(Id::new(FOCUSED));
+        let moved = kept.id != focused;
+        if moved || kept.pass != pass {
+            *kept = FocusHint { id: focused, pass, ..Default::default() };
+        }
+        *if disabled { &mut kept.reason } else { &mut kept.hint } = Some(text.text().to_owned());
+        moved
+    });
+    // (A host's line drawn before the page shows it in the next frame.)
+    if moved {
+        ctx.request_repaint();
+    }
+    text
 }
 
 /// [`TooltipExt::side_tip`]'s hint, and where it stands when shown.
@@ -159,5 +275,54 @@ mod tests {
         let hint = hint.expect("the side hint shows");
         assert!(hint.left() >= item.right(), "beside the item, not over it: {hint:?} {item:?}");
         assert!(hint.top() >= item.top() - 1.0 && hint.top() <= item.top() + 1.0, "level with the item: {hint:?} {item:?}");
+    }
+
+    /// Where a host turns them on, the hints follow the keyboard's focus: Tab stops on a disabled
+    /// button (its stand-in has the focus; Enter does nothing there) and the focused control's
+    /// hints are kept, why it is off with what it is for. Elsewhere (the game's menus and HUD) Tab
+    /// passes the disabled button by and nothing is kept, as before.
+    #[test]
+    fn hints_follow_the_focus_where_the_host_turns_them_on() {
+        use crate::widgets::ActionButton;
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        for follow in [false, true] {
+            let ctx = Context::default();
+            crate::theme::install(&ctx);
+            follow_focus(&ctx, follow);
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+            // (A frame: the three buttons' ids, and whether the disabled one was clicked.)
+            let run = |events: Vec<egui::Event>| {
+                let (mut ids, mut clicked) = ([Id::NULL; 3], false);
+                ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                    let first = ui.add(ActionButton::secondary("FIRST")).hover_tip("What the first one does");
+                    let off = ui.add_enabled(false, ActionButton::secondary("OFF")).hover_tip("What it would do").disabled_tip("Why it is off");
+                    let last = ui.add(ActionButton::secondary("LAST"));
+                    (ids, clicked) = ([first.id, off.id, last.id], off.clicked());
+                })
+                .drop_without_applying_deltas();
+                (ids, clicked)
+            };
+            let (ids, _) = run(Vec::new());
+            let mut path = Vec::new();
+            for _ in 0..2 {
+                run(vec![key(egui::Key::Tab)]);
+                let focused = ctx.memory(|m| m.focused());
+                path.push(ids.iter().position(|&id| Some(id) == focused || Some(stand_in_id(id)) == focused));
+                if path.len() == 1 {
+                    assert_eq!(focus_hint(&ctx).and_then(|hint| hint.hint).as_deref(), follow.then_some("What the first one does"));
+                }
+            }
+            if !follow {
+                assert_eq!(path, [Some(0), Some(2)], "Tab passes the disabled button by");
+                assert_eq!(focus_hint(&ctx), None);
+                continue;
+            }
+            assert_eq!(path, [Some(0), Some(1)], "Tab stops on the disabled button");
+            let hint = focus_hint(&ctx).expect("the disabled button's hints");
+            assert_eq!((hint.reason.as_deref(), hint.hint.as_deref()), (Some("Why it is off"), Some("What it would do")));
+            assert!(!run(vec![key(egui::Key::Enter)]).1, "Enter on it does nothing");
+            run(vec![key(egui::Key::Tab)]);
+            assert_eq!(ctx.memory(|m| m.focused()), Some(ids[2]), "and Tab goes on past it");
+        }
     }
 }

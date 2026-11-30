@@ -3,10 +3,44 @@
 
 use ta_ui::tooltip::TooltipExt as _;
 use egui::{Align, Layout, RichText, Ui};
-use crate::app::LauncherApp;
+use crate::app::{LauncherApp, PAGES, Page};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton, caption};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal;
+use ta_ui::settings::Found;
+
+/// Where a place the Settings search found leads ([`LauncherApp::search_elsewhere`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Place {
+    Page(Page),
+    /// A mod's details in the Mods library (by id).
+    Mod(String),
+    /// A map's in the Maps library (by its key).
+    Map(String),
+    /// A skin's in the Skins library (by id).
+    Skin(String),
+    /// A library, searching for what was searched for.
+    Library(Page),
+}
+
+/// How many of a library's that match are listed by name (all of them a click away, in its
+/// own search).
+const LISTED: usize = 3;
+
+/// What is on a page, in words it may be looked for by (its name aside).
+fn page_words(page: Page) -> &'static str {
+    match page {
+        Page::Play => n("play start launch battle continue saved games replays watch quick start skirmish campaign scenarios tutorial"),
+        Page::Mods => n("mods mod install load order total conversion download updates"),
+        Page::Maps => n("maps map skirmish import editor worlds favourites"),
+        Page::Skins => n("skins skin colours colors paint livery camouflage editor"),
+        Page::Profile => n("profile commander career rank achievements match history"),
+        Page::Settings => "",
+        Page::Benchmark => n("benchmark performance test score speed frame rate fps"),
+        Page::About => n("about version credits licence license updates website source code system"),
+    }
+}
 
 impl LauncherApp {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui) {
@@ -43,6 +77,8 @@ impl LauncherApp {
         let chrome_id = egui::Id::new("launcher_settings_chrome");
         let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(330.0);
         let height = (ui.clip_rect().bottom() - 30.0 - ui.spacing().item_spacing.y - top - chrome).max(280.0);
+        // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
+        let optimise = self.optimise_state();
         let host = ta_ui::settings::Host {
             in_game: false,
             msaa_running: 0,
@@ -55,14 +91,23 @@ impl LauncherApp {
             experimental: !crate::experimental::Feature::ALL.is_empty(),
             fa_soundtrack: self.mods.get(ta_supcom::soundtrack::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::soundtrack::MOD_ID),
             fa_menus: self.mods.get(ta_supcom::menus::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::menus::MOD_ID),
+            optimise: Some(optimise.card()),
         };
         let enabled = !self.dialog_open();
         // (A name another commander has is said at once by the name's setting: the profile would
         // not take it.)
         self.settings_view.set_taken_names(self.profile_names_taken());
-        widgets::card(ui, |ui| {
-            ui.add_enabled_ui(enabled, |ui| self.settings_view.show(ui, &mut self.config, &host));
-        });
+        // The search finds the launcher's pages, mods, maps and skins too, over the settings.
+        let text = self.settings_view.search_text().to_string();
+        let found = self.search_elsewhere(&text);
+        self.settings_view.set_found(found.iter().map(|(found, _)| found.clone()).collect());
+        let changes = widgets::card(ui, |ui| {
+            ui.add_enabled_ui(enabled, |ui| self.settings_view.show(ui, &mut self.config, &host)).inner
+        }).inner;
+        self.take_optimised(changes.optimise, &optimise);
+        if let Some((_, place)) = self.settings_view.take_found().and_then(|i| found.into_iter().nth(i)) {
+            self.go_to(place, &text);
+        }
         if compact {
             ui.add_space(space::L);
             ui.horizontal_wrapped(|ui| self.reset_settings_controls(ui));
@@ -74,16 +119,116 @@ impl LauncherApp {
         }
     }
 
+    /// What the Settings search for `text` finds elsewhere in the launcher, and where each leads:
+    /// its pages, by their names and what is on them; by name its mods (installed, and the
+    /// catalogue's), maps and skins, a few of each, then all of them in their library's own search.
+    /// The libraries as loaded: before the Maps page has read the maps, a look for it among them
+    /// when nothing else is found.
+    pub(crate) fn search_elsewhere(&self, text: &str) -> Vec<(Found, Place)> {
+        let words: Vec<String> = text.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let matches = |texts: &[&str]| {
+            let hay = texts.iter().map(|text| text.to_lowercase()).collect::<Vec<_>>().join(" ");
+            words.iter().all(|word| hay.contains(word.as_str()))
+        };
+        let mut found = Vec::new();
+        for page in PAGES.into_iter().filter(|&page| page != Page::Settings) {
+            let (label, about) = (crate::app::page_label(page), page_words(page));
+            if matches(&[label, t(label), about, t(about)]) {
+                found.push((Found { kind: n("PAGE"), name: t(label).to_string(), detail: String::new() }, Place::Page(page)));
+            }
+        }
+        // (A library's: a few by name, then all of them in its own search.)
+        let library = |found: &mut Vec<(Found, Place)>, kind: &'static str, page: Page, hits: Vec<(String, String, Place)>| {
+            let count = hits.len();
+            for (name, detail, place) in hits.into_iter().take(LISTED) {
+                found.push((Found { kind, name, detail }, place));
+            }
+            if count > LISTED {
+                let name = tf("All {count} with “{text}”", &[("count", &count), ("text", &text.trim())]);
+                found.push((Found { kind: crate::app::page_label(page), name, detail: String::new() }, Place::Library(page)));
+            }
+        };
+        let mut mods: Vec<(String, String, Place)> = self.mods.mods.iter().filter(|m| matches(&[&m.info.manifest.name, m.id()]))
+            .map(|m| (m.info.manifest.name.clone(), String::new(), Place::Mod(m.id().to_string()))).collect();
+        mods.extend(crate::catalogue::MODS.iter().filter(|entry| self.mods.get(entry.id).is_none() && matches(&[entry.name, entry.id]))
+            .map(|entry| (entry.name.to_string(), String::new(), Place::Mod(entry.id.to_string()))));
+        library(&mut found, n("MOD"), Page::Mods, mods);
+        if self.maps.loaded_for.is_some() {
+            // (The battle maps before the campaigns' missions.)
+            let mut maps: Vec<&crate::maps::Entry> = self.maps.catalogue.entries.iter().filter(|entry| matches(&[&entry.title])).collect();
+            maps.sort_by_key(|entry| entry.campaign);
+            library(&mut found, n("MAP"), Page::Maps, maps.into_iter().map(|entry| (entry.title.clone(), entry.source.clone(), Place::Map(entry.key.clone()))).collect());
+        }
+        let skins = self.skins.catalog.entries.iter().filter_map(|entry| {
+            let name = super::builtin_skin_name(&entry.id).unwrap_or_else(|| entry.name.clone());
+            matches(&[&name, &entry.name]).then(|| (name, String::new(), Place::Skin(entry.id.clone())))
+        }).collect();
+        library(&mut found, n("SKIN"), Page::Skins, skins);
+        // The maps not read yet (the Maps page reads them), and nothing else found: a look for it
+        // among them, a map's name being what such a word most likely is.
+        if self.maps.loaded_for.is_none() && found.is_empty() && text.trim().chars().count() >= 3 {
+            found.push((Found { kind: n("MAPS"), name: tf("Look for “{text}” among the maps", &[("text", &text.trim())]), detail: String::new() }, Place::Library(Page::Maps)));
+        }
+        found
+    }
+
+    /// Goes where a place the Settings search found leads: its page, a mod's, map's or skin's
+    /// details in its library, or a library searching for `text`.
+    pub(crate) fn go_to(&mut self, place: Place, text: &str) {
+        match place {
+            Place::Page(page) => self.open_page(page),
+            Place::Mod(id) => {
+                self.open_page(Page::Mods);
+                self.show_mod_details(&id);
+            }
+            Place::Map(key) => {
+                self.open_page(Page::Maps);
+                self.maps.details_open = true;
+                // (The filters that would hide it cleared: else the page chose another in its place.)
+                self.maps.choose(key, &self.config.maps);
+            }
+            Place::Skin(id) => {
+                self.open_page(Page::Skins);
+                self.skins.browser.inspecting = id.clone();
+                self.skins.browser.details_open = true;
+                self.skins.browser.reveal = Some(id);
+            }
+            Place::Library(page) => {
+                self.open_page(page);
+                let text = text.trim().to_string();
+                match page {
+                    Page::Mods => {
+                        self.mods_tab = crate::app::ModsTab::Library;
+                        self.mod_library.query = text;
+                    }
+                    Page::Maps => self.maps.query = text,
+                    Page::Skins => self.skins.browser.query = text,
+                    _ => {}
+                }
+            }
+        }
+    }
+
     fn reset_settings_controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = 10.0;
         if self.confirm_reset {
-            if ui.add(ActionButton::secondary("CANCEL")).clicked() {
-                self.confirm_reset = false;
-            }
-            if ui.add(ActionButton::danger("RESET ALL SETTINGS")).clicked() {
-                ta_ui::settings::restore_all(&mut self.config);
-                self.confirm_reset = false;
-                self.notify("Display, audio and gameplay settings restored to defaults", AMBER);
+            // RESET ALL SETTINGS before CANCEL, as in every question of the launcher's (what cannot
+            // be undone first, the way out last): in the heading's row, laid out from the right,
+            // as in the narrow page's, from the left.
+            let order = if ui.layout().prefer_right_to_left() { [false, true] } else { [true, false] };
+            for reset in order {
+                if reset {
+                    if ui.add(ActionButton::danger("RESET ALL SETTINGS")).clicked() {
+                        ta_ui::settings::restore_all(&mut self.config);
+                        self.confirm_reset = false;
+                        self.notify("Display, audio and gameplay settings restored to defaults", AMBER);
+                    }
+                } else if ui.add(ActionButton::secondary("CANCEL")).clicked() {
+                    self.confirm_reset = false;
+                }
             }
             ui.label(RichText::new(ta_ui::i18n::t("Game folder and mods are kept.")).color(STEEL));
         } else if ui.add(ActionButton::secondary("RESET ALL SETTINGS")).hover_tip(ta_ui::i18n::t("Every category back to how it came")).clicked() {
@@ -184,5 +329,82 @@ mod tests {
         assert!(config.updates.check);
         assert_eq!(config.gameplay.recent_games.len(), 1, "the games joined lately are not a setting");
         assert_eq!(config.launcher.window, Some([1200.0, 800.0]));
+    }
+
+    /// The Settings search finds the launcher's pages (by their names and what is on them), and by
+    /// name its mods (the catalogue's too), maps and skins, over the settings: "benchmark", which no
+    /// setting is about, the Benchmark page; "skin" the Skins page; "mayhem" a catalogue mod;
+    /// "coast", the maps not read yet, a look among them. A click on one goes there.
+    #[test]
+    fn the_settings_search_finds_the_pages_and_the_libraries_by_name() {
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ta_settings_search_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = root.join("config.toml");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
+            crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]));
+        app.skins.shutdown();
+        let found = app.search_elsewhere("benchmark");
+        assert_eq!(found.first().map(|(found, place)| (found.name.as_str(), place.clone())), Some(("BENCHMARK", Place::Page(Page::Benchmark))), "{found:?}");
+        assert!(app.search_elsewhere("skin").iter().any(|(_, place)| *place == Place::Page(Page::Skins)));
+        let found = app.search_elsewhere("mayhem");
+        assert!(found.iter().any(|(found, place)| found.name == "Total Mayhem" && *place == Place::Mod("totalmayhem".into())), "{found:?}");
+        assert!(!found.iter().any(|(_, place)| *place == Place::Library(Page::Maps)), "a mod found: no look among the maps");
+        assert_eq!(app.search_elsewhere("coast").into_iter().map(|(_, place)| place).collect::<Vec<_>>(), [Place::Library(Page::Maps)],
+            "the maps not read yet, nothing else found: a look among them");
+        assert!(app.search_elsewhere("  ").is_empty());
+        // Through the page: the place listed, and a click on it.
+        app.open_page(Page::Settings);
+        app.settings_view.set_search("benchmark");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1120.0, 720.0));
+        let mut at = None;
+        for frame in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(10.0 + frame as f64), ..Default::default() }, |ui| app.settings_page(ui));
+            output.textures_delta.clear();
+            fn find(shape: &egui::Shape, out: &mut Option<egui::Pos2>) {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.text() == "BENCHMARK  ›" => *out = Some(text.galley.rect.translate(text.pos.to_vec2()).center()),
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, out)),
+                    _ => {}
+                }
+            }
+            output.shapes.iter().for_each(|clipped| find(&clipped.shape, &mut at));
+        }
+        let at = at.expect("BENCHMARK listed over the settings");
+        let events = [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }],
+            vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]];
+        for (frame, events) in events.into_iter().enumerate() {
+            ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(20.0 + frame as f64 * 0.05), events, ..Default::default() }, |ui| app.settings_page(ui)).drop_without_applying_deltas();
+        }
+        assert_eq!(app.page, Page::Benchmark, "the click goes to the page");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A map the Settings search found opens though the Maps page's own search would hide it: its
+    /// filters are cleared (else the page chose another map in its place, or none).
+    #[test]
+    fn a_map_found_by_the_settings_search_opens_whatever_the_maps_page_filters() {
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ta_settings_search_map_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
+            crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]));
+        app.skins.shutdown();
+        app.maps.catalogue = crate::maps::tests::sample_catalogue(&root);
+        let coast = app.maps.catalogue.entries.iter().find(|entry| entry.title == "Coast").map(|entry| entry.key.clone()).expect("Coast");
+        // (The Maps page left searching for another map: the sample's maps are both on the Moon.)
+        app.maps.query = "base".into();
+        assert!(!app.maps.visible(&app.config.maps).iter().any(|&at| app.maps.catalogue.entries[at].key == coast), "Coast hidden by the search");
+        app.go_to(Place::Map(coast.clone()), "coast");
+        assert_eq!(app.page, Page::Maps);
+        assert_eq!(app.maps.selected, coast, "the map found is the one chosen");
+        assert!(!app.maps.filtered(), "the search that hid it is cleared");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

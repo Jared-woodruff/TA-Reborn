@@ -220,7 +220,7 @@ impl LauncherApp {
         let tiles = [
             (Mark::Globe, n("WEBSITE"), crate::app::WEBSITE_URL),
             (Mark::Source, n("SOURCE CODE"), crate::app::PROJECT_URL),
-            (Mark::Store, "GOG.COM", install::GOG_STORE_URL),
+            (Mark::Store, "GOG", install::GOG_STORE_URL),
             (Mark::Store, "STEAM", install::STEAM_STORE_URL),
         ];
         let width = ui.available_width();
@@ -283,8 +283,8 @@ impl LauncherApp {
             plaques.push(Plaque {
                 mark: match credit.role {
                     "PROJECT LEAD" => Mark::Lead,
-                    "DEV" => Mark::Dev,
-                    "QA" => Mark::Qa,
+                    "DEVELOPMENT" => Mark::Dev,
+                    "QUALITY ASSURANCE" => Mark::Qa,
                     _ => Mark::Voice,
                 },
                 role: t(credit.role),
@@ -770,7 +770,7 @@ mod tests {
         for size in [vec2(940.0, 600.0), vec2(1120.0, 720.0), vec2(1600.0, 900.0), vec2(480.0, 720.0)] {
             let nodes = spoken(&ctx, &mut app, size, 4);
             let find = |name: &str| nodes.iter().find(|(label, _, _)| label.as_str() == name || label.starts_with(&format!("{name}:")) || label.starts_with(&format!("{name},")));
-            let mut wanted: Vec<String> = ["WEBSITE: ta-reborn.com", "SOURCE CODE", "GOG.COM: gog.com", "STEAM: store.steampowered.com", "WHAT'S NEW", "CHECK NOW", "CHECK FOR UPDATES", "COPY SYSTEM INFO", "OPEN", "Total Annihilation Reborn"]
+            let mut wanted: Vec<String> = ["WEBSITE: ta-reborn.com", "SOURCE CODE", "GOG: gog.com", "STEAM: store.steampowered.com", "WHAT'S NEW", "CHECK NOW", "CHECK FOR UPDATES", "COPY SYSTEM INFO", "OPEN", "Total Annihilation Reborn"]
                 .into_iter()
                 .map(String::from)
                 .collect();
@@ -786,7 +786,7 @@ mod tests {
                 let (_, at, _) = find(name).unwrap_or_else(|| panic!("{size:?}: nothing named {name:?} in {:?}", nodes.iter().map(|n| &n.0).collect::<Vec<_>>()));
                 assert!(at.x1 <= size.x as f64 + 0.5 && at.x0 >= -0.5, "{size:?}: {name:?} runs out of the window: {at:?}");
             }
-            for name in ["WEBSITE", "SOURCE CODE", "GOG.COM", "STEAM", team[0].as_str(), "WHAT'S NEW", "COPY SYSTEM INFO", "OPEN"] {
+            for name in ["WEBSITE", "SOURCE CODE", "GOG", "STEAM", team[0].as_str(), "WHAT'S NEW", "COPY SYSTEM INFO", "OPEN"] {
                 assert!(find(name).is_some_and(|n| n.2), "{size:?}: {name:?} can be reached and pressed with the keys");
             }
         }

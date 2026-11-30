@@ -6627,6 +6627,11 @@ impl State {
             self.menu.connect.recent = self.settings.gameplay.recent_games.iter().map(|r| (r.address.clone(), r.title.clone())).collect();
             self.save_settings();
         }
+        // WATCH on a match in the dossier: its replay read, and opened as the saved games and
+        // replays page opens one (the dossier made way for it).
+        if let Some(ta_ui::profiles::CareerAction::Watch(path)) = &career_action {
+            self.menu.load_record(path.clone());
+        }
         if let Some(ta_ui::profiles::CareerAction::Showcase(list)) = career_action && let Some(profile) = &self.profile {
             match ta_config::profiles::ProfileStore::open(ta_config::config_dir()).and_then(|store| store.set_showcase(&profile.id, &list)) {
                 Ok(profile) => self.profile = Some(profile),
@@ -9537,7 +9542,7 @@ fn options_panel(
     let (dirs, languages) = languages();
     let width = panel::fit_width(ctx, 1100.0);
     let compact = ta_ui::settings::compact(width) || ctx.content_rect().height() < 540.0;
-    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 260.0, 260.0, 640.0)), experimental: false, fa_soundtrack, fa_menus };
+    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 260.0, 260.0, 640.0)), experimental: false, fa_soundtrack, fa_menus, optimise: None };
     // (A dialog: its close cross, Escape or a click outside closes it, the settings saved.)
     let mut page = Panel::new("OPTIONS").subtitle("CHANGES TAKE EFFECT AT ONCE").width(width).exit(Exit::Close);
     if compact {

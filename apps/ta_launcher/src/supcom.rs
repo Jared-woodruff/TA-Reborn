@@ -839,6 +839,41 @@ pub(crate) fn save_pending(store_dir: &Path, parts: &[Tab]) -> std::io::Result<(
     keep(store_dir, &table)
 }
 
+/// The maps the wizard's maps' part had still to make when the launcher last closed (or updated
+/// itself) while it imported: their folders' names, in lower case, as the launcher's settings
+/// keep them (`pending_maps`). Offered again with the maps' part, and chosen still on the MAPS
+/// tab, while they are not made.
+pub(crate) fn load_pending_maps(store_dir: &Path) -> Vec<String> {
+    let table = kept(store_dir);
+    let names = table.get("pending_maps").and_then(toml::Value::as_array).cloned().unwrap_or_default();
+    names.iter().filter_map(toml::Value::as_str).map(|name| name.trim().to_ascii_lowercase()).filter(|name| !name.is_empty()).collect()
+}
+
+/// Keeps the maps left waiting (`maps`, their folders' names; none: forgotten).
+pub(crate) fn save_pending_maps(store_dir: &Path, maps: &[String]) -> std::io::Result<()> {
+    let mut table = kept(store_dir);
+    if maps.is_empty() {
+        table.remove("pending_maps");
+    } else {
+        table.insert("pending_maps".into(), toml::Value::Array(maps.iter().map(|name| toml::Value::String(name.clone())).collect()));
+    }
+    keep(store_dir, &table)
+}
+
+/// Whether the Mods page's UPDATE ALL bar was put away (NOT NOW) in this version of TA Reborn, as
+/// the launcher's settings keep it (`update_later`: the version it was put away in). The next
+/// version's converters may make the imports better again: it is offered again then.
+pub(crate) fn load_update_later(store_dir: &Path) -> bool {
+    kept(store_dir).get("update_later").and_then(toml::Value::as_str) == Some(env!("CARGO_PKG_VERSION"))
+}
+
+/// Keeps that the UPDATE ALL bar was put away in this version.
+pub(crate) fn save_update_later(store_dir: &Path) -> std::io::Result<()> {
+    let mut table = kept(store_dir);
+    table.insert("update_later".into(), toml::Value::String(env!("CARGO_PKG_VERSION").into()));
+    keep(store_dir, &table)
+}
+
 /// What a folder the player chose came to, checked on a worker.
 enum Checked {
     /// The game, there or one level down.
@@ -895,6 +930,12 @@ pub struct Import {
     /// The wizard's parts left waiting when the launcher last closed while it imported (the
     /// settings' `pending`): offered again on the Mods page while still not made.
     pub pending: Vec<Tab>,
+    /// The maps its maps' part had still to make then (their folders' names, in lower case: the
+    /// settings' `pending_maps`): offered again with it, and chosen on the MAPS tab, while not
+    /// made. Those made since are let go of ([`Import::poll`]), and the settings told
+    /// (`pending_maps_changed`).
+    pub pending_maps: Vec<String>,
+    pub pending_maps_changed: bool,
     /// In a test, what starts a tab's import in place of its own (never this computer's copy of
     /// the game): given the tab, once its import has been asked for past the question over
     /// another mod of its id.
@@ -905,9 +946,10 @@ pub struct Import {
 impl Import {
     /// The dialog, closed, the game's folder as the player chose it before (`picked`; none: the
     /// copy found), and the Mods page's offer of the wizard as it was left (`offered`: taken up or
-    /// put away), and the wizard's parts left waiting as it last closed (`pending`).
-    pub fn new(picked: Option<PathBuf>, offered: bool, pending: Vec<Tab>) -> Self {
-        Import { picked, offer: crate::supcom_wizard::Offer::new(offered), pending, ..Default::default() }
+    /// put away), and the wizard's parts and maps left waiting as it last closed (`pending`,
+    /// `pending_maps`).
+    pub fn new(picked: Option<PathBuf>, offered: bool, pending: Vec<Tab>, pending_maps: Vec<String>) -> Self {
+        Import { picked, offer: crate::supcom_wizard::Offer::new(offered), pending, pending_maps, ..Default::default() }
     }
 
     pub fn scanning(&self) -> bool {
@@ -1283,7 +1325,13 @@ impl Import {
                 // (What the player chose, less the maps no longer there: none if so.)
                 Some(chosen) if same_copy && !removed => chosen.retain(|c| found.maps.iter().any(|e| &e.folder == c)),
                 // (The game's maps listed for the first time, or another copy's.)
-                _ => self.chosen = Some(first_choice(&found)),
+                _ => self.chosen = Some(first_choice(&found, &self.pending_maps)),
+            }
+            // (The maps left waiting that are made now, or no longer there, are let go of.)
+            if found.install.is_some() {
+                let before = self.pending_maps.len();
+                self.pending_maps.retain(|name| found.maps.iter().any(|e| m_source(&e.folder) == *name && e.state == State::New));
+                self.pending_maps_changed |= self.pending_maps.len() != before;
             }
         }
         if let Some((dir, receive)) = &self.checking {
@@ -1315,6 +1363,9 @@ impl Import {
             {
                 let made: BTreeSet<&str> = outcome.made.iter().map(|f| f.as_str()).collect();
                 chosen.retain(|f| !made.contains(m_source(f).as_str()));
+                let before = self.pending_maps.len();
+                self.pending_maps.retain(|name| !made.contains(name.as_str()));
+                self.pending_maps_changed |= self.pending_maps.len() != before;
             }
             self.outcome = Some(outcome.clone());
             return Some(outcome);
@@ -1374,12 +1425,18 @@ pub(crate) fn copies_found() -> Vec<Install> {
 
 /// The maps chosen for the player when the game's maps are first listed: those an older converter
 /// made, where the pack holds some (its update: the Mods page's UPDATE… opens this tab for it, and
-/// making every map not imported yet would take twenty minutes); else the game's own not imported
-/// yet. The player's own maps are theirs to choose: a vault holds hundreds, gigabytes once made.
-fn first_choice(found: &Found) -> BTreeSet<PathBuf> {
+/// making every map not imported yet would take twenty minutes); else those the wizard left
+/// waiting as the launcher last closed (`waiting`, their folders' names), still not made; else the
+/// game's own not imported yet. The player's own maps are theirs to choose: a vault holds
+/// hundreds, gigabytes once made.
+fn first_choice(found: &Found, waiting: &[String]) -> BTreeSet<PathBuf> {
     let outdated: BTreeSet<PathBuf> = found.maps.iter().filter(|e| e.state == State::Outdated).map(|e| e.folder.clone()).collect();
     if !outdated.is_empty() {
         return outdated;
+    }
+    let left: BTreeSet<PathBuf> = found.maps.iter().filter(|e| e.state == State::New && waiting.contains(&m_source(&e.folder))).map(|e| e.folder.clone()).collect();
+    if !left.is_empty() {
+        return left;
     }
     // (Once the pack holds maps, the player has chosen those they wanted: none more is chosen
     // for them, twenty minutes of work behind one button.)

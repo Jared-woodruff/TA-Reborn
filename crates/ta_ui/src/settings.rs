@@ -115,6 +115,9 @@ pub struct Host<'a> {
     /// Supreme Commander: Forged Alliance's look for the menus is installed and on (its mod, made
     /// from the player's own copy): MENU THEME offers it.
     pub fa_menus: bool,
+    /// In the launcher: OPTIMISE FOR THIS PC at the top of GRAPHICS, the latest benchmark's
+    /// recommendation for this computer (the game, which runs no benchmark, has none).
+    pub optimise: Option<crate::benchmark::Optimise<'a>>,
 }
 
 /// What changed, for the host to apply.
@@ -128,6 +131,9 @@ pub struct Changes {
     pub display: bool,
     /// Modern or classic camera.
     pub camera: bool,
+    /// What OPTIMISE FOR THIS PC asked for: the host applies the recommendation, puts the
+    /// settings back, runs the benchmark or shows its report.
+    pub optimise: Option<crate::benchmark::Optimised>,
 }
 
 /// Width of the categories' column.
@@ -162,6 +168,24 @@ pub struct SettingsView {
     /// The other commanders' names on this device (the launcher's): a name one of them has is
     /// said at once to be one the profile cannot take.
     taken_names: Vec<String>,
+    /// Places outside the settings the search finds too, as the host gives them each frame
+    /// ([`SettingsView::set_found`]: the launcher's pages, and its mods, maps and skins by name),
+    /// listed over the settings that match; and the one clicked, for the host to go to
+    /// ([`SettingsView::take_found`]). The game gives none.
+    found: Vec<Found>,
+    found_clicked: Option<usize>,
+    /// What OPTIMISE FOR THIS PC asked for this frame, for [`Changes::optimise`].
+    optimised: Option<crate::benchmark::Optimised>,
+}
+
+/// A place outside the settings that a search finds ([`SettingsView::set_found`]): what it is
+/// (`kind`, translated where it is shown: "PAGE", "MAP"...), its name as shown, and more about it
+/// (a map's source; may be empty).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub kind: &'static str,
+    pub name: String,
+    pub detail: String,
 }
 
 impl SettingsView {
@@ -186,6 +210,28 @@ impl SettingsView {
     /// Searches for `text` (captures).
     pub fn set_search(&mut self, text: &str) {
         self.search = text.to_string();
+    }
+
+    /// What is searched for, as typed (trimmed; empty: no search).
+    pub fn search_text(&self) -> &str {
+        self.search.trim()
+    }
+
+    /// Places outside the settings the search finds too, listed over the settings that match, a
+    /// click away ([`SettingsView::take_found`]); given each frame (none: as the game has it).
+    pub fn set_found(&mut self, found: Vec<Found>) {
+        self.found = found;
+    }
+
+    /// The place of those given ([`SettingsView::set_found`]) the player clicked, once.
+    pub fn take_found(&mut self) -> Option<usize> {
+        self.found_clicked.take()
+    }
+
+    /// Puts the keys in the search box (a host's Ctrl+F from elsewhere: the search is laid out
+    /// in the frame to come).
+    pub fn focus_search(ctx: &egui::Context) {
+        ctx.memory_mut(|m| m.request_focus(search_id()));
     }
 
     /// A key is awaited for an action: the keyboard is the settings' until it comes.
@@ -238,6 +284,7 @@ impl SettingsView {
             graphics: g0 != g1,
             display: (g0.width, g0.height, g0.window_mode, g0.vsync, g0.fps_limit) != (g1.width, g1.height, g1.window_mode, g1.vsync, g1.fps_limit),
             camera: g0.camera != g1.camera,
+            optimise: self.optimised.take(),
         }
     }
 
@@ -433,6 +480,13 @@ impl SettingsView {
         // Every slider's value in a box of one width, wide enough for the widest value.
         let value_box = widgets::value_box_width(ui, &[t("Unlimited"), "480 fps", "20000", "100%", "0.00×"]).min(control_width(ui.available_width() - 24.0) * 0.4);
         let mut rows = Rows { words, pending: None, shown: 0, jump: None, value_box };
+        // What the host found elsewhere first: a page, a mod, a map is what a name is looked for as.
+        if rows.searching() && !self.found.is_empty() {
+            if let Some(clicked) = found_links(ui, &self.found) {
+                self.found_clicked = Some(clicked);
+            }
+            rows.shown += self.found.len();
+        }
         let categories: Vec<Category> = if rows.searching() { Category::shown(!host.in_game).collect() } else { vec![self.category] };
         let graphics_before = config.graphics.clone();
         let mut level_picked = false;
@@ -443,7 +497,18 @@ impl SettingsView {
                 Category::Controls => self.controls(ui, &mut rows, &mut config.gameplay, &mut config.keys),
                 Category::Interface => interface(ui, &mut rows, &mut config.gameplay, &mut config.launcher, host),
                 Category::Accessibility => accessibility(ui, &mut rows, &mut config.gameplay),
-                Category::Graphics => level_picked = graphics(ui, &mut rows, &mut config.graphics, host),
+                Category::Graphics => {
+                    // (The launcher's OPTIMISE FOR THIS PC first: the benchmark's settings for
+                    // this computer, which its host applies or puts back.)
+                    if let Some(optimise) = &host.optimise
+                        && rows.show(ui, &[n("OPTIMISE FOR THIS PC"), n("benchmark recommended settings performance frames fps speed this computer optimize quick run apply undo")])
+                    {
+                        ui.add_space(space::S);
+                        self.optimised = crate::benchmark::optimise_card(ui, optimise, &config.graphics, config.gameplay.unit_limit).or(self.optimised);
+                        ui.add_space(space::M);
+                    }
+                    level_picked = graphics(ui, &mut rows, &mut config.graphics, host);
+                }
                 Category::Display => self.display(ui, &mut rows, &mut config.graphics, host),
                 Category::Sound => sound(ui, &mut rows, &mut config.audio, host.fa_soundtrack),
                 Category::Launcher => launcher(ui, &mut rows, &mut config.launcher, &mut config.audio, &mut config.updates, host.experimental),
@@ -660,6 +725,35 @@ fn search_heading(ui: &mut Ui, category: Category, first: bool) -> bool {
     response.clicked()
 }
 
+/// The places outside the settings a search found ([`SettingsView::set_found`]), under a caption:
+/// each a link as a category's heading is (a rivet, its name, an arrow) with what it is beside
+/// it. The one clicked (or given Enter), if any.
+fn found_links(ui: &mut Ui, found: &[Found]) -> Option<usize> {
+    ui.label(caption("ELSEWHERE IN THE LAUNCHER"));
+    ui.add_space(4.0);
+    let mut clicked = None;
+    for (i, place) in found.iter().enumerate() {
+        let link = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (mark, _) = ui.allocate_exact_size(vec2(8.0, 15.0), Sense::hover());
+                ui.painter().add(metal::rivet(mark.center(), 3.2));
+                let link = ui.add(Label::new(RichText::new(format!("{}  ›", place.name)).font(strong(13.5)).color(AMBER_BRIGHT)).truncate().sense(Sense::click()));
+                widgets::focus_ring(ui, &link, link.rect.expand(1.0));
+                let kind = if place.detail.is_empty() { t(place.kind).to_string() } else { format!("{} · {}", t(place.kind), place.detail) };
+                ui.add(Label::new(RichText::new(kind).font(body(12.0)).color(STEEL)).truncate());
+                link.on_hover_cursor(egui::CursorIcon::PointingHand)
+            })
+            .inner;
+        ui.add_space(2.0);
+        if link.clicked() {
+            clicked = Some(i);
+        }
+    }
+    ui.add_space(10.0);
+    clicked
+}
+
 /// A setting: its name and what it does on the left, the control on the right. Nothing is
 /// drawn when a search leaves it out; `keywords` are other words it is found by.
 fn setting_row(ui: &mut Ui, rows: &mut Rows, label: &str, hint: &str, keywords: &str, add: impl FnOnce(&mut Ui)) {
@@ -692,7 +786,7 @@ pub fn control_width(width: f32) -> f32 {
 
 /// Below this width a row's control goes under its name instead of beside it (the name and
 /// what it does would otherwise wrap into a narrow column).
-const SIDE_BY_SIDE: f32 = 460.0;
+pub(crate) const SIDE_BY_SIDE: f32 = 460.0;
 
 /// A row: `label` and `hint` on the left, the control on the right (or below them, when
 /// narrow); it lights up under the pointer and a seam runs under it.
@@ -1359,7 +1453,7 @@ mod tests {
     }
 
     fn host() -> Host<'static> {
-        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false }
+        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false, optimise: None }
     }
 
     /// A key changed in Controls is the one pressed where it is on the keyboard, as the game reads
@@ -1480,6 +1574,29 @@ mod tests {
         view.search = "zzzz".into();
         let (_, texts) = frame(&mut view, &mut config, &host());
         assert!(texts.iter().any(|t| t.starts_with("Nothing matches")));
+    }
+
+    /// What a host finds elsewhere for a search (the launcher's pages, mods, maps and skins) is
+    /// listed over the settings that match it, and a search that finds only that does not say
+    /// nothing matches. The game gives nothing: its search is as it was.
+    #[test]
+    fn a_search_lists_what_the_host_found_elsewhere() {
+        let mut config = Config::default();
+        let mut view = SettingsView { search: "benchmark".into(), ..Default::default() };
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t.starts_with("Nothing matches")), "no setting is about it: {texts:?}");
+        assert!(!texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"));
+        view.set_found(vec![Found { kind: "PAGE", name: "BENCHMARK".into(), detail: String::new() }, Found { kind: "MAP", name: "Benchmark Ridge".into(), detail: "TA Reborn".into() }]);
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "BENCHMARK  ›") && texts.iter().any(|t| t == "Benchmark Ridge  ›"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "MAP · TA Reborn"), "what each is: {texts:?}");
+        assert!(!texts.iter().any(|t| t.starts_with("Nothing matches")), "{texts:?}");
+        assert_eq!(view.take_found(), None, "nothing clicked");
+        // (No search, nothing of it shows.)
+        view.search.clear();
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(!texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"));
     }
 
     #[test]
@@ -1804,6 +1921,78 @@ mod tests {
         config.gameplay.player_name = "Third".into();
         let (_, texts) = frame(&mut view, &mut config, &host);
         assert!(!texts.iter().any(|text| text.starts_with("Another commander")));
+    }
+
+    /// OPTIMISE FOR THIS PC: at the top of GRAPHICS where its host gives it (the launcher), each
+    /// setting APPLY changes listed, found by a search, its APPLY asked of the host; once applied,
+    /// what it changed and UNDO; without a run, QUICK RUN, held with why in words. The game's
+    /// options show none.
+    #[test]
+    fn optimise_for_this_pc_is_the_launchers_and_asks_its_host() {
+        use ta_config::benchmark::{Note, Recommendation};
+        use crate::benchmark::{Optimise, Optimised};
+        let rec = Recommendation { level: Preset::Medium, msaa: 2, render_scale: 1.0, vsync: true, unit_limit: 5_000, target_fps: 60.0, expected_fps: 68.0, notes: vec![Note::GpuBound] };
+        let words = "The benchmark run yesterday recommends Medium graphics for this computer.";
+        let mut launcher = host();
+        launcher.in_game = false;
+        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: None, held: None });
+        let mut view = SettingsView::default();
+        view.open(Category::Graphics);
+        let mut config = Config::default();
+        let has = |texts: &[String], words: &str| texts.iter().any(|text| text == words);
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        for words in ["OPTIMISE FOR THIS PC", words, "WHAT APPLY CHANGES", "SHADOWS", "Medium", "APPLY THESE SETTINGS", "BENCHMARK REPORT"] {
+            assert!(has(&texts, words), "{words}: {texts:?}");
+        }
+        // APPLY is asked of the host (which keeps the settings before it, for UNDO).
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut time = 10.0;
+        let mut step = |view: &mut SettingsView, config: &mut Config, events: Vec<egui::Event>| {
+            time += 0.1;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0))), time: Some(time), events, ..Default::default() };
+            let mut changes = Changes::default();
+            let mut output = ctx.run_ui(raw, |ui| changes = view.show(ui, config, &launcher));
+            output.textures_delta.clear();
+            let button = output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == "APPLY THESE SETTINGS" => Some(text.galley.rect.translate(text.pos.to_vec2()).center()),
+                _ => None,
+            });
+            (changes, button)
+        };
+        let mut at = None;
+        for _ in 0..3 {
+            at = step(&mut view, &mut config, Vec::new()).1;
+        }
+        let at = at.expect("APPLY THESE SETTINGS drawn");
+        let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        step(&mut view, &mut config, vec![egui::Event::PointerMoved(at), press(true)]);
+        let (changes, _) = step(&mut view, &mut config, vec![press(false)]);
+        assert_eq!(changes.optimise, Some(Optimised::Apply));
+        assert_eq!(config.graphics, Config::default().graphics, "the host applies it, not the screen");
+        // Found by a search.
+        view.set_search("benchmark");
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        assert!(has(&texts, "OPTIMISE FOR THIS PC"), "{texts:?}");
+        view.set_search("");
+        // Applied, the settings before it kept by the host: what APPLY changed, and UNDO.
+        let before = config.graphics.clone();
+        rec.apply(&mut config.graphics, &mut config.gameplay.unit_limit);
+        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: Some((&before, config.gameplay.unit_limit)), held: None });
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        for words in ["WHAT APPLY CHANGED", "✔ APPLIED", "UNDO"] {
+            assert!(has(&texts, words), "{words}: {texts:?}");
+        }
+        assert!(!has(&texts, "APPLY THESE SETTINGS"));
+        // No run of this computer: why, and QUICK RUN, held with why it cannot run now.
+        launcher.optimise = Some(Optimise { recommendation: None, none: "No benchmark of this computer yet.", undo: None, held: Some("The game is running. Close it to run the benchmark.") });
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        for words in ["No benchmark of this computer yet.", "QUICK RUN", "The game is running. Close it to run the benchmark."] {
+            assert!(has(&texts, words), "{words}: {texts:?}");
+        }
+        // The game's options: none.
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(!has(&texts, "OPTIMISE FOR THIS PC") && has(&texts, "CAMERA"), "{texts:?}");
     }
 
     #[test]

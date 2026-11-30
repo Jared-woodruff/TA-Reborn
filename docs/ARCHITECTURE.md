@@ -2709,6 +2709,25 @@ where the units go (`hud/domain.rs`, below).
   (and the system's, `ViewportCommand::CursorPosition`); the triggers scroll what is under
   it; X is Shift+F10 (a card's menu), Y Ctrl+F (the search), View F1 (the list of keys and
   buttons, with the controller's). Never in captures, films or tests.
+  **Hints that follow the focus** (`ta_ui::tooltip::follow_focus`, on in the launcher only): the
+  text given to `hover_tip`, `side_tip` and `disabled_tip` is kept for the control with the
+  focus (`focus_hint`), and the footer shows it beside F1 while the keys or a pad were used last
+  (`pad::note_input`, `keys_in_use`: a key, against a pointer moved over 3 points or a click).
+  egui gives up a disabled widget's focus, so a ta_ui button drawn disabled (`ActionButton`,
+  `glyph_button`, `play_button_width`) registers a **stand-in** (`tooltip::stand_in`): a widget of
+  its own over it, from a `Ui` of its own on the same layer, sensing only the focus, named for
+  screen readers as the button; Tab and the d-pad stop on it, Enter does nothing. Off, nothing of
+  it happens: the game's menus and HUD are as they were.
+  **Steam's on-screen keyboard** (`pad::SteamKeyboard`): in gamescope (SteamOS's Game Mode,
+  `hardware::gamescope`) a text field taking the focus opens
+  `steam://open/keyboard?XPosition=..&YPosition=..&Width=..&Height=..&Mode=0` (the field's place in
+  pixels, as SDL's X11 backend asks for it) and losing it `steam://close/keyboard`; the footer says
+  Steam+X brings it up, should that not work.
+  **One search**: Ctrl+F on a page with no search of its own (Play, Profile, Benchmark, About)
+  opens the Settings page's, whose results list what the launcher finds elsewhere over the settings
+  (`ta_ui::settings::SettingsView::set_found`, `pages/settings.rs` `search_elsewhere`): its pages, by
+  their names and what is on them, and by name its mods (the catalogue's too), maps and skins,
+  three of each and then the rest in their library's own search. The game gives none.
 
 * **Mouse buttons** (`gameplay.order_button`): the right button gives orders (the
   default), or the left one, as in TA's original interface. Then a click on our own unit
@@ -4753,11 +4772,21 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   Krogoth. `Report::recommend` takes the highest level whose slowest 1% held 90% of 60 frames
   a second, MSAA no more than tested, vertical sync when the game outruns the screen, and a
   unit limit no higher than the processor keeps up with (two players at it, a tick within
-  25 ms, cost growing as units^1.2); APPLY THESE SETTINGS writes them into config.toml.
+  25 ms, cost growing as units^1.2); APPLY THESE SETTINGS writes them into config.toml, every
+  setting it changes listed before and after (`ta_ui::benchmark::changes`), the player's own kept
+  in memory for UNDO until anything it set changes (`Benchmarks::apply`, `undo_offered`), and only
+  for a run of the graphics card the game last started on and this version (`benchmarks::stale`).
   The page shows the scores (dials), the run in time (frame rate and its slowest frames over
   the processor's and the graphics card's milliseconds, each part's band, the values under
   the pointer), each battle, the settings test, the recommendation, the computer and the
-  last ten runs (forty kept). `--autobenchmark` runs it as the launcher starts.
+  last ten runs (forty kept). RUN AGAIN runs as the run shown ran (quick or full), the other kind
+  beside it; what keeps a run from starting (`LauncherApp::start_waits_for`, as PLAY is told it)
+  is said under the buttons, and a run that does not start says why on the page; STOP ends a run
+  under way, closing its game. The settings' GRAPHICS shows OPTIMISE FOR THIS PC
+  (`ta_ui::benchmark::optimise_card`, given through `settings::Host::optimise`, the launcher's
+  alone): the latest run of this computer (`Benchmarks::latest_for`), its changes, APPLY and UNDO,
+  or QUICK RUN where there is none. `--autobenchmark` runs it as the launcher starts;
+  `--show benchmark-running[:quick]` shows a run under way for a capture.
 * **Loading** (`ta_game::loading`, `ta_ui::loading`): the game paints a dark, animated
   loading screen before revealing its native window. Renderer creation, asset loading,
   initial menu warm-up, maps and benchmark scene setup run on a worker; the window's

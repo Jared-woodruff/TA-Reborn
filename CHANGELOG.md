@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- OPTIMISE FOR THIS PC at the top of the launcher's Settings, GRAPHICS: what the latest benchmark
+  of this computer recommends, each setting it would change, before and after, APPLY and UNDO; a
+  QUICK RUN where there is none of this graphics card and version, or the last is another's. The
+  first start's card leads there.
+- The Benchmark page has STOP while a run is under way: it closes the game the run started, no
+  report kept.
 - QUICK BATTLE on the launcher's Maps page is a battle of your own: you play your commander's
   side, against as many computer players as you ask for with the ▾ beside it (allied against
   you, as many as the map has room for) at the difficulty you ask for, both kept for each
@@ -228,8 +234,32 @@
   up straight into battle, NEXT MISSION opens the briefing of your campaign's next mission, and
   ALL SAVES AND REPLAYS opens the game's own list of them.
 - Settings, LAUNCHER: SKIP THE INTRO, for PLAY to go straight to the game's menus.
+- The launcher's footer says, beside F1, what the control with the keyboard's focus is for, and
+  first why it is off when it is, while the keys or a controller work the launcher (the mouse
+  keeps its hints under the pointer). Buttons that are off take the focus too, so that Tab and
+  the d-pad stop on them.
+- On a Steam Deck in Game Mode the launcher brings up Steam's on-screen keyboard as a text field
+  takes the focus (CREATE PROFILE's name, a search), and puts it away after; the footer says
+  Steam+X brings it up.
+- The launcher's Settings search, and Ctrl+F (a controller's Y) on its pages with no search of
+  their own, find its pages, and its mods, maps and skins by name, as well as its settings:
+  "benchmark" leads to the Benchmark page, "skin" to the Skins page, a map's name to the map.
+- The Profile page's MATCH HISTORY has WATCH on a battle whose replay is still in the profile's
+  folder, and so has the game's commander dossier.
 
 ### Changed
+- The benchmark's APPLY THESE SETTINGS lists every setting it changes, before and after (the
+  level's shadows, effects, water, trees, weather and the rest, not five of them), keeps your own
+  for UNDO until anything changes, and is offered only for a run of this graphics card and version
+  of TA Reborn (another's says why). RUN AGAIN after a quick run runs a quick run, FULL RUN beside
+  it. The score cards' figures take two rows rather than being cut short, and unit counts are
+  grouped (20,000).
+- The Supreme Commander import's first step fills its window: the factions' commanders on their
+  colours and the music's sound drawn as pictures beside the menus' and the maps', each part with
+  what it makes of your copy. What to make says that the music and the menus' look switch
+  SOUNDTRACK and MENU THEME to Forged Alliance's; the import says which part of how many is being
+  made and what all of them take (UPDATE ALL too); PLAY A SKIRMISH at the end opens the skirmish on
+  a map it made.
 - A map that cannot be played offers what puts it right where QUICK BATTLE would be: TURN ON its
   mod or map pack, OFFER IN BATTLES (one you hid), OPEN THE CAMPAIGN (a campaign's mission: the
   game opens on its campaign's page) or SHOW THE VERSION PLAYED (one another source replaces).
@@ -309,14 +339,41 @@
   list of saved games; the word in their titles was in English whatever the language.
 - A replay made by an earlier version is marked so in YOUR BATTLES, with the game's own word that it
   plays back approximately.
+- The launcher's profile control grows into the header's free room to show a long name and its
+  rank whole; where it must cut the rank's line, the level comes before the title.
+- The launcher's questions (closing it, removing or replacing a mod, a skin's unsaved changes,
+  resetting the settings) have their buttons in one order: what cannot be undone first, the way
+  out last.
+- The credits write the team's roles out (DEVELOPMENT, QUALITY ASSURANCE, VOICE), on the About page
+  and in the game's credits; About's link to the game's store on GOG is called GOG.
 
 ### Fixed
+- RUN BENCHMARK looked ready while a mod's install, a map import or a Supreme Commander import
+  would refuse it: it says why under the buttons now. A run that does not start says why on the
+  Benchmark page rather than going to Play.
+- Supreme Commander's UPDATE ALL without Forged Alliance on the computer waited for it forever,
+  holding PLAY and the benchmark up until STOP: it looks for the game first, makes nothing without
+  it, says what is needed, and holds nothing up. The Mods page's bar says when the game is not
+  found, and has NOT NOW (until the next version).
+- The Supreme Commander maps the wizard had still to make as the launcher closed were forgotten at
+  the next start once the map pack existed: they are offered again with the maps' part, and the
+  MAPS tab keeps them chosen.
+- The Supreme Commander import's choice said "Tick a part to make." with every box held for want
+  of the game: it says why.
 - SET UP SKIRMISH on the Maps page played the intro before the skirmish page.
 - An overridden map said to "change the mod load order", which could not help TA's or TA Reborn's
   own maps: it names the mod or map pack whose version battles use, and what would play this one.
 - A new skin's first SAVE kept the name it was given without asking, and SAVE AS… then offered
   "Desert copy copy": the first SAVE asks for its name, and a copy of a copy is numbered
   ("Desert copy 2").
+- Enter in CREATE PROFILE's name makes the profile; with only a side left to choose, the keys go
+  on to the sides.
+- The launcher's profile menu in its smallest window hid NEW PROFILE, EDIT PROFILE and MANAGE
+  PROFILES below its edge: they stay in sight, the dossier is more compact in a short window, and
+  a long list of commanders scrolls above them.
+- The launcher's library pages (Mods, Maps, Skins, Profile) put their heading's buttons the other
+  way round in a wide window: one order at every size, the main action first.
+- "D-pad / Left stick" no longer wraps in the launcher's list of keys and buttons.
 - From a second review of the simulation:
   - A destroyed building's wreck held none of its ground (since the review fix below to wrecks
     over buildings): tanks drove through it and new buildings went up on it. It takes the building's

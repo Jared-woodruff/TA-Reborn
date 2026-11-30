@@ -120,7 +120,7 @@ fn starts_group(page: Page) -> bool {
     matches!(page, Page::Mods | Page::Profile | Page::Settings)
 }
 
-fn page_label(page: Page) -> &'static str {
+pub(crate) fn page_label(page: Page) -> &'static str {
     match page {
         Page::Play => ta_ui::i18n::n("PLAY"),
         Page::Mods => ta_ui::i18n::n("MODS"),
@@ -183,6 +183,8 @@ pub enum Action {
     /// The Mods page's word on the wizard's parts left waiting as the launcher last closed taken
     /// up (the wizard opens, those parts ticked) or put away (NOT NOW): forgotten either way.
     SupcomPending(bool),
+    /// The Mods page's UPDATE ALL bar put away (NOT NOW) until the next version of TA Reborn.
+    SupcomUpdateLater,
     Rescan,
     BrowseInstall,
     /// Forgets the configured game folder and detects the install automatically.
@@ -272,8 +274,13 @@ pub enum Action {
     Benchmark,
     /// Its quick run: what the scores are made of.
     QuickBenchmark,
-    /// The settings the benchmark shown recommends, put into the player's.
-    ApplyRecommendation,
+    /// The settings the run of this report file recommends, put into the player's (those before
+    /// kept for UNDO); not a run of another graphics card or version.
+    ApplyRecommendation(PathBuf),
+    /// UNDO: the settings as they were before APPLY, while nothing changed since.
+    UndoRecommendation,
+    /// STOP: the benchmark under way ended, its game closed.
+    StopBenchmark,
 }
 
 /// The Mods page's views.
@@ -478,6 +485,9 @@ pub struct LauncherApp {
     menu_key: bool,
     /// The gamepads, read while the settings have them on (not in captures, films or tests).
     pad: Option<crate::pad::Pad>,
+    /// Steam's on-screen keyboard, brought up for the text fields in gamescope (SteamOS's Game
+    /// Mode; never in tests).
+    pub(crate) steam_keyboard: Option<crate::pad::SteamKeyboard>,
     /// Pages the pad's bumpers turned, for the next shortcuts (back is negative).
     pad_pages: i32,
     /// The copy of an unreadable settings file the player was told of (see `tell_recovery`).
@@ -606,6 +616,7 @@ impl LauncherApp {
         let supcom_choice = crate::supcom::load_choice(&store.dir());
         let supcom_offered = crate::supcom::load_offered(&store.dir());
         let supcom_pending = crate::supcom::load_pending(&store.dir());
+        let supcom_pending_maps = crate::supcom::load_pending_maps(&store.dir());
         let unattended = args.screenshot.is_some() || args.film.is_some();
         let window = (!unattended && args.window_size.is_none()).then(|| (config.launcher.window.unwrap_or([1120.0, 720.0]), config.launcher.maximized));
         // A handheld's first start maximises this window too (it opened before the settings
@@ -674,6 +685,7 @@ impl LauncherApp {
             paced: None,
             menu_key: false,
             pad: None,
+            steam_keyboard: (ta_config::hardware::gamescope() && !cfg!(test)).then(Default::default),
             pad_pages: 0,
             backup_told: None,
             config,
@@ -684,7 +696,7 @@ impl LauncherApp {
             mods,
             mod_validation,
             maps: Default::default(),
-            supcom: crate::supcom::Import::new(supcom_choice, supcom_offered, supcom_pending),
+            supcom: crate::supcom::Import::new(supcom_choice, supcom_offered, supcom_pending, supcom_pending_maps),
             followed_mods,
             supcom_banners: Default::default(),
             held_factions: None,
@@ -914,6 +926,13 @@ impl LauncherApp {
             ("drop", _) => self.show_drop = true,
             // The game running, as one the launcher follows by its lock shows it.
             ("running", _) => self.elsewhere = Elsewhere::Shown,
+            // A run of the benchmark under way (`benchmark-running:quick`: a quick run), its game
+            // shown running as above.
+            ("benchmark-running", mode) => {
+                self.benchmarks.running = Some(self.benchmarks.next_file());
+                self.benchmarks.running_mode = if mode == "quick" { ta_config::benchmark::Mode::Quick } else { ta_config::benchmark::Mode::Full };
+                self.elsewhere = Elsewhere::Shown;
+            }
             // The question closing the window asks with work under way (as if a mod downloaded).
             ("close", _) => {
                 self.pretend_at_risk = true;
@@ -1232,6 +1251,7 @@ impl LauncherApp {
             Action::SupcomWizardStop => self.stop_wizard(),
             Action::SupcomTabs => self.supcom_tabs(),
             Action::SupcomOffer(take) => self.take_supcom_offer(take),
+            Action::SupcomUpdateLater => self.put_away_supcom_update(),
             Action::SupcomPending(take) => self.take_supcom_pending(take),
             Action::ShowModReport(id) => self.mod_validation.selected = Some(id),
             Action::ValidateMod(id) => {
@@ -1243,12 +1263,9 @@ impl LauncherApp {
             Action::Play => self.play(&[]),
             Action::Benchmark => self.run_benchmark(ta_config::benchmark::Mode::Full),
             Action::QuickBenchmark => self.run_benchmark(ta_config::benchmark::Mode::Quick),
-            Action::ApplyRecommendation => {
-                if let Some(rec) = self.benchmarks.report().and_then(crate::benchmarks::recommendation) {
-                    rec.apply(&mut self.config.graphics, &mut self.config.gameplay.unit_limit);
-                    self.notify(ta_ui::i18n::tf("Recommended settings applied ({level} graphics): the next game starts with them", &[("level", &ta_ui::i18n::t(rec.level.label()))]), GREEN);
-                }
-            }
+            Action::ApplyRecommendation(file) => self.apply_recommendation(&file),
+            Action::UndoRecommendation => self.undo_recommendation(),
+            Action::StopBenchmark => self.stop_benchmark(),
             Action::PlayWith(args) => {
                 let was_running = self.game_running();
                 self.play(&args);
@@ -1689,6 +1706,38 @@ impl LauncherApp {
         }
     }
 
+    /// What keeps the game from starting now, as a press of PLAY is told it (marked for
+    /// translation): an install, a skin's or the map library's work, or a Supreme Commander
+    /// import, each of which replaces what the game would read. None: it can start.
+    pub(crate) fn start_waits_for(&self) -> Option<&'static str> {
+        use ta_ui::i18n::n;
+        // A queued installer may be about to publish a replacement. Do not start a
+        // reader while it is moving the previous install aside.
+        if self.installer.busy() {
+            Some(n("Wait for mod installations to finish before starting the game."))
+        } else if self.skins.selection_pending() {
+            Some(n("Wait for the current skin operation to finish, then try again."))
+        } else if self.maps.busy() {
+            Some(n("Wait for map operations to finish before starting the game."))
+        // (The pack of Supreme Commander's maps is replaced when they are made: not while the
+        // game reads it. Nor the factions' mod, the music's or the menus'.)
+        } else if self.supcom.importing() {
+            Some(n("Wait for the Supreme Commander maps being made, then start the game."))
+        } else if self.supcom.factions.importing() {
+            Some(n("Wait for the Supreme Commander factions being made, then start the game."))
+        } else if self.supcom.music.importing() {
+            Some(n("Wait for the Supreme Commander music being made, then start the game."))
+        } else if self.supcom.menus.importing() {
+            Some(n("Wait for the Supreme Commander menus being made, then start the game."))
+        // (Nor while the wizard's next part is about to start: it would be made under the game. A
+        // part only waiting, for the game to be found say, holds nothing up.)
+        } else if self.supcom.wizard.at_work() {
+            Some(n("Wait for the Supreme Commander imports being made, then start the game."))
+        } else {
+            None
+        }
+    }
+
     fn play(&mut self, extra: &[OsString]) {
         self.play_on(extra, None);
     }
@@ -1724,41 +1773,8 @@ impl LauncherApp {
             self.notify("The game is already running: close it to start another", AMBER);
             return;
         }
-        // A queued installer may be about to publish a replacement. Do not start a
-        // reader while it is moving the previous install aside.
-        if self.installer.busy() {
-            self.notify("Wait for mod installations to finish before starting the game.", AMBER);
-            return;
-        }
-        if self.skins.selection_pending() {
-            self.notify("Wait for the current skin operation to finish, then try again.", AMBER);
-            return;
-        }
-        if self.maps.busy() {
-            self.notify("Wait for map operations to finish before starting the game.", AMBER);
-            return;
-        }
-        // (The pack of Supreme Commander's maps is replaced when they are made: not while the game
-        // reads it. Nor the factions' mod.)
-        if self.supcom.importing() {
-            self.notify("Wait for the Supreme Commander maps being made, then start the game.", AMBER);
-            return;
-        }
-        if self.supcom.factions.importing() {
-            self.notify("Wait for the Supreme Commander factions being made, then start the game.", AMBER);
-            return;
-        }
-        if self.supcom.music.importing() {
-            self.notify("Wait for the Supreme Commander music being made, then start the game.", AMBER);
-            return;
-        }
-        if self.supcom.menus.importing() {
-            self.notify("Wait for the Supreme Commander menus being made, then start the game.", AMBER);
-            return;
-        }
-        // (Nor while the wizard's parts wait their turn: the next would be made under the game.)
-        if self.supcom.wizard.running() {
-            self.notify("Wait for the Supreme Commander imports being made, then start the game.", AMBER);
+        if let Some(why) = self.start_waits_for() {
+            self.notify(why, AMBER);
             return;
         }
         // The game reads config.toml when it starts, so write pending edits first.
@@ -1833,14 +1849,21 @@ impl LauncherApp {
         if self.game_running() || self.detection.install().is_none() {
             return;
         }
+        // (What keeps it from starting is said on the Benchmark page, where its buttons say it
+        // too: not in a notice, nor on the Play page.)
+        if let Some(why) = self.start_waits_for() {
+            self.benchmark_not_started(ta_ui::i18n::t(why).to_string());
+            return;
+        }
         if let Err(e) = std::fs::create_dir_all(&self.benchmarks.dir) {
-            self.notify(ta_ui::i18n::tf("Could not create {path}: {error}", &[("path", &self.benchmarks.dir.display()), ("error", &e)]), RED);
+            self.benchmark_not_started(ta_ui::i18n::tf("Could not create {path}: {error}", &[("path", &self.benchmarks.dir.display()), ("error", &e)]));
             return;
         }
         // (The game starts in its own folder: the report's path whole.)
         let file = self.benchmarks.next_file();
         let file = std::path::absolute(&file).unwrap_or(file);
         self.benchmarks.stopped = None;
+        self.benchmarks.not_started = false;
         self.play(&[OsString::from("--benchmark"), file.clone().into_os_string(), OsString::from("--benchmark-mode"), OsString::from(mode.name()), OsString::from("--no-mods")]);
         if self.game.is_running() {
             self.benchmarks.running = Some(file);
@@ -1849,6 +1872,32 @@ impl LauncherApp {
             if self.film.is_none() {
                 self.after_launch = Some(ta_config::OnPlay::Minimise);
             }
+        } else if !self.profiles.dialog_open() {
+            // (A start that failed says why on the Benchmark page, not on Play's. A commander to
+            // make first is asked for by the profile's dialog.)
+            let why = match &self.game {
+                GameState::Failed(why) => why.clone(),
+                _ => ta_ui::i18n::t("The game did not start.").to_string(),
+            };
+            self.benchmark_not_started(why);
+        }
+    }
+
+    /// The run asked for did not start: why, on the Benchmark page (where it was asked for, or
+    /// from the settings' OPTIMISE FOR THIS PC).
+    fn benchmark_not_started(&mut self, why: String) {
+        log::info!("benchmark: not started ({why})");
+        self.benchmarks.stopped = Some(why);
+        self.benchmarks.not_started = true;
+        self.page = Page::Benchmark;
+    }
+
+    /// STOP: the benchmark under way ended, the game it started closed at once (no report: the
+    /// Benchmark page says it was stopped).
+    fn stop_benchmark(&mut self) {
+        if self.benchmarks.running.is_some() && self.game.is_running() {
+            self.ending_game = true;
+            self.game.end();
         }
     }
 
@@ -2022,7 +2071,13 @@ impl LauncherApp {
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6))).show(ui, |ui| {
                 let rect = ui.max_rect();
                 ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                let profile_width = (rect.width() * 0.46).clamp(180.0, 250.0);
+                // The profile control as wide as its name and rank want (a share of the window at
+                // least), in the room the name, the music's control and PLAY leave it.
+                let play = if self.page != Page::Play && self.detection.install().is_some() { 92.0 + 12.0 } else { 0.0 };
+                let name = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0))).size().x;
+                let least = (rect.width() * 0.46).clamp(180.0, 250.0);
+                let room = rect.width() - (name + 70.0 + ui.spacing().item_spacing.x + 12.0) - play;
+                let profile_width = self.profile_widget_width(ui).clamp(least, room.max(least));
                 let profile_rect = Rect::from_min_max(pos2(rect.max.x - profile_width, rect.min.y), rect.max);
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
                 self.profile_widget(&mut profile);
@@ -2220,7 +2275,8 @@ impl LauncherApp {
         }
     }
 
-    /// The question when the window is closed with work at risk: KEEP OPEN or CLOSE ANYWAY.
+    /// The question when the window is closed with work at risk: CLOSE ANYWAY or KEEP OPEN (as
+    /// every question of the launcher's, what cannot be undone first, the way out last).
     fn close_dialog(&mut self, ctx: &egui::Context) {
         if !self.confirm_close {
             return;
@@ -2240,11 +2296,11 @@ impl LauncherApp {
             }
             ui.add_space(space::M);
             ui.horizontal(|ui| {
-                if ui.add(widgets::ActionButton::primary("KEEP OPEN")).clicked() {
-                    self.confirm_close = false;
-                }
                 if ui.add(widgets::ActionButton::danger("CLOSE ANYWAY")).clicked() {
                     close = true;
+                }
+                if ui.add(widgets::ActionButton::secondary("KEEP OPEN")).clicked() {
+                    self.confirm_close = false;
                 }
             });
         });
@@ -2478,6 +2534,10 @@ impl LauncherApp {
         let status = self.save_status_label();
         ui.horizontal_wrapped(|ui| {
             self.shortcuts_button(ui);
+            // (What the focused control is for, keys or a pad in use: the rest of the row, less
+            // what the settings' word takes when there is one; never wrapped under it.)
+            let room = ui.available_size_before_wrap().x * if status.is_some() { 0.55 } else { 1.0 } - 8.0;
+            self.focus_hint_ui(ui, room);
             let Some((label, color)) = status else { return };
             let mark = match &self.store.status {
                 SaveStatus::Failed(_) => '×', SaveStatus::Saved(_) if self.store.load_error.is_none() => '✓',
@@ -2594,7 +2654,11 @@ impl LauncherApp {
                 widgets::focus_ring(ui, &logo, logo_bounds.expand(3.0));
                 self.website_link(logo);
 
-                let profile_rect = Rect::from_min_max(pos2(band.max.x - 288.0, band.center().y - 26.0), pos2(band.max.x - 24.0, band.center().y + 26.0));
+                // The profile control as wide as its name and rank want, in the room between the
+                // logo and the music's control: 264 points at least.
+                let room = band.max.x - 24.0 - (logo_bounds.max.x + 32.0) - (84.0 + 16.0);
+                let width = self.profile_widget_width(ui).clamp(264.0, room.clamp(264.0, 440.0));
+                let profile_rect = Rect::from_min_max(pos2(band.max.x - 24.0 - width, band.center().y - 26.0), pos2(band.max.x - 24.0, band.center().y + 26.0));
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
                 self.profile_widget(&mut profile);
                 // The music, a click away.
@@ -3369,6 +3433,10 @@ impl eframe::App for LauncherApp {
         }
         self.ambient_frame = now;
         ta_ui::tooltip::set_pointer_clearance(&ctx, crate::cursor::tooltip_clearance(&ctx, &self.config));
+        // The hints follow the keyboard's focus here (the footer says what the focused control is
+        // for, the keys or a pad in use), disabled buttons taking the focus too.
+        ta_ui::tooltip::follow_focus(&ctx, true);
+        crate::pad::note_input(&ctx);
         ta_ui::seasonal::begin(&ctx, &self.config.launcher, self.config.gameplay.reduced_flashes);
         self.film_steps(&ctx);
         self.fit_to_screen(&ctx);
@@ -3383,6 +3451,7 @@ impl eframe::App for LauncherApp {
         self.choose_wanted_map();
         self.dropped_files(&ctx);
         self.shortcuts(&ctx);
+        self.find_anywhere(&ctx);
         // (Away from the Mods library: its screenshots on the whole window close, the preview the
         // player started or stopped is forgotten, and what only the library shows is let go.)
         if self.page != Page::Mods || self.mods_tab != ModsTab::Library {
@@ -3463,6 +3532,14 @@ impl eframe::App for LauncherApp {
             }
         }
         self.store.tick(&mut self.config, &ctx);
+        // (Steam's on-screen keyboard for the text field with the focus, in gamescope.)
+        if let Some(keyboard) = &mut self.steam_keyboard {
+            keyboard.frame(&ctx, |url| {
+                if let Err(error) = open::that_detached(url) {
+                    log::warn!("Steam's on-screen keyboard could not be asked for ({url}): {error}");
+                }
+            });
+        }
         // (A name being typed on the Settings page is not taken back half typed: it becomes
         // the profile's once the page is left, the game starts or the launcher closes.)
         if self.page != Page::Settings {
@@ -4296,7 +4373,7 @@ mod tests {
         Report {
             format: if first { 1 } else { 2 },
             content: if first { 0 } else { CONTENT },
-            version: "2.2.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
             when,
             effects,
             histogram: if first { Vec::new() } else { vec![900, 1400, 800, 120, 40, 10, 3] },
@@ -4351,7 +4428,10 @@ mod tests {
         let rec = app.benchmarks.report().unwrap().recommend();
         assert_eq!(rec.level, ta_config::Preset::Medium);
         let limit = app.config.gameplay.unit_limit;
-        app.push(Action::ApplyRecommendation);
+        let file = app.benchmarks.report_path().unwrap().to_path_buf();
+        // (The run's graphics card is the one the game last started on: its settings apply.)
+        app.config.graphics.gpu = app.benchmarks.report().unwrap().system.gpu.clone();
+        app.push(Action::ApplyRecommendation(file));
         frame(&ctx, &mut app, RawInput::default());
         assert!(rec.applied(&app.config.graphics, app.config.gameplay.unit_limit));
         assert_eq!(app.config.graphics.preset, ta_config::Preset::Medium);
@@ -5805,9 +5885,18 @@ name = \"{}\"
         app.installer.stages.insert("updating-mod".into(), crate::getmods::Stage::Queued);
         app.config.mods.enabled = vec!["escalation".into(), "my-addon".into()];
         for action in [Action::Play, Action::PlayWith(vec!["--open-skirmish".into()]), Action::Benchmark, Action::QuickBenchmark, Action::PlayMod("totalmayhem".into())] {
+            let benchmark = matches!(action, Action::Benchmark | Action::QuickBenchmark);
+            app.notice = None;
+            app.notices.clear();
             app.apply(action, &eframe::Frame::_new_kittest());
             assert!(matches!(app.game, GameState::Idle), "no child may read files during replacement");
-            assert!(app.last_notice().is_some_and(|notice| notice.text.contains("Wait for mod installations")));
+            // (The benchmark's own page says why, where its buttons say it too.)
+            if benchmark {
+                assert!(app.benchmarks.not_started && app.benchmarks.stopped.as_deref().is_some_and(|why| why.contains("Wait for mod installations")));
+                assert_eq!(app.page, Page::Benchmark);
+            } else {
+                assert!(app.last_notice().is_some_and(|notice| notice.text.contains("Wait for mod installations")));
+            }
             assert!(app.benchmarks.running.is_none());
             // (The card's PLAY turns its mod on for its game: refused, the order stays as it was.)
             assert_eq!(app.config.mods.enabled, ["escalation", "my-addon"]);
@@ -5883,12 +5972,20 @@ name = \"{}\"
         app.store.path = blocked.join("config.toml");
         app.config.audio.master = 0.17;
         for action in [Action::Play, Action::PlayWith(vec!["--open-skirmish".into()]), Action::Benchmark] {
+            let benchmark = matches!(action, Action::Benchmark);
             app.page = Page::Benchmark;
             app.push(action);
             frame(&ctx, &mut app, RawInput::default());
             assert!(matches!(&app.game, GameState::Failed(message) if message.contains("Retry")), "{:?}", app.game);
             assert!(matches!(app.store.status, SaveStatus::Failed(_)), "the save error stays actionable");
-            assert_eq!(app.page, Page::Play, "the persistent explanation is visible from every launch route");
+            // (The benchmark's start that failed stays on its page, saying why; the others go to
+            // Play's, where it is said.)
+            if benchmark {
+                assert_eq!(app.page, Page::Benchmark, "a benchmark that did not start says so on its page");
+                assert!(app.benchmarks.not_started && app.benchmarks.stopped.as_deref().is_some_and(|why| why.contains("Retry")));
+            } else {
+                assert_eq!(app.page, Page::Play, "the persistent explanation is visible from every launch route");
+            }
             assert!(app.launching.is_none() && app.after_launch.is_none() && app.benchmarks.running.is_none());
             assert_eq!(app.config.audio.master, 0.17);
         }

@@ -1019,7 +1019,9 @@ impl Menu {
         self.saves_checked = None;
     }
 
-    fn load_record(&mut self, path: std::path::PathBuf) {
+    /// Reads a saved game or replay off the interface's thread, to be opened (or asked about) as
+    /// it comes: from its page, and WATCH in the commander's dossier.
+    pub(crate) fn load_record(&mut self, path: std::path::PathBuf) {
         if self.record_loading.is_some() { return; }
         let (send, receive) = std::sync::mpsc::channel();
         self.record_loading = Some(receive);
