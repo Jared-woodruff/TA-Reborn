@@ -405,6 +405,19 @@ bebeğim" (the mercenary), or a following noun carries it ("{unit} kaybı", "{un
 | EVENTS (its event log) / Nothing yet. / LOOK (a 44 px tag button) | OLAYLAR / Henüz bir şey yok. / BAK |
 | Click: look · Right-click: send the selection · Alt+click: ping | Tık: bak · Sağ tık: seçimi gönder · Alt+tık: işaret ver (ping: işaret ver, as "haritada işaret verdi") |
 | {key} opens… (the companion's key) | "{key} tuşu … açar" |
+| COMPANION DISPLAY (the option: which display it fills) / Display {number} / {display} (not connected) | YARDIMCI MONİTÖR (under YARDIMCI EKRAN) / Monitör {number} / {display} (bağlı değil) |
+| the menu card's captions KEY / DISPLAY / EVERY BATTLE | TUŞ / EKRAN / HER SAVAŞTA |
+| switches under the map METAL / SIGHT / RANGES / WHOLE MAP | METAL / GÖRÜŞ / MENZİLLER / TÜM HARİTA |
+| the map's legend (lower case) | birim, inşaatçı, uçak, gemi, bina, fabrika, savunma, radar teması, görüş dışında, hiç görülmemiş, radar menzili, metal, enkaz, son görülme |
+| the map's controls: Drag / Right-click: send / Right-drag: line up / Wheel: zoom / Double-click | Sürükle: seç / Sağ tık: gönder / Sağ tuşla sürükle: çizgi boyunca diz / Tekerlek: yakınlaştır / Çift tık |
+| economy chips BATTLE / 3 MIN; SPENDING MOST | SAVAŞ / 3 DK; EN ÇOK HARCAYAN |
+| a factory's row IDLE / UPGRADING / STALLED (its build going nowhere for lack of resources) | BOŞTA / YÜKSELTİLİYOR (as GÜNCELLENİYOR) / TIKANDI (as "üretim tıkandı"; not TAKILDI, which also reads as installed) |
+| SHARE / GIVE, GIVE {n} (the allies' plate) | PAYLAŞ / VER, VER {n} (as "Seçili birimi ver") |
+| the caster's console (watching): REPLAY / LIVE / SEE ALL / FOLLOW / CAST | TEKRAR / CANLI / HER ŞEY (as "Görüş: her şey") / TAKİP ET / YAYIN (as "Yayın görünümü") |
+| its tabs PRODUCTION / MOMENTS / ACTION; SEEK (jumps to a big moment) / LOOK | ÜRETİM / ANLAR / AKSİYON; GİT (not ATLA, which is skip: GİRİŞİ ATLA) / BAK |
+| FIGHTS NOW / KILLS / notable kills | ÇATIŞMALAR / İMHA / önemli imhalar |
+| YOUR TEAM'S EYES / Vision: your team / see through a player's eyes | TAKIMININ GÖZÜNDEN / Görüş: takımın / oyuncunun gözünden bakmak |
+| Figures hidden (an enemy's card, to a beaten player) | Veriler gizli |
 
 ## The benchmark's scenes and tests (`benchmark.rs`, `pages/benchmark.rs`, `ta_ui/benchmark.rs`)
 

@@ -476,6 +476,28 @@ renderings: a hint's action is 화면 이동 (as 두 번 누르면 화면 이동
 | {count} more (rows that do not fit: factories, players) | 외 {count}개 |
 | Idle constructors: {count} | 대기 건설 유닛: {count} |
 | Its key (Alt+C) | 단축키(Alt+C) |
+| COMPANION DISPLAY (the option: which monitor it fills) / AUTOMATIC | 보조 화면 모니터 / 자동 (in sentences '자동') |
+| Display {number} (a monitor, as Windows numbers them) / {display} (not connected) | 디스플레이 {number} / {display} (연결 안 됨) |
+| the menu card's KEY / DISPLAY / EVERY BATTLE | 단축키 / 디스플레이 / 모든 전투 |
+| Options, INTERFACE: COMPANION SCREEN (where a setting is) | 옵션 · 인터페이스: 보조 화면 |
+| map switches METAL / SIGHT / RANGES / WHOLE MAP | 금속 / 시야 / 사거리 표시 / 전체 맵 |
+| the map's legend: unit, constructor, aircraft, ship, building, factory, defence | 유닛, 건설 유닛, 항공기, 함선, 건물, 공장, 방어 시설 |
+| the legend: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | 레이더 신호 (as the minimap's help), 시야 밖, 미탐색, 레이더 범위, 금속, 잔해, 마지막 목격 |
+| the map's controls line: Middle-drag: move the view / Right-drag: line up | 가운데 버튼 드래그: 맵 이동 (the companion map's own view; 화면 이동 is the battle's camera going there) / 우클릭 드래그: 대형 펼치기 |
+| economy chart switches BATTLE / 3 MIN / SPENDING MOST | 전투 / 3분 / 지출 상위 |
+| STALLED (a factory's build going nowhere) / UPGRADING | 자원 부족 (the store's STALLING stays 부족) / 업그레이드 중 |
+| with nothing to build (a factory) | 생산할 것이 없습니다 (as the coach's 생산할 것이 없는 공장) |
+| SHARE / GIVE / GIVE {n} (the allies' plate) | 공유 / 주기 / {n}기 주기 (as Give the {n} selected units 선택한 유닛 {n}기 주기) |
+| factories counted (the production tab) | 개: 공장 {n}개 가동 중, 공장 {n}개, {idle}개 대기 |
+| the caster's console: REPLAY / LIVE / FOLLOW / CAST | 리플레이 / 실시간 / 따라가기 / 중계 (as Cast view 중계 화면) |
+| SEE ALL (no fog of war) | 전체 시야 (as Vision: everything 시야: 전체; not 전체 보기, which is FRAME MAP) |
+| tabs PRODUCTION / MOMENTS / ACTION | 생산 / 주요 장면 (as the replay's big moments) / 전황 |
+| SEEK (jump to a moment) / FIGHTS NOW / KILLS / ARMY | 이동 / 현재 교전 / 격파 / 군대 |
+| notable kills | 주요 격파 (as the cast's tooltip) |
+| YOUR TEAM'S EYES / Vision: your team (a beaten player watching the team) | 우리 팀의 시야 / 시야: 우리 팀 |
+| Figures hidden (an enemy's, to a beaten player) | 수치 비공개 |
+| see through a player's eyes | 그 플레이어의 시야로 보기 |
+| Look there / Look at the fight / Look where it fell (LOOK's tips) | 해당 위치 보기 / 교전 현장 보기 / 파괴된 곳 보기 |
 
 ## The benchmark's eight scenes and two tests (`ta_ui/src/benchmark.rs`, `pages/benchmark.rs`, the game's plate)
 

@@ -442,6 +442,31 @@ plural, como en la vista de retransmisión: "Unidades: {count}", "Bajas: {count}
 | ping (Alt+click on the map) / send the selection | marcar / enviar la selección |
 | Idle constructors: {count} / {count} more | Constructores sin tarea: {count} / {count} más |
 
+Las palabras posteriores de la página (`companion/`, `companion_map.rs`, `companion_watch.rs`,
+`companion_cards.rs`). La leyenda del mapa va en minúscula. Las pistas de una fila de fábricas nombran
+«la fábrica» en vez de concordar un pronombre con {name}; "{unit} destroyed" es "destrucción de {unit}",
+sin concordancia, como en las transmisiones. La ficha de un jugador: «ficha» («mapa» ya es el mapa).
+
+| English | Español |
+|---|---|
+| COMPANION DISPLAY (la opción: qué monitor ocupa) | MONITOR AUXILIAR (junto a PANTALLA AUXILIAR) |
+| Display {number} (un monitor, como lo numera Windows) / (not connected) | Pantalla {number} (como la configuración de pantalla de Windows y el rótulo PANTALLA) / (sin conexión: sin concordancia con {display}) |
+| KEY / DISPLAY / EVERY BATTLE (rótulos de la tarjeta del menú) | TECLA / PANTALLA / CADA BATALLA |
+| WHOLE MAP (interruptor) / METAL, SIGHT, RANGES | MAPA ENTERO / METAL, VISIÓN, ALCANCES |
+| leyenda: unit, constructor, aircraft, ship, building, factory, defence | unidad, constructor, aeronave, barco, edificio, fábrica, defensa |
+| leyenda: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | contacto de radar, fuera de vista, nunca visto, alcance del radar, metal, restos, visto antes |
+| Drag: select / Right-drag: line up (una línea de formación) / Middle-drag: move the view / Wheel: zoom | Arrastrar: seleccionar / Arrastrar (derecho): alinear / Arrastrar (central): mover la vista / Rueda: zoom |
+| 3 MIN / BATTLE (el periodo de los gráficos) / SPENDING MOST | 3 MIN / BATALLA / MAYOR GASTO |
+| STALLED (la construcción de una fábrica, sin recursos) / UPGRADING (una fábrica) | ESTANCADA (la producción, la fábrica) / MEJORANDO |
+| with nothing to build / making {unit} (una fábrica) | sin nada que construir / produciendo {unit} (como "Produciendo: {name}") |
+| GIVE / GIVE {n} (unidades a un aliado) / them (el aliado, en sus pistas) | DAR / DAR {n} / le ("Envíale", "dárselas") |
+| figures (las cifras de un jugador) / Figures hidden | cifras / Cifras ocultas |
+| consola del comentarista: REPLAY / LIVE / SEE ALL / FOLLOW / CAST | REPETICIÓN / EN VIVO / VER TODO / SEGUIR / RETRANSMISIÓN (como Vista de retransmisión) |
+| pestañas PRODUCTION / MOMENTS / ACTION; FIGHTS NOW / KILLS | PRODUCCIÓN / MOMENTOS (grandes momentos) / ACCIÓN; COMBATES AHORA / BAJAS |
+| SEEK (salta a un gran momento; botón de 46 px junto a VER) | IR ("Ir a unos segundos antes del momento") |
+| see through a player's eyes / YOUR TEAM'S EYES / Vision: your team | ver lo que ve un jugador / VISIÓN DE TU EQUIPO / Visión: tu equipo |
+| at work (fábricas) / Nothing being built | en marcha / Nada en construcción |
+
 ## La prueba de rendimiento: escenas y prueba de efectos (`benchmark.rs`)
 
 Ocho escenas y dos pruebas (de ajustes y de efectos). «run» sigue siendo «prueba». Los nombres de

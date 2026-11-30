@@ -414,6 +414,24 @@ After the caption ЮНИТЫ the name stands as a genitive ("юниты TA Rebor
 | {count} kills (a player's card, 220 px at the narrowest) | Уничт.: {count} (as УНИЧТ. {n}); units: Юнитов: {count} |
 | Idle constructors: {count} (beside ДАЛЕЕ) | Строители без дела: {count} (as the factories' БЕЗ ДЕЛА tag above it) |
 | EVENTS / Nothing yet. / {count} more | СОБЫТИЯ / Пока ничего. / ещё {count} |
+| COMPANION DISPLAY (the option: the display it fills) / Display {number} / {display} (not connected) | МОНИТОР КОМПАНЬОНА / Монитор {number} (монитор, as второй монитор; Windows' own word is дисплей) / {display} (не подключён) |
+| the menu card's captions KEY / DISPLAY / EVERY BATTLE | КЛАВИША / ЭКРАН (the shared key: the settings category) / В КАЖДОЙ БИТВЕ ("С началом битвы открывается на этом мониторе") |
+| the map's switches WHOLE MAP / RANGES / SIGHT / METAL | ВСЯ КАРТА / ДАЛЬНОСТИ / ОБЗОР / МЕТАЛЛ |
+| the map's legend (lower case, beside each mark) | юнит, строитель, авиация, корабль, здание, завод, оборона; радарная цель (as "Атакует радарную цель"; the hover card: Радарная цель), вне обзора, не разведано (never seen), зона радара, металл, обломки, замечено ранее (last seen: an enemy building's remembered mark) |
+| the map's controls line | Щелчок: показать · Протяжка: выбрать · Щелчок ПКМ: отправить · Протяжка ПКМ: выстроить в линию · Колесо: масштаб · Протяжка СКМ: сдвинуть вид · Двойной щелчок: вся карта · Alt+щелчок: отметить точку |
+| the charts' span 3 MIN / BATTLE / a reading (every thirty seconds) | 3 МИН / БИТВА / замер |
+| SPENDING MOST (the units spending the most) | ГЛАВНЫЕ РАСХОДЫ; a row's tip "{name}: общий расход — …" (one unit or several) |
+| a factory row's STALLED / UPGRADING (beside БЕЗ ДЕЛА) | НЕХВАТКА (as the economy's STALLING; red where the time would be) / МОДЕРНИЗАЦИЯ ("{name}: модернизируется") |
+| SHARE / GIVE (the allies' plate, side by side) | ПЕРЕДАТЬ / ОТДАТЬ ("ОТДАТЬ {n}"): two verbs, so the buttons differ |
+| watching's lines about a player | "{player}: Командир под атакой", "{player}: под атакой", "{player} теряет {unit}" (as "{player} теряет Командира"; nothing agrees with {unit}) |
+| caster's console: REPLAY / LIVE / SPECTATING / YOUR TEAM'S EYES | ПОВТОР / ИДЁТ / НАБЛЮДЕНИЕ / ГЛАЗАМИ КОМАНДЫ (a beaten player watching their team; the vision menu: "Обзор: ваша команда") |
+| the console's chips SEE ALL / FOLLOW / CAST | ВИДЕТЬ ВСЁ / СЛЕДОВАТЬ / ТРАНСЛЯЦИЯ (as "Режим трансляции") |
+| tabs PRODUCTION / MOMENTS / ACTION; ACTION's sections FIGHTS NOW / KILLS | ПРОИЗВОДСТВО / МОМЕНТЫ / БОИ; ИДУТ БОИ / УНИЧТОЖЕНО |
+| SEEK (a moment's 46 px button, as LOOK's ПОКАЗ.) | ПЕРЕХ. (ПЕРЕЙТИ measures 45.8 px, the whole button); the tip: "Перемотать на несколько секунд до этого момента" (перемотка, as the film's) |
+| a player's card: ARMY / Figures hidden / see through their eyes | АРМИЯ / Данные скрыты / смотреть глазами игрока ("Вы смотрите глазами этого игрока") |
+| counts on the console | "1 юнит" / "Юнитов: {count}" (as 1 ТРЕК / ТРЕКОВ: {n}); "1 завод в работе" / "Заводов в работе: {n}" / "Заводов: {n}, без дела: {idle}"; "Стреляет 1 юнит" / "Стреляющих юнитов: {n}"; the cast bar's UNIT / KILL after a figure: ЮНИТ / УНИЧТОЖЕН (as KILLS: УНИЧТОЖЕНО) |
+| notable kills / Look where it fell / Look there | важные уничтожения / Показать место гибели (no gender for the unit) / Показать это место |
+| CAMPAIGN MISSION (the page's title) | МИССИЯ КАМПАНИИ |
 
 ## The benchmark's eight scenes and two tests (`benchmark.rs`, `pages/benchmark.rs`, `ta_ui/src/benchmark.rs`)
 

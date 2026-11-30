@@ -482,6 +482,32 @@ number: "Einheiten: {count}", "Abschüsse: {count}".
 | LOOK (a 44 px tag on an attack's row: the view goes there) | ZEIGEN |
 | Click: look / Right-click: send the selection / Alt+click: ping (on the map) | Klick: hinschauen / Rechtsklick: Auswahl hinschicken / Alt+Klick: Stelle markieren |
 
+The page's later words (`companion/`, `companion_map.rs`, `companion_watch.rs`, `companion_cards.rs`).
+The map's legend keeps German capitals on its nouns (Einheit, Radarkontakt), lower case on the rest
+(außer Sicht, nie gesehen, zuletzt gesehen). A player's card is "ein Spieler" in the tips ("Ein Klick
+auf einen Spieler"): Karte would read as the map beside it. A factory row's tips go without a pronoun
+for {name} ("Klicken zum Auswählen und Hinschauen"), as a unit's name has no known gender.
+
+| English | Deutsch |
+|---|---|
+| COMPANION DISPLAY (the option: which monitor it fills) | BEGLEITMONITOR |
+| Display {number} (a monitor, as Windows numbers it) / (not connected) | Anzeige {number} (as Windows' own display settings, and the card's ANZEIGE) / (nicht verbunden) |
+| KEY / DISPLAY / EVERY BATTLE (the menu card's captions) | TASTE / ANZEIGE / JEDE SCHLACHT |
+| WHOLE MAP (switch) / METAL, SIGHT, RANGES | GANZE KARTE / METALL, SICHT, REICHWEITEN |
+| legend: unit, constructor, aircraft, ship, building, factory, defence | Einheit, Konstrukteur, Flugzeug, Schiff, Gebäude, Fabrik, Abwehr |
+| legend: radar contact, out of sight, never seen, radar's reach, metal, wreck, last seen | Radarkontakt, außer Sicht, nie gesehen, Radarreichweite, Metall, Wrack, zuletzt gesehen |
+| Drag: select / Right-drag: line up (a formation line) / Middle-drag: move the view / Wheel: zoom | Ziehen: auswählen / Rechts-Ziehen: aufreihen / Mittel-Ziehen: Ansicht verschieben / Mausrad: zoomen |
+| 3 MIN / BATTLE (the charts' span) / SPENDING MOST | 3 MIN. (as -2 Min.) / KAMPF / HÖCHSTE AUSGABEN |
+| STALLED (a factory's build, short of resources) / UPGRADING (a factory) | STOCKT / AUFRÜSTUNG |
+| with nothing to build (an idle factory) | ohne Bauauftrag |
+| GIVE / GIVE {n} (units to an ally) / them (the ally, in its tips) | GEBEN / GEBEN {n} / dem Verbündeten |
+| figures (a player's numbers) / Figures hidden | Werte / Werte verborgen |
+| caster's console: REPLAY / LIVE / SEE ALL / FOLLOW / CAST | REPLAY / LIVE / VOLLSICHT (full view, as a Vollsicht-Kabine) / FOLGEN / ÜBERTRAGUNG (as Übertragungsansicht) |
+| tabs PRODUCTION / MOMENTS / ACTION; FIGHTS NOW / KILLS | PRODUKTION / MOMENTE (große Momente) / ACTION; KÄMPFE JETZT / ABSCHÜSSE |
+| SEEK (jumps to a big moment) | SPULEN (as "Replay wird auf {time} gespult") |
+| see through a player's eyes / YOUR TEAM'S EYES / Vision: your team | sehen, was ein Spieler sieht / SICHT DEINES TEAMS / Sicht: dein Team |
+| at work (factories) / Nothing being built | in Betrieb / Nichts im Bau |
+
 ## The benchmark's scenes and effects test (`crates/ta_ui/src/benchmark.rs`, `apps/ta_game/src/benchmark.rs`, `pages/benchmark.rs`)
 
 The graphics level stays in capitals wherever it is named, as the settings test's loading card
