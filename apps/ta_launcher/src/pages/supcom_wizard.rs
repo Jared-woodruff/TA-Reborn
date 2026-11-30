@@ -61,10 +61,14 @@ struct Footer {
     in_hand: Option<Tab>,
     stopping: bool,
     installing: bool,
-    /// The factions or the maps were made: PLAY starts a skirmish's setup.
+    /// The factions or the maps were made: PLAY starts a skirmish's setup, on one of the maps
+    /// made where there are some (its name, as the game lists it).
     skirmish: bool,
+    map: Option<String>,
     /// Why PLAY cannot be pressed now.
     play: Option<&'static str>,
+    /// UPDATE ALL's import held until the game is found: nothing to stop.
+    awaiting: bool,
 }
 
 impl LauncherApp {
@@ -107,7 +111,7 @@ impl LauncherApp {
         ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             match step {
-                Step::Game => self.wizard_game(ui, actions),
+                Step::Game => self.wizard_game(ui, actions, room),
                 Step::Choose => self.wizard_choose(ui, actions),
                 Step::Import | Step::Done => self.wizard_parts(ui, actions),
             }
@@ -115,36 +119,67 @@ impl LauncherApp {
     }
 
     /// The game's step: what the wizard does, and the copy of the game found (with CHANGE
-    /// FOLDER…), or what is needed without one.
-    fn wizard_game(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+    /// FOLDER…), or what is needed without one; with the game, a tile for each part, as tall as
+    /// the step's `room` leaves them.
+    fn wizard_game(&mut self, ui: &mut Ui, actions: &mut Vec<Action>, room: f32) {
+        let top = ui.cursor().min.y;
         ui.add(egui::Label::new(RichText::new(t("Supreme Commander: Forged Alliance's factions, maps, soundtrack and look for the menus, made into TA Reborn's from your own copy of the game: one after another, each into a mod of its own, turned on once made.")).color(TEXT)).wrap());
         ui.add_space(space::S);
         self.supcom_source_of(ui, actions, Tab::Maps, false);
         // (What it makes of the copy found, a picture of each part.)
         if self.supcom.game_at(Tab::Maps).is_some_and(|game| game.is_some()) {
             ui.add_space(space::L);
-            self.part_tiles(ui);
+            let left = room - (ui.cursor().min.y - top) - space::S;
+            self.part_tiles(ui, left);
         }
     }
 
-    /// The four parts side by side, each a picture of what it makes over its name: the factions'
-    /// commanders, a map, a loudspeaker for the music, one of the menus' pictures.
-    fn part_tiles(&mut self, ui: &mut Ui) {
+    /// The four parts side by side, each a picture of what it makes over its name and what it
+    /// makes of this copy: the factions' commanders on their colours, the music's sound, one of
+    /// the menus' pictures, a map. The pictures fill the `room` there is, from 4:3 to 3:4.
+    fn part_tiles(&mut self, ui: &mut Ui, room: f32) {
         let gap = 12.0;
         let width = ((ui.available_width() - gap * 3.0) / 4.0).floor().max(40.0);
-        let height = (width * 0.75).round();
+        let words: Vec<String> = ORDER.iter().map(|&tab| self.tile_words(tab)).collect();
+        let name = widgets::galley(ui, RichText::new("FACTIONS").font(strong(12.5))).size().y;
+        let below = words.iter().map(|w| widgets::wrapped_galley(ui, RichText::new(w).font(body(12.0)), width).size().y).fold(0.0, f32::max) + name + 2.0 * 6.0;
+        let height = (room - below).clamp((width * 0.75).round(), (width * 4.0 / 3.0).round()).round();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for tab in ORDER {
+            for (tab, words) in ORDER.into_iter().zip(words) {
                 ui.vertical(|ui| {
                     ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 6.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
                     self.paint_tile(ui, rect, tab);
                     ui.label(RichText::new(t(tab.label())).font(strong(12.5)).color(TEXT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                    if !words.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(words).font(body(12.0)).color(STEEL)).wrap());
+                    }
                 });
             }
         });
+    }
+
+    /// What the part `tab` makes of the copy found, in a few words under its tile (none before its
+    /// look is in).
+    fn tile_words(&self, tab: Tab) -> String {
+        match tab {
+            Tab::Factions => self.supcom.factions.found().filter(|found| !found.factions.is_empty()).map(|found| {
+                let units: usize = found.factions.iter().map(|e| e.units()).sum();
+                tf("{n} factions, {units} units", &[("n", &found.factions.len()), ("units", &ta_ui::i18n::grouped(units as u64))])
+            }),
+            Tab::Music => self.supcom.music.found().filter(|found| !found.tracks.is_empty()).map(|found| {
+                tf("{n} tracks, {minutes} minutes", &[("n", &found.tracks.len()), ("minutes", &((found.seconds() / 60.0).round() as u64))])
+            }),
+            Tab::Menus => self.supcom.menus.found().and_then(|found| found.contents.as_ref().map(|c| {
+                tf("Its colours, {pictures} pictures and {sounds} sounds", &[("pictures", &c.pictures.len()), ("sounds", &c.sounds.len())])
+            })),
+            Tab::Maps => self.supcom.found().map(|found| found.maps.iter().filter(|e| !e.players_own).count()).filter(|n| *n > 0).map(|n| {
+                tf("{n} skirmish maps", &[("n", &n)])
+            }),
+        }
+        .unwrap_or_default()
     }
 
     /// A part's tile: its picture (cut to the tile's shape), on a dark plate until it is read.
@@ -154,15 +189,20 @@ impl LauncherApp {
         painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(120));
         match tab {
             Tab::Factions => {
-                // (The four commanders in a row.)
+                // (A quarter of the tile each faction's: its colour, deepening down, under its
+                // commander, the game's own picture of it.)
                 let sides: Vec<&'static str> = self.supcom.factions.found().map(|found| found.factions.iter().map(|e| e.side()).collect()).unwrap_or_default();
-                let count = sides.len().max(1) as f32;
-                let side = ((rect.width() - 8.0 - 4.0 * (count - 1.0)) / count).min(rect.height() - 8.0).max(1.0);
-                let left = rect.center().x - (side * count + 4.0 * (count - 1.0)) / 2.0;
-                for (i, name) in sides.into_iter().enumerate() {
+                let (w, h) = ((rect.width() - 2.0) / 2.0, (rect.height() - 2.0) / 2.0);
+                for (i, name) in sides.into_iter().take(4).enumerate() {
+                    let cell = egui::Rect::from_min_size(rect.min + vec2((i % 2) as f32 * (w + 2.0), (i / 2) as f32 * (h + 2.0)), vec2(w, h));
+                    let colour = faction_colour(name);
+                    widgets::gradient_v(&painter, cell, colour.gamma_multiply(0.8), colour.gamma_multiply(0.1));
+                    widgets::soft_glow(&painter, cell.center(), w.min(h) * 0.25, w.min(h) * 0.7, colour.gamma_multiply(0.45));
                     if let Some(texture) = self.supcom.factions.texture(&ctx, name) {
-                        let at = egui::Rect::from_min_size(egui::pos2(left + i as f32 * (side + 4.0), rect.center().y - side / 2.0), vec2(side, side));
+                        let side = (w.min(h) * 0.78).floor();
+                        let at = egui::Rect::from_center_size(cell.center(), vec2(side, side));
                         painter.image(texture.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                        painter.rect_stroke(at, CornerRadius::same(1), Stroke::new(1.0, colour.gamma_multiply(0.9)), egui::StrokeKind::Outside);
                     }
                 }
             }
@@ -175,7 +215,7 @@ impl LauncherApp {
                     painter.image(texture.id(), rect, cover(&texture, rect), Color32::WHITE);
                 }
             }
-            Tab::Music => widgets::paint_glyph(&painter, Glyph::Speaker, rect.center(), rect.height() / 28.0, STEEL),
+            Tab::Music => paint_sound(&painter, rect),
             Tab::Menus => {
                 let first = self.supcom.menus.found().and_then(|found| found.contents.as_ref().and_then(|c| c.pictures.first().copied()));
                 if let Some(texture) = first.and_then(|name| self.supcom.menus.texture(&ctx, name)) {
@@ -240,7 +280,12 @@ impl LauncherApp {
             Choice::Make { detail, .. } if blocked.is_some() => (vec![(detail.as_str(), TEXT), (blocked.unwrap_or_default(), AMBER)], blocked),
             Choice::Make { detail, bytes, seconds, .. } => {
                 estimate = tf("About {size} on the disk, {time} to make", &[("size", &supcom::size_text(*bytes)), ("time", &supcom::time_text(*seconds))]);
-                (vec![(detail.as_str(), TEXT), (estimate.as_str(), STEEL)], None)
+                let mut lines = vec![(detail.as_str(), TEXT), (estimate.as_str(), STEEL)];
+                // (What it switches in the settings once made, said before it is.)
+                if let Some(switch) = self.part_switches(tab) {
+                    lines.push((switch, SKY));
+                }
+                (lines, None)
             }
         };
         let makeable = held.is_none();
@@ -288,14 +333,36 @@ impl LauncherApp {
             (false, _) => t("Each part ticked is made in turn, into a mod of its own, turned on once made."),
         };
         ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
-        let waiting_for_game = !done && self.supcom.wizard.next().is_some_and(|tab| self.supcom.game_at(tab) == Some(None));
+        // (UPDATE ALL held until the game is found: what is needed, each part waiting for it.)
+        let awaiting = self.supcom.wizard.awaiting_game;
+        let waiting_for_game = !done && (awaiting || self.supcom.wizard.next().is_some_and(|tab| self.supcom.game_at(tab) == Some(None)));
         if waiting_for_game {
             ui.add_space(space::XS);
             self.supcom_source_of(ui, actions, Tab::Maps, false);
         }
+        // (Under way: which part of how many is in hand, and what all of them take.)
+        if !done && !awaiting {
+            let in_hand = self.supcom.wizard.part_number().zip(self.supcom.wizard.in_hand());
+            let total = self.wizard_total();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(((n, count), tab)) = in_hand {
+                    ui.label(RichText::new(tf("Making part {n} of {count}: {part}.", &[("n", &n), ("count", &count), ("part", &t(tab.part()))])).color(TEXT));
+                }
+                if let Some((bytes, seconds)) = total {
+                    ui.label(RichText::new(tf("In all: about {size} on the disk, and {time} to make.", &[("size", &supcom::size_text(bytes)), ("time", &supcom::time_text(seconds))])).color(STEEL));
+                }
+            });
+        }
         ui.add_space(space::XS);
         let stopping = self.supcom.wizard.stopping;
-        for part in self.supcom.wizard.parts.clone() {
+        let parts: Vec<Part> = if awaiting {
+            let why = self.wizard_game_why().unwrap_or_default();
+            self.supcom.wizard.offered.iter().map(|&tab| Part { tab, fate: Fate::Waiting(Some(why.clone())), estimate: None }).collect()
+        } else {
+            self.supcom.wizard.parts.clone()
+        };
+        for part in parts {
             self.part_line(ui, &part, stopping);
         }
         if done {
@@ -343,6 +410,29 @@ impl LauncherApp {
         });
     }
 
+    /// What the import's parts take in all, about (bytes on the disk, seconds to make): each
+    /// started as its choice was then, each still waiting as its choice is now; none where none
+    /// is known.
+    fn wizard_total(&self) -> Option<(u64, u64)> {
+        let mut known = false;
+        let (mut bytes, mut seconds) = (0u64, 0u64);
+        for part in &self.supcom.wizard.parts {
+            let estimate = match (&part.fate, part.estimate) {
+                (Fate::Failed(_) | Fate::Left, _) => None,
+                (_, Some(estimate)) => Some(estimate),
+                (Fate::Waiting(_), None) => match self.wizard_choice(part.tab) {
+                    Choice::Make { bytes, seconds, .. } => Some((bytes, seconds)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((b, s)) = estimate {
+                (known, bytes, seconds) = (true, bytes + b, seconds + s);
+            }
+        }
+        known.then_some((bytes, seconds))
+    }
+
     /// What the wizard's footer shows.
     fn wizard_footer_state(&self) -> Footer {
         let wizard = &self.supcom.wizard;
@@ -350,6 +440,7 @@ impl LauncherApp {
         let why = match wizard.step {
             Step::Game => self.wizard_game_why(),
             Step::Choose => self.wizard_import_why(),
+            Step::Import if wizard.awaiting_game => self.wizard_game_why(),
             Step::Import | Step::Done => None,
         };
         let made = |tab: Tab| wizard.fate(tab).is_some_and(|f| matches!(f, Fate::Ended { went: Went::Well | Went::Partly, .. }));
@@ -368,8 +459,20 @@ impl LauncherApp {
             stopping: wizard.stopping,
             installing: in_hand.is_some_and(|tab| self.supcom.progress_at(tab).phase == Phase::Installing),
             skirmish: made(Tab::Factions) || made(Tab::Maps),
+            map: made(Tab::Maps).then(|| self.map_made()).flatten(),
             play,
+            awaiting: wizard.awaiting_game,
         }
+    }
+
+    /// A map the maps' part made, by its name as the game lists it: Seton's Clutch where it is
+    /// one of them, else the first.
+    fn map_made(&self) -> Option<String> {
+        let made = &self.supcom.outcome.as_ref()?.made;
+        let found = self.supcom.found()?;
+        let entries: Vec<&supcom::Entry> = found.maps.iter().filter(|e| e.folder.file_name().is_some_and(|f| made.iter().any(|m| f.to_string_lossy().eq_ignore_ascii_case(m)))).collect();
+        let entry = entries.iter().find(|e| e.folder.file_name().is_some_and(|f| f.eq_ignore_ascii_case("SCMP_009"))).or(entries.first())?;
+        Some(ta_supcom::convert::stem(&entry.scenario, entry.players_own))
     }
 
     /// Why NEXT cannot be pressed on the game's step: the game being looked for, or not found.
@@ -383,16 +486,36 @@ impl LauncherApp {
         }
     }
 
-    /// Why IMPORT cannot be pressed: nothing ticked that can be made, a part still looked for, or
-    /// what keeps the first part from starting now (the game running, an install, an import).
+    /// Why IMPORT cannot be pressed: nothing ticked that can be made (where none can be ticked,
+    /// why: the game not found, say), a part still looked for, or what keeps the first part from
+    /// starting now (the game running, an install, an import).
     fn wizard_import_why(&self) -> Option<String> {
         let ticked: Vec<Tab> = self.supcom.wizard.offered.iter().copied().filter(|tab| self.supcom.wizard.is_ticked(*tab)).collect();
         if ticked.iter().any(|tab| matches!(self.wizard_choice(*tab), Choice::Looking)) {
             return Some(t("Looking for Supreme Commander: Forged Alliance…").to_string());
         }
         let makeable: Vec<Tab> = ticked.into_iter().filter(|tab| self.part_makeable(*tab)).collect();
-        let Some(first) = makeable.first() else { return Some(t("Tick a part to make.").to_string()) };
+        let Some(first) = makeable.first() else { return Some(self.nothing_ticked_why()) };
         self.tab_blocked(*first).map(str::to_string)
+    }
+
+    /// Why nothing ticked can be made: a part to tick, where one can be; else why none can (each
+    /// box held): the reason they share, the game not found say, or that each card says its own.
+    fn nothing_ticked_why(&self) -> String {
+        let offered = &self.supcom.wizard.offered;
+        if offered.iter().any(|tab| self.part_makeable(*tab)) {
+            return t("Tick a part to make.").to_string();
+        }
+        let reasons: Vec<String> = offered.iter().map(|&tab| match self.wizard_choice(tab) {
+            Choice::Looking => t("Looking for Supreme Commander: Forged Alliance…").to_string(),
+            Choice::NoGame => t("Waiting for Supreme Commander: Forged Alliance to be found.").to_string(),
+            Choice::Nothing(why) | Choice::Cannot(why) => why,
+            Choice::Make { .. } => self.part_blocked_for_good(tab).unwrap_or_default().to_string(),
+        }).collect();
+        match reasons.first() {
+            Some(first) if reasons.iter().all(|why| why == first) => first.clone(),
+            _ => t("None of the parts can be made now: each one says why.").to_string(),
+        }
     }
 
     /// Whether the part `tab` can be made now, as its card shows it: something to make, nothing
@@ -478,6 +601,22 @@ impl LauncherApp {
                 let detail = tf("The game's menus in its colours, {pictures} pictures, panel art, {sounds} sounds and menu music", &[("pictures", &contents.pictures.len()), ("sounds", &contents.sounds.len())]);
                 Choice::Make { bytes: crate::supcom_menus::SIZE, seconds: crate::supcom_menus::SECONDS, chosen: Chosen::Whole, detail }
             }
+        }
+    }
+
+    /// What making the part `tab` switches in the settings, said before it is made: SOUNDTRACK to
+    /// Forged Alliance's music, MENU THEME to its look. Only as their mods are turned on (as
+    /// `supcom_music::follow` and `supcom_menus::follow` have it): one already on leaves them be.
+    fn part_switches(&self, tab: Tab) -> Option<&'static str> {
+        let on = |id: &str| self.config.mods.enabled.iter().any(|e| e == id);
+        match tab {
+            Tab::Music if !on(crate::supcom_music::MOD_ID) && self.config.audio.soundtrack == ta_config::Soundtrack::TotalAnnihilation => {
+                Some(t("Once made, SOUNDTRACK is FORGED ALLIANCE: change that in Settings, Sound."))
+            }
+            Tab::Menus if !on(crate::supcom_menus::MOD_ID) && self.config.gameplay.menu_theme != ta_config::MenuTheme::ForgedAlliance => {
+                Some(t("Once made, MENU THEME is FORGED ALLIANCE: change that in Settings, Interface."))
+            }
+            _ => None,
         }
     }
 
@@ -625,7 +764,8 @@ impl LauncherApp {
     }
 
     /// The wizard's parts not made yet as the launcher closes (waiting their turn, asked about
-    /// or in hand), kept in the settings to be offered again at the next start.
+    /// or in hand), kept in the settings to be offered again at the next start; the maps' part's
+    /// maps with it (those made by then are let go of once the game's maps are next listed).
     pub(crate) fn keep_wizard_pending(&mut self) {
         if !self.supcom.wizard.running() {
             return;
@@ -635,34 +775,81 @@ impl LauncherApp {
             log::warn!("the Supreme Commander parts still to make could not be kept in the settings: {e}");
         }
         self.supcom.pending = parts;
+        // (In hand, the maps its import was given; its turn not come, those its choice would give.)
+        let folders = match self.supcom.wizard.fate(Tab::Maps) {
+            Some(Fate::Making | Fate::Asking) => self.supcom.chosen.clone().unwrap_or_default(),
+            Some(Fate::Waiting(_)) => match self.wizard_choice(Tab::Maps) {
+                Choice::Make { chosen: Chosen::Maps(folders), .. } => folders,
+                _ => BTreeSet::new(),
+            },
+            _ => BTreeSet::new(),
+        };
+        let maps: Vec<String> = folders.iter().filter_map(|folder| Some(folder.file_name()?.to_string_lossy().to_ascii_lowercase())).collect();
+        if let Err(e) = supcom::save_pending_maps(&self.store.dir(), &maps) {
+            log::warn!("the Supreme Commander maps still to make could not be kept in the settings: {e}");
+        }
+        self.supcom.pending_maps = maps;
     }
 
-    /// The parts left waiting as the launcher last closed, forgotten (in the settings too).
+    /// The parts and maps left waiting as the launcher last closed, forgotten (in the settings
+    /// too).
     fn forget_pending(&mut self) {
-        if self.supcom.pending.is_empty() {
-            return;
+        if !self.supcom.pending.is_empty() {
+            self.supcom.pending.clear();
+            if let Err(e) = supcom::save_pending(&self.store.dir(), &[]) {
+                log::warn!("the Supreme Commander parts still to make could not be forgotten in the settings: {e}");
+            }
         }
-        self.supcom.pending.clear();
-        if let Err(e) = supcom::save_pending(&self.store.dir(), &[]) {
-            log::warn!("the Supreme Commander parts still to make could not be forgotten in the settings: {e}");
+        if !self.supcom.pending_maps.is_empty() {
+            self.supcom.pending_maps.clear();
+            if let Err(e) = supcom::save_pending_maps(&self.store.dir(), &[]) {
+                log::warn!("the Supreme Commander maps still to make could not be forgotten in the settings: {e}");
+            }
         }
+    }
+
+    /// The parts left waiting as the launcher last closed that are still to make: those not
+    /// imported since, and the maps' part while maps it left are not made.
+    fn pending_parts(&self) -> Vec<Tab> {
+        let missing = self.supcom_missing();
+        self.supcom.pending.iter().copied().filter(|tab| missing.contains(tab) || (*tab == Tab::Maps && !self.supcom.pending_maps.is_empty())).collect()
     }
 
     /// The Mods page's word on the parts left waiting taken up (the wizard opens, at the game's
     /// step where nothing is imported, else at what to make, those parts ticked) or put away:
     /// forgotten either way.
     pub(crate) fn take_supcom_pending(&mut self, take: bool) {
-        let parts = self.supcom.pending.clone();
+        let parts = self.pending_parts();
+        let maps = self.supcom.pending_maps.clone();
         self.forget_pending();
         if !take {
             return;
         }
-        let kind = if self.supcom_missing().len() == Tab::ALL.len() { Kind::First } else { Kind::Rest };
-        self.open_supcom_wizard(kind);
+        let missing = self.supcom_missing();
+        let kind = if missing.len() == Tab::ALL.len() { Kind::First } else { Kind::Rest };
+        // (The maps' part offered again while maps it left wait, the pack made or not: those
+        // maps alone.)
+        if parts.contains(&Tab::Maps) && !missing.contains(&Tab::Maps) && !self.supcom.wizard.running() && !self.supcom.wizard.unseen && !self.supcom.any_importing() {
+            let offered: Vec<Tab> = ORDER.into_iter().filter(|tab| missing.contains(tab) || *tab == Tab::Maps).collect();
+            let (tab, roots) = (self.supcom.tab, self.supcom_roots());
+            self.supcom.show_wizard(kind, &offered, tab, roots);
+        } else {
+            self.open_supcom_wizard(kind);
+        }
         if self.supcom.wizard.shown && !self.supcom.wizard.running() {
             for tab in self.supcom.wizard.offered.clone() {
                 self.supcom.wizard.tick(tab, parts.contains(&tab));
             }
+            if parts.contains(&Tab::Maps) && !maps.is_empty() {
+                self.supcom.wizard.maps_only = Some(maps);
+            }
+        }
+    }
+
+    /// The Mods page's UPDATE ALL bar put away (NOT NOW), until the next version of TA Reborn.
+    pub(crate) fn put_away_supcom_update(&mut self) {
+        if let Err(e) = self.supcom.offer.put_away_update(&self.store.dir()) {
+            log::warn!("the Supreme Commander update could not be put away in the settings: {e}");
         }
     }
 
@@ -676,6 +863,23 @@ impl LauncherApp {
     /// first.)
     pub(crate) fn wizard_tick(&mut self) {
         self.wizard_auto();
+        // (The maps left waiting that were made since, or are gone, let go of in the settings.)
+        if std::mem::take(&mut self.supcom.pending_maps_changed)
+            && let Err(e) = supcom::save_pending_maps(&self.store.dir(), &self.supcom.pending_maps)
+        {
+            log::warn!("the Supreme Commander maps still to make could not be kept in the settings: {e}");
+        }
+        // (UPDATE ALL's import, held until every part's look has found the game: nothing under way
+        // meanwhile, nothing to finish.)
+        if self.supcom.wizard.awaiting_game {
+            // (Every part's look in, or failed: a part whose look failed says so as its turn comes.)
+            let offered = self.supcom.wizard.offered.clone();
+            let looked = offered.iter().all(|&tab| !self.supcom.scanning_at(tab) && (self.supcom.game_at(tab).is_some() || self.supcom.look_failed_at(tab)));
+            let found = looked && offered.iter().any(|&tab| self.supcom.game_at(tab).is_some_and(|game| game.is_some()));
+            if !self.supcom.wizard.begin_found(found) {
+                return;
+            }
+        }
         if self.supcom.wizard.step != Step::Import {
             return;
         }
@@ -767,8 +971,12 @@ impl LauncherApp {
             Some(None) => return Fate::Waiting(Some(t("Waiting for Supreme Commander: Forged Alliance to be found.").to_string())),
             Some(Some(_)) => {}
         }
-        // Its choice, as its tab's.
-        match self.wizard_choice(tab) {
+        // Its choice, as its tab's (what it takes kept for the total).
+        let choice = self.wizard_choice(tab);
+        if let Choice::Make { bytes, seconds, .. } = &choice {
+            self.supcom.wizard.set_estimate(tab, *bytes, *seconds);
+        }
+        match choice {
             Choice::Looking | Choice::NoGame => return looking(),
             Choice::Nothing(words) => return Fate::Ended { went: Went::Nothing, words, failed: Vec::new() },
             Choice::Cannot(why) => return Fate::Failed(why),
@@ -867,15 +1075,27 @@ impl LauncherApp {
         let busy = self.supcom.any_importing() || self.supcom.wizard.running();
         let outdated = self.supcom_outdated();
         if !outdated.is_empty() {
-            if busy {
+            // (Put away, until the next version: the dialog's tabs keep their UPDATE ALL.)
+            if busy || self.supcom.offer.update_later(&self.store.dir()) {
                 return;
             }
+            // (The game looked for first: without it, nothing can be made again, and it says so.)
+            self.supcom.offer.seek();
+            self.supcom.offer.poll(ui.ctx());
             let running = self.game_running();
-            let words = tf("Supreme Commander imports were made by an older TA Reborn: {parts}.", &[("parts", &parts_named(&outdated))]);
+            let words = if self.supcom.offer.found == Some(false) {
+                tf("Supreme Commander imports were made by an older TA Reborn: {parts}. Updating them needs Supreme Commander: Forged Alliance, not found on this computer.", &[("parts", &parts_named(&outdated))])
+            } else {
+                tf("Supreme Commander imports were made by an older TA Reborn: {parts}.", &[("parts", &parts_named(&outdated))])
+            };
             let update = offer_bar(ui, AMBER, &words, |ui| {
                 let button = ui.add_enabled(!running, ActionButton::primary("UPDATE ALL").height(28.0));
                 let button = if running { button.disabled_tip(t("Close the game first: it may be using these mods.")) } else { button.hover_tip(t("Makes each of them again from your copy of the game, one after another, as before.")) };
-                button.clicked().then_some(Action::SupcomWizard(Kind::Update))
+                if button.clicked() {
+                    return Some(Action::SupcomWizard(Kind::Update));
+                }
+                let later = ui.add(ActionButton::secondary("NOT NOW").height(28.0)).hover_tip(t("Not offered here again until the next version of TA Reborn: SUPREME COMMANDER… above makes them again whenever you like."));
+                later.clicked().then_some(Action::SupcomUpdateLater)
             });
             if let Some(action) = update {
                 self.push(action);
@@ -885,8 +1105,7 @@ impl LauncherApp {
         // (The wizard's parts left waiting as the launcher last closed, while still not made;
         // forgotten once all are, by the tabs or another run.)
         if !self.supcom.pending.is_empty() && !busy {
-            let missing = self.supcom_missing();
-            let parts: Vec<Tab> = self.supcom.pending.iter().copied().filter(|tab| missing.contains(tab)).collect();
+            let parts = self.pending_parts();
             if parts.is_empty() {
                 self.forget_pending();
             } else {
@@ -957,6 +1176,46 @@ fn cover(texture: &egui::TextureHandle, rect: egui::Rect) -> egui::Rect {
         let h = have / want;
         egui::Rect::from_min_max(egui::pos2(0.0, (1.0 - h) / 2.0), egui::pos2(1.0, (1.0 + h) / 2.0))
     }
+}
+
+/// A faction's colour, by its side's name (as Forged Alliance has them: the UEF's blue, the
+/// Cybrans' red, the Aeon's green, the Seraphim's gold).
+fn faction_colour(side: &str) -> Color32 {
+    match side {
+        "UEF" => Color32::from_rgb(56, 108, 186),
+        "CYBRAN" => Color32::from_rgb(184, 52, 44),
+        "AEON" => Color32::from_rgb(78, 156, 72),
+        "SERAPHIM" => Color32::from_rgb(204, 170, 68),
+        _ => STEEL,
+    }
+}
+
+/// The music's tile: a sound's trace across it, as a meter shows one (a phrase swelling and
+/// falling away, its beat in it), over the deep blue of a night sky, the loudspeaker in its
+/// corner. Drawn here: nothing of the game's.
+fn paint_sound(painter: &egui::Painter, rect: egui::Rect) {
+    widgets::gradient_v(painter, rect, Color32::from_rgb(20, 38, 58), Color32::from_rgb(6, 9, 14));
+    for k in 1..6 {
+        let y = rect.top() + rect.height() * k as f32 / 6.0;
+        painter.hline(rect.x_range().shrink(6.0), y, Stroke::new(1.0, Color32::from_white_alpha(8)));
+    }
+    let mid = rect.center().y;
+    let pitch = 5.0;
+    let bars = ((rect.width() - 16.0) / pitch).floor().max(1.0) as usize;
+    let left = rect.center().x - (bars as f32 * pitch) / 2.0 + pitch / 2.0;
+    for i in 0..bars {
+        let at = i as f32 / (bars - 1).max(1) as f32;
+        let swell = (std::f32::consts::PI * at).sin().powf(0.6);
+        let beat = 0.5 + 0.5 * ((at * 37.0).sin() * (at * 11.0 + 1.3).cos()).abs();
+        let reach = (rect.height() * 0.4 * swell * beat).max(1.5);
+        let x = left + i as f32 * pitch;
+        let colour = SKY.lerp_to_gamma(CREAM, (reach / (rect.height() * 0.4)).clamp(0.0, 1.0) * 0.6);
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x - 2.5, mid - reach - 1.5), egui::pos2(x + 2.5, mid + reach + 1.5)), CornerRadius::same(2), colour.gamma_multiply(0.18));
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x - 1.2, mid - reach), egui::pos2(x + 1.2, mid + reach)), CornerRadius::same(1), colour);
+    }
+    painter.hline(rect.x_range().shrink(6.0), mid, Stroke::new(1.0, SKY.gamma_multiply(0.45)));
+    let scale = (rect.height() / 120.0).clamp(0.4, 1.0);
+    widgets::paint_glyph(painter, Glyph::Speaker, egui::pos2(rect.left() + 10.0 + 12.0 * scale, rect.bottom() - 10.0 - 10.0 * scale), scale * 0.8, SKY.gamma_multiply(0.8));
 }
 
 /// The parts named as a sentence names them ("the factions and the music").
@@ -1033,6 +1292,11 @@ fn wizard_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
                     asked.close = true;
                 }
             }
+            Step::Import if footer.awaiting => {
+                if ui.add(ActionButton::secondary("CLOSE")).clicked() {
+                    asked.close = true;
+                }
+            }
             Step::Import => {
                 let maps = footer.in_hand == Some(Tab::Maps);
                 let label = if footer.stopping { n("STOPPING…") } else if maps { n("STOP AFTER THIS MAP") } else { n("STOP") };
@@ -1051,13 +1315,19 @@ fn wizard_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
             Step::Done => {
                 let label = if footer.skirmish { n("PLAY A SKIRMISH") } else { n("PLAY") };
                 let play = ui.add_enabled(footer.play.is_none(), ActionButton::primary(label));
-                let play = match footer.play {
-                    Some(why) => play.disabled_tip(why),
-                    None if footer.skirmish => play.hover_tip(t("Starts the game at a new skirmish's setup: choose a Supreme Commander faction or map there.")),
-                    None => play,
+                let play = match (footer.play, &footer.map) {
+                    (Some(why), _) => play.disabled_tip(why),
+                    (None, Some(map)) if footer.skirmish => play.hover_tip(tf("Starts the game at a new skirmish's setup on {map}: choose a Supreme Commander faction there.", &[("map", map)])),
+                    (None, None) if footer.skirmish => play.hover_tip(t("Starts the game at a new skirmish's setup: choose a Supreme Commander faction or map there.")),
+                    (None, _) => play,
                 };
                 if play.clicked() {
-                    asked.actions.push(if footer.skirmish { Action::PlayWith(vec!["--skip-intro".into(), "--open-skirmish".into()]) } else { Action::Play });
+                    let action = match (&footer.map, footer.skirmish) {
+                        (Some(map), true) => Action::PlayWith(vec!["--skip-intro".into(), "--skirmish-map".into(), map.into()]),
+                        (None, true) => Action::PlayWith(vec!["--skip-intro".into(), "--open-skirmish".into()]),
+                        _ => Action::Play,
+                    };
+                    asked.actions.push(action);
                     asked.close = true;
                 }
                 if ui.add(ActionButton::secondary("CLOSE")).clicked() {
@@ -1389,6 +1659,12 @@ mod tests {
         }
         click(&ctx, &mut app, size, &texts, "NEXT ›");
         assert_eq!(app.supcom.wizard.step, Step::Game, "NEXT waits for the game");
+        // (At what to make, every box held: why, not "tick a part".)
+        app.apply(Action::SupcomWizardStep(Step::Choose), &eframe::Frame::_new_kittest());
+        let texts = settled(&ctx, &mut app, size);
+        assert!(!has(&texts, "Tick a part to make."), "{:?}", self::words(&texts));
+        assert!(texts.iter().filter(|(text, _, _)| text == "Waiting for Supreme Commander: Forged Alliance to be found.").count() >= 2, "said by the cards and by IMPORT: {:?}", self::words(&texts));
+        app.apply(Action::SupcomWizardStep(Step::Game), &eframe::Frame::_new_kittest());
         assert!(Tab::ALL.iter().all(|tab| !app.supcom.scanning_at(*tab)));
         app.apply(Action::SupcomLookAgain, &eframe::Frame::_new_kittest());
         assert!(Tab::ALL.iter().all(|tab| app.supcom.scanning_at(*tab)), "every part's look made again");
@@ -1480,9 +1756,9 @@ mod tests {
         whole(&ctx, &mut app, vec![egui::Event::PointerMoved(update), press(true)]);
         whole(&ctx, &mut app, vec![press(false)]);
         assert!(app.supcom.open && app.supcom.wizard.shown && app.supcom.wizard.kind == Kind::Update, "UPDATE ALL opens the wizard's import");
-        assert_eq!(app.supcom.wizard.parts.iter().map(|p| p.tab).collect::<Vec<_>>(), [Tab::Factions, Tab::Menus, Tab::Maps]);
         let size = vec2(1120.0, 720.0);
         let texts = settled(&ctx, &mut app, size);
+        assert_eq!(app.supcom.wizard.parts.iter().map(|p| p.tab).collect::<Vec<_>>(), [Tab::Factions, Tab::Menus, Tab::Maps], "begun once the game is found");
         assert!(has(&texts, "1  IMPORTING") && has(&texts, "2  DONE"), "{:?}", self::words(&texts));
         until_done(&ctx, &mut app, size);
         assert_eq!(started(), [
@@ -1710,6 +1986,164 @@ version = \"2\"
         until_done(&ctx, &mut app, size);
         assert!(matches!(app.supcom.wizard.fate(Tab::Factions), Some(Fate::Ended { went: Went::Well, .. })), "{:?}", app.supcom.wizard.fate(Tab::Factions));
         assert_eq!(started().iter().map(|(tab, _)| *tab).collect::<Vec<_>>(), [Tab::Factions, Tab::Music, Tab::Menus]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// UPDATE ALL without the game looks for it first and makes nothing meanwhile: what is needed
+    /// is said, nothing holds PLAY or the benchmark up, there is nothing to stop, and CLOSE puts it
+    /// away. With the game found it begins by itself. The Mods page's bar says when the game is
+    /// not found, and NOT NOW puts it away until the next version of TA Reborn.
+    #[test]
+    fn update_all_without_the_game_looks_for_it_first_and_holds_nothing_up() {
+        let (root, ctx, mut app) = launcher("update_missing");
+        fake_ta(&mut app, &root);
+        installed(&root, Tab::Music, "0");
+        app.refresh_mods();
+        assert_eq!(app.supcom_outdated(), [Tab::Music]);
+        app.supcom.pretend_start = Some(pretend_at_once);
+        let size = vec2(1120.0, 720.0);
+        app.apply(Action::SupcomWizard(Kind::Update), &eframe::Frame::_new_kittest());
+        let texts = settled(&ctx, &mut app, size);
+        assert!(app.supcom.wizard.shown && app.supcom.wizard.awaiting_game && !app.supcom.wizard.running(), "nothing under way");
+        assert!(app.start_waits_for().is_none(), "PLAY and the benchmark are not held up");
+        for words in ["SUPREME COMMANDER: FORGED ALLIANCE NEEDED", "Waiting for Supreme Commander: Forged Alliance to be found.", "CLOSE", "MUSIC"] {
+            assert!(has(&texts, words), "{words}: {:?}", self::words(&texts));
+        }
+        assert_eq!(app.supcom.wizard.step, Step::Import, "it waits: not done");
+        assert!(!has(&texts, "STOP"), "nothing to stop");
+        assert!(started().is_empty(), "nothing made");
+        click(&ctx, &mut app, size, &texts, "CLOSE");
+        assert!(!app.supcom.open && !app.supcom.wizard.shown, "put away");
+        // The game found: it begins by itself once the looks are in.
+        with_the_game(&mut app, maps_found([State::New; 6]), factions_found([State::New; 4]), music_found(State::Outdated), menus_found(State::New));
+        app.apply(Action::SupcomWizard(Kind::Update), &eframe::Frame::_new_kittest());
+        settled(&ctx, &mut app, size);
+        until_done(&ctx, &mut app, size);
+        assert_eq!(started().iter().map(|(tab, _)| *tab).collect::<Vec<_>>(), [Tab::Music]);
+        app.supcom.close();
+        // The Mods page's bar: the game not found, said; NOT NOW, kept until the next version.
+        app.supcom.offer.pretend(false);
+        app.page = crate::app::Page::Mods;
+        let painted = |app: &mut LauncherApp| {
+            let mut texts = Vec::new();
+            for _ in 0..4 {
+                texts = whole(&ctx, app, Vec::new());
+            }
+            texts
+        };
+        let texts = painted(&mut app);
+        assert!(has(&texts, "Supreme Commander imports were made by an older TA Reborn: the music. Updating them needs Supreme Commander: Forged Alliance, not found on this computer."), "{:?}", self::words(&texts));
+        let later = at(&texts, "NOT NOW");
+        let press = |pressed: bool| egui::Event::PointerButton { pos: later, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        whole(&ctx, &mut app, vec![egui::Event::PointerMoved(later), press(true)]);
+        whole(&ctx, &mut app, vec![press(false)]);
+        assert!(!words(&painted(&mut app)).iter().any(|w| w.starts_with("Supreme Commander imports were made by an older TA Reborn")));
+        assert!(supcom::load_update_later(&root), "kept until the next version");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The maps the wizard had still to make as the launcher closed are kept with its maps' part,
+    /// and offered again at the next start though the pack is made (in part): IMPORT IN ONE GO…
+    /// offers the maps' part again, those maps alone, less those made; the MAPS tab has them
+    /// chosen still.
+    #[test]
+    fn the_maps_left_waiting_are_offered_again_once_the_pack_is_made() {
+        let (root, ctx, mut app) = launcher("maps_left");
+        fake_ta(&mut app, &root);
+        with_the_game(&mut app, maps_found([State::New; 6]), factions_found([State::New; 4]), music_found(State::New), menus_found(State::New));
+        let size = vec2(1120.0, 720.0);
+        app.apply(Action::SupcomOpen(Tab::Maps), &eframe::Frame::_new_kittest());
+        settled(&ctx, &mut app, size);
+        // (The launcher closing with the maps' part to come: it and its maps kept.)
+        app.supcom.wizard.begin(vec![Tab::Factions, Tab::Maps]);
+        app.keep_wizard_pending();
+        assert_eq!(supcom::load_pending(&root), [Tab::Maps, Tab::Factions]);
+        let game: Vec<String> = (0..5).map(|i| format!("scmp_{i:03}")).collect();
+        assert_eq!(supcom::load_pending_maps(&root), game, "the game's own, not the player's");
+        drop(app);
+        // The next start: the pack made (its first map), the factions too.
+        installed(&root, Tab::Maps, &ta_supcom::convert::VERSION.to_string());
+        installed(&root, Tab::Factions, &factions::VERSION.to_string());
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        fake_ta(&mut app, &root);
+        let mut maps = maps_found([State::New; 6]);
+        maps.maps[0].state = State::Imported;
+        with_the_game(&mut app, maps, factions_found([State::Imported; 4]), music_found(State::New), menus_found(State::New));
+        app.page = crate::app::Page::Mods;
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            texts = whole(&ctx, &mut app, Vec::new());
+        }
+        assert!(has(&texts, "The Supreme Commander import stopped as the launcher closed, before the maps were made."), "{:?}", self::words(&texts));
+        let import = at(&texts, "IMPORT IN ONE GO…");
+        let press = |pressed: bool| egui::Event::PointerButton { pos: import, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        whole(&ctx, &mut app, vec![egui::Event::PointerMoved(import), press(true)]);
+        whole(&ctx, &mut app, vec![press(false)]);
+        assert!(app.supcom.open && app.supcom.wizard.shown && app.supcom.wizard.offered.contains(&Tab::Maps), "the maps' part offered again: {:?}", app.supcom.wizard.offered);
+        assert!(app.supcom.wizard.is_ticked(Tab::Maps) && !app.supcom.wizard.is_ticked(Tab::Music));
+        let texts = settled(&ctx, &mut app, size);
+        assert!(has(&texts, "The game's 4 skirmish maps (your own maps are on the MAPS tab)"), "those left, less the one made: {:?}", self::words(&texts));
+        assert!(app.supcom.pending.is_empty() && supcom::load_pending_maps(&root).is_empty(), "taken up: forgotten");
+        drop(app);
+        // The MAPS tab after a start with maps left waiting: those not made, chosen.
+        supcom::save_pending_maps(&root, &game).unwrap();
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        fake_ta(&mut app, &root);
+        let mut maps = maps_found([State::New; 6]);
+        maps.maps[0].state = State::Imported;
+        with_the_game(&mut app, maps, factions_found([State::Imported; 4]), music_found(State::New), menus_found(State::New));
+        app.supcom.wizard = Default::default();
+        app.supcom.show(Tab::Maps, app.supcom_roots());
+        settled(&ctx, &mut app, size);
+        let chosen: Vec<String> = app.supcom.chosen.iter().flatten().map(|f| f.file_name().unwrap().to_string_lossy().to_ascii_lowercase()).collect();
+        assert_eq!(chosen, game[1..], "the maps left waiting, not made yet, chosen still");
+        assert_eq!(supcom::load_pending_maps(&root), game[1..], "the one made since let go of");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Before it is made, a part says what it switches in the settings (SOUNDTRACK, MENU THEME);
+    /// under way, the wizard says which part of how many is in hand and what all of them take;
+    /// done, PLAY A SKIRMISH opens a skirmish on a map it made.
+    #[test]
+    fn the_wizard_says_what_it_switches_how_far_it_has_got_and_plays_a_map_it_made() {
+        fn factions_held(import: &mut Import, tab: Tab) {
+            match tab {
+                Tab::Factions => {
+                    record(import, tab);
+                    import.factions.pretend_installing(HELD.with(|held| held.borrow().clone().expect("held")));
+                }
+                _ => pretend_at_once(import, tab),
+            }
+        }
+        let (root, ctx, mut app) = launcher("say");
+        fake_ta(&mut app, &root);
+        with_the_game(&mut app, maps_found([State::New; 6]), factions_found([State::New; 4]), music_found(State::New), menus_found(State::New));
+        let done = Arc::new(AtomicBool::new(false));
+        HELD.with(|held| *held.borrow_mut() = Some(done.clone()));
+        app.supcom.pretend_start = Some(factions_held);
+        let size = vec2(1120.0, 720.0);
+        app.apply(Action::SupcomOpen(Tab::Factions), &eframe::Frame::_new_kittest());
+        settled(&ctx, &mut app, size);
+        app.apply(Action::SupcomWizardStep(Step::Choose), &eframe::Frame::_new_kittest());
+        let texts = settled(&ctx, &mut app, size);
+        for words in ["Once made, SOUNDTRACK is FORGED ALLIANCE: change that in Settings, Sound.", "Once made, MENU THEME is FORGED ALLIANCE: change that in Settings, Interface."] {
+            assert!(has(&texts, words), "{words}: {:?}", self::words(&texts));
+        }
+        app.apply(Action::SupcomWizardImport, &eframe::Frame::_new_kittest());
+        let texts = settled(&ctx, &mut app, size);
+        assert!(has(&texts, "Making part 1 of 4: the factions."), "{:?}", self::words(&texts));
+        assert!(texts.iter().any(|(text, _, _)| text.starts_with("In all: about ")), "{:?}", self::words(&texts));
+        done.store(true, Ordering::Relaxed);
+        until_done(&ctx, &mut app, size);
+        let footer = app.wizard_footer_state();
+        assert!(footer.skirmish && footer.map.as_deref() == Some("Map 001 (SC)"), "{:?}", footer.map);
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

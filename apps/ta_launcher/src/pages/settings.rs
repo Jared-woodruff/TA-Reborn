@@ -43,6 +43,8 @@ impl LauncherApp {
         let chrome_id = egui::Id::new("launcher_settings_chrome");
         let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(330.0);
         let height = (ui.clip_rect().bottom() - 30.0 - ui.spacing().item_spacing.y - top - chrome).max(280.0);
+        // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
+        let optimise = self.optimise_state();
         let host = ta_ui::settings::Host {
             in_game: false,
             msaa_running: 0,
@@ -55,14 +57,16 @@ impl LauncherApp {
             experimental: !crate::experimental::Feature::ALL.is_empty(),
             fa_soundtrack: self.mods.get(ta_supcom::soundtrack::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::soundtrack::MOD_ID),
             fa_menus: self.mods.get(ta_supcom::menus::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::menus::MOD_ID),
+            optimise: Some(optimise.card()),
         };
         let enabled = !self.dialog_open();
         // (A name another commander has is said at once by the name's setting: the profile would
         // not take it.)
         self.settings_view.set_taken_names(self.profile_names_taken());
-        widgets::card(ui, |ui| {
-            ui.add_enabled_ui(enabled, |ui| self.settings_view.show(ui, &mut self.config, &host));
-        });
+        let changes = widgets::card(ui, |ui| {
+            ui.add_enabled_ui(enabled, |ui| self.settings_view.show(ui, &mut self.config, &host)).inner
+        }).inner;
+        self.take_optimised(changes.optimise, &optimise);
         if compact {
             ui.add_space(space::L);
             ui.horizontal_wrapped(|ui| self.reset_settings_controls(ui));

@@ -78,21 +78,28 @@ have their tab, their choice and their import. The dialog's wizard makes them in
   ever opens by itself.
 - **Its steps** (named in a row at its top: FORGED ALLIANCE, WHAT TO MAKE, IMPORTING, DONE).
   *The game:* the copy found (GOG's, Steam's or a folder, a switch each where there
-  are several) with CHANGE FOLDER…, and a picture of each part made of it; without the game, the
-  card that says what is needed, its stores, CHOOSE FOLDER… and LOOK AGAIN (which looks again for
-  every part). *What to make:* a card for each part, ticked, in the order they are made (the
-  factions, the music, the menus' look, the maps), each saying what it makes (all four factions and
-  their units; the soundtrack's tracks; the menus' pictures and sounds; the game's own skirmish
-  maps, not the player's own, which the MAPS tab offers), what it takes on the disk and about how
-  long, by its tab's own estimates (`time_estimate`, `size_estimate`), and the total; a part that
-  cannot be made says why and is held unticked (TA's own install not found, for the maps; no
-  tracks in the copy; a copy of its mod an import cannot replace). CHOOSE IN DETAIL… opens the
-  tabs. *Importing:* every part ticked, one after another, in one view: each waiting, being made
-  (its tab's own progress and words), made (its import's own words) or not (why). *Done:* what
-  each came to, turned on, with the settings it set (MENU THEME and SOUNDTRACK, said in the
-  imports' own words), a note that the tabs make or remove each part on its own, and PLAY A
-  SKIRMISH (the game opened at a skirmish's setup; PLAY where neither factions nor maps were
-  made).
+  are several) with CHANGE FOLDER…, and a picture of each part made of it, as tall as the step's
+  room leaves them (from 4:3 to 3:4), with what it makes of this copy under its name: a map, one of
+  the menus' pictures, and two drawn by the launcher (nothing of the game's art in the repository):
+  the factions' commanders, the game's own pictures of them read from the copy, each on its
+  faction's colour, and the music as a sound's trace; without the game, the card that says what is
+  needed, its stores, CHOOSE FOLDER… and LOOK AGAIN (which looks again for every part). *What to
+  make:* a card for each part, ticked, in the order they are made (the factions, the music, the
+  menus' look, the maps), each saying what it makes (all four factions and their units; the
+  soundtrack's tracks; the menus' pictures and sounds; the game's own skirmish maps, not the
+  player's own, which the MAPS tab offers), what it takes on the disk and about how long, by its
+  tab's own estimates (`time_estimate`, `size_estimate`), and the total; the music and the menus'
+  look say that once made SOUNDTRACK and MENU THEME are Forged Alliance's (where their mods are not
+  on yet: `supcom_music::follow`, `supcom_menus::follow`). A part that cannot be made says why and
+  is held unticked (TA's own install not found, for the maps; no tracks in the copy; a copy of its
+  mod an import cannot replace); where none can be, IMPORT says why rather than asking for a part
+  to be ticked. CHOOSE IN DETAIL… opens the tabs. *Importing:* every part ticked, one after
+  another, in one view: which part of how many is being made, and what all of them take; each
+  waiting, being made (its tab's own progress and words), made (its import's own words) or not
+  (why). *Done:* what each came to, turned on, with the settings it set (MENU THEME and SOUNDTRACK,
+  said in the imports' own words), a note that the tabs make or remove each part on its own, and
+  PLAY A SKIRMISH (the game opened at a skirmish's setup, on a map it made where it made some,
+  Seton's Clutch first; PLAY where neither factions nor maps were made).
 - **The import.** The wizard imports nothing itself: `LauncherApp::wizard_tick`, from the app's
   update where the imports are polled, starts each part once the one before has ended. It waits
   for its tab's look (made again where it is not current), sets its tab's choice (the maps chosen,
@@ -105,31 +112,44 @@ have their tab, their choice and their import. The dialog's wizard makes them in
   their imports installing nothing when stopped); with the maps in hand, their import stops after
   the map in hand, those made installed. The dialog may be closed meanwhile: the footer's chip shows
   the part in hand and opens the wizard again; the parts' own notices are left to one at the end,
-  and the wizard opens at what it came to once. The game does not start while it waits between
-  parts. The launcher closing (CLOSE ANYWAY, or an update of its own) starts none after the one
-  in hand, and keeps those not made in its settings (`pending` in `supcom.toml`): at its next
-  start the Mods page says the import stopped before they were made, while any is still not made,
-  with IMPORT IN ONE GO… (the wizard, those parts alone ticked) and NOT NOW (forgotten).
+  and the wizard opens at what it came to once. The game does not start while a part is made or
+  the next about to start (`Wizard::at_work`); parts only waiting (for the game to be found, for
+  it to close) hold nothing up, and wait for the game in turn. The launcher closing (CLOSE ANYWAY,
+  or an update of its own) starts none after the one in hand, and keeps those not made in its
+  settings (`pending` in `supcom.toml`), and the maps the maps' part had still to make
+  (`pending_maps`, their folders' names): at its next start the Mods page says the import stopped
+  before they were made, while any is still not made (the maps' part while maps it left are not
+  made, the pack made or not), with IMPORT IN ONE GO… (the wizard, those parts alone ticked, the
+  maps' part making those maps alone) and NOT NOW (forgotten). Until then the MAPS tab has those
+  maps chosen (`first_choice`); those made since, or gone, are let go of as the game's maps are
+  next listed.
 - **After a first import** SUPREME COMMANDER… opens the tabs as before, which say at their top what
   is not imported yet, with IMPORT IN ONE GO… (the wizard at what to make, with those parts only).
 - **UPDATE ALL.** Where any of the imports' mods was made by an older converter (`update_tab`), the
   Mods page says so in one bar over the library ("Supreme Commander imports were made by an older
-  TA Reborn: …", UPDATE ALL), and the tabs at their top. It opens the wizard straight at its
-  import, of those parts only: the maps an older converter made (the player's own among them; a
-  map whose folder is gone stays in the pack as it was), the factions the mod holds (the same
-  sides), the music, the menus' look. The music's and the menus' settings follow as their imports
-  make them follow. Each mod's own UPDATE… on the Mods page still opens its tab.
+  TA Reborn: …", UPDATE ALL, NOT NOW), and the tabs at their top. The bar looks for the game first
+  (the offer's look) and says where it is not found; NOT NOW puts it away until the next version of
+  TA Reborn (`update_later` in `supcom.toml`), the tabs keeping theirs. UPDATE ALL opens the wizard
+  straight at its import, of those parts only, begun once every part's look has found the game
+  (`Wizard::awaiting_game`): without it nothing is under way, the wizard says what is needed
+  (CHOOSE FOLDER…, LOOK AGAIN), and CLOSE puts it away. It makes the maps an older converter made
+  (the player's own among them; a map whose folder is gone stays in the pack as it was), the
+  factions the mod holds (the same sides), the music, the menus' look. The music's and the menus'
+  settings follow as their imports make them follow. Each mod's own UPDATE… on the Mods page still
+  opens its tab.
 - **Captures.** `--show supcom-wizard` (its first step, whatever is imported), `:choose` (what to
   make), `:import` and `:done` (its import of every part begun; `TA_SUPCOM_SHOT_IMPORTING=1` takes
   the picture during it), a third field naming the maps the maps' part makes
   (`supcom-wizard:done:SCMP_009,SCMP_003`: all 54 take twenty minutes); `--show supcom-rest[:choose…]`
   the parts not imported yet; `--show supcom-update[:<maps>]` UPDATE ALL.
-- **Tests:** `supcom_wizard::tests` (the parts' order, the import told as it went) and
-  `pages::supcom_wizard::tests` in the launcher: the steps walked, the queue's order and each
-  part's choice set before it starts, STOP (after the part in hand; the maps after the map in
-  hand), KEEP at the question, UPDATE ALL's parts and choices, the tabs' IMPORT IN ONE GO…, the
-  Mods page's offer made once, and every step's buttons in sight in a small window (imports
-  pretended, `Import::pretend_start`, never this computer's copy).
+- **Tests:** `supcom_wizard::tests` (the parts' order, the import told as it went, only a part at
+  work holding the game back) and `pages::supcom_wizard::tests` in the launcher: the steps walked,
+  the queue's order and each part's choice set before it starts, STOP (after the part in hand; the
+  maps after the map in hand), KEEP at the question, UPDATE ALL's parts and choices and UPDATE ALL
+  without the game, the tabs' IMPORT IN ONE GO…, the Mods page's offer made once, the parts and
+  maps left waiting offered again, what the wizard says (the settings it switches, the part in
+  hand, the total, the map PLAY A SKIRMISH opens), and every step's buttons in sight in a small
+  window (imports pretended, `Import::pretend_start`, never this computer's copy).
 
 ## Finding the game
 

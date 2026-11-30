@@ -350,6 +350,7 @@ impl LauncherApp {
         let Some(first) = &self.first_run else { return };
         let mut dismiss = false;
         let mut settings = false;
+        let mut optimise = false;
         widgets::card_accent(ui, Some(GREEN), |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Ok);
@@ -371,13 +372,16 @@ impl LauncherApp {
                 wrapped(ui, &tf("The menus are in {language}, as Windows is.", &[("language", language)]), TEXT);
             }
             ui.add_space(4.0);
-            settings = ui.add(ActionButton::secondary("SETTINGS")).clicked();
+            (settings, optimise) = super::benchmark::first_run_buttons(ui);
         });
         ui.add_space(14.0);
         if settings {
             self.page = crate::app::Page::Settings;
         }
-        if dismiss || settings {
+        if optimise {
+            self.open_optimise();
+        }
+        if dismiss || settings || optimise {
             self.first_run = None;
         }
     }

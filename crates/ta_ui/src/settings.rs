@@ -115,6 +115,9 @@ pub struct Host<'a> {
     /// Supreme Commander: Forged Alliance's look for the menus is installed and on (its mod, made
     /// from the player's own copy): MENU THEME offers it.
     pub fa_menus: bool,
+    /// In the launcher: OPTIMISE FOR THIS PC at the top of GRAPHICS, the latest benchmark's
+    /// recommendation for this computer (the game, which runs no benchmark, has none).
+    pub optimise: Option<crate::benchmark::Optimise<'a>>,
 }
 
 /// What changed, for the host to apply.
@@ -128,6 +131,9 @@ pub struct Changes {
     pub display: bool,
     /// Modern or classic camera.
     pub camera: bool,
+    /// What OPTIMISE FOR THIS PC asked for: the host applies the recommendation, puts the
+    /// settings back, runs the benchmark or shows its report.
+    pub optimise: Option<crate::benchmark::Optimised>,
 }
 
 /// Width of the categories' column.
@@ -162,6 +168,8 @@ pub struct SettingsView {
     /// The other commanders' names on this device (the launcher's): a name one of them has is
     /// said at once to be one the profile cannot take.
     taken_names: Vec<String>,
+    /// What OPTIMISE FOR THIS PC asked for this frame, for [`Changes::optimise`].
+    optimised: Option<crate::benchmark::Optimised>,
 }
 
 impl SettingsView {
@@ -238,6 +246,7 @@ impl SettingsView {
             graphics: g0 != g1,
             display: (g0.width, g0.height, g0.window_mode, g0.vsync, g0.fps_limit) != (g1.width, g1.height, g1.window_mode, g1.vsync, g1.fps_limit),
             camera: g0.camera != g1.camera,
+            optimise: self.optimised.take(),
         }
     }
 
@@ -443,7 +452,18 @@ impl SettingsView {
                 Category::Controls => self.controls(ui, &mut rows, &mut config.gameplay, &mut config.keys),
                 Category::Interface => interface(ui, &mut rows, &mut config.gameplay, &mut config.launcher, host),
                 Category::Accessibility => accessibility(ui, &mut rows, &mut config.gameplay),
-                Category::Graphics => level_picked = graphics(ui, &mut rows, &mut config.graphics, host),
+                Category::Graphics => {
+                    // (The launcher's OPTIMISE FOR THIS PC first: the benchmark's settings for
+                    // this computer, which its host applies or puts back.)
+                    if let Some(optimise) = &host.optimise
+                        && rows.show(ui, &[n("OPTIMISE FOR THIS PC"), n("benchmark recommended settings performance frames fps speed this computer optimize quick run apply undo")])
+                    {
+                        ui.add_space(space::S);
+                        self.optimised = crate::benchmark::optimise_card(ui, optimise, &config.graphics, config.gameplay.unit_limit).or(self.optimised);
+                        ui.add_space(space::M);
+                    }
+                    level_picked = graphics(ui, &mut rows, &mut config.graphics, host);
+                }
                 Category::Display => self.display(ui, &mut rows, &mut config.graphics, host),
                 Category::Sound => sound(ui, &mut rows, &mut config.audio, host.fa_soundtrack),
                 Category::Launcher => launcher(ui, &mut rows, &mut config.launcher, &mut config.audio, &mut config.updates, host.experimental),
@@ -1357,7 +1377,7 @@ mod tests {
     }
 
     fn host() -> Host<'static> {
-        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false }
+        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false, optimise: None }
     }
 
     /// A key changed in Controls is the one pressed where it is on the keyboard, as the game reads
@@ -1796,6 +1816,78 @@ mod tests {
         config.gameplay.player_name = "Third".into();
         let (_, texts) = frame(&mut view, &mut config, &host);
         assert!(!texts.iter().any(|text| text.starts_with("Another commander")));
+    }
+
+    /// OPTIMISE FOR THIS PC: at the top of GRAPHICS where its host gives it (the launcher), each
+    /// setting APPLY changes listed, found by a search, its APPLY asked of the host; once applied,
+    /// what it changed and UNDO; without a run, QUICK RUN, held with why in words. The game's
+    /// options show none.
+    #[test]
+    fn optimise_for_this_pc_is_the_launchers_and_asks_its_host() {
+        use ta_config::benchmark::{Note, Recommendation};
+        use crate::benchmark::{Optimise, Optimised};
+        let rec = Recommendation { level: Preset::Medium, msaa: 2, render_scale: 1.0, vsync: true, unit_limit: 5_000, target_fps: 60.0, expected_fps: 68.0, notes: vec![Note::GpuBound] };
+        let words = "The benchmark run yesterday recommends Medium graphics for this computer.";
+        let mut launcher = host();
+        launcher.in_game = false;
+        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: None, held: None });
+        let mut view = SettingsView::default();
+        view.open(Category::Graphics);
+        let mut config = Config::default();
+        let has = |texts: &[String], words: &str| texts.iter().any(|text| text == words);
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        for words in ["OPTIMISE FOR THIS PC", words, "WHAT APPLY CHANGES", "SHADOWS", "Medium", "APPLY THESE SETTINGS", "BENCHMARK REPORT"] {
+            assert!(has(&texts, words), "{words}: {texts:?}");
+        }
+        // APPLY is asked of the host (which keeps the settings before it, for UNDO).
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut time = 10.0;
+        let mut step = |view: &mut SettingsView, config: &mut Config, events: Vec<egui::Event>| {
+            time += 0.1;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0))), time: Some(time), events, ..Default::default() };
+            let mut changes = Changes::default();
+            let mut output = ctx.run_ui(raw, |ui| changes = view.show(ui, config, &launcher));
+            output.textures_delta.clear();
+            let button = output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == "APPLY THESE SETTINGS" => Some(text.galley.rect.translate(text.pos.to_vec2()).center()),
+                _ => None,
+            });
+            (changes, button)
+        };
+        let mut at = None;
+        for _ in 0..3 {
+            at = step(&mut view, &mut config, Vec::new()).1;
+        }
+        let at = at.expect("APPLY THESE SETTINGS drawn");
+        let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        step(&mut view, &mut config, vec![egui::Event::PointerMoved(at), press(true)]);
+        let (changes, _) = step(&mut view, &mut config, vec![press(false)]);
+        assert_eq!(changes.optimise, Some(Optimised::Apply));
+        assert_eq!(config.graphics, Config::default().graphics, "the host applies it, not the screen");
+        // Found by a search.
+        view.set_search("benchmark");
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        assert!(has(&texts, "OPTIMISE FOR THIS PC"), "{texts:?}");
+        view.set_search("");
+        // Applied, the settings before it kept by the host: what APPLY changed, and UNDO.
+        let before = config.graphics.clone();
+        rec.apply(&mut config.graphics, &mut config.gameplay.unit_limit);
+        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: Some((&before, config.gameplay.unit_limit)), held: None });
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        for words in ["WHAT APPLY CHANGED", "✔ APPLIED", "UNDO"] {
+            assert!(has(&texts, words), "{words}: {texts:?}");
+        }
+        assert!(!has(&texts, "APPLY THESE SETTINGS"));
+        // No run of this computer: why, and QUICK RUN, held with why it cannot run now.
+        launcher.optimise = Some(Optimise { recommendation: None, none: "No benchmark of this computer yet.", undo: None, held: Some("The game is running. Close it to run the benchmark.") });
+        let (_, texts) = frame(&mut view, &mut config, &launcher);
+        for words in ["No benchmark of this computer yet.", "QUICK RUN", "The game is running. Close it to run the benchmark."] {
+            assert!(has(&texts, words), "{words}: {texts:?}");
+        }
+        // The game's options: none.
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(!has(&texts, "OPTIMISE FOR THIS PC") && has(&texts, "CAMERA"), "{texts:?}");
     }
 
     #[test]
