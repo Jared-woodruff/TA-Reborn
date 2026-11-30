@@ -14,20 +14,21 @@ use crate::theme::*;
 /// graph's, a click on the switch changes it); scrolling where the plate is too short for it all.
 pub(super) fn result(ui: &mut egui::Ui, game: &Game, series: &mut Series) {
     let Some(outcome) = game.outcome else { return };
+    // (The battle as it stood when it was decided, as the result screen has it: the battle goes
+    // on behind its result. Everyone's, now that the battle is decided.)
+    let (tick, players, finals) = game.debrief.decided().map_or((game.sim.tick, game.sim.players.as_slice(), None), |d| (d.tick, d.players, Some(d.finals)));
     egui::ScrollArea::vertical().id_salt("companion_result").auto_shrink([false, false]).show(ui, |ui| {
-        banner(ui, game, outcome);
+        banner(ui, game, outcome, tick);
         ui.add_space(8.0);
-        figures(ui, game);
+        figures(ui, game, players);
         ui.add_space(10.0);
         crate::hud::deck::section(ui, "STATISTICS");
-        // (Everyone's, now that the battle is decided.)
-        let players: Vec<ta_sim::Player> = game.sim.players.iter().filter(|p| game.may_inspect(p.index)).cloned().collect();
-        crate::stats::table(ui, game, &players, 28.0);
+        crate::stats::table(ui, game, players, 28.0);
         ui.add_space(10.0);
         crate::stats::series_picker(ui, series);
         ui.add_space(6.0);
         let height = (ui.available_height() - 30.0).clamp(120.0, 420.0);
-        crate::stats::chart(ui, game, &players, None, *series, height);
+        crate::stats::chart(ui, game, players, finals, *series, height);
     });
 }
 
@@ -43,8 +44,9 @@ fn title(game: &Game, outcome: Outcome) -> (&'static str, Color32) {
     }
 }
 
-/// The title in its colour, glowing, on a band across the plate; under it where and how long.
-fn banner(ui: &mut egui::Ui, game: &Game, outcome: Outcome) {
+/// The title in its colour, glowing, on a band across the plate; under it where and how long
+/// (to `tick`, when it was decided).
+fn banner(ui: &mut egui::Ui, game: &Game, outcome: Outcome, tick: u64) {
     let (word, colour) = title(game, outcome);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 84.0), Sense::hover());
@@ -55,7 +57,7 @@ fn banner(ui: &mut egui::Ui, game: &Game, outcome: Outcome) {
     let galley = ta_ui::widgets::fitted_galley(ui, |s| RichText::new(t(word)).font(display(s)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), size, width - 24.0, 0.6);
     let at = pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 8.0);
     ta_ui::metal::embossed(ui.painter(), at, galley, colour);
-    let time = crate::stats::clock(game.sim.tick);
+    let time = crate::stats::clock(tick);
     let place = super::battle_title(game);
     let line = tf("{title} · BATTLE TIME {clock}", &[("title", &ta_ui::i18n::upper(&place)), ("clock", &time)]);
     let words = super::one_line(ui.painter(), line, strong(12.5), pal().text, width - 24.0);
@@ -65,11 +67,10 @@ fn banner(ui: &mut egui::Ui, game: &Game, outcome: Outcome) {
     }
 }
 
-/// The player's figures, a card each across the plate (two rows where narrow); the best of every
-/// player's in brass.
-fn figures(ui: &mut egui::Ui, game: &Game) {
+/// The player's figures among every player's (`players`), a card each across the plate (two rows
+/// where narrow); the best of every player's in brass.
+fn figures(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player]) {
     let me = game.local_player;
-    let players = &game.sim.players;
     let Some(own) = players.get(me as usize) else { return };
     let figure = |p: &ta_sim::Player| -> [f64; 5] {
         let s = &p.stats;

@@ -132,7 +132,9 @@ impl Hud {
         // (The forces' groups as the deck keeps them, a few ticks at a time.)
         let forces_key = (game.hud_player(), game.sim.tick / super::deck::FORCES_EVERY, game.shown_version);
         let forces = self.forces_now(game, forces_key);
-        let wants = self.wants(game, &state, mode, forces.len());
+        // (A plate's room inside: as wide as a column of them, less its padding.)
+        let inside = regions.columns.first().map_or(layout::COLUMN_LEAST, |c| c.width()) - 2.0 * PAD;
+        let wants = self.wants(game, &state, mode, forces.len(), inside);
         for (plate, rect) in layout::place(&regions, mode, &wants) {
             self.companion_plate(ui, rect, true, |hud, ui| match plate {
                 Plate::Players => hud.players_plate(ui, vfs, game),
@@ -150,7 +152,7 @@ impl Hud {
 
     /// What each plate would hold this frame, in the order they are read (`groups`: the forces'
     /// groups of units).
-    fn wants(&self, game: &Game, state: &PageState, mode: Mode, groups: usize) -> Vec<Want> {
+    fn wants(&self, game: &Game, state: &PageState, mode: Mode, groups: usize, inside: f32) -> Vec<Want> {
         let mut wants = Vec::new();
         match mode {
             Mode::Watching => {
@@ -165,7 +167,7 @@ impl Hud {
         if mode != Mode::Watching {
             wants.push(command::production_want(&state.census));
         }
-        wants.push(command::forces_want(game, groups));
+        wants.push(command::forces_want(game, groups, inside));
         if mode != Mode::Watching && !game.allies().is_empty() {
             wants.push(command::allies_want(&state.census));
         }

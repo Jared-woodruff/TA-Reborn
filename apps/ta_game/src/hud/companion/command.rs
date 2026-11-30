@@ -192,10 +192,19 @@ impl Census {
     }
 }
 
-/// Whether a unit may be spending: building, paying an upkeep (a metal maker, a radar), cloaked,
+/// Whether a unit may be spending, as `Sim::unit_flows` reckons it: building, paying an upkeep (a
+/// metal maker, a radar; its enhancements', which may bring a shield; its shield's, a Supreme
+/// Commander shield generator's `ShieldEnergyUse`; the modules a building has taken on), cloaked,
 /// viewing from afar, or building its missiles (others' flows are not asked for).
 fn may_spend(sim: &ta_sim::Sim, u: &ta_sim::Unit, ty: &ta_sim::UnitType) -> bool {
-    u.build.is_some() || ty.energy_use > Fx::ZERO || u.cloak_on || u.remote_view.is_some() || ty.weapons.iter().flatten().any(|&w| sim.weapon_types.get(w).def.stockpile)
+    u.build.is_some()
+        || ty.energy_use > Fx::ZERO
+        || u.boost.is_some()
+        || ty.abilities.shield.is_some_and(|s| s.energy > Fx::ZERO)
+        || ty.transport_capacity == 0 && !u.cargo.is_empty()
+        || u.cloak_on
+        || u.remote_view.is_some()
+        || ty.weapons.iter().flatten().any(|&w| sim.weapon_types.get(w).def.stockpile)
 }
 
 /// The production plate's rows in order: the idle first (they want something to do), then those
@@ -209,12 +218,26 @@ fn sort_rows(rows: &mut [FactoryRow]) {
     rows.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.furthest.map_or(0.0, |f| f.1).total_cmp(&a.furthest.map_or(0.0, |f| f.1))).then(a.kind.cmp(&b.kind)).then(a.ids.first().cmp(&b.ids.first())));
 }
 
-/// What the forces' plate would hold: the control groups, the selection, `groups` of units.
-pub(super) fn forces_want(game: &Game, groups: usize) -> Want {
-    let bar = if shows_groups(game) && game.groups.iter().any(|g| !g.is_empty()) { SLOT.y + 6.0 } else { 0.0 };
+/// What the forces' plate would hold, `inside` points wide inside: the control groups (rows of
+/// their slots, as many as they wrap onto), the selection, `groups` of units.
+pub(super) fn forces_want(game: &Game, groups: usize, inside: f32) -> Want {
+    let set = if shows_groups(game) { game.groups.iter().filter(|g| !g.is_empty()).count() } else { 0 };
+    let bar = slots_height(set, inside);
     let selection = if selected(game) { 100.0 } else { 0.0 };
     let groups = groups.max(1) as f32;
     Want::new(Plate::Forces, CAPTION + 4.0 + bar + groups * 31.0, CAPTION + 4.0 + bar + selection + groups * 43.0, false)
+}
+
+/// The control groups' slots, `count` of them, wrapped onto rows `inside` points wide: their
+/// height and the room under them (none without groups).
+fn slots_height(count: usize, inside: f32) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    const SPACING: f32 = 4.0;
+    let across = (((inside + SPACING) / (SLOT.x + SPACING)).floor() as usize).max(1);
+    let rows = count.div_ceil(across) as f32;
+    rows * SLOT.y + (rows - 1.0) * SPACING + 6.0
 }
 
 /// What the production plate would hold: its rows and the idle line.
@@ -589,6 +612,18 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The control groups' slots wrap onto as many rows as the plate's width leaves them, and the
+    /// plate is budgeted for all of them (ten groups in the narrowest column take four rows).
+    #[test]
+    fn the_group_slots_are_budgeted_for_every_row_they_wrap_onto() {
+        assert_eq!(slots_height(0, 210.0), 0.0, "no groups, no bar");
+        let rows = |count, inside| ((slots_height(count, inside) - 6.0 + 4.0) / (SLOT.y + 4.0)).round() as usize;
+        assert_eq!(rows(3, 210.0), 1);
+        assert_eq!(rows(10, 210.0), 4, "three across in the narrowest column");
+        assert_eq!(rows(10, 300.0), 2, "five across in a wider one");
+        assert_eq!(rows(1, 20.0), 1, "however narrow, one a row");
+    }
 
     fn row(kind: usize, doing: Doing, furthest: Option<f32>, slot: u32) -> FactoryRow {
         let id = UnitId { slot, generation: 1 };
