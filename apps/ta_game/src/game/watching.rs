@@ -73,6 +73,13 @@ fn told_kill(ours: bool, in_sight: bool) -> bool {
     ours || in_sight
 }
 
+/// Whether a kill told to someone watching says who made it: always to a spectator
+/// (`team_bound`: a beaten player watching their team fight on); to the beaten player, one of
+/// their team's (`killer_on_team`) always, another's only while the team sees it (`killer_seen`).
+fn names_killer(team_bound: bool, killer_on_team: bool, killer_seen: bool) -> bool {
+    !team_bound || killer_on_team || killer_seen
+}
+
 /// What the battle's history has been told while watching: where and when each player's units,
 /// and their Commander, were last told to be under attack, and the notable kills lately (the
 /// companion screen's kill feed), with where each fell.
@@ -168,13 +175,19 @@ impl Game {
 
     /// Watching: a notable kill (`note`, the cast's: a Commander, a costly unit or building) at
     /// `pos`. Told to the history (whose it was and what), and kept for the companion's kill feed.
-    pub(super) fn watched_kill(&mut self, note: KillNote, pos: ta_sim::FxVec3, now: f32) {
+    pub(super) fn watched_kill(&mut self, note: KillNote, killer: Option<UnitId>, pos: ta_sim::FxVec3, now: f32) {
         // (A beaten player watching their team: the team's losses, and the others' only where the
         // team saw them fall: a unit the team's guns destroyed out of its sight, a radar contact,
         // is no more told than the battle tells the team.)
         if !told_kill(self.told_of(note.victim_owner), self.team_bound().is_none_or(|me| self.sim.in_sight(me, pos))) {
             return;
         }
+        // (And who made it only where the team sees them: an enemy's artillery out of the team's
+        // sight that destroyed one of its units is not named.)
+        let team_bound = self.team_bound().is_some();
+        let killer_on_team = note.killer.is_some_and(|(_, owner)| self.told_of(owner));
+        let killer_seen = killer.and_then(|k| self.sim.unit(k)).is_some_and(|k| self.seen(k) == Seen::Visible);
+        let note = if names_killer(team_bound, killer_on_team, killer_seen) { note } else { KillNote { killer: None, ..note } };
         let at = Vec3::from_array(pos.to_f32());
         self.told.kills.push_back((note, at));
         if self.told.kills.len() > KILLS_KEPT {
@@ -241,6 +254,16 @@ mod tests {
         assert!(told_kill(true, false), "the team's own loss, out of sight");
         assert!(told_kill(false, true), "an enemy's, in the team's sight");
         assert!(!told_kill(false, false), "an enemy's, out of the team's sight");
+    }
+
+    /// A spectator hears who made every kill; a beaten player watching their team, who made one
+    /// only where it is the team's or the team sees them (not an enemy's artillery out of sight).
+    #[test]
+    fn an_unseen_enemy_killer_is_not_named_to_the_team() {
+        assert!(names_killer(false, false, false), "a spectator sees everything");
+        assert!(names_killer(true, true, false), "the team's own, out of sight");
+        assert!(names_killer(true, false, true), "an enemy the team sees");
+        assert!(!names_killer(true, false, false), "an enemy out of the team's sight");
     }
 
     /// Players whose names are alike are told apart by their numbers; the rest keep their names.

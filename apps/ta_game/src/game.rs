@@ -1816,7 +1816,7 @@ impl Game {
                     && !*removed
                     && self.spectator
                 {
-                    self.watched_kill(note, *pos, now);
+                    self.watched_kill(note, *killer, *pos, now);
                 }
                 self.profile_progress.note(&e, &self.sim, self.local_player);
                 if let Some(c) = self.chatter.as_mut() {

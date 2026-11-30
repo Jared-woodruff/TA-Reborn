@@ -44,10 +44,14 @@ pub(super) struct Standing {
     pub(super) kills: u64,
     pub(super) defeated: bool,
     /// What its factories are building: the kind and how far along, the furthest first (the
-    /// first [`MAKING`]).
+    /// first [`MAKING`], for its card).
     pub(super) making: Vec<(usize, f32)>,
-    /// Its finished factories, at work or not.
+    /// Every kind its factories are building, alike together: the kind, how many, the furthest
+    /// along (all of them, not the card's few).
+    pub(super) kinds: Vec<(usize, u32, f32)>,
+    /// Its finished factories, at work or not, and those at work.
     pub(super) factories: u32,
+    pub(super) working: u32,
 }
 
 /// The most of what a player's factories build that a standing keeps.
@@ -73,7 +77,9 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
             kills: p.stats.kills,
             defeated: p.defeated,
             making: Vec::new(),
+            kinds: Vec::new(),
             factories: 0,
+            working: 0,
         })
         .collect();
     for u in sim.units() {
@@ -95,10 +101,38 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
         }
     }
     for s in &mut out {
-        s.making.sort_by(|a, b| b.1.total_cmp(&a.1));
-        s.making.truncate(MAKING);
+        let built = gather(std::mem::take(&mut s.making));
+        (s.working, s.kinds, s.making) = (built.working, built.kinds, built.making);
     }
     out
+}
+
+/// What a player's factories build, as a standing keeps it ([`gather`]): how many are at work,
+/// every kind being made with how many and the furthest along, and the furthest along few for its
+/// card ([`MAKING`]).
+struct Built {
+    working: u32,
+    kinds: Vec<(usize, u32, f32)>,
+    making: Vec<(usize, f32)>,
+}
+
+/// [`Built`] from what a player's factories build (`making`: each one at work, the kind and how
+/// far along), counted before the card's few are kept.
+fn gather(mut making: Vec<(usize, f32)>) -> Built {
+    making.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut kinds: Vec<(usize, u32, f32)> = Vec::new();
+    for &(kind, done) in &making {
+        match kinds.iter_mut().find(|(k, _, _)| *k == kind) {
+            Some((_, count, best)) => {
+                *count += 1;
+                *best = best.max(done);
+            }
+            None => kinds.push((kind, 1, done)),
+        }
+    }
+    let working = making.len() as u32;
+    making.truncate(MAKING);
+    Built { working, kinds, making }
 }
 
 /// "12:40" of battle.
@@ -367,5 +401,23 @@ fn table(ui: &mut egui::Ui, width: f32, players: &[&Standing], clock: &str, pic:
             p.rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() - 3.0), vec2(r.width() * done, 3.0)), 0.0, pal().good);
             px -= 24.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Twenty factories at work are counted as twenty, every kind with all its factories, though
+    /// a card keeps only the furthest along few.
+    #[test]
+    fn every_factory_at_work_is_counted_before_the_cards_few_are_kept() {
+        let making: Vec<(usize, f32)> = (0..20).map(|i| (if i % 2 == 0 { 7 } else { 9 }, i as f32 / 20.0)).collect();
+        let Built { working, kinds, making: kept } = gather(making);
+        assert_eq!(working, 20);
+        assert_eq!(kept.len(), MAKING);
+        assert_eq!(kinds.iter().map(|&(k, n, _)| (k, n)).collect::<Vec<_>>(), [(9, 10), (7, 10)], "the furthest along's kind first");
+        assert!(kinds.iter().all(|&(_, _, best)| best >= 0.9));
+        assert!(kept.windows(2).all(|w| w[0].1 >= w[1].1), "the furthest along first");
     }
 }

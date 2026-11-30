@@ -493,7 +493,8 @@ impl Hud {
     fn production_pictures(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, standings: &[Standing]) -> Vec<((usize, u8), Option<UnitPic>)> {
         let mut pics: Vec<((usize, u8), Option<UnitPic>)> = Vec::new();
         for s in standings.iter().filter(|s| game.may_inspect(s.player)) {
-            for &(kind, _) in &s.making {
+            // (Every kind the tab shows, and so every kind on the cards.)
+            for &(kind, _, _) in &s.kinds {
                 if !pics.iter().any(|(key, _)| *key == (kind, s.player)) {
                     pics.push(((kind, s.player), self.unit_pic_of(ctx, vfs, game, kind, 26.0, s.player)));
                 }
@@ -623,17 +624,8 @@ fn production(ui: &mut egui::Ui, game: &Game, names: &[String], standings: &[Sta
     let mut any = false;
     for s in order.iter().map(|&i| &standings[i]).filter(|s| !s.defeated && game.may_inspect(s.player)) {
         any = true;
-        // Alike kinds together: (kind, how many, the furthest along).
-        let mut kinds: Vec<(usize, u32, f32)> = Vec::new();
-        for &(kind, done) in &s.making {
-            match kinds.iter_mut().find(|(k, _, _)| *k == kind) {
-                Some((_, count, best)) => {
-                    *count += 1;
-                    *best = best.max(done);
-                }
-                None => kinds.push((kind, 1, done)),
-            }
-        }
+        // Alike kinds together: (kind, how many, the furthest along), every one (not the card's).
+        let kinds = &s.kinds;
         let tile = 26.0;
         let step = tile + 4.0;
         let per_row = ((width - 12.0 + 4.0) / step).floor().max(1.0) as usize;
@@ -642,7 +634,7 @@ fn production(ui: &mut egui::Ui, game: &Game, names: &[String], standings: &[Sta
         let p = ui.painter();
         p.rect_filled(rect, 3.0, Color32::from_black_alpha(55));
         p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 3.0), vec2(4.0, rect.height() - 6.0)), 1.5, s.colour);
-        let idle = s.factories.saturating_sub(s.making.len() as u32);
+        let idle = s.factories.saturating_sub(s.working);
         let counts = match (s.factories, idle) {
             (0, _) => t("No factories").to_string(),
             (1, 0) => t("1 factory at work").to_string(),
