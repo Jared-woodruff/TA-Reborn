@@ -4106,18 +4106,42 @@ where the units go (`hud/domain.rs`, below).
   `TA_CLIP_DIALOG=1`, `TA_CLIP_MUSIC=1`, `TA_CLIP_SOUND=0`, `TA_CLIP_TITLES=0`,
   `TA_CLIP_SCOREBOARD=0`).
 * **The companion screen** (`companion.rs`, `hud/companion.rs`): a second window, filling a
-  display other than the battle's when there is one (`other_display`, borderless), else a
-  window beside it. It has a surface of its own on the battle's device (Fifo, in turn with its
-  display: drawn at most every other refresh of it, `pace`, a frame is handed over without
-  waiting; Mailbox, on NVIDIA's Vulkan driver, waited a whole refresh in `present` on the
-  battle's thread, the battle's frame p95 33 ms in place of 9; three hand-overs in a row over
-  4 ms halve its rate, down to 7.5 a second), its own egui context, input state and renderer, and a second
-  `Hud` and `Minimap` whose pictures and side skin are loaded in its context; the portraits its
-  panels ask for are drawn by the battle's studio and registered with its renderer. On Windows
-  it is made a window that does not activate (`WS_EX_NOACTIVATE`, and `WS_EX_APPWINDOW` to stay
-  on the taskbar), so a click on it looks or orders while the keyboard stays the battle's.
-  `App::window_event` hands it its own window's events first; closing it closes only it.
-  `State::companion_frame` draws it after the battle's frame, some thirty times a second:
+  display other than the battle's (`other_display`, borderless): the one COMPANION DISPLAY names
+  (`gameplay.companion_display`, the system's name for it), else the first other than the
+  battle's (`companion::choose`). Once a second `Companion::follow` looks again: its display
+  gone (the system put it on the battle's) or the battle's window come onto it, it moves to
+  another; with the battle's display the only one left it closes, saying its key shows the page
+  over the battle. It has a surface of its own on the battle's device, and handles of its own
+  to the device (the battle's renderer is lent to the loading worker while a battle loads, and
+  it is drawn then too) (Fifo, in turn with its display: drawn at most every other refresh of
+  it, `pace`, a frame is handed over without waiting; Mailbox, on NVIDIA's Vulkan driver, waited
+  a whole refresh in `present` on the battle's thread, the battle's frame p95 33 ms in place of
+  9; `companion::Pacing`: three frames in a row over 4 ms, the page's build with its hand-over,
+  halve its rate, down to 7.5 a second, and 30 in a row under it double it again, up to its
+  display's pace; not drawn while minimised or occluded), its own egui context, input state
+  and renderer, and a second `Hud` and `Minimap` whose pictures and side skin are loaded in its
+  context; the portraits its panels ask for are drawn by the battle's studio and registered
+  with its renderer; its colours are moved by the menus' theme's grade where that is in use
+  (`menu_theme::Grade`, as the battle's HUD's). On Windows it is made a window that does not
+  activate (`WS_EX_NOACTIVATE`, and `WS_EX_APPWINDOW` to stay on the taskbar), so a click on it
+  looks or orders while the keyboard stays the battle's; Alt+F4 pressed over it comes to the
+  battle's window, whose close is the companion's while the pointer is over it
+  (`Companion::pointer_over`). On other systems a click on it takes the keyboard:
+  `companion::route` sends its keys on to the battle's input (a key pressed to the battle alone,
+  unless a text field of its own has the keys; a key let go of and the modifiers to both; its
+  focus lost lets go of the keys held through it, `Input::let_go_of_keys`, not the pointer's
+  buttons), and the battle takes them as its own window's (`State::companion_has_keyboard`).
+  `App::window_event` hands it its own window's events first; closing it closes only it. With
+  one display, its key (or the pause menu's button) in a battle shows the page over the battle
+  window instead (`companion::Overlay`: an area over everything, laid out as a companion screen
+  of the window's size, `companion_zoom`, with a `Hud` and a `Minimap` of its own, kept while it
+  is put away): it takes the pointer, counts as a dialog over the battle
+  (`battle_overlay_open`), hides the battlefield, not drawn under it (the window drawn thirty times
+  a second meanwhile, as the companion screen is), and its key, Escape or its
+  close button put it away.
+  `State::companion_frame` draws it after the battle's frame, some thirty times a second (its
+  time in the frame's work and, on its own, in the developer panel's timings), and in the map
+  editor and space scenes; `State::companion_loading_frame` while a battle loads:
   `Hud::companion_page` lays out a header (the battle's title, the clock and pace, whose battle,
   a close button: a display it fills has no other; a mission's or a scenario's goals under
   them; over them in red while the Commander is under attack or a nuclear launch is detected,
@@ -4162,10 +4186,16 @@ where the units go (`hud/domain.rs`, below).
   headings name whose figures they are (`companion_watch::heading`, `whose_mark`). The battle
   decided, its result and statistics (`stats.rs`'s table and graphs) take the plates' place. Its zoom
   (`companion_zoom`): the display's own scaling 1.8 times, as far as 1,024 by 600 points (600
-  by 1,024 standing up) still fit: a larger screen shows more. Its key
+  by 1,024 standing up) still fit: a larger screen shows more. Cards take the page's place
+  (`hud/companion_cards.rs`, `CompanionView`): outside a battle, a sketch of the page, its key,
+  the display it fills and whether every battle opens it; a battle loading, its map's picture,
+  its name and the loading screen's stage (no share invented); a saved game catching up, its
+  map, the battle's time played through of the time saved and `Game::catch_up_progress`, the
+  battle window's figure. Its key
   (`companion`, Alt+C) or the pause menu opens and closes it (`Game::companion_toggle`); the
   `gameplay.companion` setting opens it with every battle when there is a second display, and
-  otherwise a battle with one says once that it can be had; changed in the options, it is followed
+  otherwise a battle with one says once that it can be had (`gameplay.companion_hint_shown`:
+  once for good); changed in the options, it is followed
   at once (`companion::follows_setting`: off closes it however it was opened, on opens it in a
   battle as the battle's start would). Captures: `TA_COMPANION=1` (or
   `--open companion`, a battle `TA_RESULT_MINUTES` in) open it hidden and
@@ -4174,7 +4204,10 @@ where the units go (`hud/domain.rs`, below).
   cannot be read back); `TA_COMPANION_MOUSE` works its mouse at given frames, drawing it then
   (`minimap/script.rs`), and `TA_COMPANION_MAP_TIMES=1` logs what its map plate costs;
   watching, `TA_COMPANION_TAB=production|moments|action` opens that tab under the players and
-  `TA_COMPANION_WATCH=<n>` sees through player n's eyes, as a click on their card does.
+  `TA_COMPANION_WATCH=<n>` sees through player n's eyes, as a click on their card does;
+  `TA_COMPANION=overlay` shows the page over the battle window instead, and
+  `TA_COMPANION_LOADING_SHOT=<file>` saves its picture `TA_COMPANION_LOADING_AT` seconds (0.5)
+  into the next battle's load.
 * **`ta_mp4`**: Media Foundation's sink writer on a thread of its own (COM there, its own
   apartment), the graphics card's encoder where Windows offers one, else its own (the writer
   is opened again without hardware transforms when the first will not take the pictures).

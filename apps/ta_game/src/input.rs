@@ -193,6 +193,18 @@ impl Input {
         self.key_modifiers.get(&key).copied().unwrap_or(self.modifiers)
     }
 
+    /// The keys and the keyboard's modifiers let go of, as when the window loses the keyboard,
+    /// but not the pointer's buttons: the companion screen lost the keyboard it passed on here
+    /// (the releases of the keys held through it go to another window), while the pointer's are
+    /// this window's own.
+    pub fn let_go_of_keys(&mut self) {
+        self.held.clear();
+        self.pressed.clear();
+        self.key_modifiers.clear();
+        self.kb_modifiers = ModifiersState::empty();
+        self.modifiers = self.pad_modifiers;
+    }
+
     /// Reserve keys without losing physical holds: movement continues next frame and
     /// normal battle hotkeys cannot run alongside the keyboard pointer's actions.
     pub fn claim_keys(&mut self, keys: &[KeyCode]) {
@@ -389,6 +401,21 @@ mod tests {
         input.end_frame();
         assert!(input.cursor_inside);
         assert_eq!(input.mouse, Vec2::new(1919.0, 540.0));
+    }
+
+    /// The companion screen losing the keyboard lets go of the keys and modifiers it passed on,
+    /// and of nothing of the pointer's: a click on the battle's window that took the keyboard
+    /// back is not lost.
+    #[test]
+    fn letting_go_of_the_keys_keeps_the_pointers_buttons() {
+        let mut input = Input::default();
+        input.on_event(&WindowEvent::ModifiersChanged(ModifiersState::SHIFT.into()), false, false);
+        input.press(KeyCode::ArrowLeft);
+        input.on_event(&WindowEvent::MouseInput { device_id: DeviceId::dummy(), state: ElementState::Pressed, button: MouseButton::Left }, false, false);
+        input.let_go_of_keys();
+        assert!(!input.held(KeyCode::ArrowLeft) && !input.pressed(KeyCode::ArrowLeft));
+        assert!(input.modifiers.is_empty());
+        assert!(input.button_held(MouseButtonId::Left) && input.button_pressed(MouseButtonId::Left), "the click stays");
     }
 
     #[test]

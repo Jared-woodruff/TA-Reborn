@@ -401,9 +401,10 @@ struct State {
     spy: Option<spy::Spy>,
     /// The watch on the game's own memory (`app/memory_guard.rs`).
     memory: memory_guard::Guard,
-    /// The companion screen (`companion.rs`), and whether the player was told it can be had.
+    /// The companion screen (`companion.rs`), and its page over the battle where there is one
+    /// display (kept, put away, from its first opening: its HUD's pictures with it).
     companion: Option<crate::companion::Companion>,
-    companion_hinted: bool,
+    companion_overlay: Option<Box<crate::companion::Overlay>>,
     /// Captures (`--open companion`): the companion screen opens with the battle.
     companion_capture: bool,
     /// Perspective: riding along in a unit (see `perspective.rs`); the picture's settings as
@@ -575,6 +576,9 @@ struct FrameTimes {
     update: Vec<f32>,
     prepare: Vec<f32>,
     render: Vec<f32>,
+    /// The companion screen's frames (its page built and handed over to its display), each it
+    /// was drawn: counted in the frame's time too, as the battle waited for them.
+    companion: Vec<f32>,
     /// With GPU pass timing on (`--dev-panel`): each pass's milliseconds summed over the frames
     /// measured, and how many, in the order they first came; the frame last summed.
     gpu: Vec<(&'static str, f64, u32)>,
@@ -592,6 +596,15 @@ impl FrameTimes {
         self.update.push(update);
         self.prepare.push(prepare);
         self.render.push(render);
+    }
+
+    /// The companion screen's frame, `ms` long, when it was drawn.
+    fn push_companion(&mut self, ms: Option<f32>) {
+        let Some(ms) = ms else { return };
+        if self.companion.len() >= 600 {
+            self.companion.drain(..300);
+        }
+        self.companion.push(ms);
     }
 
     /// The GPU's time for each pass of the frame `measured` (once a frame: results come a few
@@ -633,6 +646,9 @@ impl FrameTimes {
             f("prepare", &self.prepare),
             f("render", &self.render)
         );
+        if !self.companion.is_empty() {
+            line.push_str(&format!(", {} ({} drawn)", f("companion", &self.companion), self.companion.len()));
+        }
         if !self.gpu.is_empty() {
             let passes: Vec<String> = self.gpu.iter().map(|(pass, sum, n)| format!("{pass} {:.3} ({n})", sum / *n as f64)).collect();
             line.push_str(&format!("; gpu ms avg: {}", passes.join(", ")));
@@ -1006,6 +1022,12 @@ struct ActiveLoad {
     /// The menus' theme's picture the loading screen shows (MENU THEME), for the curtain it
     /// leaves.
     picture: Option<egui::ColorImage>,
+    /// The companion screen's card meanwhile: the battle loading, its name and its map's (none:
+    /// the menus' world, or the game's start), and the stage the loading screen shows.
+    battle: Option<(String, String)>,
+    stage: String,
+    /// Captures: the companion's picture taken during the load (`TA_COMPANION_LOADING_SHOT`).
+    companion_shot_taken: bool,
 }
 
 impl App {
@@ -1054,7 +1076,8 @@ impl App {
         let stage = if transition.as_ref().is_some_and(Transition::prepares_menu_backdrop) { ta_ui::i18n::n("Preparing command centre") }
             else if self.state.is_some() { ta_ui::i18n::n("Preparing battlefield") }
             else { ta_ui::i18n::n("Starting TA Reborn") };
-        host.set_stage(ta_ui::i18n::t(stage).to_string(), title);
+        let stage = ta_ui::i18n::t(stage).to_string();
+        host.set_stage(stage.clone(), title);
         let _ = window.set_cursor_grab(winit::window::CursorGrabMode::None);
         window.set_cursor_visible(!benchmark);
         // Paint before exposing the native window or starting any expensive work.
@@ -1072,7 +1095,7 @@ impl App {
             let _ = tx.send(short_of_graphics_memory(loaded, refused));
         })?;
         log::info!("loading screen started");
-        self.active_load = Some(ActiveLoad { host, window, shown, result, progress, ready: None, transition, input: Input::default(), keys: crate::keys::Bindings::from_config(&settings.keys), next_frame: Instant::now(), picture });
+        self.active_load = Some(ActiveLoad { host, window, shown, result, progress, ready: None, transition, input: Input::default(), keys: crate::keys::Bindings::from_config(&settings.keys), next_frame: Instant::now(), picture, battle: None, stage, companion_shot_taken: false });
         Ok(())
     }
 
@@ -1087,7 +1110,8 @@ impl App {
         }
         let load = self.active_load.as_mut().expect("active load");
         for (status, detail) in load.progress.try_iter() {
-            load.host.set_stage(ta_ui::i18n::t(status).to_string(), detail);
+            load.stage = ta_ui::i18n::t(status).to_string();
+            load.host.set_stage(load.stage.clone(), detail);
         }
         if load.ready.is_none() {
             match load.result.try_recv() {
@@ -1105,6 +1129,17 @@ impl App {
         if load.host.frame()? && !load.shown {
             load.window.set_visible(true);
             load.shown = true;
+        }
+        // The companion screen goes on meanwhile: the battle loading (its picture taken in a
+        // capture, `TA_COMPANION_LOADING_SHOT` at `TA_COMPANION_LOADING_AT` seconds), or the
+        // menus' card.
+        if let Some(state) = self.state.as_mut() {
+            let shot = std::env::var_os("TA_COMPANION_LOADING_SHOT").filter(|_| !load.companion_shot_taken && load.battle.is_some()).filter(|_| {
+                let at = std::env::var("TA_COMPANION_LOADING_AT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.5);
+                load.host.elapsed() >= at
+            });
+            load.companion_shot_taken |= shot.is_some();
+            state.companion_loading_frame(load.battle.as_ref(), &load.stage, shot.map(std::path::PathBuf::from));
         }
         // A short minimum avoids flashing the interstitial on fast machines. No game
         // frames, simulation ticks or benchmark samples run while this screen is up.
@@ -1310,6 +1345,8 @@ impl App {
                 // (The battle's own name stays under the stage, a mission's or a replay's: not
                 // its map's file name in its place a moment later.)
                 let named = title.clone();
+                // (The companion screen's card while it loads: the battle's name and its map.)
+                let battle = (!menu_backdrop).then(|| (title.clone(), setup.map.clone()));
                 self.start_loading(event_loop, window, gpu, &settings, Some(t), title, move |status| {
                     if !menu_backdrop { progress(&status, ta_ui::i18n::n("Preparing battlefield"), &named); }
                     let mut game = match Game::new(&assets, &mut renderer, &setup) {
@@ -1320,6 +1357,9 @@ impl App {
                     let run = stage.as_ref().map(|s| crate::stage::StageRun::begin(s, &mut game));
                     Ok(Loaded::Battle(renderer, game, run, menu_film))
                 })?;
+                if let Some(load) = self.active_load.as_mut() {
+                    load.battle = battle;
+                }
                 return Ok(());
             }
             state.apply_transition(t, event_loop)?;
@@ -1388,17 +1428,42 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 crate::macos::refresh_cursor_soon(window);
             }
         }
-        // The companion screen's window: its own (closing it closes only it).
+        // The companion screen's window: its own (closing it closes only it), its keys passed on
+        // to the battle (where it takes the keyboard: not on Windows), as `companion::route` says.
+        // (Not while a battle loads, whose input is the loading screen's; nor in a capture, which
+        // plays only what its script gives it.)
         if let Some(state) = &mut self.state
             && let Some(companion) = state.companion.as_mut().filter(|c| c.id() == id)
         {
-            if companion.event(&event) {
-                state.companion = None;
+            let battle = self.active_load.is_none() && self.args.screenshot.is_none();
+            // (A text field of the battle's with the keys, its chat: what is typed over the
+            // companion is the field's, `companion::to_battle`.)
+            let (interface, input) = crate::companion::to_battle(&event, battle && state.egui.ctx.text_edit_focused());
+            if interface {
+                let _ = state.egui.state.on_window_event(&state.window, &event);
+            }
+            match companion.event(&event) {
+                crate::companion::Route::Close => {
+                    state.companion = None;
+                    state.game.companion_open = state.companion_overlay.as_ref().is_some_and(|o| o.open);
+                    log::info!("companion screen closed");
+                }
+                crate::companion::Route::Battle if battle && input => state.input.on_event(&event, true, false),
+                crate::companion::Route::LetGo if battle => state.input.let_go_of_keys(),
+                _ => {}
             }
             return;
         }
         if let Some(load) = &mut self.active_load {
             load.input.benchmark_event(&event);
+            // (Alt+F4 over the companion screen closes it, as in a battle.)
+            if matches!(event, WindowEvent::CloseRequested)
+                && let Some(state) = self.state.as_mut().filter(|s| s.companion.as_ref().is_some_and(crate::companion::Companion::pointer_over))
+            {
+                state.companion = None;
+                log::info!("companion screen closed (Alt+F4 over it)");
+                return;
+            }
             if matches!(event, WindowEvent::CloseRequested) || load.keys.pressed(&load.input, "quit") {
                 // The previous battle still belongs to State until its replacement
                 // arrives. Closing during a transition must retain its replay and
@@ -1480,6 +1545,13 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             state.input.on_event(&event, true, true);
         }
         match event {
+            // Alt+F4 over the companion screen: on Windows the keyboard stays with the battle, so
+            // the close comes here; it is the companion's (never the battle's leave menu).
+            WindowEvent::CloseRequested if state.companion.as_ref().is_some_and(crate::companion::Companion::pointer_over) => {
+                state.companion = None;
+                state.game.companion_open = state.companion_overlay.as_ref().is_some_and(|o| o.open);
+                log::info!("companion screen closed (Alt+F4 over it)");
+            }
             WindowEvent::CloseRequested => {
                 if state.screen == Screen::Editor && state.editor.as_mut().is_some_and(|editor| !editor.may_quit()) {
                     state.window.request_redraw();
@@ -1556,10 +1628,12 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 return;
             }
             // A frame rate limit: the player's (vertical sync off), and thirty a second with
-            // another window in front, when power is saved in the background.
+            // another window in front, when power is saved in the background, or with the
+            // companion screen's page over the battle (as often as the companion screen is drawn:
+            // the battlefield under it is not, and the battle goes on all the same).
             let g = &s.settings.graphics;
             let mut gap = (!g.vsync && g.fps_limit > 0).then(|| std::time::Duration::from_secs_f64(1.0 / g.fps_limit as f64));
-            if g.save_power_in_background && !s.focused() {
+            if g.save_power_in_background && !s.focused() || s.screen == Screen::Playing && s.companion_overlay_open() {
                 gap = Some(gap.map_or(BACKGROUND_FRAME, |g| g.max(BACKGROUND_FRAME)));
             }
             if let Some(gap) = gap.filter(|_| !capturing) {
@@ -2571,7 +2645,7 @@ impl State {
             spy: None,
             memory: Default::default(),
             companion: None,
-            companion_hinted: false,
+            companion_overlay: None,
             companion_capture: false,
             perspective: None,
             perspective_post: None,
@@ -3230,6 +3304,9 @@ impl State {
                 if let Some(companion) = self.companion.as_mut() {
                     companion.minimap = Minimap::default();
                 }
+                if let Some(overlay) = self.companion_overlay.as_mut() {
+                    overlay.minimap = Minimap::default();
+                }
                 self.hud.clear_transmissions();
                 if !self.rewinding {
                     self.bookmarks = [None; 4];
@@ -3464,6 +3541,11 @@ impl State {
     /// battlefield and remaining menus still need 1024 x 600 points and keep their fit limit.
     fn ui_zoom(&self) -> f32 {
         let size = self.window.inner_size();
+        // (The companion screen's page over the battle: laid out as a companion screen of the
+        // window's size is.)
+        if self.screen == Screen::Playing && self.companion_overlay_open() {
+            return crate::hud::companion_zoom(size.width as f32, size.height as f32, self.window.scale_factor() as f32);
+        }
         let reflowing = self.options_open || self.screen == Screen::Menu && self.menu.page == crate::menu::Page::Conquest;
         ui_zoom_for(self.settings.gameplay.ui_scale, (size.width, size.height), self.window.scale_factor() as f32, reflowing)
     }
@@ -3554,6 +3636,19 @@ impl State {
             // (The replay's EXPORT VIDEO and EXPORT CLIP dialogs: Escape closes them, not opens
             // the menu over them.)
             || self.hud.export_dialog_open()
+            // (The companion's page over the battle: it takes the pointer, Escape puts it away.)
+            || self.companion_overlay_open()
+    }
+
+    /// The companion screen's page is shown over the battle (one display: `companion::Overlay`).
+    fn companion_overlay_open(&self) -> bool {
+        self.companion_overlay.as_ref().is_some_and(|o| o.open)
+    }
+
+    /// The companion screen's window has the keyboard (where a click on it takes it: not on
+    /// Windows), its keys passed on to the battle's input (`companion::route`).
+    fn companion_has_keyboard(&self) -> bool {
+        self.companion.as_ref().is_some_and(|c| c.window.has_focus())
     }
 
     /// The battle stands still: paused, behind the single-player menu (which stops it without
@@ -5594,7 +5689,19 @@ impl State {
         if companion_key || std::mem::take(&mut self.game.companion_toggle) {
             self.toggle_companion(event_loop);
         }
-        self.game.companion_open = self.companion.is_some();
+        // (Its page over the battle: put away by Escape, which then does nothing else; when the
+        // battle's interface is not drawn: the battle left or decided, photo mode, a unit ridden in,
+        // the highlights, a film being made; and under a menu it would hide: the pause menu, the
+        // options, the battle's leave question.)
+        let over_the_battle = self.screen == Screen::Playing && self.game.outcome.is_none() && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none() && self.film.is_none();
+        let menu = self.in_game_menu || self.options_open;
+        if let Some(overlay) = self.companion_overlay.as_mut().filter(|o| o.open)
+            && !overlay_stays(over_the_battle, self.input.pressed(KeyCode::Escape), menu)
+        {
+            overlay.open = false;
+            self.input.claim_keys(&[KeyCode::Escape]);
+        }
+        self.game.companion_open = self.companion.is_some() || self.companion_overlay_open();
 
         // F1: TA's information on the selected unit (or the one under the pointer) in a battle,
         // the controls reference otherwise; Ctrl+F1: the developer panel.
@@ -5909,7 +6016,8 @@ impl State {
                 let single_player = self.game.net.is_none();
                 let frozen = self.in_game_menu && single_player;
                 if !frozen {
-                    let input_free = (self.window.has_focus() || self.exit_after_screenshot || self.film.is_some()) && !self.battle_overlay_open() && !self.egui.ctx.text_edit_focused();
+                    // (The companion screen's keys are the battle's too, while it has the keyboard.)
+                    let input_free = (self.window.has_focus() || self.companion_has_keyboard() || self.exit_after_screenshot || self.film.is_some()) && !self.battle_overlay_open() && !self.egui.ctx.text_edit_focused();
                     if input_free { self.update_camera(dt); }
                     self.result_camera(dt);
                     let ui_pointer = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
@@ -6191,6 +6299,8 @@ impl State {
         let msaa_started = self.msaa_started;
         let ray_tracing_running = self.renderer.ray_tracing_available();
         let native = self.window.current_monitor().map(|m| (m.size().width, m.size().height));
+        // (The displays connected, for COMPANION DISPLAY, while the options are open.)
+        let displays = if self.options_open { crate::companion::displays(&self.window) } else { Vec::new() };
         let gpu_kind = gpu_kind(self.renderer.gpu.adapter.get_info().device_type);
         // (A wallpaper the size of the screen the game is on.)
         self.menu.encyclopaedia.screen = native;
@@ -6204,6 +6314,15 @@ impl State {
         let camera = &mut self.camera;
         let hud = &mut self.hud;
         let minimap = &mut self.minimap;
+        // (The companion screen's page over the battle, with one display: the theme's pictures
+        // behind its plates too, as the battle HUD's.)
+        if let Some(overlay) = self.companion_overlay.as_mut()
+            && !Arc::ptr_eq(&overlay.hud.theme_pictures, &self.theme_applied.pictures)
+        {
+            overlay.hud.theme_pictures = self.theme_applied.pictures.clone();
+        }
+        let mut companion_overlay = self.companion_overlay.as_deref_mut().filter(|o| o.open);
+        let mut companion_overlay_closed = false;
         let game = &mut self.game;
         let assets = &self.assets;
         // (Where the way out of a battle leads: the page it came from.)
@@ -6333,7 +6452,7 @@ impl State {
                     }
                 }
                 Screen::Menu if *options_open => {
-                    if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, fa_soundtrack, fa_menus, &mut changes) {
+                    if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, fa_soundtrack, fa_menus, &displays, &mut changes) {
                         *options_open = false;
                         options_closed = true;
                     }
@@ -6465,7 +6584,7 @@ impl State {
                         }
                     }
                     if *options_open {
-                        if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, fa_soundtrack, fa_menus, &mut changes) {
+                        if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, fa_soundtrack, fa_menus, &displays, &mut changes) {
                             *options_open = false;
                             options_closed = true;
                         }
@@ -6477,6 +6596,11 @@ impl State {
                     if *controls_open && crate::controls::window(ui.ctx(), controls_open, &settings.keys, &settings.gameplay, view.shrink(16.0)) {
                         settings_view.open(ta_ui::settings::Category::Controls);
                         *options_open = true;
+                    }
+                    // The companion screen's page over the whole battle (one display), its HUD
+                    // and map its own.
+                    if let Some(overlay) = companion_overlay.as_mut() {
+                        companion_overlay_closed = overlay.draw(ui.ctx(), |ui, hud, minimap| hud.companion_page(ui, &assets.vfs, game, camera, minimap, crate::hud::CompanionView::Battle));
                     }
                 }
                 Screen::Editor | Screen::Space => {}
@@ -6569,6 +6693,10 @@ impl State {
         });
         if options_closed || hints_changed {
             self.save_settings();
+        }
+        // (The companion's page over the battle put away by its own close button.)
+        if companion_overlay_closed && let Some(overlay) = self.companion_overlay.as_mut() {
+            overlay.open = false;
         }
         // (The coach as Options left it: its hidden advice the settings' (SHOW AGAIN), and none
         // with COACH off.)
@@ -6765,9 +6893,11 @@ impl State {
         // prepared (they draw with the same buffers): shown from the next frame on.
         // (By size: the studio keeps the targets of the last size it drew.)
         let mut wanted = self.hud.take_portrait_requests();
-        // (And the menus': the Archives' list and card, Conquest's veterans.)
+        // (And the menus': the Archives' list and card, Conquest's veterans; and the companion's
+        // page over the battle's, whose HUD is its own.)
         let menus = self.menu.portraits.take_requests();
-        for key in &menus {
+        let overlay = self.companion_overlay.as_mut().map(|o| o.hud.take_portrait_requests()).unwrap_or_default();
+        for key in menus.iter().chain(&overlay) {
             if !wanted.contains(key) {
                 wanted.push(*key);
             }
@@ -6787,6 +6917,9 @@ impl State {
             self.hud.set_portrait(key, id);
             if menus.contains(&key) {
                 self.menu.portraits.set(key, id);
+            }
+            if overlay.contains(&key) && let Some(o) = self.companion_overlay.as_mut() {
+                o.hud.set_portrait(key, id);
             }
         }
 
@@ -7158,6 +7291,7 @@ impl State {
         };
         let screenshot = self.renderer.screenshot_pending();
         let film_window = self.film.as_mut().map(|f| f.window_due() || screenshot);
+        let covered = self.screen == Screen::Playing && self.companion_overlay_open();
         let egui_renderer = &mut self.egui.renderer;
         let ui_pass = |device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView| {
             let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [size.width, size.height], pixels_per_point: ppp };
@@ -7195,11 +7329,18 @@ impl State {
             // (The menus' theme's pictures over the whole window: the battlefield behind them not
             // drawn.)
             None if self.screen == Screen::Menu && self.menu_pictures_shown => self.renderer.render_ui(ui_pass),
+            // (The companion screen's page over the whole battle window, opaque: the battlefield
+            // under it not drawn.)
+            None if covered => self.renderer.render_ui(ui_pass),
             None => self.renderer.render(&self.camera, ui_pass),
         }
         let t_end = Instant::now();
-        self.frame_work_ms = (t_end - frame_start).as_secs_f32() * 1000.0;
+        // The companion screen's frame, after the battle's: in the frame's work (the battle waits
+        // for it), and in the timings on its own.
+        let companion_ms = self.companion_frame();
+        self.frame_work_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         self.dev.times.push(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0);
+        self.dev.times.push_companion(companion_ms);
         if self.dev.gpu_timing_on {
             self.dev.times.push_gpu(self.renderer.gpu_timings_frame(), self.renderer.gpu_timings());
         }
@@ -7209,7 +7350,6 @@ impl State {
         for id in textures_delta.free.drain() {
             self.egui.renderer.free_texture(&id);
         }
-        self.companion_frame();
 
         // F12: the screen as it is, interface and all (in photo mode F12 takes a photo).
         if self.game.keys.pressed(&self.input, "screenshot") && self.photo.is_none() && self.screenshot_path.is_none() {
@@ -7496,7 +7636,7 @@ fn in_game_overlays(
                                 *in_game_menu = false;
                             }
                             if ui.add(ActionButton::secondary(if game.companion_open { "CLOSE THE COMPANION SCREEN" } else { "COMPANION SCREEN" }).size(column, 34.0))
-                                .on_hover_text(ta_ui::i18n::tf("The map and intel in a window of their own, for a second display ({key})", &[("key", &game.keys.text("companion"))])).clicked() {
+                                .on_hover_text(ta_ui::i18n::tf("The map and intel on a second display, or over the battle with one ({key})", &[("key", &game.keys.text("companion"))])).clicked() {
                                 game.companion_toggle = true;
                             }
                         });
@@ -7949,7 +8089,9 @@ impl State {
         if self.input.mouse_delta.length_squared() > 4.0 && self.pad.cursor.is_none() {
             self.gamepad.active = false;
         }
-        self.pad = self.gamepad.update(dt, self.input.mouse, window, self.settings.gameplay.gamepad_deadzone, self.settings.gameplay.gamepad_sensitivity, self.window.has_focus());
+        // (The controller is the battle's while the companion screen has the keyboard too.)
+        let focused = self.window.has_focus() || self.companion_has_keyboard();
+        self.pad = self.gamepad.update(dt, self.input.mouse, window, self.settings.gameplay.gamepad_deadzone, self.settings.gameplay.gamepad_sensitivity, focused);
         if !self.demo_pad.is_empty() {
             self.pad.nav.append(&mut self.demo_pad);
             self.demo_pad_used = true;
@@ -8185,15 +8327,32 @@ impl State {
         }
     }
 
-    /// How much of the window's height a wallpaper's preview takes, the picture `aspect` (width
-    /// over height) wide: its lens is narrowed to that share, so the picture is the preview's.
-    /// Opens the companion screen, or closes it.
+    /// Opens the companion screen, or closes it: a window filling another display than the
+    /// battle's (COMPANION DISPLAY's where it is there); with one display, in a battle, its page
+    /// over the battle window (`companion::Overlay`), and nothing in the menus. Captures: a hidden
+    /// window (`TA_COMPANION=overlay`: the page over the battle).
     fn toggle_companion(&mut self, event_loop: &ActiveEventLoop) {
         if self.companion.take().is_some() {
             log::info!("companion screen closed");
             return;
         }
-        match crate::companion::Companion::open(event_loop, &self.renderer.gpu, &self.window, self.exit_after_screenshot) {
+        if let Some(overlay) = self.companion_overlay.as_mut().filter(|o| o.open) {
+            overlay.open = false;
+            log::info!("companion screen put away");
+            return;
+        }
+        let wanted = &self.settings.gameplay.companion_display;
+        let one_display = if self.exit_after_screenshot { overlay_capture() } else { crate::companion::other_display(&self.window, wanted).is_none() };
+        if one_display {
+            if self.screen == Screen::Playing {
+                self.companion_overlay.get_or_insert_default().open = true;
+                // (Over the battle, not under the pause menu it was opened from.)
+                self.in_game_menu = false;
+                log::info!("companion screen over the battle (one display)");
+            }
+            return;
+        }
+        match crate::companion::Companion::open(event_loop, &self.renderer.gpu, &self.window, self.exit_after_screenshot, wanted) {
             Ok(companion) => self.companion = Some(companion),
             Err(e) => {
                 log::warn!("{e:#}");
@@ -8207,7 +8366,7 @@ impl State {
     /// start opens it, on a second display (captures: `TA_COMPANION=1`).
     fn companion_setting(&mut self, event_loop: &ActiveEventLoop) {
         let capture = std::env::var("TA_COMPANION").is_ok_and(|v| v == "1") || self.companion_capture;
-        let second = || !self.exit_after_screenshot && crate::companion::other_display(event_loop, &self.window).is_some();
+        let second = || !self.exit_after_screenshot && crate::companion::other_display(&self.window, &self.settings.gameplay.companion_display).is_some();
         let battle = self.screen == Screen::Playing && self.benchmark.is_none();
         match crate::companion::follows_setting(self.settings.gameplay.companion, self.companion.is_some(), battle, || capture || second()) {
             Some(true) => {
@@ -8220,29 +8379,44 @@ impl State {
             }
             None => {}
         }
-        self.game.companion_open = self.companion.is_some();
+        self.game.companion_open = self.companion.is_some() || self.companion_overlay_open();
     }
 
     /// A battle begins: the companion screen opens on a second display when the settings say
-    /// so (captures: `TA_COMPANION=1`), or the player is told, once, that it can be had.
+    /// so (captures: `TA_COMPANION=1`, or `overlay` its page over the battle), or the player is
+    /// told, once (kept in the settings), that it can be had.
     fn companion_at_battle(&mut self, event_loop: &ActiveEventLoop) {
         if self.companion.is_some() || self.benchmark.is_some() {
             return;
         }
+        if self.exit_after_screenshot && overlay_capture() {
+            self.companion_overlay.get_or_insert_default().open = true;
+            return;
+        }
         let capture = std::env::var("TA_COMPANION").is_ok_and(|v| v == "1") || self.companion_capture;
-        let second = !self.exit_after_screenshot && crate::companion::other_display(event_loop, &self.window).is_some();
+        let second = !self.exit_after_screenshot && crate::companion::other_display(&self.window, &self.settings.gameplay.companion_display).is_some();
         if capture || second && self.settings.gameplay.companion {
             self.toggle_companion(event_loop);
-        } else if second && !self.companion_hinted {
-            self.companion_hinted = true;
+        } else if second && !self.settings.gameplay.companion_hint_shown {
+            self.settings.gameplay.companion_hint_shown = true;
+            self.save_settings();
             self.game.message(ta_ui::i18n::tf("{key} opens the companion screen on your second display: the map and intel beside the battle", &[("key", &self.game.keys.text("companion"))]));
         }
     }
 
     /// The companion screen's frame (some thirty a second): its page, and the portraits its
-    /// panels asked for, drawn as the battle's are and handed to its interface.
-    fn companion_frame(&mut self) {
-        let Some(companion) = self.companion.as_mut() else { return };
+    /// panels asked for, drawn as the battle's are and handed to its interface; its display
+    /// looked at again (gone, or the battle's window come onto it: `Companion::follow`). How long
+    /// it took (milliseconds), when it was drawn.
+    fn companion_frame(&mut self) -> Option<f32> {
+        let companion = self.companion.as_mut()?;
+        if companion.follow(&self.window, &self.settings.gameplay.companion_display) == crate::companion::Follow::Alone {
+            self.companion = None;
+            self.game.companion_open = self.companion_overlay_open();
+            log::info!("companion screen closed: the battle's display is the only one left");
+            self.game.message(ta_ui::i18n::tf("The companion screen's display is gone: {key} shows its page over the battle", &[("key", &self.game.keys.text("companion"))]));
+            return None;
+        }
         // (Captures: `TA_COMPANION_SHOT=<file>` at `TA_COMPANION_AT=<frame>` saves its picture.)
         static SHOT: std::sync::OnceLock<Option<(u32, std::path::PathBuf)>> = std::sync::OnceLock::new();
         let shot = SHOT.get_or_init(|| std::env::var("TA_COMPANION_AT").ok().and_then(|v| v.parse::<u32>().ok()).zip(std::env::var_os("TA_COMPANION_SHOT").map(std::path::PathBuf::from)));
@@ -8252,7 +8426,7 @@ impl State {
         let scale = companion.window.scale_factor() as f32;
         companion.scripted = crate::minimap::companion_mouse(self.frames, crate::hud::companion_zoom(size.width as f32, size.height as f32, scale) * scale);
         if !companion.due() && snapshot.is_none() && companion.scripted.is_empty() {
-            return;
+            return None;
         }
         for key @ (type_id, colour, size, enemy) in companion.hud.take_portrait_requests().into_iter().take(PORTRAITS_PER_FRAME) {
             if !self.portrait_views.contains_key(&key) {
@@ -8266,29 +8440,73 @@ impl State {
                     self.portrait_views.insert(key, view);
                 }
             }
-            let id = self.portrait_views.get(&key).map(|view| companion.register_portrait(&self.renderer.gpu, view));
+            let id = self.portrait_views.get(&key).map(|view| companion.register_portrait(view));
             companion.hud.set_portrait(key, id);
         }
         let battle = self.screen == Screen::Playing;
         let key = self.game.keys.text("companion").to_string();
+        let display = if battle { String::new() } else { companion.display_label() };
         // (Its HUD a HUD of its own: the theme's pictures behind its plates too, or none, as the
         // main one's are this frame; its palette is the battle's, and its font follows the battle
-        // window's, `Companion::frame`.)
+        // window's, `Companion::frame`; in the menus' theme's colours where that is in use, as the
+        // menus are, and the battle's HUD with it: not beside the classic interface, TA's own.)
         if !Arc::ptr_eq(&companion.hud.theme_pictures, &self.theme_applied.pictures) {
             companion.hud.theme_pictures = self.theme_applied.pictures.clone();
         }
+        let themed = !battle || crate::menu_theme::battle_in_look(true, true, self.hud.classic);
+        let grade = self.menu_look.as_mut().filter(|_| themed).map(|look| &mut look.grade);
         let (game, camera, vfs) = (&mut self.game, &mut self.camera, &self.assets.vfs);
         companion.snapshot = snapshot;
-        let view = if battle { crate::hud::CompanionView::Battle } else { crate::hud::CompanionView::Menu { key: &key } };
+        let every_battle = self.settings.gameplay.companion;
+        let view = if battle { crate::hud::CompanionView::Battle } else { crate::hud::CompanionView::Menu { key: &key, display: &display, every_battle } };
         // (While a film is made the companion is only looked at: its map and its LOOK buttons
         // moved the film's camera.)
         let input = self.film.is_none();
-        if let Some(sound) = companion.frame(&self.renderer.gpu, &self.egui.ctx, input, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, view)) {
+        let held = held_modifiers(self.input.modifiers);
+        let (sound, took) = companion.frame(&self.egui.ctx, input, held, grade, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, view));
+        if let Some(sound) = sound {
             self.audio.play_interface(sound.event());
         }
-        // (Its own close button.)
-        if self.companion.as_mut().is_some_and(|c| c.hud.take_companion_close()) {
+        self.companion_closed_by_its_button();
+        Some(took.as_secs_f32() * 1000.0)
+    }
+
+    /// The companion screen's frame while a battle loads (`battle`: its name and its map's; none,
+    /// the menus' world being made ready), as the loading screen's: the battle's card at the
+    /// loading's `stage`, or the menus'. (No portraits: the renderer is the loading worker's.)
+    /// `shot`: a capture's picture of it.
+    fn companion_loading_frame(&mut self, battle: Option<&(String, String)>, stage: &str, shot: Option<std::path::PathBuf>) {
+        let Some(companion) = self.companion.as_mut() else { return };
+        if !companion.due() && shot.is_none() {
+            return;
+        }
+        companion.snapshot = shot;
+        let key = self.game.keys.text("companion").to_string();
+        let display = companion.display_label();
+        let every_battle = self.settings.gameplay.companion;
+        let grade = self.menu_look.as_mut().map(|look| &mut look.grade);
+        let (game, camera, assets) = (&mut self.game, &mut self.camera, &self.assets);
+        let held = held_modifiers(self.input.modifiers);
+        let (sound, _) = companion.frame(&self.egui.ctx, true, held, grade, |ui, hud, minimap| {
+            // (The map read and drawn on a worker: the loading screen's frames never wait for it.)
+            let picture = battle.and_then(|(_, map)| crate::map_preview::picture_soon(ui.ctx(), assets, map, 640.0));
+            let view = match battle {
+                Some((title, _)) => crate::hud::CompanionView::Loading { title, stage, picture: picture.as_ref() },
+                None => crate::hud::CompanionView::Menu { key: &key, display: &display, every_battle },
+            };
+            hud.companion_page(ui, &assets.vfs, game, camera, minimap, view);
+        });
+        if let Some(sound) = sound {
+            self.audio.play_interface(sound.event());
+        }
+        self.companion_closed_by_its_button();
+    }
+
+    /// The companion screen closed by its own close button (its page's header's, or a card's).
+    fn companion_closed_by_its_button(&mut self) {
+        if self.companion.as_mut().is_some_and(|c| c.hud.take_companion_close() | c.card_closed()) {
             self.companion = None;
+            self.game.companion_open = self.companion_overlay_open();
             log::info!("companion screen closed");
         }
     }
@@ -9088,6 +9306,27 @@ impl State {
 }
 
 
+/// Whether the companion screen's page stays over the battle (one display): while the battle's
+/// interface is drawn under it (`over_the_battle`), until Escape puts it away (`escape`), and not
+/// once a menu opens over the battle (`menu`: the pause menu, the options), which it would hide
+/// and leave the battle paused behind it.
+fn overlay_stays(over_the_battle: bool, escape: bool, menu: bool) -> bool {
+    over_the_battle && !escape && !menu
+}
+
+/// The modifiers held in the battle's window (`m`), as its interface knows them: the companion
+/// screen's clicks have them while it has not the keyboard (`Companion::frame`).
+fn held_modifiers(m: winit::keyboard::ModifiersState) -> egui::Modifiers {
+    let mac = cfg!(target_os = "macos");
+    egui::Modifiers { alt: m.alt_key(), ctrl: m.control_key(), shift: m.shift_key(), mac_cmd: mac && m.super_key(), command: if mac { m.super_key() } else { m.control_key() } }
+}
+
+/// Captures: `TA_COMPANION=overlay` shows the companion screen's page over the battle (as with
+/// one display) in place of its hidden window.
+fn overlay_capture() -> bool {
+    std::env::var("TA_COMPANION").is_ok_and(|v| v == "overlay")
+}
+
 /// The interface's scale for the setting `scale` in a window of `size` pixels on a display that
 /// scales by `display` ([`State::ui_zoom`]): no larger than leaves the battlefield and the menus
 /// their room (`limits::GAME_POINTS`), or the pages that reflow theirs (`OPTIONS_POINTS`).
@@ -9538,6 +9777,7 @@ fn options_panel(
     gpu_kind: ta_config::GpuKind,
     fa_soundtrack: bool,
     fa_menus: bool,
+    displays: &[(String, String)],
     changes: &mut ta_ui::settings::Changes,
 ) -> bool {
     use crate::theme::*;
@@ -9546,7 +9786,7 @@ fn options_panel(
     let (dirs, languages) = languages();
     let width = panel::fit_width(ctx, 1100.0);
     let compact = ta_ui::settings::compact(width) || ctx.content_rect().height() < 540.0;
-    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 260.0, 260.0, 640.0)), experimental: false, fa_soundtrack, fa_menus, optimise: None };
+    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 260.0, 260.0, 640.0)), experimental: false, fa_soundtrack, fa_menus, optimise: None, displays };
     // (A dialog: its close cross, Escape or a click outside closes it, the settings saved.)
     let mut page = Panel::new("OPTIONS").subtitle("CHANGES TAKE EFFECT AT ONCE").width(width).exit(Exit::Close);
     if compact {
@@ -9781,7 +10021,10 @@ impl State {
             egui_renderer.render(&mut pass, &prims, &sd);
         });
         let t_end = Instant::now();
+        // (The companion screen's menu card goes on here too.)
+        let companion_ms = self.companion_frame();
         self.dev.times.push(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0);
+        self.dev.times.push_companion(companion_ms);
         for id in textures_delta.free.drain() {
             self.egui.renderer.free_texture(&id);
         }
@@ -9865,7 +10108,10 @@ impl State {
         let t_render = Instant::now();
         self.renderer.render_space(&frame, |_, _, _, _| {});
         let t_end = Instant::now();
+        // (The companion screen's menu card goes on here too.)
+        let companion_ms = self.companion_frame();
         self.dev.times.push(dt * 1000.0, (t_render - t_update).as_secs_f32() * 1000.0, 0.0, (t_end - t_render).as_secs_f32() * 1000.0);
+        self.dev.times.push_companion(companion_ms);
         if let Some(view) = self.space.as_mut()
             && !view.paused
         {
@@ -9898,6 +10144,17 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The companion screen's page over the battle (one display) goes away under a menu opened over
+    /// the battle (the pause menu, F10, or the leave question), which it would hide while the
+    /// battle stood paused behind it; and with Escape, and once the battle's interface is gone.
+    #[test]
+    fn the_companions_page_over_the_battle_gives_way_to_a_menu() {
+        assert!(overlay_stays(true, false, false));
+        assert!(!overlay_stays(true, false, true), "the pause menu opened");
+        assert!(!overlay_stays(true, true, false), "Escape");
+        assert!(!overlay_stays(false, false, false), "the battle decided, photo mode...");
+    }
 
     /// Zooming out stops once the whole map is in view (nothing beyond it but the dark), on a
     /// big map as far as before, and a larger window takes in no more of the map than a smaller.

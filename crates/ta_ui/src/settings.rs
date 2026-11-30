@@ -118,6 +118,9 @@ pub struct Host<'a> {
     /// In the launcher: OPTIMISE FOR THIS PC at the top of GRAPHICS, the latest benchmark's
     /// recommendation for this computer (the game, which runs no benchmark, has none).
     pub optimise: Option<crate::benchmark::Optimise<'a>>,
+    /// The displays connected (the name the system gives each, as COMPANION DISPLAY keeps it, and
+    /// how it is shown), where they are known: the game's; the launcher knows none.
+    pub displays: &'a [(String, String)],
 }
 
 /// What changed, for the host to apply.
@@ -1008,6 +1011,9 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     });
     toggle_row(ui, rows, "MODS' INTERFACE THEMES", "Battles played with a mod that has an interface theme show the HUD in the mod's colours, pictures and font. Off: TA Reborn's own always.", "mod theme hud colours colors skin look interface style font", &mut p.mod_themes);
     toggle_row(ui, rows, "COMPANION SCREEN", "Every battle opens the companion screen on your second display: the map and intel beside the battle. Its key (Alt+C) opens and closes it at any time.", "second monitor display screen map intel window dual", &mut p.companion);
+    setting_row(ui, rows, "COMPANION DISPLAY", "The display the companion screen fills: AUTOMATIC takes one other than the battle's. It moves to another when its display is unplugged or the battle's window moves onto it.", "companion second monitor display screen which choose dual automatic", |ui| {
+        companion_display(ui, &mut p.companion_display, host.displays);
+    });
     // (Forged Alliance's look once its mod is installed; before, said where it comes from. Its
     // pictures take the backdrop's place behind the menus.)
     let fa_menus = host.fa_menus && p.menu_theme == MenuTheme::ForgedAlliance;
@@ -1035,6 +1041,34 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
             widgets::segmented_fill(ui, &mut launcher.seasonal_theme, &[(SeasonalTheme::Automatic, n("AUTOMATIC")), (SeasonalTheme::Christmas, n("CHRISTMAS")), (SeasonalTheme::NewYear, n("NEW YEAR")), (SeasonalTheme::Halloween, n("HALLOWEEN"))]);
         });
     });
+}
+
+/// COMPANION DISPLAY's choice: AUTOMATIC (""), each display connected (`displays`: the name the
+/// system gives it, as it is kept, and how it is shown), and the one chosen while it is not
+/// connected (the launcher knows of none: the one chosen, and AUTOMATIC to go back to).
+fn companion_display(ui: &mut Ui, chosen: &mut String, displays: &[(String, String)]) {
+    let mut options: Vec<(String, String)> = vec![(String::new(), t("AUTOMATIC").to_string())];
+    options.extend(displays.iter().cloned());
+    if !chosen.is_empty() && !displays.iter().any(|(name, _)| name == chosen) {
+        options.push((chosen.clone(), tf("{display} (not connected)", &[("display", &display_name(chosen))])));
+    }
+    let current = options.iter().find(|(name, _)| name == chosen).map_or_else(String::new, |(_, label)| label.clone());
+    egui::ComboBox::from_id_salt("ta_ui::settings::companion_display").selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
+        for (name, label) in options {
+            ui.selectable_value(chosen, name, label);
+        }
+    });
+}
+
+/// A display's name as the system gives it, as the player knows it: Windows' `\\.\DISPLAY2` is
+/// "Display 2" (as its display settings number them); other systems' names are their own (a
+/// monitor's model, or its connector's: "DP-1").
+pub fn display_name(name: &str) -> String {
+    let short = name.strip_prefix(r"\\.\").unwrap_or(name);
+    match short.strip_prefix("DISPLAY").filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
+        Some(number) => tf("Display {number}", &[("number", &number)]),
+        None => short.to_string(),
+    }
 }
 
 /// The launcher's own settings (its category is shown in the launcher only); ENABLE
@@ -1353,6 +1387,7 @@ fn restore(category: Category, config: &mut Config) {
             p.classic_pixels = d.gameplay.classic_pixels;
             p.mod_themes = d.gameplay.mod_themes;
             p.companion = d.gameplay.companion;
+            p.companion_display = d.gameplay.companion_display.clone();
             p.menu_backdrop = d.gameplay.menu_backdrop;
             config.launcher.seasonal_effects = d.launcher.seasonal_effects;
             config.launcher.seasonal_theme = d.launcher.seasonal_theme;
@@ -1453,7 +1488,7 @@ mod tests {
     }
 
     fn host() -> Host<'static> {
-        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false, optimise: None }
+        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false, optimise: None, displays: &[] }
     }
 
     /// A key changed in Controls is the one pressed where it is on the keyboard, as the game reads
@@ -2001,6 +2036,39 @@ mod tests {
         assert!(!format!("{:?}", file_dialog(&ctx)).contains("over the launcher"), "none given: a dialog of its own");
         set_dialog_parent(&ctx, rfd::FileDialog::new().set_title("over the launcher"));
         assert!(format!("{:?}", file_dialog(&ctx)).contains("over the launcher"), "the host's dialog is the one built on");
+    }
+
+    /// Displays as the player knows them: Windows' numbered as its display settings number them,
+    /// other systems' names as they are.
+    #[test]
+    fn displays_are_named_as_the_player_knows_them() {
+        assert_eq!(display_name(r"\\.\DISPLAY2"), "Display 2");
+        assert_eq!(display_name(r"\\.\DISPLAY12"), "Display 12");
+        assert_eq!(display_name("DELL U2720Q"), "DELL U2720Q");
+        assert_eq!(display_name("DP-1"), "DP-1");
+        assert_eq!(display_name(r"\\.\DISPLAY"), "DISPLAY", "no number: as it is");
+    }
+
+    /// COMPANION DISPLAY offers AUTOMATIC and the displays the game knows of; one chosen and since
+    /// unplugged is offered still (said so), and so is AUTOMATIC to go back to, in the launcher too.
+    #[test]
+    fn the_companion_display_is_chosen_among_those_connected() {
+        let has = |texts: &[String], words: &str| texts.iter().any(|text| text == words);
+        let displays = vec![(r"\\.\DISPLAY1".to_string(), "Display 1 · 2560 × 1440".to_string()), (r"\\.\DISPLAY2".to_string(), "Display 2 · 1920 × 1080".to_string())];
+        let mut config = Config::default();
+        config.gameplay.companion_display = r"\\.\DISPLAY3".into();
+        let mut view = SettingsView::default();
+        view.set_search("companion display");
+        let mut game = host();
+        game.displays = &displays;
+        let (_, texts) = frame(&mut view, &mut config, &game);
+        assert!(has(&texts, "COMPANION DISPLAY") && has(&texts, "Display 3 (not connected)"), "{texts:?}");
+        config.gameplay.companion_display = r"\\.\DISPLAY2".into();
+        let (_, texts) = frame(&mut view, &mut config, &game);
+        assert!(has(&texts, "Display 2 · 1920 × 1080"), "{texts:?}");
+        config.gameplay.companion_display.clear();
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(has(&texts, "AUTOMATIC"), "{texts:?}");
     }
 
     #[test]
