@@ -249,13 +249,13 @@ impl Game {
         let words: Vec<&str> = code.split_whitespace().collect();
         let first = words.first()?.to_ascii_lowercase();
         let number = || words.get(1).and_then(|w| w.parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
-        let sharing = |game: &Self| game.sim.players.get(game.local_player as usize).map(|p| p.sharing).unwrap_or_default();
         let answer = match first.as_str() {
             "sharemetal" | "shareenergy" | "setsharemetal" | "setshareenergy" => {
                 if self.spectator || self.playback.is_some() {
                     return Some(t("Spectators have nothing to share").to_string());
                 }
-                let mut s = sharing(self);
+                // (As the last change says, one still to come too: see `Game::sharing`.)
+                let mut s = self.sharing();
                 let metal = first.ends_with("metal");
                 // (TA's readme: "+sharemetal 5000 will assure that you have 5000 metal": a
                 // number makes either form keep that much.)
@@ -295,7 +295,7 @@ impl Game {
                 if self.spectator || self.playback.is_some() {
                     return Some(t("Spectators have no units to fire").to_string());
                 }
-                let on = !self.sim.players.get(self.local_player as usize).is_some_and(|p| p.shoot_all);
+                let on = !self.shoot_all();
                 self.issue(Command::SetShootAll { player: self.local_player, on });
                 if on {
                     t("Every weapon of your units now fires at every enemy in range (+shootall again to undo)").to_string()

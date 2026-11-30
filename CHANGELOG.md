@@ -484,6 +484,47 @@
 - When the graphics driver lost the window's drawing surface, the game set the lost one up again,
   which never works: on Vulkan the window stayed frozen or black. It now makes the window a new
   surface (the loading screen's too, and the companion screen its own) and draws on.
+- A map whose stored minimap picture could not be read (a mod's, a map pack's) stopped the game as
+  it was chosen on the skirmish page, in the lobby, in a briefing or in the map editor, and as its
+  battle began. Such a map now has a picture made from its own art; a mod's cursors with an empty
+  frame no longer stop the game either.
+- The units' engines, work and weapons went on sounding, and wrecks went on falling, behind the
+  single-player game menu and after a replay had played to its end, though the battle stood still.
+  They now stop with it, as they do while it is paused.
+- Changing a key in Options, CONTROLS, bound another key than the one pressed on an AZERTY or
+  QWERTZ keyboard (an AZERTY's A bound its Q), and Shift+1 bound nothing. A key is now bound where
+  it is on the keyboard, as the game reads its keys, and a Shift+1 bound before works.
+- Two quick changes to what you share with your allies, or to +shootall, made while the battle was
+  paused (or in a multiplayer battle before the first had come back from the host) lost the first:
+  each change is now made on the last. A weapon toggle switched while paused shows at once, as the
+  other switches do.
+- Switching to another program (Alt+Tab) while dragging on the minimap or the replay's timeline
+  left the drag going: back in the game, the camera followed the pointer, and the replay jumped at
+  the next click. The drag now ends where the pointer was, without giving an order.
+- A battle could begin with things of the one before: the map editor's test play, after an edit,
+  showed the minimap of the map as it was; the last battle's transmissions could still come in; and
+  the camera's bookmarks (Ctrl+F6 to F9) pointed at places on the last map. Each battle now starts
+  without them. Ctrl+F6 to F9 let go of quickly recalled a bookmark rather than saving it; it saves.
+- Exporting a video stopped while the game's window was minimised, with a processor core kept busy;
+  it now goes on.
+- Saving a map in the map editor changed the map chosen on the skirmish page to another; the map
+  chosen stays chosen.
+- After WATCH AGAIN, or a replay sought back, snow, dust or spores of the later moment could hang in
+  the air as glaring or black specks, and lightning could wait minutes to strike; the weather in the
+  air now starts afresh.
+- Closing the game as a video was being finished ("Finishing the file…") lost the video and left a
+  hidden file in the Videos folder. The game now waits for the video to be finished before it
+  closes, and removes what videos cut short before left there.
+- Hiding the coach's advice for good, after SHOW AGAIN in Options during the same battle, hid again
+  all the advice SHOW AGAIN had brought back; and the coach turned off in Options went on in the
+  battle under way. Both now take effect at once, and the coach turned on again comes back in the
+  same battle.
+- A replay's EXPORT VIDEO offered the stretch chosen in the replay before; it now offers one round
+  where this replay is.
+- Clicks on the companion screen's map or its LOOK buttons while a video was exported moved the
+  video's camera; while a video is made the companion screen only shows the battle.
+- A damaged frame in a movie (the intro's, a campaign's) silenced the rest of its sound; only that
+  frame's sound is lost now, its place kept in silence so the rest stays in time with the pictures.
 - A mod's animation file of a few hundred kilobytes, its frames made of layers of layers, could
   make the mod check and the game take some 17 GB of memory and stop: a frame is now made of at
   most 65,535 layers in all, and one of more is refused before anything of it is read.

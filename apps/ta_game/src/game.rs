@@ -274,9 +274,10 @@ fn commands_for_tick(playback: Option<&mut Playback>, tick: u64, live: Vec<Comma
 
 /// Whether a command of the player's shows before its tick, while it waits for it (see
 /// [`Game::show_orders_ahead`]): what it tells units (their orders and plans, a factory's queue
-/// and route, standing orders, switches, cloaks, repeat, a countdown). Not what changes more
-/// than the units told (resources shared, units given away, resigning, cheats, signals): those
-/// wait for their tick as before.
+/// and route, standing orders, switches, weapon toggles, cloaks, repeat, a countdown) and the
+/// player's own settings (what it shares on its own, `+shootall`). Not what changes more than
+/// the units told (resources given, units given away, resigning, cheats, signals): those wait
+/// for their tick as before.
 fn shown_ahead(c: &Command) -> bool {
     matches!(
         c,
@@ -287,12 +288,23 @@ fn shown_ahead(c: &Command) -> bool {
             | Command::SetActive { .. }
             | Command::SetCloak { .. }
             | Command::SetStates { .. }
+            | Command::SetToggle { .. }
             | Command::SelfDestruct { .. }
             | Command::SetRepeat { .. }
             | Command::QueueFront { .. }
             | Command::EditQueue { .. }
             | Command::DropOrder { .. }
+            | Command::SetSharing { .. }
+            | Command::SetShootAll { .. }
     )
+}
+
+/// The latest of the player's commands still to come that `pick` takes (single player: waiting
+/// for their tick; multiplayer: on their way back from the host), for a setting changed again
+/// before the last change came: the second is made on the first (both are whole values, and
+/// the second, made on the game as it stood, put the first back).
+fn latest_pending<T>(commands: &[Command], in_flight: &[(Command, u64)], pick: impl Fn(&Command) -> Option<T>) -> Option<T> {
+    commands.iter().chain(in_flight.iter().map(|(c, _)| c)).rev().find_map(pick)
 }
 
 /// Multiplayer: ticks (game time) after which an order of ours sent to the host and never back in
@@ -1274,6 +1286,29 @@ impl Game {
         if self.paused {
             self.show_orders_ahead();
         }
+    }
+
+    /// What the player shares with its allies on its own, as its last change of it says: one
+    /// still to come counts (see [`latest_pending`]), so that a change made before it came is
+    /// made on it.
+    pub fn sharing(&self) -> ta_sim::Sharing {
+        let me = self.local_player;
+        latest_pending(&self.commands, &self.in_flight, |c| match c {
+            Command::SetSharing { player, sharing } if *player == me => Some(*sharing),
+            _ => None,
+        })
+        .unwrap_or_else(|| self.sim.players.get(me as usize).map(|p| p.sharing).unwrap_or_default())
+    }
+
+    /// Whether the player's units take on every enemy in reach alike (`+shootall`), as its last
+    /// change of it says (see [`Game::sharing`]).
+    pub fn shoot_all(&self) -> bool {
+        let me = self.local_player;
+        latest_pending(&self.commands, &self.in_flight, |c| match c {
+            Command::SetShootAll { player, on } if *player == me => Some(*on),
+            _ => None,
+        })
+        .unwrap_or_else(|| self.sim.players.get(me as usize).is_some_and(|p| p.shoot_all))
     }
 
     /// The player's orders that wait for their tick shown as given, from now on until it comes:
@@ -5515,9 +5550,32 @@ mod tests {
         assert!(shown_ahead(&Command::Order { player: 0, units: units.clone(), order: Order::Stop, queue: false }));
         assert!(shown_ahead(&Command::Produce { player: 0, factory: units[0], type_id: 3, count: 1 }));
         assert!(shown_ahead(&Command::SetActive { player: 0, units: units.clone(), on: false }));
+        // (A weapon toggle is a switch too; and the player's own settings: a second change made
+        // before the first came was made on the game as it stood, and put the first back.)
+        assert!(shown_ahead(&Command::SetToggle { player: 0, units: units.clone(), on: true }));
+        assert!(shown_ahead(&Command::SetSharing { player: 0, sharing: Default::default() }));
+        assert!(shown_ahead(&Command::SetShootAll { player: 0, on: true }));
         assert!(!shown_ahead(&Command::Resign { player: 0 }));
         assert!(!shown_ahead(&Command::GiveUnits { player: 0, units, to: 1 }));
         assert!(!shown_ahead(&Command::Share { player: 0, to: 1, metal: Fx::ONE, energy: Fx::ONE }));
+    }
+
+    /// The player's sharing and `+shootall` are whole values: a change is made on the last one
+    /// still to come (waiting for its tick, or on its way back from the host), the player's own.
+    /// (Made on the game as it stood, two quick changes lost the first.)
+    #[test]
+    fn a_setting_changed_again_before_it_comes_is_changed_on_the_last_change() {
+        let sharing = |metal| Command::SetSharing { player: 0, sharing: ta_sim::Sharing { metal, ..Default::default() } };
+        let pick = |me: u8| move |c: &Command| match c {
+            Command::SetSharing { player, sharing } if *player == me => Some(sharing.metal),
+            _ => None,
+        };
+        let waiting = [sharing(false), Command::SetShootAll { player: 0, on: true }, Command::SetSharing { player: 1, sharing: Default::default() }];
+        assert_eq!(latest_pending(&waiting, &[], pick(0)), Some(false), "the player's own, of that setting");
+        assert_eq!(latest_pending(&waiting, &[], pick(1)), Some(true));
+        assert_eq!(latest_pending(&waiting, &[], pick(2)), None, "none: the game's");
+        let on_their_way = [(sharing(true), 7), (sharing(false), 8)];
+        assert_eq!(latest_pending(&[], &on_their_way, pick(0)), Some(false), "the last given");
     }
 
     #[test]

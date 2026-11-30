@@ -195,9 +195,14 @@ impl TntMap {
             }
         }
 
-        let minimap = crop_minimap(parse_minimap(data, minimap_ptr).unwrap_or_default(), width, height);
-
-        Ok(TntMap { width, height, sea_level, tiles, tile_map, heights, features, feature_names, minimap, flags })
+        let mut map = TntMap { width, height, sea_level, tiles, tile_map, heights, features, feature_names, minimap: IndexedImage::default(), flags };
+        // (A stored picture that cannot be read, or one of no pixels: one taken from the art in
+        // its place, so that every map has a picture to show.)
+        map.minimap = match parse_minimap(data, minimap_ptr) {
+            Ok(image) if minimap_ptr >= HEADER_SIZE && image.width > 0 && image.height > 0 => crop_minimap(image, width, height),
+            _ => map.sample_minimap(),
+        };
+        Ok(map)
     }
 
     /// The marks of a cell (`CELL_*` bits; 0 off the map or on a map without marks).
@@ -349,14 +354,8 @@ impl TntMap {
     /// mean of the art it covers. Index 0 and the canvas filler are never used, so the
     /// picture can't be mistaken for the canvas around it.
     pub fn build_minimap(&self, palette: &Palette) -> IndexedImage {
-        let tw = self.width_px() as usize / TILE_SIZE;
-        let (ww, wh) = minimap_window(self.width, self.height);
-        let (art_w, art_h) = ((ww as usize * CELL_SIZE).min(self.width_px() as usize), (wh as usize * CELL_SIZE).min(self.height_px() as usize));
+        let (art_w, art_h) = self.minimap_art();
         let (mw, mh) = minimap_size(self.width, self.height);
-        let pixel = |x: usize, y: usize| -> u8 {
-            let tile = self.tile_map.get((y / TILE_SIZE) * tw + x / TILE_SIZE).copied().unwrap_or(0) as usize;
-            self.tiles.get(tile).map_or(0, |t| t[(y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE])
-        };
         let mut nearest = NearestColor::new(palette, &[0, MINIMAP_FILLER]);
         let mut img = IndexedImage::new(mw as u32, mh as u32, 0);
         for my in 0..mh {
@@ -368,7 +367,7 @@ impl TntMap {
                 let (mut sum, mut n) = ([0u32; 3], 0u32);
                 for y in (y0..y1).step_by(sy.max(1)) {
                     for x in (x0..x1).step_by(sx.max(1)) {
-                        let [r, g, b] = palette.rgb(pixel(x, y));
+                        let [r, g, b] = palette.rgb(self.art_at(x, y));
                         sum[0] += r as u32;
                         sum[1] += g as u32;
                         sum[2] += b as u32;
@@ -381,6 +380,36 @@ impl TntMap {
         }
         img.opaque.fill(true);
         img
+    }
+
+    /// [`TntMap::build_minimap`]'s picture without a palette to mean the colours in: each pixel
+    /// the art's own at the middle of the ground it covers (`parse`'s, for a map whose stored
+    /// picture cannot be read).
+    fn sample_minimap(&self) -> IndexedImage {
+        let (art_w, art_h) = self.minimap_art();
+        let (mw, mh) = minimap_size(self.width, self.height);
+        let mut img = IndexedImage::new(mw as u32, mh as u32, 0);
+        for my in 0..mh {
+            let y = (2 * my + 1) * art_h / (2 * mh);
+            for mx in 0..mw {
+                img.pixels[my * mw + mx] = self.art_at((2 * mx + 1) * art_w / (2 * mw), y);
+            }
+        }
+        img.opaque.fill(true);
+        img
+    }
+
+    /// The art a minimap pictures, in pixels from the top-left corner: its [`minimap_window`].
+    fn minimap_art(&self) -> (usize, usize) {
+        let (ww, wh) = minimap_window(self.width, self.height);
+        ((ww as usize * CELL_SIZE).min(self.width_px() as usize), (wh as usize * CELL_SIZE).min(self.height_px() as usize))
+    }
+
+    /// The palette index of the art at pixel (`x`, `y`) (0 where no tile is).
+    fn art_at(&self, x: usize, y: usize) -> u8 {
+        let tw = self.width_px() as usize / TILE_SIZE;
+        let tile = self.tile_map.get((y / TILE_SIZE) * tw + x / TILE_SIZE).copied().unwrap_or(0) as usize;
+        self.tiles.get(tile).map_or(0, |t| t[(y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE])
     }
 
     /// Assembles the full map image as palette indices (`width_px × height_px`).
@@ -627,6 +656,37 @@ mod size_tests {
             bytes[at + 4..at + 8].copy_from_slice(&256i32.to_le_bytes());
             assert_eq!(TntMap::preview(&bytes).unwrap(), TntMap::parse(&bytes).unwrap().minimap);
         }
+    }
+
+    /// A map whose stored minimap cannot be read (its pointer past the file's end or into the
+    /// header, its canvas cut off) or has no pixels (a side of 0, or less) still has a picture,
+    /// taken from its art: the size TA's would be, each pixel the colour of the ground it shows.
+    /// (It had an empty one, which the menus and the battle's minimap could not show: they
+    /// stopped the game.)
+    #[test]
+    fn a_map_whose_minimap_cannot_be_read_has_one_from_its_art() {
+        let mut map = flat(16, 12);
+        // The left half of the map in colour 7, the right half in 9.
+        map.tiles.push(Box::new([9; TILE_SIZE * TILE_SIZE]));
+        map.tile_map = (0..map.tile_map.len()).map(|i| u16::from(i % 8 >= 4)).collect();
+        let valid = map.write().unwrap();
+        let at = i32_at(&valid, 40).unwrap() as usize;
+        let with = |field: usize, value: i32| {
+            let mut bytes = valid.clone();
+            bytes[field..field + 4].copy_from_slice(&value.to_le_bytes());
+            bytes
+        };
+        let damaged = [with(at, 0), with(at + 4, 0), with(at, -3), with(40, valid.len() as i32), with(40, -1), with(40, 8), valid[..at + 100].to_vec()];
+        let (mw, mh) = minimap_size(16, 12);
+        for (case, bytes) in damaged.iter().enumerate() {
+            let mm = TntMap::parse(bytes).unwrap().minimap;
+            assert_eq!((mm.width as usize, mm.height as usize, mm.pixels.len()), (mw, mh, mw * mh), "case {case}");
+            assert!(mm.opaque.iter().all(|&o| o));
+            assert_eq!((mm.pixels[0], mm.pixels[mw - 1], mm.pixels[mw * mh - 1]), (7, 9, 9), "case {case}: the art's colours");
+        }
+        // A readable one is the one stored.
+        assert_eq!(TntMap::parse(&valid).unwrap().minimap, crop_minimap(parse_minimap(&valid, at).unwrap(), 16, 12));
+        assert_eq!(TntMap::parse(&valid).unwrap().minimap.pixels[0], 3);
     }
 
     #[test]

@@ -93,6 +93,8 @@ pub struct Hud {
     /// and a film asked for.
     film_dialog: Option<crate::film::FilmDialog>,
     film_settings: crate::film::FilmSettings,
+    /// The replay the kept choices' stretch was chosen in.
+    film_replay: Option<crate::film::ReplayId>,
     film_request: Option<crate::film::FilmSettings>,
     /// The replay bar's EXPORT VIDEO button, as wide as its lettering (last frame's).
     film_button: f32,
@@ -641,7 +643,9 @@ impl Hud {
                     }
                     let film = ui.add(ta_ui::widgets::ActionButton::secondary(ta_ui::i18n::n("EXPORT VIDEO")).height(26.0)).on_hover_text(t("Make the replay into a video to share: all of it, a stretch or its big moments"));
                     if film.clicked() {
-                        self.film_dialog = Some(crate::film::FilmDialog { settings: self.film_settings.clone() });
+                        let replay = crate::film::replay_id(game);
+                        self.film_dialog = Some(crate::film::FilmDialog::open(&self.film_settings, self.film_replay, replay));
+                        self.film_replay = replay;
                     }
                     if (film.rect.width() - self.film_button).abs() > 0.5 {
                         self.film_button = film.rect.width();
@@ -2567,8 +2571,9 @@ impl Hud {
             let page = ta_ui::panel::Panel::new("SHARE").subtitle(&subtitle).width(330.0).exit(ta_ui::panel::Exit::Close);
             let response = page.show(ui, |ui| {
                 ui.set_width(330.0);
-                // What goes to them on its own (TA's +sharemetal and +shareenergy).
-                let mut s = game.sim.players.get(game.local_player as usize).map(|p| p.sharing).unwrap_or_default();
+                // What goes to them on its own (TA's +sharemetal and +shareenergy), as the last
+                // change says (a second, made before the first came, is made on it).
+                let mut s = game.sharing();
                 let before = s;
                 ui.label(egui::RichText::new(ta_ui::i18n::t("SPARE RESOURCES GO TO YOUR ALLIES")).font(crate::theme::strong(11.0)).color(pal().steel));
                 ui.horizontal(|ui| {

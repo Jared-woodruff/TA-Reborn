@@ -131,8 +131,10 @@ impl Companion {
 
     /// Draws a frame, its page laid out by `page` (its HUD and map handed to it) as the battle's
     /// HUD is (`battle`: the battle window's interface, whose theme's font it follows); returns
-    /// the interface's sound for what was clicked, if any.
-    pub fn frame(&mut self, gpu: &ta_render::Gpu, battle: &egui::Context, mut page: impl FnMut(&mut egui::Ui, &mut Hud, &mut Minimap)) -> Option<ta_ui::sound::UiSound> {
+    /// the interface's sound for what was clicked, if any. Without `input` its clicks, keys and
+    /// wheel are let go of: it is only looked at (while a film is made, whose camera its map and
+    /// its LOOK buttons moved).
+    pub fn frame(&mut self, gpu: &ta_render::Gpu, battle: &egui::Context, input: bool, mut page: impl FnMut(&mut egui::Ui, &mut Hud, &mut Minimap)) -> Option<ta_ui::sound::UiSound> {
         self.drawn = Some(Instant::now());
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
@@ -151,7 +153,12 @@ impl Companion {
         // (A HUD: in the battle's palette and font, a mod's theme's where it has one, as the
         // battle window's HUD is.)
         ta_ui::theme::follow_fonts(&self.ctx, battle);
-        let raw = self.input.take_egui_input(&self.window);
+        let mut raw = self.input.take_egui_input(&self.window);
+        if !input {
+            // (Its pointer gone too: nothing lights up under it as though it could be clicked.)
+            raw.events = vec![egui::Event::PointerGone];
+            raw.dropped_files.clear();
+        }
         let (hud, minimap) = (&mut self.hud, &mut self.minimap);
         let output = self.ctx.run_ui(raw, |ui| ta_ui::theme::hud(ui, |ui| page(ui, hud, minimap)));
         self.input.handle_platform_output(&self.window, output.platform_output);

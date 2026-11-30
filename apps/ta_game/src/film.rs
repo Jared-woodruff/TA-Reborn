@@ -286,6 +286,40 @@ pub(crate) fn size_text(bytes: f64) -> String {
     if bytes >= 1.0e9 { tf("{size} GB", &[("size", &format!("{:.1}", bytes / 1.0e9))]) } else { tf("{size} MB", &[("size", &((bytes / 1.0e6).round().max(1.0) as u64))]) }
 }
 
+/// How long a film's private file has not been written to before it is taken for one left by a
+/// film cut short (see [`remove_unfinished`]).
+const UNFINISHED_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Removes, on a thread of its own, what films cut short (the game closed or stopped as one was
+/// made) left where films and clips go: the private files `ta_mp4` writes a film to until it is
+/// whole (`.ta-film-<process>-<n>.mp4.part`).
+pub fn remove_unfinished() {
+    let _ = std::thread::Builder::new().name("film leftovers".into()).spawn(|| {
+        for dir in [ta_config::videos_dir(), crate::clips::clips_dir()] {
+            remove_unfinished_in(&dir, UNFINISHED_AFTER);
+        }
+    });
+}
+
+/// [`remove_unfinished`] in `dir`: the private files not written to for `after` (a film another
+/// game is making has its own open, and new); how many went.
+fn remove_unfinished_in(dir: &Path, after: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|n| n.starts_with(".ta-film-") && n.ends_with(".mp4.part")) {
+            continue;
+        }
+        let idle = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if idle.is_some_and(|idle| idle >= after) && std::fs::remove_file(entry.path()).is_ok() {
+            log::info!("film: removed {}, left by a film cut short", entry.path().display());
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Where a film of a battle on the map `stem` goes in `dir`: "Coast To Coast 001.mp4", the first
 /// number free (as photos are named), nothing in it a file name may not hold.
 pub fn film_path(dir: &Path, stem: &str) -> PathBuf {
@@ -648,6 +682,17 @@ impl Film {
         self.phase = Phase::Done(outcome);
     }
 
+    /// The program closing as the file is completed ("Finishing the file…"): waited for, up to
+    /// `timeout`. (The thread completing it went with the program, the film lost and its private
+    /// file left in its place.)
+    pub fn wait_to_finish(&mut self, timeout: Duration) {
+        let until = Instant::now() + timeout;
+        while self.finishing.as_ref().is_some_and(|h| !h.is_finished()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.poll();
+    }
+
     /// The film failed: what was written is let go (and the file with it).
     pub fn fail(&mut self, message: String) {
         log::warn!("film: {message}");
@@ -922,6 +967,30 @@ const LABELS: f32 = 118.0;
 /// The export dialog's choices (kept while the game runs).
 pub struct FilmDialog {
     pub settings: FilmSettings,
+}
+
+/// A replay, as far as a stretch of it goes: when its record was written, how long it is and its
+/// seed.
+pub type ReplayId = (u64, u64, u64);
+
+/// The replay `game` plays (none for a battle, or a saved game carrying on).
+pub fn replay_id(game: &crate::game::Game) -> Option<ReplayId> {
+    let record = game.playback.as_ref().filter(|p| !p.resume)?.source.as_ref()?;
+    Some((record.saved_at, record.end_tick, record.setup.seed))
+}
+
+impl FilmDialog {
+    /// The dialog on the last film's choices, `kept`, in the replay `replay`: their stretch is
+    /// offered again in the replay it was chosen in (`chosen_in`) alone; in another the dialog
+    /// chooses one round where the replay stands (another's from and to, inside its length, were
+    /// offered as they were).
+    pub fn open(kept: &FilmSettings, chosen_in: Option<ReplayId>, replay: Option<ReplayId>) -> FilmDialog {
+        let mut settings = kept.clone();
+        if chosen_in != replay {
+            (settings.from, settings.to) = (0, 0);
+        }
+        FilmDialog { settings }
+    }
 }
 
 /// What the dialog was told.
@@ -1249,6 +1318,63 @@ mod tests {
         // Both go out at the end.
         assert!(film.fade(299) < 0.2 && film.fade(280) == 1.0);
         assert!(film.sound_level(285) < 1.0 && film.sound_level(300) == 0.0);
+    }
+
+    /// The program closing as the film's file is completed waits for it (the thread completing it
+    /// went with the program: the film lost, its private file left), a while at most.
+    #[test]
+    fn closing_waits_for_the_film_to_be_finished() {
+        let mut film = page_film(Phase::Finishing);
+        film.finishing = Some(std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(150));
+            Ok(())
+        }));
+        film.wait_to_finish(Duration::from_secs(20));
+        assert!(film.finishing.is_none() && matches!(film.phase, Phase::Done(Outcome::Saved { .. })), "completed, and said so");
+        let mut slow = page_film(Phase::Finishing);
+        slow.finishing = Some(std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(())
+        }));
+        let waited = Instant::now();
+        slow.wait_to_finish(Duration::from_millis(100));
+        assert!(waited.elapsed() < Duration::from_secs(2) && matches!(slow.phase, Phase::Finishing), "no longer than it may");
+    }
+
+    /// What a film cut short left (its private file) goes when the game starts again, once it has
+    /// not been written to for a while; films, other files and a film being made stay.
+    #[test]
+    fn a_film_cut_short_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("ta-film-leftovers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for name in [".ta-film-41-0.mp4.part", ".ta-film-41-1.mp4.part", "Coast To Coast 001.mp4", "notes.part"] {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            if name != ".ta-film-41-1.mp4.part" {
+                file.set_modified(long_ago).unwrap();
+            }
+        }
+        assert_eq!(remove_unfinished_in(&dir, UNFINISHED_AFTER), 1);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, [".ta-film-41-1.mp4.part", "Coast To Coast 001.mp4", "notes.part"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// EXPORT VIDEO keeps the last film's choices, their stretch in the replay it was chosen in
+    /// alone: another replay is offered one round where it stands (the last replay's from and to
+    /// were offered, where they lay inside the new one).
+    #[test]
+    fn a_stretch_kept_is_offered_in_its_own_replay_alone() {
+        let kept = FilmSettings { span: Span::Stretch, from: 900, to: 2700, fps: 30, ..Default::default() };
+        let (first, second): (Option<ReplayId>, Option<ReplayId>) = (Some((1, 9000, 7)), Some((2, 9000, 8)));
+        let again = FilmDialog::open(&kept, first, first);
+        assert_eq!((again.settings.from, again.settings.to, again.settings.fps), (900, 2700, 30));
+        let other = FilmDialog::open(&kept, first, second);
+        assert_eq!((other.settings.from, other.settings.to), (0, 0), "the dialog chooses it afresh");
+        assert_eq!((other.settings.span, other.settings.fps), (Span::Stretch, 30), "the rest kept");
+        assert_eq!(FilmDialog::open(&kept, None, first).settings.to, 0, "the first film");
     }
 
     #[test]

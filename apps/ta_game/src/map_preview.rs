@@ -54,7 +54,11 @@ pub fn picture(ctx: &egui::Context, assets: &Assets, name: &str, long_side: f32)
         // TA's minimap for now (the same ground), the picture drawn from the art meanwhile.
         let (aw, ah) = map.minimap_area_px();
         let mm = &map.minimap;
-        let image = egui::ColorImage::from_rgba_unmultiplied([mm.width.max(1) as usize, mm.height.max(1) as usize], &mm.to_rgba(&assets.data.palette));
+        let (w, h) = (mm.width.max(1) as usize, mm.height.max(1) as usize);
+        // (Its pixels made up to that size: egui stops the game on a picture they do not fill.)
+        let mut rgba = mm.to_rgba(&assets.data.palette);
+        rgba.resize(w * h * 4, 0);
+        let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
         let quick = Picture { texture: ctx.load_texture(format!("map-minimap-{name}"), image, egui::TextureOptions::LINEAR), area: (aw as f32, ah as f32) };
         let (send, drawing) = std::sync::mpsc::channel();
         let palette = assets.data.palette.clone();
@@ -131,6 +135,32 @@ pub fn start_marker(painter: &egui::Painter, p: Pos2, fill: Color32, label: &str
 
 #[cfg(test)]
 mod tests {
+    /// A map whose stored minimap cannot be read (a mod's: a side of 0 pixels) is pictured in the
+    /// pickers all the same: choosing it on SKIRMISH, in the lobby or in a briefing stopped the
+    /// game.
+    #[test]
+    fn a_map_whose_minimap_cannot_be_read_is_pictured() {
+        use std::sync::Arc;
+        use ta_formats::tnt::{FEATURE_NONE, TILE_SIZE, TntMap};
+        let map = TntMap { width: 16, height: 16, sea_level: 0, tiles: vec![Box::new([7; TILE_SIZE * TILE_SIZE])], tile_map: vec![0; 64], heights: vec![0; 256],
+            features: vec![FEATURE_NONE; 256], feature_names: Vec::new(), minimap: ta_formats::image::IndexedImage::new(4, 4, 7), flags: Vec::new() };
+        let mut bytes = map.write().unwrap();
+        let at = i32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
+        bytes[at..at + 4].copy_from_slice(&0i32.to_le_bytes());
+        let dir = std::env::temp_dir().join(format!("ta-map-picture-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("maps")).unwrap();
+        std::fs::write(dir.join("maps/Blank.tnt"), bytes).unwrap();
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_mod_dir(&dir, "maps").unwrap();
+        let vfs = Arc::new(vfs);
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let assets = crate::setup::Assets { vfs, data, types, maps: Vec::new(), selectable_maps: Vec::new(), campaigns: Vec::new(), data_hash: 0, compatibility: Default::default(), mods: Default::default() };
+        let picture = super::picture(&egui::Context::default(), &assets, "Blank", 200.0).expect("its picture");
+        assert_eq!(picture.area, (14.0 * 16.0, 8.0 * 16.0), "the ground TA's minimap shows");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Every map of the install drawn at a 4K screen's size, the slowest timed.
     #[test]
     #[ignore]

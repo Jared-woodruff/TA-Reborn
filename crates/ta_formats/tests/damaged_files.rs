@@ -285,6 +285,9 @@ fn pictures_maps_archives_fonts_and_text_survive_damage() {
         let _ = TntMap::preview(b);
         if let Ok(m) = TntMap::parse(b) {
             assert_eq!(m.heights.len(), (m.width * m.height) as usize);
+            // (A picture to show, whatever became of the stored one.)
+            let mm = &m.minimap;
+            assert!(mm.width > 0 && mm.height > 0 && mm.pixels.len() == (mm.width * mm.height) as usize, "a minimap {}x{} of {} pixels", mm.width, mm.height, mm.pixels.len());
             let _ = (m.render_indices(), m.height_at(m.width.saturating_sub(1), m.height.saturating_sub(1)));
         }
     });

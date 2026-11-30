@@ -1051,6 +1051,20 @@ impl Menu {
         }
     }
 
+    /// The map chosen on the skirmish setup page (its name), of the maps on offer now.
+    pub fn skirmish_map(&self, assets: &Assets) -> Option<String> {
+        assets.selectable_maps.get(self.selected_map).map(|m| m.name.clone())
+    }
+
+    /// The maps on offer changed (the map editor saved one, which joins them in title order):
+    /// the map chosen before, `map`, chosen still where it is now (the choice was kept by its
+    /// place in the list, and so went to another map).
+    pub fn keep_skirmish_map(&mut self, assets: &Assets, map: &str) {
+        if let Some(index) = assets.selectable_maps.iter().position(|m| m.name.eq_ignore_ascii_case(map)) {
+            self.selected_map = index;
+        }
+    }
+
     /// Chooses `map` (its name without extension, any case) on the skirmish setup page, if it
     /// is one of the maps on offer; its row is brought into view.
     pub fn choose_skirmish_map(&mut self, assets: &Assets, map: &str) {
