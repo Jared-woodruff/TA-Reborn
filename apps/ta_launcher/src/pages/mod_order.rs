@@ -101,11 +101,19 @@ impl LauncherApp {
     }
 
     /// The load order made the set `name`'s: the mods on that are not in it off (their places
-    /// kept), its own on in its order, but for those installed nowhere now (on, they would stop
-    /// the game); said, with UNDO.
+    /// kept), its own on in its order, but for those installed nowhere now and those of it that
+    /// need them, however indirectly (on, they would stop the game); said, with UNDO.
     pub(crate) fn use_mod_set(&mut self, name: &str) {
         let Some(set) = self.config.mods.set(name).cloned() else { return };
-        let (mods, gone): (Vec<String>, Vec<String>) = set.mods.iter().cloned().partition(|id| self.mods.get(id).is_some());
+        let (mut mods, gone): (Vec<String>, Vec<String>) = set.mods.iter().cloned().partition(|id| self.mods.get(id).is_some());
+        // (An add-on of the set whose base mod is gone, left on, stopped the game: it goes too.)
+        let mut needing: Vec<String> = Vec::new();
+        for id in &gone {
+            for on in self.mods.dependents_on(id, &mods) {
+                if !needing.contains(&on) { needing.push(on); }
+            }
+        }
+        mods.retain(|id| !needing.contains(id));
         if self.config.mods.enabled == mods && gone.is_empty() { return; }
         let before = self.config.mods.enabled.clone();
         let off: Vec<String> = before.iter().filter(|id| !mods.contains(id)).cloned().collect();
@@ -116,7 +124,13 @@ impl LauncherApp {
             self.notify_with(tf("The mod set {name} is on: its mods, in its order.", &[("name", &set.name)]), GREEN, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
         } else {
             let names: Vec<String> = gone.iter().map(|id| self.mod_name(id)).collect();
-            let text = tf("The mod set {name} is on, but for what is no longer installed: {mods}.", &[("name", &set.name), ("mods", &super::listed(&names))]);
+            let text = if needing.is_empty() {
+                tf("The mod set {name} is on, but for what is no longer installed: {mods}.", &[("name", &set.name), ("mods", &super::listed(&names))])
+            } else {
+                let needs: Vec<String> = needing.iter().map(|id| self.mod_name(id)).collect();
+                tf("The mod set {name} is on, but for what is no longer installed, {mods}, and what needs it: {needing}.",
+                    &[("name", &set.name), ("mods", &super::listed(&names)), ("needing", &super::listed(&needs))])
+            };
             self.notify_with(text, AMBER, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
         }
     }

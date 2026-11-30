@@ -1009,7 +1009,14 @@ pub fn roll_back(mods_dir: &Path, id: &str) -> Result<(PathBuf, PathBuf), Packag
     let _publishing = lock_publication(mods_dir)?;
     let target = crate::mods::scan(mods_dir).0.into_iter().find(|m| m.manifest.id == id && m.kind == crate::mods::ModKind::Directory)
         .map(|m| m.path).ok_or_else(|| PackageError::Unsafe(format!("{id} is not installed as a folder in {}", mods_dir.display())))?;
-    let gone = trash_path(mods_dir);
+    // (The version installed now goes aside as an update's swap sets it aside, `.<id>.old`: where
+    // the two steps are stopped between, [`recover`] puts it back, the version kept to roll back to
+    // staying too. Under a trash name it was deleted, and the version kept with it, the mod then
+    // installed nowhere.)
+    let gone = mods_dir.join(format!(".{id}.old"));
+    if std::fs::symlink_metadata(&gone).is_ok() {
+        discard(mods_dir, &gone)?;
+    }
     rename_patiently(&target, &gone).map_err(io(&target))?;
     if let Err(error) = rename_patiently(&previous, &target) {
         let _ = rename_patiently(&gone, &target);
@@ -2240,11 +2247,23 @@ banner = \"docs/banner.png\"
         assert_eq!(previous_version(&mods, "keep").map(|(_, version)| version), Some("2".to_string()), "one kept: the next update's in its place");
         let (folder, gone) = roll_back(&mods, "keep").unwrap();
         assert_eq!(folder, live);
+        assert_eq!(gone, mods.join(".keep.old"), "set aside as an update's swap is, which the next start puts back if it must");
         assert_eq!(std::fs::read(live.join("units/NEW.FBI")).unwrap(), b"two", "the version before is the mod again");
         assert_eq!(std::fs::read(gone.join("units/NEW.FBI")).unwrap(), b"three", "the one left moved out of the way");
         assert!(crate::mods::install_work_directory(&gone) && previous_version(&mods, "keep").is_none());
         std::fs::remove_dir_all(&gone).unwrap();
         assert!(roll_back(&mods, "keep").is_err(), "nothing more to go back to");
+        // A roll back stopped between its two steps (the version installed set aside, the one kept
+        // not yet in its place) loses neither: the next start puts the installed one back, and
+        // the one kept stays to roll back to.
+        keep(b"rolled", "r1");
+        keep(b"current", "r2");
+        std::fs::rename(&live, mods.join(".keep.old")).unwrap();
+        assert!(crate::mods::scan(&mods).0.is_empty(), "stopped half way: no copy of the mod in sight");
+        recover(&mods);
+        let restored = crate::mods::scan(&mods).0.into_iter().find(|m| m.manifest.id == "keep").expect("the installed version put back").path;
+        assert_eq!(std::fs::read(restored.join("units/NEW.FBI")).unwrap(), b"current");
+        assert_eq!(previous_version(&mods, "keep").map(|(_, version)| version), Some("r1".to_string()), "the version kept stays");
         keep(b"four", "4");
         install(&content(&base, b"five"), &manifest("keep", "5"), &mods).unwrap();
         assert_eq!(previous_version(&mods, "keep"), None, "replaced without being kept: the one before is not that any more");

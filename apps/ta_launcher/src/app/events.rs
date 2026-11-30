@@ -754,8 +754,9 @@ pub(crate) enum Dropped {
 }
 
 /// The kinds of file (extensions) the game reads as its data: a package holding one outside what
-/// a map needs is a mod.
-const GAME_DATA: &[&str] = &["fbi", "tdf", "gui", "cob", "bos", "3do", "gaf", "wav", "pcx", "tnt", "ota", "fnt", "features", "pal", "alp", "lht", "shd"];
+/// a map needs is a mod. (Its music too: a map pack with a soundtrack beside its maps is a mod, which
+/// the map import would refuse.)
+const GAME_DATA: &[&str] = &["fbi", "tdf", "gui", "cob", "bos", "3do", "gaf", "wav", "mp3", "ogg", "flac", "pcx", "tnt", "ota", "fnt", "features", "pal", "alp", "lht", "shd"];
 
 /// What a package's listing says it is: maps alone, a mod, or TA archives whose content tells (as
 /// map packs are published: an archive of maps, a read-me beside it).
@@ -869,6 +870,10 @@ mod tests {
         assert_eq!(listed_kind(&paths(&["units/armcom.fbi", "maps/moon.tnt"])), Listed::Mod);
         assert_eq!(listed_kind(&paths(&["My Maps/mod.toml", "My Maps/maps/moon.tnt"])), Listed::Mod, "its author's manifest");
         assert_eq!(listed_kind(&paths(&["readme.txt", "setup.exe"])), Listed::Mod, "nothing of the game's: the installer says so");
+        // (Its music too: maps with a soundtrack are a mod, which the map import would refuse.)
+        for track in ["Pack/music/7.mp3", "Pack/music/7.ogg", "Pack/music/7.flac"] {
+            assert_eq!(listed_kind(&paths(&["Pack/maps/Moon.tnt", "Pack/maps/Moon.ota", track])), Listed::Mod, "{track}");
+        }
     }
 
     /// A file dropped on the window goes where what it holds belongs, whatever the page: a TA

@@ -364,7 +364,10 @@ impl LauncherApp {
         }).collect();
         // (Not while the Supreme Commander imports an older TA Reborn made have their UPDATE ALL over
         // the library: one UPDATE ALL at a time. Nor while ModDB does not answer.)
-        let supcom_bar = !(self.supcom.any_importing() || self.supcom.wizard.running()) && !self.supcom_outdated().is_empty();
+        // (As `supcom_offers` shows its bar: NOT NOW puts it away, and the library's UPDATE ALL is
+        // the one then.)
+        let supcom_bar = !(self.supcom.any_importing() || self.supcom.wizard.running()) && !self.supcom_outdated().is_empty()
+            && !self.supcom.offer.update_later(&self.store.dir());
         let offered = !updates.is_empty() && self.downloads_wait().is_none() && !supcom_bar;
         let (library, hidden) = mod_library::counts(&self.mods, &self.config.mods.hidden);
         let hidden_view = self.mod_library.hidden_view;
@@ -2416,6 +2419,12 @@ preview = \"media/moving.gif\"
         let shown = page(&mut app);
         assert!(shown.iter().any(|(text, _)| text.starts_with("Supreme Commander imports were made by an older TA Reborn")), "the imports' bar: {shown:?}");
         assert_eq!(update_all(&shown), 1, "its UPDATE ALL alone: {shown:?}");
+        // Its bar put away (NOT NOW): the catalogue's UPDATE ALL is the one again.
+        let store = app.store.dir();
+        app.supcom.offer.put_away_update(&store).unwrap();
+        let shown = page(&mut app);
+        assert!(!shown.iter().any(|(text, _)| text.starts_with("Supreme Commander imports were made by an older TA Reborn")), "the bar put away: {shown:?}");
+        assert_eq!(update_all(&shown), 1, "the catalogue's again: {shown:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2585,7 +2594,8 @@ preview = \"media/moving.gif\"
     /// order back. The Play page has the chooser once a set is saved.
     #[test]
     fn mod_sets_keep_load_orders_by_name() {
-        let (ctx, mut app, dir) = launcher("sets", &[("naval", "", &[]), ("tweaks", "", &[]), ("hulls", "", &[])]);
+        let (ctx, mut app, dir) = launcher("sets", &[("naval", "", &[]), ("tweaks", "", &[]), ("hulls", "", &[]), ("ghostship", "depends = [\"ghost\"]
+", &[])]);
         app.config.mods.enabled = ids(&["hulls", "naval"]);
         app.apply(Action::SaveModSetAs(app.config.mods.enabled.clone()), &eframe::Frame::_new_kittest());
         let shown = settle(&ctx, &mut app);
@@ -2607,6 +2617,12 @@ preview = \"media/moving.gif\"
         assert_eq!(app.config.mods.enabled, ["tweaks"]);
         let (words, button) = app.last_notice_words().unwrap();
         assert_eq!((words.as_str(), button), ("The mod set Old is on, but for what is no longer installed: ghost.", Some("UNDO")));
+        // And so does an add-on of the set that needs it (on without it, it stopped the game too).
+        app.config.mods.save_set("Haunted", &ids(&["ghost", "ghostship", "tweaks"]));
+        app.use_mod_set("Haunted");
+        assert_eq!(app.config.mods.enabled, ["tweaks"]);
+        let (words, _) = app.last_notice_words().unwrap();
+        assert_eq!(words, "The mod set Haunted is on, but for what is no longer installed, ghost, and what needs it: ghostship mod.");
         app.apply(Action::UseModOrder(ids(&["hulls", "naval"])), &eframe::Frame::_new_kittest());
         // The load order's chooser says which set the order is; the Play page's banner has one too.
         app.mods_tab = ModsTab::LoadOrder;
