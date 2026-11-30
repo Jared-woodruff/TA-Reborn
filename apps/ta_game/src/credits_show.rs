@@ -1414,7 +1414,7 @@ mod tests {
         let lines: Vec<String> = card_lines(card).into_iter().map(|l| l.text).collect();
         assert_eq!(
             lines,
-            ["Project Lead: Jared Woodruff", "DEV: Claude Opus 5.5 by Anthropic", "QA: GPT6 Astra by OpenAI", "VO: Kokoro-82M by Hexgrad", "VO: Chatterbox by Resemble AI", "WEBSITE", "ta-reborn.com"]
+            ["Project Lead: Jared Woodruff", "Development: Claude Opus 5.5 by Anthropic", "Quality Assurance: GPT6 Astra by OpenAI", "Voice: Kokoro-82M by Hexgrad", "Voice: Chatterbox by Resemble AI", "WEBSITE", "ta-reborn.com"]
         );
         assert!((3.6..=6.4).contains(&card.seconds), "{}", card.seconds);
         let long = Section { title: "T".into(), source: "s".into(), blocks: vec![Block { role: String::new(), names: vec!["Desenvolvimento: Claude Opus 5.5 by Anthropic".into(); 5], as_written: true }] };

@@ -4,6 +4,7 @@ use egui::{RichText, Ui};
 use ta_config::profiles::{Career, MatchMode, MatchRecord, Profile, ProfileStore};
 use crate::i18n::{grouped, n, t, tf};
 use crate::theme::*;
+use crate::tooltip::TooltipExt as _;
 use crate::widgets;
 
 #[derive(Clone, Default)]
@@ -24,7 +25,14 @@ pub struct CareerData {
     /// The achievements with a picture of their moment, and the folder they are kept in.
     pub pictures: std::collections::BTreeSet<String>,
     pub picture_folder: Option<std::path::PathBuf>,
+    /// The replays still in the profile's folder, by the match they recorded (the newest of a
+    /// match's): its row in the history offers WATCH.
+    pub replays: std::collections::BTreeMap<String, std::path::PathBuf>,
 }
+
+/// How many replays the history looks through, newest first (a folder of many more is left at
+/// that: their matches' rows just offer no WATCH).
+const REPLAYS_LOOKED_AT: usize = 2000;
 
 impl CareerData {
     /// Read once on opening, never while painting a frame. Legacy campaign unlocks
@@ -35,7 +43,7 @@ impl CareerData {
     }
 
     /// The record around a career and its history read already ([`ProfileStore::career_with_history`]):
-    /// its pictures and its campaigns' progress read with them.
+    /// its pictures, its campaigns' progress and its matches' replays read with them.
     pub fn around(store: &ProfileStore, id: &str, career: Career, history: Vec<MatchRecord>) -> io::Result<Self> {
         let mut data = Self { career, history,
             avatar_path: store.avatar_path(id).ok(), ..Default::default() };
@@ -44,6 +52,9 @@ impl CareerData {
             Err(error) => log::warn!("achievement pictures: {error}"),
         }
         data.picture_folder = store.data_dir(id).ok().map(|dir| dir.join("achievements"));
+        if let Ok(dir) = store.data_dir(id) {
+            data.replays = replays_by_match(&dir.join("replays"));
+        }
         let path = store.data_dir(id)?.join("progress.toml");
         match std::fs::File::open(path) {
             Ok(file) => {
@@ -62,6 +73,34 @@ impl CareerData {
     }
 }
 
+/// The replays in `dir` by the match they recorded, as their profile trailer names it
+/// ([`ta_config::profiles::record_metadata`], its last bytes alone read): the newest of a match's.
+fn replays_by_match(dir: &std::path::Path) -> std::collections::BTreeMap<String, std::path::PathBuf> {
+    use std::io::{Seek, SeekFrom};
+    let mut replays: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|x| x.eq_ignore_ascii_case("tarep")))
+        .filter_map(|path| Some((std::fs::metadata(&path).ok()?.modified().ok()?, path)))
+        .collect();
+    replays.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut found = std::collections::BTreeMap::new();
+    for (_, path) in replays.into_iter().take(REPLAYS_LOOKED_AT) {
+        let tail = (|| -> io::Result<Vec<u8>> {
+            let mut file = std::fs::File::open(&path)?;
+            let length = ta_config::profiles::RECORD_PROFILE_TRAILER_LEN as u64;
+            file.seek(SeekFrom::End(-(length.min(file.metadata()?.len()) as i64)))?;
+            let mut tail = Vec::with_capacity(length as usize);
+            file.take(length).read_to_end(&mut tail)?;
+            Ok(tail)
+        })();
+        if let Some((id, _)) = tail.as_deref().ok().and_then(ta_config::profiles::record_metadata) {
+            found.entry(id.to_owned()).or_insert(path);
+        }
+    }
+    found
+}
+
 /// The parts of a service record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CareerTab { #[default] Overview, Achievements, Campaign, History }
@@ -71,6 +110,8 @@ pub enum CareerTab { #[default] Overview, Achievements, Campaign, History }
 pub enum CareerAction {
     /// The achievements the profile shows, as they are now to be.
     Showcase(Vec<String>),
+    /// A match's replay to watch (WATCH on its row in the history).
+    Watch(std::path::PathBuf),
 }
 
 #[derive(Default)]
@@ -135,7 +176,8 @@ impl CareerWindow {
                 ui.add(egui::Label::new(RichText::new(tf("Could not load profile: {error}", &[("error", error)])).color(RED)).wrap());
             } else { ui.label(t("Loading service record…")); crate::panel::busy_bar(ui); }
         });
-        if response.exit { self.open = false; self.pending = None; }
+        // (A replay to watch: the dossier makes way for it.)
+        if response.exit || matches!(action, Some(CareerAction::Watch(_))) { self.open = false; self.pending = None; }
         action
     }
 }
@@ -172,23 +214,21 @@ impl CareerView {
                 self.achievements.show(ui, &record)
             } else if self.natural {
                 match self.tab {
-                    CareerTab::Overview => super::overview::overview(ui, data),
-                    CareerTab::Campaign => self.campaign(ui, data),
+                    CareerTab::Overview => { super::overview::overview(ui, data); None }
+                    CareerTab::Campaign => { self.campaign(ui, data); None }
                     CareerTab::History => self.history(ui, data),
                     CareerTab::Achievements => unreachable!(),
                 }
-                None
             } else {
                 // Each tab remembers its own position, while identity and navigation
                 // remain visible. On very short screens the outer panel can also scroll.
                 let area = content_scroll(ui, ("dossier_tab", self.tab as u8));
                 crate::scroll::show(ui, area, crate::scroll::Behind::Plate, |ui| match self.tab {
-                    CareerTab::Overview => super::overview::overview(ui, data),
-                    CareerTab::Campaign => self.campaign(ui, data),
+                    CareerTab::Overview => { super::overview::overview(ui, data); None }
+                    CareerTab::Campaign => { self.campaign(ui, data); None }
                     CareerTab::History => self.history(ui, data),
                     CareerTab::Achievements => unreachable!(),
-                });
-                None
+                }).inner
             }
         }).inner
     }
@@ -228,10 +268,10 @@ impl CareerView {
         }
     }
 
-    fn history(&mut self, ui: &mut Ui, data: &CareerData) {
+    fn history(&mut self, ui: &mut Ui, data: &CareerData) -> Option<CareerAction> {
         if data.history.is_empty() {
             empty(ui, n("No matches recorded yet."), n("Your battles will appear here as you play, including their results, statistics and earned XP."));
-            return;
+            return None;
         }
         ui.label(RichText::new(t("Most recent matches first")).color(STEEL).size(12.0));
         const PER_PAGE: usize = 25;
@@ -242,15 +282,25 @@ impl CareerView {
             ui.label(tf("Page {page} of {pages}", &[("page", &(self.history_page + 1)), ("pages", &pages)]));
             if ui.add_enabled(self.history_page + 1 < pages, widgets::ActionButton::secondary("NEXT").height(28.0)).clicked() { self.history_page += 1; }
         });
+        let mut action = None;
         for record in data.history.iter().skip(self.history_page * PER_PAGE).take(PER_PAGE) {
             let c = &record.counters;
             let label = if c.won { n("VICTORY") } else if c.finished { n("DEFEAT") } else { n("UNFINISHED") };
             let color = if c.won { GREEN } else if c.finished { RED } else { STEEL };
+            let replay = data.replays.get(&record.id);
             widgets::card_accent(ui, Some(color), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     widgets::tag(ui, label, color);
                     ui.label(RichText::new(t(mode_label(record.context.mode))).font(strong(13.0)).color(TEXT_BRIGHT));
                     ui.label(RichText::new(tf("+{xp} XP", &[("xp", &grouped(record.earned_xp))])).color(AMBER));
+                    // Its replay, while it is still in the profile's folder.
+                    if let Some(path) = replay {
+                        let watch = ui.add(widgets::ActionButton::secondary("WATCH").height(26.0))
+                            .hover_tip(t("Watch this battle's replay"));
+                        if watch.clicked() {
+                            action = Some(CareerAction::Watch(path.clone()));
+                        }
+                    }
                 });
                 if !record.context.map.is_empty() {
                     ui.add(egui::Label::new(RichText::new(&record.context.map).font(strong(15.0))).wrap());
@@ -266,6 +316,7 @@ impl CareerView {
                 ui.label(tf("{kills} destroyed · {built} built · {captured} captured", &[("kills", &grouped(c.kills)), ("built", &grouped(c.units_built)), ("captured", &grouped(c.units_captured))]));
             });
         }
+        action
     }
 }
 
@@ -318,6 +369,83 @@ mod tests {
         assert_eq!(utc_date(1709164800), "2024-02-29 UTC");
         assert_eq!(utc_date(1735689600), "2025-01-01 UTC");
         assert_eq!(utc_date(u64::MAX), "9999-12-31 UTC");
+    }
+
+    /// The replays of the profile's folder by the match they recorded (their trailer read): the
+    /// newest of a match's; saved games, and files without the trailer, left out.
+    #[test]
+    fn replays_are_found_by_their_match() {
+        let dir = std::env::temp_dir().join(format!("ta_ui_replays_by_match_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, id: Option<&str>, age: u64| {
+            let mut bytes = vec![7u8; 100];
+            if let Some(id) = id { ta_config::profiles::append_record_metadata(&mut bytes, id, false).unwrap(); }
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
+            path
+        };
+        let (one, two) = (ta_config::profiles::new_id(), ta_config::profiles::new_id());
+        write("older.tarep", Some(&one), 600);
+        let newer = write("newer.tarep", Some(&one), 60);
+        let other = write("other.TAREP", Some(&two), 300);
+        write("saved.tasav", Some(&ta_config::profiles::new_id()), 30);
+        write("plain.tarep", None, 10);
+        let found = replays_by_match(&dir);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found.get(&one), Some(&newer), "the newest of the match's");
+        assert_eq!(found.get(&two), Some(&other));
+        assert!(replays_by_match(&dir.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A match whose replay is still in the profile's folder has WATCH on its row, which asks for
+    /// that replay; a match without one has none.
+    #[test]
+    fn a_match_with_its_replay_has_watch() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::motion::set_reduced(&ctx, true);
+        let profile = Profile { id: "test".into(), name: "Commander".into(), allegiance: ta_config::profiles::Allegiance::Arm, has_avatar: false, created_at: 0, ..Default::default() };
+        let mut data = CareerData::default();
+        for (id, map) in [("with-replay", "Coast To Coast"), ("without-replay", "Metal Heck")] {
+            data.history.push(MatchRecord { id: id.into(), context: ta_config::profiles::MatchContext { mode: MatchMode::Skirmish, map: map.into(), ..Default::default() },
+                counters: ta_config::profiles::MatchCounters { won: true, finished: true, ..Default::default() }, earned_xp: 400, started_at: 1709164800, updated_at: 1709164800 });
+        }
+        let replay = std::path::PathBuf::from("replays/coast.tarep");
+        data.replays.insert("with-replay".into(), replay.clone());
+        let mut view = CareerView { tab: CareerTab::History, ..Default::default() };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1400.0));
+        // (A frame: the WATCH buttons' places, and what the view asked for.)
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut action = None;
+            let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| action = view.body(ui, &profile, &data));
+            // (A button's lettering is painted a few times over, a point apart, for its engraving.)
+            fn watches(shape: &egui::Shape, out: &mut Vec<egui::Pos2>) {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.text() == "WATCH" => {
+                        let at = egui::Rect::from_min_size(text.pos, text.galley.size()).center();
+                        if !out.iter().any(|seen| seen.distance(at) < 4.0) { out.push(at); }
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| watches(s, out)),
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            output.shapes.iter().for_each(|clipped| watches(&clipped.shape, &mut found));
+            output.drop_without_applying_deltas();
+            (found, action)
+        };
+        frame(Vec::new());
+        let (found, _) = frame(Vec::new());
+        assert_eq!(found.len(), 1, "WATCH on the match with its replay alone: {found:?}");
+        let at = found[0];
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+        let (_, action) = frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        assert_eq!(action, Some(CareerAction::Watch(replay)));
     }
 
     #[test]

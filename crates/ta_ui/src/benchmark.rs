@@ -235,8 +235,11 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
         ui.label(RichText::new(t("OPTIMISE FOR THIS PC")).font(strong(13.0)).color(accent).extra_letter_spacing(crate::i18n::tracking(1.4)));
         let Some((rec, words)) = optimise.recommendation else {
             ui.add(egui::Label::new(RichText::new(optimise.none).color(TEXT)).wrap());
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
+            // (Why it cannot run now, in words: a greyed button takes no keys to say it.)
+            if let Some(why) = optimise.held {
+                ui.add(egui::Label::new(RichText::new(why).color(STEEL)).wrap());
+            }
+            actions(ui, |ui| {
                 let quick = ui.add_enabled(optimise.held.is_none(), ActionButton::primary("QUICK RUN"));
                 let quick = match optimise.held {
                     Some(why) => quick.disabled_tip(why),
@@ -244,10 +247,6 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
                 };
                 if quick.clicked() {
                     asked = Some(Optimised::QuickRun);
-                }
-                // (Why it cannot run now, in words: a greyed button takes no keys to say it.)
-                if let Some(why) = optimise.held {
-                    ui.add(egui::Label::new(RichText::new(why).color(STEEL)).wrap());
                 }
             });
             return;
@@ -259,8 +258,7 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
             changes_heading(ui, n("WHAT APPLY CHANGES"));
             changes_list(ui, &pending);
             ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+            actions(ui, |ui| {
                 if ui.add(ActionButton::primary("APPLY THESE SETTINGS")).hover_tip(t("The next game starts with them; they stay yours to change in Settings")).clicked() {
                     asked = Some(Optimised::Apply);
                 }
@@ -270,8 +268,7 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
             changes_heading(ui, n("WHAT APPLY CHANGED"));
             changes_list(ui, &changes((before, before_limit), (g, limit)));
             ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+            actions(ui, |ui| {
                 ui.add_enabled(false, ActionButton::primary("✔ APPLIED"));
                 if ui.add(ActionButton::secondary("UNDO")).hover_tip(t("Your settings back as they were before APPLY")).clicked() {
                     asked = Some(Optimised::Undo);
@@ -279,8 +276,7 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
                 report(ui, &mut asked);
             });
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+            actions(ui, |ui| {
                 ui.label(RichText::new(t("Your settings are the ones it recommends.")).color(STEEL));
                 report(ui, &mut asked);
             });
@@ -290,6 +286,22 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
     let rect = shown.response.rect;
     ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::ZERO, accent);
     asked
+}
+
+/// A row of the card's actions from where the settings' own controls begin (their column,
+/// [`crate::settings::control_width`], where the rows are side by side): a pad's d-pad goes down
+/// from them to those controls. (From the card's left edge it went across to the foot of the
+/// categories instead, the nearest thing below it.)
+fn actions(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal_wrapped(|ui| {
+        let width = ui.available_width();
+        // (The card's margins: its content 4 pt narrower than a row's, 16 pt in where a row's is 12.)
+        if width + 4.0 >= crate::settings::SIDE_BY_SIDE {
+            ui.add_space((width - crate::settings::control_width(width + 4.0)).max(0.0));
+        }
+        ui.spacing_mut().item_spacing.x = 12.0;
+        add(ui);
+    });
 }
 
 #[cfg(test)]

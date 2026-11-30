@@ -121,6 +121,87 @@ pub fn shown_page_item(ctx: &egui::Context) -> Option<Id> {
     ctx.data(|d| d.get_temp::<Id>(Id::new(PAGE_ANCHOR)))
 }
 
+/// Where what last worked the launcher is kept ([`note_input`]).
+const KEYS_IN_USE: &str = "launcher_pad_keys_in_use";
+
+/// Takes note of what worked the launcher in this frame's input (the pad's moves are its keys by
+/// then): a key pressed, the keys or a pad; the pointer moved further than a hand resting on the
+/// mouse does, or a button pressed, the mouse (or the right stick, which moves the pointer). The
+/// wheel and the triggers (the pad's scroll) change nothing.
+pub fn note_input(ctx: &egui::Context) {
+    let (keys, pointer, latest) = ctx.input(|i| {
+        let mut keys = None;
+        let mut pointer = None;
+        for event in &i.raw.events {
+            match event {
+                Event::Key { pressed: true, .. } | Event::Text(_) => keys = Some(true),
+                Event::PointerButton { pressed: true, .. } => keys = Some(false),
+                Event::PointerMoved(at) => pointer = Some(*at),
+                _ => {}
+            }
+        }
+        (keys, pointer, i.pointer.latest_pos())
+    });
+    let id = Id::new(KEYS_IN_USE);
+    ctx.data_mut(|d| {
+        let (mut keys_in_use, mut rest) = d.get_temp::<(bool, Option<Pos2>)>(id).unwrap_or((false, None));
+        if let Some(at) = pointer
+            && rest.is_none_or(|rest| rest.distance(at) > 3.0)
+        {
+            keys_in_use = false;
+            rest = Some(at);
+        }
+        if let Some(keys) = keys {
+            keys_in_use = keys;
+            // (The pointer where it is now is its resting place: only a move from there is the mouse's.)
+            if keys {
+                rest = latest.or(rest);
+            }
+        }
+        d.insert_temp(id, (keys_in_use, rest));
+    });
+}
+
+/// Whether the keys or a pad worked the launcher last, not the mouse ([`note_input`]): the
+/// footer then says what the control with the focus is for, the mouse having its hints.
+pub fn keys_in_use(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<(bool, Option<Pos2>)>(Id::new(KEYS_IN_USE))).is_some_and(|(keys, _)| keys)
+}
+
+/// Steam's on-screen keyboard in gamescope (SteamOS's Game Mode), where nothing brings it up for
+/// a program Steam did not start as a game of its own: it comes up as a text field takes the
+/// focus and goes as the field loses it, by Steam's own `steam://open/keyboard` (with the field's
+/// place, in pixels, for the keyboard to keep clear of; `Mode=0`, a line, which Enter ends) and
+/// `steam://close/keyboard`, as SDL does for games there (`X11_ShowScreenKeyboard`; the
+/// parameters are `ISteamUtils::ShowFloatingGamepadTextInput`'s).
+#[derive(Debug, Default)]
+pub struct SteamKeyboard {
+    /// The text field it was brought up for.
+    open_for: Option<Id>,
+}
+
+impl SteamKeyboard {
+    /// The keyboard brought up for the text field that has the focus now, or put away: `open`
+    /// opens the Steam address it is given (the system's handler, Steam's).
+    pub fn frame(&mut self, ctx: &egui::Context, mut open: impl FnMut(&str)) {
+        let field = ctx.memory(|m| m.focused()).filter(|_| ctx.text_edit_focused());
+        if field == self.open_for {
+            return;
+        }
+        match field {
+            Some(id) => {
+                // (Its place as laid out: in the frame after, if it is not yet.)
+                let Some(response) = ctx.read_response(id) else { return };
+                let rect = response.rect * ctx.pixels_per_point();
+                open(&format!("steam://open/keyboard?XPosition={}&YPosition={}&Width={}&Height={}&Mode=0",
+                    rect.min.x.round().max(0.0) as i32, rect.min.y.round().max(0.0) as i32, rect.width().round().max(1.0) as i32, rect.height().round().max(1.0) as i32));
+            }
+            None => open("steam://close/keyboard"),
+        }
+        self.open_for = field;
+    }
+}
+
 /// The focus asked for `id`, as a screen reader asks for it (egui gives it as the control is laid
 /// out).
 fn focus_on(id: Id) -> Event {
@@ -568,6 +649,57 @@ mod tests {
         frame(&mut state, &tap(Button::DPadUp), 0.25, focused);
         let f = frame(&mut state, &tap(Button::South), 0.3, focused);
         assert!(enters(&f) && !clicks(&f), "the focused control again: {:?}", f.events);
+    }
+
+    /// The keys (and a pad, whose moves are keys) are in use until the mouse moves further than a
+    /// hand resting on it does, or a button is pressed; the wheel (a pad's triggers) changes nothing.
+    #[test]
+    fn the_keys_are_in_use_until_the_mouse_moves() {
+        let ctx = egui::Context::default();
+        let run = |events: Vec<Event>| {
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| note_input(ui.ctx())).drop_without_applying_deltas();
+            keys_in_use(&ctx)
+        };
+        let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert!(!run(vec![Event::PointerMoved(Pos2::new(100.0, 100.0))]));
+        assert!(run(vec![key(Key::Tab)]), "Tab");
+        assert!(run(vec![Event::PointerMoved(Pos2::new(101.0, 101.5))]), "a hand resting on the mouse");
+        assert!(run(vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta: Vec2::new(0.0, -40.0), phase: TouchPhase::Move, modifiers: Modifiers::NONE }]), "a pad's trigger");
+        assert!(!run(vec![Event::PointerMoved(Pos2::new(160.0, 100.0))]), "the mouse moved");
+        assert!(run(vec![key(Key::ArrowDown)]), "the d-pad");
+        assert!(!run(vec![Event::PointerButton { pos: Pos2::new(160.0, 100.0), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]), "a click");
+    }
+
+    /// Steam's on-screen keyboard is asked for as a text field takes the focus, where the field is
+    /// (in pixels), and put away as it loses it; nothing in between.
+    #[test]
+    fn steams_keyboard_comes_up_for_a_text_field() {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.5);
+        let mut keyboard = SteamKeyboard::default();
+        let mut text = String::new();
+        let mut run = |focus: Option<bool>| {
+            let mut asked = Vec::new();
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.add_space(40.0);
+                let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0));
+                match focus {
+                    Some(true) => field.request_focus(),
+                    Some(false) => field.surrender_focus(),
+                    None => {}
+                }
+            })
+            .drop_without_applying_deltas();
+            keyboard.frame(&ctx, |url| asked.push(url.to_string()));
+            asked
+        };
+        assert!(run(None).is_empty(), "no field has the keys");
+        let asked = run(Some(true));
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(asked[0].starts_with("steam://open/keyboard?XPosition=") && asked[0].contains("&YPosition=6") && asked[0].ends_with("&Mode=0"), "in pixels, a line: {asked:?}");
+        assert!(run(None).is_empty(), "asked once");
+        assert_eq!(run(Some(false)), ["steam://close/keyboard"]);
+        assert!(run(None).is_empty());
     }
 
     /// The triggers scroll: the right one down the page, the left one up.

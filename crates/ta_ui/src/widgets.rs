@@ -525,9 +525,12 @@ impl Widget for ActionButton<'_> {
         let label = t(self.label);
         let text = galley(ui, RichText::new(label).font(strong(if self.height >= 36.0 { 15.0 } else { 13.5 })).extra_letter_spacing(crate::i18n::tracking(0.8)));
         let size = vec2(self.width.unwrap_or((text.size().x + 30.0).max(self.min_width)), self.height);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
-        reveal_focus(ui, &response);
+        let (rect, response) = ui.allocate_exact_size(size, crate::tooltip::off_sense(ui, enabled).unwrap_or_else(Sense::click));
+        // (Off, it takes the keyboard's focus all the same where hints follow it: its stand-in is
+        // what has the focus, and is named.)
+        let focus = crate::tooltip::stand_in(ui, &response).unwrap_or_else(|| response.clone());
+        focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+        reveal_focus(ui, &focus);
         if response.clicked() {
             crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
         }
@@ -556,7 +559,7 @@ impl Widget for ActionButton<'_> {
                 painter.galley_with_override_text_color(pos + vec2(0.0, 1.0), text.clone(), Color32::from_black_alpha(150));
                 painter.galley_with_override_text_color(pos, text, STEEL_DIM);
             }
-            focus_ring(ui, &response, rect);
+            focus_ring(ui, &focus, rect);
         }
         if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
     }
@@ -600,7 +603,7 @@ pub fn icon_button(ui: &mut Ui, glyph: Glyph, enabled: bool) -> Response {
 /// `tone`.
 pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, enabled: bool) -> Response {
     let enabled = enabled && ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { crate::tooltip::off_sense(ui, false).unwrap_or_else(Sense::hover) });
     let label = match glyph {
         Glyph::Up => t("Up"), Glyph::Down => t("Down"), Glyph::Left => t("Left"), Glyph::Right => t("Right"),
         Glyph::Close => t("Close"), Glyph::Previous => t("Previous"), Glyph::Next => t("Next"),
@@ -608,8 +611,11 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         Glyph::Trash => t("Remove"), Glyph::Folder => t("Open folder"), Glyph::Top => t("Move to the top"), Glyph::Bottom => t("Move to the bottom"),
         Glyph::Shuffle => t("Shuffle"), Glyph::Repeat => t("Repeat"), Glyph::Speaker => t("Volume"),
     };
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
-    reveal_focus(ui, &response);
+    // (Off, it takes the keyboard's focus all the same where hints follow it: in a disabled `ui`
+    // by its stand-in.)
+    let focus = crate::tooltip::stand_in(ui, &response).unwrap_or_else(|| response.clone());
+    focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    reveal_focus(ui, &focus);
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
     }
@@ -633,7 +639,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         let edge = if kind.light_text() || !enabled { Color32::from_black_alpha(190) } else { Color32::from_white_alpha(80) };
         paint_glyph(painter, glyph, c + if kind.light_text() || !enabled { vec2(1.0, 1.0) } else { vec2(0.0, 1.0) }, scale, edge);
         paint_glyph(painter, glyph, c, scale, color);
-        focus_ring(ui, &response, rect);
+        focus_ring(ui, &focus, rect);
     }
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
@@ -755,10 +761,14 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
     let status_text = wrapped_galley(ui, RichText::new(t(status)).font(strong(10.0)), (width - 34.0).max(1.0));
     let status_height = (status_text.size().y + 12.0).max(26.0);
     let size = vec2(width, if compact { 54.0 } else { 66.0 } + status_height);
-    let (rect, response) = ui.allocate_exact_size(size, if ready { Sense::click() } else { Sense::hover() });
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ready && ui.is_enabled(),
+    let works = ready && ui.is_enabled();
+    let sense = if works { Sense::click() } else { crate::tooltip::off_sense(ui, false).unwrap_or_else(|| if ready { Sense::click() } else { Sense::hover() }) };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    // (Not ready, it takes the keyboard's focus all the same where hints follow it, to say why.)
+    let focus = crate::tooltip::stand_in(ui, &response).unwrap_or_else(|| response.clone());
+    focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, works,
         tf("{action} · {status}", &[("action", &t(if state == PlayState::Running { "Running" } else { "Play" })), ("status", &t(status))])));
-    reveal_focus(ui, &response);
+    reveal_focus(ui, &focus);
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::BigButton);
     }
@@ -812,7 +822,7 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
     let start = status_rect.center().x - row_width / 2.0;
     painter.add(metal::lamp(pos2(start + 3.0, status_rect.center().y), 2.6, status_color, 1.0));
     painter.galley(pos2(start + 13.0, status_rect.center().y - status_text.size().y / 2.0), status_text, status_color);
-    focus_ring(ui, &response, rect);
+    focus_ring(ui, &focus, rect);
     if ready { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
 

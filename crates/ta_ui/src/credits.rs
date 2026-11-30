@@ -36,13 +36,14 @@ impl Credit {
     }
 }
 
-/// TA Reborn's team, in the order the credits name them (both credits screens).
+/// TA Reborn's team, in the order the credits name them (both credits screens), each role written
+/// out.
 pub const TEAM: [Credit; 5] = [
     Credit { role: n("PROJECT LEAD"), line: n("Project Lead: {name}"), name: PROJECT_LEAD },
-    Credit { role: n("DEV"), line: n("DEV: {name}"), name: "Claude Opus 5.5 by Anthropic" },
-    Credit { role: n("QA"), line: n("QA: {name}"), name: "GPT6 Astra by OpenAI" },
-    Credit { role: n("VO"), line: n("VO: {name}"), name: "Kokoro-82M by Hexgrad" },
-    Credit { role: n("VO"), line: n("VO: {name}"), name: "Chatterbox by Resemble AI" },
+    Credit { role: n("DEVELOPMENT"), line: n("Development: {name}"), name: "Claude Opus 5.5 by Anthropic" },
+    Credit { role: n("QUALITY ASSURANCE"), line: n("Quality Assurance: {name}"), name: "GPT6 Astra by OpenAI" },
+    Credit { role: n("VOICE"), line: n("Voice: {name}"), name: "Kokoro-82M by Hexgrad" },
+    Credit { role: n("VOICE"), line: n("Voice: {name}"), name: "Chatterbox by Resemble AI" },
 ];
 
 /// The team as the credits list it, a line each.
@@ -60,12 +61,14 @@ mod tests {
             contributors(),
             [
                 "Project Lead: Jared Woodruff",
-                "DEV: Claude Opus 5.5 by Anthropic",
-                "QA: GPT6 Astra by OpenAI",
-                "VO: Kokoro-82M by Hexgrad",
-                "VO: Chatterbox by Resemble AI",
+                "Development: Claude Opus 5.5 by Anthropic",
+                "Quality Assurance: GPT6 Astra by OpenAI",
+                "Voice: Kokoro-82M by Hexgrad",
+                "Voice: Chatterbox by Resemble AI",
             ]
         );
+        // (Every role written out, never an abbreviation beside PROJECT LEAD.)
+        assert!(TEAM.iter().all(|credit| credit.role.split(' ').all(|word| word.len() > 3)), "{:?}", TEAM.map(|c| c.role));
         assert_eq!(TEAM[0].name, PROJECT_LEAD);
         // (A role's credits together: the About page gives each role one plaque.)
         let mut roles: Vec<&str> = TEAM.iter().map(|c| c.role).collect();

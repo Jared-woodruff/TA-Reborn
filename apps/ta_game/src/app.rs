@@ -6598,6 +6598,11 @@ impl State {
             self.menu.connect.recent = self.settings.gameplay.recent_games.iter().map(|r| (r.address.clone(), r.title.clone())).collect();
             self.save_settings();
         }
+        // WATCH on a match in the dossier: its replay read, and opened as the saved games and
+        // replays page opens one (the dossier made way for it).
+        if let Some(ta_ui::profiles::CareerAction::Watch(path)) = &career_action {
+            self.menu.load_record(path.clone());
+        }
         if let Some(ta_ui::profiles::CareerAction::Showcase(list)) = career_action && let Some(profile) = &self.profile {
             match ta_config::profiles::ProfileStore::open(ta_config::config_dir()).and_then(|store| store.set_showcase(&profile.id, &list)) {
                 Ok(profile) => self.profile = Some(profile),

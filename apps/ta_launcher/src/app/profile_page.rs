@@ -126,7 +126,27 @@ impl LauncherApp {
         };
         self.profiles.view.natural = natural;
         let Some(details) = &self.profiles.details else { return };
-        if let Some(CareerAction::Showcase(list)) = self.profiles.view.body(ui, &profile, &details.record) { self.set_showcase(&list); }
+        match self.profiles.view.body(ui, &profile, &details.record) {
+            Some(CareerAction::Showcase(list)) => self.set_showcase(&list),
+            Some(CareerAction::Watch(path)) => self.watch_replay(&path),
+            None => {}
+        }
+    }
+
+    /// WATCH on a match in the history: its replay, asked about first when it was made with other
+    /// mods, as the Play page's WATCH is. One gone since the record was read is said so, and the
+    /// record read again.
+    fn watch_replay(&mut self, path: &std::path::Path) {
+        match crate::battles::read_record(path) {
+            Some(record) => self.open_battle(record, "--replay"),
+            None => {
+                let gone = !path.is_file();
+                self.notify(if gone { t("That replay is no longer there: it was moved or deleted.") } else { t("That replay could not be read.") }, AMBER);
+                if gone {
+                    self.profiles.details = None;
+                }
+            }
+        }
     }
 
     /// The commander's service record cannot be read: what that means, the file's own words, and
