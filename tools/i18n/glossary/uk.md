@@ -42,6 +42,8 @@ Luger, Mounds of Mars...). Key names stay (Ctrl, Shift, Alt, Esc, Space...).
 | saved game / autosave / quick save | збережена гра / автозбереження / швидке збереження |
 | map editor / tiles / features | редактор карт / плитки / об'єкти |
 | mod / launcher / settings / options | мод (gen. моду) / лаунчер / налаштування / параметри |
+| package (a mod's download, as the launcher installs it) | пакет |
+| the game passes this one over (a later definition it ignores: the mod check) | гра пропускає це визначення |
 | folder | тека |
 | archives / encyclopaedia / timeline / credits | архіви / енциклопедія / хронологія / титри |
 | jukebox / track | музичний автомат / композиція |

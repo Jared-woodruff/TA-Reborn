@@ -59,6 +59,8 @@ Einheit", since "Verliere alle deine Einheiten nicht" says the wrong thing.
 | tiles | Kacheln |
 | tile set | Kachelsatz (KACHELSATZ) |
 | mod | Mod (die Mod, pl. Mods) |
+| package (a mod's download, as the launcher installs it) | Paket (das Paket) |
+| the game passes this one over (a later definition it ignores: the mod check) | das Spiel übergeht diese Definition |
 | archives / encyclopaedia | Archiv / Enzyklopädie |
 | timeline / credits | Chronik / Credits |
 | jukebox / launcher | Jukebox / Launcher |

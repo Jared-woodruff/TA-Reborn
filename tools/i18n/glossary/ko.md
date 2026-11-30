@@ -88,6 +88,8 @@ Commander Pack).
 | kinds of feature (a count) | {n}종 ({planet}용 {n}종: 용 does not change after a placeholder) |
 | start positions | 시작 위치 |
 | mod / load order | 모드 / 로드 순서 |
+| package (a mod's download, as the launcher installs it) | 패키지 |
+| the game passes this one over (a later definition it ignores: the mod check) | 게임은 이 파일의 정의를 무시합니다 |
 | archives (encyclopaedia) | 기록 보관소 |
 | timeline | 연대기 |
 | credits | 제작진 |

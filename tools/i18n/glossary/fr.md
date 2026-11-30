@@ -56,6 +56,8 @@ they come from the English game data. "l'unité {unit}" avoids le/la/l' before a
 | autosave / quick save | sauvegarde auto / sauvegarde rapide |
 | map editor | éditeur de cartes |
 | mod / load order | mod / ordre de chargement |
+| package (a mod's download, as the launcher installs it) | paquet (a map pack stays pack de cartes) |
+| the game passes this one over (a later definition it ignores: the mod check) | le jeu ignore cette définition |
 | archives | archives |
 | encyclopaedia | encyclopédie |
 | timeline | chronologie |

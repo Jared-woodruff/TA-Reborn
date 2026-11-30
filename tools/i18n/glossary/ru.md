@@ -46,6 +46,8 @@ anchored with a noun where Russian needs gender (силы Core, армия Arm).
 | tile set | набор тайлов |
 | this map (stands in for {planet}) | этой карты ("Для {planet}: {n}") |
 | mod | мод |
+| package (a mod's download, as the launcher installs it) | пакет |
+| the game passes this one over (a later definition it ignores: the mod check) | игра пропускает это определение |
 | archives / encyclopaedia | архив / энциклопедия |
 | timeline / credits | хроника / титры |
 | jukebox | плеер |

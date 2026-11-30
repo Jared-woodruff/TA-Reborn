@@ -47,6 +47,8 @@ Counts: "Nome: {n}" where the number could be 1.
 | map editor / tiles / features | editor de mapas / tiles / objetos |
 | tile set | TILESET (caption); conjunto in sentences ("Tiles no conjunto: {n}") |
 | mod | mod |
+| package (a mod's download, as the launcher installs it) | pacote (a TA archive is arquivo compactado) |
+| the game passes this one over (a later definition it ignores: the mod check) | o jogo ignora esta (as "o jogo usa esta") |
 | archives / encyclopaedia / timeline | arquivos / enciclopédia / linha do tempo |
 | credits / jukebox / launcher | créditos / jukebox / inicializador |
 | settings / options / key bindings | configurações / opções / teclas |

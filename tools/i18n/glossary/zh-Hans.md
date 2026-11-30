@@ -42,6 +42,8 @@ names, key names, + chat commands, file names and extensions.
 | tile set | 图块集 |
 | kinds of feature (a count) | {n} 种（适用于 {planet}：{n} 种） |
 | mod | 模组 |
+| package (a mod's download, as the launcher installs it) | 包（此包、包中） |
+| the game passes this one over (a later definition it ignores: the mod check) | 游戏会忽略这一个 |
 | archives / encyclopaedia / timeline / credits | 档案馆 / 百科 / 时间线 / 制作人员 |
 | jukebox / launcher / settings / key bindings | 点唱机 / 启动器 / 设置 / 按键设置 |
 | nuke / anti-nuke / interceptor | 核弹 / 反核 / 拦截弹 |

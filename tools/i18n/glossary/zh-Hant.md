@@ -37,6 +37,8 @@ Arm / Core / ARM / CORE, TA, TA Reborn, Total Annihilation, expansion titles sta
 | replay / highlights | 重播 / 精彩片段 |
 | saved game / autosave / quick save | 存檔 / 自動存檔 / 快速存檔 |
 | map editor / mod | 地圖編輯器 / 模組 |
+| package (a mod's download, as the launcher installs it) | 套件 |
+| the game passes this one over (a later definition it ignores: the mod check) | 遊戲會略過此處的定義 |
 | archives / timeline / credits | 檔案庫 / 年表 / 製作群 |
 | jukebox / launcher / settings | 點唱機 / 啟動器 / 設定 |
 | key bindings | 按鍵設定 |

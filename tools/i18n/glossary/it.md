@@ -41,6 +41,9 @@ where a gender would clash, "un'unità {unit}" or no article is used.
 | map editor / tile / feature | editor di mappe / tessera / elemento |
 | tile set | set di tessere |
 | mod (feminine) | mod (la mod, le mod) |
+| package (a mod's download, as the launcher installs it) | pacchetto |
+| the game passes this one over (a later definition it ignores: the mod check) | il gioco ignora questa definizione |
+| spectator | spettatore (SPETTATORI) |
 | archives / encyclopaedia / timeline / credits | archivi / enciclopedia / cronologia / crediti |
 | jukebox / track | jukebox / traccia |
 | launcher / settings / key bindings | launcher / impostazioni / tasti |
