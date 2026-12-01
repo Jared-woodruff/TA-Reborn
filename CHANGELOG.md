@@ -27,7 +27,7 @@
   (its advanced fusion: 600,000 energy) and a project (a silo, a launcher, a long-range gun, a heavy
   defence, an experimental) now wait until their income pays for their energy as well as their
   metal within a few minutes, and the power they keep up follows what their army costs in energy
-  (TA: Escalation's tier 2 units, 19 energy to the metal; TA's, 6 to 8). One had put up a tier 3
+  (TA: Escalation's tier 2 units, 18 energy to the metal; TA's, 6 to 8). One had put up a tier 3
   lab at fourteen minutes on 560 energy a second, then sat out the next ten with its energy store
   empty and 1,800 metal unspent. In forty-minute battles on Red River, Painted Desert and Yerrot
   Mountains, the side that ran out of power now fields two to fourteen times the tier 2 units it

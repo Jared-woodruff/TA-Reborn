@@ -464,6 +464,61 @@ fn the_next_tier_waits_for_an_income_that_pays_for_it() {
     assert!(matches!(task, Some(Task::Build(t, _)) if t == fact3), "within five minutes of the income: {task:?}");
 }
 
+/// What our army costs in energy for its metal is measured over the whole build tree, each tier
+/// its own: from a Commander, a factory and a constructor a tier, tier 3's army lies six steps
+/// down (it had been left out, tier 3 taking tier 2's measure). An experimental is no part of it
+/// (its energy is budgeted apart).
+#[test]
+fn the_armys_energy_is_measured_down_to_the_top_tier() {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("ta-ai-deep-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(dir.join("units")).unwrap();
+    std::fs::create_dir_all(dir.join("weapons")).unwrap();
+    let mut units = vec![("COM".to_string(), "Commander=1; Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; MaxVelocity=2; BuildCostMetal=100;".to_string())];
+    for (tier, energy) in [(1, 600), (2, 1200), (3, 3000)] {
+        units.push((format!("FACT{tier}"), format!("Builder=1; WorkerTime=30; FootprintX=4; FootprintZ=4; BuildTime=100; BuildCostMetal=100; Category=LEVEL{tier};")));
+        units.push((format!("BUILD{tier}"), format!("Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; MaxVelocity=2; BuildCostMetal=100; Category=LEVEL{tier};")));
+        units.push((format!("TANK{tier}"), format!("CanMove=1; MaxVelocity=2; Weapon1=GUN; BuildCostMetal=100; BuildCostEnergy={energy}; Category=LEVEL{tier};")));
+    }
+    // A boss of the top tier, priced in power as TA: Escalation's are: an experimental by its cost.
+    units.push(("BOSS3".to_string(), "CanMove=1; MaxVelocity=1; Weapon1=GUN; BuildCostMetal=6000; BuildCostEnergy=600000; Category=LEVEL3;".to_string()));
+    for (name, keys) in &units {
+        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=1000; SightDistance=100; {keys} }}")).unwrap();
+    }
+    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_mod_dir(&dir, "test").unwrap();
+    let mut data = GameData::load(&vfs);
+    std::fs::remove_dir_all(dir).unwrap();
+    // The Commander puts up the first factory; each factory makes its tier's constructor and tank;
+    // each constructor puts up the next tier's factory.
+    let mut options = vec![("COM".to_string(), vec!["FACT1".to_string()])];
+    for tier in 1..=3 {
+        let mut builds = vec![format!("BUILD{tier}"), format!("TANK{tier}")];
+        if tier == 3 {
+            builds.push("BOSS3".into());
+        }
+        options.push((format!("FACT{tier}"), builds));
+        if tier < 3 {
+            options.push((format!("BUILD{tier}"), vec![format!("FACT{}", tier + 1)]));
+        }
+    }
+    for (unit, builds) in options {
+        let id = data.unit_id(&unit).unwrap();
+        data.units[id].build_options = builds;
+    }
+    let data = Arc::new(data);
+    let types = Arc::new(UnitTypes::compile(&data, &|_| None));
+    let n = 64 * 64;
+    let map = TntMap { width: 64, height: 64, sea_level: 0, heights: vec![60; n], features: vec![FEATURE_NONE; n], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let players: Vec<_> = (0..2).map(|color| PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: fx(1000), energy: fx(1000), ai: false }).collect();
+    let mut sim = Sim::new(types, data, &map, &MapInfo::default(), 0, &players, 7);
+    sim.spawn_unit(sim.types.id("COM").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    assert!(ai.info[sim.types.id("BOSS3").unwrap()].experimental);
+    assert_eq!(ai.energy_per_metal[1..], [6, 12, 30], "each tier's tanks, tier 3's too, not its boss");
+}
+
 #[test]
 fn tech_categories_accept_mod_tiers_without_substring_matches() {
     for (category, expected) in [("ARM LEVEL2 KBOT", 2), ("CORE lev2", 2), ("LEV3", 3), ("LEV4", 3), ("LEV5", 3),

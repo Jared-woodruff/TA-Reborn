@@ -23,7 +23,7 @@ impl SkirmishAi {
 
     /// Energy income we want: enough to spend our metal (TA costs run about ten energy per
     /// metal; a mod's army of the tier we are at may cost more, TA: Escalation's tier 2 some
-    /// 19: `energy_per_metal`), to run the metal makers, and later to feed strategic weapons.
+    /// 18: `energy_per_metal`), to run the metal makers, and later to feed strategic weapons.
     pub(crate) fn energy_want(&self, s: &Survey) -> Fx {
         let per_metal = self.energy_per_metal[(s.factory_tier as usize).clamp(1, 3)].max(10);
         let spend = s.m_inc * per_metal + s.maker_upkeep + fx(40);

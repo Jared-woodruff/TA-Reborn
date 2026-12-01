@@ -782,7 +782,7 @@ pub struct SkirmishAi {
     experimentals_reachable: bool,
     /// The energy our side's combat units cost for each metal, by tier (1 to 3; index 0 unused):
     /// TA's 6 to 8 (its economy wants ten, for what else it builds), a mod's that prices its tiers
-    /// in power more, beyond that (TA: Escalation's 13 at tier 1, 19 at tier 2). `energy_want`
+    /// in power more, beyond that (TA: Escalation's 13 at tier 1, 18 at tier 2, 24 at tier 3). `energy_want`
     /// keeps the power up with it.
     energy_per_metal: [i64; 4],
 }
@@ -1005,11 +1005,13 @@ fn segment_near(a: FxVec3, b: FxVec3, p: FxVec3, r: Fx) -> bool {
 
 /// The energy our side's combat units cost for each metal, by tier (`SkirmishAi::energy_per_metal`):
 /// over those `reachable` from our start, what they cost in all (a tier with none takes the one
-/// below's).
+/// below's). Not the experimentals: projects of their own, their energy budgeted apart
+/// (`SkirmishAi::energy_within_budget`); TA: Escalation's bosses of its tiers 4 and 5, counted in
+/// tier 3, would have its tier 3 army cost some 115 energy to the metal, its others 20 or so.
 fn energy_per_metal(sim: &Sim, info: &[TypeInfo], reachable: &[bool]) -> [i64; 4] {
     let mut sums = [(0i64, 0i64); 4];
     for (t, i) in info.iter().enumerate() {
-        if !reachable[t] || i.role != Role::Combat || i.commander {
+        if !reachable[t] || i.role != Role::Combat || i.commander || i.experimental {
             continue;
         }
         let ty = sim.types.get(t);
@@ -1141,23 +1143,26 @@ impl SkirmishAi {
         // we start with, a few steps down (a factory, its constructor, an advanced factory, its
         // constructor...; a factory's upgrade, and what an engineering suite adds to a menu:
         // Forged Alliance's tiers are climbed so).
-        // And what our side's army costs in energy for its metal, by tier (`energy_per_metal`).
+        // And what our side's army costs in energy for its metal, by tier (`energy_per_metal`), over
+        // the whole tree: a tier 3 army lies six steps down (a factory and a constructor a tier).
         let (experimentals_reachable, energy_per_metal) = {
             let mut seen = vec![false; info.len()];
             let mut frontier: Vec<usize> = sim.units().filter(|u| u.owner == player && sim.unit_type(u).is_builder).map(|u| u.type_id).collect();
             let mut found = false;
-            for _ in 0..6 {
+            let mut depth = 0;
+            while !frontier.is_empty() {
                 let mut next = Vec::new();
                 for t in frontier {
                     if std::mem::replace(&mut seen[t], true) {
                         continue;
                     }
-                    found |= info[t].experimental || info[t].experimental_factory;
+                    found |= depth < 6 && (info[t].experimental || info[t].experimental_factory);
                     let ty = sim.types.get(t);
                     let suites = ty.enhancements.iter().flat_map(|e| e.build_options.iter().copied());
                     next.extend(ty.ai_build_options.iter().copied().chain(ty.upgrades_to).chain(suites).filter(|&o| sim.is_allowed(o)));
                 }
                 frontier = next;
+                depth += 1;
             }
             (found, energy_per_metal(sim, &info, &seen))
         };
