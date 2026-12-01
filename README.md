@@ -7,7 +7,8 @@
 <p align="center">
   <b>Total Annihilation</b> rewrote the strategy game in 1997. <b>TA Reborn</b> is a new engine for it, written from nothing in Rust.<br>
   Point it at the copy you own, and the same units, maps and campaigns fight in a lit, living 3D world:
-  twenty thousand units in one battle, a cockpit in every one of them, and the community's mods a click away.
+  twenty thousand units in one battle, a cockpit in every one of them, and the community's mods a click away.<br>
+  Own Supreme Commander: Forged Alliance too? Its four factions, its maps and its music join the war.
 </p>
 
 <p align="center">
@@ -89,15 +90,20 @@ every sound. Everything round them is new.
   <tr>
     <td><a href="#construction"><img src="docs/media/tile-construction.webp" alt="Construction: a metal extractor rises under the nano-lathe" width="100%"></a></td>
     <td><a href="#perspective"><img src="docs/media/tile-cockpits.webp" alt="A cockpit in every unit: a fighter's canopy in a dogfight" width="100%"></a></td>
+    <td><a href="#perspective"><img src="docs/media/tile-control.webp" alt="Take control: a unit driven from its cockpit, its guns on the sight" width="100%"></a></td>
+  </tr>
+  <tr>
     <td><a href="#command"><img src="docs/media/tile-command.webp" alt="Command: the radial menu opens on a laser tower" width="100%"></a></td>
-  </tr>
-  <tr>
+    <td><a href="#command"><img src="docs/media/tile-companion.webp" alt="The companion screen: the battle's map and your intel on a second display" width="100%"></a></td>
     <td><a href="#ways-to-play"><img src="docs/media/tile-modes.webp" alt="Campaigns and Conquest: a galaxy of worlds to take" width="100%"></a></td>
-    <td><a href="#ways-to-play"><img src="docs/media/tile-replays.webp" alt="Replays, casts and MP4 export: a replay as a broadcast" width="100%"></a></td>
-    <td><a href="#the-launcher"><img src="docs/media/tile-launcher.webp" alt="Launcher and mods: the launcher's pages" width="100%"></a></td>
   </tr>
   <tr>
+    <td><a href="#ways-to-play"><img src="docs/media/tile-replays.webp" alt="Replays, casts and MP4 export: a replay as a broadcast" width="100%"></a></td>
+    <td><a href="#the-launcher"><img src="docs/media/tile-launcher.webp" alt="Launcher and mods: the launcher's Play, Mods, Maps and Settings pages in turn" width="100%"></a></td>
     <td><a href="#worlds"><img src="docs/media/tile-worlds.webp" alt="29 new worlds: rocks adrift in space" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td><a href="#mods"><img src="docs/media/tile-supcom.webp" alt="Supreme Commander: Forged Alliance's factions in a TA Reborn battle" width="100%"></a></td>
     <td><a href="#the-battlefield"><img src="docs/media/tile-skins.webp" alt="Skins: an army marching in four liveries" width="100%"></a></td>
     <td><a href="#the-archives"><img src="docs/media/tile-archives.webp" alt="The archives: a bedroom in 1997, the CRT switching on" width="100%"></a></td>
   </tr>
@@ -211,13 +217,20 @@ sags into its rubble.
 
 Select a unit and press **Q**. The camera dives into it: onto a tank's turret, into a walker's
 head, onto a ship's bridge, up a submarine's periscope, into a fighter's canopy. You ride along
-while it goes on with its orders, or, in one of your own ground units, hovercraft or ships, press
-**E** to take the controls: it goes where you look (W ahead, A and D to either side, S backs away
-still facing what you look at), walkers turn to face where you look, the mouse aims its guns and a
-click fires them as they come round. The mouse looks round, the wheel magnifies the sight, and
-Escape climbs back out. A controller works too: the right stick looks and aims, the left stick
-moves, as gently as it is pushed. Options, Controls has the look's sensitivity, an inverted look,
-and tank controls (A and D turn the hull) for those who like them.
+while it goes on with its orders: the mouse looks round, the wheel magnifies the sight, and Escape
+climbs back out.
+
+**Then take the controls.** In one of your own ground units, hovercraft or ships, press **E** and
+it is yours to drive. It goes where you look: W ahead, A and D to either side, S backs away still
+facing what you look at, and walkers turn to face where you look, as a person does. The mouse aims
+its guns, which come round to the sight at their own speed, and a click fires them; put the sight
+on an enemy and they lift for its range. E again hands the unit back to its orders. A controller
+works too: the right stick looks and aims, the left stick drives, as gently as it is pushed.
+
+<p align="center">
+  <img src="docs/media/drive.webp" alt="Taking control of a unit: from inside its cockpit, driving it where the view looks and firing as its guns come round to the sight" width="100%">
+  <br><sub><b>Take control</b>: drive where you look, the guns on your sight</sub>
+</p>
 
 <table>
   <tr>
@@ -227,7 +240,7 @@ and tank controls (A and D turn the hull) for those who like them.
 </table>
 
 <details>
-<summary><b>More about the cockpits</b>: eight of them, their instruments, whose units you can ride</summary>
+<summary><b>More about the cockpits</b>: eight of them, their instruments, driving, whose units you can ride</summary>
 
 <br>
 
@@ -242,12 +255,21 @@ and tank controls (A and D turn the hull) for those who like them.
   twist, throttle and weapon groups. Every cockpit gives its speed in figures, the unit's figures,
   its heading, pitch and roll, and the weather outside; the radar scope and each weapon's reload too.
   One fact in one place: the glass keeps what you aim by, the dash the rest.
+- **Driving**: a unit taken over gathers speed at its own acceleration, slips round a tree, a post
+  or a corner met square on, and fires at the ground or the water the sight is on, only with the
+  weapons that would fire there if ordered to; a ring shows where a turret points while it comes
+  round. Its orders wait meanwhile, a constructor stops work until it is let go, and a unit in a
+  formation leaves it. Options, Controls, Riding in a unit has the look's sensitivity, an inverted
+  look and tank controls (W and S along the hull, A and D turn it). On a controller Y takes control
+  and lets it go, X looks from behind, LB is the night sight, RB or A fires, the triggers magnify the
+  sight and Start leaves.
 - **Yours, an ally's, or anyone's**: ride along with an ally's unit, or any unit in a replay or as a
   spectator. You hear the battle from inside the hull, the glass cracks as it wears, the cabin lamp
   stutters as the hull fails, and a unit lost takes its signal with it.
 - **Any screen**: on an ultrawide screen the cab's walls go on round the view, and on a 4:3 or 16:10
   one the view sees as far across as on 16:9, the whole dash in view. A Minimalist First-Person View
-  (Options) leaves only a sight, the unit's health and a radar.
+  (Options, Interface) leaves only a sight with its range, a wireframe of the unit with its turret
+  turning, its health and a radar.
 
 </details>
 
@@ -265,6 +287,17 @@ the economy by itself. And every key, command and habit of TA's is still there.
   <br><sub><b>The command deck</b>: the minimap top right, the economy in the top bar, the selection and its orders below; the radial menu on any unit</sub>
 </p>
 
+**A second screen for the war.** The companion screen (Alt+C) fills another display with the
+battle's map, every unit on it marked as the strategic icons mark it, beside your economy, your
+forces, your factories and the battle's events. Zoom in on it, box units in, line them up and send
+them from it. It fits any screen, standing on end too; with one display, it opens over the battle;
+and watching a replay, it becomes a caster's console.
+
+<p align="center">
+  <img src="docs/media/companion.jpg" alt="The companion screen in the middle of a battle: the whole map with every unit marked as the strategic icons are, beside the economy, the forces, production and the battle's events" width="100%">
+  <br><sub><b>The companion screen</b>: the whole battle on a second display, its map taking orders</sub>
+</p>
+
 <table>
   <tr>
     <td width="50%" align="center"><img src="docs/media/classic.jpg" alt="TA's own 1997 interface, with its build pictures and orders" width="100%"><br><sub><b>Or TA's own 1997 interface</b>, in TA's oblique view, crisp at any size</sub></td>
@@ -274,14 +307,10 @@ the economy by itself. And every key, command and habit of TA's is still there.
     <td align="center"><img src="docs/media/duties.webp" alt="A constructor on the economy duty walks to a free spot and raises a wind generator by itself" width="100%"><br><sub><b>Duties</b>: a constructor runs the economy, yours again with any order</sub></td>
     <td align="center"><img src="docs/media/fog.webp" alt="The fog of war over Mossvale: the ground in sight as it is, the rest grey, its edges drifting" width="100%"><br><sub><b>The fog of war</b>: drifting edges, radar blips, last-known ghosts</sub></td>
   </tr>
-  <tr>
-    <td align="center"><img src="docs/media/companion.jpg" alt="The companion screen: the map at full size beside the economy, forces, factories and events" width="100%"><br><sub><b>The companion screen</b> on a second display: the whole map beside your intel</sub></td>
-    <td align="center"><img src="docs/media/photo.jpg" alt="Photo mode's tilt-shift turns a battle into a miniature" width="100%"><br><sub><b>Photo mode</b>: freeze or slow the battle; lenses, looks, tilt-shift, up to 4K</sub></td>
-  </tr>
 </table>
 
 <details>
-<summary><b>More about command and control</b>: the deck, the radial menu, duties, formations, TA's rules, accessibility</summary>
+<summary><b>More about command and control</b>: the deck, the radial menu, duties, formations, TA's rules, the companion screen, accessibility</summary>
 
 <br>
 
@@ -319,10 +348,17 @@ the economy by itself. And every key, command and habit of TA's is still there.
   holding their fire. A nuke fired at a unit comes down where the unit stood at the launch: its radar
   path shows the trail behind it, the way ahead and the seconds to impact.
 - **Two cameras**: a modern 3D camera that turns and tilts, or TA's own top-down view (F5).
-- **The companion screen** (Alt+C) puts the battle's map at full size on a second display beside the
-  economy, your forces, your factories and the battle's events; a click there looks or orders, and
-  the battle's keys work whichever window has the keyboard. With one display, Alt+C shows it over
-  the battle.
+- **The companion screen** (Alt+C; Options, Interface chooses its display) puts the battle's map on
+  a second display: every unit marked as the strategic icons are, sized by its cost, your
+  Commander ringed by its health, idle builders pulsing, fights glowing, the enemy's buildings
+  where you last saw them; the wheel zooms, a drag boxes units in, a right-drag lines them up, and
+  a strip under it gives MOVE, ATTACK, FIGHT, PATROL and GUARD, with METAL, SIGHT and RANGES laid
+  over it. Beside it: your economy (what spends the most, what will be done when, charts of the
+  whole battle), your control groups and selection, your factories, your allies (SHARE, GIVE), and
+  the battle's events coloured by kind, with LOOK where they happened; an alarm when your Commander
+  is under attack or a nuke is launched, and the result and statistics once the battle is decided.
+  A larger screen shows more rather than the same larger; the battle's keys work whichever window
+  has the keyboard. With one display, Alt+C shows it over the battle.
 - Rebindable keys, left- or right-button orders, gamepads (the Steam Deck's too), colour-blind
   colours, interface scaling and reduced motion ([accessibility guide](docs/ACCESSIBILITY.md)).
 
@@ -335,7 +371,7 @@ the economy by itself. And every key, command and habit of TA's is still there.
 
 Every campaign of your install, briefed as TA gave them. Skirmish for ten. A galaxy to conquer
 system by system. Thirteen scenarios with goals of their own. Multiplayer that stays in step. And
-every battle recorded, to watch back as a broadcast or save as a film.
+every battle recorded, to watch back as a broadcast, cast from a second screen, or save as a film.
 
 <table>
   <tr>
@@ -348,18 +384,22 @@ every battle recorded, to watch back as a broadcast or save as a film.
   </tr>
   <tr>
     <td align="center"><img src="docs/media/victory.webp" alt="The battle's result: the title comes in and the debrief rises, its figures counting up" width="100%"><br><sub><b>The debrief</b>: what decided the battle, your figures, your best unit</sub></td>
+    <td align="center"><img src="docs/media/photo.jpg" alt="Photo mode's tilt-shift turns a battle into a miniature" width="100%"><br><sub><b>Photo mode</b>: freeze or slow the battle; lenses, looks, tilt-shift, up to 4K</sub></td>
+  </tr>
+  <tr>
     <td align="center"><img src="docs/media/cast.webp" alt="A replay watched as a cast: the players head to head, the kills down the right" width="100%"><br><sub><b>The cast view</b>: replays as a tournament's broadcast</sub></td>
+    <td align="center"><img src="docs/media/companion-cast.jpg" alt="The companion screen as a caster's console on a replay: a card for every player, the replay's timeline with its big moments, the moments to jump to" width="100%"><br><sub><b>The caster's console</b>: a replay run from the second screen</sub></td>
   </tr>
 </table>
 
 | Mode | What it is |
 | --- | --- |
-| **Skirmish** | Up to ten players in teams (free for all, you against all, two teams, or your own), computer players at three levels, starting rules, mutators, TA's line of sight choices |
+| **Skirmish** | Up to ten players in teams (free for all, you against all, two teams, or your own), computer players at three levels, starting rules, mutators, TA's line of sight choices; Supreme Commander's four factions as sides once imported |
 | **Campaigns** | Every campaign of your install (Arm and Core, The Core Contingency's, Battle Tactics'), with TA's own mission scripts and briefings |
 | **Conquest** | A galaxy of TA's worlds taken system by system: rewards for every system held, counter-attacks to beat off, veterans carried from battle to battle, and a Commander who earns perks at each promotion |
 | **Scenarios** | Last Stand, King of the Hill, Extraction, Decapitation, Doomsday Clock, Metal Rush, Armageddon, Endless Siege, Until Dawn, Titans, Iron Rain, The Armistice and Brothers in Arms, on three difficulties; your own as TOML files |
 | **Multiplayer** | Lockstep over a local network or the internet: a lobby, spectators, chat, rejoining, an ally taking over a lost player's army |
-| **Replays** | Every game recorded: seek backwards and forwards, rewind, watch it as a cast, see its highlights, or **export it as an MP4** (720p to 4K, with the battle's sounds and music); EXPORT CLIP cuts its best 30 or 60 seconds for social media, vertical or horizontal |
+| **Replays** | Every game recorded: seek backwards and forwards, rewind, watch it as a cast, see its highlights, or **export it as an MP4** (720p to 4K, with the battle's sounds and music); EXPORT CLIP cuts its best 30 or 60 seconds for social media, vertical or horizontal. On a second display the companion screen is a caster's console: every player's card, the timeline with its big moments to jump to, what every factory builds, the fights now |
 | **Tutorial** | Five short lessons, each step spoken aloud in thirteen languages, and field notes on the loading screen |
 
 <a id="computer-players"></a>
@@ -390,6 +430,12 @@ remember you: an enemy Commander you have fought before greets you by who won la
   air. Every level starts from the map's start positions, as you do from the lobby, and sends a
   scout (or a scout plane, across water) to find your base; it remembers your buildings as it last
   saw them.
+- **They guard their economy from the air**: once they have seen your bombers or gunships (or an
+  air plant of yours), anti-aircraft goes up by their extractors, power and factories, more of it
+  the harder they are bombed, with fighters on patrol. Playing Supreme Commander's factions, they
+  climb its tiers, upgrading their factories as their income grows.
+- **Their transmissions** go quiet at once with Options, Gameplay: ENEMY TRANSMISSIONS (a
+  scenario's story still comes in).
 - **Highlights**: after a battle, its decisive moments replay with a circling camera and slow
   motion; WATCH HIGHLIGHTS is a click away on the result page.
 - **Cheats** work in single player: TA's codes (`+atm`, `+nowisee`, `+radar`…) and new ones (`+god`,
@@ -401,38 +447,60 @@ remember you: an enemy Commander you have fought before greets you by who won la
 <br>
 
 <a id="the-launcher"></a>
-<p align="center"><img src="docs/media/chapter-launcher.webp" alt="06 · The Launcher: mods, maps, skins and your career, a click away. Its Skins, Mods, Maps and Benchmark pages" width="100%"></p>
+<p align="center"><img src="docs/media/chapter-launcher.webp" alt="06 · The Launcher: mods, maps, skins and your career, a click away. The Play page scrolls down to your battles, the Mods library shows the Supreme Commander imports, QUICK BATTLE's menu opens on the Maps page, and OPTIMISE FOR THIS PC recommends the settings for this computer" width="100%"></p>
 
 The launcher finds your GOG or Steam copy by itself, checks what is there, sets the graphics up for
 your computer and keeps TA Reborn up to date. Its Play page is a command deck: PLAY, a quick start
-for every way to play, and your battles to continue or watch.
+for every way to play, and **your battles**: the last save to continue, the last replay to watch, a
+REMATCH of the skirmish you last set up and your campaign's NEXT MISSION. If the game ever
+crashes, the same page has the ways back in.
+
+**OPTIMISE FOR THIS PC** tunes the graphics to your computer in a click, every change shown before
+it is made. **QUICK BATTLE** sets you against as many computer players as you ask for, at the
+difficulty you choose, on any map. And **mod sets** switch a whole load order in one go.
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/media/launcher-mods.jpg" alt="The Mods page: a library of community mods with their banners and details" width="100%"><br><sub><b>Mods</b>: ModDB's conversions in one library, a click to install</sub></td>
-    <td width="50%" align="center"><img src="docs/media/launcher-maps.jpg" alt="The Maps page: cards of every map with its terrain, Australia's details beside them" width="100%"><br><sub><b>Maps</b>: every map with a picture of its own terrain</sub></td>
+    <td width="50%" align="center"><img src="docs/media/launcher-play.jpg" alt="The Play page: a photo of a naval battle behind READY FOR DEPLOYMENT and PLAY, the Forged Alliance mod set chosen, the quick starts, and YOUR BATTLES with the last save and replay, REMATCH and NEXT MISSION" width="100%"><br><sub><b>Play</b>: your battles a click from going on, REMATCH and NEXT MISSION beside them</sub></td>
+    <td width="50%" align="center"><img src="docs/media/launcher-optimise.jpg" alt="Settings, Graphics: OPTIMISE FOR THIS PC recommends Ultra graphics from the benchmark run, listing each setting it would change before and after, with APPLY THESE SETTINGS" width="100%"><br><sub><b>Optimise for this PC</b>: the benchmark's settings, applied with a click</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/media/launcher-skins.jpg" alt="The Skins page: cards of the built-in skins on a tank and a raider" width="100%"><br><sub><b>Skins</b>: nineteen skins and an editor for your own</sub></td>
-    <td align="center"><img src="docs/media/launcher-profile.jpg" alt="The Profile page: a commander's service record, rank, showcase and XP" width="100%"><br><sub><b>Your career</b>: profiles, XP, 21 ranks and 134 achievements</sub></td>
+    <td align="center"><img src="docs/media/launcher-mods.jpg" alt="The Mods page: the community's conversions and the Supreme Commander imports with their banners, the factions' details open" width="100%"><br><sub><b>Mods</b>: the community's conversions and your imports in one library</sub></td>
+    <td align="center"><img src="docs/media/launcher-maps.jpg" alt="The Maps page: cards of maps with their own terrain, Supreme Commander's among them; Seton's Clutch chosen, QUICK BATTLE's opponents and difficulty open" width="100%"><br><sub><b>Maps</b>: every map's own terrain, and a QUICK BATTLE on any of them</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/media/launcher-skins.jpg" alt="The Skins page: the nineteen built-in skins and one of the commander's own, its preview on a tank and a raider" width="100%"><br><sub><b>Skins</b>: nineteen skins and an editor for your own</sub></td>
+    <td align="center"><img src="docs/media/launcher-profile.jpg" alt="The Profile page: a Colonel's service record, rank progress, showcase, XP by source and best battles" width="100%"><br><sub><b>Your career</b>: profiles, XP, 21 ranks and 134 achievements</sub></td>
   </tr>
 </table>
 
 <details>
-<summary><b>More about the launcher</b>: mods, maps, skins, commander profiles, the benchmark</summary>
+<summary><b>More about the launcher</b>: your battles, mods, maps, skins, commander profiles, the benchmark</summary>
 
 <br>
 
+- **Your battles**: the newest saves and replays, each naming the mods it needs (and offering to
+  turn them on); REMATCH starts the skirmish you last set up straight into battle, NEXT MISSION
+  opens your campaign's next briefing, and ALL SAVES AND REPLAYS the game's own list of them.
+- **Ways back in**: after a crash, or a start that failed, the Play page says what happened and
+  offers CONTINUE FROM AUTOSAVE, WATCH TO THE CRASH (the replay the game kept), TRY WITHOUT MODS,
+  SAFE GRAPHICS (a window, Low, no ray tracing) and, on Windows, the other graphics API, each for
+  that start alone: your settings and mods stay as they are.
 - **Mods**: the catalogue's community conversions (TA: Escalation, Total Mayhem, Talon, Total
   Battletech, The Final Frontier and more) and your installed mods in one library: search, filter,
-  install in a click, update all; see what each mod changes; drag the load order into place; hide
-  the catalogue's mods you never want to see. Every mod is checked in the background against the
-  game without it, so what it breaks counts and what was broken before does not. A right-click on
-  any card or row of the Mods, Maps and Skins libraries opens what can be done with it.
+  install in a click, update all; see what each mod changes; drag the load order into place and
+  save it as a **mod set**, to come back to in one go from the load order or the Play page; turn a
+  mod on and the mods it needs come on with it; an update keeps the version it replaced, to roll
+  back to; hide the catalogue's mods you never want to see. Every mod is checked in the background
+  against the game without it, so what it breaks counts and what was broken before does not. A
+  right-click on any card or row of the Mods, Maps and Skins libraries opens what can be done with
+  it, and a file dropped on the window goes where it belongs: maps to the maps, a mod to the mods,
+  skins to the skins.
 - **Maps**: cards with each map's own terrain, filters by players, size, world and source,
   favourites (first in the game's map lists too), a random pick; details with the numbered start
-  positions, QUICK BATTLE (your side against the opponents you choose), SET UP SKIRMISH and EDIT
-  A COPY; map archives imported in a click.
+  positions, QUICK BATTLE (your commander's side against as many computer players as you ask, at
+  the difficulty you ask; SURPRISE ME picks one of your favourites), SET UP SKIRMISH and EDIT A
+  COPY; map archives imported in a click, several at once.
 - **Skins**: every skin on your units; use it for your army or the enemy; **make your own** in the
   editor (a pattern from tiles in your colours, palettes, finish and weathering, pictures of your
   own on the armour, all live, with undo) and share `.taskin` packs ([guide](docs/UNIT_SKINS.md)).
@@ -441,17 +509,20 @@ for every way to play, and your battles to continue or watch.
   economy and results; **twenty-one ranks** from Recruit to Commander, each with its insignia, and
   service stars past level 100. **134 achievements** in six categories and four tiers, each with
   its own medallion, a notice when earned and a picture of the moment kept for its page
-  ([catalogue](docs/ACHIEVEMENTS.md)).
+  ([catalogue](docs/ACHIEVEMENTS.md)). The match history has WATCH on every battle whose replay
+  is still kept.
 - **Benchmark**: eight staged scenes on TA Reborn's own worlds, up to twenty thousand units at once,
   and two tests: the settings, and what each effect costs. Scores for your graphics card, processor
   and memory against an RTX 4080 with a Ryzen 9 5950X (10,000 each), and the settings that hold 60
-  frames a second; a quick run takes about a minute and a half.
-- **And**: quick starts for skirmish, campaign, tutorial and the map editor; your recent saves and
-  replays, each naming the mods it needs, a rematch of your last skirmish and your campaign's next
-  mission; after a crash, the ways back in (its autosave, its replay to the crash, safe graphics,
-  the game without mods); TA's calmer music playing quietly; seasonal dress at
-  Halloween, Christmas and the New Year; brass pointers that breathe; keyboard help on F1 and
-  search on Ctrl+F; an About page with the credits and the way to the website.
+  frames a second; a quick run takes about a minute and a half. Settings, Graphics, **OPTIMISE FOR
+  THIS PC** shows what the latest run of this computer recommends, each setting it would change
+  before and after, with APPLY and UNDO, or runs a quick one first.
+- **And**: quick starts for skirmish, campaign, tutorial and the map editor; SKIP THE INTRO for
+  PLAY to go straight to the game's menus; TA's calmer music playing quietly; seasonal dress at
+  Halloween, Christmas and the New Year; brass pointers that breathe; keyboard help on F1, and
+  Ctrl+F to find a setting, a page, a mod, a map or a skin by name; the keys and a controller work
+  every page, the footer saying what the control in focus does; on a Steam Deck in Game Mode,
+  Steam's keyboard comes up for typing; an About page with the credits and the way to the website.
 
 </details>
 
@@ -463,7 +534,8 @@ for every way to play, and your battles to continue or watch.
 Twenty-nine maps of TA Reborn's own, grown by its map generator and shipped with the game, beside
 every map of your install. The duels and team maps are point-symmetric, every base has level
 ground and its metal close by, and on land maps a tank can drive from every base to every other.
-The real places are as they are, their bases at their cities.
+The real places are as they are, their bases at their cities. And if you own Supreme Commander:
+Forged Alliance, its skirmish maps can join them, made from your copy ([Mods](#mods)).
 
 <p align="center">
   <img src="docs/media/worlds.jpg" alt="Nine of TA Reborn's worlds: dunes, a caldera, a rainforest, rocks in space, Australia, a metal deck, islands, a winter valley and red mesas" width="100%">
@@ -500,6 +572,30 @@ Mods need no code. They load from folders or TA's own archives, and the big conv
 from the launcher and play with all their units. Then make your own: maps in the editor, skins in
 theirs, scenarios as plain files.
 
+**Supreme Commander, from your own copy.** Own Supreme Commander: Forged Alliance, and the
+launcher's SUPREME COMMANDER… brings it in, in one go: its skirmish maps; its four factions, the
+UEF, the Cybran, the Aeon and the Seraphim, with their own models, sounds, weapons, shields,
+transports and abilities, fighting beside and against the Arm and the Core; its soundtrack; and
+its menus' look. None of it ships with TA Reborn: it is all made on your computer, from the game
+you own.
+
+<p align="center">
+  <img src="docs/media/supcom.webp" alt="Supreme Commander: Forged Alliance's factions in a TA Reborn battle, firing their own weapons" width="100%">
+  <br><sub><b>Forged Alliance's factions in a TA Reborn battle</b>: their own models and weapons, made from your copy</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/media/supcom-import.jpg" alt="The launcher's Supreme Commander import: Forged Alliance found, and its four parts pictured: the factions' commanders, the music, the menus and the maps" width="100%"><br><sub><b>One import</b>: the factions, the music, the menus' look and the maps</sub></td>
+    <td width="50%" align="center"><img src="docs/media/supcom-menus.jpg" alt="TA Reborn's menus in Supreme Commander: Forged Alliance's look, its colours, panels and pictures" width="100%"><br><sub><b>MENU THEME</b>: TA Reborn's menus in Forged Alliance's look</sub></td>
+  </tr>
+</table>
+
+**New powers for every mod.** What the factions needed, any mod can now use: sounds of its own,
+weapons with their own flashes, trails and effects, shields, transports with several slots,
+teleporters, drones, factories on the move, stealth fields, stuns and more, each a few keys in the
+mod's own data ([the keys, at a glance](docs/MODDING.md#ta-reborns-own-keys-at-a-glance)).
+
 https://github.com/user-attachments/assets/0c29747c-1139-4f19-877a-3661836a55c5
 
 <p align="center"><sub>Mod support, filmed in the game: TA: Escalation, Total Mayhem and TA: Enhanced, each installed by the launcher. The mods are their teams' work: the TA: Escalation Mod Group, Mayhem Inc and Firmament.</sub></p>
@@ -512,7 +608,7 @@ https://github.com/user-attachments/assets/0c29747c-1139-4f19-877a-3661836a55c5
 </table>
 
 <details>
-<summary><b>More about mods and making</b>: how mods load, saved games, the validator, the map editor, ta-tools</summary>
+<summary><b>More about mods and making</b>: new powers, saved games, the validator, the editor, Supreme Commander, ta-tools</summary>
 
 <br>
 
@@ -524,30 +620,47 @@ https://github.com/user-attachments/assets/0c29747c-1139-4f19-877a-3661836a55c5
   launcher (or from the file you downloaded) and play with all their units: painted however many
   textures they bring, their walkers and turrets moving as their scripts tell them, their missiles
   guided, their nukes nuclear.
+- **New powers for mods**, each a key TA itself ignores, so a mod that gives them still loads in TA
+  ([the keys, at a glance](docs/MODDING.md#ta-reborns-own-keys-at-a-glance)): **sounds** (add-ons
+  laid over TA's sound table, sets of variants, a unit's own deaths, engines and work, a side's
+  announcer); **how weapons look** (muzzle flashes and trails, a shot's true colours and width,
+  effects of the mod's own in `effects/*.tdf`); **abilities** (minimum ranges, weapon toggles,
+  stealth fields and jammers, remote viewing, stuns, mending auras, enhancements that make metal
+  and energy); **shields** (domes that stop the enemy's shots from outside, personal shields, at an
+  energy cost); and **logistics** (air transports with several slots, teleporting, drones, factories
+  that move). The computer players switch the toggles, raise the shields and fill the transports
+  too; looks and sounds keep nobody out of a multiplayer battle.
 - **Saved games and replays remember their mods**: each keeps the mods it was played with, by name,
   version and contents. The lists say what a battle needs; opening one whose mods are missing, off
-  or changed offers to turn them on, to get them in the launcher, or to load it anyway.
-- **Every mod is checked** for its files, references, sounds and packaging, against the game without
-  it; a readable report says where and how to fix it, and how TA Reborn plays what the mod uses of
-  TA's later engines ([MOD_VALIDATION.md](docs/MOD_VALIDATION.md), or `ta-tools validate-mod` for a
-  mod's own build). The [modding guide](docs/MODDING.md) covers mods for players and their makers.
+  or changed offers to turn them on (and to keep them as a mod set), to get them in the launcher,
+  or to load it anyway.
+- **Every mod is checked** for its files, references, sounds, effects and packaging, against the
+  game without it; a readable report says where and how to fix it, and how TA Reborn plays what the
+  mod uses of TA's later engines and of its own abilities, shields and logistics
+  ([MOD_VALIDATION.md](docs/MOD_VALIDATION.md), or `ta-tools validate-mod` for a mod's own build).
+  The [modding guide](docs/MODDING.md) covers mods for players and their makers.
 - **The map editor** works on new maps or copies of existing ones: tools by name, a status bar, the
   map in miniature, a check for problems and TEST PLAY; it takes your pictures as heights, art or
   tile brushes, shows features as pictures and scatters them, and saves maps as mods the skirmish
   page lists at once.
-- **Supreme Commander's maps, factions and music play too**: with Supreme Commander: Forged Alliance
-  installed (GOG's or Steam's), the Maps page's SUPREME COMMANDER… makes its skirmish maps (and your
-  own downloaded and Forged Alliance Forever ones) into TA Reborn maps from your copy: their land and painted ground,
-  cliffs that still stop tanks, forests, rocks, mass points as metal, hydrocarbons as vents, and
-  starts, for skirmish ([SUPCOM_MAPS.md](docs/SUPCOM_MAPS.md)). The Mods page's SUPREME COMMANDER…
-  makes its four factions into a mod: the UEF, the Cybran, the Aeon and the Seraphim, every unit
-  and building with the game's own model, paint and numbers, a side each in skirmish
-  ([SUPCOM_UNITS.md](docs/SUPCOM_UNITS.md)). Its MUSIC tab makes the soundtrack into lossless
-  tracks of TA Reborn's own, which the SOUNDTRACK setting plays in the menus and battles, in TA's
-  place, beside it or by side, and the jukebox lists ([SUPCOM_MUSIC.md](docs/SUPCOM_MUSIC.md)); its
-  MENUS tab makes the game's look for the menus, its colours, pictures, panel art, clicks and menu
-  music, which MENU THEME dresses TA Reborn's menus in ([SUPCOM_MENUS.md](docs/SUPCOM_MENUS.md)).
-  Turning either mod on sets its setting to play or show it, and turning it off sets it back.
+- **Supreme Commander, made from your copy**: with Supreme Commander: Forged Alliance installed
+  (GOG's Gold Edition or Steam's; the original Supreme Commander alone will not do), SUPREME
+  COMMANDER… on the Mods and Maps pages makes it into mods of TA Reborn's own, all four parts in
+  one go or one at a time, each turned on once made. Its **maps**: the skirmish maps (and your own
+  downloaded and Forged Alliance Forever ones), their land and painted ground, cliffs that still
+  stop tanks, forests, rocks, mass points as metal, hydrocarbons as vents, and starts
+  ([SUPCOM_MAPS.md](docs/SUPCOM_MAPS.md)). Its **factions**: the UEF, the Cybran, the Aeon and the
+  Seraphim, every unit and building with the game's own model, paint, numbers, sounds and weapons'
+  looks, their shields, transports, teleporters, drones and abilities, a side each in skirmish, the
+  computer players climbing their tiers ([SUPCOM_UNITS.md](docs/SUPCOM_UNITS.md)). Its
+  **soundtrack**, as lossless tracks of TA Reborn's own, which the SOUNDTRACK setting plays in TA's
+  place, beside it or by side, and the jukebox lists ([SUPCOM_MUSIC.md](docs/SUPCOM_MUSIC.md)). Its
+  **look for the menus**: its colours, pictures, panel art, clicks and menu music, which MENU THEME
+  dresses TA Reborn's menus, loading screens and modern HUD in
+  ([SUPCOM_MENUS.md](docs/SUPCOM_MENUS.md)). Turning the music or the menus on sets its setting to
+  play or show it, and turning it off sets it back; when a later TA Reborn makes them better,
+  UPDATE ALL makes them again. Online, everyone in a battle with the factions needs them, made by
+  the same version of TA Reborn.
 - **`ta-tools`** inspects, converts and validates TA's data files (`validate`, `map`, `gaf`, `model`,
   `cob`, `cat`, `find`…), grows TA Reborn's maps (`mapgen`; [MAPS.md](docs/MAPS.md)), and makes
   Supreme Commander's maps, units, music and menus' look into TA's (`supcom`, `supcom-units`,
@@ -636,7 +749,12 @@ credits name everyone who made the game, read from your install.
    and copies in Wine and Proton prefixes), checks what is there and sets the graphics up for your
    computer, a Steam Deck's screen included. Create your commander profile (a name, a picture and an
    allegiance) and press PLAY.
-4. **Run the benchmark** (optional) from the BENCHMARK page for the settings that suit your computer.
+4. **Optimise for your computer** (optional): Settings, Graphics, OPTIMISE FOR THIS PC runs a quick
+   benchmark (about a minute and a half) and shows the settings it recommends, each change before
+   and after, applied with a click.
+5. **Bring in Supreme Commander** (optional): own Supreme Commander: Forged Alliance, and the Mods
+   page's SUPREME COMMANDER… makes its factions, maps, music and menus' look from your copy, in one
+   go.
 
 | | Needs | Best with |
 | --- | --- | --- |
@@ -707,8 +825,10 @@ otherwise choose the folder in the launcher. On its first start it recognises th
 at 1280 × 800, the interface at 125%, the launcher maximised (in Game Mode it fills the screen), and
 the Medium graphics level. The Deck's controls work as a gamepad in the launcher (the d-pad or
 left stick moves between controls, A uses them, B goes back, the bumpers turn the pages, and View
-lists every button) and in the game, in battle and in every menu. To start the game without the
-launcher, add *TA Reborn (game only)*, which `install.sh` also puts in the menu, to Steam instead.
+lists every button) and in the game, in battle, in a unit's cockpit and in every menu; in Game Mode
+the launcher brings up Steam's on-screen keyboard as a text field takes the focus. To start the
+game without the launcher, add *TA Reborn (game only)*, which `install.sh` also puts in the menu,
+to Steam instead.
 
 </details>
 
@@ -717,11 +837,27 @@ launcher, add *TA Reborn (game only)*, which `install.sh` also puts in the menu,
 
 <br>
 
-Many do, with no code: mods load from folders or TA's own archives. TA: Escalation, Total Mayhem
-and TA: Enhanced install from the launcher and play with all their units. The launcher checks every
-mod against the game without it and says, readably, what fits and what does not
+Many do, with no code: mods load from folders or TA's own archives. TA: Escalation, Total Mayhem,
+TA: Enhanced and five more of the catalogue's conversions install from the launcher and play with
+all their units, TA: Escalation's and Total Mayhem's upgrades and modules too. The launcher checks
+every mod against the game without it and says, readably, what fits and what does not
 ([how mods are checked](docs/MOD_VALIDATION.md)). The [modding guide](docs/MODDING.md) covers
-installing, ordering and making mods.
+installing, ordering and making mods, and the keys TA Reborn adds for sounds, weapons' looks,
+shields, logistics and abilities.
+
+</details>
+
+<details>
+<summary><b>Do I need Supreme Commander?</b></summary>
+
+<br>
+
+No. It is an extra for those who own Supreme Commander: Forged Alliance (GOG's Gold Edition or
+Steam's; the original Supreme Commander alone will not do). The launcher's SUPREME COMMANDER… makes
+its four factions, its skirmish maps, its soundtrack and its menus' look into mods, from your copy
+and on your computer (all of it in about twenty minutes, the maps taking most of that); TA Reborn
+downloads and includes none of it. Online, everyone in a battle with the factions needs them,
+made by the same version of TA Reborn.
 
 </details>
 
@@ -732,7 +868,8 @@ installing, ordering and making mods.
 
 No. Multiplayer is TA Reborn's own: lockstep over a local network or the internet, with a lobby,
 spectators, chat and rejoining. Everyone in a battle runs TA Reborn; players with different map
-packs can still play together, and a join that cannot go ahead says which mods differ.
+packs can still play together, and a join that cannot go ahead says which mods differ (and, where
+you have the host's mods, offers to turn them on and join again).
 
 </details>
 
@@ -765,8 +902,9 @@ Every release lists SHA-256 sums for its files, so you can check what you downlo
 <br>
 
 Integrated graphics play it on Low. For High, a card with 6 GB of video memory; for Ultra, 10 GB;
-for ray tracing, a card that traces rays. The launcher's benchmark measures your computer and
-proposes the settings that hold 60 frames a second.
+for ray tracing, a card that traces rays. The launcher's OPTIMISE FOR THIS PC (Settings, Graphics)
+measures your computer with a quick benchmark and applies, with a click, the settings that hold 60
+frames a second.
 
 </details>
 
@@ -817,6 +955,8 @@ macOS packages with `installer/build_linux.sh` and `installer/build_macos.sh`. T
 | Flag | What it does |
 | --- | --- |
 | `--map "<name>"` | Straight into a skirmish on that map |
+| `--side ARM --opponents 3 --difficulty hard --seed <n>` | With `--map`: the launcher's QUICK BATTLE |
+| `--rematch` | The skirmish you last set up, straight into battle |
 | `--profile <id>` | Launch under a specific commander profile |
 | `--classic` | TA's 1997 oblique view instead of the free camera |
 | `--mission "arm campaign:0"` | Straight into a campaign mission |
@@ -824,6 +964,7 @@ macOS packages with `installer/build_linux.sh` and `installer/build_macos.sh`. T
 | `--host PORT` / `--join ADDR` | The multiplayer lobby |
 | `--replay x.tarep` / `--load x.tasav` | Watch a replay, continue a saved game |
 | `--editor ["<map>"]` | The map editor on a copy of that map, or a new one |
+| `--benchmark report.json --benchmark-mode quick` | The launcher's benchmark, its report written there |
 | `--demo battle\|nuke\|naval\|swarm\|perspective\|stage` | Scripted scenes for captures and testing |
 | `--screenshot out.png --frames N` | Capture after N frames, then exit (`TA_SHOTS=n` films a strip) |
 
@@ -843,6 +984,7 @@ players inside the game, and build times exact however long.
 ```mermaid
 flowchart LR
     install[("Your TA install<br/>GOG · Steam")] --> vfs
+    fa[("Your Forged Alliance<br/>GOG · Steam")] --> supcom["ta_supcom<br/>the import"] --> mods
     mods[("Mods<br/>folders · archives")] --> vfs
     reborn[("TA Reborn's maps")] --> vfs
     vfs["ta_vfs<br/>one file system"] --> formats["ta_formats<br/>HPI · GAF · 3DO · COB · TNT · TDF"]
@@ -866,6 +1008,7 @@ flowchart LR
 | `crates/ta_ai` | The computer players |
 | `crates/ta_render`, `ta_audio`, `ta_video` | The wgpu renderer, sound and music, TA's movies |
 | `crates/ta_net`, `ta_config`, `ta_ui`, `ta_skins`, `ta_mp4` | Lockstep multiplayer, settings and careers, the shared interface, unit skins, video export |
+| `crates/ta_supcom`, `ta_mapart` | Supreme Commander: Forged Alliance's maps, factions, music and menus made into TA's from the player's copy; the map art they share with the map generator |
 | `apps/ta_game`, `ta_launcher`, `ta_tools` | The game, the launcher, the data tools and map generator |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it all works,
