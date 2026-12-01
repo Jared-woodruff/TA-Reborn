@@ -1361,9 +1361,13 @@ impl Perspective {
         let Some(u) = game.sim.unit(self.unit) else { return Vec::new() };
         let t = game.sim.unit_type(u);
         let slots = u.weapon_slots(t);
-        let has_normal = slots.iter().flatten().any(|&w| !game.sim.weapon_types.get(w).command_fire);
+        // (Not a range circle drawn with a weapon, TA: Escalation's: it never fires.)
+        let has_normal = slots.iter().flatten().map(|&w| game.sim.weapon_types.get(w)).any(|w| !w.command_fire && !w.def.range_ring());
         let each = (0..ta_data::unit::MAX_WEAPONS).filter_map(|s| {
             let w = game.sim.weapon_types.get(slots[s]?);
+            if w.def.range_ring() {
+                return None;
+            }
             let full = w.reload_ticks.max(1) as f32;
             Some(WeaponState {
                 slot: s,

@@ -176,9 +176,13 @@ pub(crate) fn collect(game: &Game, alpha: f32, hovered: Option<UnitId>) -> Vec<R
         let Some(u) = game.sim.unit(id).filter(|u| u.is_complete()) else { continue };
         let t = game.sim.unit_type(u);
         let building = t.locomotion == ta_sim::Locomotion::Static;
-        let protects = weapon_slots(t, Some(u)).iter().flatten().any(|&w| game.sim.weapon_types.get(w).def.interceptor);
-        if building || is_sensor_unit(t, Some(u)) || protects {
-            ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: building, power: power_of(u) });
+        let defs = || weapon_slots(t, Some(u)).iter().flatten().map(|&w| &game.sim.weapon_types.get(w).def);
+        let protects = defs().any(|w| w.interceptor_classes() != 0);
+        // (A unit carrying a range circle drawn with a weapon that never fires, TA: Escalation's
+        // on its artillery: its weapons' reach shows when it is selected, as the mod has it.)
+        let ringed = defs().any(|w| w.range_ring());
+        if building || is_sensor_unit(t, Some(u)) || protects || ringed {
+            ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: building || ringed, power: power_of(u) });
             shown.push(id);
         }
     }
@@ -505,7 +509,7 @@ mod tests {
     fn anti_missile_overlays_show_protection_instead_of_flight_range() {
         let mut unit = types(&[("PROTECTOR", "")]).types.remove(0);
         unit.weapons = std::array::from_fn(|s| (s == 0).then_some(0));
-        for (keys, expected) in [("interceptor=1; coverage=2000; range=32000;", 2000.0), ("interceptor=1; coverage=500; range=32000;", 500.0), ("interceptor=1; range=900;", 900.0)] {
+        for (keys, expected) in [("interceptor=1; stockpile=1; coverage=2000; range=32000;", 2000.0), ("interceptor=1; stockpile=1; coverage=500; range=32000;", 500.0), ("interceptor=1; stockpile=1; range=900;", 900.0), ("interceptor=2; coverage=400; range=500;", 400.0)] {
             let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
             data.weapons.push(ta_data::WeaponDef::from_tdf(&ta_formats::tdf::parse(&format!("[ANTI]{{{keys}}}")).sections[0]));
             let weapons = ta_sim::WeaponTypes::compile(&data);
@@ -515,5 +519,12 @@ mod tests {
             assert!(shown.contains(&Range { reach: Reach::Sight, radius: 300.0 }));
         }
         assert_eq!(Reach::Interceptor.caption(2000.0), "MISSILE DEFENCE 2000");
+        // A range circle drawn with a weapon (TA: Escalation's `RANGE_*`: TA's class, no stock)
+        // protects nothing: no missile defence shows.
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        data.weapons.push(ta_data::WeaponDef::from_tdf(&ta_formats::tdf::parse("[RANGE_1344]{ name=Range Ring; rendertype=4; range=1344; coverage=1856; interceptor=1; }").sections[0]));
+        let weapons = ta_sim::WeaponTypes::compile(&data);
+        assert!(display_ranges(&unit, None, &weapons).is_empty(), "a range ring is no missile defence");
+        assert_eq!(weapon_reach(&unit, None, &weapons), 0.0, "nor a gun");
     }
 }

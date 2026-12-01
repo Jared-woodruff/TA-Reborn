@@ -201,18 +201,27 @@ fn missile_cover_counts_by_class() {
     assert_eq!(setup(2, false, 500.0), 0, "an unstocked one stops each missile in turn: left alone");
     assert_eq!(setup(1, true, 50.0), 0, "nothing worth less than the missile");
     // A building taking strategic missiles is an anti-nuke to the computer players; one taking
-    // tactical missiles alone is not.
-    for (class, anti_nuke) in [(1, true), (2, false), (3, true)] {
+    // tactical missiles alone is not, nor one whose interceptor of TA's class keeps no stock: a
+    // range circle (TA: Escalation's on its towers, `WeaponDef::range_ring`), covering nothing,
+    // the tower a defence by its gun.
+    for (class, stocked, gun, anti_nuke) in [(1, true, false, true), (2, false, false, false), (3, false, false, true), (1, false, false, false), (1, false, true, false)] {
         let sim = fixture_edit(|data| {
             let factory = data.unit_id("FACTORY").unwrap();
             data.units[factory].build_options.clear();
-            data.units[factory].weapons[0] = Some("BOMB".into());
+            data.units[factory].weapons[0] = gun.then(|| "GUN".into());
+            data.units[factory].weapons[1] = Some("BOMB".into());
             let bomb = data.weapon_id("BOMB").unwrap();
             let w = &mut data.weapons[bomb];
-            w.dropped = false; w.command_fire = false; w.interceptor = true; w.interceptor_mask = class; w.coverage = 200.0;
+            w.dropped = false; w.command_fire = false; w.interceptor = true; w.interceptor_mask = class; w.stockpile = stocked; w.coverage = 200.0;
         });
         let ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-        assert_eq!(ai.info[sim.types.id("FACTORY").unwrap()].role == Role::AntiNuke, anti_nuke, "interceptor class {class}");
+        let info = &ai.info[sim.types.id("FACTORY").unwrap()];
+        let case = format!("interceptor class {class}, stocked {stocked}, gun {gun}");
+        assert_eq!(info.role == Role::AntiNuke, anti_nuke, "{case}");
+        assert_eq!(info.coverage.is_some(), class != 1 || stocked, "{case}: what it covers");
+        if gun {
+            assert_eq!(info.role, Role::Defense, "{case}");
+        }
     }
 }
 

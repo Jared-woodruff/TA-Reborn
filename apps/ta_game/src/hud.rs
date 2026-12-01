@@ -1734,8 +1734,10 @@ impl Hud {
         // Ranges of the building being placed, of the selected and of what the pointer rests on:
         // the weapons of buildings (red; nuclear missiles reach too far to show) and what the
         // sensors reach (`ranges`: radar, sonar and jammers, with the unit's own sight to set them
-        // against). Of the selected, those of buildings, and of units that only sense (a radar
-        // vehicle, a jammer); the Commander's and the fighters' show when the pointer rests on one.
+        // against). Of the selected, those of buildings, of units that only sense (a radar
+        // vehicle, a jammer), and the weapons' reach of units carrying a mod's range circle (TA:
+        // Escalation's artillery); the Commander's and the fighters' show when the pointer rests on
+        // one.
         let ranged = ranges::collect(game, alpha, (rest >= HOVER_CARD_AFTER).then_some(game.hovered).flatten());
         let still = ta_ui::motion::still(ctx);
         let canvas = ranges::Canvas { painter: &painter, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(self.minimap_rect.filter(|_| !self.classic).map(|m| vec![m.expand(6.0)]).unwrap_or_default()) };
@@ -2747,10 +2749,11 @@ pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_p
     use ta_ui::i18n::tf;
     let mut out = Vec::new();
     let mut combat = Vec::new();
-    // Sustained damage of the ordinary weapons (not D-guns, nukes or paralysers).
+    // Sustained damage of the ordinary weapons (not D-guns, nukes or paralysers, nor a range circle
+    // drawn with a weapon, TA: Escalation's, which never fires).
     let (mut dps, mut range) = (0.0f64, 0.0f64);
     for w in t.weapons.iter().flatten().map(|&w| sim.weapon_types.get(w)) {
-        if w.command_fire || w.def.stockpile || w.paralyzer {
+        if w.command_fire || w.def.stockpile || w.paralyzer || w.def.range_ring() {
             continue;
         }
         dps += w.default_damage.to_f64() * w.burst.max(1) as f64 * 30.0 / w.reload_ticks.max(1) as f64;

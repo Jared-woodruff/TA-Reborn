@@ -417,6 +417,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   not (TA's vertically launched rockets don't say it either). Interceptors (`interceptor`) fire
   automatically at enemy `targetable` projectiles headed into their `coverage`; the interceptor
   chases the missile (`Target::Projectile`) and both break up without the warhead detonating.
+  One of TA's class alone fires from its stock, as TA's anti-nukes do: without a `stockpile` it is
+  a mod's range circle (TA: Escalation's `RANGE_*`, `WeaponDef::range_ring`), never fired.
 * **Missile timing**: `flighttime` is a missile's lifetime; on vertically launched missiles
   `weapontimer` is the climb before guidance (elsewhere it doubles as the lifetime). The
   climb starts at the weapon's `startvelocity` (none, for most) and gathers speed at its

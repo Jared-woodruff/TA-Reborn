@@ -112,12 +112,14 @@ fn interceptor_flights_do_not_collide_with_ordinary_units() {
     }
 }
 
+/// An interceptor keeping no stock (of a class of a mod's own, as the Spring engine has them: the
+/// Supreme Commander factions' tactical missile defences) fires at its reload and pays a shot.
 #[test]
 fn non_stockpiled_interceptors_fire_and_pay_per_shot() {
     let mut sim = game(&[
-        unit("DEFENDER", "Weapon1=ANTI;"), unit("SILO", "Weapon1=NUKE;"),
-        weapon("ANTI", "interceptor=1; coverage=1000; energypershot=400; metalpershot=20; reloadtime=1000;"),
-        weapon("NUKE", "stockpile=1; commandfire=1; targetable=1; reloadtime=1000;"),
+        unit("DEFENDER", "Weapon1=ANTI;"), unit("SILO", "Weapon1=MISSILE;"),
+        weapon("ANTI", "interceptor=2; coverage=1000; energypershot=400; metalpershot=20; reloadtime=1000;"),
+        weapon("MISSILE", "stockpile=1; commandfire=1; targetable=2; reloadtime=1000;"),
     ]);
     let defender = spawn(&mut sim, "DEFENDER", 0, 300, 300);
     let silo = spawn(&mut sim, "SILO", 1, 900, 900);
@@ -125,6 +127,48 @@ fn non_stockpiled_interceptors_fire_and_pay_per_shot() {
     sim.projectiles.push(Projectile { id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false });
     assert_eq!(shots(&mut sim, defender, 5), 1);
     assert_eq!((sim.players[0].stats.metal_spent, sim.players[0].stats.energy_spent), (Fx::from_int(20), Fx::from_int(400)));
+}
+
+/// An interceptor of TA's class alone keeping no stock is a range circle (TA: Escalation's
+/// `RANGE_*`, a 5-damage plasma ball named "Range Ring" on its towers, silos and spies): it never
+/// fires, at a nuke coming down on what it covers or at anything else, and pays nothing. A
+/// stocked anti-nuke beside it takes the nuke.
+#[test]
+fn a_range_ring_never_takes_on_a_nuke() {
+    for anti in [false, true] {
+        let mut sim = game(&[
+            unit("TOWER", "Weapon1=GUN; Weapon2=RING;"), unit("DEFENDER", "Weapon1=ANTI;"), unit("SILO", "Weapon1=NUKE;"),
+            weapon("GUN", "range=300; reloadtime=1;"),
+            weapon("RING", "name=Range Ring; rendertype=4; ballistic=1; turret=1; range=1344; coverage=1856; reloadtime=0.5; weaponvelocity=1000; energypershot=10; interceptor=1;"),
+            weapon("ANTI", "interceptor=1; stockpile=1; coverage=1000; reloadtime=1000;"),
+            weapon("NUKE", "stockpile=1; commandfire=1; targetable=1; reloadtime=1000;"),
+        ]);
+        let tower = spawn(&mut sim, "TOWER", 0, 300, 300);
+        let defender = anti.then(|| spawn(&mut sim, "DEFENDER", 0, 300, 400));
+        if let Some(d) = defender {
+            sim.grant_stockpile(d, 1);
+        }
+        let silo = spawn(&mut sim, "SILO", 1, 900, 900);
+        let pos = FxVec3::from_ints(600, 500, 300);
+        sim.projectiles.push(Projectile { id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false });
+        let ring = sim.unit_type(sim.unit(tower).unwrap()).weapons[1].unwrap();
+        sim.take_events();
+        let (mut rings, mut intercepted) = (0, false);
+        for _ in 0..60 {
+            sim.step(&[]);
+            for e in sim.take_events() {
+                match e {
+                    SimEvent::WeaponFired { weapon, .. } if weapon == ring => rings += 1,
+                    SimEvent::Intercepted { defender: 0, .. } => intercepted = true,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(rings, 0, "the ring never fires (anti-nuke {anti})");
+        assert!(sim.unit(tower).unwrap().weapons[1].target.is_none(), "nor holds a target");
+        assert_eq!(sim.players[0].stats.energy_spent, Fx::ZERO, "nor pays a shot");
+        assert_eq!(intercepted, anti, "the nuke is shot down by the anti-nuke alone");
+    }
 }
 
 #[test]

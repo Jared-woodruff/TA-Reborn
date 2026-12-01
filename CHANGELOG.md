@@ -12,6 +12,16 @@
   differently.)
 - A burst's shots keep their pace (`burstrate`) however short the weapon's reload: with its reload
   done before its burst was, the rest of the burst went out a tick apart.
+- TA: Escalation's range circles no longer shoot down nukes. The mod draws the reach of its towers,
+  artillery, silos and spies with weapons named Range Ring (`interceptor=1` with no `stockpile`),
+  which TA Reborn took for anti-nukes firing at every missile coming down in their circle: a silo's
+  covers the whole map, and could take a nuke from the anti-nuke meant to stop it, letting it
+  through. An interceptor of TA's class alone now fires from its stock, as TA's anti-nukes do. The
+  computer players count those towers (Guardians, Punishers, Annihilators, Big Berthas...) as the
+  defences they are, not as anti-nukes; the no-nukes mutator keeps them; and a ring is no weapon on
+  the unit information page, in a unit's figures or in a cockpit. A selected unit carrying one shows
+  its weapons' reach, as the mod has it, not a missile defence's. (Multiplayer needs every player on
+  the same version again.)
 
 ## 1.1.0 — 2026-12-01
 
