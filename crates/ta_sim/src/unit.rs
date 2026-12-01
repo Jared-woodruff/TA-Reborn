@@ -66,6 +66,15 @@ pub struct WeaponState {
     pub friend_check: Option<(Target, u64, bool)>,
 }
 
+impl WeaponState {
+    /// Whether it may fire its next shot: a burst under way, when its burst's pace allows
+    /// (`burstrate`, however short its reload: a reload of a tenth of a second let the rest of a
+    /// burst out a tick apart); else when it has reloaded.
+    pub fn ready(&self) -> bool {
+        if self.burst_left > 0 { self.burst_timer == 0 } else { self.reload == 0 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Order {
     /// Move to a point.

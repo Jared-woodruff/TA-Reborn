@@ -724,7 +724,7 @@ impl Sim {
                 continue;
             };
             let aimed_now = self.aim_weapon(id, slot, heading, pitch);
-            let ready = self.unit(id).is_some_and(|u| u.weapons[slot].reload == 0 || u.weapons[slot].burst_left > 0 && u.weapons[slot].burst_timer == 0);
+            let ready = self.unit(id).is_some_and(|u| u.weapons[slot].ready());
             // Aircraft weapons fire forward: bombs when they would land on the target,
             // fixed guns and missiles when the nose points within the weapon's tolerance.
             let lined_up = !aircraft || w.def.turret || match w.trajectory {
@@ -859,7 +859,7 @@ impl Sim {
             let Some(unit) = self.unit(id) else { return };
             let waiting = unit.cob.as_ref().is_some_and(|script| script.is_running(ThreadTag::Aim(slot as u16)));
             let state = unit.weapons[slot];
-            let ready = state.reload == 0 || state.burst_left > 0 && state.burst_timer == 0;
+            let ready = state.ready();
             // (A click holds the trigger for a tick: the burst it began fires whole, not a round a
             // pull, the rest of it after the next pull with no reload between.)
             let trigger = input.fire || pulled || state.burst_left > 0;
@@ -1675,6 +1675,15 @@ impl Sim {
                 ws.burst_left -= 1;
             }
             ws.burst_timer = w.burst_ticks;
+            // Its burst done, the weapon fires again only once its script has aimed it anew and
+            // said yes, as TA's engine has it (a burst's shots go on one aim): its answer before
+            // this shot counts no more. A script that holds that answer back until it has
+            // reloaded times the weapon so: TA: Escalation's missile trucks, whose missiles reload
+            // in an eighth of a second, "script timed" to two, fired them every few ticks.
+            if ws.burst_left == 0 {
+                ws.aimed = false;
+                ws.aim_asked = false;
+            }
         }
         true
     }
