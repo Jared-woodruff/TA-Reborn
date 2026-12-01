@@ -343,9 +343,8 @@ fn resource_producing_factories_still_build_armies() {
 
 /// Three tiers of factories and constructors, as the Supreme Commander factions have: each
 /// constructor builds the factories up to the tier past its own (and extractors and power), each
-/// factory turns out the constructors of its tier. `tiers` 2 leaves the third out (as TA's).
-/// Factories and constructors of `tiers` tiers, the top tier's factory costing `top_energy`
-/// energy (the others none).
+/// factory turns out the constructors of its tier. `tiers` 2 leaves the third out (as TA's). The
+/// top tier's factory costs `top_energy` energy (the others none).
 fn tier_fixture(tiers: u8, top_energy: i64) -> Sim {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!("ta-ai-tiers-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));

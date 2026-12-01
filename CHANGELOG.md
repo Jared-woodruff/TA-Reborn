@@ -31,7 +31,8 @@
   lab at fourteen minutes on 560 energy a second, then sat out the next ten with its energy store
   empty and 1,800 metal unspent. In forty-minute battles on Red River, Painted Desert and Yerrot
   Mountains, the side that ran out of power now fields two to fourteen times the tier 2 units it
-  did. Base TA's battles play out as before.
+  did. Base TA's computer players are all but unchanged, and the Supreme Commander factions climb
+  their tiers when they did. (Multiplayer needs every player on the same version again.)
 
 ## 1.1.0 — 2026-12-01
 
