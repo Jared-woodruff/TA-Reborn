@@ -3963,7 +3963,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ai"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "log",
  "rustc-hash 2.1.3",
@@ -3977,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "ta_audio"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3996,7 +3996,7 @@ dependencies = [
 
 [[package]]
 name = "ta_config"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "image",
  "log",
@@ -4008,7 +4008,7 @@ dependencies = [
 
 [[package]]
 name = "ta_data"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "gif",
  "image",
@@ -4026,7 +4026,7 @@ dependencies = [
 
 [[package]]
 name = "ta_formats"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "log",
@@ -4037,7 +4037,7 @@ dependencies = [
 
 [[package]]
 name = "ta_game"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -4082,7 +4082,7 @@ dependencies = [
 
 [[package]]
 name = "ta_launcher"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4119,7 +4119,7 @@ dependencies = [
 
 [[package]]
 name = "ta_mapart"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "log",
  "rayon",
@@ -4128,7 +4128,7 @@ dependencies = [
 
 [[package]]
 name = "ta_mp4"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "log",
  "rayon",
@@ -4138,7 +4138,7 @@ dependencies = [
 
 [[package]]
 name = "ta_net"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "bincode",
  "getrandom 0.3.4",
@@ -4153,7 +4153,7 @@ dependencies = [
 
 [[package]]
 name = "ta_render"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4175,7 +4175,7 @@ dependencies = [
 
 [[package]]
 name = "ta_sim"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "log",
  "rayon",
@@ -4189,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "ta_skins"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "image",
  "serde",
@@ -4199,7 +4199,7 @@ dependencies = [
 
 [[package]]
 name = "ta_supcom"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "flacenc",
  "flate2",
@@ -4218,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "ta_tools"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4241,7 +4241,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ui"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "egui",
  "image",
@@ -4256,7 +4256,7 @@ dependencies = [
 
 [[package]]
 name = "ta_vfs"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "log",
  "serde",
@@ -4271,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "ta_video"
-version = "1.0.9"
+version = "1.1.0"
 dependencies = [
  "env_logger",
  "image",

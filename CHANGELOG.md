@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-01
+
+Supreme Commander: Forged Alliance is offered to every player, imported from your own copy in one
+go: its maps, its four factions sounding and looking as they do in their own game, with their
+shields, logistics and abilities, its soundtrack and its menus' look. Riding in one of your units,
+you can take control of it and drive it where you look, its guns on your sight. The launcher gets
+you back into a battle after a crash, rematches your last skirmish, sets up a quick battle against
+the opponents you choose, tunes the graphics to your computer, and keeps mod sets and the version a
+mod's update replaced. The companion screen is made anew: a map that reads at a glance and takes
+orders, a page that fits any screen, a caster's console for replays, and with one display its page
+over the battle. On a Mac the mouse and keyboard answer at once.
 
 ### Added
 - OPTIMISE FOR THIS PC at the top of the launcher's Settings, GRAPHICS: what the latest benchmark
