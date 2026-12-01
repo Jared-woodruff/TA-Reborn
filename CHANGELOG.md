@@ -22,6 +22,16 @@
   the unit information page, in a unit's figures or in a cockpit. A selected unit carrying one shows
   its weapons' reach, as the mod has it, not a missile defence's. (Multiplayer needs every player on
   the same version again.)
+- Computer players climb TA: Escalation's tiers without running out of power. The factory of the
+  tier past the advanced (its tier 3 labs: some 17,000 metal and 434,000 energy), a big power plant
+  (its advanced fusion: 600,000 energy) and a project (a silo, a launcher, a long-range gun, a heavy
+  defence, an experimental) now wait until their income pays for their energy as well as their
+  metal within a few minutes, and the power they keep up follows what their army costs in energy
+  (TA: Escalation's tier 2 units, 19 energy to the metal; TA's, 6 to 8). One had put up a tier 3
+  lab at fourteen minutes on 560 energy a second, then sat out the next ten with its energy store
+  empty and 1,800 metal unspent. In forty-minute battles on Red River, Painted Desert and Yerrot
+  Mountains, the side that ran out of power now fields two to fourteen times the tier 2 units it
+  did. Base TA's battles play out as before.
 
 ## 1.1.0 — 2026-12-01
 

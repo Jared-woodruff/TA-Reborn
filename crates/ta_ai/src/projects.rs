@@ -16,9 +16,10 @@ use super::*;
 /// A defence costing this much (metal and energy / 60) or more is a heavy one (TA's Annihilator,
 /// Doomsday Machine, Guardian, Punisher).
 pub(crate) const HEAVY_COST: i64 = 1500;
-/// How long (minutes) of our metal income a project may cost: a strategic silo, a long-range gun,
-/// anything else (an experimental: `SkirmishAi::experimental_budget`); and a factory of
-/// experimentals with the cheapest it makes.
+/// How long (minutes) of our income a project may cost (its cost of our metal income, its energy
+/// of our energy income: `project_within`): a strategic silo, a long-range gun, anything else (an
+/// experimental: `SkirmishAi::experimental_budget`); and a factory of experimentals with the
+/// cheapest it makes.
 const SILO_INCOME_MINUTES: i64 = 7;
 const LONG_GUN_INCOME_MINUTES: i64 = 5;
 const EXPERIMENTAL_FACTORY_INCOME_MINUTES: i64 = 10;
@@ -60,12 +61,30 @@ impl SkirmishAi {
     /// factory's yard (TA's Krogoth: 31,000, on 66 metal a second), one beyond it would starve the
     /// army for longer than the army can wait.
     pub(crate) fn experimental_budget(&self, s: &Survey) -> i64 {
-        let minutes = match self.persona {
+        s.m_inc.to_int() * 60 * self.experimental_minutes()
+    }
+
+    /// How many minutes of our income an experimental may cost (`experimental_budget`).
+    fn experimental_minutes(&self) -> i64 {
+        match self.persona {
             Persona::Tech => 10,
             Persona::Rush => 6,
             _ => 8,
-        };
-        s.m_inc.to_int() * 60 * minutes
+        }
+    }
+
+    /// Whether an experimental's energy is within as many minutes of our energy income as its
+    /// cost is of our metal's (`experimental_budget`; TA's Krogoth, 117,000, on 250 a second).
+    pub(crate) fn energy_within_budget(&self, sim: &Sim, s: &Survey, t: usize) -> bool {
+        sim.types.get(t).cost_energy.to_int() <= s.e_inc.to_int() * 60 * self.experimental_minutes()
+    }
+
+    /// Whether a project of type `t` is within so many minutes of our income: its cost (metal and
+    /// energy / 60) of our metal's, as it has always been, and its energy of our energy's (TA:
+    /// Escalation prices its big buildings in power: its strategic silo 260,000 energy, TA's
+    /// 52,000).
+    fn project_within(&self, sim: &Sim, s: &Survey, t: usize, minutes: i64) -> bool {
+        self.info[t].cost <= s.m_inc.to_int() * 60 * minutes && sim.types.get(t).cost_energy.to_int() <= s.e_inc.to_int() * 60 * minutes
     }
 
     /// Whether a unit type is an experimental, or a factory of them: a project of its own, put
@@ -136,11 +155,10 @@ impl SkirmishAi {
         // first (one of each before a second of any), in the persona's order of liking. A
         // strategic silo only for a constructor whose options hold one (Forged Alliance's are
         // its tech 3 engineers' and support commanders': its tech 2 engineers put up the
-        // tactical launchers), within so many minutes of our metal income.
+        // tactical launchers), within so many minutes of our income (`project_within`).
         let silos = if s.minutes >= self.p.nuke_minute.saturating_add(16) { self.p.silos } else { self.p.silos.min(1) };
         let (strategic_built, tactical_built) = (s.strategic_silos + plan.silos[0], s.tactical_silos + plan.silos[1]);
-        let budget = m * 60 * SILO_INCOME_MINUTES;
-        let strategic = opts.iter().copied().filter(|&o| self.info[o].strategic_silo() && self.info[o].land && self.info[o].cost <= budget).min_by_key(|&o| (self.info[o].cost, o));
+        let strategic = opts.iter().copied().filter(|&o| self.info[o].strategic_silo() && self.info[o].land && self.project_within(sim, s, o, SILO_INCOME_MINUTES)).min_by_key(|&o| (self.info[o].cost, o));
         let mut due: Vec<(usize, usize, Project)> = Vec::new();
         if (saved_for || !short && m >= 18) && s.minutes >= self.p.nuke_minute && e >= 900 && strategic_built < silos && strategic.is_some() {
             due.push((strategic_built, 0, Project::Silo));
@@ -181,7 +199,7 @@ impl SkirmishAi {
                         .filter(|&o| {
                             // (One whose guns draw power only on an income that keeps them firing.)
                             let i = &self.info[o];
-                            i.role == Role::Defense && i.land && !i.long_range && i.cost >= HEAVY_COST && i.cost <= m * 60 * LONG_GUN_INCOME_MINUTES && i.fire_energy * 4 <= e
+                            i.role == Role::Defense && i.land && !i.long_range && i.cost >= HEAVY_COST && self.project_within(sim, s, o, LONG_GUN_INCOME_MINUTES) && i.fire_energy * 4 <= e
                         })
                         .max_by_key(|&o| (self.info[o].value, Reverse(o)));
                     tower.and_then(|t| self.place(sim, b, t, Zone::Front, 300, plan).map(|site| Task::Build(t, site)))
@@ -205,7 +223,7 @@ impl SkirmishAi {
         let unit = opts
             .iter()
             .copied()
-            .filter(|&o| self.info[o].experimental && self.info[o].kind != Locomotion::Naval && self.info[o].kind != Locomotion::Air && self.info[o].cost <= budget)
+            .filter(|&o| self.info[o].experimental && self.info[o].kind != Locomotion::Naval && self.info[o].kind != Locomotion::Air && self.info[o].cost <= budget && self.energy_within_budget(sim, s, o))
             .max_by_key(|&o| (self.info[o].value.max(self.info[o].efficiency), Reverse(o)));
         if let Some(x) = unit && let Some(site) = self.place(sim, b, x, Zone::Front, 220, plan) {
             log::debug!("{} min: P{} starts an experimental, {}", s.minutes, self.player, sim.types.get(x).name);
@@ -214,7 +232,11 @@ impl SkirmishAi {
         let have_factory = s.factory_types.iter().any(|&f| self.info[f].experimental_factory);
         let with_its_own = |f: usize| self.info[f].cost + sim.types.get(f).ai_build_options.iter().filter(|&&o| self.info[o].experimental).map(|&o| self.info[o].cost).min().unwrap_or(0);
         let factory_budget = s.m_inc.to_int() * 60 * EXPERIMENTAL_FACTORY_INCOME_MINUTES;
-        let factory = opts.iter().copied().filter(|&o| self.info[o].experimental_factory && self.info[o].land && with_its_own(o) <= factory_budget).min_by_key(|&o| (self.info[o].cost, o));
+        let factory = opts
+            .iter()
+            .copied()
+            .filter(|&o| self.info[o].experimental_factory && self.info[o].land && with_its_own(o) <= factory_budget && self.project_within(sim, s, o, EXPERIMENTAL_FACTORY_INCOME_MINUTES))
+            .min_by_key(|&o| (self.info[o].cost, o));
         // (Away from the enemy: what it builds is long in its yard.)
         if !have_factory && let Some(f) = factory && let Some(site) = self.place(sim, b, f, Zone::Back, 260, plan) {
             log::debug!("{} min: P{} puts up a factory of experimentals, {}", s.minutes, self.player, sim.types.get(f).name);
@@ -228,10 +250,9 @@ impl SkirmishAi {
     /// that reaches; none with no enemy base found, or none in reach of any site we can put
     /// one on.
     pub(crate) fn long_gun_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
-        let budget = s.m_inc.to_int() * 60 * LONG_GUN_INCOME_MINUTES;
         // The cheapest that has a site from which it reaches (one too short for the distance
         // has none: a pricier one with the reach is taken).
-        let mut guns: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].long_range && self.info[o].land && self.info[o].cost <= budget).collect();
+        let mut guns: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].long_range && self.info[o].land && self.project_within(sim, s, o, LONG_GUN_INCOME_MINUTES)).collect();
         guns.sort_by_key(|&o| (self.info[o].cost, o));
         for gun in guns {
             if let Some(site) = self.site_in_reach(sim, b, gun, self.info[gun].range, plan) {
@@ -246,8 +267,7 @@ impl SkirmishAi {
     /// ours from which the nearest enemy base we have found lies within its missiles' reach, as a
     /// long-range gun is sited: the cheapest that reaches.
     pub(crate) fn tactical_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
-        let budget = s.m_inc.to_int() * 60 * LONG_GUN_INCOME_MINUTES;
-        let mut launchers: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].tactical_silo() && self.info[o].land && self.info[o].cost <= budget).collect();
+        let mut launchers: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].tactical_silo() && self.info[o].land && self.project_within(sim, s, o, LONG_GUN_INCOME_MINUTES)).collect();
         launchers.sort_by_key(|&o| (self.info[o].cost, o));
         for launcher in launchers {
             if let Some(site) = self.site_in_reach(sim, b, launcher, self.info[launcher].missile_range, plan) {

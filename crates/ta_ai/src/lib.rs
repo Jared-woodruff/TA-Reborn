@@ -780,6 +780,11 @@ pub struct SkirmishAi {
     /// Our side's tree leads to an experimental (or a factory of them) from what we start
     /// with: TA's Core to its Krogoth, its Arm to none.
     experimentals_reachable: bool,
+    /// The energy our side's combat units cost for each metal, by tier (1 to 3; index 0 unused):
+    /// TA's 6 to 8 (its economy wants ten, for what else it builds), a mod's that prices its tiers
+    /// in power more, beyond that (TA: Escalation's 13 at tier 1, 19 at tier 2). `energy_want`
+    /// keeps the power up with it.
+    energy_per_metal: [i64; 4],
 }
 
 /// One think's view of our forces and the enemy's.
@@ -998,6 +1003,28 @@ fn segment_near(a: FxVec3, b: FxVec3, p: FxVec3, r: Fx) -> bool {
     p.within_xz(closest, r)
 }
 
+/// The energy our side's combat units cost for each metal, by tier (`SkirmishAi::energy_per_metal`):
+/// over those `reachable` from our start, what they cost in all (a tier with none takes the one
+/// below's).
+fn energy_per_metal(sim: &Sim, info: &[TypeInfo], reachable: &[bool]) -> [i64; 4] {
+    let mut sums = [(0i64, 0i64); 4];
+    for (t, i) in info.iter().enumerate() {
+        if !reachable[t] || i.role != Role::Combat || i.commander {
+            continue;
+        }
+        let ty = sim.types.get(t);
+        let tier = (i.tech as usize).clamp(1, 3);
+        sums[tier].0 += ty.cost_metal.to_int().max(0);
+        sums[tier].1 += ty.cost_energy.to_int().max(0);
+    }
+    let mut out = [0i64; 4];
+    for tier in 1..4 {
+        let (metal, energy) = sums[tier];
+        out[tier] = if metal > 0 { energy / metal } else { out[tier - 1] };
+    }
+    out
+}
+
 impl SkirmishAi {
     /// Changes one of the level's parameters (for experiments such as the ladder's
     /// `TA_LADDER_A_TWEAKS`): `micro`, `efficient`, `towers`, `choose_best` (0 or 1),
@@ -1114,7 +1141,8 @@ impl SkirmishAi {
         // we start with, a few steps down (a factory, its constructor, an advanced factory, its
         // constructor...; a factory's upgrade, and what an engineering suite adds to a menu:
         // Forged Alliance's tiers are climbed so).
-        let experimentals_reachable = {
+        // And what our side's army costs in energy for its metal, by tier (`energy_per_metal`).
+        let (experimentals_reachable, energy_per_metal) = {
             let mut seen = vec![false; info.len()];
             let mut frontier: Vec<usize> = sim.units().filter(|u| u.owner == player && sim.unit_type(u).is_builder).map(|u| u.type_id).collect();
             let mut found = false;
@@ -1131,8 +1159,9 @@ impl SkirmishAi {
                 }
                 frontier = next;
             }
-            found
+            (found, energy_per_metal(sim, &info, &seen))
         };
+        log::debug!("P{player}: energy per metal of our army by tier {energy_per_metal:?}");
         // Which movement classes get from our start to the nearest enemy start.
         let enemy = enemy_bases.iter().copied().min_by_key(|p| ((*p - base).xz().length_sq_raw(), p.x.0, p.z.0));
         let mut by_spec: Vec<(ta_sim::world::MoveSpec, bool)> = Vec::new();
@@ -1279,6 +1308,7 @@ impl SkirmishAi {
             gun_targets: Vec::new(),
             last_recon: None,
             experimentals_reachable,
+            energy_per_metal,
         }
     }
 

@@ -11,13 +11,22 @@ const EXPERIMENTAL_LEAD: u64 = 10;
 /// The share (percent) of our army on the ground that may be artillery (`TypeInfo::artillery`).
 const ARTILLERY_SHARE: usize = 30;
 
+/// How long (minutes) of our income, metal and energy alike, a factory of the next tier past the
+/// advanced may cost (`next_tier_task`), and a big power plant's energy (`best_generator`: one
+/// that drains the store for longer starves what it is for; TA's fusion, 36,000 energy, goes up
+/// on 200 energy a second).
+const NEXT_TIER_INCOME_MINUTES: i64 = 5;
+const BIG_PLANT_ENERGY_MINUTES: i64 = 3;
+
 impl SkirmishAi {
     // ---- Economy -------------------------------------------------------------------------------
 
     /// Energy income we want: enough to spend our metal (TA costs run about ten energy per
-    /// metal), to run the metal makers, and later to feed strategic weapons.
+    /// metal; a mod's army of the tier we are at may cost more, TA: Escalation's tier 2 some
+    /// 19: `energy_per_metal`), to run the metal makers, and later to feed strategic weapons.
     pub(crate) fn energy_want(&self, s: &Survey) -> Fx {
-        let spend = s.m_inc * 10 + s.maker_upkeep + fx(40);
+        let per_metal = self.energy_per_metal[(s.factory_tier as usize).clamp(1, 3)].max(10);
+        let spend = s.m_inc * per_metal + s.maker_upkeep + fx(40);
         // Strategic weapons (tens of thousands of energy each) only on an economy that can
         // afford them: a metal-poor map needs its metal for the army.
         let strategic = if !s.adv_factory {
@@ -1112,11 +1121,16 @@ impl SkirmishAi {
             let t = sim.types.get(o);
             self.info[o].role == Role::Generator && !t.needs_geo
         };
-        // A big plant (fusion) once we can pay for it: one building instead of fifty.
+        // A big plant (fusion) once we can pay for it, its energy too (TA: Escalation's
+        // advanced fusion, 600,000, would drain the store for many minutes on the income that
+        // goes for the first fusions): one building instead of fifty.
         let big = opts
             .iter()
             .copied()
-            .filter(|&o| usable(o) && self.info[o].energy >= fx(300) && (s.metal * 3 >= sim.types.get(o).cost_metal || s.m_inc >= fx(12)))
+            .filter(|&o| {
+                let t = sim.types.get(o);
+                usable(o) && self.info[o].energy >= fx(300) && (s.metal * 3 >= t.cost_metal || s.m_inc >= fx(12)) && t.cost_energy.to_int() <= s.e_inc.to_int() * 60 * BIG_PLANT_ENERGY_MINUTES
+            })
             .max_by_key(|&o| ((self.info[o].energy * 1000 / fx(self.info[o].cost)).0, Reverse(o)));
         if big.is_some() {
             return big;
@@ -1308,11 +1322,22 @@ impl SkirmishAi {
     }
 
     /// A factory of the next tier past `tier` the builder's options hold (`factory_tier`: the
-    /// lowest above it), chosen and sited as the first advanced factory is.
+    /// lowest above it), chosen and sited as the first advanced factory is, once our income pays
+    /// for it within `NEXT_TIER_INCOME_MINUTES`, metal and energy alike (`paid_within`: TA:
+    /// Escalation's tier 3 labs, some 17,000 metal and 434,000 energy, put up on the income an
+    /// advanced constructor first sees, 16 metal and 560 energy a second, left the store empty
+    /// for a quarter of an hour and everything else waiting).
     pub(crate) fn next_tier_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], tier: u8, plan: &Plan) -> Option<Task> {
         let next = opts.iter().map(|&o| self.factory_tier(sim, o)).filter(|&t| t > tier).min()?;
-        let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.factory_tier(sim, o) == next).collect();
+        let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.factory_tier(sim, o) == next && self.paid_within(sim, s, o, NEXT_TIER_INCOME_MINUTES)).collect();
         self.tech_factory_task(sim, s, b, cands, plan)
+    }
+
+    /// Whether what we have in store and our income pay for a unit of type `t` within so many
+    /// minutes, its metal and its energy alike.
+    pub(crate) fn paid_within(&self, sim: &Sim, s: &Survey, t: usize, minutes: i64) -> bool {
+        let ty = sim.types.get(t);
+        ty.cost_metal.to_int() <= s.m_inc.to_int() * 60 * minutes + s.metal.to_int() && ty.cost_energy.to_int() <= s.e_inc.to_int() * 60 * minutes + s.energy.to_int()
     }
 
     /// Which of `cands` to put up as a step up in tech, and where.
@@ -2207,7 +2232,7 @@ impl SkirmishAi {
         let experimentals = s.own.iter().filter(|u| self.info[u.type_id].experimental).count();
         let may_experimental = s.minutes >= self.p.experimental_minute && s.m_inc >= fx(30) && experimentals < self.p.experimentals;
         let budget = self.experimental_budget(s);
-        c.retain(|&(_, o)| !self.info[o].experimental || may_experimental && self.info[o].cost <= budget);
+        c.retain(|&(_, o)| !self.info[o].experimental || may_experimental && self.info[o].cost <= budget && self.energy_within_budget(sim, s, o));
         // Artillery held to its share of the army on the ground (`artillery_full`): rated by its
         // reach it would make up whole armies, and what lobs its shells from afar wants a front of
         // others before it.

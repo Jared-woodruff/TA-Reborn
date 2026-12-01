@@ -344,7 +344,9 @@ fn resource_producing_factories_still_build_armies() {
 /// Three tiers of factories and constructors, as the Supreme Commander factions have: each
 /// constructor builds the factories up to the tier past its own (and extractors and power), each
 /// factory turns out the constructors of its tier. `tiers` 2 leaves the third out (as TA's).
-fn tier_fixture(tiers: u8) -> Sim {
+/// Factories and constructors of `tiers` tiers, the top tier's factory costing `top_energy`
+/// energy (the others none).
+fn tier_fixture(tiers: u8, top_energy: i64) -> Sim {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!("ta-ai-tiers-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(dir.join("units")).unwrap();
@@ -356,7 +358,8 @@ fn tier_fixture(tiers: u8) -> Sim {
     ];
     for tier in 1..=tiers {
         units.push((format!("BUILD{tier}"), format!("Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; MaxVelocity=2; Category=LEVEL{tier};")));
-        units.push((format!("FACT{tier}"), format!("Builder=1; WorkerTime=30; FootprintX=4; FootprintZ=4; BuildTime=100; Category=LEVEL{tier};")));
+        let energy = if tier == tiers { top_energy } else { 0 };
+        units.push((format!("FACT{tier}"), format!("Builder=1; WorkerTime=30; FootprintX=4; FootprintZ=4; BuildTime=100; BuildCostEnergy={energy}; Category=LEVEL{tier};")));
     }
     for (name, keys) in &units {
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=1000; SightDistance=100; BuildCostMetal=100; {keys} }}")).unwrap();
@@ -399,7 +402,7 @@ fn tier_fixture(tiers: u8) -> Sim {
 /// advanced factory takes; with no tier past the second (TA's factories) it never does.
 #[test]
 fn constructors_climb_the_factory_tiers_one_at_a_time() {
-    let mut sim = tier_fixture(3);
+    let mut sim = tier_fixture(3, 0);
     let id = |sim: &Sim, name: &str| sim.types.id(name).unwrap();
     let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     let tiers = ["FACT1", "FACT2", "FACT3", "BUILD2", "TANK"].map(|n| ai.factory_tier(&sim, id(&sim, n)));
@@ -425,7 +428,7 @@ fn constructors_climb_the_factory_tiers_one_at_a_time() {
     let task = ai.builder_task(&sim, &s, sim.unit(first).unwrap(), &mut plan);
     assert!(!matches!(task, Some(Task::Build(t, _)) if t == fact3), "one of each tier: {task:?}");
     // Two tiers only, as TA's: the top tier's constructor puts up no other factory for it.
-    let mut sim = tier_fixture(2);
+    let mut sim = tier_fixture(2, 0);
     sim.spawn_unit(id(&sim, "FACT2"), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
     let builder = sim.spawn_unit(id(&sim, "BUILD2"), 0, FxVec3::from_ints(420, 0, 300), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
@@ -434,6 +437,32 @@ fn constructors_climb_the_factory_tiers_one_at_a_time() {
     let task = ai.builder_task(&sim, &s, sim.unit(builder).unwrap(), &mut plan);
     assert_eq!(plan.tier, 0, "{task:?}");
     assert!(!matches!(task, Some(Task::Build(t, _)) if ai.info[t].role == Role::Factory && ai.factory_tier(&sim, t) >= 2), "{task:?}");
+}
+
+/// The next tier's factory waits for an income that pays for it within a few minutes, its energy
+/// as well as its metal (TA: Escalation's tier 3 labs, 434,000 energy, had gone up on 560 energy a
+/// second and drained the store for a quarter of an hour).
+#[test]
+fn the_next_tier_waits_for_an_income_that_pays_for_it() {
+    let mut sim = tier_fixture(3, 400_000);
+    let id = |sim: &Sim, name: &str| sim.types.id(name).unwrap();
+    sim.spawn_unit(id(&sim, "FACT2"), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let builder = sim.spawn_unit(id(&sim, "BUILD2"), 0, FxVec3::from_ints(420, 0, 300), 0, true).unwrap();
+    let fact3 = id(&sim, "FACT3");
+    let task_at = |sim: &mut Sim, energy_income: i64| {
+        let e = &mut sim.players[0].economy;
+        e.metal_income = fx(20);
+        e.energy_income = fx(energy_income);
+        let mut ai = SkirmishAi::new(0, sim, Difficulty::Normal);
+        let s = ai.survey(sim);
+        let (mut plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
+        ai.builder_task(sim, &s, sim.unit(builder).unwrap(), &mut plan)
+    };
+    // 500 a second for five minutes and the 10,000 in store fall short of 400,000.
+    let task = task_at(&mut sim, 500);
+    assert!(!matches!(task, Some(Task::Build(t, _)) if t == fact3), "too dear for the income: {task:?}");
+    let task = task_at(&mut sim, 1500);
+    assert!(matches!(task, Some(Task::Build(t, _)) if t == fact3), "within five minutes of the income: {task:?}");
 }
 
 #[test]

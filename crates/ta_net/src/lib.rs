@@ -124,7 +124,8 @@ pub use transport::{Client, Host, HostEvent};
 /// second review's simulation fixes. 126: simulation 120, the computer players' review fixes.
 /// 127: simulation 121, a weapon's next burst waits for its script's new aim. 128: simulation 122,
 /// range circles drawn with interceptors shoot nothing down.
-pub const PROTOCOL: u32 = 128;
+/// 129: simulation 123, the computer players' power for a mod's costlier tiers.
+pub const PROTOCOL: u32 = 129;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
