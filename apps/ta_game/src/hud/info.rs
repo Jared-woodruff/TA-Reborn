@@ -259,7 +259,8 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
     let mut out = Vec::new();
     let (mut dps, mut range) = (0.0f32, 0.0f32);
     for w in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().flatten().map(|&w| game.sim.weapon_types.get(w)) {
-        if w.command_fire || w.def.stockpile || w.paralyzer {
+        // (Nor a range circle drawn with a weapon, TA: Escalation's: it never fires.)
+        if w.command_fire || w.def.stockpile || w.paralyzer || w.def.range_ring() {
             continue;
         }
         dps += w.default_damage.to_f32() * w.burst.max(1) as f32 * 30.0 / w.reload_ticks.max(1) as f32;
@@ -355,6 +356,10 @@ pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<
     // (Weapons that read the same, in several of its slots, once, with how many it carries.)
     let mut weapons: Vec<(WeaponBlock, usize)> = Vec::new();
     for &id in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().flatten() {
+        // (Not a range circle drawn with a weapon, TA: Escalation's: it never fires.)
+        if game.sim.weapon_types.get(id).def.range_ring() {
+            continue;
+        }
         let block = WeaponBlock::of(game.sim.weapon_types.get(id));
         match weapons.iter_mut().find(|(seen, _)| *seen == block) {
             Some((_, count)) => *count += 1,

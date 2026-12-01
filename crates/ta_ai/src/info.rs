@@ -19,7 +19,8 @@ pub(crate) enum Role {
     /// [`TypeInfo::tactical_silo`]).
     Silo,
     /// Anti-missile defence against what strategic silos fire (an interceptor of the strategic
-    /// class: `ta_sim::STRATEGIC_CLASS`).
+    /// class: `ta_sim::STRATEGIC_CLASS`; not a tower with a range circle drawn with one, TA:
+    /// Escalation's, `WeaponDef::range_ring`).
     AntiNuke,
     Storage,
     Builder,
@@ -305,9 +306,12 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
             let options = |r: Role| t.ai_build_options.iter().any(|&o| roles[o] == r && sim.types.get(o).def.min_water_depth <= 0.0);
             let kind = if role == Role::Factory { factory_kind(sim, t) } else { t.locomotion };
             let spec = matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval).then(|| MoveSpec::for_type(t, &sim.data.move_classes));
-            let coverage = weapons.iter().map(|w| w.interceptor_coverage()).max().filter(|&r| r > Fx::ZERO);
-            let cover_classes = weapons.iter().fold(0, |c, w| c | w.def.interceptor_classes());
-            let cover_unstocked = weapons.iter().any(|w| w.def.interceptor && !w.def.stockpile);
+            // (Of the weapons that shoot missiles down: not a range circle drawn with one, TA:
+            // Escalation's on its towers, `WeaponDef::range_ring`.)
+            let interceptors = || weapons.iter().filter(|w| w.def.interceptor_classes() != 0);
+            let coverage = interceptors().map(|w| w.interceptor_coverage()).max().filter(|&r| r > Fx::ZERO);
+            let cover_classes = interceptors().fold(0, |c, w| c | w.def.interceptor_classes());
+            let cover_unstocked = interceptors().any(|w| !w.def.stockpile);
             let silo_classes = if role == Role::Silo {
                 weapons.iter().filter(|w| w.def.stockpile && w.def.command_fire).fold(0, |c, w| c | w.def.targetable_classes())
             } else {

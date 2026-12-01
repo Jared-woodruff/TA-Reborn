@@ -844,6 +844,15 @@ take up to all 32 bits of a texel.
   missiles, nukes, EMP and tactical missiles alike. The Supreme Commander factions' strategic
   missiles say 1 and their anti-nukes take them; their tactical missiles say 2 and their tactical
   missile defences and ships' point defences (`interceptor=2`) take those alone.
+* **An interceptor of TA's class alone fires from its stock**: `interceptor=1` with no
+  `stockpile` shoots down nothing (`WeaponDef::interceptor_classes` is 0, `WeaponDef::range_ring`).
+  TA's own four (its anti-nukes, fixed and mobile) all stockpile; mods made for TA draw range
+  circles with such weapons: TA: Escalation's `RANGE_*` ("Range Ring", a 5-damage plasma ball,
+  `range` the reach to show and `coverage` 512 more) on about fifty of its towers, artillery,
+  silos and spies. They are never fired (no target of their own, nor at missiles), protect
+  nothing, and a selected unit carrying one shows its weapons' reach. An interceptor naming other
+  classes, as the Spring engine has them, fires at its reload when it keeps no stock (the Supreme
+  Commander factions' tactical missile defences).
 * An interceptor fires at a missile headed into its `coverage` (or crossing it) once the missile
   is within its `range` (its coverage, where that is larger; with no range written, wherever it
   is), as the Spring engine's do: TA's anti-nukes (`range` 22,000 to 32,000) take a nuke as it

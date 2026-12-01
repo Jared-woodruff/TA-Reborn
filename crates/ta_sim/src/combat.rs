@@ -462,7 +462,8 @@ impl Sim {
 
     /// Anti-missile defence: an interceptor with missiles in stock fires at enemy
     /// interceptable projectiles of its classes (`WeaponDef::intercepts`: TA's nukes, a mod's
-    /// tactical missiles for its tactical defences) headed into its coverage, or crossing it,
+    /// tactical missiles for its tactical defences; none for a range circle drawn with one,
+    /// `WeaponDef::range_ring`) headed into its coverage, or crossing it,
     /// once they are within its reach: its range (its coverage where that is larger; with no
     /// range written, as far as they are). TA's anti-nukes reach across its maps (22,000 px and
     /// more); a tactical defence a few hundred px across takes the missiles coming down on what
@@ -484,7 +485,8 @@ impl Sim {
                 let weapons = &weapons;
                 (0..MAX_WEAPONS).filter_map(move |slot| {
                     let w = weapons.get(u.weapon_slots(t)[slot]?);
-                    (w.def.interceptor && (!w.def.stockpile || u.stockpile > 0)).then_some((u.id, slot))
+                    // (Not a range circle, `WeaponDef::range_ring`: it shoots down nothing.)
+                    (w.def.interceptor_classes() != 0 && (!w.def.stockpile || u.stockpile > 0)).then_some((u.id, slot))
                 })
             })
             .collect();

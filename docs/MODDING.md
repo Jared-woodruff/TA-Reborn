@@ -950,13 +950,17 @@ logistics.
   `targetable=2` on its tactical missiles and `interceptor=2` on its tactical missile defences
   (as the Supreme Commander factions do: an anti-nuke never wastes itself on a cruise missile,
   and a tactical defence never stops a nuke), and `interceptor=3` takes both. A weapon whose
-  number is not 0 is an interceptor (or targetable) as before. An interceptor fires once the
-  missile is within its `range` (its `coverage`, where that is larger; with no range, wherever it
-  is): TA's anti-nukes reach across TA's maps, and a tactical defence with a range of a few hundred
-  px takes the missiles as they come down on what it covers, so give its shot the speed to meet
-  them there. The no-nukes mutator leaves out
-  what fires or stops the strategic class (bit 1), and the computer players build anti-nukes
-  against strategic silos alone and count only the defences of a missile's classes in its way.
+  number is not 0 is an interceptor (or targetable) as before, but one of TA's class alone
+  (`interceptor=1`) fires from its stock, as TA's anti-nukes do: with no `stockpile=1` it never
+  fires and shoots nothing down, a range circle (TA: Escalation draws its artillery's reach with
+  them): a selected unit carrying one shows its weapons' reach. Give an interceptor that keeps no
+  stock a class of its own (`interceptor=2`) and it fires at its reload. An interceptor fires once
+  the missile is within its `range` (its `coverage`, where that is larger; with no range, wherever
+  it is): TA's anti-nukes reach across TA's maps, and a tactical defence with a range of a few
+  hundred px takes the missiles as they come down on what it covers, so give its shot the speed to
+  meet them there. The no-nukes mutator leaves out what fires or stops the strategic class (bit
+  1), and the computer players build anti-nukes against strategic silos alone and count only the
+  defences of a missile's classes in its way.
 - **Missile speeds.** A missile leaves at its `startvelocity` (none: at its `weaponvelocity`, or
   launched upright with a `weaponacceleration`, at rest) and its `weaponacceleration` takes its
   speed towards its `weaponvelocity`, stopping there: up to it, or (a negative acceleration) down

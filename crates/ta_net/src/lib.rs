@@ -122,8 +122,9 @@ pub use transport::{Client, Host, HostEvent};
 /// logistics: `Order::Teleport`, air transports with slots, drones and factories that move.
 /// 124: simulation 118, code-review simulation, AI and checksum fixes. 125: simulation 119, a
 /// second review's simulation fixes. 126: simulation 120, the computer players' review fixes.
-/// 127: simulation 121, a weapon's next burst waits for its script's new aim.
-pub const PROTOCOL: u32 = 127;
+/// 127: simulation 121, a weapon's next burst waits for its script's new aim. 128: simulation 122,
+/// range circles drawn with interceptors shoot nothing down.
+pub const PROTOCOL: u32 = 128;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

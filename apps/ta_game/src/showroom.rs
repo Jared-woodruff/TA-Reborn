@@ -279,7 +279,7 @@ fn ground_range(game: &Game, ty: &UnitType) -> Option<f32> {
         .iter()
         .flatten()
         .map(|&w| game.sim.weapon_types.get(w))
-        .filter(|w| w.hits_ground && !w.to_air && !w.command_fire && !w.def.stockpile && w.range > Fx::ZERO)
+        .filter(|w| w.hits_ground && !w.to_air && !w.command_fire && !w.def.stockpile && !w.def.interceptor && w.range > Fx::ZERO)
         .map(|w| w.range.to_f32())
         .reduce(f32::max)
 }
@@ -604,7 +604,7 @@ fn numbers(game: &Game, ty: &UnitType) -> Vec<String> {
     if ty.locomotion != Locomotion::Static {
         out.push(tf("SPEED {n}", &[("n", &format!("{:.1}", ty.def.max_velocity))]));
     }
-    let range = ty.weapons.iter().flatten().map(|&w| game.sim.weapon_types.get(w)).filter(|w| !w.command_fire).map(|w| w.range.to_f32()).fold(0.0f32, f32::max);
+    let range = ty.weapons.iter().flatten().map(|&w| game.sim.weapon_types.get(w)).filter(|w| !w.command_fire && !w.def.range_ring()).map(|w| w.range.to_f32()).fold(0.0f32, f32::max);
     if range > 0.0 {
         out.push(tf("RANGE {n}", &[("n", &format!("{range:.0}"))]));
     }

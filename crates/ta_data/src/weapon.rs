@@ -371,9 +371,25 @@ impl WeaponDef {
         self.damage.get(unit_name).copied().unwrap_or(self.default_damage)
     }
 
-    /// The classes of missiles it shoots down (0: none, not an interceptor).
+    /// The classes of missiles it shoots down (0: none, not an interceptor). An interceptor written
+    /// as TA writes them, of its own class alone (`interceptor=1`), fires from its stock, as TA's
+    /// anti-nukes do: with no `stockpile` it shoots down nothing. Mods made for TA draw range
+    /// circles with such weapons (TA: Escalation's `RANGE_*`, which it names "Range Ring", on its
+    /// towers, artillery, silos and spies: [`WeaponDef::range_ring`]). One naming other classes is
+    /// read as the Spring engine reads it, firing at its reload where it keeps no stock (the
+    /// Supreme Commander factions' tactical missile defences).
     pub fn interceptor_classes(&self) -> u32 {
-        classes(self.interceptor, self.interceptor_mask)
+        match classes(self.interceptor, self.interceptor_mask) {
+            STRATEGIC_CLASS if !self.stockpile => 0,
+            classes => classes,
+        }
+    }
+
+    /// An interceptor that shoots down nothing ([`WeaponDef::interceptor_classes`]): a mod's range
+    /// circle, never fired, protecting nothing (a selected unit carrying one shows its weapons'
+    /// reach, as the mod means it to).
+    pub fn range_ring(&self) -> bool {
+        self.interceptor && self.interceptor_classes() == 0
     }
 
     /// The classes of interceptors that may shoot it down (0: none, not targetable).
@@ -425,7 +441,7 @@ mod tests {
     #[test]
     fn interceptors_take_the_missiles_of_their_classes() {
         let read = |keys: &str| WeaponDef::from_tdf(&tdf::parse(&format!("[W] {{ {keys} }}")).sections[0]);
-        let (nuke, anti) = (read("targetable=1;"), read("interceptor=1;"));
+        let (nuke, anti) = (read("targetable=1;"), read("interceptor=1; stockpile=1;"));
         assert!(anti.intercepts(&nuke) && anti.interceptor && nuke.targetable && !nuke.interceptor);
         let (tactical, defence, both) = (read("targetable=2;"), read("interceptor=2;"), read("interceptor=3;"));
         assert!(!anti.intercepts(&tactical) && !defence.intercepts(&nuke) && defence.intercepts(&tactical));
@@ -433,9 +449,25 @@ mod tests {
         assert_eq!((tactical.targetable_mask, defence.interceptor_mask, read("").interceptor_mask), (2, 2, 0));
         assert!(!read("").intercepts(&nuke) && !anti.intercepts(&read("")), "neither is one");
         assert_eq!(read("interceptor=-1;").interceptor_classes(), u32::MAX, "a negative one, every class");
+        assert!(!anti.range_ring() && !defence.range_ring() && !read("").range_ring());
         // Built by hand with the flags alone: class 1, as TA's.
-        let by_hand = WeaponDef { interceptor: true, ..Default::default() };
+        let by_hand = WeaponDef { interceptor: true, stockpile: true, ..Default::default() };
         assert!(by_hand.intercepts(&WeaponDef { targetable: true, ..Default::default() }));
+    }
+
+    /// An interceptor of TA's class alone fires from its stock, as TA's anti-nukes do: without a
+    /// stockpile it shoots down nothing, a range circle (TA: Escalation's `RANGE_*`). Of other
+    /// classes, it fires at its reload without one, as the Spring engine has it.
+    #[test]
+    fn an_interceptor_of_tas_class_without_a_stock_is_a_range_ring() {
+        let read = |keys: &str| WeaponDef::from_tdf(&tdf::parse(&format!("[W] {{ {keys} }}")).sections[0]);
+        let ring = read("name=Range Ring; rendertype=4; range=1344; coverage=1856; interceptor=1;");
+        let (nuke, tactical) = (read("targetable=1;"), read("targetable=2;"));
+        assert!(ring.interceptor && ring.range_ring() && ring.interceptor_classes() == 0);
+        assert!(!ring.intercepts(&nuke) && !ring.intercepts(&tactical), "it takes nothing");
+        assert!(!read("interceptor=3;").range_ring() && read("interceptor=3;").intercepts(&nuke), "one of both classes, at its reload");
+        assert!(read("interceptor=2;").intercepts(&tactical) && read("interceptor=-1;").intercepts(&nuke));
+        assert!(!WeaponDef { interceptor: true, ..Default::default() }.intercepts(&nuke), "built by hand without a stock");
     }
 
     /// TA Reborn's own keys: a minimum range and a stun beside the damage, its reach, when it goes

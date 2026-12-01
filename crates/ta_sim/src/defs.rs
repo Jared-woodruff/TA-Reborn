@@ -1104,9 +1104,10 @@ pub struct Stun {
 
 impl WeaponType {
     /// Protected radius of an anti-missile weapon, distinct from its missile's travel range.
-    /// Older mods without `coverage` keep the existing fallback, capped at 2000 pixels.
+    /// Older mods without `coverage` keep the existing fallback, capped at 2000 pixels. None for a
+    /// range circle drawn with one, which shoots nothing down (`WeaponDef::range_ring`).
     pub fn interceptor_coverage(&self) -> Fx {
-        if !self.def.interceptor {
+        if self.def.interceptor_classes() == 0 {
             Fx::ZERO
         } else if self.def.coverage > 0.0 {
             Fx::from_f64(self.def.coverage)

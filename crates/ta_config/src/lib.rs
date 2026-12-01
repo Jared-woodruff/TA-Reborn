@@ -270,8 +270,11 @@ pub const RECORD_VERSION: u32 = 47;
 /// on wreckage; a shipyard planned from any builder's options, a try counted only with a builder
 /// for it. 121: a weapon fires again only once its script has aimed it anew after its last burst
 /// (its answer from before counts no more), so a script that holds its aim back until it has
-/// reloaded times its weapon (TA: Escalation's missile trucks fired every few ticks).
-pub const SIMULATION_VERSION: u32 = 121;
+/// reloaded times its weapon (TA: Escalation's missile trucks fired every few ticks). 122: an
+/// interceptor of TA's class alone (`interceptor=1`) fires from its stock, as TA's anti-nukes do:
+/// with no `stockpile` it shoots down nothing (TA: Escalation's range circles, `RANGE_*`, on its
+/// towers, artillery and silos, shot at nukes), and the computer players take it for no anti-nuke.
+pub const SIMULATION_VERSION: u32 = 122;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
