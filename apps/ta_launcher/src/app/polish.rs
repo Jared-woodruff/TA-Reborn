@@ -551,6 +551,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let config = root.join("config.toml");
         let ctx = egui::Context::default();
+        // (The keys named as on Windows and Linux on every computer, Ctrl+2 rather than a Mac's
+        // Cmd+2 or ⌘2, so that these tests say the same on a Mac: a test of a Mac's names sets
+        // the system itself, as `keys_are_named_as_the_computers_keyboard_has_them` does.)
+        ctx.set_os(egui::os::OperatingSystem::Windows);
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
             crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]));
         app.skins.shutdown();
