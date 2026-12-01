@@ -636,19 +636,23 @@ mod tests {
         let production = include_str!("shaders/raytrace.wgsl");
         let start = production.find("fn tread_uv(").unwrap();
         let end = production[start..].find("\nfn reflected(").unwrap() + start;
+        // (The raster's palettes and conversion, each function taken whole by its name: a span of
+        // the raster shader would take in what lies between, which may need the raster's own
+        // frame uniform, as `player_colour` does.)
         let raster = include_str!("shaders/unit.wgsl");
-        let palettes_start = raster.find("fn team_paint(").unwrap();
-        let palettes_end = raster.find("\nfn xform(").unwrap();
-        let conversion_start = raster.find("fn srgb_to_linear(").unwrap();
-        let conversion_end = raster[conversion_start..].find("\n}").unwrap() + conversion_start + 2;
+        let function = |name: &str| {
+            let start = raster.find(&format!("\nfn {name}(")).unwrap_or_else(|| panic!("unit.wgsl's {name}")) + 1;
+            &raster[start..raster[start..].find("\n}").unwrap() + start + 2]
+        };
         // (With the liveries the tracing shader is made with, as `shader_source` prepends them:
         // the part taken uses them.)
         let source = format!(
-            "{}\n@group(0) @binding(24) var<uniform> liveries: Liveries;\n{}\n{}\n{}\n{}",
+            "{}\n@group(0) @binding(24) var<uniform> liveries: Liveries;\n{}\n{}\n{}\n{}\n{}",
             include_str!("shaders/livery.wgsl"),
             &production[start..end],
-            &raster[palettes_start..palettes_end],
-            &raster[conversion_start..conversion_end],
+            function("team_paint"),
+            function("team_cb"),
+            function("srgb_to_linear"),
             r#"
 struct Input { uv: vec2<f32>, tread: vec2<f32>, travel: vec2<f32> };
 @group(0) @binding(0) var<storage, read> inputs: array<Input>;
