@@ -274,7 +274,11 @@ pub const RECORD_VERSION: u32 = 47;
 /// interceptor of TA's class alone (`interceptor=1`) fires from its stock, as TA's anti-nukes do:
 /// with no `stockpile` it shoots down nothing (TA: Escalation's range circles, `RANGE_*`, on its
 /// towers, artillery and silos, shot at nukes), and the computer players take it for no anti-nuke.
-pub const SIMULATION_VERSION: u32 = 122;
+/// 123: computer players pay for the tier past the advanced, a big power plant and a project with
+/// their energy income as well as their metal's, and keep their power up with what their army
+/// costs in energy (TA: Escalation's tier 3 labs and advanced fusions had drained their power for
+/// many minutes).
+pub const SIMULATION_VERSION: u32 = 123;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
