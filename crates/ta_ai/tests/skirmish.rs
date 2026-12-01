@@ -382,6 +382,13 @@ fn ai_vs_ai_plays_a_game() {
     // Ticks played (fewer than asked when the battle is decided sooner and `TA_TEST_UNTIL_DECIDED`).
     let mut played = 0u64;
     let until_decided = std::env::var("TA_TEST_UNTIL_DECIDED").is_ok_and(|v| v == "1");
+    // `TA_TEST_FIRE_RATE=1`: every weapon's bursts timed (a burst's first shot after the last's):
+    // one sooner than its reload allows (less the most a veteran or a reload's adjacency takes off)
+    // is told, with the unit's state; and each weapon's shots counted.
+    let fire_rate = std::env::var("TA_TEST_FIRE_RATE").is_ok_and(|v| v == "1");
+    let mut last_burst: HashMap<(UnitId, usize), u64> = Default::default();
+    let mut too_soon: BTreeMap<String, (u32, u64, u64)> = Default::default();
+    let mut shots_by_weapon: BTreeMap<String, u32> = Default::default();
     for tick in 0..30 * 60 * minutes {
         played = tick + 1;
         if trace || teams {
@@ -409,9 +416,31 @@ fn ai_vs_ai_plays_a_game() {
         sim.step(&commands);
         for e in sim.take_events() {
             match e {
-                SimEvent::WeaponFired { unit, weapon, .. } => {
+                SimEvent::WeaponFired { unit, weapon, burst_start, .. } => {
                     shots += 1;
                     let w = sim.weapon_types.get(weapon);
+                    if fire_rate {
+                        let kind = sim.unit(unit).map_or_else(|| "?".to_string(), |u| sim.unit_type(u).name.clone());
+                        *shots_by_weapon.entry(format!("{kind} {}", w.name)).or_insert(0) += 1;
+                        if burst_start {
+                            let reload = if w.def.stockpile { w.reload_ticks.min(90) } else { w.reload_ticks } as u64;
+                            // (A veteran reloads up to 30% faster; a tick's slack either way.)
+                            let least = (reload * 7 / 10).saturating_sub(1).max(1);
+                            if let Some(&last) = last_burst.get(&(unit, weapon)) {
+                                let gap = tick - last;
+                                if gap < least {
+                                    let entry = too_soon.entry(format!("{kind} {}", w.name)).or_insert((0, gap, reload));
+                                    entry.0 += 1;
+                                    entry.1 = entry.1.min(gap);
+                                    if entry.0 <= 3 {
+                                        let state = sim.unit(unit).map(|u| format!("xp {} kills {} orders {:?}", u.xp, u.kills, u.orders.front())).unwrap_or_default();
+                                        println!("tick {tick}: {kind} fired {} {gap} ticks after its last burst (reload {reload}): {state}", w.name);
+                                    }
+                                }
+                            }
+                            last_burst.insert((unit, weapon), tick);
+                        }
+                    }
                     let by = owners.get(&unit).copied().or_else(|| sim.unit(unit).map(|u| u.owner)).map(|o| o as usize);
                     if w.def.stockpile && w.def.command_fire {
                         launches += 1;
@@ -699,6 +728,12 @@ fn ai_vs_ai_plays_a_game() {
         println!("income at {m:2} min (last 20 s avg): metal {}, energy {}", joined(&metal), joined(&energy));
     }
     println!("units ordered: {ordered:?}");
+    if fire_rate {
+        println!("bursts sooner than their reload allows: {}", if too_soon.is_empty() { "none".to_string() } else { too_soon.iter().map(|(k, (n, least, reload))| format!("{k} x{n} (as soon as {least} of {reload} ticks)")).collect::<Vec<_>>().join("; ") });
+        let mut most: Vec<(&String, &u32)> = shots_by_weapon.iter().collect();
+        most.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        println!("shots by weapon (most first): {}", most.iter().take(25).map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", "));
+    }
     for (p, s) in spent.iter().enumerate() {
         let total: f32 = s.iter().sum::<f32>().max(1.0);
         println!(

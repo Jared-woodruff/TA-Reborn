@@ -148,7 +148,8 @@ fn game_of(units: &[(&str, &str)]) -> Sim {
          [SHORTLASER] { range=180; reloadtime=0.3; weaponvelocity=400; rendertype=0; beamweapon=1; [DAMAGE] { default=1; } }
          [MISSILE] { range=600; reloadtime=0.5; weaponvelocity=650; startvelocity=450; weaponacceleration=100; rendertype=1; guidance=1; tracks=1; selfprop=1; turnrate=33000; weapontimer=5; [DAMAGE] { default=1; } }
          [DGUN] { range=250; reloadtime=0.9; weaponvelocity=300; rendertype=3; commandfire=1; [DAMAGE] { default=1; } }
-         [SLOWGUN] { range=400; reloadtime=3; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }",
+         [SLOWGUN] { range=400; reloadtime=3; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }
+         [BURSTGUN] { range=400; reloadtime=0.1; burst=3; burstrate=0.1; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }",
     )
     .unwrap();
     let mut vfs = ta_vfs::Vfs::new();
@@ -652,6 +653,70 @@ fn a_unit_let_go_fires_nothing_on_an_aim_from_before_it_packed() {
         assert_eq!(shots(&sim), 0, "tick {tick}: nothing fired, packing or let go (reload done: {ready}), on an aim from before");
     }
     assert!(let_go && sim.unit(arty).unwrap().weapons[0].reload == 0, "let go, its reload done");
+}
+
+/// A gun on `name` whose script times its reload, as TA: Escalation's missile trucks do (their
+/// missiles reload in an eighth of a second, "script timed" to two): AimPrimary answers yes only
+/// once it is loaded (static 0, checked every tenth of a second), and FirePrimary unloads it for
+/// two seconds. Its shots, a list of ticks, over `seconds`.
+fn shots_of_a_script_timed_gun(name: &str, weapon: &str, seconds: u64) -> Vec<u64> {
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = game_of(&[(name, &format!("Weapon1={weapon};")), ("TARGET", "Category=TARGET;")]);
+    let mut script = CobScript { pieces: vec!["base".into()], static_var_count: 1, ..Default::default() };
+    let mut function = |name: &str, code: &dyn Fn(u32) -> Vec<u32>| {
+        let at = script.code.len() as u32;
+        script.functions.push(CobFunction { name: name.into(), offset: at });
+        script.code.extend(code(at));
+    };
+    function("Create", &|_| vec![op::PUSH_CONSTANT, 1, op::POP_STATIC, 0, op::PUSH_CONSTANT, 0, op::RETURN]);
+    // Loaded: yes. Not: a tenth of a second's wait, and look again.
+    function("AimPrimary", &|at| vec![
+        op::PUSH_STATIC, 0, op::JUMP_IF_FALSE, at + 7, op::PUSH_CONSTANT, 1, op::RETURN,
+        op::PUSH_CONSTANT, 100, op::SLEEP, op::JUMP, at,
+    ]);
+    function("FirePrimary", &|_| vec![
+        op::PUSH_CONSTANT, 0, op::POP_STATIC, 0, op::PUSH_CONSTANT, 2000, op::SLEEP,
+        op::PUSH_CONSTANT, 1, op::POP_STATIC, 0, op::PUSH_CONSTANT, 0, op::RETURN,
+    ]);
+    let gun_type = sim.types.id(name).unwrap();
+    Arc::get_mut(&mut sim.types).unwrap().types[gun_type].script = Some(Arc::new(crate::cob::CobProgram::new(script, &["base".to_string()])));
+    let gun = spawn(&mut sim, name, 0, 300, 300);
+    spawn(&mut sim, "TARGET", 1, 450, 300);
+    sim.vision.set_all(0, crate::vision::LOS);
+    let mut shots = Vec::new();
+    for tick in 0..30 * seconds {
+        sim.step(&[]);
+        shots.extend(sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gun)).map(|_| tick));
+    }
+    shots
+}
+
+/// A weapon fires again only once its script has aimed it anew after its last shot and said yes,
+/// as TA's engine has it: a script that holds that answer back until it has reloaded times the
+/// weapon. (Its earlier yes counted on: a gun reloading in a tenth of a second, "script timed" to
+/// two, fired every few ticks, as TA: Escalation's missile trucks did, 2,000 missiles a Slasher in
+/// a battle.)
+#[test]
+fn a_script_that_holds_its_aim_until_it_has_reloaded_times_its_weapon() {
+    let shots = shots_of_a_script_timed_gun("TRUCK", "LASER", 12);
+    assert!((5..=7).contains(&shots.len()), "a shot every two seconds or so, its script's, not its tenth of a second's reload: {shots:?}");
+    assert!(shots.windows(2).all(|w| w[1] - w[0] >= 60), "never sooner than the script has reloaded: {shots:?}");
+}
+
+/// A burst's shots go on the one aim, as in TA, at its own pace (`burstrate`, a tenth of a
+/// second here, however short the reload: a reload done before the burst was let the rest of it
+/// out a tick apart): the burst fires whole, and the next waits for the script to aim anew (its
+/// fire function reloads it two seconds after the burst's first shot).
+#[test]
+fn a_burst_fires_whole_on_one_aim_and_the_next_waits_for_another() {
+    let shots = shots_of_a_script_timed_gun("BURSTER", "BURSTGUN", 12);
+    assert!(shots.len() % 3 == 0 && (15..=21).contains(&shots.len()), "whole bursts of three, one every two seconds or so: {shots:?}");
+    for burst in shots.chunks(3) {
+        assert!(burst.windows(2).all(|w| (3..=4).contains(&(w[1] - w[0]))), "a burst's shots a tenth of a second apart: {shots:?}");
+    }
+    for pair in shots.chunks(3).collect::<Vec<_>>().windows(2) {
+        assert!(pair[1][0] - pair[0][0] >= 60, "the next burst after the script has reloaded: {shots:?}");
+    }
 }
 
 /// A weapon whose bad targets are every unit it could hit would never fire of its own accord,

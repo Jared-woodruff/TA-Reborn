@@ -268,8 +268,10 @@ pub const RECORD_VERSION: u32 = 47;
 /// on the ground it was picked up from home, not landed across (across is another movement region,
 /// not a distance); anti-aircraft buildings seen counted out of sight too; no scout drafted to fire
 /// on wreckage; a shipyard planned from any builder's options, a try counted only with a builder
-/// for it.
-pub const SIMULATION_VERSION: u32 = 120;
+/// for it. 121: a weapon fires again only once its script has aimed it anew after its last burst
+/// (its answer from before counts no more), so a script that holds its aim back until it has
+/// reloaded times its weapon (TA: Escalation's missile trucks fired every few ticks).
+pub const SIMULATION_VERSION: u32 = 121;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

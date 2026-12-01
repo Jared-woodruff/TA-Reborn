@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A weapon fires again only once its unit's script has aimed it anew after its last burst, as in
+  TA, so a script that times its weapon's reload (holding its aim back until it has reloaded) is
+  heeded. TA: Escalation's missile trucks, the Samson and the Slasher, whose missiles reload in an
+  eighth of a second and whose scripts hold them to two seconds, fired them every few ticks; other
+  mods' units timed the same way fired too fast as well. (Multiplayer needs every player on the same
+  version again; games saved before can't be resumed, and replays recorded before may turn out
+  differently.)
+- A burst's shots keep their pace (`burstrate`) however short the weapon's reload: with its reload
+  done before its burst was, the rest of the burst went out a tick apart.
+
 ## 1.1.0 — 2026-12-01
 
 Supreme Commander: Forged Alliance is offered to every player, imported from your own copy in one
