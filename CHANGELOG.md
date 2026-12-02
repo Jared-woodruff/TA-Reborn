@@ -1,15 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 — 2026-12-02
+
+A patch for TA: Escalation, from a player's report: its missile trucks fire at the pace their
+scripts set, not every few ticks; its range circles no longer shoot down nukes; and the computer
+players climb its tiers without running out of power. Multiplayer needs every player on 1.1.1.
+Games saved with 1.1.0 can't be resumed; replays recorded with it still play, but may turn out
+differently.
 
 ### Fixed
 - A weapon fires again only once its unit's script has aimed it anew after its last burst, as in
   TA, so a script that times its weapon's reload (holding its aim back until it has reloaded) is
   heeded. TA: Escalation's missile trucks, the Samson and the Slasher, whose missiles reload in an
   eighth of a second and whose scripts hold them to two seconds, fired them every few ticks; other
-  mods' units timed the same way fired too fast as well. (Multiplayer needs every player on the same
-  version again; games saved before can't be resumed, and replays recorded before may turn out
-  differently.)
+  mods' units timed the same way fired too fast as well.
 - A burst's shots keep their pace (`burstrate`) however short the weapon's reload: with its reload
   done before its burst was, the rest of the burst went out a tick apart.
 - TA: Escalation's range circles no longer shoot down nukes. The mod draws the reach of its towers,
@@ -20,8 +24,7 @@
   computer players count those towers (Guardians, Punishers, Annihilators, Big Berthas...) as the
   defences they are, not as anti-nukes; the no-nukes mutator keeps them; and a ring is no weapon on
   the unit information page, in a unit's figures or in a cockpit. A selected unit carrying one shows
-  its weapons' reach, as the mod has it, not a missile defence's. (Multiplayer needs every player on
-  the same version again.)
+  its weapons' reach, as the mod has it, not a missile defence's.
 - Computer players climb TA: Escalation's tiers without running out of power. The factory of the
   tier past the advanced (its tier 3 labs: some 17,000 metal and 434,000 energy), a big power plant
   (its advanced fusion: 600,000 energy) and a project (a silo, a launcher, a long-range gun, a heavy
@@ -32,7 +35,7 @@
   empty and 1,800 metal unspent. In forty-minute battles on Red River, Painted Desert and Yerrot
   Mountains, the side that ran out of power now fields two to fourteen times the tier 2 units it
   did. Base TA's computer players are all but unchanged, and the Supreme Commander factions climb
-  their tiers when they did. (Multiplayer needs every player on the same version again.)
+  their tiers when they did.
 
 ## 1.1.0 — 2026-12-01
 
