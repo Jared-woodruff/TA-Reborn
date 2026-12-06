@@ -13,6 +13,24 @@
   (F1) list it.
 
 ### Fixed
+- A unit told to stop slows down at its brake rate and rolls to a halt along the way it faces, as
+  in TA, instead of stopping dead: tanks, kbots, amphibians, hovercraft, ships and submarines
+  alike, the fast tanks, which brake little, rolling on a good way (a Flash about 100 px). Units
+  halting to fight, build or load roll to a halt the same way. Aircraft already slowed down so.
+- The Merl's and the Diplomat's rockets, and the other rockets launched straight up (the Wombat's,
+  the Nixer's, the Dominator's, the Ranger's and the Missile Frigate's), come down where their
+  target stood when they were launched, as in TA, whose manual calls the Merl's and the Diplomat's
+  unguided and effective only against buildings and units standing still. They followed their
+  target wherever it went: a Diplomat and a Merl hit a Stumpy driving across their line of fire
+  with 19 of their 20 rockets, and now with none, while they still hit it standing. Missiles whose
+  weapon tracks its target (anti-air missiles, torpedoes, the Krogoth's rockets) still follow it;
+  the others, fired at an aircraft, fly to where it was in the air.
+  A computer player's units hit and miss exactly as a player's do, shot for shot: shells and these
+  rockets miss a target that has moved on by the time they come down, whoever fires them.
+- A building a constructor had just laid out could vanish before its first work went in, its
+  constructor still at it (stepping off the site to come back to it, or turning its arm to it),
+  and the constructor then went on as if it were built: a Commander building a block of solar
+  collectors could leave one of them out. A frame a constructor has in hand no longer un-builds.
 - With GIVE ORDERS WITH set to LEFT BUTTON (TA's original interface), the left button gives orders
   on the minimap, as it does on the battlefield and as TA's manual has it: a left click on an
   enemy's mark attacks it, anywhere else the selection moves there, and an order waiting for its

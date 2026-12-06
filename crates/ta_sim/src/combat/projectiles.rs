@@ -157,8 +157,9 @@ impl Sim {
                     }
                     _ => p.target = None,
                 },
-                // (A missile sent at a unit follows it; TA's nukes were sent at the ground under it
-                // as they left the tube instead, and keep to that: `Sim::launch_target`.)
+                // (A missile sent at a unit that says `tracks` follows it; TA's nukes and rockets,
+                // which don't, were sent at the ground under it as they left the tube instead, and
+                // keep to that: `Sim::launch_target`.)
                 Some(target) => {
                     if let Some(pos) = self.weapon_target_point(w, target) { p.target_pos = pos; }
                     else if w.torpedo { p.target = None; }
