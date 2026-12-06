@@ -921,3 +921,157 @@ fn native_multiplayer_orders_given_while_paused_show_at_once() {
     assert_eq!(host_game.sim.unit(commander).unwrap().fire_state, 0, "the host has the guest's orders");
     println!("native multiplayer paused orders: shown at once, the same on every machine");
 }
+
+/// A frame of the battle's minimap drawn by `minimap` with these pointer events (egui's, as the
+/// window gives them); where it stands on the screen.
+fn minimap_frame(ctx: &egui::Context, minimap: &mut crate::minimap::Minimap, game: &mut Game, camera: &mut Camera, events: Vec<egui::Event>) -> egui::Rect {
+    let mut drawn = egui::Rect::NOTHING;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+    ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+        drawn = minimap.draw(ui, game, camera, 300.0, 300.0, crate::minimap::MapStyle::Battle);
+    })
+    .drop_without_applying_deltas();
+    drawn
+}
+
+/// A click with `button` at `at` on the minimap: the pointer over it a frame first (a press finds
+/// what the frame before laid out), pressed, let go of.
+fn minimap_click(ctx: &egui::Context, minimap: &mut crate::minimap::Minimap, game: &mut Game, camera: &mut Camera, at: egui::Pos2, button: egui::PointerButton) {
+    let none = egui::Modifiers::NONE;
+    minimap_frame(ctx, minimap, game, camera, vec![egui::Event::PointerMoved(at)]);
+    minimap_frame(ctx, minimap, game, camera, vec![egui::Event::PointerButton { pos: at, button, pressed: true, modifiers: none }]);
+    minimap_frame(ctx, minimap, game, camera, vec![egui::Event::PointerButton { pos: at, button, pressed: false, modifiers: none }]);
+}
+
+/// The minimap takes each button as the order button has it (issue 188): with TA's left-click
+/// interface the left button orders the selection there (a move, the enemy's mark attacked, an
+/// armed command) and the right one looks; with nothing selected the left one looks too; with
+/// right-button orders, as before, the left looks and the right orders. Clicked through egui on
+/// the minimap as drawn, as the player clicks it.
+#[test]
+#[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
+#[allow(deprecated)]
+fn native_the_minimaps_buttons_follow_the_order_button() {
+    use egui::PointerButton::{Primary, Secondary};
+    let install = ta_vfs::install::discover(None).expect("Total Annihilation install");
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_game_dir(&install.root, "base").unwrap();
+    let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+    let window = Arc::new(event_loop.create_window(winit::window::Window::default_attributes()
+        .with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(1024, 768))).unwrap());
+    let mut renderer = Renderer::new(window, 1024, 768).unwrap();
+    let assets = Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
+    let mut game = Game::new(&assets, &mut renderer, &GameSetup::duel("Coast To Coast")).unwrap();
+    let (me, commander) = (game.local_player, game.local_commander().unwrap());
+    let foe = (0..game.sim.players.len() as u8).find(|&p| game.sim.is_enemy(me, p)).expect("an enemy");
+    let origin = game.sim.unit(commander).unwrap().pos;
+    let raider = game.sim.types.id("CORAK").expect("an A.K.");
+    let enemy_at = game.sim.find_build_site(raider, origin + FxVec3::from_ints(160, 0, 0), 10).unwrap();
+    let enemy = game.sim.spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
+    game.run_tick(Vec::new());
+    assert_eq!(game.seen(game.sim.unit(enemy).unwrap()), Seen::Visible, "the enemy in the Commander's sight");
+    game.selection = vec![commander];
+    let mut camera = Camera::new(Vec2::new(1024.0, 768.0));
+    let mut minimap = crate::minimap::Minimap::default();
+    let ctx = egui::Context::default();
+    let rect = minimap_frame(&ctx, &mut minimap, &mut game, &mut camera, Vec::new());
+    let map = Vec2::new(game.map.width_px() as f32, game.map.height_px() as f32);
+    let to_screen = |p: Vec3| egui::pos2(rect.min.x + p.x / map.x * rect.width(), rect.min.y + p.z / map.y * rect.height());
+    let ground = |p: FxVec3| Vec3::from_array(p.to_f32());
+    // Two places on nothing, and where the enemy is.
+    let (away, there) = (Vec3::new(map.x * 0.5, 0.0, map.y * 0.5), Vec3::new(map.x * 0.3, 0.0, map.y * 0.7));
+    for p in [away, there] {
+        assert_eq!(game.minimap_target(Vec2::new(p.x, p.z), 80.0), None, "nothing marked at {p}");
+    }
+    let foe_at = ground(enemy_at);
+    let near = |camera: &Camera, p: Vec3| (camera.focus.x - p.x).abs() < 40.0 && (camera.focus.z - p.z).abs() < 40.0;
+    let last = |game: &Game| game.commands.last().cloned();
+
+    // TA's left-click interface: the left button orders...
+    game.order_button = ta_config::OrderButton::Left;
+    camera.focus = Vec3::new(map.x * 0.1, 0.0, map.y * 0.1);
+    let (focus, count) = (camera.focus, game.commands.len());
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(away), Primary);
+    assert!(game.commands.len() > count && matches!(last(&game), Some(Command::Order { order: Order::Move(_), .. })), "a left click moves the selection there: {:?}", last(&game));
+    assert_eq!(camera.focus, focus, "and does not look");
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(foe_at), Primary);
+    assert!(matches!(last(&game), Some(Command::Order { order: Order::Attack(ta_sim::Target::Unit(t)), .. }) if t == enemy), "a left click on the enemy's mark attacks it: {:?}", last(&game));
+    // ...and the right one looks.
+    let count = game.commands.len();
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(there), Secondary);
+    assert_eq!(game.commands.len(), count, "the right click orders nothing");
+    assert!(near(&camera, there), "the right click looks there: {} for {there}", camera.focus);
+    // With nothing selected the left button looks.
+    game.selection.clear();
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(away), Primary);
+    assert!(near(&camera, away), "nothing selected, the left click looks: {} for {away}", camera.focus);
+    assert_eq!(game.commands.len(), count);
+    // An armed Attack takes the left click on the enemy's mark, and is done.
+    game.selection = vec![commander];
+    game.set_command_mode(Some(CommandMode::Attack));
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(foe_at), Primary);
+    assert!(game.commands.len() > count && matches!(last(&game), Some(Command::Order { order: Order::Attack(ta_sim::Target::Unit(t)), .. }) if t == enemy), "the armed attack: {:?}", last(&game));
+    assert!(game.command_mode.is_none());
+
+    // Right-button orders, as they always were: the left looks, the right orders.
+    game.order_button = ta_config::OrderButton::Right;
+    let count = game.commands.len();
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(there), Primary);
+    assert_eq!(game.commands.len(), count, "the left click orders nothing");
+    assert!(near(&camera, there), "the left click looks there: {} for {there}", camera.focus);
+    let focus = camera.focus;
+    minimap_click(&ctx, &mut minimap, &mut game, &mut camera, to_screen(away), Secondary);
+    assert!(game.commands.len() > count && matches!(last(&game), Some(Command::Order { order: Order::Move(_), .. })), "the right click moves the selection there: {:?}", last(&game));
+    assert_eq!(camera.focus, focus);
+    println!("native minimap buttons: left-button orders order with the left and look with the right; right-button orders as before");
+}
+
+/// TA's +showranges (issue 187): typed in the chat it is answered there and turned on; then,
+/// with Shift held, the selection (the Commander, which shows nothing selected otherwise) and the
+/// unit pointed at, at once, show every range: its weapons', its build reach, its sight. Shift
+/// let go of, nothing; typed again, it is off.
+#[test]
+#[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
+#[allow(deprecated)]
+fn native_showranges_shows_every_range_with_shift_held() {
+    use crate::hud::ranges::{Reach, collect};
+    let install = ta_vfs::install::discover(None).expect("Total Annihilation install");
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_game_dir(&install.root, "base").unwrap();
+    let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+    let window = Arc::new(event_loop.create_window(winit::window::Window::default_attributes()
+        .with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(1024, 768))).unwrap());
+    let mut renderer = Renderer::new(window, 1024, 768).unwrap();
+    let assets = Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
+    let mut game = Game::new(&assets, &mut renderer, &GameSetup::duel("Coast To Coast")).unwrap();
+    let (me, commander) = (game.local_player, game.local_commander().unwrap());
+    let foe = (0..game.sim.players.len() as u8).find(|&p| game.sim.is_enemy(me, p)).expect("an enemy");
+    let origin = game.sim.unit(commander).unwrap().pos;
+    let raider = game.sim.types.id("CORAK").expect("an A.K.");
+    let enemy_at = game.sim.find_build_site(raider, origin + FxVec3::from_ints(160, 0, 0), 10).unwrap();
+    let enemy = game.sim.spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
+    game.run_tick(Vec::new());
+    game.selection = vec![commander];
+    game.shift_down = true;
+    assert!(collect(&game, 0.0, None).is_empty(), "the Commander shows nothing selected, Shift or not");
+    game.say("+showranges", false);
+    assert!(game.show_ranges);
+    let answer = game.chat_log.last().map(|l| l.text.clone()).unwrap_or_default();
+    assert!(answer.contains("Shift"), "answered in the chat: {answer}");
+    let shown = collect(&game, 0.0, None);
+    assert_eq!(shown.iter().map(|r| (r.unit, r.full)).collect::<Vec<_>>(), [(Some(commander), true)]);
+    let reaches: Vec<Reach> = shown[0].ranges(&game).into_iter().map(|r| r.reach).collect();
+    assert!(reaches.iter().any(|r| matches!(r, Reach::Weapon(_))) && reaches.contains(&Reach::Build) && reaches.contains(&Reach::Sight), "the Commander's: {reaches:?}");
+    // The unit pointed at, an enemy's, at once.
+    game.hovered = Some(enemy);
+    let shown = collect(&game, 0.0, None);
+    assert_eq!(shown.iter().map(|r| (r.unit, r.full)).collect::<Vec<_>>(), [(Some(commander), true), (Some(enemy), true)]);
+    // Shift let go of: nothing.
+    game.shift_down = false;
+    assert!(collect(&game, 0.0, None).is_empty());
+    // Typed again: off, Shift or not.
+    game.say("+showranges", false);
+    game.shift_down = true;
+    assert!(!game.show_ranges && collect(&game, 0.0, None).is_empty());
+    println!("native +showranges: answered, every range of the selection and the unit pointed at with Shift held");
+}

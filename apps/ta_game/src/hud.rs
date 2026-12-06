@@ -1737,23 +1737,38 @@ impl Hud {
         // against). Of the selected, those of buildings, of units that only sense (a radar
         // vehicle, a jammer), and the weapons' reach of units carrying a mod's range circle (TA:
         // Escalation's artillery); the Commander's and the fighters' show when the pointer rests on
-        // one.
+        // one. With TA's +showranges and Shift held, every range of the selected units and of the
+        // unit pointed at (`ranges::full_ranges`), each kind captioned once a type, and round the
+        // pointer the blast a shot of the selection's would make there.
         let ranged = ranges::collect(game, alpha, (rest >= HOVER_CARD_AFTER).then_some(game.hovered).flatten());
         let still = ta_ui::motion::still(ctx);
-        let canvas = ranges::Canvas { painter: &painter, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(self.minimap_rect.filter(|_| !self.classic).map(|m| vec![m.expand(6.0)]).unwrap_or_default()) };
+        let canvas = ranges::Canvas { painter: &painter, weapons: &game.sim.weapon_types, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(self.minimap_rect.filter(|_| !self.classic).map(|m| vec![m.expand(6.0)]).unwrap_or_default()) };
+        let mut captioned = rustc_hash::FxHashSet::default();
         for r in ranged {
             let t = game.sim.types.get(r.type_id);
             // (A unit in play: its own weapons and sensors, as its enhancements have them; one
             // being placed, its type's.)
             let unit = r.unit(game);
             let weapon = ranges::weapon_reach(t, unit, &game.sim.weapon_types);
-            // (The weapons' reach shows with all the ranges, not with the sensors' alone.)
-            if r.weapons && weapon > 0.0 && game.range_overlays == ta_config::RangeOverlays::All {
+            // (The weapons' reach shows with all the ranges, not with the sensors' alone; every
+            // weapon's of its own with +showranges.)
+            if !r.full && r.weapons && weapon > 0.0 && game.range_overlays == ta_config::RangeOverlays::All {
                 ring(r.at, weapon, Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 90, 70, 170)));
             }
-            for range in ranges::shown_ranges(t, unit, &game.sim.weapon_types, game.range_overlays) {
-                ranges::draw(&canvas, r.at, range, r.power);
+            for range in r.ranges(game) {
+                let caption = !r.full || captioned.insert((r.type_id, range.reach, range.radius.to_bits()));
+                ranges::draw(&canvas, r.at, range, r.power, caption);
                 if !still && r.power == ranges::Power::On {
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if ranges::showing(game) && game.shift_held && !game.spectator && let Some(at) = game.cursor_ground {
+            let me = game.local_player;
+            let ours = game.selection.iter().take(ranges::FULL_SELECTED).filter_map(|&id| game.sim.unit(id)).filter(|u| u.owner == me && u.is_complete());
+            for blast in ranges::blast_ranges(&game.sim, ours) {
+                ranges::draw(&canvas, at, blast, ranges::Power::On, true);
+                if !still {
                     ctx.request_repaint();
                 }
             }

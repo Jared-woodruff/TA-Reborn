@@ -564,6 +564,14 @@ pub struct Game {
     pub solo: Option<UnitId>,
     /// Shift is held (over the battlefield).
     pub shift_held: bool,
+    /// Shift is held, wherever the pointer is (not while typing): with `show_ranges`, every
+    /// range shows (`hud::ranges::showing`).
+    pub shift_down: bool,
+    /// TA's `+showranges`: holding Shift shows every range of the selected units and of the unit
+    /// pointed at (weapons, construction, sight, radar, sonar, jamming), and round the pointer
+    /// the blast of the selection's weapons. Kept for the rest of the session (the app hands it
+    /// from battle to battle; TA kept it nowhere).
+    pub show_ranges: bool,
     /// A targeted order/build has been queued; releasing Shift finishes its repeat mode.
     repeat_order: bool,
     pub spawn_tool: Option<crate::chat::SpawnTool>,
@@ -1033,6 +1041,8 @@ impl Game {
             show_all_plans: false,
             solo: None,
             shift_held: false,
+            shift_down: false,
+            show_ranges: false,
             repeat_order: false,
             spawn_tool: None,
             music_requests: Vec::new(),
@@ -2213,6 +2223,7 @@ impl Game {
         self.force_fire = false;
         self.show_all_plans = false;
         self.shift_held = false;
+        self.shift_down = false;
         self.show_players = false;
         self.last_click = None;
         self.last_group_tap = None;
@@ -2242,6 +2253,7 @@ impl Game {
         self.force_fire = false;
         self.show_all_plans = false;
         self.shift_held = shift && !ui_has_pointer;
+        self.shift_down = shift;
 
         // The radial menu, while it is up, has the keys and the pad's stick (its pointer is the
         // interface's: it covers the screen).
@@ -4146,8 +4158,9 @@ impl Game {
 
     /// What an order given on the minimap at `at` (x, z on the ground; `reach` as
     /// [`Game::order_selection_from_map`] takes it) would aim at, and the cursor that says so, as
-    /// over the battlefield: the armed command's unit, or with none the enemy a right-click there
-    /// attacks. None where the order would go to the ground (or the selection takes none).
+    /// over the battlefield: the armed command's unit, or with none the enemy a click with the
+    /// order button there attacks (`minimap/buttons.rs`). None where the order would go to the
+    /// ground (or the selection takes none).
     pub(crate) fn minimap_target(&self, at: Vec2, reach: f32) -> Option<(UnitId, crate::cursor::CursorKind)> {
         use crate::cursor::CursorKind as C;
         if !self.can_order() {

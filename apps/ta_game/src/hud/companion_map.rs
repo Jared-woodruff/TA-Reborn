@@ -46,7 +46,7 @@ impl Hud {
         map_strip(ui, strip, game, minimap, watching);
         let lines = Rect::from_min_size(pos2(room.left(), strip.bottom() + ABOVE_LINE), vec2(room.width(), LINE * LINES as f32));
         if minimap.pointer_over {
-            controls(ui, lines, watching);
+            controls(ui, lines, watching, game.order_button);
         } else {
             legend(ui, lines, game);
         }
@@ -228,10 +228,14 @@ fn legend(ui: &egui::Ui, lines: Rect, game: &Game) {
 }
 
 /// What can be done on the map, in the legend's place while the pointer is on it: watching, only
-/// looking and zooming.
-fn controls(ui: &egui::Ui, lines: Rect, watching: bool) {
+/// looking and zooming; played, the clicks that look and send by the button that gives orders.
+fn controls(ui: &egui::Ui, lines: Rect, watching: bool, order_button: ta_config::OrderButton) {
     let words = if watching {
         t("Click: look · Wheel: zoom · Middle-drag: move the view · Double-click: the whole map")
+    } else if order_button == ta_config::OrderButton::Left {
+        // (TA's left-click interface: the left button sends, the right one looks,
+        // `minimap/buttons.rs`.)
+        t("Click: send · Drag: select · Right-click: look · Right-drag: line up · Wheel: zoom · Middle-drag: move the view · Alt+click: ping")
     } else {
         t("Click: look · Drag: select · Right-click: send · Right-drag: line up · Wheel: zoom · Middle-drag: move the view · Alt+click: ping")
     };

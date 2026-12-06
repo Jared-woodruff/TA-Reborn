@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- TA's `+showranges`: typed in the chat, it makes holding Shift show every range of the selected
+  units and of the unit under the pointer, on the battlefield and the minimap, with either
+  interface: each weapon's reach, captioned with the weapon's name, a nuclear missile's however far
+  it goes; how far a constructor builds; sight, radar, sonar and jamming; a missile defence's cover;
+  and round the pointer, the blast a shot of the selection's weapons would make there (a nuke's, an
+  artillery shell's). As in TA it is a command, not a cheat, so multiplayer takes it too. It stays
+  on until the game is closed; `+showranges` again turns it off. `+help` and the controls reference
+  (F1) list it.
+
 ### Fixed
 - A unit told to stop slows down at its brake rate and rolls to a halt along the way it faces, as
   in TA, instead of stopping dead: tanks, kbots, amphibians, hovercraft, ships and submarines
@@ -21,6 +31,14 @@
   constructor still at it (stepping off the site to come back to it, or turning its arm to it),
   and the constructor then went on as if it were built: a Commander building a block of solar
   collectors could leave one of them out. A frame a constructor has in hand no longer un-builds.
+- With GIVE ORDERS WITH set to LEFT BUTTON (TA's original interface), the left button gives orders
+  on the minimap, as it does on the battlefield and as TA's manual has it: a left click on an
+  enemy's mark attacks it, anywhere else the selection moves there, and an order waiting for its
+  target (Attack, Patrol...) takes it there. The right button looks: a click takes the view there
+  and holding it scrolls. With nothing of yours selected the left button still looks. The
+  companion screen's map takes its clicks the same way (a left click sends, a right click looks;
+  its drags are unchanged), and its legend says so. With RIGHT BUTTON nothing changes. The
+  controls reference (F1) has the minimap's buttons as you have them set.
 
 ## 1.1.1 — 2026-12-02
 

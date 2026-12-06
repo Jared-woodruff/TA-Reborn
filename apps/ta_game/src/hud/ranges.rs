@@ -3,6 +3,11 @@
 //! up to its rim with a beam sweeping round it; a sonar's the same with pings spreading from the
 //! middle; a jammer's a dashed rim; the unit's own sight a thin dashed ring, so that what it
 //! sees, and what it senses beyond, are told apart (the colours are the sight overlay's).
+//!
+//! With TA's `+showranges` on (`Game::show_ranges`), holding Shift shows every range of the
+//! selected units and of the unit pointed at, whatever the choice of ranges says: each weapon's
+//! reach, a constructor's, its sight and sensors ([`full_ranges`]), and round the pointer the
+//! blast a shot of the selection's would make there ([`blast_ranges`]).
 
 use egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2 as EVec2};
 use glam::Vec3;
@@ -12,7 +17,7 @@ use ta_ui::i18n::{n, t, tf, upper};
 use crate::game::Game;
 
 /// What a range is of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Reach {
     /// Line of sight.
     Sight,
@@ -21,6 +26,12 @@ pub(crate) enum Reach {
     RadarJam,
     SonarJam,
     Interceptor,
+    /// A weapon's reach (the weapon type's id).
+    Weapon(usize),
+    /// How far a constructor builds, repairs and reclaims (its nanolathe's reach).
+    Build,
+    /// The blast of a weapon's shot where it lands (the weapon type's id).
+    Blast(usize),
 }
 
 /// A range of a unit type: what it is of, and how far (world units).
@@ -39,7 +50,17 @@ impl Reach {
             Reach::Sonar => Color32::from_rgb(50, 214, 198),
             Reach::RadarJam | Reach::SonarJam => Color32::from_rgb(255, 150, 66),
             Reach::Interceptor => Color32::from_rgb(255, 220, 70),
+            // (The weapons' red of the buildings' reach; the blast's the red of a mine's, Shift
+            // over one.)
+            Reach::Weapon(_) => Color32::from_rgb(255, 90, 70),
+            Reach::Build => Color32::from_rgb(110, 225, 120),
+            Reach::Blast(_) => Color32::from_rgb(230, 60, 50),
         }
+    }
+
+    /// Whether the ground it covers is shaded (a sensor's, a missile defence's), not only ringed.
+    fn shaded(self) -> bool {
+        matches!(self, Reach::Radar | Reach::Sonar | Reach::RadarJam | Reach::SonarJam | Reach::Interceptor)
     }
 
     /// Its caption on the map, translated: "RADAR 1500".
@@ -51,7 +72,25 @@ impl Reach {
             Reach::Sonar => format!("{} {r}", t(n("SONAR"))),
             Reach::RadarJam | Reach::SonarJam => upper(&tf("Jams {range}", &[("range", &r)])),
             Reach::Interceptor => upper(&tf("Missile defence {range}", &[("range", &r)])),
+            Reach::Build => format!("{} {r}", t(n("BUILD"))),
+            Reach::Weapon(_) => r,
+            Reach::Blast(_) => upper(&tf("Blast {range}", &[("range", &r)])),
         }
+    }
+}
+
+/// A range's caption on the map: a weapon's and a blast's with the weapon's name ("LIGHT LASER
+/// 300", "NUCLEAR MISSILE · BLAST 240"), the others' as [`Reach::caption`] has them.
+fn label(range: Range, weapons: &ta_sim::WeaponTypes) -> String {
+    let name = |id: usize| {
+        let w = weapons.get(id);
+        upper(if w.def.display_name.trim().is_empty() { &w.name } else { &w.def.display_name })
+    };
+    let caption = range.reach.caption(range.radius);
+    match range.reach {
+        Reach::Weapon(id) => format!("{} {caption}", name(id)),
+        Reach::Blast(id) => format!("{} · {caption}", name(id)),
+        _ => caption,
     }
 }
 
@@ -107,6 +146,56 @@ pub(crate) fn display_ranges(t: &ta_sim::UnitType, unit: Option<&ta_sim::Unit>, 
     ranges
 }
 
+/// Every range of a unit type, as TA's `+showranges` shows them with Shift held: each weapon's
+/// reach (one ring a distance; an anti-missile's the ground it protects), a constructor's reach
+/// (factories build where they stand), its sight, radar, sonar and jamming, the widest first.
+/// `unit`: as [`sensor_ranges`]'s (its own weapons too).
+pub(crate) fn full_ranges(t: &ta_sim::UnitType, unit: Option<&ta_sim::Unit>, weapons: &ta_sim::WeaponTypes) -> Vec<Range> {
+    let mut ranges = display_ranges(t, unit, weapons);
+    if !ranges.iter().any(|r| r.reach == Reach::Sight) {
+        ranges.push(Range { reach: Reach::Sight, radius: unit.map_or(t.sight, |u| u.sight(t)).to_f32() });
+    }
+    // (An anti-missile's shows as the ground it protects, above.)
+    for &id in weapon_slots(t, unit).iter().flatten() {
+        let w = weapons.get(id);
+        let radius = w.range.to_f32();
+        if !w.def.interceptor && !ranges.iter().any(|r| matches!(r.reach, Reach::Weapon(_)) && r.radius == radius) {
+            ranges.push(Range { reach: Reach::Weapon(id), radius });
+        }
+    }
+    if t.is_builder && !t.is_factory {
+        ranges.push(Range { reach: Reach::Build, radius: (t.build_distance + t.radius).to_f32() });
+    }
+    ranges.retain(|r| r.radius > 0.0);
+    ranges.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+    ranges
+}
+
+/// What a shot of `units` would cover where it lands: the blast of each of their weapons that
+/// makes one (not an anti-missile's, nor the D-gun's, which goes through what it meets; nor a
+/// pinpoint shot's), one ring a size, the widest six, widest first.
+pub(crate) fn blast_ranges<'a>(sim: &'a ta_sim::Sim, units: impl IntoIterator<Item = &'a ta_sim::Unit>) -> Vec<Range> {
+    let mut blasts: Vec<Range> = Vec::new();
+    for u in units {
+        let t = sim.unit_type(u);
+        for &id in weapon_slots(t, Some(u)).iter().flatten() {
+            let w = sim.weapon_types.get(id);
+            let radius = w.aoe_radius.to_f32();
+            if !w.def.interceptor && !w.no_explode && radius > 8.0 && !blasts.iter().any(|b| b.radius == radius) {
+                blasts.push(Range { reach: Reach::Blast(id), radius });
+            }
+        }
+    }
+    blasts.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+    blasts.truncate(6);
+    blasts
+}
+
+/// Whether TA's `+showranges` shows every range now: it is on and Shift is held.
+pub(crate) fn showing(game: &Game) -> bool {
+    game.show_ranges && game.shift_down
+}
+
 /// Whether the player's choice of ranges (`gameplay.range_overlays`, Alt+O) shows ranges of this
 /// kind: all of them, the sensors' (radar, sonar, jammers) only, or none.
 pub(crate) fn shown(mode: ta_config::RangeOverlays, reach: Reach) -> bool {
@@ -143,6 +232,9 @@ pub(crate) struct Ranged {
     /// Its weapons' reach shows too (a building's).
     pub weapons: bool,
     pub power: Power,
+    /// Every range it has shows ([`full_ranges`]: TA's `+showranges`, Shift held), whatever the
+    /// choice of ranges.
+    pub full: bool,
 }
 
 impl Ranged {
@@ -150,28 +242,56 @@ impl Ranged {
     pub(crate) fn unit<'a>(&self, game: &'a Game) -> Option<&'a ta_sim::Unit> {
         self.unit.and_then(|id| game.sim.unit(id))
     }
+
+    /// The ranges it shows: all of them with `+showranges` ([`full_ranges`]), else those the
+    /// player's choice shows ([`shown_ranges`]).
+    pub(crate) fn ranges(&self, game: &Game) -> Vec<Range> {
+        let t = game.sim.types.get(self.type_id);
+        if self.full {
+            full_ranges(t, self.unit(game), &game.sim.weapon_types)
+        } else {
+            shown_ranges(t, self.unit(game), &game.sim.weapon_types, game.range_overlays)
+        }
+    }
 }
 
 /// What shows its ranges now: the building being placed; the selected finished buildings, and
 /// units that only sense (a radar vehicle, a jammer); and `hovered`, a unit the pointer rests on,
 /// when it has sensors (the Commander's, an enemy's tower: how far they reach). The Commander
 /// and the fighters that sense a little show nothing selected: they are selected all the time.
+/// With `+showranges` and Shift held ([`showing`]), every selected unit (the first
+/// [`FULL_SELECTED`]) and the unit the pointer is on, at once, show all their ranges.
 pub(crate) fn collect(game: &Game, alpha: f32, hovered: Option<UnitId>) -> Vec<Ranged> {
-    // (The player chose to see none.)
-    if game.range_overlays == ta_config::RangeOverlays::Off {
+    let full = showing(game);
+    // (The player chose to see none, and asks for none now.)
+    if game.range_overlays == ta_config::RangeOverlays::Off && !full {
         return Vec::new();
     }
     let mut ranged: Vec<Ranged> = game
         .placement
         .as_ref()
+        .filter(|_| game.range_overlays != ta_config::RangeOverlays::Off)
         .and_then(|pl| pl.pos.map(|p| (pl.type_id, p)))
         .into_iter()
-        .map(|(type_id, at)| Ranged { type_id, unit: None, at, weapons: true, power: Power::On })
+        .map(|(type_id, at)| Ranged { type_id, unit: None, at, weapons: true, power: Power::On, full: false })
         .collect();
     let at_of = |u: &ta_sim::Unit| game.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
     // (A unit that is switched off covers nothing, and says so.)
     let power_of = |u: &ta_sim::Unit| if game.sim.sensors_active(u) { Power::On } else { Power::Off };
     let mut shown = Vec::new();
+    if full {
+        // (The unit pointed at at once, not once the pointer has rested on it; one seen, not a
+        // radar contact.)
+        let pointed = game.hovered.and_then(|h| game.sim.unit(h)).filter(|u| game.seen(u) == ta_sim::Seen::Visible);
+        let selected = game.selection.iter().take(FULL_SELECTED).filter_map(|&id| game.sim.unit(id));
+        for u in selected.chain(pointed).filter(|u| u.is_complete()) {
+            if !shown.contains(&u.id) {
+                ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: true, power: power_of(u), full: true });
+                shown.push(u.id);
+            }
+        }
+        return ranged;
+    }
     for &id in game.selection.iter().take(16) {
         let Some(u) = game.sim.unit(id).filter(|u| u.is_complete()) else { continue };
         let t = game.sim.unit_type(u);
@@ -182,7 +302,7 @@ pub(crate) fn collect(game: &Game, alpha: f32, hovered: Option<UnitId>) -> Vec<R
         // on its artillery: its weapons' reach shows when it is selected, as the mod has it.)
         let ringed = defs().any(|w| w.range_ring());
         if building || is_sensor_unit(t, Some(u)) || protects || ringed {
-            ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: building || ringed, power: power_of(u) });
+            ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: building || ringed, power: power_of(u), full: false });
             shown.push(id);
         }
     }
@@ -191,10 +311,13 @@ pub(crate) fn collect(game: &Game, alpha: f32, hovered: Option<UnitId>) -> Vec<R
         .filter(|u| u.is_complete() && hover_adds(&shown, u.id) && game.seen(u) == ta_sim::Seen::Visible)
         && !shown_ranges(game.sim.unit_type(u), Some(u), &game.sim.weapon_types, game.range_overlays).is_empty()
     {
-        ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: false, power: power_of(u) });
+        ranged.push(Ranged { type_id: u.type_id, unit: Some(u.id), at: at_of(u), weapons: false, power: power_of(u), full: false });
     }
     ranged
 }
+
+/// How many of the selected units show every range with `+showranges` (the first so many).
+pub(crate) const FULL_SELECTED: usize = 24;
 
 /// Whether the unit pointed at shows its ranges besides the selection's: unless they show already.
 /// (A selected Commander's, a fighter's, do not: pointing at one shows them, selected or not; so
@@ -207,6 +330,8 @@ fn hover_adds(shown: &[UnitId], hovered: UnitId) -> bool {
 /// it is, where a caption may stand.
 pub(super) struct Canvas<'a> {
     pub painter: &'a Painter,
+    /// The weapons a weapon's range is captioned from.
+    pub weapons: &'a ta_sim::WeaponTypes,
     pub lens: super::ground_line::Lens,
     pub ground: &'a dyn Fn(f32, f32) -> f32,
     pub free: Rect,
@@ -232,23 +357,26 @@ pub(crate) fn tint(c: Color32, a: f32) -> Color32 {
 }
 
 /// Draws `range` round `centre`: the ground it covers, shaded up to its rim, the rim, what moves in
-/// it, and its caption at the rim's upper right. Whatever its reach, only what is in view is made
-/// into points ([`super::ground_line`]): a few thousand at most.
-pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power) {
+/// it, and its caption at the rim's upper right (`captioned`: not another unit's of the same kind
+/// alike). Whatever its reach, only what is in view is made into points ([`super::ground_line`]):
+/// a few thousand at most. Its centre may be behind the eye (a building below a low camera): its
+/// rim is still drawn where it crosses the view, the shading and a radar's beam, drawn from the
+/// centre, left out.
+pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, captioned: bool) {
     use super::ground_line;
     let colour = range.reach.colour();
-    // (A unit that is off still sees: only what it senses is dimmed.)
-    let off = power == Power::Off && range.reach != Reach::Sight;
+    // (A unit that is off still sees, fires and builds: only what it senses is dimmed.)
+    let off = power == Power::Off && !matches!(range.reach, Reach::Sight | Reach::Weapon(_) | Reach::Build | Reach::Blast(_));
     let dim = if off { 0.4 } else { 1.0 };
     let at = |a: f32, r: f32| {
         let (x, z) = (centre.x + a.cos() * r, centre.z + a.sin() * r);
         c.lens.project(Vec3::new(x, (c.ground)(x, z) + 2.0, z))
     };
-    let Some(middle) = at(0.0, 0.0) else { return };
+    let middle = at(0.0, 0.0);
     let rim = ground_line::circle(&c.lens, c.ground, centre, range.radius, 2.0);
     // The ground it covers: clear in the middle, shaded towards the rim (a fan of triangles out to
-    // the rim, those reaching behind the eye left out).
-    if range.reach != Reach::Sight {
+    // the rim, those reaching behind the eye left out; none with the middle behind it).
+    if range.reach.shaded() && let Some(middle) = middle {
         const FAN: usize = 128;
         let edge = ground_line::fan(&c.lens, c.ground, centre, range.radius, 2.0, FAN);
         let mut mesh = Mesh::default();
@@ -270,7 +398,7 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power) {
     // sweeping round, a sonar's pings spreading out.
     if !off && !c.still {
         match range.reach {
-            Reach::Radar => {
+            Reach::Radar => if let Some(middle) = middle {
                 // The beam's trailing wedge, brightest at its leading edge, as bright all along its
                 // length (a pair of vertices a step, the middle's and the rim's).
                 let head = (c.clock * 0.8) % std::f32::consts::TAU;
@@ -306,6 +434,12 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power) {
                     ground_line::stroke(c.painter, &ring, Stroke::new(1.6, tint(colour, 0.55 * (1.0 - phase))));
                 }
             }
+            // A blast's ring pulsing out to its rim, as a mine's does with Shift over it.
+            Reach::Blast(_) => {
+                let phase = (c.clock * 0.8).fract();
+                let ring = ground_line::circle(&c.lens, c.ground, centre, range.radius * phase, 2.0);
+                ground_line::stroke(c.painter, &ring, Stroke::new(2.0, tint(colour, 0.86 * (1.0 - phase))));
+            }
             _ => {}
         }
     }
@@ -323,14 +457,29 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power) {
     }
     // Its caption at the rim's upper right, or, where the rim is out of the view (a radar reaches
     // further than the screen shows), beside the unit; and OFF where it covers nothing.
+    if !captioned {
+        return;
+    }
     let room = c.free.shrink(30.0);
     let on_screen = rim.iter().flat_map(|run| run.points.iter().copied()).filter(|p| room.contains(*p));
-    let anchor = on_screen.max_by(|a, b| (a.x - a.y).total_cmp(&(b.x - b.y))).unwrap_or(middle + EVec2::new(0.0, -34.0));
-    let mut text = range.reach.caption(range.radius);
+    let Some(anchor) = on_screen.max_by(|a, b| (a.x - a.y).total_cmp(&(b.x - b.y))).or(middle.map(|m| m + EVec2::new(0.0, -34.0))) else { return };
+    let mut text = label(range, c.weapons);
     if off {
         text = format!("{text} · {}", t(n("OFF")));
     }
     caption(c, anchor, &text, colour, dim);
+}
+
+/// Where a caption's plate of `size` stands, put at `min` (its top left, over its rim) in `room`:
+/// there if none of those `placed` is in the way, else below, then above, a step further each time,
+/// as far as past the minimap's plate; none where every place near it is taken.
+fn plate_place(min: Pos2, size: EVec2, room: Rect, placed: &[Rect]) -> Option<Rect> {
+    let step = size.y + 3.0;
+    let (top, bottom) = (room.top(), (room.bottom() - size.y).max(room.top()));
+    (0..25)
+        .map(|k: i32| if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) })
+        .map(|steps| Rect::from_min_size(Pos2::new(min.x, (min.y + steps as f32 * step).clamp(top, bottom)), size))
+        .find(|plate| !placed.iter().any(|other| other.intersects(*plate)))
 }
 
 /// A small plate of lettering in `colour` standing on `at`, kept in the free view.
@@ -341,16 +490,11 @@ fn caption(c: &Canvas, at: Pos2, text: &str, colour: Color32, dim: f32) {
     let room = c.free.shrink(4.0);
     min.x = min.x.clamp(room.left(), (room.right() - size.x).max(room.left()));
     min.y = min.y.clamp(room.top(), (room.bottom() - size.y).max(room.top()));
-    // (Not over another's: those of one unit's ranges can meet where they leave the view.)
+    // (Not over another's, nor the minimap's plate: those of one unit's ranges can meet where they
+    // leave the view, and with `+showranges` many units' crowd together. None where every place
+    // near it is taken: its ring is still drawn.)
     let mut placed = c.placed.borrow_mut();
-    for _ in 0..8 {
-        let plate = Rect::from_min_size(min, size);
-        if !placed.iter().any(|other| other.intersects(plate)) {
-            break;
-        }
-        min.y = (min.y + size.y + 3.0).min((room.bottom() - size.y).max(room.top()));
-    }
-    let plate = Rect::from_min_size(min, size);
+    let Some(plate) = plate_place(min, size, room, &placed) else { return };
     placed.push(plate);
     c.painter.rect_filled(plate, 3.0, Color32::from_black_alpha(175));
     c.painter.rect_stroke(plate, 3.0, Stroke::new(1.0, tint(colour, 0.55 * dim)), egui::StrokeKind::Inside);
@@ -493,7 +637,7 @@ mod tests {
         assert_eq!(reach(&sim, None), 300.0);
         assert_eq!(radar(&sim, None), [(Reach::Radar, 400.0), (Reach::Sight, 300.0)]);
         // The overlays' entry for it reads it back while it is there.
-        let entry = Ranged { type_id: com, unit: Some(id), at: Vec3::ZERO, weapons: false, power: Power::On };
+        let entry = Ranged { type_id: com, unit: Some(id), at: Vec3::ZERO, weapons: false, power: Power::On, full: false };
         assert!(entry.unit.and_then(|id| sim.unit(id)).is_some_and(|u| u.enhancements.len() == 2));
     }
 
@@ -503,6 +647,165 @@ mod tests {
         assert_eq!(Reach::Sight.caption(290.0), "SIGHT 290");
         assert_eq!(Reach::Sonar.caption(800.0), "SONAR 800");
         assert_eq!(Reach::RadarJam.caption(450.0), "JAMS 450");
+        assert_eq!(Reach::Build.caption(136.0), "BUILD 136");
+    }
+
+    /// Unit types and the weapons they carry, from FBI keys and a TDF of weapons (as [`types`]).
+    fn armoury(units: &[(&str, &str)], weapons: &str) -> (Arc<ta_data::GameData>, ta_sim::UnitTypes, ta_sim::WeaponTypes) {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("ta-ranges-armoury-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let files: Vec<(String, String)> = units
+            .iter()
+            .map(|(name, keys)| (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nObjectname={name};\nMaxDamage=100;\nSightDistance=300;\n{keys}\n}}\n")))
+            .chain([("weapons/all.tdf".to_string(), weapons.to_string())])
+            .collect();
+        for (path, text) in &files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_mod_dir(&dir, "test").unwrap();
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        std::fs::remove_dir_all(&dir).ok();
+        let types = ta_sim::UnitTypes::compile(&data, &|_| None);
+        let weapons = ta_sim::WeaponTypes::compile(&data);
+        (data, types, weapons)
+    }
+
+    const WEAPONS: &str = "[LASER]{name=Light Laser; range=330; reloadtime=1; areaofeffect=8; [DAMAGE]{default=10;}}\
+        [TWIN]{name=Twin Laser; range=330; reloadtime=1; areaofeffect=8; [DAMAGE]{default=10;}}\
+        [DGUN]{name=Disintegrator; range=250; reloadtime=1; areaofeffect=36; noexplode=1; commandfire=1; [DAMAGE]{default=10;}}\
+        [ANTI]{name=Anti Missile; range=32000; coverage=1500; interceptor=1; stockpile=1; reloadtime=1; [DAMAGE]{default=10;}}\
+        [SHELL]{name=Plasma Cannon; range=650; reloadtime=1; areaofeffect=64; [DAMAGE]{default=10;}}\
+        [NUKE]{name=Nuclear Missile; range=32000; reloadtime=1; areaofeffect=480; stockpile=1; [DAMAGE]{default=10;}}";
+
+    /// Captions keep clear of each other and of the minimap's plate: each steps below the one in
+    /// its way, then above, as far as past the plate; none where every place near it is taken.
+    #[test]
+    fn captions_step_round_each_other_and_past_the_minimap() {
+        use egui::pos2;
+        let room = Rect::from_min_max(pos2(0.0, 0.0), pos2(1600.0, 800.0));
+        let size = EVec2::new(120.0, 20.0);
+        let at = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), size);
+        // Nothing in the way: where it was put.
+        assert_eq!(plate_place(pos2(100.0, 100.0), size, room, &[]), Some(at(100.0, 100.0)));
+        // Another's there: just below it; and below that one too, just above.
+        assert_eq!(plate_place(pos2(100.0, 100.0), size, room, &[at(100.0, 100.0)]), Some(at(100.0, 123.0)));
+        assert_eq!(plate_place(pos2(100.0, 100.0), size, room, &[at(100.0, 100.0), at(100.0, 123.0)]), Some(at(100.0, 77.0)));
+        // Under the minimap's plate (as tall as the modern one): out below it.
+        let minimap = Rect::from_min_max(pos2(50.0, 0.0), pos2(400.0, 222.0));
+        let plate = plate_place(pos2(100.0, 0.0), size, room, &[minimap]).expect("a place below the minimap");
+        assert!(plate.min.y > minimap.max.y, "{plate:?}");
+        // Kept in the room at its foot.
+        assert_eq!(plate_place(pos2(100.0, 790.0), size, room, &[]), Some(at(100.0, 780.0)));
+        // Every place near it taken: none.
+        assert_eq!(plate_place(pos2(100.0, 300.0), size, room, &[room]), None);
+    }
+
+    /// A range whose centre is behind the eye (a building below a low camera) still draws its rim
+    /// where the rim crosses the view, as a weapon's plain ring does: with `+showranges` its weapons
+    /// are drawn this way too, and their rings stayed on the screen.
+    #[test]
+    fn a_rim_crossing_the_view_is_drawn_with_its_centre_behind_the_eye() {
+        use super::super::ground_line::{Lens, circle};
+        let (_, _, weapons) = armoury(&[("TOWER", "Weapon1=LASER;")], WEAPONS);
+        let laser = Reach::Weapon(weapons.by_name("LASER").unwrap().id);
+        let mut camera = ta_render::Camera::new(glam::Vec2::new(1920.0, 1080.0));
+        camera.focus = Vec3::new(4000.0, 0.0, 4000.0);
+        camera.pitch = 15f32.to_radians();
+        let lens = Lens::new(&camera, 1.0);
+        let flat = |_: f32, _: f32| 0.0;
+        let radius = 900.0;
+        // (A centre behind the eye whose rim reaches into the view.)
+        let centre = (1..120)
+            .flat_map(|k| (0..16).map(move |a| (k, a)))
+            .map(|(k, a)| {
+                let angle = a as f32 * std::f32::consts::TAU / 16.0;
+                camera.focus + Vec3::new(angle.cos(), 0.0, angle.sin()) * (k as f32 * 50.0)
+            })
+            .find(|&c| lens.project(Vec3::new(c.x, 2.0, c.z)).is_none() && !circle(&lens, &flat, c, radius, 2.0).is_empty())
+            .expect("a centre behind the eye with its rim in view");
+        let ctx = egui::Context::default();
+        // (The interface's fonts: its caption is lettered in them.)
+        crate::theme::install_compact(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1920.0, 1080.0));
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+            let canvas = Canvas { painter: ui.painter(), weapons: &weapons, lens, ground: &flat, free: screen, clock: 0.0, still: true, placed: Default::default() };
+            draw(&canvas, centre, Range { reach: laser, radius }, Power::On, true);
+        });
+        output.textures_delta.clear();
+        let lines = output.shapes.iter().filter(|s| matches!(&s.shape, Shape::Path(path) if path.points.len() > 1)).count();
+        assert!(lines > 0, "the rim in view is drawn: {} shapes", output.shapes.len());
+    }
+
+    /// TA's +showranges shows every range a unit has: each weapon's reach (one ring a distance;
+    /// an anti-missile's the ground it protects, a nuclear missile's too however far), how far a
+    /// constructor builds (not a factory: it builds where it stands), its sight and its sensors,
+    /// the widest first. Whatever the choice of ranges, which shows the Commander's radar alone.
+    #[test]
+    fn showranges_lists_every_range_of_a_unit() {
+        let (_, yard, weapons) = armoury(
+            &[
+                ("COM", "RadarDistance=700; WorkerTime=100; Builder=1; BuildDistance=120; CanMove=1; MaxVelocity=1; Weapon1=LASER; Weapon2=DGUN; Weapon3=ANTI;"),
+                ("TANK", "CanMove=1; MaxVelocity=2; Weapon1=LASER; Weapon2=TWIN;"),
+                ("NANO", "WorkerTime=200; Builder=1; BuildDistance=400;"),
+                ("SILO", "Weapon1=NUKE;"),
+            ],
+            WEAPONS,
+        );
+        let id = |name: &str| weapons.by_name(name).unwrap().id;
+        let ranges = |name: &str| full_ranges(yard.by_name(name).unwrap(), None, &weapons).into_iter().map(|r| (r.reach, r.radius)).collect::<Vec<_>>();
+        let com = yard.by_name("COM").unwrap();
+        let build = (com.build_distance + com.radius).to_f32();
+        assert!(build > 120.0, "its reach and its size: {build}");
+        let mut expected = vec![(Reach::Interceptor, 1500.0), (Reach::Radar, 700.0), (Reach::Weapon(id("LASER")), 330.0), (Reach::Sight, 300.0), (Reach::Weapon(id("DGUN")), 250.0), (Reach::Build, build)];
+        expected.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(ranges("COM"), expected);
+        assert_eq!(ranges("TANK"), [(Reach::Weapon(id("LASER")), 330.0), (Reach::Sight, 300.0)], "two weapons of a reach, one ring");
+        let nano = yard.by_name("NANO").unwrap();
+        assert!(!nano.is_factory && nano.is_builder);
+        assert_eq!(ranges("NANO"), [(Reach::Build, (nano.build_distance + nano.radius).to_f32()), (Reach::Sight, 300.0)]);
+        assert_eq!(ranges("SILO"), [(Reach::Weapon(id("NUKE")), 32000.0), (Reach::Sight, 300.0)]);
+        // The choice of ranges alone shows the Commander's radar and missile defence, not its guns.
+        let chosen = shown_ranges(com, None, &weapons, ta_config::RangeOverlays::All).into_iter().map(|r| r.reach).collect::<Vec<_>>();
+        assert_eq!(chosen, [Reach::Interceptor, Reach::Radar, Reach::Sight]);
+        // Captions by the weapon's name.
+        assert_eq!(label(Range { reach: Reach::Weapon(id("LASER")), radius: 330.0 }, &weapons), "LIGHT LASER 330");
+        assert_eq!(label(Range { reach: Reach::Blast(id("NUKE")), radius: 240.0 }, &weapons), "NUCLEAR MISSILE · BLAST 240");
+        assert_eq!(label(Range { reach: Reach::Radar, radius: 700.0 }, &weapons), "RADAR 700");
+    }
+
+    /// Round the pointer, the blast a shot of the selection's would make there: each weapon's
+    /// that makes one, one ring a size, the widest first; not a pinpoint laser's, nor the
+    /// D-gun's (it goes through what it meets), nor an anti-missile's.
+    #[test]
+    fn showranges_rings_the_blasts_of_the_selections_weapons() {
+        let (data, yard, _) = armoury(
+            &[
+                ("COM", "WorkerTime=100; Builder=1; CanMove=1; MaxVelocity=1; Weapon1=LASER; Weapon2=DGUN; Weapon3=ANTI;"),
+                ("ART", "CanMove=1; MaxVelocity=1; Weapon1=SHELL;"),
+                ("ART2", "CanMove=1; MaxVelocity=1; Weapon1=SHELL; Weapon2=LASER;"),
+                ("SILO", "Weapon1=NUKE;"),
+            ],
+            WEAPONS,
+        );
+        let types = Arc::new(yard);
+        let cells = 64u32;
+        let n = (cells * cells) as usize;
+        let map = ta_formats::tnt::TntMap { width: cells, height: cells, sea_level: 0, heights: vec![60; n], features: vec![ta_formats::tnt::FEATURE_NONE; n], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+        let players: Vec<ta_sim::PlayerSetup> = (0..2).map(|color| ta_sim::PlayerSetup { side: "ARM".into(), color, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::from_int(1000), energy: ta_sim::Fx::from_int(1000), ai: false }).collect();
+        let mut sim = ta_sim::Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
+        let mut spawn = |name: &str, x: i64| {
+            let kind = sim.types.id(name).unwrap();
+            sim.spawn_unit(kind, 0, ta_sim::FxVec3::from_ints(x, 60, 300), 0, true).unwrap()
+        };
+        let (com, art, art2, silo) = (spawn("COM", 200), spawn("ART", 300), spawn("ART2", 400), spawn("SILO", 600));
+        let id = |name: &str| sim.weapon_types.by_name(name).unwrap().id;
+        let blasts = |units: &[UnitId]| blast_ranges(&sim, units.iter().filter_map(|&u| sim.unit(u))).into_iter().map(|r| (r.reach, r.radius)).collect::<Vec<_>>();
+        assert!(blasts(&[com]).is_empty(), "a laser's pinpoint, the D-gun's path, an anti-missile: no blast");
+        assert_eq!(blasts(&[art, art2]), [(Reach::Blast(id("SHELL")), 32.0)], "one ring a size");
+        assert_eq!(blasts(&[com, art, silo]), [(Reach::Blast(id("NUKE")), 240.0), (Reach::Blast(id("SHELL")), 32.0)], "the widest first");
     }
 
     #[test]
