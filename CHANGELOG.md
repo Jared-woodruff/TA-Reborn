@@ -51,6 +51,19 @@
   companion screen's map takes its clicks the same way (a left click sends, a right click looks;
   its drags are unchanged), and its legend says so. With RIGHT BUTTON nothing changes. The
   controls reference (F1) has the minimap's buttons as you have them set.
+- Gunships (the Brawler, the Rapier, and mods' aircraft that hover to attack) strafe round what
+  they fire on, as TA's do, instead of hanging still in the air and only turning (issue #185).
+  They slide from point to point of a circle round their target, a little inside where an attack
+  order brings them in, now on round one way and now back the other, their noses kept on it so
+  that their guns keep firing. They strafe on an attack order, when they stop to fight on a patrol
+  or an attack-move, when guarding (back at their ward's side when they stray, still firing), and
+  when firing at will with nothing to do; told to hold their position, they hover where they are,
+  as before. A gunship also comes in no farther out than it can see its target, so that one whose
+  weapons reach past its sight (the Rapier: rockets reaching 450 px, eyes 350) doesn't lose sight
+  of it.
+- Air Repair Pads show their nanolathe spray while they mend an aircraft on their deck (issue
+  #189), from the two beams TA's pad scripts name for it, by turns; the spray stops once the
+  aircraft is mended or the pad is switched off.
 
 ## 1.1.1 — 2026-12-02
 

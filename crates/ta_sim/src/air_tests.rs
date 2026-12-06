@@ -945,6 +945,75 @@ fn a_pad_mends_the_aircraft_on_its_deck_not_those_parked_beside_it() {
     assert_eq!(sim.unit(beside).unwrap().health, Fx::from_int(500), "the one parked beside it is not");
 }
 
+/// A pad mending an aircraft on its deck names it (`Unit::mending`), for its nano spray, and is
+/// asked where the spray leaves from, as a builder at work is: TA's pads' scripts answer
+/// `QueryNanoPiece` with one beam and then the other. Nothing worn on its deck, or mended, it
+/// sprays nothing; switched off, nothing.
+#[test]
+fn a_pad_sprays_the_aircraft_it_mends_from_the_beams_its_script_names() {
+    use crate::defs::{ModelDef, PieceDef};
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = airfield();
+    slow_repairs(&mut sim);
+    let kind = sim.types.id("PAD").unwrap();
+    {
+        let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        let names: Vec<String> = ["base", "beam1", "beam2"].map(String::from).to_vec();
+        let pieces = names.iter().map(|name| PieceDef { name: name.clone(), parent: None, offset: FxVec3::from_ints(0, 10, 0), top: Fx::from_int(4) }).collect();
+        t.model = Arc::new(ModelDef { pieces, height: Fx::from_int(20), reach: Fx::from_int(30) });
+        // QueryNanoPiece(piece): piece = beam1 + s; s = !s.
+        let code = vec![op::PUSH_STATIC, 0, op::PUSH_CONSTANT, 1, op::ADD, op::POP_LOCAL, 0, op::PUSH_STATIC, 0, op::LOGICAL_NOT, op::POP_STATIC, 0, op::PUSH_CONSTANT, 0, op::RETURN];
+        let script = CobScript { pieces: names.clone(), static_var_count: 1, functions: vec![CobFunction { name: "QueryNanoPiece".into(), offset: 0 }], code, ..Default::default() };
+        t.script = Some(Arc::new(crate::cob::CobProgram::new(script, &names)));
+        t.callins.query_nano_piece = true;
+        t.def.on_offable = true;
+        t.def.activate_when_built = true;
+    }
+    let pad = put(&mut sim, "PAD", 0, 100);
+    let fighter = on_patrol(&mut sim, 900, 400);
+    let (mut sprayed, mut beams) = (0, std::collections::BTreeSet::new());
+    for _ in 0..900 {
+        sim.step(&[]);
+        let (p, f) = (sim.unit(pad).unwrap(), sim.unit(fighter).unwrap());
+        if let Some(patient) = p.mending {
+            assert!(patient == fighter && on_deck(&sim, fighter, pad) && !mended(f), "it sprays the worn fighter on its deck alone");
+            sprayed += 1;
+            beams.extend(p.nano_piece);
+        }
+        if mended(f) {
+            break;
+        }
+    }
+    assert!(mended(sim.unit(fighter).unwrap()) && sprayed > 30, "mended on the pad, sprayed as it was: {sprayed} ticks");
+    assert_eq!(beams.into_iter().collect::<Vec<_>>(), [1, 2], "its spray leaves from one beam and then the other");
+    for _ in 0..6 {
+        sim.step(&[]);
+    }
+    let p = sim.unit(pad).unwrap();
+    assert!(p.mending.is_none() && p.nano_piece.is_none(), "mended, it sprays no more");
+    // Switched off with a worn aircraft on its deck, it sprays nothing.
+    let parked = put(&mut sim, "FIGHTER", 0, 100);
+    {
+        let u = sim.unit_mut(parked).unwrap();
+        u.health = Fx::from_int(500);
+        u.landed = true;
+        u.air_pad = Some((pad, None));
+    }
+    sim.grid.rebuild(sim.units.iter().flatten());
+    let t = sim.types.get(kind).clone();
+    for _ in 0..5 {
+        sim.tick += 1;
+        sim.update_air_base(pad, &t);
+    }
+    assert_eq!(sim.unit(pad).unwrap().mending, Some(parked), "switched on, it sprays the one on its deck");
+    sim.unit_mut(pad).unwrap().activated = false;
+    for _ in 0..5 {
+        sim.tick += 1;
+        sim.update_air_base(pad, &t);
+    }
+    assert_eq!(sim.unit(pad).unwrap().mending, None, "switched off, nothing");
+}
+
 /// A new order calls a repair trip off: the deck given up, the order carried out. An order
 /// queued after those it holds does not.
 #[test]
@@ -1025,4 +1094,192 @@ fn a_slow_braking_plane_sent_onto_a_pad_lands_on_it() {
     println!("it came to a stop {:.0} px past the pad's middle", beyond.to_f32());
     assert!(beyond > Fx::from_int(32 + 24), "it stops beyond the reach of the pad an idle aircraft has: {beyond:?}");
     assert!(decked && mended(sim.unit(plane).unwrap()), "it lands on the pad and is mended: {:?}", sim.unit(plane).unwrap().pos);
+}
+
+// ---- Gunships strafing ----------------------------------------------------------------------
+
+/// What a gunship did over a stretch of ticks round a target at `tp`: its least and greatest
+/// distance from it, how far it went, how many ticks its nose was on it (within `tolerance`), the
+/// shots it fired, and how often it turned back round it (the way it goes round it changing).
+#[derive(Debug, Default)]
+struct Strafing {
+    nearest: i64,
+    farthest: i64,
+    travelled: i64,
+    facing: u32,
+    ticks: u32,
+    shots: u32,
+    turns: u32,
+    least: (i64, i64),
+    most: (i64, i64),
+}
+
+fn watch_strafing(sim: &mut Sim, gunship: UnitId, target: UnitId, ticks: u32, tolerance: i32) -> Strafing {
+    let mut seen = Strafing { nearest: i64::MAX, least: (i64::MAX, i64::MAX), most: (i64::MIN, i64::MIN), ..Default::default() };
+    let mut last = sim.unit(gunship).unwrap().pos;
+    let mut going = 0i64;
+    for _ in 0..ticks {
+        sim.step(&[]);
+        seen.shots += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gunship)).count() as u32;
+        let (u, tp) = (sim.unit(gunship).unwrap(), sim.unit(target).unwrap().pos);
+        let from = (u.pos - tp).xz();
+        let d = from.length_xz().to_int();
+        (seen.nearest, seen.farthest) = (seen.nearest.min(d), seen.farthest.max(d));
+        seen.least = (seen.least.0.min(u.pos.x.to_int()), seen.least.1.min(u.pos.z.to_int()));
+        seen.most = (seen.most.0.max(u.pos.x.to_int()), seen.most.1.max(u.pos.z.to_int()));
+        seen.travelled += (u.pos - last).length_xz().to_int();
+        seen.facing += u32::from(crate::fixed::wrap_angle(crate::fixed::heading_of(-from) - u.heading).abs() <= tolerance);
+        seen.ticks += 1;
+        // (Round it anticlockwise or clockwise seen from above, by the turn from its last place.)
+        let before = (last - tp).xz();
+        let round = (before.x * from.z - before.z * from.x).0.signum();
+        if round != 0 && going != 0 && round != going && (u.pos - last).length_xz() > Fx::ONE {
+            seen.turns += 1;
+        }
+        if round != 0 && (u.pos - last).length_xz() > Fx::ONE {
+            going = round;
+        }
+        last = u.pos;
+    }
+    seen
+}
+
+/// TA's gunships (`HoverAttack`: the Brawler, the Rapier) don't hang still over what they attack:
+/// they slide round it, their noses on it, now one way and now back the other, about as far out
+/// as they attack from (issue #185: hanging still, they only turned).
+#[test]
+fn a_gunship_strafes_round_what_it_attacks_its_nose_on_it() {
+    let mut sim = airfield();
+    let gunship = put(&mut sim, "GUNSHIP", 0, 300);
+    sim.unit_mut(gunship).unwrap().pos.y = Fx::from_int(140);
+    let target = put(&mut sim, "TANK", 1, 700);
+    sim.step(&[Command::Order { player: 0, units: vec![gunship], order: Order::Attack(Target::Unit(target)), queue: false }]);
+    // (It closes in first: 400 px off, its gun reaching 300.)
+    for _ in 0..90 {
+        sim.step(&[]);
+        if sim.unit(gunship).unwrap().strafe.is_some() { break; }
+    }
+    assert!(sim.unit(gunship).unwrap().strafe.is_some(), "within reach, it strafes");
+    let seen = watch_strafing(&mut sim, gunship, target, 900, 1000);
+    println!("{seen:?}");
+    // FIXED reaches 300: its circle lies at 255 (nine tenths, less 15), its legs inside it.
+    assert!(seen.farthest <= 300 && seen.nearest >= 180, "within reach all the while, and not over it: {seen:?}");
+    assert!(seen.travelled > 2000 && seen.most.0 - seen.least.0 > 250 && seen.most.1 - seen.least.1 > 250, "it keeps sliding round it, not hanging still: {seen:?}");
+    assert!(seen.turns >= 2, "now one way round it, now back the other: {seen:?}");
+    assert!(seen.facing * 10 >= seen.ticks * 9, "its fixed gun kept on it: {seen:?}");
+    assert!(seen.shots >= 100, "firing as it goes: {seen:?}");
+    let u = sim.unit(gunship).unwrap();
+    assert!(matches!(u.orders.front(), Some(Order::Attack(_))) && !u.landed, "still on its attack");
+    // The same game copied plays on the same.
+    let mut copy = sim.clone();
+    for _ in 0..120 {
+        sim.step(&[]);
+        copy.step(&[]);
+    }
+    assert_eq!(sim.checksum(), copy.checksum(), "strafing is deterministic");
+    assert_eq!(sim.unit(gunship).unwrap().pos, copy.unit(gunship).unwrap().pos);
+}
+
+/// With nothing to do a gunship firing at will strafes what comes within its reach; told to hold
+/// its position, it hovers where it is and turns to fire, as before. A gunship with no target
+/// gives its strafe up.
+#[test]
+fn an_idle_gunship_strafes_unless_it_holds_its_position() {
+    let mut sim = airfield();
+    let free = put(&mut sim, "GUNSHIP", 0, 300);
+    let held = put(&mut sim, "GUNSHIP", 0, 300);
+    for (id, z) in [(free, 300), (held, 700)] {
+        let u = sim.unit_mut(id).unwrap();
+        u.pos = FxVec3::from_ints(300, 140, z);
+        u.landed = false;
+    }
+    sim.unit_mut(held).unwrap().move_state = 0;
+    let near_free = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(520, 60, 300), 0, true).unwrap();
+    let near_held = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(520, 60, 700), 0, true).unwrap();
+    let start = sim.unit(held).unwrap().pos;
+    let free_seen = watch_strafing(&mut sim, free, near_free, 600, 1000);
+    let u = sim.unit(held).unwrap();
+    println!("free: {free_seen:?}; held moved {:?}", (u.pos - start).length_xz());
+    assert!(free_seen.travelled > 1000 && free_seen.farthest <= 300 && free_seen.shots >= 50, "the free one strafes and fires: {free_seen:?}");
+    assert!((u.pos - start).length_xz() < Fx::from_int(4) && u.strafe.is_none(), "the one holding its position hovers: {:?}", u.pos);
+    assert!(crate::fixed::wrap_angle(crate::fixed::heading_of(sim.unit(near_held).unwrap().pos - u.pos) - u.heading).abs() <= 1000, "turned to fire");
+    // Its targets gone, it gives its strafe up, comes to a stop and lands in time.
+    sim.remove_unit(near_free);
+    sim.remove_unit(near_held);
+    for _ in 0..240 { sim.step(&[]); }
+    let u = sim.unit(free).unwrap();
+    assert!(u.strafe.is_none() && u.speed.is_zero() && u.landed, "{:?}", (u.strafe, u.speed, u.landed));
+}
+
+/// On an attack-move a gunship stopped to fight strafes round what it fights, and once that is
+/// gone goes on to where it was sent.
+#[test]
+fn a_gunship_on_an_attack_move_strafes_while_it_fights_and_goes_on() {
+    let mut sim = airfield();
+    let gunship = put(&mut sim, "GUNSHIP", 0, 100);
+    sim.unit_mut(gunship).unwrap().pos.y = Fx::from_int(140);
+    let enemy = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(450, 60, 450), 0, true).unwrap();
+    let dest = FxVec3::from_ints(900, 60, 300);
+    sim.step(&[Command::Order { player: 0, units: vec![gunship], order: Order::Fight(dest), queue: false }]);
+    for _ in 0..150 {
+        sim.step(&[]);
+        if sim.unit(gunship).unwrap().strafe.is_some() { break; }
+    }
+    assert!(sim.unit(gunship).unwrap().strafe.is_some(), "it stops to fight, strafing");
+    let seen = watch_strafing(&mut sim, gunship, enemy, 450, 1000);
+    println!("{seen:?}");
+    assert!(seen.travelled > 800 && seen.farthest <= 310 && seen.shots >= 40, "{seen:?}");
+    assert!(matches!(sim.unit(gunship).unwrap().orders.front(), Some(Order::Fight(_))), "still on its way");
+    sim.remove_unit(enemy);
+    for _ in 0..450 {
+        sim.step(&[]);
+        if sim.unit(gunship).unwrap().orders.is_empty() { break; }
+    }
+    let u = sim.unit(gunship).unwrap();
+    assert!(u.orders.is_empty() && u.pos.within_xz(dest, Fx::from_int(64)) && u.strafe.is_none(), "it goes on to where it was sent: {:?}", u.pos);
+}
+
+/// A gunship strafing what stands by the map's corner keeps its legs inside the map.
+#[test]
+fn a_gunship_strafing_by_the_edge_keeps_inside_the_map() {
+    let mut sim = airfield();
+    let gunship = put(&mut sim, "GUNSHIP", 0, 300);
+    sim.unit_mut(gunship).unwrap().pos.y = Fx::from_int(140);
+    let target = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(40, 60, 40), 0, true).unwrap();
+    sim.step(&[Command::Order { player: 0, units: vec![gunship], order: Order::Attack(Target::Unit(target)), queue: false }]);
+    for _ in 0..90 { sim.step(&[]); }
+    let seen = watch_strafing(&mut sim, gunship, target, 600, 1000);
+    println!("{seen:?}");
+    let (w, h) = sim.world.size_px();
+    assert!(seen.least.0 >= 30 && seen.least.1 >= 30 && seen.most.0 <= w.to_int() - 30 && seen.most.1 <= h.to_int() - 30, "inside the map: {seen:?}");
+    assert!(seen.travelled > 600 && seen.farthest <= 300 && seen.shots >= 50, "strafing and firing still: {seen:?}");
+}
+
+/// A gunship guarding strafes what it fires on by its ward's side: drawn back to it as it strays,
+/// it keeps its nose on its target and goes on firing.
+#[test]
+fn a_guarding_gunship_strafes_by_its_ward_and_keeps_firing() {
+    let mut sim = airfield();
+    let ward = put(&mut sim, "TANK", 0, 300);
+    let gunship = put(&mut sim, "GUNSHIP", 0, 260);
+    sim.unit_mut(gunship).unwrap().pos.y = Fx::from_int(140);
+    let enemy = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(520, 60, 300), 0, true).unwrap();
+    sim.step(&[Command::Order { player: 0, units: vec![gunship], order: Order::Guard(ward), queue: false }]);
+    let (mut farthest, mut last) = (Fx::ZERO, sim.unit(gunship).unwrap().pos);
+    let seen = {
+        let mut seen = Strafing::default();
+        for _ in 0..600 {
+            sim.step(&[]);
+            seen.shots += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gunship)).count() as u32;
+            let u = sim.unit(gunship).unwrap();
+            farthest = farthest.max((u.pos - sim.unit(ward).unwrap().pos).length_xz());
+            seen.travelled += (u.pos - last).length_xz().to_int();
+            last = u.pos;
+        }
+        seen
+    };
+    println!("{seen:?}, farthest from its ward {farthest:?}");
+    assert!(farthest < Fx::from_int(160), "by its ward: {farthest:?}");
+    assert!(seen.travelled > 500 && seen.shots >= 80, "strafing and firing: {seen:?}");
+    assert!(matches!(sim.unit(gunship).unwrap().orders.front(), Some(Order::Guard(w)) if *w == ward) && sim.unit(enemy).is_some());
 }

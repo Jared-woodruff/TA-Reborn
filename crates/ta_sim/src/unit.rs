@@ -228,6 +228,19 @@ pub struct Drift {
     pub side: i8,
 }
 
+/// A gunship's strafe round what it fires on, its nose kept on it (`sim/strafe.rs`): the leg it
+/// slides along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strafe {
+    /// What it strafes round.
+    pub target: Target,
+    /// Where the leg ends: a heading from what it strafes round (on its circle round it).
+    pub bearing: i32,
+    /// The way it goes along the leg (a heading): on to the next, it keeps the part of its speed
+    /// that lies along the new way.
+    pub way: i32,
+}
+
 /// A unit made by a factory with ways out (`UnitType::exits`, Supreme Commander's roll-off
 /// points): the way it is built facing and leaves by, and once it is let go its way on the
 /// factory's floor.
@@ -473,6 +486,9 @@ pub struct Unit {
     /// reserved (`air_pad`): its orders wait until it is mended there, or the deck is lost or
     /// switched off (`Sim::start_repair_trip`).
     pub repair_trip: bool,
+    /// A repair pad or carrier at work: the aircraft on its deck it is mending (the first, where
+    /// it mends more than one), that its nano spray goes to (`Sim::update_air_base`).
+    pub mending: Option<UnitId>,
     /// Aircraft: flying an attack pass (no braking at the pass goal).
     pub air_pass: bool,
     /// Aircraft: ticks without anything to do (landing starts after a short delay).
@@ -490,6 +506,8 @@ pub struct Unit {
     pub orbit: Option<FxVec3>,
     /// A construction aircraft at work: its sway round what it builds (`Sim::drift_round`).
     pub drift: Option<Drift>,
+    /// A gunship firing on what it holds over: its strafe round it (`sim/strafe.rs`).
+    pub strafe: Option<Strafe>,
     /// Capture progress 0..=1 accumulated by enemy capturers, and the work behind it (out of
     /// the cost a capture takes, see `Sim::update_capture_order`).
     pub capture_progress: Fx,
@@ -600,7 +618,8 @@ pub struct Unit {
     pub move_rate: u8,
     /// What the script was last told the unit moves over (`SetSFXoccupy`; 255 not yet).
     pub sfx_occupy: u8,
-    /// Builders: the COB piece the nano spray leaves from, as the script last answered.
+    /// Builders, and repair pads at work (`mending`): the COB piece the nano spray leaves from,
+    /// as the script last answered.
     pub nano_piece: Option<u32>,
     /// The random numbers its script draws (its own, from the game's seed and its id: a
     /// script's draws don't depend on any other unit's, so the scripts can run all at once).
@@ -699,6 +718,7 @@ impl Unit {
             landed: false,
             air_pad: None,
             repair_trip: false,
+            mending: None,
             air_pass: false,
             idle_ticks: 0,
             pass_ticks: 0,
@@ -706,6 +726,7 @@ impl Unit {
             fan: 0,
             orbit: None,
             drift: None,
+            strafe: None,
             capture_progress: Fx::ZERO,
             capture_work: 0,
             cloak_on: false,

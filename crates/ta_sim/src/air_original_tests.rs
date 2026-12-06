@@ -262,3 +262,66 @@ fn original_carriers_use_both_authored_decks_and_carry_parked_aircraft() {
         for &id in &planes { assert!(sim.unit(id).unwrap().landed && sim.unit(id).unwrap().pos.within_xz(sim.unit(carrier).unwrap().pos, Fx::from_int(100))); }
     }
 }
+
+/// Two sides on a flat field: player 0 (`side0`) and player 1 (`side1`), each with the field's
+/// resources.
+pub(super) fn battlefield(data: &Arc<ta_data::GameData>, types: &Arc<UnitTypes>, side0: &str, side1: &str) -> Sim {
+    let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, heights: vec![60; 128 * 128], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 128], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+    let players = [
+        PlayerSetup { side: side0.into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false },
+        PlayerSetup { side: side1.into(), color: 1, start: FxVec3::from_ints(1800, 60, 1800), metal: Fx::ZERO, energy: Fx::ZERO, ai: false },
+    ];
+    let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+    for p in 0..2 {
+        sim.players[p].endless = true;
+        sim.set_starting_resources(p as u8, Fx::from_int(100000), Fx::from_int(100000));
+    }
+    sim
+}
+
+/// TA's gunships, the Brawler and the Rapier, sent at a construction vehicle (kept alive) they
+/// see with their own eyes alone, at the edge of their sight: they strafe round it, their noses
+/// on it, within reach and in sight of it, firing all the while (issue #185: they hung still,
+/// turning).
+#[test]
+fn original_gunships_strafe_round_what_they_attack() {
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    for (gunship, side, target, other) in [("ARMBRAWL", "ARM", "CORCV", "CORE"), ("CORAPE", "CORE", "ARMCV", "ARM")] {
+        let (Some(kind), Some(prey)) = (types.id(gunship), types.id(target)) else { continue };
+        let mut sim = battlefield(data, types, side, other);
+        sim.players[1].cheats.invulnerable = true;
+        let g = sim.spawn_airborne(kind, 0, FxVec3::from_ints(755, 0, 1000), 16384, None).unwrap();
+        let v = sim.spawn_unit(prey, 1, FxVec3::from_ints(1100, 60, 1000), 0, true).unwrap();
+        sim.unit_mut(v).unwrap().fire_state = 0;
+        sim.step(&[Command::Order { player: 0, units: vec![g], order: Order::Attack(crate::Target::Unit(v)), queue: false }]);
+        let mut came = None;
+        for tick in 0..300 {
+            sim.step(&[]);
+            if sim.unit(g).unwrap().strafe.is_some() { came = Some(tick); break; }
+        }
+        let u = sim.unit(g).unwrap();
+        assert!(came.is_some(), "{gunship} closes in and strafes: at {:?}, orders {:?}", u.pos, u.orders);
+        let t = types.get(kind);
+        let weapon = sim.weapon_types.get(t.weapons[0].unwrap()).clone();
+        let (mut nearest, mut farthest, mut travelled, mut facing, mut shots, mut last) = (Fx::MAX, Fx::ZERO, Fx::ZERO, 0, 0, u.pos);
+        let ticks = 900;
+        for _ in 0..ticks {
+            sim.step(&[]);
+            shots += sim.take_events().iter().filter(|e| matches!(e, crate::SimEvent::WeaponFired { unit, .. } if *unit == g)).count();
+            let (u, tp) = (sim.unit(g).unwrap(), sim.unit(v).unwrap().pos);
+            let d = (u.pos - tp).length_xz();
+            (nearest, farthest) = (nearest.min(d), farthest.max(d));
+            travelled += (u.pos - last).length_xz();
+            last = u.pos;
+            facing += u32::from(crate::fixed::wrap_angle(crate::fixed::heading_of(tp - u.pos) - u.heading).abs() <= weapon.tolerance);
+        }
+        let u = sim.unit(g).unwrap();
+        println!("{gunship}: {:.0}-{:.0} px from its target (reach {:.0}, sight {:.0}), {:.0} px flown in 30 s, nose on it {facing}/{ticks} ticks, {shots} shots",
+            nearest.to_f32(), farthest.to_f32(), weapon.range.to_f32(), u.sight(t).to_f32(), travelled.to_f32());
+        assert!(matches!(u.orders.front(), Some(Order::Attack(_))), "{gunship} still attacking: {:?}", u.orders);
+        assert!(farthest <= weapon.range && farthest <= u.sight(t) && nearest >= weapon.range / 3, "{gunship} within reach and sight, not over it");
+        assert!(travelled > Fx::from_int(1500), "{gunship} keeps strafing: {travelled:?}");
+        assert!(facing * 10 >= ticks * 8, "{gunship} keeps its nose on it: {facing}");
+        assert!(shots >= 20, "{gunship} fires: {shots}");
+    }
+}
