@@ -359,7 +359,9 @@ pub(crate) fn tint(c: Color32, a: f32) -> Color32 {
 /// Draws `range` round `centre`: the ground it covers, shaded up to its rim, the rim, what moves in
 /// it, and its caption at the rim's upper right (`captioned`: not another unit's of the same kind
 /// alike). Whatever its reach, only what is in view is made into points ([`super::ground_line`]):
-/// a few thousand at most.
+/// a few thousand at most. Its centre may be behind the eye (a building below a low camera): its
+/// rim is still drawn where it crosses the view, the shading and a radar's beam, drawn from the
+/// centre, left out.
 pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, captioned: bool) {
     use super::ground_line;
     let colour = range.reach.colour();
@@ -370,11 +372,11 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
         let (x, z) = (centre.x + a.cos() * r, centre.z + a.sin() * r);
         c.lens.project(Vec3::new(x, (c.ground)(x, z) + 2.0, z))
     };
-    let Some(middle) = at(0.0, 0.0) else { return };
+    let middle = at(0.0, 0.0);
     let rim = ground_line::circle(&c.lens, c.ground, centre, range.radius, 2.0);
     // The ground it covers: clear in the middle, shaded towards the rim (a fan of triangles out to
-    // the rim, those reaching behind the eye left out).
-    if range.reach.shaded() {
+    // the rim, those reaching behind the eye left out; none with the middle behind it).
+    if range.reach.shaded() && let Some(middle) = middle {
         const FAN: usize = 128;
         let edge = ground_line::fan(&c.lens, c.ground, centre, range.radius, 2.0, FAN);
         let mut mesh = Mesh::default();
@@ -396,7 +398,7 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
     // sweeping round, a sonar's pings spreading out.
     if !off && !c.still {
         match range.reach {
-            Reach::Radar => {
+            Reach::Radar => if let Some(middle) = middle {
                 // The beam's trailing wedge, brightest at its leading edge, as bright all along its
                 // length (a pair of vertices a step, the middle's and the rim's).
                 let head = (c.clock * 0.8) % std::f32::consts::TAU;
@@ -460,7 +462,7 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
     }
     let room = c.free.shrink(30.0);
     let on_screen = rim.iter().flat_map(|run| run.points.iter().copied()).filter(|p| room.contains(*p));
-    let anchor = on_screen.max_by(|a, b| (a.x - a.y).total_cmp(&(b.x - b.y))).unwrap_or(middle + EVec2::new(0.0, -34.0));
+    let Some(anchor) = on_screen.max_by(|a, b| (a.x - a.y).total_cmp(&(b.x - b.y))).or(middle.map(|m| m + EVec2::new(0.0, -34.0))) else { return };
     let mut text = label(range, c.weapons);
     if off {
         text = format!("{text} · {}", t(n("OFF")));
@@ -699,6 +701,42 @@ mod tests {
         assert_eq!(plate_place(pos2(100.0, 790.0), size, room, &[]), Some(at(100.0, 780.0)));
         // Every place near it taken: none.
         assert_eq!(plate_place(pos2(100.0, 300.0), size, room, &[room]), None);
+    }
+
+    /// A range whose centre is behind the eye (a building below a low camera) still draws its rim
+    /// where the rim crosses the view, as a weapon's plain ring does: with `+showranges` its weapons
+    /// are drawn this way too, and their rings stayed on the screen.
+    #[test]
+    fn a_rim_crossing_the_view_is_drawn_with_its_centre_behind_the_eye() {
+        use super::super::ground_line::{Lens, circle};
+        let (_, _, weapons) = armoury(&[("TOWER", "Weapon1=LASER;")], WEAPONS);
+        let laser = Reach::Weapon(weapons.by_name("LASER").unwrap().id);
+        let mut camera = ta_render::Camera::new(glam::Vec2::new(1920.0, 1080.0));
+        camera.focus = Vec3::new(4000.0, 0.0, 4000.0);
+        camera.pitch = 15f32.to_radians();
+        let lens = Lens::new(&camera, 1.0);
+        let flat = |_: f32, _: f32| 0.0;
+        let radius = 900.0;
+        // (A centre behind the eye whose rim reaches into the view.)
+        let centre = (1..120)
+            .flat_map(|k| (0..16).map(move |a| (k, a)))
+            .map(|(k, a)| {
+                let angle = a as f32 * std::f32::consts::TAU / 16.0;
+                camera.focus + Vec3::new(angle.cos(), 0.0, angle.sin()) * (k as f32 * 50.0)
+            })
+            .find(|&c| lens.project(Vec3::new(c.x, 2.0, c.z)).is_none() && !circle(&lens, &flat, c, radius, 2.0).is_empty())
+            .expect("a centre behind the eye with its rim in view");
+        let ctx = egui::Context::default();
+        // (The interface's fonts: its caption is lettered in them.)
+        crate::theme::install_compact(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1920.0, 1080.0));
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+            let canvas = Canvas { painter: ui.painter(), weapons: &weapons, lens, ground: &flat, free: screen, clock: 0.0, still: true, placed: Default::default() };
+            draw(&canvas, centre, Range { reach: laser, radius }, Power::On, true);
+        });
+        output.textures_delta.clear();
+        let lines = output.shapes.iter().filter(|s| matches!(&s.shape, Shape::Path(path) if path.points.len() > 1)).count();
+        assert!(lines > 0, "the rim in view is drawn: {} shapes", output.shapes.len());
     }
 
     /// TA's +showranges shows every range a unit has: each weapon's reach (one ring a distance;
