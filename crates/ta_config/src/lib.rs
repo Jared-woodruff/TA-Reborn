@@ -292,7 +292,9 @@ pub const RECORD_VERSION: u32 = 48;
 /// skirmish): its income (what its units make, the features it reclaims) and its build power so
 /// much more, +25%, +50% or +100%; off, every battle plays as before.
 /// 126: gunships (`HoverAttack`) strafe round what they fire on, their noses on it, rather than
-/// hang still in the air, and come in no farther out than they see it (`sim/strafe.rs`).
+/// hang still in the air, and come in no farther out than they see it (`sim/strafe.rs`); repair
+/// pads name the aircraft they mend and ask their scripts where their nano spray leaves from
+/// (`Unit::mending`).
 pub const SIMULATION_VERSION: u32 = 126;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.

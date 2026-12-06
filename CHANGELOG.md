@@ -61,6 +61,9 @@
   as before. A gunship also comes in no farther out than it can see its target, so that one whose
   weapons reach past its sight (the Rapier: rockets reaching 450 px, eyes 350) doesn't lose sight
   of it.
+- Air Repair Pads show their nanolathe spray while they mend an aircraft on their deck (issue
+  #189), from the two beams TA's pad scripts name for it, by turns; the spray stops once the
+  aircraft is mended or the pad is switched off.
 
 ## 1.1.1 — 2026-12-02
 

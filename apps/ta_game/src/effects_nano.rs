@@ -1,5 +1,6 @@
 //! The nanolathe: a stream of glowing particles from a builder's nano emitter to whatever it
-//! is building, repairing, capturing or resurrecting (and back from what it reclaims).
+//! is building, repairing, capturing or resurrecting (and back from what it reclaims), and from
+//! a repair pad to the aircraft it mends on its deck.
 //!
 //! Presentation only; the emitter is found by piece name (TA models call it `nanospray`,
 //! `beam`, `nano1`...), so no unit script is run for it.
@@ -57,11 +58,24 @@ impl Effects {
         Vec3::from_array(u.pos.to_f32()) + Vec3::Y * (sim.unit_type(u).model.height.to_f32() * 0.5)
     }
 
+    /// Whether a unit sprays: a builder in its build stance, or a repair pad mending an aircraft
+    /// on its deck (`Unit::mending`) from a piece its script names (`Unit::nano_piece`: its
+    /// script takes no stance, but TA's pads' scripts name their beams; its carriers' name no
+    /// piece, and they spray nothing).
+    fn sprays(u: &Unit) -> bool {
+        !u.dead && (u.in_build_stance || u.mending.is_some() && u.nano_piece.is_some())
+    }
+
     /// What a builder is working on: (point, radius, towards the builder?).
     fn nano_target(sim: &Sim, u: &Unit) -> Option<(Vec3, f32, bool)> {
+        if u.dead { return None; }
+        // A repair pad: the aircraft it mends.
+        if let Some(patient) = u.mending {
+            return sim.unit(patient).filter(|p| !p.dead).map(|p| (Self::unit_centre(sim, p), sim.unit_type(p).radius.to_f32() * 0.8, false));
+        }
         // Scripts can leave IN_BUILD_STANCE set while a constructor travels to its
         // next job. A pose alone must never draw a beam across the map.
-        if !u.in_build_stance || u.dead { return None; }
+        if !u.in_build_stance { return None; }
         let unit_target = |id: UnitId, reverse: bool| sim.unit(id)
             .filter(|t| !t.dead && (t.factory == Some(u.id) || sim.in_build_range(u, t.pos, sim.unit_type(t).footprint)))
             .map(|t| (Self::unit_centre(sim, t), sim.unit_type(t).radius.to_f32() * 0.8, reverse));
@@ -89,7 +103,7 @@ impl Effects {
         let in_view = |p: Vec3| view.is_none_or(|(lo, hi)| p.x >= lo.x - 64.0 && p.x <= hi.x + 64.0 && p.z >= lo.y - 64.0 && p.z <= hi.y + 64.0);
         let mut streams = Vec::new();
         for u in sim.units() {
-            if !u.in_build_stance || u.dead || !in_view(Vec3::from_array(u.pos.to_f32())) {
+            if !Self::sprays(u) || !in_view(Vec3::from_array(u.pos.to_f32())) {
                 continue;
             }
             if self.viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {
@@ -184,5 +198,32 @@ mod tests {
         builder.build.as_mut().unwrap().started = true;
         sim.remove_unit(target);
         assert!(Effects::nano_target(&sim, &builder).is_none(), "no beam to a removed target");
+    }
+
+    #[test]
+    fn a_repair_pad_sprays_the_aircraft_it_mends() {
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        for text in [
+            "[UNITINFO] { UnitName=PAD; Builder=1; WorkerTime=200; IsAirBase=1; FootprintX=4; FootprintZ=4; }",
+            "[UNITINFO] { UnitName=PLANE; CanFly=1; CanMove=1; MaxVelocity=5; MaxDamage=1000; FootprintX=1; FootprintZ=1; }",
+        ] {
+            data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
+        }
+        let data = Arc::new(data);
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![20; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false };
+        let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &[player], 7);
+        let pad = sim.spawn_unit(0, 0, FxVec3::from_ints(400, 20, 400), 0, true).unwrap();
+        let plane = sim.spawn_unit(1, 0, FxVec3::from_ints(400, 20, 400), 0, true).unwrap();
+        let mut at_work = sim.unit(pad).unwrap().clone();
+        assert!(!Effects::sprays(&at_work) && Effects::nano_target(&sim, &at_work).is_none(), "nothing to mend, no spray");
+        at_work.mending = Some(plane);
+        assert!(!Effects::sprays(&at_work), "nor from a pad whose script names no piece to spray from (TA's carriers)");
+        at_work.nano_piece = Some(1);
+        let (to, _, back) = Effects::nano_target(&sim, &at_work).expect("a spray to the aircraft it mends");
+        assert!(Effects::sprays(&at_work) && !back && (to - Effects::unit_centre(&sim, sim.unit(plane).unwrap())).length() < 0.01, "from the pad to the aircraft's middle");
+        sim.remove_unit(plane);
+        assert!(Effects::nano_target(&sim, &at_work).is_none(), "no spray to an aircraft gone");
     }
 }

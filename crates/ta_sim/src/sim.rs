@@ -2621,13 +2621,22 @@ impl Sim {
 
     /// Air repair pads mend the friendly aircraft landed on their decks (those that took one:
     /// not those parked on the ground beside them), sharing the pad's construction pace between
-    /// them (TA repairs cost no resources). A pad switched off mends none.
+    /// them (TA repairs cost no resources). A pad switched off mends none. A pad at work keeps the
+    /// first it mends until it is mended (`Unit::mending`): its nano spray goes to it, as a
+    /// builder's to what it repairs, from the pieces its script names (`feed_script`: TA's pads'
+    /// scripts give `QueryNanoPiece` their two beams by turns, as its builders' do their
+    /// nanolathes).
     fn update_air_base(&mut self, id: UnitId, t: &UnitType) {
         const EVERY: u64 = 5;
         if !(self.tick + id.slot as u64).is_multiple_of(EVERY) {
             return;
         }
-        let Some(u) = self.unit(id).filter(|u| u.is_complete() && (u.activated || !t.def.on_offable)) else { return };
+        let Some(u) = self.unit(id).filter(|u| u.is_complete() && (u.activated || !t.def.on_offable)) else {
+            if let Some(u) = self.unit_mut(id) {
+                u.mending = None;
+            }
+            return;
+        };
         let (pos, owner, work_rate) = (u.pos, u.owner, u.work_rate(t));
         let reach = Fx::from_int(t.footprint.0.max(t.footprint.1) as i64 * 8 + 24);
         let mut near = std::mem::take(&mut self.scratch);
@@ -2643,13 +2652,18 @@ impl Sim {
             .map(|o| o.id)
             .collect();
         self.scratch = near;
-        if patients.is_empty() {
-            return;
+        if !patients.is_empty() {
+            let rate = self.build_power(id, work_rate);
+            let share = rate.saturating_mul(EVERY) / patients.len() as u64;
+            for &p in &patients {
+                self.repair_health(p, share);
+            }
         }
-        let rate = self.build_power(id, work_rate);
-        let share = rate.saturating_mul(EVERY) / patients.len() as u64;
-        for p in patients {
-            self.repair_health(p, share);
+        // (Its spray: on to the first of them still worn, by id whatever order the grid holds
+        // them in; none once they are mended, as they take off.)
+        let worn = patients.into_iter().filter(|&p| self.unit(p).is_some_and(|o| o.health < o.max_health(self.unit_type(o)))).min();
+        if let Some(u) = self.unit_mut(id) {
+            u.mending = worn;
         }
     }
 
@@ -5807,7 +5821,8 @@ impl Sim {
 
     /// Tells a script what TA's engine tells it every so often: what the unit moves over
     /// (`SetSFXoccupy`: 4 land, 1 shallow water, 2 deep water, 0 carried; amphibians swim
-    /// by it), and for a builder at work where its nano spray leaves from.
+    /// by it), and for a builder at work, or a repair pad mending an aircraft (`Unit::mending`),
+    /// where its nano spray leaves from.
     fn feed_script(&mut self, id: UnitId, t: &UnitType) {
         let c = t.callins;
         if !c.set_sfx_occupy && !c.query_nano_piece {
@@ -5815,7 +5830,7 @@ impl Sim {
         }
         let Some(u) = self.unit(id) else { return };
         let phase = self.tick + id.slot as u64;
-        let (carried, pos, told, working) = (u.carried_by.is_some(), u.pos, u.sfx_occupy, u.in_build_stance || u.build.is_some());
+        let (carried, pos, told, working) = (u.carried_by.is_some(), u.pos, u.sfx_occupy, u.in_build_stance || u.build.is_some() || u.mending.is_some());
         if c.set_sfx_occupy && phase.is_multiple_of(8) {
             let depth = self.world.sea_level - self.world.height_at(pos.x, pos.z);
             let occupy = if carried {
@@ -6426,6 +6441,7 @@ impl Sim {
             target(&mut mix, u.air_pad.map(|(id, _)| Target::Unit(id)));
             mix(u.air_pad.and_then(|(_, piece)| piece).map_or(-1, |p| p as i64));
             mix(u.repair_trip as i64);
+            target(&mut mix, u.mending.map(Target::Unit));
             mix(u.health.0);
             target(&mut mix, u.last_attacker.map(Target::Unit));
             mix(u.last_damage.0);

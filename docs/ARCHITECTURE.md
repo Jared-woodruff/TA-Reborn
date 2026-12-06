@@ -274,8 +274,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the wind turns), `SetMaxReloadTime` after `Create`, `MoveRate0..3` for aircraft,
   `RockUnit` on each shot and `HitByWeapon` on each hit (500 × the direction of the push, in
   the unit's frame: a jolt of about 3°), `SetSFXoccupy` (land, shallow, deep, carried:
-  amphibians change form), `TargetCleared`, and `QueryNanoPiece` while building (the client
-  sprays from the piece named; factories alternate). `tests/animation.rs` checks each
+  amphibians change form), `TargetCleared`, and `QueryNanoPiece` while building, or while a
+  repair pad mends an aircraft (`Unit::mending`; the client sprays from the piece named:
+  factories and TA's pads alternate). `tests/animation.rs` checks each
   against the shipped scripts.
 * **Placement**: footprint cells must be free, dry or deep enough and flat enough;
   geothermal plants (`G` yard cells) must cover a vent, and vents never block. Extractors
@@ -742,6 +743,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   missions and look again a second later. Mended, or its deck lost or switched off, it takes
   off and carries on with its orders (`Sim::end_repair_trip`); a new order (not one queued)
   calls the trip off. Idle aircraft, and those only moved somewhere, don't go looking for a pad.
+  A pad at work names the first aircraft it mends that is still worn (`Unit::mending`, by id):
+  its nano spray goes to it (`effects_nano.rs`), from the pieces its script names
+  (`QueryNanoPiece`, asked as for a builder at work: TA's pads' scripts give their two beams by
+  turns, and their files make them builders, `Builder=1`, `WorkerTime=200`), until it is mended;
+  one whose script names none sprays nothing (TA's carriers: no `QueryNanoPiece`, no nano
+  pieces).
 * **Adjacency** (`sim/adjacency.rs`; a unit type's `[ADJACENCY]` bonuses and `AdjacencySize`,
   Supreme Commander's structures'): a finished building gives the finished buildings of its player
   whose footprints meet its own along an edge (`adjacency::contact`; through `World::building_at`,

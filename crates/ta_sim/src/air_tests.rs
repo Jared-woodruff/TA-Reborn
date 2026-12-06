@@ -945,6 +945,75 @@ fn a_pad_mends_the_aircraft_on_its_deck_not_those_parked_beside_it() {
     assert_eq!(sim.unit(beside).unwrap().health, Fx::from_int(500), "the one parked beside it is not");
 }
 
+/// A pad mending an aircraft on its deck names it (`Unit::mending`), for its nano spray, and is
+/// asked where the spray leaves from, as a builder at work is: TA's pads' scripts answer
+/// `QueryNanoPiece` with one beam and then the other. Nothing worn on its deck, or mended, it
+/// sprays nothing; switched off, nothing.
+#[test]
+fn a_pad_sprays_the_aircraft_it_mends_from_the_beams_its_script_names() {
+    use crate::defs::{ModelDef, PieceDef};
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = airfield();
+    slow_repairs(&mut sim);
+    let kind = sim.types.id("PAD").unwrap();
+    {
+        let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        let names: Vec<String> = ["base", "beam1", "beam2"].map(String::from).to_vec();
+        let pieces = names.iter().map(|name| PieceDef { name: name.clone(), parent: None, offset: FxVec3::from_ints(0, 10, 0), top: Fx::from_int(4) }).collect();
+        t.model = Arc::new(ModelDef { pieces, height: Fx::from_int(20), reach: Fx::from_int(30) });
+        // QueryNanoPiece(piece): piece = beam1 + s; s = !s.
+        let code = vec![op::PUSH_STATIC, 0, op::PUSH_CONSTANT, 1, op::ADD, op::POP_LOCAL, 0, op::PUSH_STATIC, 0, op::LOGICAL_NOT, op::POP_STATIC, 0, op::PUSH_CONSTANT, 0, op::RETURN];
+        let script = CobScript { pieces: names.clone(), static_var_count: 1, functions: vec![CobFunction { name: "QueryNanoPiece".into(), offset: 0 }], code, ..Default::default() };
+        t.script = Some(Arc::new(crate::cob::CobProgram::new(script, &names)));
+        t.callins.query_nano_piece = true;
+        t.def.on_offable = true;
+        t.def.activate_when_built = true;
+    }
+    let pad = put(&mut sim, "PAD", 0, 100);
+    let fighter = on_patrol(&mut sim, 900, 400);
+    let (mut sprayed, mut beams) = (0, std::collections::BTreeSet::new());
+    for _ in 0..900 {
+        sim.step(&[]);
+        let (p, f) = (sim.unit(pad).unwrap(), sim.unit(fighter).unwrap());
+        if let Some(patient) = p.mending {
+            assert!(patient == fighter && on_deck(&sim, fighter, pad) && !mended(f), "it sprays the worn fighter on its deck alone");
+            sprayed += 1;
+            beams.extend(p.nano_piece);
+        }
+        if mended(f) {
+            break;
+        }
+    }
+    assert!(mended(sim.unit(fighter).unwrap()) && sprayed > 30, "mended on the pad, sprayed as it was: {sprayed} ticks");
+    assert_eq!(beams.into_iter().collect::<Vec<_>>(), [1, 2], "its spray leaves from one beam and then the other");
+    for _ in 0..6 {
+        sim.step(&[]);
+    }
+    let p = sim.unit(pad).unwrap();
+    assert!(p.mending.is_none() && p.nano_piece.is_none(), "mended, it sprays no more");
+    // Switched off with a worn aircraft on its deck, it sprays nothing.
+    let parked = put(&mut sim, "FIGHTER", 0, 100);
+    {
+        let u = sim.unit_mut(parked).unwrap();
+        u.health = Fx::from_int(500);
+        u.landed = true;
+        u.air_pad = Some((pad, None));
+    }
+    sim.grid.rebuild(sim.units.iter().flatten());
+    let t = sim.types.get(kind).clone();
+    for _ in 0..5 {
+        sim.tick += 1;
+        sim.update_air_base(pad, &t);
+    }
+    assert_eq!(sim.unit(pad).unwrap().mending, Some(parked), "switched on, it sprays the one on its deck");
+    sim.unit_mut(pad).unwrap().activated = false;
+    for _ in 0..5 {
+        sim.tick += 1;
+        sim.update_air_base(pad, &t);
+    }
+    assert_eq!(sim.unit(pad).unwrap().mending, None, "switched off, nothing");
+}
+
 /// A new order calls a repair trip off: the deck given up, the order carried out. An order
 /// queued after those it holds does not.
 #[test]
