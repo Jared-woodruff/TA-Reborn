@@ -2106,8 +2106,12 @@ impl SkirmishAi {
         if self.deposits.iter().any(|d| d.marked && inside(d.pos)) || self.vents.iter().any(|v| inside(v.pos)) {
             return false;
         }
-        // The biggest unit it makes must be able to drive a few cells straight out.
-        let Some(spec) = t.ai_build_options.iter().filter_map(|&o| self.info[o].spec).max_by_key(|sp| (sp.footprint.0 * sp.footprint.1, sp.max_slope, sp.max_depth)) else {
+        // The biggest unit it makes must be able to drive a few cells straight out. (Of those it
+        // can send out at all: no ship from a factory on dry land, `run_factories`. TA: Escalation's
+        // Core gantry offers an amphibious transport kbot that floats, which the simulation takes
+        // for a ship: as the biggest it let no site on dry land do, and the gantry went up nowhere.)
+        let ships = self.launches_ships(sim, t.id);
+        let Some(spec) = t.ai_build_options.iter().filter(|&&o| ships || self.info[o].kind != Locomotion::Naval).filter_map(|&o| self.info[o].spec).max_by_key(|sp| (sp.footprint.0 * sp.footprint.1, sp.max_slope, sp.max_depth)) else {
             return true;
         };
         let fp = t.footprint;

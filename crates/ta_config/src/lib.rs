@@ -295,7 +295,13 @@ pub const RECORD_VERSION: u32 = 48;
 /// hang still in the air, and come in no farther out than they see it (`sim/strafe.rs`); repair
 /// pads name the aircraft they mend and ask their scripts where their nano spray leaves from
 /// (`Unit::mending`).
-pub const SIMULATION_VERSION: u32 = 126;
+/// 127: computer players take no plant that wants water for a land one (and the next best where
+/// the best finds no room), make no ship in a factory on dry land, add advanced factories as their
+/// income grows once one stands, send builders to the higher tier's factories first, choose metal
+/// makers by what they take from the store, and take a unit no costlier than a factory that turns
+/// it out for that factory's army, not an experimental (TA: Escalation's hard computer players had
+/// scaled up too slowly).
+pub const SIMULATION_VERSION: u32 = 127;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

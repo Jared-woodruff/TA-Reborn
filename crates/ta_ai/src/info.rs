@@ -114,7 +114,9 @@ pub(crate) struct TypeInfo {
     pub transport: u32,
     /// An experimental: an armed mobile unit (not a Commander) costing [`EXPERIMENTAL_COST`] or
     /// more (TA's Krogoth, Forged Alliance's Monkeylord, and its Fatboy, a factory on tracks,
-    /// which fights with the army); and a factory whose every combat unit is one (TA's Gantry).
+    /// which fights with the army) and more than every factory that turns it out (one no costlier
+    /// than a factory of it is that factory's army: TA: Escalation's tier 3 labs'); and a factory
+    /// whose every combat unit is one (TA's Gantry).
     pub experimental: bool,
     pub experimental_factory: bool,
     /// A factory that moves (`MobileFactory`: Forged Alliance's carriers, Atlantis, Tempest, CZAR
@@ -271,6 +273,7 @@ fn basic_role(sim: &Sim, t: &UnitType) -> Role {
 
 pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
     let roles: Vec<Role> = sim.types.types.iter().map(|t| basic_role(sim, t)).collect();
+    let made_by = cheapest_factories(sim, &roles);
     sim.types
         .types
         .iter()
@@ -329,7 +332,10 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
                 kind,
                 cost,
                 worth,
-                land: t.def.min_water_depth <= 0.0,
+                // (As the simulation places buildings: dry ground lies below depth 0, so one that
+                // asks for water at least 0 deep, TA: Escalation's floating wind generator, goes
+                // only where there is water.)
+                land: if t.locomotion == Locomotion::Static { t.def.min_water_depth < 0.0 } else { t.def.min_water_depth <= 0.0 },
                 commander: t.def.is_commander,
                 builds_mex: t.is_builder && options(Role::Extractor),
                 builds_energy: t.is_builder && options(Role::Generator),
@@ -365,7 +371,7 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
                 transport: if t.locomotion != Locomotion::Static && !t.is_builder { t.transport_capacity } else { 0 },
                 // (Not a constructor of buildings, however it is armed and whatever it costs: the
                 // factions' support commanders are constructors.)
-                experimental: experimental(t, ground_dps + air_dps, cost) && !builds_buildings(sim, t),
+                experimental: experimental(t, ground_dps + air_dps, cost, made_by[t.id]) && !builds_buildings(sim, t),
                 builds_experimentals: false,
                 leads_to_experimentals: false,
                 opens_way_to_experimentals: false,
@@ -386,7 +392,7 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
                 let combat = |o: &&usize| matches!(roles[**o], Role::Combat | Role::AntiAirUnit);
                 i.experimental_factory = t.ai_build_options.iter().any(|o| combat(&o)) && t.ai_build_options.iter().filter(combat).all(|&o| {
                     let u = sim.types.get(o);
-                    u.weapons.iter().flatten().next().is_some() && experimental(u, 1, (u.cost_metal + u.cost_energy / 60).to_int())
+                    u.weapons.iter().flatten().next().is_some() && experimental(u, 1, (u.cost_metal + u.cost_energy / 60).to_int(), made_by[o])
                 });
             }
             i
@@ -435,9 +441,30 @@ pub(crate) fn mark_constructors(sim: &Sim, info: &mut [TypeInfo]) {
 }
 
 /// Whether a unit type is an experimental (see [`TypeInfo::experimental`]), from its damage (any
-/// of it) and cost.
-fn experimental(t: &UnitType, dps: i64, cost: i64) -> bool {
-    t.locomotion != Locomotion::Static && !t.def.is_commander && dps > 0 && cost >= EXPERIMENTAL_COST
+/// of it), its cost and what the cheapest factory that turns it out costs (`cheapest_factories`):
+/// a unit no costlier than a factory of it is that factory's army, whatever it costs. (TA:
+/// Escalation's tier 3 labs, some 24,000 each in metal and energy / 60, turn out its tier 3 army
+/// at 2,000 to 23,000: taken for experimentals, two at a time at most, it left those labs to their
+/// few cheaper units and their constructors, or idle. Its tier 4 labs' units, and its Krogoth at
+/// 102,000, are experimentals as TA's Krogoth is.)
+fn experimental(t: &UnitType, dps: i64, cost: i64, factory: i64) -> bool {
+    t.locomotion != Locomotion::Static && !t.def.is_commander && dps > 0 && cost >= EXPERIMENTAL_COST && cost > factory
+}
+
+/// What the cheapest factory that turns out each unit type costs (metal and energy / 60, as
+/// `TypeInfo::cost`): 0 for what no factory makes (Forged Alliance's experimentals, which its
+/// engineers put up).
+fn cheapest_factories(sim: &Sim, roles: &[Role]) -> Vec<i64> {
+    let mut out: Vec<Option<i64>> = vec![None; roles.len()];
+    for f in &sim.types.types {
+        if roles[f.id] == Role::Factory {
+            let cost = (f.cost_metal + f.cost_energy / 60).to_int().max(1);
+            for &o in &f.ai_build_options {
+                out[o] = Some(out[o].map_or(cost, |c| c.min(cost)));
+            }
+        }
+    }
+    out.into_iter().map(|c| c.unwrap_or(0)).collect()
 }
 
 /// A builder that puts up buildings (a constructor: the Supreme Commander factions' support

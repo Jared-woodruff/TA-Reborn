@@ -18,6 +18,10 @@ const ARTILLERY_SHARE: usize = 30;
 const NEXT_TIER_INCOME_MINUTES: i64 = 5;
 const BIG_PLANT_ENERGY_MINUTES: i64 = 3;
 
+/// Helpers a factory of one tier higher takes before a builder goes to help one of the tier
+/// below at the same distance (`factory_to_help`).
+const HANDS_PER_TIER: i64 = 2;
+
 impl SkirmishAi {
     // ---- Economy -------------------------------------------------------------------------------
 
@@ -677,7 +681,7 @@ impl SkirmishAi {
         let factory_room = s.minutes >= 4 && !commander && s.count[Role::Factory as usize] + pending(Role::Factory) < want_factories && s.army.len() < self.p.army_cap;
         // Then a factory comes before more extractors (one going up at a time): more income
         // would only pile up too.
-        if metal_banked && factory_room && pending(Role::Factory) == 0 && let Some(t) = self.factory_task(sim, s, b, &opts, plan) {
+        if metal_banked && factory_room && pending(Role::Factory) == 0 && let Some(t) = self.growth_factory_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
         // Out of metal with power to spare: a metal maker first (it costs no metal and pays
@@ -744,7 +748,7 @@ impl SkirmishAi {
                 return Some(Task::Build(r, p));
             }
         }
-        if factory_room && let Some(t) = self.factory_task(sim, s, b, &opts, plan) {
+        if factory_room && let Some(t) = self.growth_factory_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
         if let Some(t) = self.outpost_task(sim, s, b, &opts, plan) {
@@ -800,14 +804,16 @@ impl SkirmishAi {
 
     /// The factory a builder should help: one with work queued that it can get to, near it,
     /// with few helpers already (they spread over the factories instead of crowding the
-    /// nearest one).
+    /// nearest one), of a higher tier sooner (`HANDS_PER_TIER`: the better units are where more
+    /// hands count most; TA: Escalation's tier 3 labs, alone, turn out a unit a minute or so).
     pub(crate) fn factory_to_help(&self, sim: &Sim, s: &Survey, b: &Unit, max_dist: i64) -> Option<UnitId> {
         s.factories
             .iter()
             .filter(|f| (!f.factory_queue.is_empty() || matches!(f.orders.front(), Some(Order::Upgrade(_)))) && dist(f.pos, b.pos) < max_dist && self.unit_reaches(sim, b, f.pos))
             .min_by_key(|f| {
                 let helpers = s.builders.iter().filter(|h| h.id != b.id && h.orders.front() == Some(&Order::Guard(f.id))).count() as i64;
-                (dist(f.pos, b.pos) + helpers * 400, f.id.slot)
+                let tier = self.info[f.type_id].tech.max(self.factory_tier(sim, f.type_id)) as i64;
+                (dist(f.pos, b.pos) + (helpers - tier * HANDS_PER_TIER) * 400, f.id.slot)
             })
             .map(|f| f.id)
     }
@@ -1098,7 +1104,14 @@ impl SkirmishAi {
             (Some(p), Some((g2, p2))) => Some(if dist(p2, b.pos) < dist(p, b.pos) { Task::Build(g2, p2) } else { Task::Build(g, p) }),
             (Some(p), None) => Some(Task::Build(g, p)),
             (None, Some((g2, p2))) => Some(Task::Build(g2, p2)),
-            (None, None) => None,
+            // Nowhere for either (a plant no ground of this map suits, or no room for a big one
+            // in a crowded base): the next best of the same kind.
+            (None, None) => {
+                let rest: Vec<usize> = opts.iter().copied().filter(|&o| o != g && self.info[o].land == self.info[g].land).collect();
+                let g2 = self.best_generator(sim, s, &rest)?;
+                let big = self.info[g2].energy >= fx(300);
+                self.place(sim, b, g2, Zone::Back, if big { 260 } else { 150 }, plan).map(|p| Task::Build(g2, p))
+            }
         }
     }
 
@@ -1233,6 +1246,33 @@ impl SkirmishAi {
         Some(Task::Build(f, site))
     }
 
+    /// Another factory as the economy grows (`want_factories` in `builder_task`): once an advanced
+    /// factory of ours stands, an advanced one where the builder can put one up, chosen as the
+    /// first was (`tech_factory_task`); a basic one, as before, while a kind of basic factory we
+    /// have none of is due (an air plant), where our factories climb in place (Forged Alliance's:
+    /// the basic ones climb), or where no advanced one goes up. (The basic factories added as the
+    /// income grew kept the army to the first tier: TA: Escalation's computer players stood up to
+    /// nine kbot labs, vehicle and air plants by forty minutes beside one or two advanced labs,
+    /// and at thirty minutes their army was still more than half the first tier's by cost.)
+    pub(crate) fn growth_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+        if s.adv_factory_done && !self.climbs_by_upgrading(sim, s) {
+            let air_ok = s.minutes >= 5 && s.m_inc >= fx(7);
+            let mut new_kind = false;
+            for &o in opts {
+                let i = &self.info[o];
+                if i.role != Role::Factory || self.advanced_factory(sim, o) || i.experimental_factory || i.kind == Locomotion::Naval || s.kinds.contains(&i.kind) {
+                    continue;
+                }
+                new_kind |= if i.kind == Locomotion::Air { air_ok } else { self.factory_reaches(sim, o) };
+            }
+            let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.advanced_factory(sim, o) && self.factory_tier(sim, o) == 2 && !self.info[o].experimental_factory).collect();
+            if !new_kind && !cands.is_empty() && let Some(t) = self.tech_factory_task(sim, s, b, cands, plan) {
+                return Some(t);
+            }
+        }
+        self.factory_task(sim, s, b, opts, plan)
+    }
+
     /// The cheapest plant we don't have yet whose units get from home to the enemy by
     /// themselves (hovercraft, amphibians), for an island start.
     pub(crate) fn crossing_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
@@ -1353,16 +1393,21 @@ impl SkirmishAi {
             keyed.push(((stranded && !crossing, !s.kinds.contains(&i.kind), !reaches, i.kind == Locomotion::Air, i.cost), o));
         }
         keyed.sort();
-        let f = keyed.first()?.1;
-        // The room kept for it, if still usable.
-        if let Some((p, _)) = self.tech_site {
-            let site = sim.snap_to_grid(f, p);
-            if sim.can_place(f, site) && self.builder_reaches(sim, b, site, f) && plan.free(site, fx(sim.types.get(f).radius.to_int())) {
+        // The first that goes up somewhere (one with no room anywhere near, the next: TA:
+        // Escalation's tier 3 plants are 10 to 18 cells wide).
+        for (_, f) in keyed {
+            // The room kept for it, if still usable.
+            if let Some((p, _)) = self.tech_site {
+                let site = sim.snap_to_grid(f, p);
+                if sim.can_place(f, site) && self.builder_reaches(sim, b, site, f) && plan.free(site, fx(sim.types.get(f).radius.to_int())) {
+                    return Some(Task::Build(f, site));
+                }
+            }
+            if let Some(site) = self.place(sim, b, f, Zone::Ring, 220, plan) {
                 return Some(Task::Build(f, site));
             }
         }
-        let site = self.place(sim, b, f, Zone::Ring, 220, plan)?;
-        Some(Task::Build(f, site))
+        None
     }
 
     /// Early on, keep room for the advanced factory (sized for the biggest one our
@@ -1649,26 +1694,32 @@ impl SkirmishAi {
         if plan.pending[Role::MetalMaker as usize] >= if starved { 4 } else { 2 } {
             return None;
         }
-        // Advanced constructors build the big makers; the small ones stop at a score.
+        // Advanced constructors build the big makers; the small ones stop at a score, unless
+        // power is being thrown away most of the time (the advanced constructors have other work:
+        // TA: Escalation's power, put up for its tier 3 lab's 434,000 energy, brimmed for the rest
+        // of the battle while the constructors that build small makers stood idle).
         let tech = self.info[b.type_id].tech;
-        if tech < 2 && s.builders_t2 > 0 && s.makers >= 20 {
+        if tech < 2 && s.builders_t2 > 0 && s.makers >= 20 && self.brimming <= Fx::HALF {
             return None;
         }
         let room = self.maker_headroom(s);
         // The most metal per energy among makers the room can run most of the time, with
         // those already on order. With the store overflowing most of the time power is being
         // thrown away whatever the figures say: one more at a time (of those using a quarter
-        // of the income at most).
+        // of the income at most). (By the energy each takes from the store: its upkeep less what
+        // it makes itself. TA: Escalation's Resource Generator turns the 200 energy it makes
+        // into metal and takes none of a surplus: built for one, it left the store brimming.)
         let ordered = plan.pending[Role::MetalMaker as usize] as i64 + 1;
         let overflowing = self.brimming > Fx::HALF && ordered == 1;
+        let takes = |o: usize| -self.info[o].energy;
         let m = opts
             .iter()
             .copied()
             .filter(|&o| {
-                let up = self.info[o].maker_upkeep;
+                let up = takes(o);
                 self.info[o].role == Role::MetalMaker && up > Fx::ZERO && (up * ordered * 4 <= room * 5 || overflowing && up * 4 <= s.e_inc)
             })
-            .max_by_key(|&o| ((self.info[o].makes_metal * 10000 / self.info[o].maker_upkeep).0, Reverse(self.info[o].cost), Reverse(o)))?;
+            .max_by_key(|&o| ((self.info[o].makes_metal * 10000 / takes(o)).0, Reverse(self.info[o].cost), Reverse(o)))?;
         let site = self.place(sim, b, m, Zone::Back, 200, plan)?;
         Some(Task::Build(m, site))
     }
@@ -1899,7 +1950,12 @@ impl SkirmishAi {
                 continue;
             }
             let fi = self.info[f.type_id].clone();
-            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o)).collect();
+            // (No ship from a factory on dry land: it could never leave the yard, and the factory
+            // would wait for it to for good. TA: Escalation's amphibious tanks and kbots float, and
+            // the simulation takes what floats with no depth it keeps to for a ship: its Croc, Seal
+            // and Gimp, from the advanced vehicle plants and Core's advanced kbot lab.)
+            let ships = self.launches_ships(sim, f.type_id);
+            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o) && (ships || self.info[o].kind != Locomotion::Naval)).collect();
             // Constructors: the fastest worker that builds extractors and power.
             let builder = |tech: u8| {
                 opts.iter()
@@ -2193,6 +2249,13 @@ impl SkirmishAi {
     /// editor; Attack on Barrack's Dominators). It goes where a combat unit would.
     pub(crate) fn priority_build(&self, sim: &Sim, opts: &[usize]) -> Option<usize> {
         sim.build_priority(self.player).find(|t| opts.contains(t))
+    }
+
+    /// Whether a factory stands in the water (a shipyard, or one that floats), where what it makes
+    /// may sail away: one on dry land launches no ship.
+    pub(crate) fn launches_ships(&self, sim: &Sim, factory: usize) -> bool {
+        let d = &sim.types.get(factory).def;
+        self.info[factory].kind == Locomotion::Naval || d.min_water_depth > 0.0 || d.floater
     }
 
     /// Pick among the best-value combat units a factory offers (a little variety).

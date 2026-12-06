@@ -25,6 +25,9 @@ mod adjacency;
 #[path = "mobile_tests.rs"]
 mod mobile_factories;
 
+#[path = "scaling_tests.rs"]
+mod scaling;
+
 fn fixture() -> Sim {
     fixture_edit(|_| {})
 }
@@ -426,16 +429,21 @@ fn constructors_climb_the_factory_tiers_one_at_a_time() {
     let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
     let task = ai.builder_task(&sim, &s, sim.unit(first).unwrap(), &mut plan);
     assert!(!matches!(task, Some(Task::Build(t, _)) if t == fact3), "one of each tier: {task:?}");
-    // Two tiers only, as TA's: the top tier's constructor puts up no other factory for it.
+    // Two tiers only, as TA's: the top tier's constructor finds no tier past its own to put up a
+    // factory for. (Another of its own tier as the economy grows is no climb:
+    // `growth_factory_task`.)
     let mut sim = tier_fixture(2, 0);
     sim.spawn_unit(id(&sim, "FACT2"), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
     let builder = sim.spawn_unit(id(&sim, "BUILD2"), 0, FxVec3::from_ints(420, 0, 300), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     let s = ai.survey(&sim);
     let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let task = ai.builder_task(&sim, &s, sim.unit(builder).unwrap(), &mut plan);
+    let b = sim.unit(builder).unwrap();
+    let opts = sim.unit_type(b).ai_build_options.clone();
+    assert!(ai.next_tier_task(&sim, &s, b, &opts, 2, &plan).is_none());
+    let task = ai.builder_task(&sim, &s, b, &mut plan);
     assert_eq!(plan.tier, 0, "{task:?}");
-    assert!(!matches!(task, Some(Task::Build(t, _)) if ai.info[t].role == Role::Factory && ai.factory_tier(&sim, t) >= 2), "{task:?}");
+    assert!(!matches!(task, Some(Task::Build(t, _)) if ai.info[t].role == Role::Factory && ai.factory_tier(&sim, t) > 2), "{task:?}");
 }
 
 /// The next tier's factory waits for an income that pays for it within a few minutes, its energy
