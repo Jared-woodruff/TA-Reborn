@@ -33,6 +33,7 @@ mod skin;
 mod sight;
 mod smooth;
 pub mod surfaced;
+mod ties;
 #[cfg(test)]
 mod xray;
 
@@ -936,6 +937,12 @@ pub struct DetailStats {
     /// most (model units).
     pub rounded: usize,
     pub bowed: f32,
+    /// TA's own faces set a hair behind another of TA's lying over them in one plane, faces
+    /// Reborn added (halves made whole, backs, caps) set behind TA's (see ties.rs), and how far
+    /// one was set back the most (model units).
+    pub set_back: usize,
+    pub set_back_added: usize,
+    pub set_back_most: f32,
 }
 
 /// How many pixels across a model of `radius` at `centre` is on screen.
@@ -963,6 +970,8 @@ struct Prepared {
     open: Vec<Vec<bool>>,
     /// The model's face each is, or mirrors (see `FaceSource::of`).
     origins: Vec<Option<usize>>,
+    /// How far each is set back where drawn (see `FaceSource::set_back`).
+    set_back: Vec<f32>,
 }
 
 /// How much of a model's shapes is built beyond its faces as TA drew them
@@ -1222,6 +1231,46 @@ impl ModelLibrary {
         }
         self.mended.add(&mendings);
         self.mended.add_halves(&halves);
+        // (Faces in one plane one over the other: the earlier in TA's order a hair behind, Reborn's
+        // behind TA's, so that the camera sees one steadily: see ties.rs. Each piece's faces, then
+        // its caps' faces.)
+        let (set_back, caps_set_back): (Vec<Vec<f32>>, Vec<Vec<f32>>) = {
+            let placed: Vec<ties::Placed> = shapes
+                .iter()
+                .enumerate()
+                .flat_map(|(pi, faces)| {
+                    let (own, flipped, at) = (drawn[pi].len(), &mendings[pi].flipped, rest[pi]);
+                    let faces = faces.iter().enumerate().map(move |(f, corners)| {
+                        let mut corners: Vec<Vec3> = corners.iter().map(|&p| p + at).collect();
+                        if flipped.contains(&f) {
+                            corners.reverse();
+                        }
+                        let normal = face_normal(&corners);
+                        ties::Placed { corners, normal, whose: if f < own { ties::Whose::Own } else { ties::Whose::Forms } }
+                    });
+                    // (A cap as model.rs draws it: late, as what makes a form whole, or a cap of
+                    // before.)
+                    let caps = mendings[pi].caps.iter().flat_map(move |cap| {
+                        let whose = if cap.rim || cap.late || cap.faces.iter().any(|&f| f as usize >= own) { ties::Whose::Forms } else { ties::Whose::Caps };
+                        cap_faces(cap).into_iter().map(move |(corners, normal)| ties::Placed { corners: corners.iter().map(|&p| p + at).collect(), normal, whose })
+                    });
+                    faces.chain(caps)
+                })
+                .collect();
+            let back = ties::set_back(&placed);
+            stats.set_back = placed.iter().zip(&back).filter(|(p, b)| p.whose == ties::Whose::Own && **b > 0.0).count();
+            stats.set_back_added = placed.iter().zip(&back).filter(|(p, b)| p.whose != ties::Whose::Own && **b > 0.0).count();
+            stats.set_back_most = back.iter().copied().fold(0.0, f32::max);
+            let mut back = back.into_iter();
+            shapes
+                .iter()
+                .zip(&mendings)
+                .map(|(faces, m)| {
+                    let faces = back.by_ref().take(faces.len()).collect();
+                    (faces, back.by_ref().take(m.caps.iter().map(|c| cap_faces(c).len()).sum()).collect())
+                })
+                .unzip()
+        };
         // (And TA Reborn's columns between pieces TA left apart: see connectors.rs.)
         let names: Vec<&str> = model.pieces.iter().map(|p| p.name.as_str()).collect();
         let connectors = if forms { connectors::build(name, &names, &shapes, &rest) } else { connectors::Connectors::default() };
@@ -1247,7 +1296,7 @@ impl ModelLibrary {
                     let back = mirrored.is_some_and(|m| m.back);
                     let late = mirrored.is_some();
                     let of = Some(mirrored.map_or(f, |m| m.face));
-                    let source = |uvs| FaceSource { texture: prim.texture.as_deref(), color_index: prim.color_index, cap: false, uvs, mirror: mirror.clone(), back, late, of };
+                    let source = |uvs| FaceSource { texture: prim.texture.as_deref(), color_index: prim.color_index, cap: false, uvs, mirror: mirror.clone(), back, late, of, set_back: set_back[pi][f] };
                     if mended.flipped.contains(&f) {
                         let mut uvs = polygon_uvs(&corners, face_normal(&corners));
                         uvs.reverse();
@@ -1264,21 +1313,16 @@ impl ModelLibrary {
             let mut faces: Vec<(FaceSource, Face)> = faces.into_iter().flat_map(|(source, face)| even_grid(source, face)).collect();
             // (A cap closing a rim, or a hole round faces mirrored to make a half whole, a
             // muzzle's end, is late too.)
-            let metal = |late| FaceSource { texture: None, color_index: 0, cap: true, uvs: None, mirror: None, back: false, late, of: None };
+            let metal = |late, set_back| FaceSource { texture: None, color_index: 0, cap: true, uvs: None, mirror: None, back: false, late, of: None, set_back };
+            let mut set_back = caps_set_back[pi].iter();
             for cap in &mended.caps {
                 let late = cap.rim || cap.late || cap.faces.iter().any(|&f| f as usize >= own);
-                if cap.convex {
-                    faces.push((metal(late), Face { corners: cap.corners.clone(), normal: cap.normal }));
-                    continue;
-                }
-                for t in &cap.triangles {
-                    let corners: Vec<Vec3> = t.iter().map(|&i| cap.corners[i as usize]).collect();
-                    let normal = face_normal(&corners);
-                    faces.push((metal(late), Face { corners, normal }));
+                for (corners, normal) in cap_faces(cap) {
+                    faces.push((metal(late, set_back.next().copied().unwrap_or(0.0)), Face { corners, normal }));
                 }
             }
             for corners in &joints[pi] {
-                faces.push((metal(true), Face { corners: corners.clone(), normal: face_normal(corners) }));
+                faces.push((metal(true, 0.0), Face { corners: corners.clone(), normal: face_normal(corners) }));
             }
             if mend && !is_effect_piece(&piece.name) {
                 thicken_lone_sheets(&mut faces);
@@ -1430,16 +1474,17 @@ impl ModelLibrary {
                 kinds.push((kind, paint, team, tex.map(|t| t.layer)));
             }
             smooth::smooth_normals(&mut source_faces);
-            for face in &source_faces {
+            let set_back: Vec<f32> = faces.iter().map(|(s, _)| s.set_back).collect();
+            for (face, &back) in source_faces.iter().zip(&set_back) {
                 let start = (self.vertices.len() as i32 - base_vertex) as u32;
-                self.vertices.extend_from_slice(&face.vertices);
+                self.vertices.extend(face.vertices.iter().map(|v| behind(v, face.normal, back)));
                 for k in 1..face.vertices.len() as u32 - 1 {
                     self.indices
                         .extend_from_slice(&[start, start + k + 1, start + k]);
                 }
             }
             piece_ranges.push((piece_first, self.indices.len() as u32 - piece_first));
-            prepared.push(Prepared { faces: source_faces, kinds, open, origins });
+            prepared.push(Prepared { faces: source_faces, kinds, open, origins, set_back });
         }
         // The connectors after every piece's own triangles: drawn with the whole model, not
         // with one piece alone (a piece flung off as debris), nor traced (rays follow pieces).
@@ -1459,6 +1504,15 @@ impl ModelLibrary {
                     for v in &mut p.faces[f].vertices {
                         v.color[..3].copy_from_slice(&colour[..3]);
                     }
+                }
+            }
+        }
+        // (Faces set behind a face of TA's in their plane, see ties.rs: there in the detailed
+        // version too, its plates with them.)
+        for p in prepared.iter_mut() {
+            for (face, &back) in p.faces.iter_mut().zip(&p.set_back) {
+                for v in &mut face.vertices {
+                    *v = behind(v, face.normal, back);
                 }
             }
         }
@@ -1730,6 +1784,30 @@ fn face_normal(poly: &[Vec3]) -> Vec3 {
         );
     }
     -n.normalize_or(Vec3::Y)
+}
+
+/// A face's corner set `back` behind where it lies, along the face's normal (see ties.rs).
+fn behind(v: &ModelVertex, normal: Vec3, back: f32) -> ModelVertex {
+    if back == 0.0 {
+        return *v;
+    }
+    ModelVertex { pos: (Vec3::from_array(v.pos) - normal * back).to_array(), ..*v }
+}
+
+/// The faces a cap is drawn as (piece space), each with its normal: one of its corners if it is
+/// flat and convex, else its triangles.
+fn cap_faces(cap: &caps::Cap) -> Vec<(Vec<Vec3>, Vec3)> {
+    if cap.convex {
+        return vec![(cap.corners.clone(), cap.normal)];
+    }
+    cap.triangles
+        .iter()
+        .map(|t| {
+            let corners: Vec<Vec3> = t.iter().map(|&i| cap.corners[i as usize]).collect();
+            let normal = face_normal(&corners);
+            (corners, normal)
+        })
+        .collect()
 }
 
 /// A polygon of a piece (piece space), for the edge wear.
@@ -2247,6 +2325,9 @@ struct FaceSource<'a> {
     late: bool,
     /// The model's face it is, or mirrors (by its place among the piece's faces as TA drew them).
     of: Option<usize>,
+    /// How far behind a face of TA's lying over it in its plane it is drawn, along its normal
+    /// (model units, see ties.rs): worn, shaded and fitted where it lies, moved only as drawn.
+    set_back: f32,
 }
 
 /// Long flat sheets standing alone in a palette colour (a sea serpent's frills: no face meets any
@@ -2331,7 +2412,7 @@ fn thicken_lone_sheets(faces: &mut Vec<(FaceSource, Face)>) {
     });
     faces.extend(lenses.into_iter().map(|(color_index, corners)| {
         let normal = face_normal(&corners);
-        (FaceSource { texture: None, color_index, cap: false, uvs: None, mirror: None, back: false, late: false, of: None }, Face { corners, normal })
+        (FaceSource { texture: None, color_index, cap: false, uvs: None, mirror: None, back: false, late: false, of: None, set_back: 0.0 }, Face { corners, normal })
     }));
 }
 
@@ -3543,7 +3624,7 @@ mod tests {
     fn lone_slivers_become_lenses() {
         let face = |corners: Vec<Vec3>| {
             let normal = face_normal(&corners);
-            (FaceSource { texture: None, color_index: 7, cap: false, uvs: None, mirror: None, back: false, late: false, of: None }, Face { corners, normal })
+            (FaceSource { texture: None, color_index: 7, cap: false, uvs: None, mirror: None, back: false, late: false, of: None, set_back: 0.0 }, Face { corners, normal })
         };
         let (a, b, c) = (Vec3::ZERO, Vec3::new(20.0, 0.0, 2.0), Vec3::new(20.0, 0.0, -2.0));
         let mut faces = vec![face(vec![a, b, c]), face(vec![a, c, b])];
@@ -3573,6 +3654,39 @@ mod tests {
                 library.indices[range].iter().map(|&i| Vec3::from_array(library.vertices[(info.base_vertex as u32 + i) as usize].pos)).fold(None, |b: Option<(Vec3, Vec3)>, v| Some(b.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v)))))
             })
             .collect()
+    }
+
+    /// The faces lying in one plane one over another in every installed model (with the mod
+    /// `TA_TEST_MOD=<mod folder>`'s), as ties.rs sets them apart: how many of TA's own faces go
+    /// behind another of TA's, how many of Reborn's behind TA's, and the models with the most
+    /// (`cargo test --release -p ta_render --lib scan_ties -- --ignored --nocapture`).
+    #[test]
+    #[ignore = "requires the locally installed original game"]
+    fn scan_ties_in_every_installed_model() {
+        let Some(vfs) = caps::tests::install() else { return };
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let mut library = ModelLibrary::default();
+        let (mut models, mut own, mut added, mut most) = (0, 0, 0, 0.0f32);
+        let mut rows: Vec<(usize, usize, f32, String)> = Vec::new();
+        for path in vfs.list("objects3d", Some("3do"), true) {
+            let Ok(model) = Model3do::parse(&vfs.read(&path).unwrap()) else { continue };
+            let id = library.add_cpu(&path, &model, texture, |_| None, &palette);
+            models += 1;
+            let stats = library.detail_stats[&id];
+            own += usize::from(stats.set_back > 0);
+            added += usize::from(stats.set_back_added > 0);
+            most = most.max(stats.set_back_most);
+            if stats.set_back + stats.set_back_added > 0 {
+                rows.push((stats.set_back, stats.set_back_added, stats.set_back_most, path));
+            }
+        }
+        rows.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.3.cmp(&b.3)));
+        eprintln!("faces set back (TA's own behind TA's, Reborn's behind TA's, the furthest in model units):");
+        for (n, m, far, path) in &rows {
+            eprintln!("{n:5} {m:5} {far:6.3}  {path}");
+        }
+        eprintln!("{models} models: {own} with TA's own faces in one plane one over another, {added} with Reborn's faces lying on TA's; set back {most:.3} at the most");
     }
 
     /// Reborn's kit on every model of the install: each detailed piece keeps to its original's

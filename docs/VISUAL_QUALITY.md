@@ -178,7 +178,10 @@ whole are (see above). Left open: a lone face's or a flat sheet's outline, a hol
 looked into from above (a Shipyard's basin, an Ambusher's pit; not one another piece hid from
 it, see Joints above), one lying on another face of its piece or behind another piece's face (a
 doorway behind its doors), and loops whose caps would face into the model, hide its faces or cut
-through them (given their backs where they show, see Backs above). Caps are dark metal
+through them (given their backs where they show, see Backs above): a pit painted inside, and one
+with a flange round its mouth in the loop's plane, its walls and floor looking at the cap's middle
+(TA: Escalation's heavy fusion reactor's glowing core, the Stunner's silo), whose cap's back would
+cover the pit. Caps are dark metal
 (`CAP_METAL` in model.rs), an underside in shade: the paint of the faces round, stretched over
 them, read as a stray picture. Faces wound against all their neighbours are turned round only
 where TA's camera saw neither side of them (an Ambusher's pit floor, wound so, is as its artist
@@ -186,6 +189,28 @@ left it). Long flat sheets standing alone in a palette colour (the Sea Serpent's
 meeting them but their own back), which seen edge-on were hairlines broken into dashes running
 out of the model, become thin lenses of their outline (`thicken_lone_sheets` in model.rs):
 edge-on a slim blade, from above as TA drew them. `TA_MEND=0` shows the models as they were.
+
+## Faces in one plane (both styles)
+
+TA's camera never moved, so where a model has two faces facing the same way in one plane, one
+over the other (TA: Escalation's Forge has its dome twice, plain and lit, and its script lights the
+painted one over the plain), TA drew one still picture of them. In a camera that moves the depth
+buffer takes one face here and the other there, a pattern that crawls and flickers as the view
+does. When a model loads (`crates/ta_render/src/model/ties.rs`), of two faces lying in one plane
+(within 0.05 units), facing the same way and overlapping, the earlier in the model's order (of an
+earlier piece, or earlier among its piece's faces) is set 0.04 units behind the later, along its
+normal, as a painter laying the pieces down in their order would have it; a face TA Reborn added
+(a half made whole, a back, a cap) goes behind TA's faces, so the back given to the panel round
+the Gargant's energy cell never shows through the cell's glow, and what makes forms whole goes
+behind the caps closing holes (TA's faces and those caps are the same with `TA_FORMS=0` or not,
+`making_forms_whole_leaves_tas_own_faces_as_they_were`). Only those faces move, by a hair:
+129 of the 608 models of TA and its expansions have some, none set back further than three gaps
+(0.12 units). A stack of TA's faces that would go deeper is pressed into that depth, a smaller gap
+each: the frames of an animation laid one over another (TA: Escalation's fusion reactor shield
+upgrade has 24 in one plane), copies of a piece lying as one (its Exp. Unit Foundry's clamps,
+nine to a side); set back further, a box's faces would part along its edges.
+`cargo test --release -p ta_render --lib scan_ties -- --ignored --nocapture` lists the models and
+how far each is set back at the most (`TA_TEST_MOD` a mod's).
 
 ## Chrome drawn out (both styles)
 

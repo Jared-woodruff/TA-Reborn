@@ -775,6 +775,13 @@ impl Piece<'_> {
             if front > behind && front > all * 0.5 && !crack {
                 return Err(Verdict::Inward);
             }
+            // The faces along its edges lying in its plane, a flange round a pit's mouth (TA:
+            // Escalation's heavy fusion reactor has one round its glowing core): the faces beyond
+            // the flange tell. Their insides looking at it, it would face into the pit, and its
+            // back, seen from the pit's side, would cover what TA showed in it.
+            if behind + front < all * 0.5 && !crack && self.looked_at(&around, pc, pn, tolerance(pa)) {
+                return Err(Verdict::Inward);
+            }
             // Lying on another face: of its piece (not one round the loop: an overhang's missing
             // underside lies under the overhang), or of another piece facing the same way.
             // (Samples: its triangles' middles, and a little in from its edges.)
@@ -872,6 +879,33 @@ impl Piece<'_> {
             caps.push(Cap { corners: points.clone(), triangles: patch.triangles.clone(), normal: pn, convex, faces: patch.faces.iter().flatten().copied().collect(), rim, late: joint });
         }
         Ok((caps, open, on_other))
+    }
+
+    /// Whether a cap in this plane (through `centre`, facing along `normal`) would face into the
+    /// part of the piece these faces belong to: none of it lies behind the plane, and more of what
+    /// lies in front of it faces towards its middle than away (a pit's walls and floor, a tube's
+    /// inside), not as a stem's outside does under a brim.
+    fn looked_at(&self, faces: &[u32], centre: Vec3, normal: Vec3, tolerance: f32) -> bool {
+        let mut parts: Vec<u32> = faces.iter().map(|&f| self.component[f as usize]).collect();
+        parts.sort_unstable();
+        parts.dedup();
+        let (mut towards, mut away) = (0.0f32, 0.0f32);
+        for (f, ring) in self.mesh.rings.iter().enumerate().filter(|&(f, ring)| ring.len() >= 3 && parts.binary_search(&self.component[f]).is_ok()) {
+            let corners: Vec<Vec3> = ring.iter().map(|&i| self.mesh.points[i as usize]).collect();
+            if corners.iter().any(|&p| (p - centre).dot(normal) < -tolerance) {
+                return false;
+            }
+            if (self.centres[f] - centre).dot(normal) > tolerance {
+                // (Facing as its ring runs: turned round, if it was.)
+                let (facing, area, ..) = plane(&corners);
+                if (centre - self.centres[f]).dot(facing) > 0.0 {
+                    towards += area;
+                } else {
+                    away += area;
+                }
+            }
+        }
+        towards > away
     }
 
     /// Whether looking into the model through a loop (from inside it, against `normal`) one sees
@@ -1476,6 +1510,43 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_pit_or_a_tube_with_a_flange_round_its_mouth_stays_open_but_not_a_hats_brim() {
+        // A flange round a square opening, facing up: its outer edge is the loop, the faces along
+        // it lie in its plane.
+        let flange = || -> Vec<Polygon> {
+            let square = |h: f32| [Vec3::new(-h, 0.0, -h), Vec3::new(h, 0.0, -h), Vec3::new(h, 0.0, h), Vec3::new(-h, 0.0, h)];
+            let (inner, outer) = (square(5.0), square(8.0));
+            (0..4).map(|k| facing(vec![outer[k], outer[(k + 1) % 4], inner[(k + 1) % 4], inner[k]], Vec3::Y)).collect()
+        };
+        let inside_out = |faces: Vec<Polygon>| -> Vec<Polygon> {
+            faces
+                .into_iter()
+                .map(|mut f| {
+                    f.reverse();
+                    f
+                })
+                .collect()
+        };
+        let with = |under: Vec<Polygon>| mend_one(&flange().into_iter().chain(under).collect::<Vec<_>>());
+        // A pit painted inside under it (TA: Escalation's heavy fusion reactor's glowing core):
+        // closed at the flange, the cap would face into the pit, and its back cover it.
+        let m = with(inside_out(open_box(Vec3::new(-5.0, -5.0, -5.0), Vec3::new(5.0, 0.0, 5.0), &[0])));
+        assert_eq!((m.holes.len(), m.holes[0].verdict, m.caps.len()), (1, Verdict::Inward, 0), "{:?}", m.holes);
+        // A tube painted inside, open below too: neither end closed (its foot one TA's camera
+        // looked into, down the tube).
+        let m = with(inside_out(open_box(Vec3::new(-5.0, -5.0, -5.0), Vec3::new(5.0, 0.0, 5.0), &[0, 1])));
+        assert_eq!(m.holes.iter().map(|h| h.verdict).collect::<Vec<_>>(), [Verdict::Inward, Verdict::Shown], "{:?}", m.holes);
+        assert!(m.caps.is_empty(), "{:?}", m.caps);
+        // A hat's crown over it, behind the cap, or a stem under it, facing away from the cap's
+        // middle: their underside closed at the flange, facing down, as before.
+        for under in [open_box(Vec3::new(-5.0, 0.0, -5.0), Vec3::new(5.0, 6.0, 5.0), &[1]), open_box(Vec3::new(-5.0, -6.0, -5.0), Vec3::new(5.0, 0.0, 5.0), &[0])] {
+            let m = with(under);
+            assert_eq!((m.holes.len(), m.holes[0].verdict, m.caps.len()), (1, Verdict::Capped, 1), "{:?}", m.holes);
+            assert!(m.caps[0].normal.y < -0.99);
+        }
+    }
+
+    #[test]
     fn an_underside_wound_into_the_hull_is_turned_round_but_not_a_face_ta_showed() {
         // The bottom (1) wound up into the box: TA's camera, high above, saw neither side of it.
         let mut faces = open_box(Vec3::ZERO, Vec3::splat(8.0), &[]);
@@ -1566,12 +1637,20 @@ pub(super) mod tests {
         }
     }
 
-    /// The install's files (base game, expansions, downloadable units), if there is one.
+    /// The install's files (base game, expansions, downloadable units), if there is one, with
+    /// the mod `TA_TEST_MOD=<mod folder>` mounted over them as the game mounts it.
     pub(in super::super) fn install() -> Option<ta_vfs::Vfs> {
         let install = ta_vfs::install::discover(None).ok()?;
-        let mut vfs = ta_vfs::Vfs::new();
-        vfs.mount_game_dir(&install.root, "base").ok()?;
-        Some(vfs)
+        let Ok(dir) = std::env::var("TA_TEST_MOD") else {
+            let mut vfs = ta_vfs::Vfs::new();
+            vfs.mount_game_dir(&install.root, "base").ok()?;
+            return Some(vfs);
+        };
+        let module = ta_vfs::mods::read_mod(std::path::Path::new(&dir)).ok().flatten().expect("a mod's folder");
+        let mounted = ta_vfs::mods::mount(Some(&install.root), None, &[&module], &|m| m.manifest.id.clone());
+        mounted.install.ok()?;
+        mounted.mods.ok()?;
+        Some(mounted.vfs)
     }
 
     /// Every installed model's open loops (once its halves are made whole, as the game has
@@ -1579,7 +1658,7 @@ pub(super) mod tests {
     /// most hole (square units: loops not lying on other faces, not a sheet's outline, not at the
     /// foot of a model standing on the ground). `cargo test --release -p ta_render --lib
     /// scan_holes -- --ignored --nocapture` (`TA_SCAN_MODELS=a,b` lists those models' loops one
-    /// by one instead, `all` every model's).
+    /// by one instead, `all` every model's; `TA_TEST_MOD=<mod folder>` with a mod's models).
     #[test]
     #[ignore]
     fn scan_holes_in_every_installed_model() {

@@ -7,7 +7,8 @@
 //! `cargo test --release -p ta_render --lib xray -- --ignored --nocapture`: the models showing
 //! the most, each with the faces showing it and why the holes round them were left open, and
 //! the area seen by those reasons. `TA_SCAN_MODELS=a,b` for those models alone, `TA_XRAY_OUT=<file>`
-//! writes every model's area (JSON) for comparing two runs.
+//! writes every model's area (JSON) for comparing two runs, `TA_TEST_MOD=<mod folder>` looks at a
+//! mod's models too.
 
 use std::collections::BTreeMap;
 

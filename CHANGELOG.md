@@ -90,6 +90,19 @@
   closes to that weapon's reach and fires its whole burst at what was clicked, even a target the
   weapon would leave alone by itself, and the order is done. (Multiplayer needs every player on
   the same version again.)
+- Faces lying in one plane, one over another, no longer flicker as the camera moves: the later in
+  the model's order shows steadily over the earlier, as in TA's still picture, and the faces TA
+  Reborn adds to models (halves made whole, backs, caps) give way to the model's own. TA:
+  Escalation's Forge showed a black checkerboard crawling over its glowing dome (it has the dome
+  twice, plain and lit), its Upgrade Center dark patches over its glowing panels, and the energy
+  cell at the back of its Gargant flickered against the back given to the panel round it; 129 of
+  the 608 models of TA and its expansions have such faces too. (The ringed pads round TA:
+  Escalation's B.F.G. and Upgrade Center now show the ground in their rings, as the models do
+  without TA Reborn's caps, rather than a dark lid.)
+- A pit with a flange round its mouth is no longer closed with a cap across the flange: the cap's
+  back covered the pit and fought the flange. TA: Escalation's heavy fusion reactor showed a dark,
+  flickering lid over its glowing core and its underwater combined storage a dark disc over the
+  middle of its top, and the Stunner (TA: Escalation's Repulsor) a lid in its open silo.
 
 ## 1.1.1 — 2026-12-02
 
