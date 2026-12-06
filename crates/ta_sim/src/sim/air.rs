@@ -302,9 +302,6 @@ impl Sim {
         if let Some(u) = self.unit_mut(id) { u.pos = point; u.heading = heading; u.speed = Fx::ZERO; }
     }
 
-    /// Aircraft flight: climb to cruise altitude, fly towards the goal (banking into
-    /// turns), land when idle over land and take off again when given something to do.
-    /// Attack passes keep full speed through the goal.
     /// Whether an aircraft of this type with nothing to do over the sea, where it cannot set
     /// down, circles round where it came to rest (as TA's planes do): any but a gunship
     /// (`HoverAttack`), which hovers where it is.
@@ -312,6 +309,10 @@ impl Sim {
         t.locomotion == Locomotion::Air && !t.hover_attack
     }
 
+    /// Aircraft flight: climb to cruise altitude, fly towards the goal (banking into
+    /// turns), land when idle over land and take off again when given something to do.
+    /// Attack passes keep full speed through the goal. A gunship firing on what it holds over
+    /// strafes round it (`sim/strafe.rs`).
     pub(super) fn update_air(&mut self, id: UnitId, t: &UnitType) {
         // The factory that released it, if still around: where its yard is.
         let yard = self.unit(id).and_then(|u| u.factory).map(|f| self.unit(f).map(|f| (f.pos, self.types.get(f.type_id).footprint)));
@@ -327,8 +328,8 @@ impl Sim {
         // (A plane's targets of its own, with nothing to do, keep it neither in the air nor off its
         // deck: it lands, or circles over the sea, as an idle plane does, its weapons firing on
         // them as they come to bear. Kept up by them it hung still over them for good, never
-        // turning to bring its guns to bear: only a hovering aircraft, a gunship, holds over its
-        // targets and turns to them.)
+        // turning to bring its guns to bear: only a hovering aircraft, a gunship, stays up over its
+        // targets, strafing round them, `sim/strafe.rs`, or turning to them where it holds.)
         let aiming = !t.is_plane() && current.weapons.iter().any(|w| w.target.is_some());
         let external = !trip && (ordered || current.build.is_some() || !current.cargo.is_empty() || aiming);
         let old_pad = current.air_pad;
@@ -386,13 +387,20 @@ impl Sim {
         // there, so that neither the flight nor the way down meets a hill (it climbs first,
         // standing).
         let parking = (!external).then_some(current.path_goal).flatten().map(|goal| Self::highest_on_way(&self.world, current.pos, goal));
-        let aim = (!t.is_plane() && !trip).then(|| {
+        let aimed = (!t.is_plane() && !trip).then(|| {
             let target = match current.orders.front() {
                 Some(Order::Attack(t) | Order::ManualFire(t)) => Some(*t),
                 _ => current.weapons.iter().find_map(|w| w.target),
             }?;
-            self.target_point(target).filter(|_| self.target_known(target, current.owner))
+            self.target_point(target).filter(|_| self.target_known(target, current.owner)).map(|point| (target, point))
         }).flatten();
+        let aim = aimed.map(|(_, point)| point);
+        // A gunship firing on what it holds over strafes round it rather than hang still
+        // (`sim/strafe.rs`): the end of the leg it slides along.
+        // (Guarding, it keeps its nose on what it fires on as it comes back to its ward's side too.)
+        let guarding = t.hover_attack && matches!(current.orders.front(), Some(Order::Guard(_)));
+        let face = aim.filter(|_| guarding);
+        let strafe = aimed.filter(|_| Self::strafes(current, t)).and_then(|(target, point)| self.strafe_leg(id, t, target, point));
         let world = &self.world;
         let Some(u) = self.units.get_mut(id.slot as usize).and_then(|u| u.as_mut()) else { return };
         if let Some(point) = pad {
@@ -452,7 +460,7 @@ impl Sim {
                     }
                     u.path_goal = None;
                 } else {
-                    let desired = heading_of(to);
+                    let desired = face.map_or(heading_of(to), |point| heading_of(point - u.pos));
                     let diff = wrap_angle(desired - u.heading);
                     u.heading = wrap_angle(u.heading + diff.clamp(-t.turn_rate, t.turn_rate));
                     let cruise_speed = if u.air_pass {
@@ -530,13 +538,22 @@ impl Sim {
                 }
             }
             _ => {
-                u.speed = u.speed.approach(Fx::ZERO, t.brake);
+                // Strafing, it slides along its leg at its top speed once clear of the ground (the
+                // part of its speed along each new leg kept, `Sim::strafe_leg`); else it comes to
+                // a stop. Either way it turns to what it fires on.
+                let target = if strafe.is_some() && airborne { t.max_speed } else { Fx::ZERO };
+                u.speed = u.speed.approach(target, if target > u.speed { t.acceleration } else { t.brake });
                 u.roll = u.roll * 7 / 8;
                 if let Some(point) = aim {
                     let diff = wrap_angle(heading_of(point - u.pos) - u.heading);
                     u.heading = wrap_angle(u.heading + diff.clamp(-t.turn_rate, t.turn_rate));
                 }
-                if u.speed.is_zero() && u.moving {
+                if strafe.is_some() && !u.moving {
+                    u.moving = true;
+                    if let Some(c) = &mut u.cob {
+                        c.start("StartMoving", &[], ThreadTag::None);
+                    }
+                } else if strafe.is_none() && u.speed.is_zero() && u.moving {
                     u.moving = false;
                     if let Some(c) = &mut u.cob {
                         c.start("StopMoving", &[], ThreadTag::None);
@@ -548,11 +565,15 @@ impl Sim {
         if busy || u.landed || can_land {
             u.orbit = None;
         }
+        if strafe.is_none() {
+            u.strafe = None;
+        }
         // Planes fly where they point; VTOLs (transports, builders, gunships) slide
         // straight towards their goal while turning to face it (planes too, to their place to
-        // land).
+        // land; a strafing gunship along its leg, facing what it fires on).
         let vtol = !plane;
-        let dir = match (vtol, u.path_goal) {
+        let slide = u.path_goal.or(strafe);
+        let dir = match (vtol, slide) {
             (true, Some(goal)) => {
                 let to = (goal - u.pos).xz();
                 let len = to.length_xz();
@@ -560,7 +581,7 @@ impl Sim {
             }
             _ => heading_vector(u.heading),
         };
-        let step = if vtol && let Some(goal) = u.path_goal {
+        let step = if vtol && let Some(goal) = slide {
             let to = (goal - u.pos).xz();
             let len = to.length_xz();
             if len <= u.speed { to } else { FxVec3::new(to.x * u.speed / len, Fx::ZERO, to.z * u.speed / len) }

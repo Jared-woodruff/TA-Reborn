@@ -814,9 +814,18 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   release when the predicted impact point is on the target; fixed guns fire inside
   `tolerance`. Planes sent at one target together (one attack order) come in on it across a
   front, each from its place in the group (`Unit::fan`: 0, 1, -1, 2, -2..., `FAN_SPACING`
-  apart, drawn in over the last stretch to the target), not one behind the other. Gunships (`HoverAttack`) hover at range like ground units. Landed, they take
-  part in the crowd's separation (on dry ground off obstacles), so planes sent to one place
-  spread out.
+  apart, drawn in over the last stretch to the target), not one behind the other. Gunships
+  (`HoverAttack`) close in like ground units, but where their orders would hold them still
+  in the air while they fire (an attack order's target in reach, an attack-move or patrol
+  stopped to fight, a guard by its ward, nothing to do but fire at will) they strafe round
+  their target, nose kept on it (`sim/strafe.rs`): legs between points of a circle round it
+  at nine tenths of their reach less 15 px (within their sight of it, 48 px inside), each
+  ending 0.6 to 1.2 radians round from where they are, either way at random (the game's
+  `Rng`), the next begun 20 px from the end, at top speed, keeping the part of their speed
+  along the new leg; legs end 32 px inside the map. Idle on hold position they hover and
+  turn, as before; guarding, they keep their nose on their target on the way back to their
+  ward too. Landed, they take part in the crowd's separation (on dry ground off obstacles),
+  so planes sent to one place spread out.
   **Where they land** (`World::air_landing_height`, `UnitType::landing`): an aircraft sits
   level on its footprint's highest corner (no pad is drawn under it, as under a building), so
   it sets down only where its footprint's cells are free ground on the map (not a space map's

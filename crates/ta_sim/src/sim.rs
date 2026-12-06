@@ -28,6 +28,7 @@ pub mod enhance;
 pub mod remote_view;
 mod repair_round;
 pub mod shield;
+mod strafe;
 pub mod teleport;
 mod toggle;
 pub mod transport;
@@ -6405,6 +6406,8 @@ impl Sim {
                 (d.target.slot as i64) ^ (d.since as i64).rotate_left(9) ^ (d.last as i64).rotate_left(23) ^ (d.angle as i64).rotate_left(37)
                     ^ d.distance.0.rotate_left(45) ^ (d.side as i64).rotate_left(57)
             }));
+            target(&mut mix, u.strafe.map(|s| s.target));
+            mix(u.strafe.map_or(-1, |s| (s.bearing as i64) ^ (s.way as i64).rotate_left(29)));
             mix(u.pass_ticks as i64);
             mix(u.idle_ticks as i64);
             mix(u.move_rate as i64);

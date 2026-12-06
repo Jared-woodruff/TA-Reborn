@@ -228,6 +228,19 @@ pub struct Drift {
     pub side: i8,
 }
 
+/// A gunship's strafe round what it fires on, its nose kept on it (`sim/strafe.rs`): the leg it
+/// slides along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strafe {
+    /// What it strafes round.
+    pub target: Target,
+    /// Where the leg ends: a heading from what it strafes round (on its circle round it).
+    pub bearing: i32,
+    /// The way it goes along the leg (a heading): on to the next, it keeps the part of its speed
+    /// that lies along the new way.
+    pub way: i32,
+}
+
 /// A unit made by a factory with ways out (`UnitType::exits`, Supreme Commander's roll-off
 /// points): the way it is built facing and leaves by, and once it is let go its way on the
 /// factory's floor.
@@ -490,6 +503,8 @@ pub struct Unit {
     pub orbit: Option<FxVec3>,
     /// A construction aircraft at work: its sway round what it builds (`Sim::drift_round`).
     pub drift: Option<Drift>,
+    /// A gunship firing on what it holds over: its strafe round it (`sim/strafe.rs`).
+    pub strafe: Option<Strafe>,
     /// Capture progress 0..=1 accumulated by enemy capturers, and the work behind it (out of
     /// the cost a capture takes, see `Sim::update_capture_order`).
     pub capture_progress: Fx,
@@ -706,6 +721,7 @@ impl Unit {
             fan: 0,
             orbit: None,
             drift: None,
+            strafe: None,
             capture_progress: Fx::ZERO,
             capture_work: 0,
             cloak_on: false,

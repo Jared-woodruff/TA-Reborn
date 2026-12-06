@@ -2417,7 +2417,10 @@ impl Sim {
             return;
         }
         let Some(u) = self.unit(id) else { return };
-        if dist > range * 9 / 10 {
+        // (A gunship comes in as far as it strafes from, within its sight of it too: there it
+        // strafes round it rather than hang still, `sim/strafe.rs`.)
+        let close = if t.hover_attack { Self::strafe_reach(range, u.sight(t)) } else { range * 9 / 10 };
+        if dist > close {
             if u.path_goal.is_none() || u.stuck_ticks > 30 || self.tick % 30 == id.slot as u64 % 30 {
                 self.move_to_point(id, tp);
             }
