@@ -772,8 +772,9 @@ take up to all 32 bits of a texel.
   `TurnRate` ω runs round a circle of radius v / ω: a Flash at full speed 44 px, a Bear
   147, a Millenium 326. (`TurnRate` is per tick: per second, as some guides have it, a
   Peewee would take half a minute to turn round.) `BrakeRate` is the speed lost a tick
-  slowing down, and the fast tanks brake little: Flash 0.02, Stumpy 0.01, Bulldog 0.008 (a
-  Flash rolls 100 px to a stop), the Bear 0.002.
+  slowing down, for the end of its way or told to stop (TA's units did not stop dead: they
+  rolled on the way they faced as they slowed), and the fast tanks brake little: Flash 0.02,
+  Stumpy 0.01, Bulldog 0.008 (a Flash rolls 100 px to a stop), the Bear 0.002.
 * A builder finishes a unit in `BuildTime / WorkerTime` seconds: up to the Vulcan's and
   Buzzsaw's 88,000 to 190,000 ticks from a single advanced constructor.
 * Factories set `CanMove=1` (they accept rally orders) — immobility is `MaxVelocity=0`.

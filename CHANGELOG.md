@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A unit told to stop slows down at its brake rate and rolls to a halt along the way it faces, as
+  in TA, instead of stopping dead: tanks, kbots, amphibians, hovercraft, ships and submarines
+  alike, the fast tanks, which brake little, rolling on a good way (a Flash about 100 px). Units
+  halting to fight, build or load roll to a halt the same way. Aircraft already slowed down so.
+
 ## 1.1.1 — 2026-12-02
 
 A patch for TA: Escalation, from a player's report: its missile trucks fire at the pace their

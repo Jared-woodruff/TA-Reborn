@@ -261,6 +261,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   zigzag a unit steers for its furthest waypoint (four on at most) that it can drive
   straight to, sliding past corners open on one side (`Sim::carrot`, `path::line_slides`),
   down the pass's middle, and standing on a waypoint past the next it goes on from there.
+  With nowhere to go and way still on (told to stop, halted to fight, build or load, at the
+  end of its way) a unit sheds speed at its `BrakeRate` and rolls on the way it faces by what
+  is left, as TA's did, never turning back; blocked, it slides along what is in its way, as on
+  its way, or stops there (`Sim::coast`). A driven unit brakes so too (`Sim::direct_step`).
 * **Scripts** run their threads only when one is ready (most sleep most ticks), and walk
   the piece animations only while something moves. Each unit draws its scripts' random
   numbers from its own generator (seeded from the game's seed and its id), so they run in

@@ -158,6 +158,9 @@ mod land;
 #[path = "land_original_tests.rs"]
 mod land_original;
 
+#[path = "stop_tests.rs"]
+mod stops;
+
 #[path = "naval_tests.rs"]
 mod naval;
 

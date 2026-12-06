@@ -5401,8 +5401,8 @@ impl Sim {
             if (tick + u.id.slot as u64).is_multiple_of(BUILDING_CHECK_TICKS) && u.speed.is_zero() {
                 Self::step_out_of_building(u, t, &spec, world);
             }
-            // Idle: brake to a halt.
-            u.speed = u.speed.approach(Fx::ZERO, t.brake);
+            // Idle: it rolls to a halt.
+            Self::coast(u, t, &spec, world);
             if u.speed.is_zero() && u.moving {
                 u.moving = false;
                 if let Some(c) = &mut u.cob {
@@ -5657,6 +5657,32 @@ impl Sim {
             return u.path_goal;
         }
         None
+    }
+
+    /// One tick of a unit with nowhere to go and way still on (told to stop, or halted to fight,
+    /// build or load, or at the end of its way): it sheds speed at its brake rate (`BrakeRate`)
+    /// and rolls on the way it faces by what is left, as TA's units did when stopped (a Flash
+    /// rolls about 100 px: docs/FORMATS.md), never turning back. Blocked, it slides along what is
+    /// in its way, as on its way; with nowhere open, it stops there. (It stopped dead where it
+    /// was told to, its speed run down standing still, its walk and wake going on meanwhile.)
+    fn coast(u: &mut Unit, t: &UnitType, spec: &MoveSpec, world: &World) {
+        u.speed = u.speed.approach(Fx::ZERO, t.brake);
+        if u.speed.is_zero() {
+            return;
+        }
+        let step = heading_vector(u.heading).scale(u.speed);
+        let ignore = u.factory.map(|f| f.slot);
+        let current_ok = world.passable(spec, World::pos_to_anchor(u.pos, t.footprint), ignore);
+        let here = u.pos;
+        let candidates = [here + step, here + FxVec3::new(step.x, Fx::ZERO, Fx::ZERO), here + FxVec3::new(Fx::ZERO, Fx::ZERO, step.z)];
+        match candidates.into_iter().find(|&p| (p.x != here.x || p.z != here.z) && world.ground_segment_open(spec, here, p, ignore, !current_ok)) {
+            Some(p) => {
+                u.pos.x = p.x;
+                u.pos.z = p.z;
+            }
+            None => u.speed = Fx::ZERO,
+        }
+        Self::settle(u, t, world);
     }
 
     /// A ground unit standing on a building's cells (not one the terrain alone keeps it off) is
