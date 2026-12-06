@@ -98,6 +98,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("{health_bars}", n("Health bars: our damaged units, every damaged unit, or the selection")),
             ("{range_overlays}", n("Ranges: all, radar, sonar and jammers only, none")),
             (n("Shift over a unit"), n("A constructor: everyone's planned buildings; one that cloaks: how near an enemy may come")),
+            (n("Shift (after +showranges)"), n("Every range of the selected units and of the unit under the pointer: weapons, construction, sight, radar, sonar, jamming; round the pointer, the blast of their weapons")),
             ("{quick_save}", n("Quick save (Continue in the main menu loads it)")),
             (n("Alt+click"), n("Ping the map for your team")),
             (n("Alt+drag"), n("Signal your team: attack, defend, on my way, metal or energy needed (computer allies act on it)")),

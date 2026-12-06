@@ -338,6 +338,9 @@ struct State {
     /// The tip shown at the start of a skirmish, and a counter to pick the next one.
     tip: Option<&'static str>,
     tips_shown: u64,
+    /// TA's `+showranges`, kept from battle to battle for the rest of the session
+    /// (`Game::show_ranges`: each battle starts with it as the last left it).
+    show_ranges: bool,
     /// The coach's advice in a profile's first battles (see `coach.rs`).
     coach: Option<crate::coach::Coach>,
     /// Gamepads, and this frame's pad input (also handed to egui).
@@ -788,7 +791,7 @@ enum DemoAction {
     /// Our units come under attack at this offset from the Commander: the notice and the place
     /// for the alert key, as when a fight begins there.
     Attacked(f32, f32),
-    /// Rests the pointer on our first unit of this type.
+    /// Rests the pointer on our first unit of this type (else anyone's: an enemy).
     HoverType(&'static str),
     /// Rests the pointer on our first unit of this type for the interface as well, so that TA's
     /// cursor is drawn there (`--demo assist`).
@@ -2206,6 +2209,20 @@ impl State {
                     (140, DemoAction::Assist("after the click")),
                 ]
             }
+            // TA's +showranges said in the chat, then Shift held with our Commander, a Construction
+            // Kbot, two Hammers and a nuclear silo selected and the pointer on an enemy AK: every
+            // range of theirs and of the AK, on the battlefield and the minimap, and round the
+            // pointer the blasts of their weapons.
+            Some("showranges") => vec![
+                (3, DemoAction::SpawnNear("ARMHAM", 0, 2, 110.0, 70.0)),
+                (3, DemoAction::SpawnNear("ARMCK", 0, 1, -120.0, 90.0)),
+                (3, DemoAction::SpawnNear("ARMSILO", 0, 1, -260.0, -60.0)),
+                (3, DemoAction::SpawnNear("CORAK", 1, 1, 220.0, 140.0)),
+                (5, DemoAction::Say("+showranges", false)),
+                (6, DemoAction::SelectAll),
+                (20, DemoAction::HoverType("CORAK")),
+                (21, DemoAction::ShiftHold),
+            ],
             // Shift over a mine (a nuclear one): its trigger circle and its blast's.
             Some("mine") => vec![(3, DemoAction::SpawnNear("ARMMINE6", 0, 1, 110.0, 30.0)), (20, DemoAction::HoverType("ARMMINE6")), (22, DemoAction::ShiftHold)],
             // TA's F1 on a unit of ours (`TA_INFO_UNIT`, the Commander by default).
@@ -2612,6 +2629,7 @@ impl State {
             tutorial: None,
             tip: None,
             tips_shown: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            show_ranges: false,
             coach: None,
             gamepad: crate::gamepad::Gamepad::new(config.gameplay.gamepad && args.screenshot.is_none()),
             pad: Default::default(),
@@ -3297,6 +3315,7 @@ impl State {
                     Some(game) => game,
                     None => Game::new(&self.assets, &mut self.renderer, &setup)?,
                 };
+                self.game.show_ranges = self.show_ranges;
                 // Nothing of the battle before in this one: the minimap's picture (a map of the
                 // same name, size and tiles was taken for it, the map editor's after an edit), the
                 // transmissions, the camera's bookmarks (a replay started over keeps its own).
@@ -4007,7 +4026,8 @@ impl State {
                 DemoAction::HoverType(name) => {
                     let me = self.game.local_player;
                     let t = self.game.sim.types.id(name);
-                    let Some(id) = self.game.sim.units().find(|u| u.owner == me && Some(u.type_id) == t).map(|u| u.id) else {
+                    let mine = self.game.sim.units().find(|u| u.owner == me && Some(u.type_id) == t);
+                    let Some(id) = mine.or_else(|| self.game.sim.units().find(|u| Some(u.type_id) == t)).map(|u| u.id) else {
                         log::warn!("demo: no {name} to hover");
                         continue;
                     };
@@ -6252,6 +6272,11 @@ impl State {
         self.game.high_contrast_cursor = self.settings.gameplay.high_contrast_cursor;
         self.game.message_duration = self.settings.gameplay.message_duration;
         self.game.order_button = self.settings.gameplay.order_button;
+        // (`+showranges` lasts the session: what a battle's chat made of it, the next battle
+        // starts with.)
+        if self.screen == Screen::Playing {
+            self.show_ranges = self.game.show_ranges;
+        }
         self.game.radial_enabled = self.settings.gameplay.radial_menu;
         self.game.radial_opens = self.settings.gameplay.radial_opens;
         self.hud.classic = self.settings.gameplay.classic_interface || self.hud.force_classic;

@@ -2343,7 +2343,14 @@ overlay's, and the minimap shows the same discs, a radar's whole coverage at a g
 off dims them and says OFF; `--demo radar`, `TA_RADAR_UNIT`, `TA_RADAR_OFF`; the player's RANGES,
 `gameplay.range_overlays`, Alt+O, shows them all, the radar, sonar and jammers' alone or none; a
 unit in play shows its own sensors and weapons, as its enhancements have them (`Ranged::unit`,
-`Unit::weapon_slots`), one being placed its type's; every
+`Unit::weapon_slots`), one being placed its type's; with TA's `+showranges` on (`Game::show_ranges`,
+kept for the session by the app) and Shift held (`Game::shift_down`, wherever the pointer is),
+`ranges::showing`: every range of the selected units (the first 24) and of the unit pointed at,
+whatever RANGES says (`Ranged::full`, `ranges::full_ranges`: each weapon's reach captioned with
+its name, a constructor's `build_distance` plus its radius, sight, the sensors, a missile defence's
+cover), each kind captioned once a type, the minimap ringing them too, and round the pointer the
+blast of each of the selection's weapons that makes one (`ranges::blast_ranges`, pulsing as a
+mine's does; `--demo showranges`); every
 rim and ring on the ground, a weapon's reach too, is laid by `hud/ground_line.rs`: only what is in
 front of the eye and in the view, a point every few screen points there, a few thousand at most
 however far it reaches: a rim of a fixed number of points, cut where the eye's plane met it, ran
@@ -3082,7 +3089,8 @@ where the units go (`hud/domain.rs`, below).
   `ChatLine`s in the speaker's colour. A line starting with `+` is one of TA's commands
   (`ta_command`, any game: the sharing switches, `+contour` the heights, `+sharemapping`,
   `+shootall`, `+switchalt` and `+clock` answering how TA Reborn does what they did, and what
-  only changes this computer: `+noshake` (for the battle; SCREEN SHAKE in Accessibility,
+  only changes this computer: `+showranges` (every range with Shift held, `hud/ranges.rs`; for
+  the session, as TA kept it nowhere), `+noshake` (for the battle; SCREEN SHAKE in Accessibility,
   `gameplay.screen_shake`, keeps it off for good), the music's `+cd...` (`MusicRequest`) and `+sing`,
   singing acknowledgements, `GameAudio::sing`, a note of the Ode to Joy each) or a cheat code
   (`cheat_code`: TA's `+atm`, `+nowisee`, `+radar`, `+doubleshot`, `+halfshot`, `+view`,

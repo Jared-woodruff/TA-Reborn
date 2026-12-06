@@ -97,7 +97,7 @@ const CHAT_LINES: usize = 8;
 
 /// The codes `+help` lists.
 /// TA's chat commands that are not cheats (see `Game::ta_command`).
-const COMMANDS: &str = "+sharemetal [N]  +shareenergy [N]  +setsharemetal N  +setshareenergy N  +sharemapping  +shootall  +switchalt  +contour  +clock  +noshake  +cdstart  +cdstop  +cdnext  +cdrandom  +cdplay N  +sing";
+const COMMANDS: &str = "+sharemetal [N]  +shareenergy [N]  +setsharemetal N  +setshareenergy N  +sharemapping  +shootall  +showranges  +switchalt  +contour  +clock  +noshake  +cdstart  +cdstop  +cdnext  +cdrandom  +cdplay N  +sing";
 const CODES: &str = "+atm  +nowisee  +radar  +doubleshot  +halfshot  +view N  +control N  ·  +god  +instant  +unlimited  +heal  +elite  +kill  +unlock  +win  +spawn UNIT [COUNT] [ENEMY]  +cheats";
 
 impl Game {
@@ -243,8 +243,9 @@ impl Game {
     /// allies (`+sharemetal`, `+shareenergy`, `+setsharemetal N`, `+setshareenergy N`);
     /// `+shootall` (every weapon of the player's units takes on every enemy in reach alike, its
     /// bad targets too); `+sharemapping`, `+switchalt`, `+contour` and `+clock`, which TA Reborn
-    /// always does or does on a key; and what only changes this computer (`+noshake`, the
-    /// music's `+cd...`, `+sing`). None when `code` is none of them.
+    /// always does or does on a key; and what only changes this computer (`+showranges`, every
+    /// range with Shift held, for the session; `+noshake`, the music's `+cd...`, `+sing`). None
+    /// when `code` is none of them.
     pub fn ta_command(&mut self, code: &str) -> Option<String> {
         let words: Vec<&str> = code.split_whitespace().collect();
         let first = words.first()?.to_ascii_lowercase();
@@ -301,6 +302,16 @@ impl Game {
                     t("Every weapon of your units now fires at every enemy in range (+shootall again to undo)").to_string()
                 } else {
                     t("Your units' weapons take on what they are best against first again").to_string()
+                }
+            }
+            // (Not a cheat, as in TA: what anyone could read off the unit's files. Anyone may,
+            // watching too; the app keeps it for the session.)
+            "showranges" => {
+                self.show_ranges = !self.show_ranges;
+                if self.show_ranges {
+                    t("Hold Shift to see every range of the selected units and of the unit under the pointer (+showranges again to stop)").to_string()
+                } else {
+                    t("Shift no longer shows every range").to_string()
                 }
             }
             "switchalt" => t("Control groups answer to 0-9 and to Alt+0-9 alike").to_string(),

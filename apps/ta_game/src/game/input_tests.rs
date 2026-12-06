@@ -1025,3 +1025,53 @@ fn native_the_minimaps_buttons_follow_the_order_button() {
     assert_eq!(camera.focus, focus);
     println!("native minimap buttons: left-button orders order with the left and look with the right; right-button orders as before");
 }
+
+/// TA's +showranges (issue 187): typed in the chat it is answered there and turned on; then,
+/// with Shift held, the selection (the Commander, which shows nothing selected otherwise) and the
+/// unit pointed at, at once, show every range: its weapons', its build reach, its sight. Shift
+/// let go of, nothing; typed again, it is off.
+#[test]
+#[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
+#[allow(deprecated)]
+fn native_showranges_shows_every_range_with_shift_held() {
+    use crate::hud::ranges::{Reach, collect};
+    let install = ta_vfs::install::discover(None).expect("Total Annihilation install");
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_game_dir(&install.root, "base").unwrap();
+    let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+    let window = Arc::new(event_loop.create_window(winit::window::Window::default_attributes()
+        .with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(1024, 768))).unwrap());
+    let mut renderer = Renderer::new(window, 1024, 768).unwrap();
+    let assets = Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
+    let mut game = Game::new(&assets, &mut renderer, &GameSetup::duel("Coast To Coast")).unwrap();
+    let (me, commander) = (game.local_player, game.local_commander().unwrap());
+    let foe = (0..game.sim.players.len() as u8).find(|&p| game.sim.is_enemy(me, p)).expect("an enemy");
+    let origin = game.sim.unit(commander).unwrap().pos;
+    let raider = game.sim.types.id("CORAK").expect("an A.K.");
+    let enemy_at = game.sim.find_build_site(raider, origin + FxVec3::from_ints(160, 0, 0), 10).unwrap();
+    let enemy = game.sim.spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
+    game.run_tick(Vec::new());
+    game.selection = vec![commander];
+    game.shift_down = true;
+    assert!(collect(&game, 0.0, None).is_empty(), "the Commander shows nothing selected, Shift or not");
+    game.say("+showranges", false);
+    assert!(game.show_ranges);
+    let answer = game.chat_log.last().map(|l| l.text.clone()).unwrap_or_default();
+    assert!(answer.contains("Shift"), "answered in the chat: {answer}");
+    let shown = collect(&game, 0.0, None);
+    assert_eq!(shown.iter().map(|r| (r.unit, r.full)).collect::<Vec<_>>(), [(Some(commander), true)]);
+    let reaches: Vec<Reach> = shown[0].ranges(&game).into_iter().map(|r| r.reach).collect();
+    assert!(reaches.iter().any(|r| matches!(r, Reach::Weapon(_))) && reaches.contains(&Reach::Build) && reaches.contains(&Reach::Sight), "the Commander's: {reaches:?}");
+    // The unit pointed at, an enemy's, at once.
+    game.hovered = Some(enemy);
+    let shown = collect(&game, 0.0, None);
+    assert_eq!(shown.iter().map(|r| (r.unit, r.full)).collect::<Vec<_>>(), [(Some(commander), true), (Some(enemy), true)]);
+    // Shift let go of: nothing.
+    game.shift_down = false;
+    assert!(collect(&game, 0.0, None).is_empty());
+    // Typed again: off, Shift or not.
+    game.say("+showranges", false);
+    game.shift_down = true;
+    assert!(!game.show_ranges && collect(&game, 0.0, None).is_empty());
+    println!("native +showranges: answered, every range of the selection and the unit pointed at with Shift held");
+}

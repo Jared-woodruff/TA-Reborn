@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- TA's `+showranges`: typed in the chat, it makes holding Shift show every range of the selected
+  units and of the unit under the pointer, on the battlefield and the minimap, with either
+  interface: each weapon's reach, captioned with the weapon's name, a nuclear missile's however far
+  it goes; how far a constructor builds; sight, radar, sonar and jamming; a missile defence's cover;
+  and round the pointer, the blast a shot of the selection's weapons would make there (a nuke's, an
+  artillery shell's). As in TA it is a command, not a cheat, so multiplayer takes it too. It stays
+  on until the game is closed; `+showranges` again turns it off. `+help` and the controls reference
+  (F1) list it.
+
 ### Fixed
 - With GIVE ORDERS WITH set to LEFT BUTTON (TA's original interface), the left button gives orders
   on the minimap, as it does on the battlefield and as TA's manual has it: a left click on an

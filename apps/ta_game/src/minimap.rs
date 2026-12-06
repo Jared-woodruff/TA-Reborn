@@ -956,16 +956,23 @@ impl Minimap {
         }
         // What the selected sensors, and one being placed, reach: their discs and rims in the sight
         // overlay's colours, so that a radar's whole coverage shows at a glance (the battlefield
-        // shows only the part in view).
+        // shows only the part in view). With TA's +showranges and Shift held, every range of the
+        // selected units and of the unit pointed at: the weapons', a constructor's and sight
+        // ringed only.
         for held in crate::hud::ranges::collect(game, game.alpha(), None) {
+            use crate::hud::ranges::{Power, Reach};
             let centre = to_screen(held.at.x, held.at.z);
-            let dim = if held.power == crate::hud::ranges::Power::On { 1.0 } else { 0.4 };
-            for range in crate::hud::ranges::shown_ranges(game.sim.types.get(held.type_id), held.unit(game), &game.sim.weapon_types, game.range_overlays) {
-                if range.reach == crate::hud::ranges::Reach::Sight {
+            let dim = if held.power == Power::On { 1.0 } else { 0.4 };
+            for range in held.ranges(game) {
+                let ringed = matches!(range.reach, Reach::Sight | Reach::Weapon(_) | Reach::Build);
+                if ringed && !held.full {
                     continue;
                 }
                 let (colour, radius) = (range.reach.colour(), range.radius * unit);
-                painter.circle_filled(centre, radius, crate::hud::ranges::tint(colour, 0.13 * dim));
+                let dim = if ringed { 1.0 } else { dim };
+                if !ringed {
+                    painter.circle_filled(centre, radius, crate::hud::ranges::tint(colour, 0.13 * dim));
+                }
                 painter.circle_stroke(centre, radius, Stroke::new(1.2, crate::hud::ranges::tint(colour, 0.9 * dim)));
             }
         }
