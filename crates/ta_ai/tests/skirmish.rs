@@ -4,7 +4,10 @@
 //! 12), `TA_TEST_DIFFICULTY` (easy, normal, hard) the even players' level and
 //! `TA_TEST_DIFFICULTY2` the odd players' (default: the same); `TA_TEST_PERSONA` (balanced,
 //! rush, turtle, tech, air, naval, random) the even players' persona and `TA_TEST_PERSONA2` the
-//! odd players' (default: the same). `TA_TEST_SWAP=1` rotates the
+//! odd players' (default: the same); `TA_TEST_BONUS=50` (0, 25, 50 or 100: so much more income and
+//! build power, the skirmish's computer player bonus) the even players' bonus and
+//! `TA_TEST_BONUS2` the odd players' (default: the same; when they differ, nobody's income is
+//! held to a floor at minute 10). `TA_TEST_SWAP=1` rotates the
 //! start positions; `TA_TEST_PLAYERS=n` plays n AIs (sides alternate ARM/CORE) and
 //! `TA_TEST_TEAMS=1` puts them on two alternating teams (e.g. a 2v2). `TA_TEST_SEED=n` changes
 //! the game's random seed (7), and with it the AIs' choices; `TA_TEST_TWEAKS=expanders=0`
@@ -63,6 +66,13 @@ fn difficulty(var: &str) -> Option<Difficulty> {
 
 fn persona(var: &str) -> Option<Persona> {
     Persona::from_key(&std::env::var(var).ok()?)
+}
+
+/// A bonus, in percent (none unset; another number than 0, 25, 50 or 100 is refused).
+fn bonus(var: &str) -> Option<ta_sim::AiBonus> {
+    let percent = std::env::var(var).ok()?;
+    let bonus = percent.trim().trim_end_matches('%').parse().ok().and_then(ta_sim::AiBonus::from_percent);
+    Some(bonus.unwrap_or_else(|| panic!("{var}={percent}: 0, 25, 50 or 100")))
 }
 
 fn joined<T: std::fmt::Display>(v: &[T]) -> String {
@@ -302,6 +312,11 @@ fn ai_vs_ai_plays_a_game() {
     let levels: Vec<Difficulty> = (0..n).map(|i| if i % 2 == 0 { first } else { second }).collect();
     let first_persona = persona("TA_TEST_PERSONA").unwrap_or_default();
     let personas: Vec<Persona> = (0..n).map(|i| if i % 2 == 0 { first_persona } else { persona("TA_TEST_PERSONA2").unwrap_or(first_persona) }).collect();
+    let first_bonus = bonus("TA_TEST_BONUS").unwrap_or_default();
+    let bonuses: Vec<ta_sim::AiBonus> = (0..n).map(|i| if i % 2 == 0 { first_bonus } else { bonus("TA_TEST_BONUS2").unwrap_or(first_bonus) }).collect();
+    for (i, &more) in bonuses.iter().enumerate() {
+        sim.set_ai_bonus(i as u8, more);
+    }
     let mut ais: Vec<SkirmishAi> = (0..n).map(|i| SkirmishAi::with_persona(i as u8, &sim, levels[i], personas[i])).collect();
     for kv in std::env::var("TA_TEST_TWEAKS").unwrap_or_default().split(',').filter(|kv| !kv.trim().is_empty()) {
         let (k, v) = kv.split_once('=').expect("TA_TEST_TWEAKS: name=value,...");
@@ -310,7 +325,12 @@ fn ai_vs_ai_plays_a_game() {
             assert!(ai.tweak(k.trim(), v), "unknown AI parameter {k}");
         }
     }
-    let lineup: Vec<String> = (0..n).map(|i| format!("P{i} {} {:?} {:?}{}", players[i].side, levels[i], ais[i].persona, if teams { format!(" (team {})", i % 2) } else { String::new() })).collect();
+    let lineup: Vec<String> = (0..n)
+        .map(|i| {
+            let more = if bonuses[i].any() { format!(" +{}%", bonuses[i].percent()) } else { String::new() };
+            format!("P{i} {} {:?}{more} {:?}{}", players[i].side, levels[i], ais[i].persona, if teams { format!(" (team {})", i % 2) } else { String::new() })
+        })
+        .collect();
     println!("{map_name}: {}", lineup.join(" vs "));
 
     let started = Instant::now();
@@ -864,7 +884,10 @@ fn ai_vs_ai_plays_a_game() {
     assert_eq!(refinished, 0, "a unit must be finished once");
     assert!(built.iter().all(|&b| b > 10), "every AI should build (built {built:?})");
     assert!(shots > 50, "armies should have fought");
-    if let Some((_, metal, _)) = income_at.iter().find(|(m, ..)| *m == 10) {
+    // (Not when some played with a bonus the others had not: by then they may have beaten the
+    // others down, as they should.)
+    let alike = bonuses.iter().all(|&b| b == bonuses[0]);
+    if alike && let Some((_, metal, _)) = income_at.iter().find(|(m, ..)| *m == 10) {
         assert!(metal.iter().all(|&m| m >= 8.0), "every AI should make at least 8 metal/s by minute 10 ({metal:?})");
     }
 }

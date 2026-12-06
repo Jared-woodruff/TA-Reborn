@@ -3591,6 +3591,24 @@ where the units go (`hud/domain.rs`, below).
   column, the pause menu's card and a HUD strip with the ceasefire's clock list what is set.
   `Mutators::parse` reads `resources=8,no_rush=5,no_air` (`TA_MUTATORS` for `--map` captures,
   `TA_TEST_MUTATORS` in the AI soak test).
+* **A computer player's bonus** (`ta_sim::AiBonus`, bonus.rs; Forged Alliance's AIx), chosen for
+  each computer player of a skirmish (the seat's BONUS, `menu::bonus_choice`, under its difficulty
+  and persona; the lobby's computer seats; QUICK BATTLE's ▾, `--bonus`): off, +25%, +50% or
+  +100%. `Sim::set_ai_bonus` as the game is made, from `GameSetup::bonus_of` (a skirmish's alone:
+  none in missions, scenarios or Conquest, whatever a record says). Its units' income in the
+  economy's tick and the metal and energy of the features it reclaims are so much more, and its
+  build power (`Sim::build_power`, where the perks and the build speed mutator apply: construction,
+  repair, factories, upgrades, enhancements, resurrection, air repair pads), in integer arithmetic;
+  prices, storage, health, speed and weapons are untouched, and what it takes back from its own
+  units is what it paid. `flows.rs` adds it too, so the figures over its buildings still add up to
+  its income. The computer player reads its real income and plays on unchanged. The setup carries
+  it (`setup::Controller::Ai`'s third field: record version 48, older records read as off), the
+  lobby's seat too (`ta_net::SlotKind::Ai::bonus`, protocol 131, its percent on the wire), and
+  `skirmish.toml` keeps each seat's (`--rematch`). Never hidden: players are named with it ("AI
+  (Hard +50%)", `Game::player_label`, `setup::level_words`), the result's banner and the
+  statistics page's subtitle list them (`GameSetup::bonus_words`), and so does the list of saved
+  games and replays. `TA_TEST_BONUS`
+  (`TA_TEST_BONUS2`) in the AI soak test.
 * **Statistics** (`stats.rs`): totals (`table`) and graphs (`chart`: a key, round quarter lines
   (`rounded_top`), the time along its foot, every player's reading under the pointer) on the
   result's pages and the pause menu's statistics page.
