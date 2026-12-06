@@ -7,7 +7,9 @@
 //! maps. A game is won outright when the other side is defeated, else on points: what each
 //! side owns (cost); `TA_LADDER_COMMANDER=1` plays with the Commander rule (the skirmish
 //! default) instead of to the last unit. `TA_LADDER_SEEDS=n` plays every game under n seeds
-//! (odd ones with B as player 0, so an even count is fairest).
+//! (odd ones with B as player 0, so an even count is fairest). `TA_TEST_MOD=<folder>` plays
+//! them with a mod (a folder with its mod.toml) mounted over the game, as the soak test does
+//! (its sides still ARM and CORE: TA: Escalation's, say).
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -176,10 +178,16 @@ fn ladder() {
         eprintln!("TA install not found; skipping");
         return;
     };
-    let mut vfs = ta_vfs::Vfs::new();
-    vfs.mount_game_dir(&install.root, "base").unwrap();
-    // (TA Reborn's own maps too.)
-    vfs.mount_builtin();
+    // (TA Reborn's own maps too, and `TA_TEST_MOD`'s mod over them as the game mounts it.)
+    let module = std::env::var("TA_TEST_MOD").ok().map(|dir| {
+        let dir = std::path::PathBuf::from(dir);
+        assert!(dir.join("mod.toml").is_file(), "TA_TEST_MOD: a mod's folder with its mod.toml");
+        ta_vfs::mods::read_mod(&dir).expect("a valid mod.toml").expect("a mod's folder")
+    });
+    let mounted = ta_vfs::mods::mount(Some(&install.root), ta_vfs::builtin_dir().as_deref(), &module.iter().collect::<Vec<_>>(), &|m| m.manifest.id.clone());
+    mounted.install.unwrap();
+    mounted.mods.unwrap();
+    let vfs = mounted.vfs;
     let data = Arc::new(GameData::load(&vfs));
     let types = Arc::new(UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
     let (a, b) = (level("TA_LADDER_A", Difficulty::Hard), level("TA_LADDER_B", Difficulty::Normal));
