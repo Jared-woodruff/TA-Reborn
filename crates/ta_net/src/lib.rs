@@ -126,7 +126,7 @@ pub use transport::{Client, Host, HostEvent};
 /// range circles drawn with interceptors shoot nothing down.
 /// 129: simulation 123, the computer players' power for a mod's costlier tiers.
 /// 130: simulation 124, units roll to a stop at their brake rate; rockets without `tracks` come
-/// down where their target stood.
+/// down where their target stood; a frame a builder has in hand stays.
 pub const PROTOCOL: u32 = 130;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).

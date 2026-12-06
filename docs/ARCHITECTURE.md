@@ -653,7 +653,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`FRAME_DECAY`), its metal coming back as the work goes (not its energy), and is gone without
   a wreck when nothing is left; one set down and left at nothing goes at once. A factory's unit
   in its yard does not (the factory's to finish or give up; released when the factory is gone,
-  it has its ten seconds from then), nor one a scene or a mission placed unfinished.
+  it has its ten seconds from then), nor one a scene or a mission placed unfinished, nor one a
+  builder has in hand (`Unit::build`: its arm still turning to it, or stepping off the site to
+  come back to it; taken away under it, the builder's order was taken for done).
 * **Unit figures** (`flows.rs`): what a unit makes and uses a second now (`Sim::unit_flows`: its
   production, the wind's and the tide's share, the metal under an extractor, upkeep while it
   is on, cloaking, and what its build job draws at full pace; `Sim::type_flows` for a type put

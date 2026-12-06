@@ -4489,7 +4489,11 @@ impl Sim {
     /// a factory's, in its yard) un-builds: the whole of a frame in [`FRAME_DECAY`], its metal
     /// coming back as the work goes (not its energy), and gone (no wreck, no blast) when nothing
     /// of it is left; one set down and never worked on goes at once. Not one a scene or a
-    /// mission placed unfinished, nobody having worked on it.
+    /// mission placed unfinished, nobody having worked on it, nor one a builder has in hand (its
+    /// build job: its arm still turning to it, or the builder stepping off the site to come back
+    /// to it, `Sim::step_aside`). Taken away under its builder, its order was taken for done and
+    /// the building never built: a Commander back at a frame it had stepped off lost it as its arm
+    /// turned to it, one of a block of solar collectors left out.
     fn decay_abandoned_frames(&mut self) {
         let tick = self.tick;
         let mut decaying = Vec::new();
@@ -4502,6 +4506,10 @@ impl Sim {
                 continue;
             }
             decaying.push(u.id);
+        }
+        if !decaying.is_empty() {
+            let in_hand: Vec<UnitId> = self.units.iter().flatten().filter(|b| !b.dead).filter_map(|b| b.build.map(|j| j.target)).collect();
+            decaying.retain(|id| !in_hand.contains(id));
         }
         for id in decaying {
             let Some(u) = self.unit(id) else { continue };

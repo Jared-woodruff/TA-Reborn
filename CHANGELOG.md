@@ -16,6 +16,10 @@
   weapon tracks its target (anti-air missiles, torpedoes, the Krogoth's rockets) still follow it.
   A computer player's units hit and miss exactly as a player's do, shot for shot: shells and these
   rockets miss a target that has moved on by the time they come down, whoever fires them.
+- A building a constructor had just laid out could vanish before its first work went in, its
+  constructor still at it (stepping off the site to come back to it, or turning its arm to it),
+  and the constructor then went on as if it were built: a Commander building a block of solar
+  collectors could leave one of them out. A frame a constructor has in hand no longer un-builds.
 
 ## 1.1.1 — 2026-12-02
 
