@@ -1,7 +1,7 @@
 //! The economy's footing on a mod's units, made up (no install needed): power where the map
 //! allows it, the factories' units that can leave their yards, hands for the better factories,
-//! and metal makers chosen by what they take from the store. (TA: Escalation's computer
-//! players stalled on each.)
+//! metal makers chosen by what they take from the store, and a factory's own army however
+//! dear. (TA: Escalation's computer players stalled on each.)
 
 use super::*;
 
@@ -203,4 +203,38 @@ fn metal_makers_are_chosen_by_what_they_take_from_the_store() {
     ai.brimming = Fx::from_ratio(9, 10);
     let task = choose(&mut ai, &sim);
     assert!(matches!(task, Some(Task::Build(t, _)) if t == maker), "power thrown away: {task:?}");
+}
+
+/// A unit no costlier than a factory of it is that factory's army, however dear (TA: Escalation's
+/// tier 3 labs, some 24,000 each, turn out their army at 2,000 to 23,000: taken for experimentals,
+/// two at a time at most and only from the level's minute for them, it left those labs to their few
+/// cheaper units and their constructors, or idle); one dearer than every factory that makes it (or
+/// than the cheaper of two), or made by none, is an experimental as before.
+#[test]
+fn a_factorys_own_army_is_no_experimental_however_dear() {
+    let mut sim = game(
+        &[
+            ("LAB", "Builder=1; WorkerTime=1200; FootprintX=6; FootprintZ=6; BuildTime=100; BuildCostMetal=20000; BuildCostEnergy=240000;"),
+            ("SMALLLAB", "Builder=1; WorkerTime=100; FootprintX=4; FootprintZ=4; BuildTime=100; BuildCostMetal=1000;"),
+            ("HEAVY", "CanMove=1; MaxVelocity=1; Weapon1=GUN; BuildCostMetal=12000; MaxDamage=40000;"),
+            ("GIANT", "CanMove=1; MaxVelocity=1; Weapon1=GUN; BuildCostMetal=100000; MaxDamage=400000;"),
+            ("SHARED", "CanMove=1; MaxVelocity=1; Weapon1=GUN; BuildCostMetal=8000; MaxDamage=30000;"),
+            ("LONE", "CanMove=1; MaxVelocity=1; Weapon1=GUN; BuildCostMetal=6000; MaxDamage=30000;"),
+        ],
+        &[("LAB", &["HEAVY", "GIANT", "SHARED"]), ("SMALLLAB", &["SHARED"])],
+    );
+    let lab = put(&mut sim, "LAB", 400, 400);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    {
+        let experimental = |name: &str| ai.info[id(&sim, name)].experimental;
+        assert!(!experimental("HEAVY"), "12,000 from a lab of 24,000: its army");
+        assert!(experimental("GIANT"), "dearer than its lab");
+        assert!(experimental("SHARED"), "dearer than the cheaper lab that makes it");
+        assert!(experimental("LONE"), "made by no factory");
+    }
+    // Ten minutes in, long before the level's experimentals: the lab makes its army.
+    let mut out = Vec::new();
+    ai.run_factories(&sim, &ai.survey(&sim), &mut out);
+    let heavy = id(&sim, "HEAVY");
+    assert!(out.iter().any(|c| matches!(c, Command::Produce { factory, type_id, .. } if *factory == lab && *type_id == heavy)), "{out:?}");
 }
