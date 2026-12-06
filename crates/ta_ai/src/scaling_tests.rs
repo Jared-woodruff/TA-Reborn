@@ -1,5 +1,6 @@
 //! The economy's footing on a mod's units, made up (no install needed): power where the map
-//! allows it, and the factories' units that can leave their yards. (TA: Escalation's computer
+//! allows it, the factories' units that can leave their yards, hands for the better factories,
+//! and metal makers chosen by what they take from the store. (TA: Escalation's computer
 //! players stalled on each.)
 
 use super::*;
@@ -136,4 +137,70 @@ fn factories_on_dry_land_send_out_no_ships() {
     assert_eq!(made(lab), vec![tank]);
     assert!(!ai.launches_ships(&sim, lab_type) && ai.launches_ships(&sim, yard), "a yard in the water launches what sails");
     assert!(ai.exit_open(&sim, sim.types.get(lab_type), FxVec3::from_ints(900, 60, 900)), "open ground: the tank drives out");
+}
+
+/// Builders help a factory of a higher tier before a nearer one of a lower (two helpers a tier
+/// at the same distance): the better units are where hands count most (TA: Escalation's tier 3
+/// labs, alone, turn out a unit a minute or so).
+#[test]
+fn builders_help_the_higher_tier_first() {
+    let mut sim = tier_fixture(2, 0);
+    let fact1 = put(&mut sim, "FACT1", 300, 300);
+    let fact2 = put(&mut sim, "FACT2", 900, 300);
+    let (tank, build2) = (id(&sim, "TANK"), id(&sim, "BUILD2"));
+    let helpers: Vec<UnitId> = (0..3).map(|i| sim.spawn_unit(build2, 0, FxVec3::from_ints(400, 60, 400 + 40 * i), 0, true).unwrap()).collect();
+    sim.step(&[
+        Command::Produce { player: 0, factory: fact1, type_id: tank, count: 5 },
+        Command::Produce { player: 0, factory: fact2, type_id: tank, count: 5 },
+    ]);
+    let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let s = ai.survey(&sim);
+    assert_eq!(ai.factory_to_help(&sim, &s, sim.unit(helpers[0]).unwrap(), i64::MAX), Some(fact2), "farther, a tier higher");
+    // Two at it already: the next goes to the nearer one.
+    sim.step(&[Command::Order { player: 0, units: vec![helpers[1], helpers[2]], order: Order::Guard(fact2), queue: false }]);
+    let s = ai.survey(&sim);
+    assert_eq!(ai.factory_to_help(&sim, &s, sim.unit(helpers[0]).unwrap(), i64::MAX), Some(fact1));
+}
+
+/// A metal maker is chosen by what it takes from the store, its upkeep less the energy it makes
+/// itself: one that turns its own energy into metal (TA: Escalation's Resource Generator) takes
+/// none of a surplus and is not built for one. And past a score of makers, constructors of the
+/// first tier build more while power is thrown away most of the time (the advanced ones have
+/// other work), not otherwise.
+#[test]
+fn metal_makers_are_chosen_by_what_they_take_from_the_store() {
+    let mut sim = game(
+        &[
+            BUILDER,
+            ("MAKER", "EnergyUse=80; MakesMetal=1; ActivateWhenBuilt=1; OnOffable=1; FootprintX=2; FootprintZ=2; BuildCostMetal=20;"),
+            ("GENMAKER", "EnergyMake=200; EnergyUse=200; MakesMetal=3; ActivateWhenBuilt=1; OnOffable=1; FootprintX=2; FootprintZ=2; BuildCostMetal=20;"),
+            ("BUILD2", "Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; MaxVelocity=2; Category=LEVEL2;"),
+            ("EXTRACTOR", "ExtractsMetal=1; FootprintX=2; FootprintZ=2;"),
+        ],
+        &[("BUILDER", &["MAKER", "GENMAKER", "EXTRACTOR"]), ("BUILD2", &["EXTRACTOR"])],
+    );
+    let builder = put(&mut sim, "BUILDER", 400, 400);
+    let (maker, genmaker) = (id(&sim, "MAKER"), id(&sim, "GENMAKER"));
+    let opts = [maker, genmaker];
+    let choose = |ai: &mut SkirmishAi, sim: &Sim| {
+        let s = ai.survey(sim);
+        let (plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
+        ai.maker_task(sim, &s, sim.unit(builder).unwrap(), &opts, &plan, false)
+    };
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    assert_eq!(ai.info[genmaker].role, Role::MetalMaker);
+    (ai.energy_avg, ai.metal_avg, ai.maker_room) = (Fx::ONE, Fx::ZERO, fx(1000));
+    let task = choose(&mut ai, &sim);
+    assert!(matches!(task, Some(Task::Build(t, _)) if t == maker), "{task:?}");
+    // A score of makers standing and an advanced constructor about.
+    for i in 0..20 {
+        put(&mut sim, "MAKER", 900 + 48 * (i % 5), 900 + 48 * (i / 5));
+    }
+    put(&mut sim, "BUILD2", 500, 400);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    (ai.energy_avg, ai.metal_avg, ai.maker_room) = (Fx::ONE, Fx::ZERO, fx(3000));
+    assert!(choose(&mut ai, &sim).is_none(), "left to the advanced constructors");
+    ai.brimming = Fx::from_ratio(9, 10);
+    let task = choose(&mut ai, &sim);
+    assert!(matches!(task, Some(Task::Build(t, _)) if t == maker), "power thrown away: {task:?}");
 }

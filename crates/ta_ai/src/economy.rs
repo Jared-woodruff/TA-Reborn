@@ -18,6 +18,10 @@ const ARTILLERY_SHARE: usize = 30;
 const NEXT_TIER_INCOME_MINUTES: i64 = 5;
 const BIG_PLANT_ENERGY_MINUTES: i64 = 3;
 
+/// Helpers a factory of one tier higher takes before a builder goes to help one of the tier
+/// below at the same distance (`factory_to_help`).
+const HANDS_PER_TIER: i64 = 2;
+
 impl SkirmishAi {
     // ---- Economy -------------------------------------------------------------------------------
 
@@ -800,14 +804,16 @@ impl SkirmishAi {
 
     /// The factory a builder should help: one with work queued that it can get to, near it,
     /// with few helpers already (they spread over the factories instead of crowding the
-    /// nearest one).
+    /// nearest one), of a higher tier sooner (`HANDS_PER_TIER`: the better units are where more
+    /// hands count most; TA: Escalation's tier 3 labs, alone, turn out a unit a minute or so).
     pub(crate) fn factory_to_help(&self, sim: &Sim, s: &Survey, b: &Unit, max_dist: i64) -> Option<UnitId> {
         s.factories
             .iter()
             .filter(|f| (!f.factory_queue.is_empty() || matches!(f.orders.front(), Some(Order::Upgrade(_)))) && dist(f.pos, b.pos) < max_dist && self.unit_reaches(sim, b, f.pos))
             .min_by_key(|f| {
                 let helpers = s.builders.iter().filter(|h| h.id != b.id && h.orders.front() == Some(&Order::Guard(f.id))).count() as i64;
-                (dist(f.pos, b.pos) + helpers * 400, f.id.slot)
+                let tier = self.info[f.type_id].tech.max(self.factory_tier(sim, f.type_id)) as i64;
+                (dist(f.pos, b.pos) + (helpers - tier * HANDS_PER_TIER) * 400, f.id.slot)
             })
             .map(|f| f.id)
     }
@@ -1661,26 +1667,32 @@ impl SkirmishAi {
         if plan.pending[Role::MetalMaker as usize] >= if starved { 4 } else { 2 } {
             return None;
         }
-        // Advanced constructors build the big makers; the small ones stop at a score.
+        // Advanced constructors build the big makers; the small ones stop at a score, unless
+        // power is being thrown away most of the time (the advanced constructors have other work:
+        // TA: Escalation's power, put up for its tier 3 lab's 434,000 energy, brimmed for the rest
+        // of the battle while the constructors that build small makers stood idle).
         let tech = self.info[b.type_id].tech;
-        if tech < 2 && s.builders_t2 > 0 && s.makers >= 20 {
+        if tech < 2 && s.builders_t2 > 0 && s.makers >= 20 && self.brimming <= Fx::HALF {
             return None;
         }
         let room = self.maker_headroom(s);
         // The most metal per energy among makers the room can run most of the time, with
         // those already on order. With the store overflowing most of the time power is being
         // thrown away whatever the figures say: one more at a time (of those using a quarter
-        // of the income at most).
+        // of the income at most). (By the energy each takes from the store: its upkeep less what
+        // it makes itself. TA: Escalation's Resource Generator turns the 200 energy it makes
+        // into metal and takes none of a surplus: built for one, it left the store brimming.)
         let ordered = plan.pending[Role::MetalMaker as usize] as i64 + 1;
         let overflowing = self.brimming > Fx::HALF && ordered == 1;
+        let takes = |o: usize| -self.info[o].energy;
         let m = opts
             .iter()
             .copied()
             .filter(|&o| {
-                let up = self.info[o].maker_upkeep;
+                let up = takes(o);
                 self.info[o].role == Role::MetalMaker && up > Fx::ZERO && (up * ordered * 4 <= room * 5 || overflowing && up * 4 <= s.e_inc)
             })
-            .max_by_key(|&o| ((self.info[o].makes_metal * 10000 / self.info[o].maker_upkeep).0, Reverse(self.info[o].cost), Reverse(o)))?;
+            .max_by_key(|&o| ((self.info[o].makes_metal * 10000 / takes(o)).0, Reverse(self.info[o].cost), Reverse(o)))?;
         let site = self.place(sim, b, m, Zone::Back, 200, plan)?;
         Some(Task::Build(m, site))
     }
