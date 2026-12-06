@@ -16,23 +16,34 @@ pub struct Maps {
 }
 
 /// QUICK BATTLE's opponents: how many computer players (as many as a map has room for, when it
-/// has fewer starts) and how well they play.
+/// has fewer starts), how well they play and their bonus.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct QuickBattle {
     pub opponents: u8,
     /// "easy", "normal" or "hard" (anything else is normal).
     pub difficulty: String,
+    /// The computer players' bonus, in percent more income and build power: 0 (off), 25, 50 or
+    /// 100 (anything else is off).
+    pub bonus: u8,
 }
 
 impl Default for QuickBattle {
-    fn default() -> Self { Self { opponents: 1, difficulty: "normal".into() } }
+    fn default() -> Self { Self { opponents: 1, difficulty: "normal".into(), bonus: 0 } }
 }
+
+/// The bonuses a computer player may have, in percent (the game's `--bonus`, `ta_sim::AiBonus`).
+pub const BONUSES: [u8; 4] = [0, 25, 50, 100];
 
 impl QuickBattle {
     /// The difficulty, as the game's `--difficulty` takes it.
     pub fn level(&self) -> &'static str {
         match self.difficulty.trim().to_ascii_lowercase().as_str() { "easy" => "easy", "hard" => "hard", _ => "normal" }
+    }
+
+    /// The bonus, in percent, as the game's `--bonus` takes it (0: off).
+    pub fn bonus(&self) -> u8 {
+        if BONUSES.contains(&self.bonus) { self.bonus } else { 0 }
     }
 
     /// How many opponents on a map with `starts` start positions: those asked for, as many as
@@ -108,12 +119,17 @@ mod tests {
         let old: crate::Config = toml::from_str("[maps]\nfavourites = [\"coast to coast\"]\n").unwrap();
         assert_eq!((old.maps.quick_battle.opponents, old.maps.quick_battle.level()), (1, "normal"));
         let mut config = old.clone();
-        config.maps.quick_battle = QuickBattle { opponents: 3, difficulty: "hard".into() };
+        config.maps.quick_battle = QuickBattle { opponents: 3, difficulty: "hard".into(), bonus: 50 };
         let loaded: crate::Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
         assert_eq!(loaded.maps.quick_battle, config.maps.quick_battle);
         assert_eq!((loaded.maps.quick_battle.opponents_on(8), loaded.maps.quick_battle.opponents_on(2), loaded.maps.quick_battle.opponents_on(0)), (3, 1, 1));
-        assert_eq!(QuickBattle { opponents: 0, difficulty: "Brutal".into() }.opponents_on(4), 1);
-        assert_eq!(QuickBattle { opponents: 0, difficulty: "Brutal".into() }.level(), "normal");
+        assert_eq!(loaded.maps.quick_battle.bonus(), 50);
+        assert_eq!(QuickBattle { opponents: 0, difficulty: "Brutal".into(), bonus: 0 }.opponents_on(4), 1);
+        assert_eq!(QuickBattle { opponents: 0, difficulty: "Brutal".into(), bonus: 0 }.level(), "normal");
+        // A bonus that is none of the four is off; a quick battle kept before the bonus has none.
+        assert_eq!(QuickBattle { bonus: 30, ..Default::default() }.bonus(), 0);
+        let old: crate::Config = toml::from_str("[maps.quick_battle]\nopponents = 2\ndifficulty = \"hard\"\n").unwrap();
+        assert_eq!((old.maps.quick_battle.opponents, old.maps.quick_battle.level(), old.maps.quick_battle.bonus()), (2, "hard", 0));
     }
 
     #[test]
