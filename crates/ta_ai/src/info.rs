@@ -329,7 +329,10 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
                 kind,
                 cost,
                 worth,
-                land: t.def.min_water_depth <= 0.0,
+                // (As the simulation places buildings: dry ground lies below depth 0, so one that
+                // asks for water at least 0 deep, TA: Escalation's floating wind generator, goes
+                // only where there is water.)
+                land: if t.locomotion == Locomotion::Static { t.def.min_water_depth < 0.0 } else { t.def.min_water_depth <= 0.0 },
                 commander: t.def.is_commander,
                 builds_mex: t.is_builder && options(Role::Extractor),
                 builds_energy: t.is_builder && options(Role::Generator),

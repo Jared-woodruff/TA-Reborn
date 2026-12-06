@@ -1098,7 +1098,14 @@ impl SkirmishAi {
             (Some(p), Some((g2, p2))) => Some(if dist(p2, b.pos) < dist(p, b.pos) { Task::Build(g2, p2) } else { Task::Build(g, p) }),
             (Some(p), None) => Some(Task::Build(g, p)),
             (None, Some((g2, p2))) => Some(Task::Build(g2, p2)),
-            (None, None) => None,
+            // Nowhere for either (a plant no ground of this map suits, or no room for a big one
+            // in a crowded base): the next best of the same kind.
+            (None, None) => {
+                let rest: Vec<usize> = opts.iter().copied().filter(|&o| o != g && self.info[o].land == self.info[g].land).collect();
+                let g2 = self.best_generator(sim, s, &rest)?;
+                let big = self.info[g2].energy >= fx(300);
+                self.place(sim, b, g2, Zone::Back, if big { 260 } else { 150 }, plan).map(|p| Task::Build(g2, p))
+            }
         }
     }
 
@@ -1353,16 +1360,21 @@ impl SkirmishAi {
             keyed.push(((stranded && !crossing, !s.kinds.contains(&i.kind), !reaches, i.kind == Locomotion::Air, i.cost), o));
         }
         keyed.sort();
-        let f = keyed.first()?.1;
-        // The room kept for it, if still usable.
-        if let Some((p, _)) = self.tech_site {
-            let site = sim.snap_to_grid(f, p);
-            if sim.can_place(f, site) && self.builder_reaches(sim, b, site, f) && plan.free(site, fx(sim.types.get(f).radius.to_int())) {
+        // The first that goes up somewhere (one with no room anywhere near, the next: TA:
+        // Escalation's tier 3 plants are 10 to 18 cells wide).
+        for (_, f) in keyed {
+            // The room kept for it, if still usable.
+            if let Some((p, _)) = self.tech_site {
+                let site = sim.snap_to_grid(f, p);
+                if sim.can_place(f, site) && self.builder_reaches(sim, b, site, f) && plan.free(site, fx(sim.types.get(f).radius.to_int())) {
+                    return Some(Task::Build(f, site));
+                }
+            }
+            if let Some(site) = self.place(sim, b, f, Zone::Ring, 220, plan) {
                 return Some(Task::Build(f, site));
             }
         }
-        let site = self.place(sim, b, f, Zone::Ring, 220, plan)?;
-        Some(Task::Build(f, site))
+        None
     }
 
     /// Early on, keep room for the advanced factory (sized for the biggest one our
@@ -1899,7 +1911,12 @@ impl SkirmishAi {
                 continue;
             }
             let fi = self.info[f.type_id].clone();
-            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o)).collect();
+            // (No ship from a factory on dry land: it could never leave the yard, and the factory
+            // would wait for it to for good. TA: Escalation's amphibious tanks and kbots float, and
+            // the simulation takes what floats with no depth it keeps to for a ship: its Croc, Seal
+            // and Gimp, from the advanced vehicle plants and Core's advanced kbot lab.)
+            let ships = self.launches_ships(sim, f.type_id);
+            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o) && (ships || self.info[o].kind != Locomotion::Naval)).collect();
             // Constructors: the fastest worker that builds extractors and power.
             let builder = |tech: u8| {
                 opts.iter()
@@ -2193,6 +2210,13 @@ impl SkirmishAi {
     /// editor; Attack on Barrack's Dominators). It goes where a combat unit would.
     pub(crate) fn priority_build(&self, sim: &Sim, opts: &[usize]) -> Option<usize> {
         sim.build_priority(self.player).find(|t| opts.contains(t))
+    }
+
+    /// Whether a factory stands in the water (a shipyard, or one that floats), where what it makes
+    /// may sail away: one on dry land launches no ship.
+    pub(crate) fn launches_ships(&self, sim: &Sim, factory: usize) -> bool {
+        let d = &sim.types.get(factory).def;
+        self.info[factory].kind == Locomotion::Naval || d.min_water_depth > 0.0 || d.floater
     }
 
     /// Pick among the best-value combat units a factory offers (a little variety).

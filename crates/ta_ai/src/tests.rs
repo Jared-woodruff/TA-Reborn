@@ -25,6 +25,9 @@ mod adjacency;
 #[path = "mobile_tests.rs"]
 mod mobile_factories;
 
+#[path = "scaling_tests.rs"]
+mod scaling;
+
 fn fixture() -> Sim {
     fixture_edit(|_| {})
 }
