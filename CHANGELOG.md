@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 — 2026-12-07
+
+Fixes from players' reports: units told to stop roll to a halt, unguided rockets come down where
+their target stood, TA's `+showranges` works, the minimap takes left-button orders in TA's original
+interface, gunships strafe, and air repair pads show their spray. A computer player in a skirmish
+can be given a bonus, for a harder fight than Hard. In TA: Escalation the hard computer players
+build up faster, the Olympus says why it holds its fire and gets its manual-fire button, and the
+Forge, the Gargant and the heavy fusion reactor no longer flicker. Multiplayer needs every player
+on 1.1.2. Games saved with 1.1.1 can't be resumed; replays recorded with it still play, but may
+turn out differently.
 
 ### Added
 - TA's `+showranges`: typed in the chat, it makes holding Shift show every range of the selected
@@ -21,8 +30,7 @@
   It is never hidden: the result screen and the battle's statistics say which computer players
   had one, they are named with it in the battle and on the result's players page ("AI (Hard
   +50%)"), and the list of saved games and replays says it too. Campaign missions, scenarios and
-  Conquest have none. (Multiplayer needs every player on the same version again, and games saved
-  before can't be resumed.)
+  Conquest have none.
 - A weapon whose shot costs more energy (or metal) than its side can store says so, in red, on the
   selected unit's card and on the unit information page (F1): a shot is paid for whole from
   storage as it goes, as in TA, so such a weapon never fires. TA: Escalation's Olympus needs
@@ -88,8 +96,7 @@
   it fires their third weapon, as TA's D-gun button does: TA: Escalation gives it to 51 such units
   (the Olympus's Crush of Death, its destroyers' depth charges), Total Mayhem to 37. The unit
   closes to that weapon's reach and fires its whole burst at what was clicked, even a target the
-  weapon would leave alone by itself, and the order is done. (Multiplayer needs every player on
-  the same version again.)
+  weapon would leave alone by itself, and the order is done.
 - Faces lying in one plane, one over another, no longer flicker as the camera moves: the later in
   the model's order shows steadily over the earlier, as in TA's still picture, and the faces TA
   Reborn adds to models (halves made whole, backs, caps) give way to the model's own. TA:
