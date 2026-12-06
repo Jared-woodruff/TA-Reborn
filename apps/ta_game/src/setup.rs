@@ -136,15 +136,25 @@ pub fn resolve_side<'a>(data: &'a ta_data::GameData, key: &'a str) -> (&'a str, 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Controller {
     Human,
-    /// A computer player: its difficulty and persona (how it plays; `Persona::Random` is drawn
-    /// from the game's seed as the battle starts, the same on every machine).
-    Ai(ta_ai::Difficulty, ta_ai::Persona),
+    /// A computer player: its difficulty, its persona (how it plays; `Persona::Random` is drawn
+    /// from the game's seed as the battle starts, the same on every machine) and its bonus (its
+    /// income and build power so much more; a skirmish's alone, see [`GameSetup::bonus_of`]).
+    Ai(ta_ai::Difficulty, ta_ai::Persona, ta_sim::AiBonus),
 }
 
 impl Controller {
-    /// A computer player of a difficulty, balanced (missions, Conquest, scenarios).
+    /// A computer player of a difficulty, balanced, without a bonus (missions, Conquest,
+    /// scenarios).
     pub fn ai(difficulty: ta_ai::Difficulty) -> Controller {
-        Controller::Ai(difficulty, ta_ai::Persona::Balanced)
+        Controller::Ai(difficulty, ta_ai::Persona::Balanced, ta_sim::AiBonus::Off)
+    }
+
+    /// Its bonus as set up (off for a person).
+    pub fn bonus(self) -> ta_sim::AiBonus {
+        match self {
+            Controller::Ai(_, _, bonus) => bonus,
+            Controller::Human => ta_sim::AiBonus::Off,
+        }
     }
 }
 
@@ -189,6 +199,27 @@ pub fn persona_hint(persona: ta_ai::Persona) -> &'static str {
 /// What a persona is, for the tooltip of the control choosing one (through `t`).
 pub const PERSONA_HINT: &str = n("How this computer player plays: what it builds, and when it attacks.");
 
+/// A bonus as the interface gives it (through `t`): OFF (as its control says it), or how much
+/// more.
+pub fn bonus_name(bonus: ta_sim::AiBonus) -> &'static str {
+    match bonus {
+        ta_sim::AiBonus::Off => n("OFF"),
+        ta_sim::AiBonus::Plus25 => n("+25%"),
+        ta_sim::AiBonus::Plus50 => n("+50%"),
+        ta_sim::AiBonus::Plus100 => n("+100%"),
+    }
+}
+
+/// A computer player's level as the interface shows it, its bonus after its difficulty where it
+/// has one: "Hard", "Hard +50%".
+pub fn level_words(difficulty: ta_ai::Difficulty, bonus: ta_sim::AiBonus) -> String {
+    let level = ta_ui::i18n::t(difficulty_name(difficulty));
+    if bonus.any() { ta_ui::i18n::tf("{level} {bonus}", &[("level", &level), ("bonus", &ta_ui::i18n::t(bonus_name(bonus)))]) } else { level.to_string() }
+}
+
+/// What a bonus does, for the tooltip of the control choosing one (through `t`).
+pub const BONUS_HINT: &str = n("Extra income and build power for this computer player, for a harder fight: it makes this much more metal and energy, from its buildings and from what it reclaims, and its builders and factories build this much faster, at the same prices. Its storage and its units' health, speed and weapons are unchanged. A bonus is shown with the battle's results and statistics and in its saved games and replays.");
+
 /// [`Controller`] as saved games and replays before record version 47 laid it out: a computer
 /// player without a persona (it played as Balanced does).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -210,7 +241,33 @@ impl From<Controller> for ControllerV46 {
     fn from(c: Controller) -> ControllerV46 {
         match c {
             Controller::Human => ControllerV46::Human,
-            Controller::Ai(d, _) => ControllerV46::Ai(d),
+            Controller::Ai(d, _, _) => ControllerV46::Ai(d),
+        }
+    }
+}
+
+/// [`Controller`] as record version 47 laid it out: a computer player with its persona but
+/// without a bonus (it had none).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ControllerV47 {
+    Human,
+    Ai(ta_ai::Difficulty, ta_ai::Persona),
+}
+
+impl From<ControllerV47> for Controller {
+    fn from(old: ControllerV47) -> Controller {
+        match old {
+            ControllerV47::Human => Controller::Human,
+            ControllerV47::Ai(d, persona) => Controller::Ai(d, persona, ta_sim::AiBonus::Off),
+        }
+    }
+}
+
+impl From<Controller> for ControllerV47 {
+    fn from(c: Controller) -> ControllerV47 {
+        match c {
+            Controller::Human => ControllerV47::Human,
+            Controller::Ai(d, persona, _) => ControllerV47::Ai(d, persona),
         }
     }
 }
@@ -248,6 +305,29 @@ impl From<SlotSetupV46> for SlotSetup {
 impl From<&SlotSetup> for SlotSetupV46 {
     fn from(s: &SlotSetup) -> SlotSetupV46 {
         SlotSetupV46 { side: s.side.clone(), color: s.color, controller: s.controller.into(), start: s.start, team: s.team, name: s.name.clone() }
+    }
+}
+
+/// [`SlotSetup`] as record version 47 laid it out (its controller without a bonus).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SlotSetupV47 {
+    pub side: String,
+    pub color: u8,
+    pub controller: ControllerV47,
+    pub start: usize,
+    pub team: u8,
+    pub name: String,
+}
+
+impl From<SlotSetupV47> for SlotSetup {
+    fn from(old: SlotSetupV47) -> SlotSetup {
+        SlotSetup { side: old.side, color: old.color, controller: old.controller.into(), start: old.start, team: old.team, name: old.name }
+    }
+}
+
+impl From<&SlotSetup> for SlotSetupV47 {
+    fn from(s: &SlotSetup) -> SlotSetupV47 {
+        SlotSetupV47 { side: s.side.clone(), color: s.color, controller: s.controller.into(), start: s.start, team: s.team, name: s.name.clone() }
     }
 }
 
@@ -474,6 +554,41 @@ impl From<&GameSetup> for SetupV46 {
     }
 }
 
+/// [`GameSetup`] as record version 47 laid it out: its computer players without bonuses.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SetupV47 {
+    pub map: String,
+    #[serde(deserialize_with = "ta_sim::serde_limits::vector::<_, _, 64>")]
+    pub players: Vec<SlotSetupV47>,
+    pub local_player: Option<u8>,
+    pub seed: u64,
+    pub mission: Option<MissionStart>,
+    pub rules: ta_sim::GameRules,
+    pub conquest: Option<ConquestStart>,
+    pub scenario: Option<ScenarioStart>,
+}
+
+impl From<SetupV47> for GameSetup {
+    fn from(old: SetupV47) -> GameSetup {
+        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules, conquest: old.conquest, scenario: old.scenario }
+    }
+}
+
+impl From<&GameSetup> for SetupV47 {
+    fn from(setup: &GameSetup) -> SetupV47 {
+        SetupV47 {
+            map: setup.map.clone(),
+            players: setup.players.iter().map(SlotSetupV47::from).collect(),
+            local_player: setup.local_player,
+            seed: setup.seed,
+            mission: setup.mission.clone(),
+            rules: setup.rules.clone(),
+            conquest: setup.conquest.clone(),
+            scenario: setup.scenario.clone(),
+        }
+    }
+}
+
 impl From<&GameSetup> for LegacySetup {
     fn from(setup: &GameSetup) -> LegacySetup {
         let conquest = setup.conquest.as_ref().map(|c| LegacyConquestStart {
@@ -517,6 +632,46 @@ impl GameSetup {
         anyhow::ensure!((1..=ta_sim::unit::MAX_PLAYERS).contains(&self.players.len()), "invalid player count");
         anyhow::ensure!(self.local_player.is_none_or(|p| (p as usize) < self.players.len()), "invalid local player");
         Ok(())
+    }
+
+    /// A skirmish (or a multiplayer battle): not a campaign mission, a scenario or a Conquest
+    /// battle, which bring their own computer players.
+    pub fn is_skirmish(&self) -> bool {
+        self.mission.is_none() && self.scenario.is_none() && self.conquest.is_none()
+    }
+
+    /// The bonus `player` plays with: its computer player's, in a skirmish; off for a person,
+    /// and in any other kind of battle (whatever a record says).
+    pub fn bonus_of(&self, player: usize) -> ta_sim::AiBonus {
+        match self.players.get(player) {
+            Some(p) if self.is_skirmish() => p.controller.bonus(),
+            _ => ta_sim::AiBonus::Off,
+        }
+    }
+
+    /// The computer players playing with a bonus, as the interface lists them: each one's
+    /// difficulty and bonus in seat order, those alike counted once ("Hard +50% ×2, Normal
+    /// +25%"); None when none has one.
+    pub fn bonus_words(&self) -> Option<String> {
+        let mut alike: Vec<((ta_ai::Difficulty, ta_sim::AiBonus), usize)> = Vec::new();
+        for (i, p) in self.players.iter().enumerate() {
+            let (Controller::Ai(difficulty, _, _), bonus) = (p.controller, self.bonus_of(i)) else { continue };
+            if !bonus.any() {
+                continue;
+            }
+            match alike.iter_mut().find(|(level, _)| *level == (difficulty, bonus)) {
+                Some((_, count)) => *count += 1,
+                None => alike.push(((difficulty, bonus), 1)),
+            }
+        }
+        let words: Vec<String> = alike
+            .into_iter()
+            .map(|((difficulty, bonus), count)| {
+                let level = level_words(difficulty, bonus);
+                if count > 1 { ta_ui::i18n::tf("{level} ×{n}", &[("level", &level), ("n", &count)]) } else { level }
+            })
+            .collect();
+        (!words.is_empty()).then(|| words.join(", "))
     }
 
     /// A campaign mission: the human (TA player 1) on the campaign's side against the
@@ -580,16 +735,18 @@ impl GameSetup {
     }
 }
 
-/// The launcher's QUICK BATTLE (`--map` with `--side`, `--opponents`, `--difficulty`, `--seed`):
-/// the player on their commander's side against computer players allied on another, starting
-/// where the seed puts them. Chosen once, as the battle is set up: the battle itself plays as
-/// any other, the same on every replay.
+/// The launcher's QUICK BATTLE (`--map` with `--side`, `--opponents`, `--difficulty`, `--bonus`,
+/// `--seed`): the player on their commander's side against computer players allied on another,
+/// starting where the seed puts them. Chosen once, as the battle is set up: the battle itself
+/// plays as any other, the same on every replay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickBattle {
     /// The player's side, a key of [`side_choices`] (another key, or none, is the first side).
     pub side: String,
     pub opponents: usize,
     pub difficulty: ta_ai::Difficulty,
+    /// Every opponent's bonus.
+    pub bonus: ta_sim::AiBonus,
     pub seed: u64,
 }
 
@@ -602,7 +759,9 @@ impl QuickBattle {
             Some("hard") => ta_ai::Difficulty::Hard,
             _ => ta_ai::Difficulty::Normal,
         };
-        QuickBattle { side: args.side.clone().unwrap_or_else(|| "ARM".into()), opponents: args.opponents.unwrap_or(1), difficulty, seed: args.seed.unwrap_or(0xC0FFEE) }
+        // (No bonus unless one is asked for: `--bonus` takes 0, 25, 50 or 100.)
+        let bonus = args.bonus.and_then(ta_sim::AiBonus::from_percent).unwrap_or_default();
+        QuickBattle { side: args.side.clone().unwrap_or_else(|| "ARM".into()), opponents: args.opponents.unwrap_or(1), difficulty, bonus, seed: args.seed.unwrap_or(0xC0FFEE) }
     }
 
     /// The battle on `map`, whose `available` start positions are at `spots`; `sides` are the
@@ -620,7 +779,7 @@ impl QuickBattle {
         let mut players = vec![SlotSetup { side: key(own), color: colour(own), controller: Controller::Human, start: 0, team: 0, name: String::new() }];
         for start in 1..=opponents {
             let color = colours.next().unwrap_or(start as u8);
-            players.push(SlotSetup { side: key(other), color, controller: Controller::ai(self.difficulty), start, team: 1, name: String::new() });
+            players.push(SlotSetup { side: key(other), color, controller: Controller::Ai(self.difficulty, ta_ai::Persona::Balanced, self.bonus), start, team: 1, name: String::new() });
         }
         assign_starts(&mut players, available, self.seed, true, spots);
         GameSetup {
@@ -795,22 +954,26 @@ mod tests {
 
     /// QUICK BATTLE: the player on their commander's side, in its colour; the opponents asked for
     /// (as many as the map has room for) on the other side, allied, each in a colour of its own,
-    /// at the difficulty asked for; everyone's start drawn from the seed, the same seed the same
-    /// battle, another seed elsewhere.
+    /// at the difficulty and with the bonus asked for; everyone's start drawn from the seed, the
+    /// same seed the same battle, another seed elsewhere.
     #[test]
     fn a_quick_battle_puts_the_commander_against_the_opponents_asked_for() {
         let sides = ["ARM", "CORE"].map(|key| SideChoice { key: key.into(), label: key.into() });
         let spots = [(100.0, 100.0), (900.0, 100.0), (900.0, 900.0), (100.0, 900.0)];
-        let quick = QuickBattle { side: "core".into(), opponents: 2, difficulty: ta_ai::Difficulty::Hard, seed: 77 };
+        let quick = QuickBattle { side: "core".into(), opponents: 2, difficulty: ta_ai::Difficulty::Hard, bonus: ta_sim::AiBonus::Plus50, seed: 77 };
         let setup = quick.setup("Twin Lakes", &sides, 4, &spots);
         let me = &setup.players[0];
         assert_eq!((me.side.as_str(), me.color, me.controller, me.team), ("CORE", 1, Controller::Human, 0));
         assert_eq!(setup.local_player, Some(0));
         assert_eq!(setup.players.len(), 3);
         for them in &setup.players[1..] {
-            assert_eq!((them.side.as_str(), them.controller, them.team), ("ARM", Controller::ai(ta_ai::Difficulty::Hard), 1));
+            assert_eq!((them.side.as_str(), them.controller, them.team), ("ARM", Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced, ta_sim::AiBonus::Plus50), 1));
             assert_ne!(them.color, me.color);
         }
+        // (Every opponent's bonus, none for the player.)
+        assert_eq!((0..3).map(|p| setup.bonus_of(p)).collect::<Vec<_>>(), [ta_sim::AiBonus::Off, ta_sim::AiBonus::Plus50, ta_sim::AiBonus::Plus50]);
+        assert!(setup.bonus_words().is_some());
+        assert!(QuickBattle { bonus: ta_sim::AiBonus::Off, ..quick.clone() }.setup("Twin Lakes", &sides, 4, &spots).bonus_words().is_none(), "none asked for, none given");
         assert_ne!(setup.players[1].color, setup.players[2].color);
         let mut starts: Vec<usize> = setup.players.iter().map(|p| p.start).collect();
         starts.sort_unstable();
@@ -824,10 +987,42 @@ mod tests {
         assert!(places.len() > 1, "a new seed, new starts");
         // As many as the map has room for, one at least; an Arm commander (or an unknown side)
         // against Core, in blue.
-        let crowded = QuickBattle { side: "ARM".into(), opponents: 7, difficulty: ta_ai::Difficulty::Easy, seed: 1 }.setup("Duel", &sides, 2, &spots[..2]);
+        let crowded = QuickBattle { side: "ARM".into(), opponents: 7, difficulty: ta_ai::Difficulty::Easy, bonus: ta_sim::AiBonus::Off, seed: 1 }.setup("Duel", &sides, 2, &spots[..2]);
         assert_eq!(crowded.players.iter().map(|p| (p.side.as_str(), p.color)).collect::<Vec<_>>(), [("ARM", 0), ("CORE", 1)]);
-        let none = QuickBattle { side: "TAL".into(), opponents: 0, difficulty: ta_ai::Difficulty::Normal, seed: 1 }.setup("Duel", &sides, 2, &[]);
+        let none = QuickBattle { side: "TAL".into(), opponents: 0, difficulty: ta_ai::Difficulty::Normal, bonus: ta_sim::AiBonus::Off, seed: 1 }.setup("Duel", &sides, 2, &[]);
         assert_eq!(none.players.iter().map(|p| p.side.as_str()).collect::<Vec<_>>(), ["ARM", "CORE"]);
+    }
+
+    /// A computer player's bonus is a skirmish's alone: a person has none, and a campaign
+    /// mission, a scenario or a Conquest battle plays without one whatever its record says.
+    #[test]
+    fn a_bonus_is_a_skirmishs_alone() {
+        let mut setup = GameSetup::duel("Coast To Coast");
+        assert!(setup.is_skirmish() && setup.bonus_words().is_none(), "the duel: none");
+        setup.players[1].controller = Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Rush, ta_sim::AiBonus::Plus100);
+        assert_eq!((setup.bonus_of(0), setup.bonus_of(1), setup.bonus_of(7)), (ta_sim::AiBonus::Off, ta_sim::AiBonus::Plus100, ta_sim::AiBonus::Off));
+        assert_eq!(Controller::Human.bonus(), ta_sim::AiBonus::Off);
+        assert_eq!(Controller::ai(ta_ai::Difficulty::Hard).bonus(), ta_sim::AiBonus::Off, "missions, scenarios and Conquest set theirs up without");
+        let mission = GameSetup { mission: Some(MissionStart { campaign: "arm campaign".into(), index: 0, file: "x.ota".into(), difficulty: "Hard".into() }), ..setup.clone() };
+        let scenario = GameSetup { scenario: Some(ScenarioStart { id: "last-stand".into(), difficulty: ta_ai::Difficulty::Hard, source: String::new() }), ..setup.clone() };
+        let conquest = ConquestStart { seed: 1, battle: 0, system: 0, metal: 0, energy: 0, commander_xp: ta_sim::Fx::ZERO, veterans: Vec::new(), reinforcements: Vec::new(), defence: false, perks: Vec::new() };
+        let conquest = GameSetup { conquest: Some(conquest), ..setup.clone() };
+        for other in [mission, scenario, conquest] {
+            assert!(!other.is_skirmish());
+            assert_eq!(other.bonus_of(1), ta_sim::AiBonus::Off);
+            assert_eq!(other.bonus_words(), None);
+        }
+        // (Its words: the difficulty, with the bonus after it where there is one; those with
+        // one listed, alike counted once.)
+        assert_eq!(level_words(ta_ai::Difficulty::Hard, ta_sim::AiBonus::Plus50), "Hard +50%");
+        assert_eq!(level_words(ta_ai::Difficulty::Easy, ta_sim::AiBonus::Off), "Easy");
+        assert_eq!(setup.bonus_words().as_deref(), Some("Hard +100%"));
+        let mut crowd = setup.clone();
+        for controller in [Controller::Ai(ta_ai::Difficulty::Normal, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus25), Controller::ai(ta_ai::Difficulty::Easy), Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced, ta_sim::AiBonus::Plus100)] {
+            crowd.players.push(SlotSetup { controller, ..crowd.players[1].clone() });
+        }
+        assert_eq!(crowd.bonus_words().as_deref(), Some("Hard +100% ×2, Normal +25%"));
+        assert_eq!(GameSetup::duel("Coast To Coast").bonus_words(), None);
     }
 
     #[test]

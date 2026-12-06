@@ -121,6 +121,8 @@ struct Slot {
     team: u8,
     /// How its computer player plays (a computer's seat).
     persona: ta_ai::Persona,
+    /// Its computer player's bonus (a computer's seat).
+    bonus: ta_sim::AiBonus,
 }
 
 /// Gives every open seat of `seats` a colour of its own: two players of one colour cannot be
@@ -166,6 +168,10 @@ struct KeptSlot {
     /// A computer player's persona (`ta_ai::Persona::key`; kept before personas: none, Balanced).
     #[serde(default)]
     persona: String,
+    /// A computer player's bonus, in percent (0, 25, 50 or 100; kept before bonuses, or any
+    /// other number: none).
+    #[serde(default)]
+    bonus: u8,
 }
 
 // (One action a frame at most: the size difference between its variants costs nothing.)
@@ -702,10 +708,10 @@ impl Menu {
             selected_map: default_map,
             map_choice: Default::default(),
             slots: vec![
-                Slot { kind: SlotKind::Human, side: 0, color: 0, team: 0, persona: Default::default() },
-                Slot { kind: SlotKind::AiNormal, side: 1, color: 1, team: 1, persona: Default::default() },
-                Slot { kind: SlotKind::Closed, side: 0, color: 2, team: 2, persona: Default::default() },
-                Slot { kind: SlotKind::Closed, side: 1, color: 3, team: 3, persona: Default::default() },
+                Slot { kind: SlotKind::Human, side: 0, color: 0, team: 0, persona: Default::default(), bonus: Default::default() },
+                Slot { kind: SlotKind::AiNormal, side: 1, color: 1, team: 1, persona: Default::default(), bonus: Default::default() },
+                Slot { kind: SlotKind::Closed, side: 0, color: 2, team: 2, persona: Default::default(), bonus: Default::default() },
+                Slot { kind: SlotKind::Closed, side: 1, color: 3, team: 3, persona: Default::default(), bonus: Default::default() },
             ],
             // A new series of games every session (the computer players draw from it).
             seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64),
@@ -905,6 +911,10 @@ impl Menu {
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(title).font(strong(15.0)).color(if compatible { TEXT_BRIGHT } else { STEEL }));
                                     let mut line = tf("{length} long · {age}", &[("length", &r.duration()), ("age", &format_age(r.saved_at))]);
+                                    // (Its computer players' bonuses, where any had one.)
+                                    if let Some(who) = r.setup.bonus_words() {
+                                        line = format!("{line} · {}", tf("Computer bonus: {who}", &[("who", &who)]));
+                                    }
                                     if !openable {
                                         // (Said below.)
                                     } else if approximate && (hash_matches || verdict.mods.is_none()) {
@@ -1792,7 +1802,8 @@ impl Menu {
                     let sides = crate::setup::side_choices(&assets.data);
                     // Each column of drop-downs one width, the widest of what it can show, so the
                     // rows line up. (Who plays each seat: you, the computer or nobody; a
-                    // computer's difficulty and persona on a line of their own under it.)
+                    // computer's difficulty and persona on a line of their own under it, its
+                    // bonus on the next.)
                     let kinds = [SlotKind::Human, SlotKind::AiNormal, SlotKind::Closed];
                     let kind_width = w::combo_width(ui, kinds.map(SlotKind::label), 112.0);
                     let persona_width = persona_width(ui);
@@ -1847,13 +1858,18 @@ impl Menu {
                             }
                         });
                         // A computer player's difficulty and persona, under the drop-down saying
-                        // who plays the seat.
+                        // who plays the seat; its bonus under them.
                         if let Some(mut difficulty) = slot.kind.difficulty() {
+                            let indent = 26.0 + ui.spacing().item_spacing.x;
                             ui.horizontal(|ui| {
-                                ui.add_space(26.0 + ui.spacing().item_spacing.x);
+                                ui.add_space(indent);
                                 if ai_choice(ui, ("skirmish_persona", n), &mut difficulty, &mut slot.persona, persona_width) {
                                     slot.kind = SlotKind::computer(difficulty);
                                 }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                bonus_choice(ui, &mut slot.bonus);
                             });
                             ui.add_space(4.0);
                         }
@@ -1871,8 +1887,8 @@ impl Menu {
                         let color = (0..10u8).find(|c| !self.slots.iter().filter(playing).any(|s| s.color == *c)).unwrap_or(0);
                         let team = (0..10u8).find(|t| !self.slots.iter().filter(playing).any(|s| s.team == *t)).unwrap_or(0);
                         match closed {
-                            Some(seat) => self.slots[seat] = Slot { kind: SlotKind::AiNormal, side: seat % 2, color, team, persona: Default::default() },
-                            None => self.slots.push(Slot { kind: SlotKind::AiNormal, side: self.slots.len() % 2, color, team, persona: Default::default() }),
+                            Some(seat) => self.slots[seat] = Slot { kind: SlotKind::AiNormal, side: seat % 2, color, team, persona: Default::default(), bonus: Default::default() },
+                            None => self.slots.push(Slot { kind: SlotKind::AiNormal, side: self.slots.len() % 2, color, team, persona: Default::default(), bonus: Default::default() }),
                         }
                     }
                     ui.add_space(4.0);
@@ -1969,7 +1985,7 @@ impl Menu {
             slots: self
                 .slots
                 .iter()
-                .map(|s| KeptSlot { kind: s.kind.key().to_string(), side: sides.get(s.side).map_or_else(String::new, |c| c.key.clone()), color: s.color, team: s.team, persona: s.persona.key().to_string() })
+                .map(|s| KeptSlot { kind: s.kind.key().to_string(), side: sides.get(s.side).map_or_else(String::new, |c| c.key.clone()), color: s.color, team: s.team, persona: s.persona.key().to_string(), bonus: s.bonus.percent() })
                 .collect(),
             rules: Some(self.rules.clone()),
         };
@@ -2006,7 +2022,8 @@ impl Menu {
                 let kind = SlotKind::from_key(&k.kind)?;
                 let side = sides.iter().position(|s| s.key.eq_ignore_ascii_case(&k.side)).unwrap_or(0);
                 let persona = ta_ai::Persona::from_key(&k.persona).unwrap_or_default();
-                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona })
+                let bonus = ta_sim::AiBonus::from_percent(k.bonus).unwrap_or_default();
+                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus })
             })
             .collect();
         // (One of them the player's, at most, and the first.)
@@ -2048,7 +2065,7 @@ impl Menu {
                     local = Some(players.len() as u8);
                     Controller::Human
                 }
-                kind => Controller::Ai(kind.difficulty().unwrap_or(ta_ai::Difficulty::Normal), slot.persona),
+                kind => Controller::Ai(kind.difficulty().unwrap_or(ta_ai::Difficulty::Normal), slot.persona, slot.bonus),
             };
             let side = sides[slot.side.min(sides.len() - 1)].key.clone();
             players.push(SlotSetup { side, color: slot.color, controller, start: players.len(), team: slot.team, name: String::new() });
@@ -2087,6 +2104,18 @@ pub fn ai_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, 
     });
     combo.response.on_hover_text(format!("{}\n\n{}", t(crate::setup::PERSONA_HINT), t(persona_hint(chosen))));
     changed
+}
+
+/// A computer player's bonus: its caption, then off and the three amounts side by side, saying
+/// what a bonus does under the pointer; true when it changed. (The skirmish's seats and the
+/// lobby's, on a line under [`ai_choice`]'s.)
+pub fn bonus_choice(ui: &mut egui::Ui, bonus: &mut ta_sim::AiBonus) -> bool {
+    use crate::setup::bonus_name;
+    use ta_sim::AiBonus;
+    let hint = t(crate::setup::BONUS_HINT);
+    ui.label(w::caption("BONUS")).on_hover_text(hint);
+    let options = AiBonus::ALL.map(|b| (b, bonus_name(b)));
+    w::segmented(ui, bonus, &options).on_hover_text(hint).changed()
 }
 
 /// Skirmish options: starting resources, fog, mapping, the commander rule and the unit

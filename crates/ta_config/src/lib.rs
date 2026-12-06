@@ -34,9 +34,11 @@ pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 /// out: a mod changing them passed the check); 46, the mods it was made with (`records::RecordMod`,
 /// in load order, in a trailer of their own: `records::append_mods`), so a player can be told which
 /// to get or turn on; 47, each computer player's persona beside its difficulty (how it plays:
-/// Balanced, Rush, Turtle...; 36 to 46 are read as Balanced). Simulation changes no longer imply an
-/// unreadable file; update [`SIMULATION_VERSION`] for those instead.
-pub const RECORD_VERSION: u32 = 47;
+/// Balanced, Rush, Turtle...; 36 to 46 are read as Balanced); 48, each computer player's bonus
+/// after its persona (its income and build power so much more: off, +25%, +50% or +100%; 36 to 47
+/// are read as off). Simulation changes no longer imply an unreadable file; update
+/// [`SIMULATION_VERSION`] for those instead.
+pub const RECORD_VERSION: u32 = 48;
 /// Deterministic simulation revision, separate from the record's file layout. Saved
 /// games resume only on a matching revision; older replays can be watched with a warning.
 /// Revision 40 includes factory ownership, transport recovery and AI cancelled-job fixes; 41,

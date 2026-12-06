@@ -127,7 +127,9 @@ pub use transport::{Client, Host, HostEvent};
 /// 129: simulation 123, the computer players' power for a mod's costlier tiers.
 /// 130: simulation 124, units roll to a stop at their brake rate; rockets without `tracks` come
 /// down where their target stood; a frame a builder has in hand stays.
-pub const PROTOCOL: u32 = 130;
+/// 131: simulation 125, a computer player's seat carries its bonus (`SlotKind::Ai::bonus`: its
+/// income and build power so much more).
+pub const PROTOCOL: u32 = 131;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -377,9 +379,10 @@ pub enum SlotKind {
     Open,
     /// A person, identified by peer id (0 = the host).
     Human { peer: u8, name: String },
-    /// A computer player: its difficulty (0 easy, 1 normal, 2 hard) and its persona (its place in
-    /// `ta_ai::Persona::ALL`: 0 balanced... [`PERSONAS`] of them, the last drawn at random).
-    Ai { difficulty: u8, persona: u8 },
+    /// A computer player: its difficulty (0 easy, 1 normal, 2 hard), its persona (its place in
+    /// `ta_ai::Persona::ALL`: 0 balanced... [`PERSONAS`] of them, the last drawn at random) and its
+    /// bonus (sent as its percent, 0, 25, 50 or 100: no other is read).
+    Ai { difficulty: u8, persona: u8, bonus: ta_sim::AiBonus },
     /// Nobody plays here and nobody may sit here (the host closed it).
     Closed,
 }
@@ -1542,7 +1545,7 @@ mod data_tests {
     #[test]
     fn the_battle_waits_for_everyone_to_have_the_map_spectators_too() {
         let human = |peer: u8| LobbySlot { kind: SlotKind::Human { peer, name: format!("P{peer}") }, side: "ARM".into(), color: peer, ready: true, team: peer };
-        let mut lobby = Lobby { slots: vec![human(0), human(1), LobbySlot { kind: SlotKind::Ai { difficulty: 1, persona: 0 }, ..human(9) }], spectators: vec![(2, "W".into())], ..Default::default() };
+        let mut lobby = Lobby { slots: vec![human(0), human(1), LobbySlot { kind: SlotKind::Ai { difficulty: 1, persona: 0, bonus: ta_sim::AiBonus::Plus50 }, ..human(9) }], spectators: vec![(2, "W".into())], ..Default::default() };
         assert!(!lobby.everyone_has_the_map(), "nobody has told the host yet");
         assert_eq!(lobby.map_status_of(0), MapStatus::Ready, "the host's own");
         lobby.map_status = vec![(1, MapStatus::Ready), (2, MapStatus::Missing)];

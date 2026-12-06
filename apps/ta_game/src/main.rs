@@ -134,8 +134,12 @@ pub struct Args {
     /// With --map: how well the computer players play: easy, normal (when left out) or hard.
     #[arg(long, requires = "map", value_name = "LEVEL", value_parser = ["easy", "normal", "hard"])]
     pub difficulty: Option<String>,
+    /// With --map: the computer players' bonus, in percent: 0 (none, when left out), 25, 50 or
+    /// 100 more income and build power each.
+    #[arg(long, requires = "map", value_name = "PERCENT", value_parser = bonus_percent)]
+    pub bonus: Option<u8>,
     /// With --map: the battle's seed (where the players start, and every chance in it), as the
-    /// launcher's QUICK BATTLE draws a new one for each battle. With none of these four, --map
+    /// launcher's QUICK BATTLE draws a new one for each battle. With none of these five, --map
     /// plays the same duel every time (captures).
     #[arg(long, requires = "map", value_name = "N")]
     pub seed: Option<u64>,
@@ -298,6 +302,12 @@ fn error_output_to(file: &std::fs::File) -> bool {
     }
 }
 
+/// `--bonus`: a computer player's bonus in percent (0, 25, 50 or 100; a percent sign after it is
+/// let be).
+fn bonus_percent(text: &str) -> Result<u8, String> {
+    text.trim().trim_end_matches('%').parse::<u8>().ok().filter(|&p| ta_sim::AiBonus::from_percent(p).is_some()).ok_or_else(|| "0, 25, 50 or 100".to_string())
+}
+
 impl Args {
     /// Automated captures, network probes and launcher benchmarks report errors without
     /// a native dialog that would leave their parent waiting for the process forever.
@@ -305,10 +315,10 @@ impl Args {
         self.screenshot.is_some() || self.net_check_tick.is_some() || self.auto_start.is_some() || self.benchmark.is_some()
     }
 
-    /// `--map` with the player's side, opponents, their difficulty or a seed: a battle set up as
-    /// the launcher's QUICK BATTLE sets it up, not the same duel every time.
+    /// `--map` with the player's side, opponents, their difficulty or bonus, or a seed: a battle
+    /// set up as the launcher's QUICK BATTLE sets it up, not the same duel every time.
     pub fn quick_battle(&self) -> bool {
-        self.side.is_some() || self.opponents.is_some() || self.difficulty.is_some() || self.seed.is_some()
+        self.side.is_some() || self.opponents.is_some() || self.difficulty.is_some() || self.bonus.is_some() || self.seed.is_some()
     }
 
     fn resolve_record_file(&mut self) -> Result<()> {
@@ -696,12 +706,21 @@ mod startup_tests {
     /// none (the first, as the Play page opens it).
     #[test]
     fn a_quick_battle_is_asked_for_with_the_map_and_the_campaign_page_by_name() {
-        let args = Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--side", "CORE", "--opponents", "2", "--difficulty", "hard", "--seed", "1234"]).unwrap();
+        let args = Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--side", "CORE", "--opponents", "2", "--difficulty", "hard", "--bonus", "50", "--seed", "1234"]).unwrap();
         assert!(args.quick_battle());
-        assert_eq!((args.side.as_deref(), args.opponents, args.difficulty.as_deref(), args.seed), (Some("CORE"), Some(2), Some("hard"), Some(1234)));
+        assert_eq!((args.side.as_deref(), args.opponents, args.difficulty.as_deref(), args.bonus, args.seed), (Some("CORE"), Some(2), Some("hard"), Some(50), Some(1234)));
+        let quick = crate::setup::QuickBattle::from_args(&args);
+        assert_eq!((quick.difficulty, quick.bonus), (ta_ai::Difficulty::Hard, ta_sim::AiBonus::Plus50));
         assert!(!Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast"]).unwrap().quick_battle(), "--map alone is the duel of the captures");
         assert!(Args::try_parse_from(["ta-reborn", "--side", "CORE"]).is_err(), "only with a map");
         assert!(Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--difficulty", "brutal"]).is_err());
+        // (A bonus of its own: off, a quarter, a half or all as much again; none unless asked for.)
+        let bonus = |text: &str| Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--bonus", text]).map(|a| crate::setup::QuickBattle::from_args(&a).bonus);
+        assert_eq!(["0", "25", "50%", "100"].map(|p| bonus(p).unwrap()), ta_sim::AiBonus::ALL);
+        assert!(bonus("30").is_err() && bonus("-25").is_err() && bonus("lots").is_err());
+        assert!(Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--bonus", "25"]).unwrap().quick_battle());
+        assert!(Args::try_parse_from(["ta-reborn", "--bonus", "25"]).is_err(), "only with a map");
+        assert_eq!(crate::setup::QuickBattle::from_args(&Args::try_parse_from(["ta-reborn", "--map", "Coast To Coast", "--difficulty", "hard"]).unwrap()).bonus, ta_sim::AiBonus::Off);
         assert_eq!(Args::try_parse_from(["ta-reborn", "--skip-intro", "--open-campaign"]).unwrap().open_campaign.as_deref(), Some(""));
         assert_eq!(Args::try_parse_from(["ta-reborn", "--open-campaign", "core campaign", "--skip-intro"]).unwrap().open_campaign.as_deref(), Some("core campaign"));
         assert_eq!(Args::try_parse_from(["ta-reborn"]).unwrap().open_campaign, None);
