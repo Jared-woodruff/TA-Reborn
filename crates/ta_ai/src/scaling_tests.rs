@@ -1,7 +1,8 @@
-//! The economy's footing on a mod's units, made up (no install needed): power where the map
-//! allows it, the factories' units that can leave their yards, hands for the better factories,
-//! metal makers chosen by what they take from the store, and a factory's own army however
-//! dear. (TA: Escalation's computer players stalled on each.)
+//! The economy's footing and growth on a mod's units, made up (no install needed): power where
+//! the map allows it, the factories' units that can leave their yards, hands for the better
+//! factories, metal makers chosen by what they take from the store, a factory's own army however
+//! dear, and advanced factories as the economy grows. (TA: Escalation's computer players stalled
+//! on each.)
 
 use super::*;
 
@@ -237,4 +238,48 @@ fn a_factorys_own_army_is_no_experimental_however_dear() {
     ai.run_factories(&sim, &ai.survey(&sim), &mut out);
     let heavy = id(&sim, "HEAVY");
     assert!(out.iter().any(|c| matches!(c, Command::Produce { factory, type_id, .. } if *factory == lab && *type_id == heavy)), "{out:?}");
+}
+
+/// Once an advanced factory of ours stands, the factories the economy adds as it grows are
+/// advanced ones where the builder can put one up (TA: Escalation's computer players stood up to
+/// nine kbot labs, vehicle and air plants by forty minutes beside one or two advanced labs); a
+/// basic one before, and while a kind of basic factory we have none of is due (an air plant).
+#[test]
+fn the_factories_added_as_the_economy_grows_are_advanced_once_one_stands() {
+    let added = |advanced: bool, air: bool| -> Option<String> {
+        let mut opts = vec!["LAB", "ADVLAB"];
+        if air {
+            opts.push("AIRLAB");
+        }
+        let mut sim = game(
+            &[
+                ("BUILD1", "Builder=1; WorkerTime=100; BuildDistance=200; CanMove=1; MaxVelocity=2; Category=LEVEL1;"),
+                ("BUILD2", "Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; MaxVelocity=2; Category=LEVEL2;"),
+                ("POWER", "EnergyMake=20; FootprintX=2; FootprintZ=2;"),
+                ("LAB", "Builder=1; WorkerTime=100; FootprintX=4; FootprintZ=4; BuildTime=100;"),
+                ("ADVLAB", "Builder=1; WorkerTime=300; FootprintX=4; FootprintZ=4; BuildTime=100; BuildCostMetal=2000;"),
+                ("AIRLAB", "Builder=1; WorkerTime=100; FootprintX=4; FootprintZ=4; BuildTime=100;"),
+                ("TANK", "CanMove=1; MaxVelocity=2; Weapon1=GUN;"),
+                ("PLANE", "CanFly=1; CanMove=1; MaxVelocity=8; CruiseAlt=100; Weapon1=GUN;"),
+            ],
+            &[("BUILD1", opts.as_slice()), ("BUILD2", &["POWER"]), ("LAB", &["BUILD1", "TANK"]), ("ADVLAB", &["BUILD2", "TANK"]), ("AIRLAB", &["PLANE"])],
+        );
+        put(&mut sim, "LAB", 300, 600);
+        if advanced {
+            put(&mut sim, "ADVLAB", 600, 300);
+        }
+        let builder = put(&mut sim, "BUILD1", 500, 500);
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+        let s = ai.survey(&sim);
+        let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
+        let b = sim.unit(builder).unwrap();
+        let opts = sim.unit_type(b).ai_build_options.clone();
+        match ai.growth_factory_task(&sim, &s, b, &opts, &plan) {
+            Some(Task::Build(t, _)) => Some(sim.types.get(t).name.clone()),
+            _ => None,
+        }
+    };
+    assert_eq!(added(true, false).as_deref(), Some("ADVLAB"), "an advanced lab standing: another");
+    assert_eq!(added(false, false).as_deref(), Some("LAB"), "none yet: a basic one, as before");
+    assert_eq!(added(true, true).as_deref(), Some("AIRLAB"), "a kind of factory we have none of first");
 }

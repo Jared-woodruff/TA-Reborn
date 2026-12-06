@@ -681,7 +681,7 @@ impl SkirmishAi {
         let factory_room = s.minutes >= 4 && !commander && s.count[Role::Factory as usize] + pending(Role::Factory) < want_factories && s.army.len() < self.p.army_cap;
         // Then a factory comes before more extractors (one going up at a time): more income
         // would only pile up too.
-        if metal_banked && factory_room && pending(Role::Factory) == 0 && let Some(t) = self.factory_task(sim, s, b, &opts, plan) {
+        if metal_banked && factory_room && pending(Role::Factory) == 0 && let Some(t) = self.growth_factory_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
         // Out of metal with power to spare: a metal maker first (it costs no metal and pays
@@ -748,7 +748,7 @@ impl SkirmishAi {
                 return Some(Task::Build(r, p));
             }
         }
-        if factory_room && let Some(t) = self.factory_task(sim, s, b, &opts, plan) {
+        if factory_room && let Some(t) = self.growth_factory_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
         if let Some(t) = self.outpost_task(sim, s, b, &opts, plan) {
@@ -1244,6 +1244,33 @@ impl SkirmishAi {
         let f = keyed.first()?.1;
         let site = self.place(sim, b, f, Zone::Ring, 170 + 40 * s.count[Role::Factory as usize] as i64, plan)?;
         Some(Task::Build(f, site))
+    }
+
+    /// Another factory as the economy grows (`want_factories` in `builder_task`): once an advanced
+    /// factory of ours stands, an advanced one where the builder can put one up, chosen as the
+    /// first was (`tech_factory_task`); a basic one, as before, while a kind of basic factory we
+    /// have none of is due (an air plant), where our factories climb in place (Forged Alliance's:
+    /// the basic ones climb), or where no advanced one goes up. (The basic factories added as the
+    /// income grew kept the army to the first tier: TA: Escalation's computer players stood up to
+    /// nine kbot labs, vehicle and air plants by forty minutes beside one or two advanced labs,
+    /// and at thirty minutes their army was still more than half the first tier's by cost.)
+    pub(crate) fn growth_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+        if s.adv_factory_done && !self.climbs_by_upgrading(sim, s) {
+            let air_ok = s.minutes >= 5 && s.m_inc >= fx(7);
+            let mut new_kind = false;
+            for &o in opts {
+                let i = &self.info[o];
+                if i.role != Role::Factory || self.advanced_factory(sim, o) || i.experimental_factory || i.kind == Locomotion::Naval || s.kinds.contains(&i.kind) {
+                    continue;
+                }
+                new_kind |= if i.kind == Locomotion::Air { air_ok } else { self.factory_reaches(sim, o) };
+            }
+            let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.advanced_factory(sim, o) && self.factory_tier(sim, o) == 2 && !self.info[o].experimental_factory).collect();
+            if !new_kind && !cands.is_empty() && let Some(t) = self.tech_factory_task(sim, s, b, cands, plan) {
+                return Some(t);
+            }
+        }
+        self.factory_task(sim, s, b, opts, plan)
     }
 
     /// The cheapest plant we don't have yet whose units get from home to the enemy by
