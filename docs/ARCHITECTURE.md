@@ -3011,8 +3011,13 @@ where the units go (`hud/domain.rs`, below).
   `clicks::bombers_only`); the system cursor is hidden in battle. Over the interface the pointer's
   own, but over a unit's mark on the minimap that an order given there would aim at
   (`Game::minimap_target`, from the same account as the minimap's click: the armed command's unit,
-  or the enemy a right-click attacks), that order's, the mark ringed in its colour
-  (`Game::minimap_aim`, set as the minimap is drawn).
+  or the enemy a click with the order button attacks), that order's, the mark ringed in its colour
+  (`Game::minimap_aim`, set as the minimap is drawn). Which button looks there and which orders is
+  `minimap/buttons.rs`'s, by `gameplay.order_button`: with the right button the left looks (a drag
+  with any button scrolls) and the right orders, an armed command taking either; with the left
+  button (TA's left-click interface, its manual: the right button finds a location on the
+  Mini-Map) the left orders, a click or a drag let go of, and the right looks, the left looking
+  too while nothing of ours is selected; the companion's map takes its clicks the same way.
 * **Classic interface** (`hud_classic.rs`, its data in `hud_classic_art.rs`; setting
   `gameplay.classic_interface`, hidden `--classic-ui` for captures): TA's own panels in
   place of ours, built from its interface data and scaled from its 640×480 layout to the
@@ -4162,7 +4167,8 @@ where the units go (`hud/domain.rs`, below).
   still the ground in it is drawn sharp on a worker, `map_preview::render_area`; a drag boxes
   units in, a right drag draws a line, `Game::formation_move`; a strip of the selection's orders
   and the layers METAL, SIGHT and RANGES under it, a legend under that; its clicks act on the
-  battle: look, send the selection, ping. Each plate is as tall as what it holds
+  battle: look, send the selection (the click that does which by the order button,
+  `minimap/buttons.rs`), ping. Each plate is as tall as what it holds
   (`layout::stack`; the columns split so that each holds its plates whole where it can,
   `layout::partition`): the economy (the stores with income and spending as the top bar has
   them, a stalling store's row red; what spends the most, `Sim::unit_flows` by kind every ten

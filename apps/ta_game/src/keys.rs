@@ -127,7 +127,8 @@ impl Bindings {
 
 /// `template` translated, with every `{action}` replaced by its binding and the mouse buttons
 /// by the ones that give orders and clear the selection (`{order_click}`, `{order_drag}`,
-/// `{deselect}`): the controls reference's rows, tips and the tutorial's steps.
+/// `{deselect}`) and the one that looks about the minimap (`{look_click}`: the other one): the
+/// controls reference's rows, tips and the tutorial's steps.
 pub fn fill(template: &str, keys: &ta_config::Keys, order_button: ta_config::OrderButton) -> String {
     fill_by(template, keys, order_button, ta_ui::i18n::t)
 }
@@ -155,6 +156,8 @@ fn fill_by(template: &str, keys: &ta_config::Keys, order_button: ta_config::Orde
             "order_drag" => t("Right-drag"),
             "deselect" if left => t("Esc / Right-click"),
             "deselect" => "Esc",
+            "look_click" if left => t("Right-click"),
+            "look_click" => t("Click"),
             action => keys.get(action),
         });
         rest = &rest[start + len + 1..];
@@ -308,9 +311,9 @@ mod tests {
     fn control_hints_follow_rebindings_and_the_selected_order_button_scheme() {
         let mut keys = ta_config::Keys::default();
         keys.set("attack", "Ctrl+F7");
-        let template = "{attack}: {order_click}; {order_drag}; {deselect}";
-        assert_eq!(fill(template, &keys, ta_config::OrderButton::Right), "Ctrl+F7: Right-click; Right-drag; Esc");
-        assert_eq!(fill(template, &keys, ta_config::OrderButton::Left), "Ctrl+F7: Click; Drag; Esc / Right-click");
+        let template = "{attack}: {order_click}; {order_drag}; {deselect}; {look_click}";
+        assert_eq!(fill(template, &keys, ta_config::OrderButton::Right), "Ctrl+F7: Right-click; Right-drag; Esc; Click");
+        assert_eq!(fill(template, &keys, ta_config::OrderButton::Left), "Ctrl+F7: Click; Drag; Esc / Right-click; Right-click");
         assert_eq!(fill("Unfinished {attack", &keys, ta_config::OrderButton::Right), "Unfinished {attack");
         assert_eq!(letter_key('z'), Some(KeyCode::KeyZ));
         assert_eq!(letter_key('é'), None);

@@ -1,6 +1,6 @@
 //! The in-game controls reference (F1, or Controls in the pause menu). Rebindable keys
 //! appear as `{action}` and show whatever they are bound to; `{order_click}`,
-//! `{order_drag}` and `{deselect}` follow the button that gives orders.
+//! `{order_drag}`, `{deselect}` and `{look_click}` follow the button that gives orders.
 
 use egui::RichText;
 use ta_ui::i18n::n;
@@ -72,6 +72,8 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             (n("{scroll_up}/{scroll_left}/{scroll_down}/{scroll_right}, screen edges"), n("Scroll (Shift: faster)")),
             (n("Mouse wheel"), n("Zoom towards the cursor")),
             (n("Middle-drag"), n("Pan")),
+            (n("Minimap: {look_click}"), n("Look there (hold the button and drag to scroll the view)")),
+            (n("Minimap: {order_click}"), n("Order the selection there, as on the battlefield")),
             (n("Right-drag / Ctrl+scroll keys"), n("Orbit and tilt (modern camera)")),
             ("{tilt_up} / {tilt_down}", n("Tilt the camera")),
             ("{reset_view}", n("Reset the view")),
@@ -559,6 +561,15 @@ mod tests {
         assert_eq!(crate::keys::fill("{order_click}", &keys, Right), "Right-click");
         assert_eq!(crate::keys::fill("Ctrl+{order_drag}", &keys, Left), "Ctrl+Drag");
         assert_eq!(crate::keys::fill("{deselect}", &keys, Left), "Esc / Right-click");
+        // The minimap's rows: TA's left-click interface orders with the left button there and
+        // looks with the right.
+        let minimap = |order_button| {
+            let controls = ta_config::Gameplay { order_button, ..Default::default() };
+            let all = super::sections(&keys, &controls);
+            all.into_iter().find(|(title, _)| *title == "CAMERA").unwrap().1.into_iter().filter(|(keys, _)| keys.starts_with("Minimap")).map(|(keys, _)| keys).collect::<Vec<_>>()
+        };
+        assert_eq!(minimap(Right), ["Minimap: Click", "Minimap: Right-click"]);
+        assert_eq!(minimap(Left), ["Minimap: Right-click", "Minimap: Click"]);
     }
 
     /// The radial menu's rows say how the player's setting opens it: a right-click (or a hold)

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- With GIVE ORDERS WITH set to LEFT BUTTON (TA's original interface), the left button gives orders
+  on the minimap, as it does on the battlefield and as TA's manual has it: a left click on an
+  enemy's mark attacks it, anywhere else the selection moves there, and an order waiting for its
+  target (Attack, Patrol...) takes it there. The right button looks: a click takes the view there
+  and holding it scrolls. With nothing of yours selected the left button still looks. The
+  companion screen's map takes its clicks the same way (a left click sends, a right click looks;
+  its drags are unchanged), and its legend says so. With RIGHT BUTTON nothing changes. The
+  controls reference (F1) has the minimap's buttons as you have them set.
+
 ## 1.1.1 — 2026-12-02
 
 A patch for TA: Escalation, from a player's report: its missile trucks fire at the pace their

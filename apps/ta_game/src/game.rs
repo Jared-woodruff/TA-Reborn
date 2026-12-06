@@ -4146,8 +4146,9 @@ impl Game {
 
     /// What an order given on the minimap at `at` (x, z on the ground; `reach` as
     /// [`Game::order_selection_from_map`] takes it) would aim at, and the cursor that says so, as
-    /// over the battlefield: the armed command's unit, or with none the enemy a right-click there
-    /// attacks. None where the order would go to the ground (or the selection takes none).
+    /// over the battlefield: the armed command's unit, or with none the enemy a click with the
+    /// order button there attacks (`minimap/buttons.rs`). None where the order would go to the
+    /// ground (or the selection takes none).
     pub(crate) fn minimap_target(&self, at: Vec2, reach: f32) -> Option<(UnitId, crate::cursor::CursorKind)> {
         use crate::cursor::CursorKind as C;
         if !self.can_order() {

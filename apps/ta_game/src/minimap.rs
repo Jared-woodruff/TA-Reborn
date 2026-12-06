@@ -2,7 +2,8 @@
 //! worker; it fades in as it comes), under the fog of war (`minimap/fog.rs`, one picture for the
 //! battle's minimap and the companion's), with the units' marks (`minimap/marks.rs`: only what the
 //! viewer knows of each), the camera's footprint, attacks and signals, and click-to-look /
-//! right-click-to-order.
+//! right-click-to-order, or the other way about with TA's left-click interface
+//! (`minimap/buttons.rs`).
 //!
 //! Two maps draw it ([`MapStyle`]): the battle's own, small in a corner of its HUD, the units dots
 //! and squares in dark rims; and the companion screen's, the size of a display: the units' icons
@@ -11,6 +12,7 @@
 //! enemy's buildings remembered, layers of metal, sight and ranges; zoomed with the wheel
 //! (`minimap/view.rs`), units boxed in by a drag, a line of them drawn with the right button.
 
+mod buttons;
 mod fog;
 pub(crate) mod marks;
 mod script;
@@ -1048,21 +1050,20 @@ impl Minimap {
         painter.add(egui::Shape::closed_line(pts, Stroke::new(if companion { 1.6 } else { 1.2 }, Color32::from_rgba_unmultiplied(255, 255, 255, 200))));
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(214, 170, 64)), egui::StrokeKind::Outside);
 
-        // An armed command targets the minimap with either button. Otherwise primary
-        // click/drag looks there and secondary click moves the selection as before.
-        // (Never on the release the window makes as it loses the keyboard and the mouse, though:
-        // a drag is let go of then, never committed. See `app::release_egui_buttons`.)
+        // Which button looks there and which orders the selection there, by the order button
+        // (`buttons::take`): with right-button orders the left button looks and the right one
+        // orders, an armed command taking either; with left-button orders (TA's left-click
+        // interface) the left button orders and the right one looks.
+        // (Never an order on the release the window makes as it loses the keyboard and the
+        // mouse, though: a drag is let go of then, never committed. See
+        // `app::release_egui_buttons`.)
         let unfocused = ui.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))));
-        let primary_order = targeted && !unfocused && (response.clicked() || response.drag_stopped_by(egui::PointerButton::Primary));
+        let gestures = buttons::Gestures::of(&response, primary_modifiers.alt);
+        let taken = buttons::take(style, game.order_button, !watching && game.can_order(), targeted, gestures);
         // (On the companion's map, played, a drag with the first button boxes units in, the second
         // draws a line, `drags`; a click looks, at a fight's middle when it is on one.)
         let commands = companion && !watching;
-        let looks = match style {
-            MapStyle::Battle => response.clicked() || response.dragged(),
-            MapStyle::Companion { watching: true } => response.clicked() || response.dragged_by(egui::PointerButton::Primary),
-            MapStyle::Companion { watching: false } => response.clicked(),
-        };
-        if !targeted && looks && let Some(p) = response.interact_pointer_pos() {
+        if taken.look && let Some(p) = response.interact_pointer_pos() {
             let w = to_world(p);
             let fight = self.fights.1.iter().filter(|f| f.firing >= 2).take(6).find(|f| to_screen(f.at.x, f.at.z).distance(p) <= (f.spread * 0.5 * unit).clamp(9.0, 70.0));
             let w = fight.map_or(w, |f| Vec2::new(f.at.x, f.at.z));
@@ -1075,11 +1076,13 @@ impl Minimap {
         if commands {
             self.drags(ui, &response, game, &painter, &to_world, &to_screen, targeted);
         }
-        if (primary_order || (response.secondary_clicked() && !unfocused)) && !watching && !game.selection.is_empty() && let Some(p) = response.interact_pointer_pos() {
+        if let Some(button) = taken.order.filter(|_| !unfocused)
+            && let Some(p) = response.interact_pointer_pos()
+        {
             // A drag can finish beyond the minimap; target its nearest map edge.
             let w = to_world(p).clamp(Vec2::ZERO, (map_px - Vec2::ONE).max(Vec2::ZERO));
             let ground = game.sim.world.height_at(Fx::from_f32(w.x), Fx::from_f32(w.y)).to_f32();
-            let modifiers = if primary_order { primary_modifiers } else { ta_ui::widgets::click_modifiers(&response, egui::PointerButton::Secondary) };
+            let modifiers = if button == egui::PointerButton::Primary { primary_modifiers } else { ta_ui::widgets::click_modifiers(&response, button) };
             game.order_selection_from_map(glam::Vec3::new(w.x, ground, w.y), reach, modifiers.shift, ui.input(|i| i.modifiers.shift));
         }
         rect
