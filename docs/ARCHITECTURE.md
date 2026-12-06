@@ -416,14 +416,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   stock); launches draw from the stock. Sent at a unit, a guided missile that does not say
   `tracks` and is no interceptor (TA's nukes, its EMP and tactical missiles, and its rockets
   launched upright: the Merl's, the Diplomat's, the Wombat's, the Nixer's, the Dominator's and the
-  missile ships') goes to the ground the unit stands on as it is launched and never follows it, as
-  TA's did: the projectile's target is that place from the launch (`Sim::launch_target`,
-  `WeaponType::strikes_a_place`; for a strategic missile the radar path, impact marker and
-  countdown show it). So a rocket truck hits buildings and units standing still, and misses those
-  that move on meanwhile. Missiles that say `tracks` follow their target (TA's anti-air missiles,
-  torpedoes and depth charges, the Krogoth's rockets). Interceptors (`interceptor`) fire
-  automatically at enemy `targetable` projectiles headed into their `coverage`; the interceptor
-  chases the missile (`Target::Projectile`) and both break up without the warhead detonating.
+  missile ships') goes to the ground the unit stands on as it is launched (a unit in flight: where
+  it is in the air then) and never follows it, as TA's did: the projectile's target is that place
+  from the launch (`Sim::launch_target`, `WeaponType::strikes_a_place`; for a strategic missile
+  the radar path, impact marker and countdown show it). So a rocket truck hits buildings and units
+  standing still, and misses those that move on meanwhile. Missiles that say `tracks` follow their
+  target (TA's anti-air missiles, torpedoes and depth charges, the Krogoth's rockets).
+  Interceptors (`interceptor`) fire automatically at enemy `targetable` projectiles headed into
+  their `coverage`; the interceptor chases the missile (`Target::Projectile`) and both break up
+  without the warhead detonating.
   One of TA's class alone fires from its stock, as TA's anti-nukes do: without a `stockpile` it is
   a mod's range circle (TA: Escalation's `RANGE_*`, `WeaponDef::range_ring`), never fired.
 * **Missile timing**: `flighttime` is a missile's lifetime; on vertically launched missiles

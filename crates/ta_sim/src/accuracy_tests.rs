@@ -204,3 +204,44 @@ fn original_rockets_miss_a_moving_tank_for_a_player_and_a_computer_player_alike(
         assert!(rockets_moving.rate() <= 30, "rockets come down where the tank stood at their launch, and miss it on the move: {rockets_moving:?}");
     }
 }
+
+/// A guided missile without `tracks` sent at an aircraft in flight (guided weapons take aircraft
+/// on) goes to where it is in the air as the missile leaves, not to the ground under it: a
+/// gunship hovering over the sea is hit. (Sent at the sea's surface under it, the missile came
+/// down in the water far below it.)
+#[test]
+fn a_missile_without_tracks_sent_at_an_aircraft_goes_to_where_it_is_in_the_air() {
+    let data = data_of(&[
+        unit("AALAUNCHER", "CanMove=1; MaxVelocity=1; Acceleration=0.1; BrakeRate=0.1; TurnRate=600; SteeringMode=1; FootprintX=2; FootprintZ=2; Weapon1=AAROCKET;"),
+        unit("GUNSHIP", "CanFly=1; CanMove=1; HoverAttack=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; MaxDamage=1000000; FootprintX=1; FootprintZ=1;"),
+        weapon_file("AAROCKET", "range=700; reloadtime=2; guidance=1; turnrate=30000; startvelocity=200; weaponvelocity=400; weaponacceleration=200; flighttime=6; selfprop=1; turret=1; toairweapon=1; areaofeffect=16;"),
+    ]);
+    // Land in the west (150 high), the sea in the east (its surface at 120). The gunship hovers
+    // further out than an idle aircraft looks for land to set down on.
+    let mut map = flat_map();
+    map.sea_level = 120;
+    for z in 0..64 {
+        for x in 0..64 {
+            map.heights[z * 64 + x] = if x < 32 { 150 } else { 20 };
+        }
+    }
+    let mut sim = sim_on_map(data, 2, &map);
+    sim.los_enabled = false;
+    let launcher = sim.spawn_unit(sim.types.id("AALAUNCHER").unwrap(), 0, FxVec3::from_ints(450, 0, 500), 16384, true).unwrap();
+    let gunship = sim.spawn_airborne(sim.types.id("GUNSHIP").unwrap(), 1, FxVec3::from_ints(900, 0, 500), 0, None).unwrap();
+    let rocket = sim.types.get(sim.unit(launcher).unwrap().type_id).weapons.iter().flatten().next().copied().unwrap();
+    assert!(sim.weapon_types.get(rocket).strikes_a_place(), "guided, without `tracks`: it strikes a place");
+    let mut tally = Tally { shots: 0, hits: 0 };
+    let mut health = sim.unit(gunship).unwrap().health;
+    for _ in 0..30 * 30 {
+        sim.step(&[]);
+        tally.shots += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == launcher)).count() as u32;
+        let g = sim.unit(gunship).unwrap();
+        assert!(sim.airborne(g), "the gunship hovers over the sea");
+        tally.hits += (g.health < health) as u32;
+        health = g.health;
+    }
+    println!("at a gunship hovering over the sea: {} of {} hit ({}%)", tally.hits, tally.shots, tally.rate());
+    assert!(tally.shots >= 5, "it fires: {tally:?}");
+    assert!(tally.rate() >= 80, "its missiles go to where the gunship is, in the air: {tally:?}");
+}

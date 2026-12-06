@@ -13,7 +13,8 @@
   unguided and effective only against buildings and units standing still. They followed their
   target wherever it went: a Diplomat and a Merl hit a Stumpy driving across their line of fire
   with 19 of their 20 rockets, and now with none, while they still hit it standing. Missiles whose
-  weapon tracks its target (anti-air missiles, torpedoes, the Krogoth's rockets) still follow it.
+  weapon tracks its target (anti-air missiles, torpedoes, the Krogoth's rockets) still follow it;
+  the others, fired at an aircraft, fly to where it was in the air.
   A computer player's units hit and miss exactly as a player's do, shot for shot: shells and these
   rockets miss a target that has moved on by the time they come down, whoever fires them.
 - A building a constructor had just laid out could vanish before its first work went in, its
