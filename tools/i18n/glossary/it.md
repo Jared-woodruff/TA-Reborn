@@ -839,3 +839,20 @@ words (and the English ones players type, fps), lower case.
 | SKIP THE INTRO | SALTA L'INTRO |
 | credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | SVILUPPO / CONTROLLO QUALITÀ / VOCE |
 | Level {level} · {rank} (the level first) | Livello {level} · {rank} |
+
+## Il bonus dei giocatori computer, +showranges e il colpo che costa più delle riserve (`setup.rs`, `menu.rs`, `app.rs`, `result.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`, `hud/companion_map.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power, the same prices) is il bonus
+(invariable), as the mod check's bonus di adiacenza; the row's caption BONUS has five letters beside
+DIFFICOLTÀ and AVVERSARI. Straight apostrophes, as the game's other strings.
+
+| English | Italiano |
+|---|---|
+| bonus / BONUS (a seat's row, QUICK BATTLE's row) | bonus (m., invariable) / BONUS |
+| COMPUTER BONUS · {who} / Computer bonus: {who} | BONUS DELL'IA · {who} / Bonus dell'IA: {who} |
+| this much more / faster (the percentage chosen) / at the same prices | crescono di quella percentuale / più velocemente nella stessa misura / agli stessi costi |
+| Blast {range} (a weapon's blast radius, captioned on the map) / the blast of their weapons | Esplosione {range} / il raggio d'esplosione delle loro armi |
+| every range (+showranges) / construction, jamming (in its list) | tutte le gittate (as RANGES: GITTATE) / costruzione, disturbo |
+| Each shot needs {need} energy in storage; you / its player can store {have} | Ogni colpo richiede {need} energia in riserva; puoi / il suo giocatore può immagazzinarne solo {have} |
+| Waiting for energy to fire: {have} of {need} | In attesa di energia per sparare: {have} di {need} |
+| Minimap: {look_click} / Look there / Order the selection there (the controls reference) | Minimappa: {look_click} / Inquadra quel punto / Dai un ordine alla selezione in quel punto |

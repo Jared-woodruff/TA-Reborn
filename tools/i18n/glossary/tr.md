@@ -778,3 +778,16 @@ Notices and dialog lines read for one mod or several: "ona ihtiyaç duyan her ş
 | CAMPAIGN MISSIONS (the Maps library's section) | SEFER GÖREVLERİ |
 | {name} copy {n} (a skin's copy) | {name} kopyası {n}: {name} before {n}, as the editor reads the number back |
 | search keyword lists (a page's, a setting's) | Turkish words players type, lower case, space-separated ("optimize optimizasyon", "pc"); the English words stay searchable beside them |
+
+## Computer players' bonus, +showranges and shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+| English | Türkçe |
+|---|---|
+| BONUS (a computer player's caption beside ZORLUK and RAKİPLER; OFF / +25% / +50% / +100%) | BONUS (as "bitişiklik bonusu") |
+| Computer bonus: {who} / COMPUTER BONUS · {who} ({who}: "Zor +50% ×2, Normal +25%") | YZ bonusu: {who} / YZ BONUSU · {who} (YZ as in the players' names "YZ (Zor +50%)") |
+| this much more / this much faster (the bonus's hint, over its percentages) / at the same prices | seçilen oranda daha fazla / o oranda daha hızlı / aynı maliyetle |
+| Blast {range} (a weapon's blast radius, drawn round the pointer) / the blast of their weapons | Patlama {range} / silahlarının patlama alanı |
+| Shift (after +showranges) | Shift (+showranges açıkken): the command is a toggle |
+| you can store {have} / its player can store {have} (a shot dearer than storage) | en fazla {have} enerji depolayabilirsin / sahibi en fazla {have} enerji depolayabilir ({have} before its noun, no suffix) |
+| Waiting for energy to fire: {have} of {need} | Ateş etmek için enerji bekliyor: {have} / {need} |
+| Minimap: {look_click} (a controls keycap) / hold the button and drag / Order the selection there | Mini harita: {look_click} / düğmeyi basılı tutup sürükle (as the radial menu's row) / Seçili birimlere oraya emir ver |

@@ -858,3 +858,19 @@ words are matched as well).
 | DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 개발 / 품질 보증 / 음성 |
 | Level {level} · {rank} (the level first) | 레벨 {level} · {rank} |
 | SKIP THE INTRO / on-screen keyboard (Steam's) | 인트로 건너뛰기 / 화상 키보드 (Windows' name) |
+
+## The computer players' bonus, TA's +showranges, shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power at the same prices) is 보너스,
+as the adjacency bonus (인접 보너스). {level} {bonus} and {level} ×{n} stay as in English (어려움 +50% ×2; the
+code joins the list with ", "). +showranges's "every range" is 모든 범위 (as the ranges help's 범위); the blast
+round the pointer is 폭발 범위. A shot's price takes no particle after {need} ({need} 필요하지만).
+
+| English | 한국어 |
+|---|---|
+| BONUS (the row under DIFFICULTY) / COMPUTER BONUS · {who} / Computer bonus: {who} | 보너스 / 컴퓨터 보너스 · {who} / 컴퓨터 보너스: {who} |
+| this much more (the chosen percentage) / at the same prices / its storage (unchanged) | 선택한 비율만큼 / 같은 비용으로 / 저장 한도 |
+| every range: weapons, construction, sight, radar, sonar, jamming / Blast {range} | 모든 범위: 무기, 건설, 시야, 레이더, 소나, 교란 / 폭발 범위 {range} |
+| Minimap: {look_click} / Look there / Order the selection there (controls) | 미니맵: {look_click} / 그곳으로 화면 이동 / 선택한 유닛에게 그 위치로 명령 내리기 |
+| Each shot needs {need} energy in storage; you / its player can store {have} | 발사할 때마다 저장된 에너지가 {need} 필요하지만, (이 유닛의 플레이어는) 최대 {have}까지만 저장할 수 있습니다 |
+| Waiting for energy to fire: {have} of {need} | 에너지 부족으로 발사 대기 중: {have}/{need} |

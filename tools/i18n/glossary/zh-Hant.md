@@ -727,3 +727,18 @@ as well); they may add the mainland word players also type (皮膚, 優化).
 | DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 開發 / 品質保證 / 配音 |
 | Level {level} · {rank} (the level first) | 等級 {level} · {rank} |
 | SKIP THE INTRO / on-screen keyboard (Steam's) | 跳過開場動畫 / 螢幕鍵盤 |
+
+## The computer players' bonus, TA's +showranges, shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power at the same prices) is 加成, as
+the adjacency bonus (相鄰加成). {level} {bonus} and {level} ×{n} stay as in English (困難 +50% ×2; the code joins
+the list with ", "). +showranges's "every range" is 所有範圍 (as 範圍顯示); the blast round the pointer is 爆炸範圍.
+
+| English | 繁體中文 |
+|---|---|
+| BONUS (the row under DIFFICULTY) / COMPUTER BONUS · {who} / Computer bonus: {who} | 加成 / 電腦加成 · {who} / 電腦加成：{who} |
+| this much more (the chosen percentage) / at the same prices / its storage (unchanged) | 依所選比例 / 成本不變 / 儲存上限 |
+| every range: weapons, construction, sight, radar, sonar, jamming / Blast {range} | 所有範圍：武器、建造、視野、雷達、聲納、干擾 / 爆炸範圍 {range} |
+| Minimap: {look_click} / Look there / Order the selection there (controls) | 小地圖：{look_click} / 查看該位置 / 對該位置向選取的單位下達命令 |
+| Each shot needs {need} energy in storage; you / its player can store {have} | 每發需要儲存 {need} 能量；你（其所屬玩家）最多只能儲存 {have} |
+| Waiting for energy to fire: {have} of {need} | 能量不足，等待開火：{have}/{need} |

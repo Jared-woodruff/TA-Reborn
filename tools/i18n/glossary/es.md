@@ -857,3 +857,21 @@ se teclean, fps, benchmark), en minúscula.
 | SKIP THE INTRO | SALTAR LA INTRO |
 | créditos DEVELOPMENT / QUALITY ASSURANCE / VOICE | DESARROLLO / CONTROL DE CALIDAD / VOZ |
 | Level {level} · {rank} (el nivel primero) | Nivel {level} · {rank} |
+
+## El bonus de los jugadores IA, +showranges y el disparo más caro que el almacén (`setup.rs`, `menu.rs`, `app.rs`, `result.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`, `hud/companion_map.rs`)
+
+El bonus de un jugador IA (el AIx de Forged Alliance: más ingresos y potencia de construcción, a los mismos
+precios) es «bonus» (m., invariable; está en el DLE): el rótulo BONUS tiene cinco letras junto a DIFICULTAD y
+RIVALES, y BONIFICACIÓN (12) sería más largo que sus vecinos. La bonificación de adyacencia del informe de
+mods sigue siendo bonificación.
+
+| English | Español |
+|---|---|
+| bonus / BONUS (la fila de un puesto y la de BATALLA RÁPIDA) | bonus (el bonus, los bonus) / BONUS |
+| COMPUTER BONUS · {who} / Computer bonus: {who} | BONUS DE LA IA · {who} / Bonus de la IA: {who} |
+| this much more / faster (el porcentaje elegido) / at the same prices | aumentan en ese porcentaje / en esa misma proporción más rápido / al mismo coste |
+| Blast {range} (el radio de explosión de un arma, rótulo en el mapa) / the blast of their weapons | Explosión {range} / el radio de explosión de sus armas |
+| every range (+showranges) / construction, jamming (en su lista) | todos los alcances / construcción, inhibición |
+| Each shot needs {need} energy in storage; you / its player can store {have} | Cada disparo necesita {need} de energía almacenada; solo puedes / su jugador solo puede almacenar {have} |
+| Waiting for energy to fire: {have} of {need} | Esperando energía para disparar: {have} de {need} |
+| Minimap: {look_click} / Look there / Order the selection there (referencia de controles) | Minimapa: {look_click} / Mirar allí / Dar una orden a la selección allí |
