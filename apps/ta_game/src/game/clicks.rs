@@ -201,6 +201,10 @@ mod tests {
                 unit("ANTI", "CanDgun=1; Weapon1=INTERCEPTOR;"),
                 unit("BOMBER", "CanFly=1; CanMove=1; MaxVelocity=6; Weapon1=BOMB;"),
                 unit("COMMANDER", "Builder=1; CanMove=1; MaxVelocity=2; CanDgun=1; CanReclamate=1; CanCapture=1; Weapon1=GUN; Weapon3=DGUN;"),
+                // (A mod's D-gun on a third weapon fired at will too, TA: Escalation's destroyer's
+                // depth charges; a D-gun button with no third weapon, nothing to fire.)
+                unit("DESTROYER", "CanMove=1; MaxVelocity=2; CanDgun=1; Weapon1=GUN; Weapon3=GUN;"),
+                unit("NOVA", "CanMove=1; MaxVelocity=2; CanDgun=1; Weapon1=GUN;"),
                 unit("NANO", "Builder=1; WorkerTime=100; CanReclamate=1; CanResurrect=1;"),
                 ("weapons/gun.tdf".into(), "[GUN]\n{\nname=Gun;\nrange=300;\nreloadtime=1;\n[DAMAGE]\n{\ndefault=10;\n}\n}\n".into()),
                 ("weapons/special.tdf".into(), "[NUKE] { range=1000; stockpile=1; commandfire=1; } [INTERCEPTOR] { stockpile=1; interceptor=1; } [BOMB] { dropped=1; commandfire=1; } [DGUN] { rendertype=3; commandfire=1; noexplode=1; }".into()),
@@ -245,7 +249,7 @@ mod tests {
         use crate::game::{CommandMode::*, type_supports_mode};
         let mut y = Yard::new();
         let enemy = y.put("TANK", 2, 800, true);
-        for (name, attack, dgun) in [("SILO", true, false), ("ANTI", false, false), ("BOMBER", true, false), ("COMMANDER", true, true), ("CON", false, false)] {
+        for (name, attack, dgun) in [("SILO", true, false), ("ANTI", false, false), ("BOMBER", true, false), ("COMMANDER", true, true), ("CON", false, false), ("DESTROYER", true, true), ("NOVA", true, false)] {
             let id = y.put(name, 0, 100, true);
             let ty = y.sim.unit_type(y.sim.unit(id).unwrap());
             assert_eq!(type_supports_mode(&y.sim, ty, Attack), attack, "{name} Attack");

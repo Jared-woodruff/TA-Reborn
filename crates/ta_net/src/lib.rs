@@ -131,7 +131,8 @@ pub use transport::{Client, Host, HostEvent};
 /// income and build power so much more).
 /// 132: simulation 126, gunships strafe round what they fire on, repair pads' nano spray.
 /// 133: simulation 127, the computer players' footing and growth on a mod's tiers.
-pub const PROTOCOL: u32 = 133;
+/// 134: simulation 128, a unit that can D-gun with nothing fired on command fires its third weapon.
+pub const PROTOCOL: u32 = 134;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

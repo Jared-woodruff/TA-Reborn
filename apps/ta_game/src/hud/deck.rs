@@ -779,6 +779,8 @@ impl Hud {
         let SelectionSummary { kinds, many, health, max_health, idle, damaged, duty: duty_sel, flows } = summary;
         let all_same = kinds.len() == 1;
         let doing = (many == 1).then(|| activity(game, u));
+        // (A shot it cannot store the price of, or one waiting for it: `info::price_lines`.)
+        let prices = if many == 1 { super::info::price_lines(game, &ty, Some(u)) } else { Vec::new() };
         let rank = (many == 1 && u.kills > 0).then(|| (u.rank(), u.kills));
         let stockpile = crate::hud::stockpile(&game.sim, u);
         let cargo = (many == 1 && ty.transport_capacity > 0).then_some((u.cargo.len(), ty.transport_capacity));
@@ -870,6 +872,9 @@ impl Hud {
                                 ui.label(RichText::new(parts.join("  ·  ")).font(strong(11.5)).color(pal().steel));
                             }
                         }
+                    }
+                    for (text, color) in &prices {
+                        ui.label(RichText::new(text).font(strong(11.5)).color(*color));
                     }
                     // A constructor sent to work by itself.
                     if many == 1

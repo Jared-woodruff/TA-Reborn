@@ -5131,11 +5131,11 @@ fn fires_on_attack(sim: &Sim, t: &ta_sim::UnitType) -> bool {
     })
 }
 
+/// Whether units of type `t` have TA's D-gun button (`CanDgun`): a weapon the order fires
+/// ([`Sim::dgun_slots`]: one fired on command, else its third, as TA's button fires), not a
+/// stockpiled missile (launched by Attack).
 fn has_dgun(sim: &Sim, t: &ta_sim::UnitType) -> bool {
-    t.def.can_dgun && t.weapons.iter().flatten().any(|&w| {
-        let w = sim.weapon_types.get(w);
-        w.command_fire && !w.def.stockpile && !w.def.interceptor
-    })
+    t.def.can_dgun && sim.dgun_slots(t, &t.weapons).iter().zip(&t.weapons).any(|(&fires, w)| fires && w.is_some_and(|w| !sim.weapon_types.get(w).def.stockpile))
 }
 
 /// Type capabilities shared by command availability and dispatch. Unload still

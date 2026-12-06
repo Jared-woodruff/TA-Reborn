@@ -997,6 +997,22 @@ take up to all 32 bits of a texel.
   them to its unit's other weapons and keeps choosing its own targets (`Sim::keeps_to_own_targets`);
   a weapon whose bad targets come from its unit's `BadTargetCategory` (most units' `VTOL`) takes
   the order as the first does. No third weapon of TA's has one of its own.
+* **`CanDgun` gives a unit the D-gun button, and the button fires its third weapon** (`Weapon3`)
+  at what the player clicks: so the TA Universe forum's "Complete Unit FBI Guide" describes
+  `CanDgun`, and `Weapon3` as the weapon linked to that button; TA3D's FBI notes call it true "if
+  the unit can DGUN (ie. has a gun like the commander)". TA's only units that say it are its two
+  Commanders, whose third weapon is their D-gun (`ARM_DISINTEGRATOR`, `CORE_DISINTEGRATOR`:
+  `commandfire=1`, which keeps a weapon for orders). Mods give it to units whose third weapon also
+  fires at will, for the player to direct: TA: Escalation 51 of the 82 units that say it (its
+  Olympus's Crush of Death, `MCV_CRUSH`; its destroyers' depth charges, which keep to submarines,
+  `wspe_badTargetCategory=NSUB`), Total Mayhem 37 of 52 (its cruisers' depth charges); all but one
+  of the rest have a command-fire third weapon (Commanders, factories' buildpad directions). TA
+  Reborn's manual-fire order (`Order::ManualFire`, `Sim::dgun_slots`) fires a unit's command-fire
+  weapons; with none, the third weapon of a unit that can D-gun, at the target named whatever bad
+  targets of its own the weapon names, its whole burst, the unit closing to that weapon's reach
+  (never an interceptor, nor a range circle). A command-fire weapon in another slot is fired in its
+  place: the Supreme Commander factions' Overcharge is their Commanders' second. The unit's other
+  weapons take the order's target as they take an attack order's.
 * Aircraft have no `Corpse`, their `Killed` scripts only burst their pieces, and their
   `ExplodeAs` is a ground unit's (`SMALL_UNITEX`, `BIG_UNITEX`: shells, AOE 30 and 110,
   damage 30 and 50; the Thunder's `LIGHTNING`): nothing in the data makes a plane crash. TA

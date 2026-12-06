@@ -149,7 +149,8 @@ fn game_of(units: &[(&str, &str)]) -> Sim {
          [MISSILE] { range=600; reloadtime=0.5; weaponvelocity=650; startvelocity=450; weaponacceleration=100; rendertype=1; guidance=1; tracks=1; selfprop=1; turnrate=33000; weapontimer=5; [DAMAGE] { default=1; } }
          [DGUN] { range=250; reloadtime=0.9; weaponvelocity=300; rendertype=3; commandfire=1; [DAMAGE] { default=1; } }
          [SLOWGUN] { range=400; reloadtime=3; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }
-         [BURSTGUN] { range=400; reloadtime=0.1; burst=3; burstrate=0.1; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }",
+         [BURSTGUN] { range=400; reloadtime=0.1; burst=3; burstrate=0.1; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }
+         [RING] { range=400; reloadtime=9; weaponvelocity=400; rendertype=4; ballistic=1; coverage=500; interceptor=1; [DAMAGE] { default=5; } }",
     )
     .unwrap();
     let mut vfs = ta_vfs::Vfs::new();
@@ -1184,6 +1185,95 @@ fn a_second_weapon_keeps_to_its_own_targets_on_an_attack_order() {
         sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, weapon, .. } if *unit == boss && *weapon == dgun))
     });
     assert!(shot, "the command-fire weapon fires as ordered");
+}
+
+/// The weapons the D-gun order fires (`Sim::dgun_slots`): those fired on command, wherever they
+/// are; with none, the third weapon of a unit that can D-gun, as TA's D-gun button fires it (TA:
+/// Escalation's Olympus); never an interceptor (a range circle); nothing without `CanDgun` or a
+/// command-fire weapon.
+#[test]
+fn the_dgun_order_fires_command_fire_weapons_else_a_dgun_units_third() {
+    let sim = game_of(&[
+        ("COMMANDER", "CanDgun=1; Weapon1=LASER; Weapon3=DGUN;"),
+        ("OLYMPUS", "CanDgun=1; Weapon1=SLOWGUN; Weapon2=RING; Weapon3=BURSTGUN;"),
+        ("OVERCHARGE", "CanDgun=1; Weapon1=LASER; Weapon2=DGUN; Weapon3=MISSILE;"),
+        ("NODGUN", "Weapon1=LASER; Weapon3=BURSTGUN;"),
+        ("BARE", "CanDgun=1; Weapon1=LASER;"),
+        ("RINGED", "CanDgun=1; Weapon1=LASER; Weapon3=RING;"),
+    ]);
+    let fired = |name: &str| {
+        let t = sim.types.get(sim.types.id(name).unwrap());
+        sim.dgun_slots(t, &t.weapons)
+    };
+    let only = |slot: Option<usize>| std::array::from_fn::<bool, MAX_WEAPONS, _>(|s| Some(s) == slot);
+    assert_eq!(fired("COMMANDER"), only(Some(2)), "a Commander's D-gun");
+    assert_eq!(fired("OLYMPUS"), only(Some(2)), "nothing fired on command: the third weapon");
+    assert_eq!(fired("OVERCHARGE"), only(Some(1)), "a command-fire second weapon (Supreme Commander's Overcharge), not the third");
+    assert_eq!(fired("NODGUN"), only(None), "no D-gun without CanDgun");
+    assert_eq!(fired("BARE"), only(None), "no third weapon");
+    assert_eq!(fired("RINGED"), only(None), "never an interceptor");
+}
+
+/// A unit that can D-gun and fires nothing on command, its third weapon naming the target a bad
+/// one of its own (TA: Escalation's destroyers keep their depth charges, their third weapon, for
+/// submarines): an attack order leaves that weapon to its own targets; the D-gun order fires it at
+/// what it names, closing to its reach, its whole burst, and is spent.
+#[test]
+fn a_dgun_order_fires_a_dgun_units_third_weapon_whatever_it_names_bad() {
+    let units = [
+        ("STOMPER", "CanDgun=1; Weapon1=MISSILE; Weapon3=BURSTGUN; wspe_badTargetCategory=NOTAIR; Category=TANK NOTAIR; CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4000; SteeringMode=2;"),
+        ("BOAT", "CanMove=1; MaxVelocity=1; Category=SHIP NOTAIR;"),
+        // (Something it would take on: bad targets that are every unit are lifted.)
+        ("JET", "CanFly=1; CanMove=1; MaxVelocity=5; Category=VTOL;"),
+    ];
+    // Both holding fire: nothing is fired but as ordered.
+    let start = |boat_x: i64| {
+        let mut sim = game_of(&units);
+        sim.los_enabled = false;
+        let stomper = spawn(&mut sim, "STOMPER", 0, 300, 600);
+        let boat = spawn(&mut sim, "BOAT", 1, boat_x, 600);
+        for id in [stomper, boat] {
+            let u = sim.unit_mut(id).unwrap();
+            u.fire_state = 0;
+            u.move_state = 0;
+        }
+        (sim, stomper, boat)
+    };
+    let rounds = |sim: &mut Sim, stomper: UnitId| {
+        let gun = sim.weapon_types.by_name("BURSTGUN").unwrap().id;
+        sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, weapon, .. } if *unit == stomper && *weapon == gun)).count()
+    };
+
+    // An attack order on a boat within its reach: the third weapon keeps to its own targets.
+    let (mut sim, stomper, boat) = start(650);
+    sim.step(&[crate::Command::Order { player: 0, units: vec![stomper], order: Order::Attack(Target::Unit(boat)), queue: false }]);
+    let mut fired = 0;
+    for _ in 0..150 {
+        sim.step(&[]);
+        fired += rounds(&mut sim, stomper);
+    }
+    assert_eq!(fired, 0, "an attack order leaves the third weapon to its own targets");
+
+    // The D-gun order on a boat past the third weapon's reach (in its first's).
+    let (mut sim, stomper, boat) = start(850);
+    sim.step(&[crate::Command::Order { player: 0, units: vec![stomper], order: Order::ManualFire(Target::Unit(boat)), queue: false }]);
+    let mut fired = 0;
+    for _ in 0..300 {
+        sim.step(&[]);
+        fired += rounds(&mut sim, stomper);
+        if sim.unit(stomper).unwrap().orders.is_empty() {
+            break;
+        }
+    }
+    let gap = sim.unit(stomper).unwrap().pos.distance_xz(sim.unit(boat).unwrap().pos);
+    assert_eq!(fired, 3, "the D-gun order fires the third weapon's whole burst");
+    assert!(sim.unit(stomper).unwrap().orders.is_empty(), "and is spent with it");
+    assert!(gap <= Fx::from_int(420), "fired from within the third weapon's reach, having closed: {gap:?} off");
+    for _ in 0..60 {
+        sim.step(&[]);
+        fired += rounds(&mut sim, stomper);
+    }
+    assert_eq!(fired, 3, "a burst a D-gun order");
 }
 
 /// TA's Skeeter ordered to attack a Searcher, a Core Avenger flying near and another boat
