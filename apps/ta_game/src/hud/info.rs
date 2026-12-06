@@ -368,6 +368,10 @@ pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<
     }
     if !weapons.is_empty() {
         panel::section(ui, n("WEAPONS"));
+        // (First, a shot its owner cannot store the price of, or one waiting for it.)
+        for (text, color) in price_lines(game, ty, unit) {
+            ui.add(egui::Label::new(RichText::new(text).font(strong(12.0)).color(color)).wrap());
+        }
         for (block, count) in weapons {
             block.show(ui, count);
         }
@@ -506,6 +510,63 @@ pub(crate) fn enhancements(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: 
         }
         ui.add_space(4.0);
     }
+}
+
+/// What keeps a unit's weapons from firing for their price, a line each and the colour to say it
+/// in (the F1 page, the deck's card). A shot priced in energy or metal (`energypershot`,
+/// `metalpershot`) is paid whole from storage as it goes, as in TA: a weapon whose shot costs more
+/// than its owner can store never fires (TA: Escalation's Olympus, 750,000 energy a shot, stores
+/// none itself), and one with a target, loaded, waits while the store is short. For a unit whose
+/// owner the player may look into (a kind of unit: the storage of the player the interface
+/// follows); never for missiles kept in stock, paid for as they are built.
+pub(crate) fn price_lines(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) -> Vec<(String, Color32)> {
+    if unit.is_some_and(|u| !game.may_inspect(u.owner)) {
+        return Vec::new();
+    }
+    let owner = unit.map_or(game.hud_player(), |u| u.owner);
+    let yours = owner == game.local_player && !game.spectator;
+    price_warnings(&game.sim, ty, unit, owner, yours).into_iter().map(|(text, never)| (text, if never { pal().bad } else { pal().accent })).collect()
+}
+
+/// [`price_lines`]' words for weapons of `ty` (`unit`'s, one in play) whose shots are paid for by
+/// `owner` (`yours`: the player's own), each with whether the weapon can never fire (its price
+/// past the storage) rather than waits.
+fn price_warnings(sim: &ta_sim::Sim, ty: &UnitType, unit: Option<&ta_sim::Unit>, owner: u8, yours: bool) -> Vec<(String, bool)> {
+    let Some(player) = sim.players.get(owner as usize) else { return Vec::new() };
+    let e = &player.economy;
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    for (slot, id) in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().enumerate() {
+        let Some(id) = *id else { continue };
+        let w = sim.weapon_types.get(id);
+        if w.def.stockpile || w.def.range_ring() {
+            continue;
+        }
+        let energy = unit.map_or(w.energy_per_shot, |u| sim.shot_energy(u.id, w));
+        let metal = w.metal_per_shot;
+        // (Its figures whole where the line wraps: egui breaks lines at the narrow space between
+        // a figure's threes, never at a no-break space.)
+        let whole = |v: Fx| figure(v.to_f32()).replace('\u{202f}', "\u{a0}");
+        let say = |text: &str, need: Fx, have: Fx| tf(text, &[("need", &whole(need)), ("have", &whole(have))]);
+        // (Something to fire at and loaded: only its price holds it.)
+        let waiting = unit.is_some_and(|u| u.weapons[slot].target.is_some() && u.weapons[slot].ready());
+        let line = if energy > e.energy_capacity {
+            let text = if yours { n("Each shot needs {need} energy in storage; you can store {have}") } else { n("Each shot needs {need} energy in storage; its player can store {have}") };
+            Some((say(text, energy, e.energy_capacity), true))
+        } else if metal > e.metal_capacity {
+            let text = if yours { n("Each shot needs {need} metal in storage; you can store {have}") } else { n("Each shot needs {need} metal in storage; its player can store {have}") };
+            Some((say(text, metal, e.metal_capacity), true))
+        } else if waiting && e.energy < energy {
+            Some((say(n("Waiting for energy to fire: {have} of {need}"), energy, e.energy), false))
+        } else if waiting && e.metal < metal {
+            Some((say(n("Waiting for metal to fire: {have} of {need}"), metal, e.metal), false))
+        } else {
+            None
+        };
+        if let Some(line) = line.filter(|l| !lines.contains(l)) {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 /// What it makes, uses and stores, a line each.
@@ -714,5 +775,68 @@ mod tests {
     fn names_and_lines_of_figures_keep_together() {
         assert_eq!(unbroken("Big  Bertha "), "Big\u{a0}Bertha");
         assert_eq!(stats(&["12 kills".into(), "3 lost".into()]), "12\u{a0}kills\u{a0}\u{a0}·\u{a0} 3\u{a0}lost");
+    }
+
+    /// A gun whose shot costs more energy than its owner can store says it never fires (TA:
+    /// Escalation's Olympus, 750,000 a shot); with the storage, nothing, until it has a target and
+    /// waits for its store to fill; a cheap gun, a missile in stock and an enemy's storage never.
+    #[test]
+    fn a_shot_dearer_than_the_storage_says_so_and_one_waiting_for_its_price_how_far() {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("ta-info-price-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let files = [
+            ("units/cannon.fbi", "[UNITINFO] { UnitName=CANNON; MaxDamage=1000; SightDistance=600; Weapon1=BIG; }"),
+            ("units/rifle.fbi", "[UNITINFO] { UnitName=RIFLE; MaxDamage=1000; SightDistance=600; Weapon1=SMALL; Weapon2=MISSILE; }"),
+            ("units/target.fbi", "[UNITINFO] { UnitName=TARGET; MaxDamage=1000; }"),
+            (
+                "weapons/guns.tdf",
+                "[BIG] { range=400; reloadtime=1; weaponvelocity=400; rendertype=0; energypershot=750000; [DAMAGE] { default=1; } }
+                 [SMALL] { range=400; reloadtime=1; weaponvelocity=400; rendertype=0; energypershot=10; [DAMAGE] { default=1; } }
+                 [MISSILE] { range=400; reloadtime=1; stockpile=1; commandfire=1; energypershot=900000; [DAMAGE] { default=1; } }",
+            ),
+        ];
+        for (path, text) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_mod_dir(&dir, "test").unwrap();
+        let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
+        std::fs::remove_dir_all(&dir).ok();
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let cells = 64 * 64;
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; cells], features: vec![ta_formats::tnt::FEATURE_NONE; cells], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players: Vec<ta_sim::PlayerSetup> = (0..2).map(|i| ta_sim::PlayerSetup { side: "ARM".into(), color: i, start: ta_sim::FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false }).collect();
+        let mut sim = ta_sim::Sim::new(types.clone(), data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
+        let (cannon, rifle) = (types.by_name("CANNON").unwrap(), types.by_name("RIFLE").unwrap());
+        // (Its figures kept whole where the line wraps: no-break spaces between their threes.)
+        let whole = |v: f32| figure(v).replace('\u{202f}', "\u{a0}");
+        let never = |need: f32, have: f32, whose: &str| (format!("Each shot needs {} energy in storage; {whose} can store {}", whole(need), whole(have)), true);
+
+        // A kind of unit, with the storage every player starts with.
+        assert_eq!(price_warnings(&sim, cannon, None, 0, true), [never(750_000.0, 1000.0, "you")]);
+        assert_eq!(price_warnings(&sim, cannon, None, 0, false), [never(750_000.0, 1000.0, "its player")]);
+        assert!(price_warnings(&sim, rifle, None, 0, true).is_empty(), "a cheap gun, and a missile in stock, paid for as it is built");
+
+        // With storage for its price but its store short, nothing while it has nothing to fire at;
+        // an enemy beside it, it waits, and says how far its store has come.
+        sim.set_starting_resources(0, Fx::from_int(1000), Fx::from_int(800_000));
+        sim.step(&[]);
+        sim.players[0].economy.energy = Fx::from_int(200_000);
+        let id = sim.spawn_unit(cannon.id, 0, ta_sim::FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+        assert!(price_warnings(&sim, cannon, sim.unit(id), 0, true).is_empty(), "nothing to fire at");
+        sim.spawn_unit(types.id("TARGET").unwrap(), 1, ta_sim::FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
+        let mut waiting = Vec::new();
+        for _ in 0..60 {
+            sim.step(&[]);
+            sim.players[0].economy.energy = Fx::from_int(200_000);
+            waiting = price_warnings(&sim, cannon, sim.unit(id), 0, true);
+            if !waiting.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(waiting, [(format!("Waiting for energy to fire: {} of {}", whole(200_000.0), whole(750_000.0)), false)]);
+        assert_eq!(whole(200_000.0), "200\u{a0}000");
     }
 }

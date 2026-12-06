@@ -574,6 +574,10 @@ impl Sim {
             return;
         }
         let available = slots.map(|w| w.is_some_and(|w| self.weapon_can_fire_from(u, weapons.get(w))));
+        // The weapons a manual-fire order fires (`Sim::dgun_slots`: its command-fire weapons, else
+        // the third of a unit that can D-gun), each taking the order's target whatever bad targets
+        // it names, and spending the order with its shot (its burst).
+        let dgun = if manual { self.dgun_slots(t, &slots) } else { [false; MAX_WEAPONS] };
         // Command-fire weapons (D-gun, bombs) fire on manual-fire orders, and on plain
         // attack orders when they are the primary weapon (bombers, the Phoenix's bombs
         // beside its laser) or nothing else the unit carries can hit the target; the
@@ -630,8 +634,9 @@ impl Sim {
             // The order's target, if this weapon takes it (`Sim::takes_order`): one it can reach
             // (nothing wholly under the water for a surface gun, nothing out of it for a torpedo),
             // and for a weapon past the first none of its own bad targets. A weapon that doesn't
-            // goes on choosing its own targets, as with no order.
-            let forced = forced.filter(|&tg| self.takes_order(t, slot, w, tg, owner));
+            // goes on choosing its own targets, as with no order. (One a manual-fire order fires
+            // takes it whatever its own bad targets: `Sim::takes_manual_fire`.)
+            let forced = forced.filter(|&tg| if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) });
             // Choose a target: forced (attack order) or automatic when allowed.
             let current = self.unit(id).and_then(|u| u.weapons[slot].target);
             // Hold fire: only what an attack order names (a target kept from before is dropped).
@@ -756,6 +761,7 @@ impl Sim {
                 // ordered: the D-gun and other manual-fire weapons (they take what they touch,
                 // as in TA), shots at the ground, at one's own units, at missiles.
                 let deliberate = w.command_fire && !(roving_bombs && forced != Some(target))
+                    || dgun[slot] && forced == Some(target)
                     || matches!(target, Target::Ground(_) | Target::Projectile(_))
                     || matches!(target, Target::Unit(tid) if self.unit(tid).is_some_and(|tu| self.allied(tu.owner, owner)));
                 if !deliberate && !self.clear_of_friends(id, slot, owner, from, tp, w, pitch, target) {
@@ -774,10 +780,12 @@ impl Sim {
                 if self.projectiles.len() > fired_before && let Some(u) = self.unit_mut(id) {
                     // Aimed again for the next shot.
                     u.weapons[slot].aim_asked = false;
-                    // Manual fire and a stockpiled launch each spend one shot.
-                    // A silo's Attack must not keep launching at the same place.
+                    // Manual fire and a stockpiled launch each spend one shot (a weapon the
+                    // manual-fire order fires, its burst: its other rounds follow on the order's
+                    // target first). A silo's Attack must not keep launching at the same place.
                     // (A roving bomber keeps the target it found for the rest of its run.)
-                    if (w.command_fire || w.def.stockpile) && !(roving_bombs && forced != Some(target)) {
+                    let salvo_left = dgun[slot] && !w.def.stockpile && u.weapons[slot].burst_left > 0;
+                    if (w.command_fire || w.def.stockpile || dgun[slot]) && !(roving_bombs && forced != Some(target)) && !salvo_left {
                         if matches!(u.orders.front(), Some(Order::ManualFire(_)))
                             || w.def.stockpile && matches!(u.orders.front(), Some(Order::Attack(_)))
                         {
@@ -1116,11 +1124,43 @@ impl Sim {
     /// unit's attack (or manual-fire) order: one it reaches where it is ([`Sim::weapon_reaches`]),
     /// and, for a weapon past the first, not one of the bad targets it names of its own
     /// ([`Sim::keeps_to_own_targets`]): such a weapon goes on choosing its targets as it would
-    /// without the order while the others fire as ordered.
+    /// without the order while the others fire as ordered. (A weapon a manual-fire order fires,
+    /// [`Sim::dgun_slots`], takes that order's target whatever bad targets it names:
+    /// [`Sim::takes_manual_fire`].)
     pub(crate) fn takes_order(&self, t: &crate::defs::UnitType, slot: usize, w: &WeaponType, target: Target, owner: u8) -> bool {
         self.weapon_reaches(w, target)
             && self.only_allows(t, slot, w, target)
             && !matches!(target, Target::Unit(id) if self.unit(id).is_some_and(|tu| self.keeps_to_own_targets(t, slot, w, tu.type_id, owner)))
+    }
+
+    /// Whether the weapon in `slot` of a unit of type `t`, one its manual-fire order fires
+    /// ([`Sim::dgun_slots`]), takes that order's `target`: one it reaches where it is and may take
+    /// on at all ([`Sim::only_allows`]), whatever bad targets it names of its own (the player
+    /// chose it, and the button names that weapon: TA: Escalation's destroyers keep their depth
+    /// charges, their third weapon, for submarines, `wspe_badTargetCategory=NSUB`, but on that
+    /// order).
+    pub(crate) fn takes_manual_fire(&self, t: &crate::defs::UnitType, slot: usize, w: &WeaponType, target: Target) -> bool {
+        self.weapon_reaches(w, target) && self.only_allows(t, slot, w, target)
+    }
+
+    /// The weapons, by slot, that a manual-fire order ([`Order::ManualFire`]: the D-gun button, a
+    /// silo told to launch) fires for a unit of type `t` carrying `slots`: those fired on command
+    /// (`commandfire`: the Commanders' D-gun, a factory's buildpad direction, a silo's missile);
+    /// with none of those, a unit that can D-gun (`CanDgun`) fires its third weapon, whatever it is,
+    /// as TA's D-gun button does (FORMATS.md: TA: Escalation gives `CanDgun` to 51 units whose third
+    /// weapon is not fired on command, Total Mayhem to 37: depth charges, torpedoes, anti-air
+    /// missiles, a stomp, for the player to direct). Never an interceptor (nor a range circle drawn
+    /// with one).
+    pub fn dgun_slots(&self, t: &crate::defs::UnitType, slots: &[Option<usize>; MAX_WEAPONS]) -> [bool; MAX_WEAPONS] {
+        let weapon = |slot: usize| slots[slot].map(|w| self.weapon_types.get(w)).filter(|w| !w.def.interceptor);
+        let mut fired = [false; MAX_WEAPONS];
+        for (slot, fires) in fired.iter_mut().enumerate() {
+            *fires = weapon(slot).is_some_and(|w| w.command_fire);
+        }
+        if !fired.contains(&true) && t.def.can_dgun && weapon(2).is_some() {
+            fired[2] = true;
+        }
+        fired
     }
 
     /// Whether the weapon in `slot` of a unit of type `t` may take `target` on at all, by the only
@@ -2384,7 +2424,18 @@ impl Sim {
         let can_hit = |w: &WeaponType| self.weapon_can_fire_from(u, w) && self.weapon_reaches(w, target) && if flying { w.hits_air } else { w.hits_ground };
         let takes = |slot: usize, w: &WeaponType| self.takes_order(t, slot, w, target, owner);
         let has_normal = (0..MAX_WEAPONS).any(|s| own[s].is_some_and(|w| { let w = weapons.get(w); !w.command_fire && can_hit(w) && takes(s, w) }));
-        let fires = |slot: usize, w: &WeaponType| if w.command_fire { (manual || slot == 0 || !has_normal) && can_hit(w) } else { !manual && can_hit(w) && takes(slot, w) };
+        // (A manual-fire order fires what `Sim::dgun_slots` says: a D-gun's reach, or the third
+        // weapon's of a unit that can D-gun and has nothing fired on command.)
+        let dgun = if manual { self.dgun_slots(t, &own) } else { [false; MAX_WEAPONS] };
+        let fires = |slot: usize, w: &WeaponType| {
+            if manual {
+                dgun[slot] && can_hit(w) && self.only_allows(t, slot, w, target)
+            } else if w.command_fire {
+                (slot == 0 || !has_normal) && can_hit(w)
+            } else {
+                can_hit(w) && takes(slot, w)
+            }
+        };
         let dy = tp.y - (u.model_pos(t).y + t.model.height / 2);
         let reaches = (0..MAX_WEAPONS).filter_map(|s| own[s].map(|w| (s, weapons.get(w))));
         let available = reaches.clone().filter(|&(_, w)| self.weapon_can_fire_from(u, w));

@@ -301,7 +301,11 @@ pub const RECORD_VERSION: u32 = 48;
 /// makers by what they take from the store, and take a unit no costlier than a factory that turns
 /// it out for that factory's army, not an experimental (TA: Escalation's hard computer players had
 /// scaled up too slowly).
-pub const SIMULATION_VERSION: u32 = 127;
+/// 128: the D-gun order of a unit that can D-gun (`CanDgun`) with no weapon fired on command
+/// fires its third weapon, whatever bad targets it names, as TA's button does (TA: Escalation's
+/// Olympus and destroyers, Total Mayhem's cruisers), its whole burst, and the unit closes to that
+/// weapon's reach; never an interceptor.
+pub const SIMULATION_VERSION: u32 = 128;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

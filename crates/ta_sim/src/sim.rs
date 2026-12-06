@@ -1907,7 +1907,7 @@ impl Sim {
             let mut weapons = slots.iter().flatten().map(|&w| self.weapon_types.get(w));
             let fires = match order {
                 Order::Attack(_) => weapons.any(|w| !w.def.interceptor && (!w.command_fire || w.def.stockpile)),
-                Order::ManualFire(_) => weapons.any(|w| w.command_fire && !w.def.interceptor),
+                Order::ManualFire(_) => self.dgun_slots(t, &slots).contains(&true),
                 _ => false,
             };
             (t.is_factory && t.locomotion == Locomotion::Static, fires)

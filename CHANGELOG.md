@@ -23,6 +23,12 @@
   +50%)"), and the list of saved games and replays says it too. Campaign missions, scenarios and
   Conquest have none. (Multiplayer needs every player on the same version again, and games saved
   before can't be resumed.)
+- A weapon whose shot costs more energy (or metal) than its side can store says so, in red, on the
+  selected unit's card and on the unit information page (F1): a shot is paid for whole from
+  storage as it goes, as in TA, so such a weapon never fires. TA: Escalation's Olympus needs
+  750,000 energy in storage for each shot of its cannon and stores none itself (a Forge stores
+  125,000). A loaded weapon with a target that is waiting for its store to fill says how far it
+  has come.
 
 ### Fixed
 - A unit told to stop slows down at its brake rate and rolls to a halt along the way it faces, as
@@ -78,6 +84,12 @@
   Over thirty forty-minute battles on five maps, the hard computer players field a third more
   army by cost and twice the tier 2 units. Base TA's and the Supreme Commander factions' computer
   players play much as before.
+- Units that can D-gun but carry no weapon fired only on command get the manual-fire button, and
+  it fires their third weapon, as TA's D-gun button does: TA: Escalation gives it to 51 such units
+  (the Olympus's Crush of Death, its destroyers' depth charges), Total Mayhem to 37. The unit
+  closes to that weapon's reach and fires its whole burst at what was clicked, even a target the
+  weapon would leave alone by itself, and the order is done. (Multiplayer needs every player on
+  the same version again.)
 
 ## 1.1.1 — 2026-12-02
 
