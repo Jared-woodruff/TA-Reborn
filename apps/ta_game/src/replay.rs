@@ -969,8 +969,10 @@ mod tests {
             }
         }
         let index = u32::from_le_bytes(bincode::serialize(&drive(None)).unwrap()[..4].try_into().unwrap());
+        // Laid out as version 47 laid its setup out: the computer player with no bonus.
         fn body(ticks: &impl Serialize) -> Vec<u8> {
-            codec().serialize(&(47u32, RecordKind::Replay, 123u64, &GameSetup::duel("driven"), Vec::<u8>::new(), ticks, 10u64, 1_764_000_000u64, "a drive")).unwrap()
+            let setup = crate::setup::SetupV47::from(&GameSetup::duel("driven"));
+            codec().serialize(&(47u32, RecordKind::Replay, 123u64, &setup, Vec::<u8>::new(), ticks, 10u64, 1_764_000_000u64, "a drive")).unwrap()
         }
         let read = |body: &[u8], simulation_version| {
             let mut bytes = body.to_vec();
@@ -981,6 +983,7 @@ mod tests {
         };
         let old = body(&vec![(5u64, vec![Drive(index, unit)])]);
         let record = read(&old, 112);
+        assert_eq!(format!("{:?}", record.setup), format!("{:?}", GameSetup::duel("driven")), "the setup read as it was laid out");
         let input = ta_sim::DirectInput { throttle: ta_sim::DirectInput::FULL, turn: -1, course: None, heading: 1000, pitch: -200, fire: true };
         assert_eq!(record.ticks, vec![(5, vec![drive(Some(input))])]);
         assert_eq!(bincode::serialize(&record).unwrap(), old, "written again as it was laid out");
