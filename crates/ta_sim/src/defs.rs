@@ -1121,12 +1121,16 @@ impl WeaponType {
     }
 
     /// Whether its missiles strike a place, not a unit: sent at a unit, one flies to the ground
-    /// the unit stands on as it is launched and never follows it, as TA's nukes did. TA's
-    /// strategic missiles, stockpiled and guided but no interceptor (both nukes, the EMP and
-    /// tactical missiles), none of which says `tracks` (its anti-nukes do); a mod's that says
-    /// `tracks` follows its target. (Other guided missiles follow theirs, `tracks` or not.)
+    /// the unit stands on as it is launched and never follows it, as TA's did. Every guided
+    /// weapon of TA's that does not say `tracks`, an interceptor aside (which chases its
+    /// missile): its strategic missiles (both nukes, the EMP and tactical missiles) and its rockets
+    /// launched upright (the Merl's and the Diplomat's, "unguided" in TA's manual, effective only
+    /// against buildings and units standing still; the Wombat's, the Nixer's, the Dominator's and
+    /// the missile ships'). Those that say `tracks` follow their target: TA's anti-air missiles,
+    /// torpedoes and the Krogoth's rockets, and a mod's nuke that says it. (A torpedo hunts its
+    /// target under the water with `guidance` alone, as ever: every one of TA's says `tracks`.)
     pub fn strikes_a_place(&self) -> bool {
-        self.trajectory == Trajectory::Guided && self.def.stockpile && !self.def.interceptor && !self.def.tracks
+        self.trajectory == Trajectory::Guided && !self.def.interceptor && !self.def.tracks && !self.torpedo
     }
 
     /// The speed (px a tick) a missile's `weaponacceleration` takes it to and holds it at: gathering

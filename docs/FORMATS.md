@@ -878,9 +878,12 @@ take up to all 32 bits of a texel.
   `CORKROG_ROCKET`. The nukes (`NUCLEAR_MISSILE`, `CRBLMSSL`), the EMP and tactical missiles
   (`ARMEMP_WEAPON`, `CORTRON_WEAPON`) and the rockets `ARMTRUCK_ROCKET`, `CORTRUCK_ROCKET`,
   `ARMMSHIP_ROCKET`, `CORMSHIP_ROCKET`, `ARMMH_WEAPON`, `CORMH_WEAPON`, `CORHRK_ROCKET` and
-  `SBMISSILE` say `guidance=1` without it. TA's nukes went to the place their target stood at
-  their launch; TA Reborn sends a stockpiled missile without `tracks` there too
-  (`WeaponType::strikes_a_place`), and the other missiles after their target.
+  `SBMISSILE` say `guidance=1` without it. Those went to the place their target stood at their
+  launch: TA's nukes came down where their target had been, and its manual calls the Merl's and
+  the Diplomat's rockets unguided, effective only against buildings and units standing still (the
+  Spring engine reads them so too: its missiles launched upright look up where their target is in
+  flight only if they say `tracks`). TA Reborn sends every guided missile without `tracks` there,
+  an interceptor aside (`WeaponType::strikes_a_place`), and those with it after their target.
 * Targeting tags: of TA's weapons only the flak (`ARMFLAK_GUN`, `CORFLAK_GUN`, `ARMyork_GUN`,
   `CORSENT_GUN`, `ARMAAS_WEAPON3`, `CORARCH_WEAPON3`) say `toairweapon=1`; the anti-air
   missiles (`ARMKBOT_MISSILE`, `ARMRL_MISSILE`, `ARMTRUCK_MISSILE`, the fighters') are guided

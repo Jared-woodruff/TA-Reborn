@@ -1509,8 +1509,9 @@ impl Sim {
     }
 
     /// What a shot is sent at, and the point it makes for: as aimed, but a missile that strikes a
-    /// place ([`WeaponType::strikes_a_place`]: TA's nukes) aimed at a unit is sent at the ground
-    /// under it now (the sea's surface over water), and goes there wherever the unit goes after.
+    /// place ([`WeaponType::strikes_a_place`]: TA's nukes and its rockets launched upright, none
+    /// of which says `tracks`) aimed at a unit is sent at the ground under it now (the sea's
+    /// surface over water), and goes there wherever the unit goes after.
     fn launch_target(&self, w: &WeaponType, target: Target, tp: FxVec3) -> (Target, FxVec3) {
         match target {
             Target::Unit(_) if w.strikes_a_place() => {

@@ -125,7 +125,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 127: simulation 121, a weapon's next burst waits for its script's new aim. 128: simulation 122,
 /// range circles drawn with interceptors shoot nothing down.
 /// 129: simulation 123, the computer players' power for a mod's costlier tiers.
-/// 130: simulation 124, units roll to a stop at their brake rate.
+/// 130: simulation 124, units roll to a stop at their brake rate; rockets without `tracks` come
+/// down where their target stood.
 pub const PROTOCOL: u32 = 130;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
