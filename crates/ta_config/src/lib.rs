@@ -286,7 +286,10 @@ pub const RECORD_VERSION: u32 = 47;
 /// the Diplomat's and others', followed their targets wherever they went); a frame a builder has
 /// in hand does not un-build for want of work (taken away as its builder came back to it, its
 /// order was taken for done).
-pub const SIMULATION_VERSION: u32 = 124;
+/// 125: a computer player's bonus (`ta_sim::AiBonus`, chosen for each computer player of a
+/// skirmish): its income (what its units make, the features it reclaims) and its build power so
+/// much more, +25%, +50% or +100%; off, every battle plays as before.
+pub const SIMULATION_VERSION: u32 = 125;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

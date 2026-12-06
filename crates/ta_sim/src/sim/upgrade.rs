@@ -90,7 +90,7 @@ impl Sim {
                 u.self_work = Some(SelfWork { job: SelfJob::Upgrade(to), work: 0, metal_saved: Fx::ZERO });
             }
         }
-        let rate = self.mutator_work_rate(self.perk_work_rate(id, work_rate));
+        let rate = self.build_power(id, work_rate);
         let owner = self.unit(id).map_or(0, |u| u.owner);
         self.work_on_self(id, rate, owner, id);
     }

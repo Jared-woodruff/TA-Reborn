@@ -722,6 +722,7 @@ impl Sim {
                 endless: false,
                 sharing: Default::default(),
                 perks: Default::default(),
+                ai_bonus: Default::default(),
                 shoot_all: false,
                 radar_targeting: false,
             })
@@ -2644,7 +2645,7 @@ impl Sim {
         if patients.is_empty() {
             return;
         }
-        let rate = self.mutator_work_rate(self.perk_work_rate(id, work_rate));
+        let rate = self.build_power(id, work_rate);
         let share = rate.saturating_mul(EVERY) / patients.len() as u64;
         for p in patients {
             self.repair_health(p, share);
@@ -4336,6 +4337,9 @@ impl Sim {
         f.reclaimed = Fx::fraction(f.reclaim_work, total);
         if f.reclaim_work >= total {
             let owner = self.unit(id).map_or(0, |u| u.owner) as usize;
+            // (So much more to a computer player with a bonus.)
+            let bonus = self.players[owner].ai_bonus;
+            let (metal, energy) = (bonus.income(metal), bonus.income(energy));
             let e = &mut self.players[owner].economy;
             e.metal = (e.metal + metal).min(e.metal_capacity.max(e.metal));
             e.energy = (e.energy + energy).min(e.energy_capacity.max(e.energy));
@@ -4643,7 +4647,7 @@ impl Sim {
         let total = rt.build_work;
         let before = self.features[index].resurrect_work;
         let own = self.unit(id).map_or(t.work_rate, |u| u.work_rate(t));
-        let full = self.mutator_work_rate(self.perk_work_rate(id, own)).min(total.saturating_sub(before));
+        let full = self.build_power(id, own).min(total.saturating_sub(before));
         let owner = self.unit(id).map_or(0, |u| u.owner);
         let e = &mut self.players[owner as usize].economy;
         // Resurrection spends no metal: unrelated metal-starved construction must not
@@ -4967,7 +4971,7 @@ impl Sim {
         // side.
         let own = self.unit(builder).map_or(t.work_rate, |b| b.work_rate(t));
         if tu.self_work.is_some() && tu.is_complete() {
-            let rate = self.mutator_work_rate(self.perk_work_rate(builder, own));
+            let rate = self.build_power(builder, own);
             self.work_on_self(target, rate, owner, builder);
             return;
         }
@@ -4976,7 +4980,7 @@ impl Sim {
         // apart is built back up, paid for as a build is, and is simply whole again.
         let repairing = tu.is_complete() || self.being_taken_apart(tu);
         let (total, done, finished) = (tt.build_work, tu.build_work, tu.finished);
-        let rate = self.mutator_work_rate(self.perk_work_rate(builder, own));
+        let rate = self.build_power(builder, own);
         if self.players.get(owner as usize).is_some_and(|p| p.cheats.instant_build) {
             // The instant-build cheat: finished (or mended) at once, for nothing.
             let mut owner = None;
@@ -5891,6 +5895,7 @@ impl Sim {
                 u.upkeep_paid = false;
                 continue;
             }
+            let bonus = self.players[o].ai_bonus;
             let e = &mut self.players[o].economy;
             // (Its type's, with what its enhancements make: Supreme Commander's resource allocation.)
             let mut energy_in = u.energy_make(t);
@@ -5911,8 +5916,9 @@ impl Sim {
             if active && t.energy_use < Fx::ZERO {
                 energy_in -= t.energy_use;
             }
-            // (More beside a building that raises it: adjacency, and the resources mutator.)
-            let energy_in = crate::mutators::income(adjacency::scaled(energy_in, u.adjacency_factor(AdjacencyAffect::EnergyMake)), resources);
+            // (More beside a building that raises it: adjacency, the resources mutator and a
+            // computer player's bonus.)
+            let energy_in = bonus.income(crate::mutators::income(adjacency::scaled(energy_in, u.adjacency_factor(AdjacencyAffect::EnergyMake)), resources));
             e.energy += energy_in;
             e.tick_energy_in += energy_in;
         }
@@ -5926,6 +5932,7 @@ impl Sim {
             }
             let t = types.get(u.type_id);
             let o = u.owner as usize;
+            let bonus = self.players[o].ai_bonus;
             let e = &mut self.players[o].economy;
             let active = u.activated || !t.def.on_offable && t.energy_use.is_zero();
             let mut upkeep = Fx::ZERO;
@@ -5961,7 +5968,7 @@ impl Sim {
                     metal_in += t.makes_metal;
                 }
             }
-            let metal_in = crate::mutators::income(adjacency::scaled(metal_in, u.adjacency_factor(AdjacencyAffect::MetalMake)), resources);
+            let metal_in = bonus.income(crate::mutators::income(adjacency::scaled(metal_in, u.adjacency_factor(AdjacencyAffect::MetalMake)), resources));
             e.metal += metal_in;
             e.tick_metal_in += metal_in;
         }
