@@ -79,14 +79,19 @@ impl LauncherApp {
     }
 
     /// The game's arguments for a quick battle on the map `stem` (`starts` start positions):
-    /// the commander's side, the opponents and their difficulty as QUICK BATTLE's ▾ has them, and
-    /// a seed of its own (drawn now: the battle is then played out from it, as a replay is).
+    /// the commander's side, the opponents, their difficulty and their bonus (where they have one)
+    /// as QUICK BATTLE's ▾ has them, and a seed of its own (drawn now: the battle is then played
+    /// out from it, as a replay is).
     pub(crate) fn quick_battle_args(&self, stem: &str, starts: usize) -> Vec<std::ffi::OsString> {
         let side = self.allegiance().label();
         let quick = &self.config.maps.quick_battle;
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64 ^ u64::from(std::process::id()) << 32);
-        ["--map", stem, "--side", side, "--opponents", &quick.opponents_on(starts).to_string(), "--difficulty", quick.level(), "--seed", &seed.to_string()]
-            .into_iter().map(Into::into).collect()
+        let mut args: Vec<std::ffi::OsString> = ["--map", stem, "--side", side, "--opponents", &quick.opponents_on(starts).to_string(), "--difficulty", quick.level(), "--seed", &seed.to_string()]
+            .into_iter().map(Into::into).collect();
+        if quick.bonus() > 0 {
+            args.extend(["--bonus".into(), quick.bonus().to_string().into()]);
+        }
+        args
     }
 
     /// What the game is started with for `action` on a map (a quick battle, its skirmish page,
@@ -309,12 +314,19 @@ mod tests {
         app.maps.catalogue = crate::maps::scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap();
         let key = |stem: &str| ta_config::maps::Maps::key("base", stem);
         let words = |args: Option<Vec<std::ffi::OsString>>| args.map(|args| args.into_iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>());
-        app.config.maps.quick_battle = ta_config::maps::QuickBattle { opponents: 5, difficulty: "hard".into() };
+        app.config.maps.quick_battle = ta_config::maps::QuickBattle { opponents: 5, difficulty: "hard".into(), bonus: 0 };
         let battle = words(app.map_launch(&Action::Play(key("coast")))).expect("a quick battle");
         assert_eq!(battle[..9], ["--map", "coast", "--side", "CORE", "--opponents", "1", "--difficulty", "hard", "--seed"], "as many as the map's two starts have room for");
+        assert_eq!(battle.len(), 10, "no bonus, none asked for");
         std::thread::sleep(std::time::Duration::from_millis(2));
         let again = words(app.map_launch(&Action::Play(key("coast")))).unwrap();
         assert_ne!(battle[9], again[9], "a seed of its own each battle");
+        // (A bonus for the opponents, as the ▾ has it; one there is not, none.)
+        app.config.maps.quick_battle.bonus = 50;
+        assert_eq!(words(app.map_launch(&Action::Play(key("coast")))).unwrap()[10..], ["--bonus", "50"]);
+        app.config.maps.quick_battle.bonus = 30;
+        assert_eq!(words(app.map_launch(&Action::Play(key("coast")))).unwrap().len(), 10);
+        app.config.maps.quick_battle.bonus = 0;
         assert_eq!(words(app.map_launch(&Action::Skirmish(key("coast")))).unwrap(), ["--skirmish-map", "coast", "--skip-intro"]);
         assert_eq!(words(app.map_launch(&Action::Edit(key("coast")))).unwrap(), ["--editor", "coast"]);
         assert_eq!(words(app.map_launch(&Action::Campaign(key("ac01")))).unwrap(), ["--skip-intro", "--open-campaign", "core"]);

@@ -108,7 +108,7 @@ impl Sim {
         }
         // (It stands while it works on itself.)
         self.stop(id);
-        let rate = self.mutator_work_rate(self.perk_work_rate(id, rate));
+        let rate = self.build_power(id, rate);
         let owner = self.unit(id).map_or(0, |u| u.owner);
         self.work_on_self(id, rate, owner, id);
     }

@@ -328,7 +328,7 @@ fn rays(painter: &egui::Painter, centre: Pos2, reach: Vec2, colour: Color32, tur
 }
 
 /// The title coming in over its glow (rays of light behind a victory), what decided the battle,
-/// where and how long it was, and whether cheats were used.
+/// where and how long it was, which computer players had a bonus and whether cheats were used.
 #[allow(clippy::too_many_arguments)]
 fn banner(ui: &mut egui::Ui, game: &Game, title: &'static str, colour: Color32, long: bool, compact: bool, won: bool, t: f32, now: f32) {
     let size = title_size(compact, long);
@@ -363,6 +363,10 @@ fn banner(ui: &mut egui::Ui, game: &Game, title: &'static str, colour: Color32, 
         }
         for (line, tint) in captions(game) {
             said = said.union(shadowed(ui, w::caption(&line).color(tint)));
+        }
+        // (Computer players who played with a bonus: which, and how much.)
+        if let Some(who) = game.setup.bonus_words() {
+            said = said.union(shadowed(ui, w::caption(&tf("COMPUTER BONUS · {who}", &[("who", &upper(&who))])).color(AMBER_BRIGHT)));
         }
         if game.cheated() {
             said = said.union(shadowed(ui, w::caption("CHEATS USED").color(RED)));

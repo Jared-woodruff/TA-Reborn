@@ -26,9 +26,10 @@ fn map_words(status: MapStatus) -> Option<(&'static str, Color32)> {
     }
 }
 
-/// What is said under a computer player's name: its difficulty and persona ("HARD · RUSH").
-fn computer_words(difficulty: u8, persona: u8) -> String {
-    let level = t(crate::setup::difficulty_name(super::ai_difficulty(difficulty)));
+/// What is said under a computer player's name: its difficulty, with its bonus where it has
+/// one, and its persona ("HARD · RUSH", "HARD +50% · RUSH").
+fn computer_words(difficulty: u8, persona: u8, bonus: ta_sim::AiBonus) -> String {
+    let level = crate::setup::level_words(super::ai_difficulty(difficulty), bonus);
     let persona = t(crate::setup::persona_name(ta_ai::Persona::from_code(persona).unwrap_or_default()));
     format!("{} · {}", level.to_uppercase(), persona.to_uppercase())
 }
@@ -414,7 +415,7 @@ impl NetLobby {
                         // (Who sits there: a computer's difficulty and persona are chosen on a
                         // line of their own under the seat.)
                         egui::ComboBox::from_id_salt(("mp_kind", i)).selected_text(label).width(NAME).show_ui(ui, |ui| {
-                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0 }, n("Computer"))] {
+                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() }, n("Computer"))] {
                                 let chosen = std::mem::discriminant(&slot.kind) == std::mem::discriminant(&kind);
                                 if ui.selectable_label(chosen, t(text)).clicked() && !chosen {
                                     requests.push(Request::Kind(i, kind));
@@ -425,8 +426,8 @@ impl NetLobby {
                         let (name, sub) = match &slot.kind {
                             // ("LOBBY HOST": the noun; "HOST" is the connect page's button.)
                             SlotKind::Human { peer, name } => (name.clone(), if *peer == 0 { t("LOBBY HOST").to_string() } else if outside { t("WATCHES: NO ROOM").to_string() } else { String::new() }),
-                            // (A computer: its difficulty and persona under it.)
-                            SlotKind::Ai { difficulty, persona } => (t("Computer").to_string(), computer_words(*difficulty, *persona)),
+                            // (A computer: its difficulty, bonus and persona under it.)
+                            SlotKind::Ai { difficulty, persona, bonus } => (t("Computer").to_string(), computer_words(*difficulty, *persona, *bonus)),
                             SlotKind::Open => (t("Open seat").to_string(), t("WAITING FOR A PLAYER").to_string()),
                             SlotKind::Closed => (t("Closed").to_string(), String::new()),
                         };
@@ -523,13 +524,22 @@ impl NetLobby {
                     }
                 }
             });
-            // The host's computer player: its difficulty and persona, on a line under its name.
-            if host && !counting && let SlotKind::Ai { difficulty, persona } = slot.kind {
+            // The host's computer player: its difficulty and persona, on a line under its name; its
+            // bonus on the next.
+            if host && !counting && let SlotKind::Ai { difficulty, persona, bonus } = slot.kind {
+                let indent = 26.0 + 30.0 + 2.0 * ui.spacing().item_spacing.x;
                 ui.horizontal(|ui| {
-                    ui.add_space(26.0 + 30.0 + 2.0 * ui.spacing().item_spacing.x);
+                    ui.add_space(indent);
                     let (mut level, mut chosen) = (super::ai_difficulty(difficulty), ta_ai::Persona::from_code(persona).unwrap_or_default());
                     if crate::menu::ai_choice(ui, ("mp_persona", i), &mut level, &mut chosen, persona_width) {
-                        requests.push(Request::Kind(i, SlotKind::Ai { difficulty: super::ai_difficulty_code(level), persona: chosen.code() }));
+                        requests.push(Request::Kind(i, SlotKind::Ai { difficulty: super::ai_difficulty_code(level), persona: chosen.code(), bonus }));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    let mut more = bonus;
+                    if crate::menu::bonus_choice(ui, &mut more) {
+                        requests.push(Request::Kind(i, SlotKind::Ai { difficulty, persona, bonus: more }));
                     }
                 });
                 ui.add_space(4.0);

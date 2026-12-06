@@ -1191,6 +1191,9 @@ pub struct Player {
     pub sharing: Sharing,
     /// Its Conquest Commander's perks (none outside Conquest).
     pub perks: crate::perks::Perks,
+    /// A computer player's bonus: its income and build power so much more (off for every other
+    /// player, and outside skirmishes; `bonus.rs`).
+    pub ai_bonus: crate::bonus::AiBonus,
     /// TA's `+shootall`: its units' weapons take on every enemy in reach alike, their bad targets
     /// included (see `Sim::find_target`), nearest first.
     pub shoot_all: bool,

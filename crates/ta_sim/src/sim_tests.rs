@@ -193,6 +193,8 @@ mod enhancements;
 mod blockers;
 #[path = "adjacency_tests.rs"]
 mod adjacency;
+#[path = "bonus_tests.rs"]
+mod bonus;
 
 /// Game data from TDF files (path, text), loaded as a mod's folder is.
 fn data_of(files: &[(String, String)]) -> GameData {

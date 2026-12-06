@@ -884,6 +884,10 @@ impl Game {
             sim.group_formations = rules.give_way;
             sim.set_true_sight(rules.fog_of_war && rules.true_sight);
             sim.set_mutators(rules.mutators);
+            // Each computer player's bonus, as set up (a skirmish's alone: none in Conquest).
+            for i in 0..setup.players.len() {
+                sim.set_ai_bonus(i as u8, setup.bonus_of(i));
+            }
             for (i, p) in players.iter().enumerate() {
                 sim.set_starting_resources(i as u8, p.metal, p.energy);
             }
@@ -962,7 +966,7 @@ impl Game {
                 Controller::Ai(..) if scenario.as_ref().is_some_and(|s| s.passive(i as u8)) => None,
                 // (A persona drawn at random is drawn from the game's seed: the same on every
                 // machine, and again when the game is loaded.)
-                Controller::Ai(d, persona) => Some(ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona)),
+                Controller::Ai(d, persona, _) => Some(ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona)),
                 Controller::Human => None,
             })
             .collect();
@@ -3531,13 +3535,14 @@ impl Game {
 
     /// A player as the interface names them: "You", their multiplayer name, "AI (Hard)"
     /// (a computer player of a persona other than Balanced: "AI (Hard, Rush)", as chosen: one
-    /// drawn at random stays "Random") or "Player 3".
+    /// drawn at random stays "Random"; with a bonus, after its difficulty: "AI (Hard +50%)") or
+    /// "Player 3".
     pub fn player_label(&self, i: u8) -> String {
         match self.setup.players.get(i as usize) {
             _ if !self.spectator && i == self.local_player => ta_ui::i18n::t("You").to_string(),
             Some(s) if !s.name.is_empty() => s.name.clone(),
-            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::Ai(d, persona), .. }) => {
-                let level = ta_ui::i18n::t(crate::setup::difficulty_name(*d));
+            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::Ai(d, persona, _), .. }) => {
+                let level = crate::setup::level_words(*d, self.setup.bonus_of(i as usize));
                 if *persona == ta_ai::Persona::Balanced {
                     ta_ui::i18n::tf("AI ({level})", &[("level", &level)])
                 } else {

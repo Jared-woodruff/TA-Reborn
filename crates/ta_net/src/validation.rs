@@ -92,7 +92,8 @@ fn valid_slots(slots: &[crate::LobbySlot], spectators: &[(u8, String)]) -> bool 
     slots.len() <= 10 && spectators.len() <= 32 && slots.iter().all(|s| {
         s.color < 10 && s.team < 10 && s.side.len() <= 128 && match &s.kind {
             crate::SlotKind::Human { peer, name } => name.len() <= 128 && peers.insert(*peer),
-            crate::SlotKind::Ai { difficulty, persona } => *difficulty <= 2 && *persona < crate::PERSONAS,
+            // (Its bonus is one of the four, or the message would not have been read.)
+            crate::SlotKind::Ai { difficulty, persona, .. } => *difficulty <= 2 && *persona < crate::PERSONAS,
             crate::SlotKind::Open | crate::SlotKind::Closed => true,
         }
     }) && spectators.iter().all(|(peer, name)| name.len() <= 128 && peers.insert(*peer))
@@ -190,7 +191,7 @@ mod tests {
             map: "Test".into(),
             seed: 1,
             // Players 0 and 2 on team 0, player 1 on team 1 (the open seat is no player).
-            slots: vec![human(0, 0), slot(SlotKind::Open, 5), human(1, 1), slot(SlotKind::Ai { difficulty: 1, persona: 0 }, 0)],
+            slots: vec![human(0, 0), slot(SlotKind::Open, 5), human(1, 1), slot(SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() }, 0)],
             rules: Default::default(),
             spectators: vec![(9, "Watcher".into())],
         };
@@ -211,9 +212,9 @@ mod tests {
         assert!(!host_message(&lobby(vec![human(0, 0), human(0, 1)], vec![])), "a peer in two seats");
         assert!(!host_message(&lobby(vec![human(0, 0)], vec![(0, "W".into())])), "a player watching too");
         assert!(!host_message(&lobby((0..11).map(|p| human(p, 0)).collect(), vec![])), "eleven seats");
-        assert!(!host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 3, persona: 0 }, 0)], vec![])), "no fourth difficulty");
-        assert!(host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 2, persona: crate::PERSONAS - 1 }, 0)], vec![])), "the last persona");
-        assert!(!host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 1, persona: crate::PERSONAS }, 0)], vec![])), "no persona past the last");
+        assert!(!host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 3, persona: 0, bonus: Default::default() }, 0)], vec![])), "no fourth difficulty");
+        assert!(host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 2, persona: crate::PERSONAS - 1, bonus: ta_sim::AiBonus::Plus100 }, 0)], vec![])), "the last persona");
+        assert!(!host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 1, persona: crate::PERSONAS, bonus: Default::default() }, 0)], vec![])), "no persona past the last");
         assert_eq!(crate::PERSONAS as usize, ta_ai::Persona::ALL.len(), "the wire's count is the computer players'");
         assert!(!host_message(&lobby(vec![LobbySlot { color: 10, ..human(0, 0) }], vec![])), "colour out of range");
         assert!(!host_message(&lobby(vec![LobbySlot { side: "X".repeat(129), ..human(0, 0) }], vec![])), "side's name too long");
@@ -222,6 +223,29 @@ mod tests {
         let start = StartInfo { map: "Test".into(), seed: 1, slots: vec![human(0, 0), human(1, 1)], rules: Default::default(), spectators: vec![] };
         assert!(host_message(&Msg::Resume { start: start.clone(), player: 1, upto: 0, history: Vec::new(), paused: false, speed: 100 }));
         assert!(!host_message(&Msg::Resume { start, player: 2, upto: 0, history: Vec::new(), paused: false, speed: 100 }));
+    }
+
+    /// A computer seat's bonus goes over the wire as its percent, after its difficulty and
+    /// persona; a message with any other number there is not read at all.
+    #[test]
+    fn a_computer_seats_bonus_is_sent_as_its_percent() {
+        use bincode::Options;
+        let kind = SlotKind::Ai { difficulty: 2, persona: 3, bonus: ta_sim::AiBonus::Plus50 };
+        let start = StartInfo { map: "Test".into(), seed: 1, slots: vec![human(0, 0), slot(kind.clone(), 1)], rules: Default::default(), spectators: vec![] };
+        let read = |bytes: &[u8]| bincode::DefaultOptions::new().with_fixint_encoding().with_limit(bytes.len() as u64).reject_trailing_bytes().deserialize::<Msg>(bytes);
+        let mut bytes = bincode::serialize(&Msg::Start(start.clone())).unwrap();
+        let Ok(Msg::Start(back)) = read(&bytes) else { panic!("the start message reads") };
+        assert_eq!(back, start, "the seat as it was sent, its bonus too");
+        assert!(host_message(&Msg::Start(back)));
+        let seat = bincode::serialize(&kind).unwrap();
+        assert_eq!(seat[seat.len() - 3..], [2, 3, 50], "difficulty, persona, then the bonus's percent");
+        let at = bytes.windows(seat.len()).position(|w| w == seat).expect("the seat in the message") + seat.len() - 1;
+        for other in [30, 1, 255] {
+            bytes[at] = other;
+            assert!(read(&bytes).is_err(), "no bonus of {other}%");
+        }
+        bytes[at] = 100;
+        assert!(matches!(read(&bytes), Ok(Msg::Start(s)) if s.slots[1].kind == SlotKind::Ai { difficulty: 2, persona: 3, bonus: ta_sim::AiBonus::Plus100 }));
     }
 
     #[test]

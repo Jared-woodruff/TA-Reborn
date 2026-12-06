@@ -6,6 +6,7 @@
 //! scripts ([`cob`]) exactly as in the 1997 game.
 
 pub mod avoid;
+pub mod bonus;
 pub mod cheats;
 pub mod cob;
 pub mod combat;
@@ -29,6 +30,7 @@ pub mod unit;
 pub mod vision;
 pub mod world;
 
+pub use bonus::AiBonus;
 pub use cheats::{Cheat, Cheats};
 pub use combat::Projectile;
 pub use defs::{Locomotion, Trajectory, UnitType, UnitTypes, WeaponType, WeaponTypes};

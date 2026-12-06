@@ -11,6 +11,18 @@
   artillery shell's). As in TA it is a command, not a cheat, so multiplayer takes it too. It stays
   on until the game is closed; `+showranges` again turns it off. `+help` and the controls reference
   (F1) list it.
+- A bonus for computer players, for a harder fight than Hard gives (as Forged Alliance's AIx):
+  under each computer player's difficulty and persona on the skirmish page, and in a multiplayer
+  lobby's computer seats, BONUS chooses OFF (the default), +25%, +50% or +100%. With one, that
+  computer player makes so much more metal and energy, from its buildings and from the features
+  it reclaims, and its builders and factories build so much faster, at the same prices; its
+  storage and its units' health, speed and weapons are unchanged. The launcher's QUICK BATTLE ▾
+  gives its opponents one (kept for each commander), and REMATCH keeps each computer player's.
+  It is never hidden: the result screen and the battle's statistics say which computer players
+  had one, they are named with it in the battle and on the result's players page ("AI (Hard
+  +50%)"), and the list of saved games and replays says it too. Campaign missions, scenarios and
+  Conquest have none. (Multiplayer needs every player on the same version again, and games saved
+  before can't be resumed.)
 
 ### Fixed
 - A unit told to stop slows down at its brake rate and rolls to a halt along the way it faces, as

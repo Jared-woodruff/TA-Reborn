@@ -7536,7 +7536,11 @@ fn in_game_overlays(
     }
     // (The battle's result is a screen of its own: `result.rs`.)
     if *in_game_menu && game.stats_open {
-        let subtitle = ta_ui::i18n::tf("BATTLE TIME {clock}", &[("clock", &clock)]);
+        let mut subtitle = ta_ui::i18n::tf("BATTLE TIME {clock}", &[("clock", &clock)]);
+        // (Computer players with a bonus: which, and how much, as the result says.)
+        if let Some(who) = game.setup.bonus_words() {
+            subtitle = format!("{subtitle} · {}", ta_ui::i18n::tf("COMPUTER BONUS · {who}", &[("who", &ta_ui::i18n::upper(&who))]));
+        }
         let page = Panel::new("BATTLE STATISTICS").subtitle(&subtitle).width(fit_room(940.0)).exit(Exit::Close);
         let response = panel::modal_within(ctx, "stats", page, false, room, |ui| {
             let mut series = game.stats_series;

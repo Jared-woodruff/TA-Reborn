@@ -72,6 +72,12 @@ fn difficulty_name(level: &str) -> &'static str {
     match level { "easy" => n("Easy"), "hard" => n("Hard"), _ => n("Normal") }
 }
 
+/// A computer player's bonus as the game's skirmish page names it (through `t`): OFF, or how
+/// much more, from its percent.
+fn bonus_name(percent: u8) -> &'static str {
+    match percent { 25 => n("+25%"), 50 => n("+50%"), 100 => n("+100%"), _ => n("OFF") }
+}
+
 impl LauncherApp {
     pub(crate) fn maps_page(&mut self, ui: &mut Ui) {
         let short = ui.available_height() < 600.0;
@@ -612,7 +618,8 @@ impl LauncherApp {
         });
     }
 
-    /// QUICK BATTLE and its ▾ (the opponents, their difficulty, SURPRISE ME), side by side.
+    /// QUICK BATTLE and its ▾ (the opponents, their difficulty and bonus, SURPRISE ME), side by
+    /// side.
     fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, idle: bool) {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -621,7 +628,7 @@ impl LauncherApp {
             if play.clicked() { self.push(Action::Maps(maps::Action::Play(entry.key.clone()))); }
             let more = widgets::glyph_button(ui, widgets::Glyph::Down, vec2(28.0, play.rect.height()), widgets::Tone::Primary, true);
             ui.ctx().accesskit_node_builder(more.id, |node| node.set_label(t("Quick battle options")));
-            let more = more.hover_tip(t("Opponents and difficulty, and SURPRISE ME"));
+            let more = more.hover_tip(t("Opponents, difficulty and bonus, and SURPRISE ME"));
             if std::mem::take(&mut self.maps.open_quick_battle) { egui::Popup::open_id(ui.ctx(), quick_battle_menu_id()); }
             egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_START)
                 .width(300.0_f32.min(ui.ctx().content_rect().width() - 24.0))
@@ -629,19 +636,24 @@ impl LauncherApp {
         });
     }
 
-    /// QUICK BATTLE's tip: who fights whom on a map of `starts` start positions.
+    /// QUICK BATTLE's tip: who fights whom on a map of `starts` start positions (their
+    /// difficulty with their bonus, where they have one, as a battle's players are named).
     fn quick_battle_tip(&self, starts: usize) -> String {
         let quick = &self.config.maps.quick_battle;
         let side = t(self.allegiance().label());
         let level = t(difficulty_name(quick.level()));
+        let level = match quick.bonus() {
+            0 => level.to_string(),
+            bonus => tf("{level} {bonus}", &[("level", &level), ("bonus", &t(bonus_name(bonus)))]),
+        };
         match quick.opponents_on(starts) {
             1 => tf("You ({side}) against a computer player ({level}) on this map, each starting where chance puts you", &[("side", &side), ("level", &level)]),
             count => tf("You ({side}) against {n} computer players ({level}) allied on this map, each starting where chance puts you", &[("side", &side), ("n", &count), ("level", &level)]),
         }
     }
 
-    /// The ▾'s options: the opponents (as many as a map of `starts` start positions has room for)
-    /// and their difficulty, kept for this commander; SURPRISE ME.
+    /// The ▾'s options: the opponents (as many as a map of `starts` start positions has room for),
+    /// their difficulty and their bonus, kept for this commander; SURPRISE ME.
     fn quick_battle_options(&mut self, ui: &mut Ui, starts: usize, idle: bool) {
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -664,6 +676,13 @@ impl LauncherApp {
             let mut level = self.config.maps.quick_battle.level();
             if widgets::segmented_fill(ui, &mut level, &[("easy", "EASY"), ("normal", "NORMAL"), ("hard", "HARD")]).changed() {
                 self.config.maps.quick_battle.difficulty = level.to_string();
+            }
+            // (Their bonus, as the skirmish page gives each computer player one: every opponent's.)
+            ui.label(widgets::caption("BONUS"));
+            let mut bonus = self.config.maps.quick_battle.bonus();
+            let options = ta_config::maps::BONUSES.map(|percent| (percent, bonus_name(percent)));
+            if widgets::segmented_fill(ui, &mut bonus, &options).hover_tip(t("Extra income and build power for the computer players, for a harder fight: they make this much more metal and energy, from their buildings and from what they reclaim, and their builders and factories build this much faster, at the same prices. Their storage and their units' health, speed and weapons are unchanged. A bonus is shown with the battle's results and statistics and in its saved games and replays.")).changed() {
+                self.config.maps.quick_battle.bonus = bonus;
             }
             ui.add(egui::Label::new(RichText::new(t("Kept for this commander's quick battles.")).small().color(STEEL)).wrap());
             ui.separator();

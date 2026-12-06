@@ -14,7 +14,7 @@ fn assets() -> Assets {
 }
 
 fn seat(kind: SlotKind, color: u8) -> Slot {
-    Slot { kind, side: 0, color, team: color, persona: Default::default() }
+    Slot { kind, side: 0, color, team: color, persona: Default::default(), bonus: Default::default() }
 }
 
 fn colours(seats: &[Slot]) -> Vec<u8> {
@@ -78,6 +78,7 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     menu.rules.start_metal = 5000;
     menu.slots[1].kind = SlotKind::AiHard;
     menu.slots[1].persona = ta_ai::Persona::Turtle;
+    menu.slots[1].bonus = ta_sim::AiBonus::Plus50;
     menu.keep_skirmish(&assets, "First map");
     assert!(store.data_dir(&first.id).unwrap().join(KEPT_SKIRMISH).is_file());
     assert!(!root.join(KEPT_SKIRMISH).exists(), "skirmish preferences must not be shared across profiles");
@@ -96,6 +97,7 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     assert_eq!((menu.selected_map, menu.rules.start_metal, menu.rules.unit_limit), (0, 5000, 2500));
     assert_eq!(menu.slots[1].kind, SlotKind::AiHard);
     assert_eq!(menu.slots[1].persona, ta_ai::Persona::Turtle);
+    assert_eq!(menu.slots[1].bonus, ta_sim::AiBonus::Plus50);
     // (A skirmish kept before personas: its computers play Balanced.)
     let path = ta_config::player_data_dir().join(KEPT_SKIRMISH);
     let text = std::fs::read_to_string(&path).unwrap().replace("persona = \"turtle\"", "");
@@ -103,10 +105,22 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     let mut menu = Menu::new(&assets);
     menu.restore_skirmish(&assets);
     assert_eq!((menu.slots[1].kind, menu.slots[1].persona), (SlotKind::AiHard, ta_ai::Persona::Balanced));
-    // REMATCH (`--rematch`): the skirmish kept, set up again at once, on its map, as it was.
+    // REMATCH (`--rematch`): the skirmish kept, set up again at once, on its map, as it was, its
+    // computer's bonus too.
     let setup = menu.rematch(&assets).expect("the skirmish kept");
     assert_eq!((setup.map.as_str(), setup.players.len(), setup.local_player, setup.rules.start_metal), ("First map", 2, Some(0), 5000));
-    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced));
+    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced, ta_sim::AiBonus::Plus50));
+    // (A skirmish kept before bonuses, or with a bonus there is not: its computers play without.)
+    let kept = std::fs::read_to_string(&path).unwrap();
+    for (from, to) in [("bonus = 50\n", ""), ("bonus = 50", "bonus = 30")] {
+        assert!(kept.contains(from), "{kept}");
+        std::fs::write(&path, kept.replace(from, to)).unwrap();
+        let mut menu = Menu::new(&assets);
+        menu.restore_skirmish(&assets);
+        assert_eq!((menu.slots[1].kind, menu.slots[1].bonus), (SlotKind::AiHard, ta_sim::AiBonus::Off), "{to:?}");
+        assert_eq!(menu.rematch(&assets).unwrap().players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced, ta_sim::AiBonus::Off));
+    }
+    std::fs::write(&path, &kept).unwrap();
     // None once its map is no longer on offer, nor for a commander who kept none.
     let mut without = self::assets();
     without.selectable_maps.retain(|m| m.name != "First map");
@@ -158,8 +172,8 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
 }
 
 /// A computer's seat says who plays it ("Computer") and, on a line under it, its difficulty, the
-/// three side by side, and its persona: a click on HARD makes it Hard and keeps its persona, and
-/// the battle set up carries both.
+/// three side by side, and its persona, its bonus on the next: a click on HARD makes it Hard and
+/// keeps its persona, a click on +50% gives it that bonus, and the battle set up carries them all.
 #[test]
 fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
     let assets = assets();
@@ -189,12 +203,18 @@ fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
     assert_eq!(named("HARD").len(), 1, "one computer seat, one row of difficulties");
     assert!(!named("Turtle").is_empty(), "its persona shown beside them");
     assert!(named("Computer — Normal").is_empty(), "who plays a seat and how well are no longer one choice");
-    let click = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: named("HARD")[0], data: None };
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click)]);
+    assert_eq!(named("+50%").len(), 1, "one computer seat, one row of bonuses");
+    assert!(!named("BONUS").is_empty(), "the row says what it chooses");
+    let click = |node| egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: node, data: None };
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named("HARD")[0]))]);
     frame(&mut menu, Vec::new());
-    assert_eq!((menu.slots[1].kind, menu.slots[1].persona), (SlotKind::AiHard, ta_ai::Persona::Turtle));
+    assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Off));
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named("+50%")[0]))]);
+    frame(&mut menu, Vec::new());
+    assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
     let setup = menu.build_setup(&assets, "First map", 2);
-    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Turtle));
+    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
+    assert_eq!(setup.players[0].controller, Controller::Human, "the player's seat has none");
 }
 
 /// A map saved in the map editor joins the maps on offer in title order: the skirmish's choice

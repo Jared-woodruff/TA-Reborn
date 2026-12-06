@@ -1077,7 +1077,7 @@ units = []
             .iter()
             .enumerate()
             .filter_map(|(i, s)| match s.controller {
-                Controller::Ai(d, persona) if !entry.scenario.passive(i as u8) => Some(ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona)),
+                Controller::Ai(d, persona, _) if !entry.scenario.passive(i as u8) => Some(ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona)),
                 _ => None,
             })
             .collect();

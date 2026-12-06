@@ -116,7 +116,8 @@ impl<'de> Visitor<'de> for RecordSeed {
         let kind = field!();
         let data_hash = field!();
         // (Before version 42 a Conquest battle's setup had no reinforcements, before 43 the
-        // rules no mutators, before 47 the computer players no personas: read as it was.)
+        // rules no mutators, before 47 the computer players no personas, before 48 no bonuses:
+        // read as it was.)
         let setup: GameSetup = if version < 42 {
             let legacy: crate::setup::LegacySetup = field!();
             legacy.into()
@@ -125,6 +126,9 @@ impl<'de> Visitor<'de> for RecordSeed {
             legacy.into()
         } else if version < 47 {
             let legacy: crate::setup::SetupV46 = field!();
+            legacy.into()
+        } else if version < 48 {
+            let legacy: crate::setup::SetupV47 = field!();
             legacy.into()
         } else {
             field!()
@@ -293,8 +297,9 @@ fn inputs_before_course(metadata: Option<&ta_config::records::RecordMetadata>) -
 
 /// Fields in order, the setup as the record's version lays it out: a record opened and written
 /// again keeps its bytes (before version 42 a Conquest battle had no reinforcements, before 43
-/// the rules no mutators, before 47 the computer players no personas; and before simulation 113
-/// a driven unit's input no course, `ta_config::records::inputs_before_course`).
+/// the rules no mutators, before 47 the computer players no personas, before 48 no bonuses; and
+/// before simulation 113 a driven unit's input no course,
+/// `ta_config::records::inputs_before_course`).
 impl Serialize for Record {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
@@ -308,6 +313,8 @@ impl Serialize for Record {
             fields.serialize_field("setup", &crate::setup::SetupV42::from(&self.setup))?;
         } else if self.version < 47 {
             fields.serialize_field("setup", &crate::setup::SetupV46::from(&self.setup))?;
+        } else if self.version < 48 {
+            fields.serialize_field("setup", &crate::setup::SetupV47::from(&self.setup))?;
         } else {
             fields.serialize_field("setup", &self.setup)?;
         }
@@ -962,8 +969,10 @@ mod tests {
             }
         }
         let index = u32::from_le_bytes(bincode::serialize(&drive(None)).unwrap()[..4].try_into().unwrap());
+        // Laid out as version 47 laid its setup out: the computer player with no bonus.
         fn body(ticks: &impl Serialize) -> Vec<u8> {
-            codec().serialize(&(47u32, RecordKind::Replay, 123u64, &GameSetup::duel("driven"), Vec::<u8>::new(), ticks, 10u64, 1_764_000_000u64, "a drive")).unwrap()
+            let setup = crate::setup::SetupV47::from(&GameSetup::duel("driven"));
+            codec().serialize(&(47u32, RecordKind::Replay, 123u64, &setup, Vec::<u8>::new(), ticks, 10u64, 1_764_000_000u64, "a drive")).unwrap()
         }
         let read = |body: &[u8], simulation_version| {
             let mut bytes = body.to_vec();
@@ -974,6 +983,7 @@ mod tests {
         };
         let old = body(&vec![(5u64, vec![Drive(index, unit)])]);
         let record = read(&old, 112);
+        assert_eq!(format!("{:?}", record.setup), format!("{:?}", GameSetup::duel("driven")), "the setup read as it was laid out");
         let input = ta_sim::DirectInput { throttle: ta_sim::DirectInput::FULL, turn: -1, course: None, heading: 1000, pitch: -200, fire: true };
         assert_eq!(record.ticks, vec![(5, vec![drive(Some(input))])]);
         assert_eq!(bincode::serialize(&record).unwrap(), old, "written again as it was laid out");
@@ -1032,17 +1042,62 @@ mod tests {
         ta_config::records::append_metadata(&mut bytes, &metadata).unwrap();
         let record = Record::decode(&bytes).unwrap();
         assert_eq!(record.version, 46);
-        assert_eq!(record.setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Normal, ta_ai::Persona::Balanced));
+        assert_eq!(record.setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Normal, ta_ai::Persona::Balanced, ta_sim::AiBonus::Off));
         assert_eq!(bincode::serialize(&record).unwrap(), body, "written again as it was laid out");
         // Today's records keep the persona, Random as chosen (each machine draws it from the seed).
         for persona in [ta_ai::Persona::Turtle, ta_ai::Persona::Random] {
             let mut setup = record.setup.clone();
-            setup.players[1].controller = Controller::Ai(ta_ai::Difficulty::Hard, persona);
+            setup.players[1].controller = Controller::Ai(ta_ai::Difficulty::Hard, persona, ta_sim::AiBonus::Off);
             let current = Record::new(RecordKind::Save, 123, Vec::new(), setup, Vec::new(), 0, "a persona".into());
             let read = Record::decode(&current.encode().unwrap()).unwrap();
             assert_eq!(read.version, VERSION);
-            assert_eq!(read.setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, persona));
+            assert_eq!(read.setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, persona, ta_sim::AiBonus::Off));
         }
+    }
+
+    /// A record of version 47 knows no bonuses: its computer players play without one, and it is
+    /// written again as it was laid out; today's keep each computer player's bonus, as its
+    /// percent, and a bonus there is not is no record.
+    #[test]
+    fn records_before_version_48_play_their_computers_without_a_bonus() {
+        use crate::setup::Controller;
+        use ta_sim::AiBonus;
+        let ticks: Vec<(u64, Vec<Command>)> = Vec::new();
+        let mut duel = GameSetup::duel("before the bonuses");
+        duel.players[1].controller = Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Rush, AiBonus::Off);
+        let old = crate::setup::SetupV47::from(&duel);
+        let body = codec().serialize(&(47u32, RecordKind::Replay, 123u64, &old, Vec::<u8>::new(), &ticks, 0u64, 1_761_000_000u64, "an older replay")).unwrap();
+        let mut bytes = body.clone();
+        ta_config::records::append_mods(&mut bytes, &[]).unwrap();
+        let metadata = ta_config::records::RecordMetadata { simulation_version: ta_config::SIMULATION_VERSION, match_data_hash: 123, engine_build: "fixture".into(), full_commands: true };
+        ta_config::records::append_metadata(&mut bytes, &metadata).unwrap();
+        let record = Record::decode(&bytes).unwrap();
+        assert_eq!(record.version, 47);
+        assert_eq!(record.setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Rush, AiBonus::Off));
+        assert_eq!(record.setup.bonus_words(), None);
+        assert_eq!(bincode::serialize(&record).unwrap(), body, "written again as it was laid out");
+        // Today's keep each computer player's bonus.
+        let encoded = |bonus: AiBonus| {
+            let mut setup = record.setup.clone();
+            setup.players[1].controller = Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Rush, bonus);
+            let mut current = Record::new(RecordKind::Replay, 123, Vec::new(), setup, Vec::new(), 0, "a bonus".into());
+            current.saved_at = 1_761_000_000;
+            current.encode().unwrap()
+        };
+        for bonus in AiBonus::ALL {
+            let read = Record::decode(&encoded(bonus)).unwrap();
+            assert_eq!(read.version, VERSION);
+            assert_eq!(read.setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Rush, bonus));
+            assert_eq!((read.setup.bonus_of(0), read.setup.bonus_of(1)), (AiBonus::Off, bonus));
+        }
+        // (Its percent, one byte: any other number is refused, as a damaged record is.)
+        let (quarter, half) = (encoded(AiBonus::Plus25), encoded(AiBonus::Plus50));
+        let at: Vec<usize> = (0..quarter.len()).filter(|&i| quarter[i] != half[i]).collect();
+        assert_eq!(at.len(), 1, "one byte apart");
+        assert_eq!((quarter[at[0]], half[at[0]]), (25, 50));
+        let mut odd = half.clone();
+        odd[at[0]] = 30;
+        assert!(Record::decode(&odd).is_err(), "no bonus of 30%");
     }
 
     #[test]

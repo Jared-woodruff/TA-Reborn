@@ -1222,7 +1222,7 @@ the banks' headers): every event below reads, and every wave a cue names is in a
 
 ## Reborn local records and profile metadata
 
-Saved games and replays use Reborn's versioned record body (`RECORD_VERSION = 46`),
+Saved games and replays use Reborn's versioned record body (`RECORD_VERSION = 48`),
 independent of the original game's formats above. The fixed-integer bincode body contains
 the version, kind, legacy global data hash, `GameSetup`, from version 44 the duties (a byte
 list of at most `ta_ai::MAX_SAVED_BYTES`, length first and checked before the bytes are read:
@@ -1233,7 +1233,10 @@ remain readable, covered by a frozen binary fixture. Unknown versions are reject
 decoding the body; compatibility is not inferred for an arbitrary older version. Before
 version 42 a Conquest battle's setup had no reinforcements, defence or perks
 (`setup::LegacySetup`); before 43 the rules (`GameRules`) had no skirmish mutators
-(`setup::SetupV42`, `setup::LegacyRules`); before 44 a record has no duties. A record made by a
+(`setup::SetupV42`, `setup::LegacyRules`); before 44 a record has no duties; before 47 its
+computer players had no personas (`setup::SetupV46`, read as Balanced), and before 48 no bonuses
+(`setup::SetupV47`, read as off: from 48 each computer player's `ta_sim::AiBonus` follows its
+persona, one byte, its percent, 0, 25, 50 or 100, any other refused). A record made by a
 simulation before 113 (the trailer's simulation version; version 47 did not change for it)
 lays a driven unit's input (`Command::DirectControl`'s `DirectInput`) out without its course,
 and its throttle a whole step, 1 ahead and -1 astern (`ta_config::records::inputs_before_course`,

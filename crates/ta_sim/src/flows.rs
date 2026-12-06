@@ -48,16 +48,17 @@ impl Sim {
     pub fn type_flows(&self, type_id: usize, pos: FxVec3) -> UnitFlows {
         let t = self.types.get(type_id);
         let origin = World::footprint_origin(World::pos_to_anchor(pos, t.footprint), t.footprint);
-        self.flows_of(type_id, None, true, true, Some(origin), None)
+        self.flows_of(type_id, None, true, true, Some(origin), None, crate::AiBonus::Off)
     }
 
     /// [`Sim::type_flows`] of one of `owner`'s, with what the finished buildings of theirs it would
-    /// touch there would give it (adjacency: `Sim::adjacency_preview`).
+    /// touch there would give it (adjacency: `Sim::adjacency_preview`) and their bonus, a computer
+    /// player's.
     pub fn type_flows_beside(&self, type_id: usize, pos: FxVec3, owner: u8) -> UnitFlows {
         let t = self.types.get(type_id);
         let origin = World::footprint_origin(World::pos_to_anchor(pos, t.footprint), t.footprint);
         let (taken, _) = self.adjacency_preview(type_id, pos, owner);
-        self.flows_of(type_id, None, true, true, Some(origin), taken.as_ref())
+        self.flows_of(type_id, None, true, true, Some(origin), taken.as_ref(), self.ai_bonus(owner))
     }
 
     /// What `u` makes and uses a second now: a finished unit's production and upkeep (while it is
@@ -92,7 +93,7 @@ impl Sim {
             // (As the economy takes it: upkeep is paid while switched on, which TA does when a
             // unit is built or the player does; what is neither idles for free.)
             let active = u.activated || !t.def.on_offable && t.energy_use.is_zero();
-            f = self.flows_of(u.type_id, u.boost.as_deref(), active, u.upkeep_paid, u.occupied_origin, u.adjacency.as_deref());
+            f = self.flows_of(u.type_id, u.boost.as_deref(), active, u.upkeep_paid, u.occupied_origin, u.adjacency.as_deref(), self.ai_bonus(u.owner));
         }
         // A view from afar, paid for this tick (`sim/remote_view.rs`).
         if u.remote_view.is_some()
@@ -106,11 +107,11 @@ impl Sim {
             f.energy_use += if u.moving && on_the_move > Fx::ZERO { on_the_move } else { still };
         }
         // Building: a second of its work, as a share of what it builds, at the builder's pace (as
-        // `Sim::apply_build_power` has it: the engineer's perk and the build-speed mutator too;
-        // nothing for mending one being taken apart).
+        // `Sim::apply_build_power` has it: the engineer's perk, the build-speed mutator and a
+        // computer player's bonus too; nothing for mending one being taken apart).
         let working = u.is_complete() && u.carried_by.is_none() && self.tick >= u.paralyzed_until;
         if working && let Some(target) = u.build.and_then(|b| self.unit(b.target)).filter(|b| !b.dead && b.carried_by.is_none() && !b.is_complete() && !self.being_taken_apart(b)) {
-            let rate = self.mutator_work_rate(self.perk_work_rate(u.id, u.work_rate(t)));
+            let rate = self.build_power(u.id, u.work_rate(t));
             let (tt, per_second) = (self.unit_type(target), rate.saturating_mul(TICKS_PER_SECOND as u64));
             // (Less beside a building that cuts what building costs it: adjacency.)
             let metal = scaled(tt.cost_metal, u.adjacency_factor(AdjacencyAffect::BuildMetal));
@@ -121,7 +122,7 @@ impl Sim {
         if working && u.in_build_stance && u.build.is_some() && let Some(crate::unit::Order::Resurrect(feature)) = u.orders.front()
             && let Some(type_id) = self.wreck_type(*feature).filter(|&t| self.is_allowed(t))
         {
-            let rate = self.mutator_work_rate(self.perk_work_rate(u.id, u.work_rate(t)));
+            let rate = self.build_power(u.id, u.work_rate(t));
             let rt = self.types.get(type_id);
             if self.features[*feature].resurrect_work < rt.build_work {
                 f.energy_use += rt.cost_energy.share(rate.saturating_mul(TICKS_PER_SECOND as u64), rt.build_work);
@@ -142,9 +143,11 @@ impl Sim {
     }
 
     /// What a unit of `type_id` makes and uses a second (switched on and its upkeep paid, or
-    /// not), with what its enhancements make and take (`boost`), the metal under it at `origin`
-    /// and what the buildings beside it give it (`adjacency`), as `Sim::economy_end` counts it.
-    fn flows_of(&self, type_id: usize, boost: Option<&Boost>, active: bool, paid: bool, origin: Option<(i32, i32)>, adjacency: Option<&Adjacency>) -> UnitFlows {
+    /// not), with what its enhancements make and take (`boost`), the metal under it at `origin`,
+    /// what the buildings beside it give it (`adjacency`) and its player's `bonus`, as
+    /// `Sim::economy_end` counts it.
+    #[allow(clippy::too_many_arguments)]
+    fn flows_of(&self, type_id: usize, boost: Option<&Boost>, active: bool, paid: bool, origin: Option<(i32, i32)>, adjacency: Option<&Adjacency>, bonus: crate::AiBonus) -> UnitFlows {
         let factor = |a: AdjacencyAffect| adjacency.filter(|j| !j.change[a.index()].is_zero()).map(|j| j.factor(a));
         let t = self.types.get(type_id);
         let per_tick = |v: Fx| v / TICKS_PER_SECOND;
@@ -182,12 +185,13 @@ impl Sim {
             }
         }
         let (energy, metal) = (scaled(energy, factor(AdjacencyAffect::EnergyMake)), scaled(metal, factor(AdjacencyAffect::MetalMake)));
-        // (The resources mutator's flow.)
+        // (The resources mutator's flow, then a computer player's bonus: a tick's, as the economy
+        // credits it.)
         let resources = self.mutators.resources;
         UnitFlows {
-            metal_make: crate::mutators::income(metal, resources) * TICKS_PER_SECOND,
+            metal_make: bonus.income(crate::mutators::income(metal, resources)) * TICKS_PER_SECOND,
             metal_use: Fx::ZERO,
-            energy_make: crate::mutators::income(energy, resources) * TICKS_PER_SECOND,
+            energy_make: bonus.income(crate::mutators::income(energy, resources)) * TICKS_PER_SECOND,
             energy_use: upkeep * TICKS_PER_SECOND,
         }
     }
