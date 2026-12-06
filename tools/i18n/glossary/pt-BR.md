@@ -779,3 +779,20 @@ case.
 | SKIP THE INTRO | PULAR A INTRODUÇÃO |
 | credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | DESENVOLVIMENTO / GARANTIA DE QUALIDADE / VOZ |
 | Level {level} · {rank} (the level first) | Nível {level} · {rank} |
+
+## O bônus dos jogadores da IA, +showranges e o tiro mais caro que o armazenamento (`setup.rs`, `menu.rs`, `app.rs`, `result.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`, `hud/companion_map.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power, the same prices) is o bônus
+(invariable), as the mod check's bônus de adjacência; the row's caption BÔNUS has five letters beside
+DIFICULDADE and ADVERSÁRIOS. A unit's player is "o jogador dela" (seu jogador would read as the player's own).
+
+| English | pt-BR |
+|---|---|
+| bonus / BONUS (a seat's row, QUICK BATTLE's row) | bônus (m., invariable) / BÔNUS |
+| COMPUTER BONUS · {who} / Computer bonus: {who} | BÔNUS DA IA · {who} / Bônus da IA: {who} |
+| this much more / faster (the percentage chosen) / at the same prices | aumentam nessa porcentagem / mais rápido na mesma proporção / pelo mesmo custo |
+| Blast {range} (a weapon's blast radius, captioned on the map) / the blast of their weapons | Explosão {range} / o raio de explosão das armas delas |
+| every range (+showranges) / construction, jamming (in its list) | todos os alcances / construção, bloqueio |
+| Each shot needs {need} energy in storage; you / its player can store {have} | Cada tiro precisa de {need} de energia armazenada; você só pode / o jogador dela só pode armazenar {have} |
+| Waiting for energy to fire: {have} of {need} | Aguardando energia para disparar: {have} de {need} |
+| Minimap: {look_click} / Look there / Order the selection there (the controls reference) | Minimapa: {look_click} / Olhar para lá / Dar uma ordem à seleção ali |

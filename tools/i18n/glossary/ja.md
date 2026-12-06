@@ -756,3 +756,19 @@ word for word (the English words are matched as well).
 | DEVELOPMENT / QUALITY ASSURANCE / VOICE (the credits' roles) | 開発 / 品質保証 / 音声 |
 | Level {level} · {rank} (the level first) | レベル{level} · {rank} |
 | SKIP THE INTRO / on-screen keyboard (Steam's) | イントロをスキップ / スクリーンキーボード |
+
+## The computer players' bonus, TA's +showranges, shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power at the same prices) is ボーナス,
+as the adjacency bonus (隣接ボーナス). {level} {bonus} and {level} ×{n} stay as in English (ハード +50% ×2; the
+code joins the list with ", "). +showranges's "every range" is すべての範囲 (as the ranges help's 範囲); the blast
+round the pointer is 爆風範囲.
+
+| English | 日本語 |
+|---|---|
+| BONUS (the row under DIFFICULTY) / COMPUTER BONUS · {who} / Computer bonus: {who} | ボーナス / コンピューターボーナス · {who} / コンピューターボーナス：{who} |
+| this much more (the chosen percentage) / at the same prices / its storage (unchanged) | 選んだ割合だけ / 同じコストのまま / 貯蔵上限 |
+| every range: weapons, construction, sight, radar, sonar, jamming / Blast {range} | すべての範囲：武装、建設、視界、レーダー、ソナー、妨害 / 爆風範囲 {range} |
+| Minimap: {look_click} / Look there / Order the selection there (controls) | ミニマップ：{look_click} / その場所にカメラを移動 / 選択中のユニットにその場所への命令を出す |
+| Each shot needs {need} energy in storage; you / its player can store {have} | 1発ごとにエネルギー{need}の貯蔵が必要ですが、（所有プレイヤーが）貯蔵できるのは{have}までです |
+| Waiting for energy to fire: {have} of {need} | エネルギー不足で射撃待ち：{have}/{need} |

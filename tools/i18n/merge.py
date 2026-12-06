@@ -17,6 +17,10 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from split import ROOT, quote  # noqa: E402
 
+# The language's own name (Русский, 日本語) printed on a Windows console that is not UTF-8.
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
 code, name = sys.argv[1], sys.argv[2]
 template = open(os.path.join(ROOT, 'lang', 'template.toml'), encoding='utf-8').read()
 keys = list(tomllib.loads(template)['strings'].keys())

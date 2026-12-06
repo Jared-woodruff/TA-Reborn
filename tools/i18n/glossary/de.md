@@ -907,3 +907,22 @@ ones too, so they hold German words (and English ones players type, fps), lower 
 | SKIP THE INTRO | INTRO ÜBERSPRINGEN |
 | credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | ENTWICKLUNG / QUALITÄTSSICHERUNG / STIMME |
 | Level {level} · {rank} (the level first) | Stufe {level} · {rank} |
+
+## The computer players' bonus, +showranges and a shot dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `result.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`, `hud/companion_map.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power, the same prices) is der
+Bonus (as the mod check's Nachbarschaftsbonus); the row's caption BONUS has five letters beside
+SCHWIERIGKEIT and GEGNER.
+The computer players' bonus is the KI's (KI-BONUS, KI-Bonus). The launcher's tip, about all of them, opens
+its clause after the colon on "Jeder", not "Sie" (it would read as the formal you).
+
+| English | Deutsch |
+|---|---|
+| bonus / BONUS (a seat's row, QUICK BATTLE's row) | Bonus (der Bonus, pl. Boni) / BONUS |
+| COMPUTER BONUS · {who} / Computer bonus: {who} | KI-BONUS · {who} / KI-Bonus: {who} |
+| this much more / faster (the percentage chosen) / at the same prices | entsprechend mehr / schneller / zu denselben Kosten |
+| Blast {range} (a weapon's blast radius, captioned on the map) / the blast of their weapons | Explosion {range} / der Explosionsradius ihrer Waffen |
+| every range (+showranges) / construction, jamming (in its list) | alle Reichweiten / Bau, Störung |
+| Each shot needs {need} energy in storage; you / its player can store {have} | Jeder Schuss braucht {need} gespeicherte Energie (gespeichertes Metall); dein Speicher / der Speicher ihres Spielers fasst nur {have} |
+| Waiting for energy to fire: {have} of {need} | Wartet auf Energie zum Feuern: {have} von {need} |
+| Minimap: {look_click} (the controls reference) / Order the selection there | Minikarte: {look_click} / Der Auswahl dort einen Befehl geben |

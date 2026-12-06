@@ -847,3 +847,16 @@ Notices and dialog lines read for one mod or several: „to, co go wymaga: {mods
 | CAMPAIGN MISSIONS (the Maps library's section) | MISJE KAMPANII |
 | {name} copy {n} (a skin's copy) | {name} (kopia {n}): {name} before {n}, as the editor reads the number back |
 | search keyword lists (a page's, a setting's) | Polish words players type, lower case, space-separated, stems too („optymalizacja optymalizuj”); the English words stay searchable beside them |
+
+## Computer players' bonus, +showranges and shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+| English | Polski |
+|---|---|
+| BONUS (a computer player's caption beside POZIOM and PRZECIWNICY; OFF / +25% / +50% / +100%) | PREMIA (as „premia za sąsiedztwo”) |
+| Computer bonus: {who} / COMPUTER BONUS · {who} ({who}: „Trudny +50% ×2, Normalny +25%”) | Premia SI: {who} / PREMIA SI · {who} (SI as in the players' names „SI (Trudny +50%)”) |
+| this much more / this much faster (the bonus's hint, over its percentages) / at the same prices | o wybrany procent więcej / o tyle samo szybciej / przy tych samych kosztach |
+| Blast {range} (a weapon's blast radius, drawn round the pointer) / the blast of their weapons | Wybuch {range} / promień wybuchu ich broni |
+| Shift (after +showranges) | Shift (po +showranges) |
+| Each shot needs {need} energy in storage; you can store {have} / its player can store {have} | Każdy strzał wymaga {need} energii w magazynach; twoje magazyny mieszczą {have} / magazyny właściciela mieszczą {have} |
+| Waiting for energy to fire: {have} of {need} | Czeka na energię do strzału: {have} z {need} |
+| Minimap: {look_click} (a controls keycap) / Order the selection there | Minimapa: {look_click} / Wydaj tam rozkaz zaznaczonym jednostkom |

@@ -873,3 +873,22 @@ players type (as the earlier lists), lower case.
 | SKIP THE INTRO | PASSER L'INTRO |
 | credits roles DEVELOPMENT / QUALITY ASSURANCE / VOICE | DÉVELOPPEMENT / ASSURANCE QUALITÉ / VOIX |
 | Level {level} · {rank} (the level first) | Niveau {level} · {rank} |
+
+## Le bonus des joueurs ordinateur, +showranges et le tir plus cher que le stockage (`setup.rs`, `menu.rs`, `app.rs`, `result.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`, `hud/companion_map.rs`)
+
+A computer player's bonus (Forged Alliance's AIx: more income and build power, the same prices) is le bonus
+(invariable, as the mod check's bonus d’adjacence); the row's caption BONUS has five letters beside DIFFICULTÉ and ADVERSAIRES. "This much more"
+is worded with the percentage chosen ("augmentent de ce pourcentage", "d'autant plus vite"). Stockpile is
+stock, so a shot's price is "d'énergie stockée", never "en stock". Straight apostrophes and no-break
+spaces, as the game's other strings.
+
+| English | Français |
+|---|---|
+| bonus / BONUS (a seat's row, QUICK BATTLE's row) | bonus (m., invariable) / BONUS |
+| COMPUTER BONUS · {who} / Computer bonus: {who} | BONUS DE L'IA · {who} / Bonus de l'IA : {who} |
+| this much more / faster (the percentage chosen) / at the same prices | augmentent de ce pourcentage / d'autant plus vite / aux mêmes coûts |
+| Blast {range} (a weapon's blast radius, captioned on the map) / the blast of their weapons | Explosion {range} / le rayon d'explosion de leurs armes |
+| every range (+showranges) / construction, jamming (in its list) | toutes les portées / construction, brouillage |
+| Each shot needs {need} energy in storage; you / its player can store {have} | Chaque tir exige {need} d'énergie stockée ; vous ne pouvez / son joueur ne peut en stocker que {have} |
+| Waiting for energy to fire: {have} of {need} | En attente d'énergie pour tirer : {have} sur {need} |
+| Minimap: {look_click} / Look there (the controls reference) | Minicarte : {look_click} / Centrer la vue à cet endroit (as the companion map's "Clic : centrer la vue") |

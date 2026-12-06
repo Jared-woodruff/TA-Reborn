@@ -775,3 +775,16 @@ Notices and dialog lines read for one mod or several: "то, что от нег�
 | CAMPAIGN MISSIONS (the Maps library's section) | МИССИИ КАМПАНИЙ |
 | {name} copy {n} (a skin's copy) | {name} (копия {n}): {name} before {n}, as the editor reads the number back |
 | search keyword lists (a page's, a setting's) | Russian words players type, lower case, space-separated, stems too ("оптимизация оптимизировать", "пк"); the English words stay searchable beside them |
+
+## Computer players' bonus, +showranges and shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+| English | Русский |
+|---|---|
+| BONUS (a computer player's caption beside СЛОЖНОСТЬ and ПРОТИВНИКИ; OFF / +25% / +50% / +100%) | БОНУС (as "бонус соседства") |
+| Computer bonus: {who} / COMPUTER BONUS · {who} ({who}: "Сложный +50% ×2, Обычный +25%") | Бонус ИИ: {who} / БОНУС ИИ · {who} (ИИ as in the players' names "ИИ (Сложный +50%)") |
+| this much more / this much faster (the bonus's hint, over its percentages) / at the same prices | на выбранный процент больше / на столько же быстрее / по тем же ценам |
+| Blast {range} (a weapon's blast radius, drawn round the pointer) / the blast of their weapons | Взрыв {range} / радиус взрыва их оружия |
+| Shift (after +showranges) | Shift (после +showranges) |
+| you can store {have} / its player can store {have} (a shot dearer than storage) | ваши хранилища вмещают {have} / хранилища владельца вмещают {have} |
+| Waiting for energy to fire: {have} of {need} | Ждёт энергии для выстрела: {have} из {need} |
+| Minimap: {look_click} (a controls keycap) / Order the selection there | Мини-карта: {look_click} / Отдать приказ выбранным юнитам в эту точку |

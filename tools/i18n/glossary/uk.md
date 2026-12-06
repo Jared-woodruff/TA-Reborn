@@ -810,3 +810,16 @@ Notices and dialog lines read for one mod or several: "те, що від ньо�
 | CAMPAIGN MISSIONS (the Maps library's section) | МІСІЇ КАМПАНІЙ |
 | {name} copy {n} (a skin's copy) | {name} (копія {n}): {name} before {n}, as the editor reads the number back |
 | search keyword lists (a page's, a setting's) | Ukrainian words players type, lower case, space-separated, stems too ("оптимізація оптимізувати", "пк", колір and кольори); the English words stay searchable beside them |
+
+## Computer players' bonus, +showranges and shots dearer than storage (`setup.rs`, `menu.rs`, `app.rs`, `pages/maps.rs`, `chat.rs`, `controls.rs`, `hud/ranges.rs`, `hud/info.rs`)
+
+| English | Українська |
+|---|---|
+| BONUS (a computer player's caption beside СКЛАДНІСТЬ and СУПРОТИВНИКИ; OFF / +25% / +50% / +100%) | БОНУС (as "бонус сусідства") |
+| Computer bonus: {who} / COMPUTER BONUS · {who} ({who}: "складний +50% ×2, звичайний +25%", the levels lower case) | Бонус ШІ: {who} / БОНУС ШІ · {who} (ШІ as in the players' names "ШІ (складний +50%)") |
+| this much more / this much faster (the bonus's hint, over its percentages) / at the same prices | на вибраний відсоток більше / на стільки ж швидше / за тими самими цінами |
+| Blast {range} (a weapon's blast radius, drawn round the pointer) / the blast of their weapons / jamming | Вибух {range} / радіус вибуху їхньої зброї / глушіння |
+| Shift (after +showranges) | Shift (після +showranges) |
+| you can store {have} / its player can store {have} (a shot dearer than storage) | ваші сховища вміщують {have} / сховища власника вміщують {have} |
+| Waiting for energy to fire: {have} of {need} | Чекає на енергію для пострілу: {have} з {need} (as "Чекає на роботу") |
+| Minimap: {look_click} (a controls keycap) / Order the selection there | Мінікарта: {look_click} / Віддати наказ виділеним юнітам у цю точку |
