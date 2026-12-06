@@ -772,8 +772,9 @@ take up to all 32 bits of a texel.
   `TurnRate` ω runs round a circle of radius v / ω: a Flash at full speed 44 px, a Bear
   147, a Millenium 326. (`TurnRate` is per tick: per second, as some guides have it, a
   Peewee would take half a minute to turn round.) `BrakeRate` is the speed lost a tick
-  slowing down, and the fast tanks brake little: Flash 0.02, Stumpy 0.01, Bulldog 0.008 (a
-  Flash rolls 100 px to a stop), the Bear 0.002.
+  slowing down, for the end of its way or told to stop (TA's units did not stop dead: they
+  rolled on the way they faced as they slowed), and the fast tanks brake little: Flash 0.02,
+  Stumpy 0.01, Bulldog 0.008 (a Flash rolls 100 px to a stop), the Bear 0.002.
 * A builder finishes a unit in `BuildTime / WorkerTime` seconds: up to the Vulcan's and
   Buzzsaw's 88,000 to 190,000 ticks from a single advanced constructor.
 * Factories set `CanMove=1` (they accept rally orders) — immobility is `MaxVelocity=0`.
@@ -877,9 +878,13 @@ take up to all 32 bits of a texel.
   `CORKROG_ROCKET`. The nukes (`NUCLEAR_MISSILE`, `CRBLMSSL`), the EMP and tactical missiles
   (`ARMEMP_WEAPON`, `CORTRON_WEAPON`) and the rockets `ARMTRUCK_ROCKET`, `CORTRUCK_ROCKET`,
   `ARMMSHIP_ROCKET`, `CORMSHIP_ROCKET`, `ARMMH_WEAPON`, `CORMH_WEAPON`, `CORHRK_ROCKET` and
-  `SBMISSILE` say `guidance=1` without it. TA's nukes went to the place their target stood at
-  their launch; TA Reborn sends a stockpiled missile without `tracks` there too
-  (`WeaponType::strikes_a_place`), and the other missiles after their target.
+  `SBMISSILE` say `guidance=1` without it. Those went to the place their target stood at their
+  launch: TA's nukes came down where their target had been, and its manual calls the Merl's and
+  the Diplomat's rockets unguided, effective only against buildings and units standing still (the
+  Spring engine reads them so too: its missiles launched upright look up where their target is in
+  flight only if they say `tracks`). TA Reborn sends every guided missile without `tracks` there,
+  an interceptor aside (`WeaponType::strikes_a_place`; at a unit in flight, where it was in the
+  air), and those with it after their target.
 * Targeting tags: of TA's weapons only the flak (`ARMFLAK_GUN`, `CORFLAK_GUN`, `ARMyork_GUN`,
   `CORSENT_GUN`, `ARMAAS_WEAPON3`, `CORARCH_WEAPON3`) say `toairweapon=1`; the anti-air
   missiles (`ARMKBOT_MISSILE`, `ARMRL_MISSILE`, `ARMTRUCK_MISSILE`, the fighters') are guided

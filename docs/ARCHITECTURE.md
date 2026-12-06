@@ -261,6 +261,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   zigzag a unit steers for its furthest waypoint (four on at most) that it can drive
   straight to, sliding past corners open on one side (`Sim::carrot`, `path::line_slides`),
   down the pass's middle, and standing on a waypoint past the next it goes on from there.
+  With nowhere to go and way still on (told to stop, halted to fight, build or load, at the
+  end of its way) a unit sheds speed at its `BrakeRate` and rolls on the way it faces by what
+  is left, as TA's did, never turning back; blocked, it slides along what is in its way, as on
+  its way, or stops there (`Sim::coast`). A driven unit brakes so too (`Sim::direct_step`).
 * **Scripts** run their threads only when one is ready (most sleep most ticks), and walk
   the piece animations only while something moves. Each unit draws its scripts' random
   numbers from its own generator (seeded from the game's seed and its id), so they run in
@@ -409,14 +413,18 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   or sea unit comes within `KamikazeDistance`; weaponless ones walk to attack targets.
 * **Stockpiles and interception**: `stockpile` weapons (nuclear missiles, anti-nukes) build
   one missile per reload time, paying metal/energy per tick like construction (up to 10 in
-  stock); launches draw from the stock. Sent at a unit, a stockpiled missile that is no
-  interceptor (TA's nukes, its EMP and tactical missiles: none says `tracks`) goes to the ground
-  the unit stands on as it is launched and never follows it, as TA's did: the projectile's target
-  is that place from the launch (`Sim::launch_target`, `WeaponType::strikes_a_place`; the radar
-  path, impact marker and countdown show it). Other missiles sent at a unit follow it, `tracks` or
-  not (TA's vertically launched rockets don't say it either). Interceptors (`interceptor`) fire
-  automatically at enemy `targetable` projectiles headed into their `coverage`; the interceptor
-  chases the missile (`Target::Projectile`) and both break up without the warhead detonating.
+  stock); launches draw from the stock. Sent at a unit, a guided missile that does not say
+  `tracks` and is no interceptor (TA's nukes, its EMP and tactical missiles, and its rockets
+  launched upright: the Merl's, the Diplomat's, the Wombat's, the Nixer's, the Dominator's and the
+  missile ships') goes to the ground the unit stands on as it is launched (a unit in flight: where
+  it is in the air then) and never follows it, as TA's did: the projectile's target is that place
+  from the launch (`Sim::launch_target`, `WeaponType::strikes_a_place`; for a strategic missile
+  the radar path, impact marker and countdown show it). So a rocket truck hits buildings and units
+  standing still, and misses those that move on meanwhile. Missiles that say `tracks` follow their
+  target (TA's anti-air missiles, torpedoes and depth charges, the Krogoth's rockets).
+  Interceptors (`interceptor`) fire automatically at enemy `targetable` projectiles headed into
+  their `coverage`; the interceptor chases the missile (`Target::Projectile`) and both break up
+  without the warhead detonating.
   One of TA's class alone fires from its stock, as TA's anti-nukes do: without a `stockpile` it is
   a mod's range circle (TA: Escalation's `RANGE_*`, `WeaponDef::range_ring`), never fired.
 * **Missile timing**: `flighttime` is a missile's lifetime; on vertically launched missiles
@@ -646,7 +654,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`FRAME_DECAY`), its metal coming back as the work goes (not its energy), and is gone without
   a wreck when nothing is left; one set down and left at nothing goes at once. A factory's unit
   in its yard does not (the factory's to finish or give up; released when the factory is gone,
-  it has its ten seconds from then), nor one a scene or a mission placed unfinished.
+  it has its ten seconds from then), nor one a scene or a mission placed unfinished, nor one a
+  builder has in hand (`Unit::build`: its arm still turning to it, or stepping off the site to
+  come back to it; taken away under it, the builder's order was taken for done).
 * **Unit figures** (`flows.rs`): what a unit makes and uses a second now (`Sim::unit_flows`: its
   production, the wind's and the tide's share, the metal under an extractor, upkeep while it
   is on, cloaking, and what its build job draws at full pace; `Sim::type_flows` for a type put

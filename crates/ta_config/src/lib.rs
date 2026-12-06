@@ -278,7 +278,15 @@ pub const RECORD_VERSION: u32 = 47;
 /// their energy income as well as their metal's, and keep their power up with what their army
 /// costs in energy (TA: Escalation's tier 3 labs and advanced fusions had drained their power for
 /// many minutes).
-pub const SIMULATION_VERSION: u32 = 123;
+/// 124: a unit with nowhere to go and way still on (told to stop, halted to fight, build or load,
+/// at the end of its way) rolls on the way it faces as it sheds speed at its brake rate (it stopped
+/// dead, its speed run down standing still); a guided missile that does not say `tracks` (no
+/// interceptor or torpedo), stockpiled or not, sent at a unit goes to where the unit was at its
+/// launch, the ground under it or its place in the air (TA's rockets launched upright, the Merl's,
+/// the Diplomat's and others', followed their targets wherever they went); a frame a builder has
+/// in hand does not un-build for want of work (taken away as its builder came back to it, its
+/// order was taken for done).
+pub const SIMULATION_VERSION: u32 = 124;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

@@ -681,6 +681,36 @@ fn frames_set_down_and_left_go_while_placed_ones_and_tended_ones_stay() {
     assert!(sim.unit(placed).is_some(), "placed unfinished and never worked on: it stays");
 }
 
+/// A frame its builder has in hand stays however long the builder takes to put work into it: a
+/// builder slow on its feet, sent to build where it stands, sets the frame down round itself and
+/// steps off it (`Sim::step_aside`), which takes it longer than the while; the frame is still
+/// there when it gets to work, and is finished. (Taken away under it, the builder's order was
+/// taken for done and the building never built.)
+#[test]
+fn a_frame_its_builder_has_in_hand_stays_while_it_steps_off_the_site() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=300; CanMove=1; MaxVelocity=0.2; Acceleration=0.05; BrakeRate=0.05; TurnRate=2000; BuildDistance=128; FootprintX=1; FootprintZ=1;"),
+        unit("HALL", "BuildTime=300; BuildCostMetal=10; BuildCostEnergy=10; FootprintX=8; FootprintZ=8;"),
+    ]);
+    let mut sim = sim_of(with_menu(data, "BUILDER", &["HALL"]), 2);
+    for player in &mut sim.players { player.endless = true; }
+    let hall = sim.types.id("HALL").unwrap();
+    let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    let site = sim.snap_to_grid(hall, FxVec3::from_ints(400, 60, 400));
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Build { type_id: hall, pos: site }, queue: false }]);
+    let mut first_work = None;
+    for tick in 0..60 * 30 {
+        sim.step(&[]);
+        if first_work.is_none() && sim.units().any(|u| u.type_id == hall && u.build_work > 0) {
+            first_work = Some(tick);
+        }
+        if sim.unit(builder).unwrap().orders.is_empty() { break; }
+    }
+    let first_work = first_work.expect("the builder gets to work on it");
+    assert!(first_work > super::FRAME_GRACE, "it was longer than the while stepping off the site: {first_work} ticks");
+    assert!(sim.units().any(|u| u.type_id == hall && u.is_complete()), "and the building is finished");
+}
+
 /// Taking one of its own units apart goes at TA's pace, by the unit's metal as a wreck's: a metal
 /// maker, which costs no metal, at once; a unit of 100 metal in twenty times that in worker time
 /// (a 300-worker builder: about seven seconds).
