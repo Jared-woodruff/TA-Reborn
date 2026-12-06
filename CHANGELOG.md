@@ -64,6 +64,20 @@
 - Air Repair Pads show their nanolathe spray while they mend an aircraft on their deck (issue
   #189), from the two beams TA's pad scripts name for it, by turns; the spray stops once the
   aircraft is mended or the pad is switched off.
+- TA: Escalation's computer players build up their economy and their army as its units allow,
+  from a player's report that its hard computer players scaled up too slowly to be a challenge.
+  They took its floating wind generator, which needs water, for a land plant: with no site for it
+  on dry land, the Commander's opening put up no power. Now the next best plant goes up where the
+  best finds no room, and likewise the next advanced or tier 3 factory. A factory on dry land no
+  longer makes the floating amphibians (the Croc, the Seal, the Gimp) that could never leave its
+  yard, which had kept Core's advanced kbot lab waiting for good on river maps. Once an advanced
+  factory stands, the factories they add as their income grows are advanced ones (they had stood
+  up to nine basic factories beside one or two advanced labs by forty minutes); builders help the
+  higher tier's factories first; metal makers are chosen by the energy they take from the store;
+  and a tier 3 lab's own army is no longer taken for experimentals, which come two at a time.
+  Over thirty forty-minute battles on five maps, the hard computer players field a third more
+  army by cost and twice the tier 2 units. Base TA's and the Supreme Commander factions' computer
+  players play much as before.
 
 ## 1.1.1 — 2026-12-02
 

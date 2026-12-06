@@ -130,7 +130,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 131: simulation 125, a computer player's seat carries its bonus (`SlotKind::Ai::bonus`: its
 /// income and build power so much more).
 /// 132: simulation 126, gunships strafe round what they fire on, repair pads' nano spray.
-pub const PROTOCOL: u32 = 132;
+/// 133: simulation 127, the computer players' footing and growth on a mod's tiers.
+pub const PROTOCOL: u32 = 133;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
