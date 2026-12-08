@@ -223,8 +223,9 @@ pub struct Ambient {
     pub(super) last_dust: rustc_hash::FxHashMap<UnitId, f32>,
     pub(super) last_vapour: rustc_hash::FxHashMap<UnitId, Vec3>,
     pub(super) track_sprite: Option<SpriteId>,
-    /// The footprint pictures, by the proportions of the sole each draws (see [`FOOT_SHAPES`]).
-    pub(super) foot_sprites: Vec<(f32, SpriteId)>,
+    /// The footprint pictures, by the proportions of the sole each draws (see [`FOOT_SHAPES`]) and
+    /// whether it is round (an oval) or a rectangle.
+    pub(super) foot_sprites: Vec<(f32, bool, SpriteId)>,
     /// Where in the cycle of showers the world starts (0..1, from the game seed).
     pub(super) rain_phase: f32,
     /// The next lightning strike (game time), and the bolt on screen: its points and when
@@ -363,11 +364,13 @@ pub(super) fn foot_size(shape: f32) -> (u32, u32) {
     (FOOT_TEXELS, (sole * shape + 2.0 * FOOT_MARGIN).round() as u32)
 }
 
-/// The picture whose sole is nearest `shape` (length against width) among `sprites`, and the
-/// world units across a texel when its sole is `width` wide.
-pub(super) fn foot_sprite_for(sprites: &[(f32, SpriteId)], shape: f32, width: f32) -> Option<(SpriteId, f32)> {
-    let nearest = sprites.iter().min_by(|a, b| (a.0 / shape).ln().abs().total_cmp(&(b.0 / shape).ln().abs()))?;
-    Some((nearest.1, width / (FOOT_TEXELS as f32 - 2.0 * FOOT_MARGIN)))
+/// The picture whose sole is nearest `shape` (length against width) among `sprites` of a round
+/// sole's (an oval) where `round`, else of a rectangle's (any where there are none of those), and
+/// the world units across a texel when its sole is `width` wide.
+pub(super) fn foot_sprite_for(sprites: &[(f32, bool, SpriteId)], shape: f32, round: bool, width: f32) -> Option<(SpriteId, f32)> {
+    let alike = sprites.iter().any(|s| s.1 == round);
+    let nearest = sprites.iter().filter(|s| s.1 == round || !alike).min_by(|a, b| (a.0 / shape).ln().abs().total_cmp(&(b.0 / shape).ln().abs()))?;
+    Some((nearest.2, width / (FOOT_TEXELS as f32 - 2.0 * FOOT_MARGIN)))
 }
 
 /// A walker steps this far for each cell of its footprint's lesser side (world units): a Peewee
@@ -410,7 +413,7 @@ impl Gait {
         let feet: Vec<Vec<Pad>> = match measured {
             Some(feet) => feet.iter().map(|f| f.pads.clone()).collect(),
             // (Feet not known: a pair of squarish ones, left and right.)
-            None => [1.0, -1.0].iter().map(|side| vec![Pad { at: [size * 3.5 * side, 0.0], size: [size * 3.0, size * 4.0] }]).collect(),
+            None => [1.0, -1.0].iter().map(|side| vec![Pad { at: [size * 3.5 * side, 0.0], size: [size * 3.0, size * 4.0], round: false }]).collect(),
         };
         // How long a foot's print is: from the heel of its rearmost pad to the toe of its foremost.
         let length = |f: &[Pad]| {
@@ -432,25 +435,33 @@ fn class_footprint(sim: &Sim, t: &ta_sim::UnitType) -> Option<(u32, u32)> {
 
 /// Footprint sprite `w` x `h` texels: the sole of a walker's foot pressed into the ground, a
 /// rectangle with rounded corners (the toe, towards v = 1 where the decal's rotation faces, a
-/// little rounder than the heel), pressed deepest along its rim and a little less in the middle,
-/// crossed by a few faint lines of tread when it is long; black at a low opacity, so it darkens
-/// the ground in the ground's own colour, with a soft edge a texel wide.
-pub(super) fn foot_pixels(w: u32, h: u32) -> Vec<u8> {
+/// little rounder than the heel), or an oval where the sole is `round` (a disc's, Forged
+/// Alliance's Galactic Colossus's), pressed deepest along its rim and a little less in the middle,
+/// a boot crossed by a few faint lines of tread when it is long; black at a low opacity, so it
+/// darkens the ground in the ground's own colour, with a soft edge a texel wide.
+pub(super) fn foot_pixels(w: u32, h: u32, round: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity((w * h * 4) as usize);
     let (half_w, half_h) = (w as f32 * 0.5 - FOOT_MARGIN, h as f32 * 0.5 - FOOT_MARGIN);
     let width = 2.0 * half_w;
     let shape = half_h / half_w;
     // (A boot's tread: lines across it, as far apart as a fifth of the sole's width, on a sole
     // clearly longer than it is wide.)
-    let lines = smoothstep(1.2, 1.8, shape);
+    let lines = if round { 0.0 } else { smoothstep(1.2, 1.8, shape) };
     for y in 0..h {
         for x in 0..w {
             let (px, py) = (x as f32 + 0.5 - w as f32 * 0.5, y as f32 + 0.5 - h as f32 * 0.5);
-            let toe = ((py + half_h) / (2.0 * half_h)).clamp(0.0, 1.0);
-            let radius = width * (0.12 + 0.1 * toe);
-            let (qx, qy) = (px.abs() - (half_w - radius), py.abs() - (half_h - radius));
-            // How far inside the sole's edge (negative: outside).
-            let inside = -((qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius);
+            // How far inside the sole's edge (negative: outside): the oval's by its equation over
+            // its slope (near enough by the edge, where it counts), else the rounded rectangle's.
+            let inside = if round {
+                let f = (px / half_w).powi(2) + (py / half_h).powi(2) - 1.0;
+                let slope = 2.0 * ((px / (half_w * half_w)).powi(2) + (py / (half_h * half_h)).powi(2)).sqrt();
+                -f / slope.max(1e-6)
+            } else {
+                let toe = ((py + half_h) / (2.0 * half_h)).clamp(0.0, 1.0);
+                let radius = width * (0.12 + 0.1 * toe);
+                let (qx, qy) = (px.abs() - (half_w - radius), py.abs() - (half_h - radius));
+                -((qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius)
+            };
             let body = smoothstep(-0.9, 1.6, inside);
             let rim = 1.0 - smoothstep(0.0, 3.5, inside);
             let along = (py + half_h) / (width * 0.2);
@@ -1150,7 +1161,7 @@ impl Effects {
                                 let depth = 0.85 + 0.3 * self.rand();
                                 // (A little bigger than the sole: it presses the ground beyond itself.)
                                 let (width, length) = (pad.size[0] * FOOT_PRESS, pad.size[1] * FOOT_PRESS);
-                                if let Some((sprite, scale)) = foot_sprite_for(&self.ambient.foot_sprites, length / width, width) {
+                                if let Some((sprite, scale)) = foot_sprite_for(&self.ambient.foot_sprites, length / width, pad.round, width) {
                                     new_tracks.push(Track { pos: Vec3::new(at.x, ground, at.z), rotation: (-d.x).atan2(d.z), scale, born: now, sprite, depth });
                                 }
                                 // A little dust where the foot came down, on dry worlds.
@@ -1326,7 +1337,7 @@ mod visual_tests {
     fn a_footprint_is_a_rounded_rectangle_not_an_oval() {
         for shape in FOOT_SHAPES {
             let (w, h) = foot_size(shape);
-            let px = foot_pixels(w, h);
+            let px = foot_pixels(w, h, false);
             let middle = print_alpha(&px, w, w / 2, h / 2);
             assert!(middle > 40 && middle < 120, "a light press in the middle: {middle}");
             // The soft edge lies in the margin, and the corners of the sole, a rectangle's, are
@@ -1353,18 +1364,44 @@ mod visual_tests {
         }
     }
 
+    /// A round sole's print is an oval: its picture's corners empty where a rectangle's are pressed,
+    /// pressed to its margin across the middle and along it, deepest along its rim, no tread.
+    #[test]
+    fn a_round_sole_leaves_an_oval() {
+        for shape in FOOT_SHAPES {
+            let (w, h) = foot_size(shape);
+            let (px, boxed) = (foot_pixels(w, h, true), foot_pixels(w, h, false));
+            let middle = print_alpha(&px, w, w / 2, h / 2);
+            assert!(middle > 40 && middle < 120, "{shape}: a light press in the middle: {middle}");
+            for (x, y) in [(3, 3), (w - 4, 3), (3, h - 4), (w - 4, h - 4)] {
+                assert!(print_alpha(&px, w, x, y) < 10 && print_alpha(&boxed, w, x, y) > 30, "{shape}: the corner at {x},{y}: {} against the rectangle's {}", print_alpha(&px, w, x, y), print_alpha(&boxed, w, x, y));
+            }
+            let pressed = |at: &dyn Fn(u32) -> (u32, u32), n: u32| (0..n).filter(|&k| { let (x, y) = at(k); print_alpha(&px, w, x, y) as f32 > middle as f32 * 0.5 }).count() as u32;
+            assert!(pressed(&|x| (x, h / 2), w) >= w - 5, "{shape}: across the middle");
+            assert!(pressed(&|y| (w / 2, y), h) >= h - 5, "{shape}: along the middle");
+            assert!(print_alpha(&px, w, 3, h / 2) > middle, "{shape}: pressed deepest along its rim");
+            for y in [h / 3, h / 2, h - 5] {
+                assert_eq!(print_alpha(&px, w, 4, y), print_alpha(&px, w, w - 5, y), "left and right alike");
+            }
+        }
+    }
+
     #[test]
     fn a_sole_is_drawn_with_the_picture_nearest_its_proportions() {
-        let sprites = [(1.0, SpriteId(1)), (2.0, SpriteId(2)), (3.0, SpriteId(3))];
-        let pick = |shape: f32| foot_sprite_for(&sprites, shape, 8.7).map(|p| p.0);
+        let sprites = [(1.0, false, SpriteId(1)), (2.0, false, SpriteId(2)), (3.0, false, SpriteId(3)), (1.0, true, SpriteId(11)), (2.0, true, SpriteId(12))];
+        let pick = |shape: f32| foot_sprite_for(&sprites, shape, false, 8.7).map(|p| p.0);
         assert_eq!(pick(0.9), Some(SpriteId(1)));
         assert_eq!(pick(1.3), Some(SpriteId(1)));
         assert_eq!(pick(1.5), Some(SpriteId(2)));
         assert_eq!(pick(2.4), Some(SpriteId(2)));
         assert_eq!(pick(2.6), Some(SpriteId(3)));
+        // A round sole's an oval's, the nearest of those.
+        assert_eq!(foot_sprite_for(&sprites, 1.2, true, 8.7).map(|p| p.0), Some(SpriteId(11)));
+        assert_eq!(foot_sprite_for(&sprites, 2.6, true, 8.7).map(|p| p.0), Some(SpriteId(12)));
+        assert_eq!(foot_sprite_for(&sprites[..3], 1.2, true, 8.7).map(|p| p.0), Some(SpriteId(1)), "a rectangle's where there are no ovals");
         // The sole 8.7 units wide covers the picture's 29 texels across: 0.3 a texel.
-        assert!((foot_sprite_for(&sprites, 1.0, 8.7).unwrap().1 - 0.3).abs() < 1e-5);
-        assert!(foot_sprite_for(&[], 1.0, 8.7).is_none());
+        assert!((foot_sprite_for(&sprites, 1.0, false, 8.7).unwrap().1 - 0.3).abs() < 1e-5);
+        assert!(foot_sprite_for(&[], 1.0, false, 8.7).is_none());
         // A picture's length follows its proportions, its width is the same.
         let sizes: Vec<(u32, u32)> = FOOT_SHAPES.iter().map(|&s| foot_size(s)).collect();
         assert!(sizes.iter().all(|s| s.0 == FOOT_TEXELS) && sizes.windows(2).all(|w| w[0].1 < w[1].1));
@@ -1372,7 +1409,7 @@ mod visual_tests {
     }
 
     fn foot(across: f32, w: f32, l: f32) -> crate::scene::Foot {
-        crate::scene::Foot { pads: vec![crate::scene::Pad { at: [across, 0.0], size: [w, l] }] }
+        crate::scene::Foot { pads: vec![crate::scene::Pad { at: [across, 0.0], size: [w, l], round: false }] }
     }
 
     /// How long a foot's print is, heel to toe (world units).
@@ -1388,7 +1425,7 @@ mod visual_tests {
         // TA's Commander (2 x 2): its own feet, 7.4 x 6.9, a step every 22 units as before.
         let com = Gait::of(Some(&[foot(4.8, 7.4, 6.9), foot(-4.8, 7.4, 6.9)]), (2, 2), Some((2, 2)));
         assert!(com.measured);
-        assert_eq!(com.feet, vec![vec![Pad { at: [4.8, 0.0], size: [7.4, 6.9] }], vec![Pad { at: [-4.8, 0.0], size: [7.4, 6.9] }]]);
+        assert_eq!(com.feet, vec![vec![Pad { at: [4.8, 0.0], size: [7.4, 6.9], round: false }], vec![Pad { at: [-4.8, 0.0], size: [7.4, 6.9], round: false }]]);
         assert_eq!(com.stride, 22.0);
         // TA's own walkers keep their steps (a cell's 11 units): the longest prints for their
         // footprints, a Core Spy's 30.2 on 2 x 2 and a Krogoth's 41.5 on 3 x 3, fit between two
@@ -1398,7 +1435,7 @@ mod visual_tests {
             assert!(gait.measured && gait.stride == 11.0 * cells as f32, "{gait:?}");
         }
         // A foot of a heel and toes (the Krogoth's, as two pads): both come down at once.
-        let heel_and_toes = crate::scene::Foot { pads: vec![Pad { at: [7.0, -12.0], size: [11.0, 14.0] }, Pad { at: [7.0, 14.0], size: [11.0, 10.0] }] };
+        let heel_and_toes = crate::scene::Foot { pads: vec![Pad { at: [7.0, -12.0], size: [11.0, 14.0], round: false }, Pad { at: [7.0, 14.0], size: [11.0, 10.0], round: false }] };
         let gait = Gait::of(Some(&[heel_and_toes.clone(), foot(-7.0, 11.0, 38.0)]), (3, 3), None);
         assert!(gait.measured && gait.feet[0].len() == 2);
         assert!((print_length(&gait.feet[0]) - 38.0 * FOOT_PRESS).abs() < 1e-3);
@@ -1410,7 +1447,7 @@ mod visual_tests {
         // TA: Escalation's Commander as it was measured with its plate (one sole 108 units square
         // on a 2 x 2 footprint): no foot of its; a pair of 6 x 8 from its footprint, 7 either side
         // (as for a walker whose feet are not known), a step every 22.
-        let pair = vec![vec![Pad { at: [7.0, 0.0], size: [6.0, 8.0] }], vec![Pad { at: [-7.0, 0.0], size: [6.0, 8.0] }]];
+        let pair = vec![vec![Pad { at: [7.0, 0.0], size: [6.0, 8.0], round: false }], vec![Pad { at: [-7.0, 0.0], size: [6.0, 8.0], round: false }]];
         let plate = Gait::of(Some(&[foot(0.0, 108.3, 108.3)]), (2, 2), Some((2, 2)));
         assert!(!plate.measured);
         assert_eq!((&plate.feet, plate.stride), (&pair, 22.0));
@@ -1428,7 +1465,7 @@ mod visual_tests {
         assert!(Gait::of(Some(&[foot(12.7, 18.7, 62.7), foot(-13.7, 19.5, 62.4)]), (6, 6), Some((6, 6))).measured);
         // A 4 x 4 walker's pair, from its footprint: 12 x 16, 14 either side; steps of 44.
         let big = Gait::of(None, (4, 6), None);
-        assert_eq!(big.feet[0], vec![Pad { at: [14.0, 0.0], size: [12.0, 16.0] }]);
+        assert_eq!(big.feet[0], vec![Pad { at: [14.0, 0.0], size: [12.0, 16.0], round: false }]);
         assert_eq!(big.stride, 44.0);
     }
 

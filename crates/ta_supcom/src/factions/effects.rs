@@ -497,9 +497,14 @@ pub fn model_name(projectile: &str) -> String {
     projectile.trim_end_matches("_proj.bp").rsplit('/').next().unwrap_or(projectile).to_ascii_lowercase()
 }
 
-/// The mesh of a projectile's blueprint (`projectiles/<name>/<name>_lod0.scm`).
-fn mesh_path(projectile: &str) -> String {
-    format!("{}_lod0.scm", projectile.trim_end_matches("_proj.bp"))
+/// The mesh and paint a projectile is drawn with, `shot` its blueprint at `projectile`: its first
+/// level of detail as the blueprint names it (`Display.Mesh.LODs`, `Display.MeshBlueprint`), its
+/// own files where it names none (`projectiles/<name>/<name>_lod0.scm`, `_albedo.dds`...). None
+/// where it is drawn with no mesh.
+fn projectile_lod(projectile: &str, shot: Option<&crate::projectile::ProjectileBlueprint>) -> Option<crate::unit::Lod> {
+    let own = projectile.trim_end_matches("_proj.bp").to_ascii_lowercase();
+    let display = shot.and_then(|s| s.table.get_ci("Display")).and_then(crate::lua::Value::table);
+    crate::unit::display_of(own, display).lods.into_iter().next()
 }
 
 /// An effect of `body` for `side`, named after `stem` and `what` (`UEF_TDFGAUSS01_HIT`): the name
@@ -559,7 +564,8 @@ pub fn make(files: &Files, units: &[UnitBlueprint]) -> Result<Made> {
             let mut look = look;
             if let Some((path, _)) = &shot
                 && drawn_as_a_model(w)
-                && files.read(&mesh_path(path))?.is_some()
+                && let Some(lod) = projectile_lod(path, w.shot.as_ref())
+                && files.read(&lod.mesh)?.is_some()
             {
                 look.model = Some(model_name(path));
                 models.insert(path.clone());
@@ -710,8 +716,8 @@ fn glowing_mesh(files: &Files, w: &WeaponBlueprint, pictures: &mut Pictures) -> 
     if !shader(shot).to_ascii_lowercase().contains("glow") {
         return Ok(None);
     }
-    let albedo = format!("{}_albedo.dds", shot.path.trim_end_matches("_proj.bp"));
-    let Some(p) = pictures.picture(files, &albedo)? else { return Ok(None) };
+    let Some(lod) = projectile_lod(&shot.path, Some(shot)) else { return Ok(None) };
+    let Some(p) = pictures.picture(files, &lod.albedo)? else { return Ok(None) };
     let c = linear(p.colour);
     let peak = c[0].max(c[1]).max(c[2]);
     Ok((peak > 1e-3).then(|| c.map(|v| v / peak)))
@@ -767,19 +773,20 @@ fn brightest_glow(files: &Files, trails: &[String], cache: &mut BTreeMap<String,
 pub type ModFiles = Vec<(String, Vec<u8>)>;
 
 /// A projectile's model, its surface and its paint (`objects3d/<name>.3do`, `.surface`,
-/// `textures/supcom/<name>_*.dds`), made of its mesh as a unit's is (`model::convert`), at its
-/// blueprint's scale; its paint glowing where Forged Alliance's shader lights it so (a glowing
-/// mesh's). None where its mesh does not read.
+/// `textures/supcom/<name>_*.dds`), made of the mesh and paint its blueprint draws it with
+/// ([`projectile_lod`]) as a unit's are (`model::convert`), at its blueprint's scale; its paint
+/// glowing where Forged Alliance's shader lights it so (a glowing mesh's). None where its mesh
+/// does not read.
 pub fn projectile_model(files: &Files, path: &str, shot: &crate::projectile::ProjectileBlueprint) -> Result<Option<ModFiles>> {
-    let Some(bytes) = files.read(&mesh_path(path))? else { return Ok(None) };
+    let Some(lod) = projectile_lod(path, Some(shot)) else { return Ok(None) };
+    let Some(bytes) = files.read(&lod.mesh)? else { return Ok(None) };
     let Ok(mesh) = crate::scm::parse(&bytes) else { return Ok(None) };
     let name = model_name(path);
-    let stem = path.trim_end_matches("_proj.bp");
     let scale = shot.table.path(&["Display"]).and_then(|d| d.get_ci("UniformScale")).and_then(crate::lua::Value::num).filter(|s| *s > 0.0).unwrap_or(0.1);
     let glows = shader(shot).to_ascii_lowercase().contains("glow");
     let mut paint: Vec<(String, Vec<u8>)> = Vec::new();
-    for (kind, file, plain) in [("albedo", "albedo", textures::PLAIN_ALBEDO), ("specteam", "specteam", textures::PLAIN_SPECULAR), ("normals", "normalsts", textures::PLAIN_NORMALS)] {
-        let source = files.read(&format!("{stem}_{file}.dds"))?;
+    for (kind, file, plain) in [("albedo", &lod.albedo, textures::PLAIN_ALBEDO), ("specteam", &lod.specular, textures::PLAIN_SPECULAR), ("normals", &lod.normals, textures::PLAIN_NORMALS)] {
+        let source = files.read(file)?;
         let bytes = match (&source, kind) {
             // (A glowing mesh's paint glows all over: its specular map's blue.)
             (_, "specteam") if glows => textures::plain([0, 64, 255, 0]),
@@ -814,6 +821,32 @@ mod tests {
             high_fidelity: true,
             curves: curves.iter().map(|(n, keys)| (n.to_string(), fx::Curve { range: 1.0, keys: keys.to_vec() })).collect(),
         }
+    }
+
+    /// A projectile is drawn with the mesh and paint its blueprint names, as the game draws it:
+    /// the Flapjack's missile (TIFMissileCruise03) with TIFMissileCruise01's, half the length of
+    /// the mesh left in its own folder, the textures it names none of its own; one naming none
+    /// with its own files; one naming another's mesh blueprint with that one's.
+    #[test]
+    fn a_projectile_is_drawn_with_the_mesh_its_blueprint_names() {
+        let lod = |path: &str, display: &str| {
+            let shot = crate::projectile::parse(path, &format!("ProjectileBlueprint {{ Categories = {{ 'PROJECTILE' }}, {display} }}")).unwrap();
+            projectile_lod(path, Some(&shot)).unwrap()
+        };
+        let cruise = lod(
+            "projectiles/tifmissilecruise03/tifmissilecruise03_proj.bp",
+            "Display = { UniformScale = 0.2, Mesh = { LODs = { { AlbedoName = '/projectiles/TIFMissileCruise01/TIFMissileCruise01_albedo.dds', \
+             MeshName = '/projectiles/TIFMissileCruise01/TIFMissileCruise01_lod0.scm', ShaderName = 'TMeshAlpha' } } } }",
+        );
+        assert_eq!(cruise.mesh, "projectiles/tifmissilecruise01/tifmissilecruise01_lod0.scm");
+        assert_eq!(cruise.albedo, "projectiles/tifmissilecruise01/tifmissilecruise01_albedo.dds");
+        assert_eq!(cruise.normals, "projectiles/tifmissilecruise03/tifmissilecruise03_normalsts.dds", "its own where it names none");
+        let shell = lod("projectiles/shell/shell_proj.bp", "Display = { UniformScale = 0.1 }");
+        assert_eq!((shell.mesh.as_str(), shell.albedo.as_str()), ("projectiles/shell/shell_lod0.scm", "projectiles/shell/shell_albedo.dds"));
+        let other = lod("projectiles/tifmissilecruise04/tifmissilecruise04_proj.bp", "Display = { MeshBlueprint = '/projectiles/tifmissilecruise01/tifmissilecruise01_mesh.bp' }");
+        assert_eq!(other.mesh, "projectiles/tifmissilecruise01/tifmissilecruise01_lod0.scm");
+        let shot = crate::projectile::parse("projectiles/shell/shell_proj.bp", "ProjectileBlueprint { Categories = { 'PROJECTILE' } }").unwrap();
+        assert_eq!(projectile_lod("projectiles/shell/shell_proj.bp", Some(&shot)).map(|l| l.mesh), Some("projectiles/shell/shell_lod0.scm".to_string()), "no Display: its own");
     }
 
     /// What an emitter is drawn as, by its picture and its blend: a flare glows, smoke painted

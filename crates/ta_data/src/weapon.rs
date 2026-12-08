@@ -127,6 +127,12 @@ pub struct WeaponDef {
     pub flight_time: f64,
     pub twophase: bool,
     pub cruise: bool,
+    /// TA Reborn's (Spring's name for it, `trajectoryheight`): a guided missile flies in an arc,
+    /// steering for a point over its target as high as its distance across from it times this, so
+    /// it climbs, turns over and comes down onto its target from above as the distance closes (the
+    /// Supreme Commander factions' tactical missiles). 0, not given: straight at its target, as all
+    /// of TA's own; at most [`MAX_TRAJECTORY_HEIGHT`].
+    pub trajectory_height: f64,
     pub min_barrel_angle: f64,
     pub unitsonly: bool,
     pub explosion_gaf: String,
@@ -241,6 +247,10 @@ impl WeaponLook {
 /// The widest a beam is drawn (`thickness`, pixels).
 pub const MAX_THICKNESS: f64 = 256.0;
 
+/// The highest a missile's arc is asked for (`trajectoryheight`, of its distance across): four
+/// times as high as it is far, near enough straight up and down.
+pub const MAX_TRAJECTORY_HEIGHT: f64 = 4.0;
+
 /// A colour as Spring writes one (`rgbcolor=1 0.5 0;`): three numbers from 0 to 1, by spaces or
 /// commas; none where it is not three numbers.
 pub fn rgb(value: &str) -> Option<[f32; 3]> {
@@ -334,6 +344,8 @@ impl WeaponDef {
             flight_time: f("flighttime", 0.0),
             twophase: b("twophase"),
             cruise: b("cruise"),
+            // (A negative or unreadable one, none; `max` keeps the number of a NaN.)
+            trajectory_height: f("trajectoryheight", 0.0).max(0.0).min(MAX_TRAJECTORY_HEIGHT),
             min_barrel_angle: f("minbarrelangle", 0.0),
             unitsonly: b("unitsonly"),
             explosion_gaf: st("explosiongaf"),
@@ -434,6 +446,18 @@ mod tests {
         }
         // Without a damage table: none.
         assert_eq!(WeaponDef::from_tdf(&tdf::parse("[W]{range=1;}").sections[0]).damage_against("ARMPW"), 0.0);
+    }
+
+    /// A missile's arc (`trajectoryheight`, TA Reborn's, Spring's name): as written, none where it
+    /// is not given, negative or unreadable, and no higher than four times its distance.
+    #[test]
+    fn a_missiles_arc_is_read_as_written_within_its_bounds() {
+        let read = |keys: &str| WeaponDef::from_tdf(&tdf::parse(&format!("[W] {{ {keys} }}")).sections[0]).trajectory_height;
+        assert_eq!(read("trajectoryheight=0.75;"), 0.75);
+        assert_eq!(read(""), 0.0, "TA's own fly straight at their targets");
+        assert_eq!(read("trajectoryheight=-1;"), 0.0);
+        assert_eq!(read("trajectoryheight=high;"), 0.0);
+        assert_eq!(read("trajectoryheight=9;"), MAX_TRAJECTORY_HEIGHT);
     }
 
     /// TA's `interceptor` and `targetable` as classes: TA's own 1 and 1 match; a mod's anti-nuke

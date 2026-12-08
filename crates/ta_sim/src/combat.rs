@@ -1544,6 +1544,9 @@ impl Sim {
                 Some(atan2(tan, Fx::ONE))
             }
             Trajectory::Dropped => Some(0),
+            // (A missile that flies in an arc leaves at the point over its target it steers for:
+            // `projectiles::lofted_aim`.)
+            Trajectory::Guided if w.loft > Fx::ZERO => Some(atan2(dy + dx * w.loft, dx)),
             _ => Some(atan2(dy, dx)),
         }
     }

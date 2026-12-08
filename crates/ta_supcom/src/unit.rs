@@ -690,7 +690,15 @@ fn weapon(t: &Table) -> WeaponBlueprint {
 }
 
 fn display(id: &str, t: Option<&Table>) -> Display {
-    let own = format!("units/{0}/{0}", id.to_ascii_lowercase());
+    display_of(format!("units/{0}/{0}", id.to_ascii_lowercase()), t)
+}
+
+/// How a blueprint says it is drawn (its `Display`, `t`), `own` the folder and name of its own
+/// files (`units/uel0201/uel0201`, `projectiles/tifmissilecruise03/tifmissilecruise03`): its
+/// levels of detail with the files they name, its own where they name none, as the game reads
+/// them. A projectile drawn with another's mesh names it so: the Flapjack's missile,
+/// TIFMissileCruise03, is TIFMissileCruise01's mesh and paint, not the larger mesh in its folder.
+pub(crate) fn display_of(own: String, t: Option<&Table>) -> Display {
     let Some(t) = t else { return Display { uniform_scale: 1.0, lods: default_lods(&own), ..Display::default() } };
     // A unit drawn with another's mesh names its blueprint (`/Units/URL0101/URL0101_mesh.bp`, a
     // prop's for the walls); `<none>`: nothing drawn (the concrete pads).

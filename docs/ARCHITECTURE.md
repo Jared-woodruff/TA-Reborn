@@ -442,7 +442,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   60° below them (`combat/projectiles.rs`, `cruise_aim`; one under 128 px over the ground climbs
   back to it first): steered straight at the target from the top of the climb they came in a
   few degrees above the ground and went off against the first hill, building or tall unit in
-  front of it, 100 to 500 px short (`tests/nuclear.rs`).
+  front of it, 100 to 500 px short (`tests/nuclear.rs`). A missile that flies in an arc
+  (`trajectoryheight`, TA Reborn's, `WeaponType::loft`) steers for a point over its target as high
+  as its distance across times that (`lofted_aim`), and leaves at it where it is not launched
+  upright (`Sim::launch_pitch`): it climbs, turns over and comes down onto its target from above
+  (the Supreme Commander factions' tactical missiles, `combat/launch_tests.rs`).
   A missile's speed goes from its `startvelocity` by its `weaponacceleration` towards its
   `weaponvelocity` and stops there (`WeaponType::speed_after`, `speed_limit`): TA's gather speed
   up to their top speed; one launched faster than its top speed is never pulled down to it, and
@@ -2334,7 +2338,10 @@ body they are upgraded to, nor faces lying flat on the ground in a piece with no
 it, plates: the same Commanders' 108-unit `flip`, measured as their one foot, left a black band
 behind them), and every stride the next foot comes down where it stands under
 the walker, drawn as the rounded rectangle its sole is (a picture of the nearest of nine
-proportions, `effects_ambient::FOOT_SHAPES`, its width the sole's), turned the way the step goes.
+proportions, `effects_ambient::FOOT_SHAPES`, its width the sole's), or an oval where the sole is
+round (`feet::round`: an outline of eight corners or more that leaves its rectangle's corners
+clear and covers about as much of it as a disc does, the Galactic Colossus' discs; TA's faceted
+boots, pentagons, diamonds and hexagons, stay rectangles), turned the way the step goes.
 A walker's gait (`effects_ambient::Gait`) keeps its prints to soles it could stand on (twice its
 footprint either way at most, TA: Enhanced's units, which name no footprint, measured against
 their movement class's; else a pair from its footprint), and lengthens its step where a foot's

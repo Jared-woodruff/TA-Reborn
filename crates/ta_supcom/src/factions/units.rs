@@ -459,10 +459,34 @@ pub fn flight_time(range: i64, speed: i64, start: i64, acceleration: i64) -> i64
 }
 
 /// Whether its missiles leave their tube upright (`vlaunch`): a launcher's stored missiles (the
-/// nukes, the tactical missiles) and the anti-nukes', as TA's strategic missiles and anti-nukes.
+/// nukes, the tactical missiles) and the anti-nukes', as TA's strategic missiles and anti-nukes;
+/// and every other tactical missile ([`lofted`]: the missile trucks', the cruisers', the
+/// submarines'), out of a launcher raised for it or a hatch in a deck, as TA's missile trucks' and
+/// ships' rockets (`ARMTRUCK_ROCKET`, `ARMMSHIP_ROCKET`). (Sent off straight at its target, a
+/// missile truck's left its raised launcher level.)
 pub fn launched_upright(w: &WeaponBlueprint) -> bool {
-    stockpiled(w) && matches!(kind(w), Kind::Missile | Kind::Nuke | Kind::AntiMissile)
+    stockpiled(w) && matches!(kind(w), Kind::Missile | Kind::Nuke | Kind::AntiMissile) || lofted(w)
 }
+
+/// Whether its missiles fly in an arc (TA Reborn's `trajectoryheight`, [`LOFT`]): a tactical missile
+/// its launcher does not store (`TACTICAL MISSILE`, not `CountedProjectile`: the missile trucks',
+/// the cruisers', the submarines'). Forged Alliance's leave their launchers along them at a
+/// crawl, turning a few degrees a second, and come down steeply onto their targets as they near
+/// them (their projectiles' scripts turn them faster and faster, `SetTurnRateByDist`): up out of
+/// the launcher, over in a high arc and down onto the target.
+pub fn lofted(w: &WeaponBlueprint) -> bool {
+    kind(w) == Kind::Missile && !stockpiled(w) && w.shot.as_ref().is_some_and(|s| s.tactical_missile())
+}
+
+/// How high an arc a tactical missile flies ([`lofted`]: TA Reborn's `trajectoryheight`), of its
+/// distance across: steering for a point over its target as high as its target is far, it tops
+/// out some two fifths as high as its target is far and comes down at 75° to 80°, about as high
+/// as TA's own missile trucks' rockets climb at their range (a Merl's some 600 px).
+const LOFT: &str = "1";
+
+/// How long a tactical missile that flies in an arc climbs straight up out of its launcher before
+/// it turns over (seconds, TA's `weapontimer`): some 70 px, clear of its launcher and its unit.
+const LOFT_CLIMB: &str = "0.5";
 
 /// The least speed a missile leaves its tube upright at (px a second): it arms on its third
 /// tick, by when it has risen 12 px over the ground at this speed, so it never goes off in its
@@ -631,6 +655,15 @@ pub fn weapon_section_sounding(u: &UnitBlueprint, w: &WeaponBlueprint, name: &st
                 if !strategic && shot.is_some_and(|s| s.tracks) {
                     put("tracks", "1".into());
                 }
+            } else if lofted(w) {
+                // A missile truck's, a cruiser's: up out of its launcher, over in an arc and down
+                // onto what it is sent at, homing on it. (Half a turn a second, as the stored
+                // missiles turn: slower, sent at a target near its least range, it circled over it.)
+                put("weapontimer", LOFT_CLIMB.into());
+                put("trajectoryheight", LOFT.into());
+                put("tracks", "1".into());
+                let turn = shot.map(|s| (s.turn_rate * 65536.0 / 360.0).round() as i64).unwrap_or(0);
+                put("turnrate", turn.max(CRUISE_TURN).to_string());
             } else {
                 put("tracks", "1".into());
                 // (A missile defence turns as TA's anti-nukes do, half a turn a second at least:
@@ -1889,6 +1922,44 @@ mod tests {
             assert_eq!(value(&section, key), [want], "{key} in {section}");
         }
         assert!(value(&section, "minbarrelangle").is_empty(), "its least range is not TA's");
+        assert!(value(&section, "trajectoryheight").is_empty(), "a stored missile crosses the map level, as TA's strategic missiles");
+    }
+
+    /// A missile truck's tactical missiles, which it does not store (the Flapjack's): out of its
+    /// launcher upright, over in an arc and down onto what it is sent at, homing on it, half a
+    /// turn a second; fired of its own accord, at its rate of fire, as Forged Alliance's are. (Sent
+    /// off straight at its target, one left its raised launcher level.) Another missile, not a
+    /// tactical one, flies as before.
+    #[test]
+    fn a_missile_trucks_missiles_leave_upright_and_fly_in_an_arc() {
+        let truck = UnitBlueprint { id: "UEL0111".into(), faction: Faction::Uef, categories: vec!["MOBILE".into(), "LAND".into()], ..Default::default() };
+        let shot = ProjectileBlueprint { initial_speed: 3.0, max_speed: 12.0, acceleration: 3.0, tracks: true, ..projectile(&["UEF", "PROJECTILE", "TACTICAL", "MISSILE"], 0.0, 0.0, 0.0) };
+        let w = WeaponBlueprint {
+            label: "MissileWeapon".into(),
+            category: "Missile".into(),
+            damage: 400.0,
+            rate_of_fire: 0.2,
+            max_radius: 60.0,
+            min_radius: 5.0,
+            muzzle_velocity: 3.0,
+            shot: Some(shot.clone()),
+            ..Default::default()
+        };
+        assert!(lofted(&w) && launched_upright(&w) && !stockpiled(&w));
+        let section = weapon_section(&truck, &w);
+        for (key, want) in [("vlaunch", "1"), ("weapontimer", LOFT_CLIMB), ("trajectoryheight", LOFT), ("tracks", "1"), ("turnrate", "32768"), ("startvelocity", "120"), ("weaponvelocity", "384"), ("targetable", "2")] {
+            assert_eq!(value(&section, key), [want], "{key} in {section}");
+        }
+        for key in ["stockpile", "commandfire", "cruise"] {
+            assert!(value(&section, key).is_empty(), "{key} in {section}");
+        }
+        // A missile, not a tactical one: as before, straight at its target.
+        let rocket = WeaponBlueprint { shot: Some(ProjectileBlueprint { categories: vec!["PROJECTILE".into(), "MISSILE".into()], ..shot }), ..w };
+        assert!(!lofted(&rocket) && !launched_upright(&rocket));
+        let section = weapon_section(&truck, &rocket);
+        for key in ["vlaunch", "trajectoryheight", "weapontimer"] {
+            assert!(value(&section, key).is_empty(), "{key} in {section}");
+        }
     }
 
     /// Missile defences take what Forged Alliance's do: an anti-nuke the strategic missiles (a

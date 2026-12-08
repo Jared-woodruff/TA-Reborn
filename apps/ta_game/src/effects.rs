@@ -640,12 +640,14 @@ impl Effects {
 
         let track_sprite = atlas.add_rgba(32, 16, &ambient::track_pixels(32, 16), 15.5, 7.5).expect("atlas");
         // The soles' prints: one picture for each of a few proportions (a Flea's near-square foot,
-        // a Thud's long one), each foot drawn with the nearest.
-        let foot_sprites: Vec<(f32, SpriteId)> = ambient::FOOT_SHAPES
-            .iter()
-            .map(|&shape| {
+        // a Thud's long one), a rectangle's and a round sole's (an oval), each foot drawn with the
+        // nearest of its kind.
+        let foot_sprites: Vec<(f32, bool, SpriteId)> = [false, true]
+            .into_iter()
+            .flat_map(|round| ambient::FOOT_SHAPES.iter().map(move |&shape| (shape, round)))
+            .map(|(shape, round)| {
                 let (w, h) = ambient::foot_size(shape);
-                (shape, atlas.add_rgba(w, h, &ambient::foot_pixels(w, h), (w as f32 - 1.0) * 0.5, (h as f32 - 1.0) * 0.5).expect("atlas"))
+                (shape, round, atlas.add_rgba(w, h, &ambient::foot_pixels(w, h, round), (w as f32 - 1.0) * 0.5, (h as f32 - 1.0) * 0.5).expect("atlas"))
             })
             .collect();
 

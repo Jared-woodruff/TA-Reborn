@@ -6,7 +6,9 @@
 //! that share them) is a pad, the rectangle it covers in the model's own axes (x across, z along,
 //! ahead positive); a foot is the pads that hang from one leg (a Krogoth's heel and its toes, two
 //! pads of one foot). So a Peewee's print is the Peewee's boot, a Commander's its own, a
-//! Krogoth's its two pads, and a Sumo's four feet each leave one.
+//! Krogoth's its two pads, and a Sumo's four feet each leave one. A pad is round where its sole
+//! leaves its rectangle's four corners clear (Forged Alliance's Galactic Colossus stands on discs):
+//! its print is an oval, not a rectangle.
 //!
 //! What the walker's script hides once it is built is no foot (`still::standing_pose`): TA:
 //! Escalation's Commanders carry in their models the body they are upgraded to, legs and guns
@@ -21,12 +23,14 @@
 use glam::Vec3;
 use ta_formats::model3do::{FIXED_ONE, Model3do};
 
-/// One pad of a foot as the model rests: its middle across and along the model, and its width
-/// across and length along it (world units).
+/// One pad of a foot as the model rests: its middle across and along the model, its width across
+/// and length along it (world units), and whether its sole is round (a disc, an oval, an octagon:
+/// [`round`]) rather than a rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pad {
     pub at: [f32; 2],
     pub size: [f32; 2],
+    pub round: bool,
 }
 
 /// A foot: the pads that hang from one leg.
@@ -59,6 +63,21 @@ const JOIN: f32 = 0.75;
 pub(super) const LEAST: f32 = 2.0;
 /// How many pad lengths apart the pads of one foot may lie, along and across.
 const FOOT_REACH: f32 = 2.2;
+/// A round sole leaves every corner of its rectangle clear of it (of the outline round its points
+/// on the ground) by at least this share of half its lesser side: a disc's corners lie 0.41 of its
+/// radius off, a regular octagon's as far, an oval's farther; a rectangle's lie on it, one with its
+/// corners rounded a fifth of its width off 0.17, a boot's square heel and the toes a bird spreads
+/// to the corners of its fore end on them.
+pub(super) const ROUND_CORNER: f32 = 0.25;
+/// The fewest corners a round sole's outline has: a foot modelled round is drawn with eight sides
+/// or more (Forged Alliance's discs with twelve to thirty-two), where TA's faceted boots have four
+/// to six (a Commander's pentagon, a Warrior's diamond, a Thud's hexagon), drawn as rectangles.
+pub(super) const ROUND_SIDES: usize = 8;
+/// How much of its rectangle a round sole covers: a disc or an oval a quarter of pi (0.785; drawn
+/// with sixteen sides 0.77), a regular octagon 0.71 to 0.83 as it is turned. A long boot with its
+/// corners cut off (a Krogoth's) covers more, a sole pointed at its ends (a Spy's) less: neither
+/// is an oval.
+pub(super) const ROUND_FILL: std::ops::RangeInclusive<f32> = 0.70..=0.86;
 /// A pad smaller than this share (by area) of the model's biggest is no foot: a gun or a hand
 /// hanging down to the ground, the nub of a heel.
 pub(super) const SMALLEST_PAD: f32 = 0.2;
@@ -185,8 +204,9 @@ pub fn measure(m: &Model3do, hidden: &[bool]) -> Vec<Foot> {
             }
         }
     }
-    // Each set's rectangle.
+    // Each set's rectangle, and the points on the ground it covers (its sole's outline).
     let mut rects: Vec<Rect> = Vec::new();
+    let mut soles: Vec<Vec<[f32; 2]>> = Vec::new();
     let mut roots: Vec<usize> = Vec::new();
     let mut votes: Vec<Vec<(usize, usize)>> = Vec::new();
     for i in (0..points.len()).filter(|&i| low(i)) {
@@ -194,9 +214,11 @@ pub fn measure(m: &Model3do, hidden: &[bool]) -> Vec<Foot> {
         let k = roots.iter().position(|&r| r == root).unwrap_or_else(|| {
             roots.push(root);
             rects.push(Rect { lo: [f32::MAX; 2], hi: [f32::MIN; 2], owner: owner[i], weight: 0 });
+            soles.push(Vec::new());
             votes.push(Vec::new());
             roots.len() - 1
         });
+        soles[k].push([points[i].x, points[i].z]);
         let r = &mut rects[k];
         r.lo = [r.lo[0].min(points[i].x), r.lo[1].min(points[i].z)];
         r.hi = [r.hi[0].max(points[i].x), r.hi[1].max(points[i].z)];
@@ -225,6 +247,8 @@ pub fn measure(m: &Model3do, hidden: &[bool]) -> Vec<Foot> {
                     let keep = if x.weight >= y.weight { x } else { y };
                     rects[a] = Rect { lo: [x.lo[0].min(y.lo[0]), x.lo[1].min(y.lo[1])], hi: [x.hi[0].max(y.hi[0]), x.hi[1].max(y.hi[1])], owner: keep.owner, weight: x.weight + y.weight };
                     rects.swap_remove(b);
+                    let joined = soles.swap_remove(b);
+                    soles[a].extend(joined);
                     continue 'merge;
                 }
             }
@@ -235,7 +259,11 @@ pub fn measure(m: &Model3do, hidden: &[bool]) -> Vec<Foot> {
     // of their lengths) are a foot.
     let pads: Vec<(usize, Pad)> = rects
         .iter()
-        .map(|r| (r.owner, Pad { at: [(r.lo[0] + r.hi[0]) * 0.5, (r.lo[1] + r.hi[1]) * 0.5], size: [(r.hi[0] - r.lo[0]).max(LEAST), (r.hi[1] - r.lo[1]).max(LEAST)] }))
+        .zip(&soles)
+        .map(|(r, sole)| {
+            let round = round(sole, r.lo, r.hi);
+            (r.owner, Pad { at: [(r.lo[0] + r.hi[0]) * 0.5, (r.lo[1] + r.hi[1]) * 0.5], size: [(r.hi[0] - r.lo[0]).max(LEAST), (r.hi[1] - r.lo[1]).max(LEAST)], round })
+        })
         .collect();
     let biggest = pads.iter().map(|(_, p)| p.size[0] * p.size[1]).fold(0.0, f32::max);
     let mut feet: Vec<(usize, bool, Vec<Pad>)> = Vec::new();
@@ -252,6 +280,66 @@ pub fn measure(m: &Model3do, hidden: &[bool]) -> Vec<Foot> {
         f.pads.sort_by(|a, b| a.at[1].total_cmp(&b.at[1]).then(a.at[0].total_cmp(&b.at[0])));
     }
     in_step(feet)
+}
+
+/// Whether the sole whose points on the ground are `points` is round in its rectangle (`lo` to
+/// `hi`): the outline round them of [`ROUND_SIDES`] corners or more, covering [`ROUND_FILL`] of
+/// the rectangle, and every corner of the rectangle clear of it by [`ROUND_CORNER`] of half its
+/// lesser side. A sole no bigger than the least a pad measures is none ([`LEAST`]: the point a
+/// spider's leg ends in).
+pub(super) fn round(points: &[[f32; 2]], lo: [f32; 2], hi: [f32; 2]) -> bool {
+    let (width, length) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let half = 0.5 * width.min(length);
+    if half * 2.0 <= LEAST {
+        return false;
+    }
+    let outline = hull(points);
+    if outline.len() < ROUND_SIDES {
+        return false;
+    }
+    let area = 0.5 * (0..outline.len()).map(|k| {
+        let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+        a[0] * b[1] - b[0] * a[1]
+    }).sum::<f32>().abs();
+    if !ROUND_FILL.contains(&(area / (width * length))) {
+        return false;
+    }
+    // (How far a corner lies from the outline: from its nearest edge, the outline being within the
+    // rectangle.)
+    let off = |c: [f32; 2]| {
+        (0..outline.len())
+            .map(|k| {
+                let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let t = (((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+                (c[0] - a[0] - t * dx).hypot(c[1] - a[1] - t * dy)
+            })
+            .fold(f32::MAX, f32::min)
+    };
+    [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]].into_iter().all(|c| off(c) >= ROUND_CORNER * half)
+}
+
+/// The convex outline round `points`, its corners in turn (Andrew's monotone chain).
+fn hull(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut p = points.to_vec();
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    p.dedup();
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<[f32; 2]> = Vec::with_capacity(2 * p.len());
+    for pass in [&p[..], &p.iter().rev().copied().collect::<Vec<_>>()[..]] {
+        let start = out.len();
+        for &q in pass {
+            while out.len() >= start + 2 && cross(out[out.len() - 2], out[out.len() - 1], q) <= 0.0 {
+                out.pop();
+            }
+            out.push(q);
+        }
+        out.pop();
+    }
+    out
 }
 
 /// Feet in the order they come down: left and right in turn; with more (a crab's, a spider's),
@@ -313,6 +401,84 @@ mod tests {
             }
         }
         Model3do { pieces }
+    }
+
+    /// A piece standing on its origin whose sole is the polygon `outline` (x across, z along the
+    /// file's axes), `h` tall: its top and its sides (no underside), as TA draws them.
+    fn prism(name: &str, parent: Option<usize>, offset: [f32; 3], outline: &[[f32; 2]], h: f32) -> Piece {
+        let v = |x: f32, y: f32, z: f32| [(x * ONE as f32) as i32, (y * ONE as f32) as i32, (z * ONE as f32) as i32];
+        let n = outline.len() as u16;
+        let mut vertices: Vec<[i32; 3]> = outline.iter().map(|o| v(o[0], 0.0, o[1])).collect();
+        vertices.extend(outline.iter().map(|o| v(o[0], h, o[1])));
+        let face = |i: Vec<u16>| Primitive { color_index: 1, indices: i, texture: None };
+        let mut primitives = vec![face((n..2 * n).collect())];
+        primitives.extend((0..n).map(|k| face(vec![k, (k + 1) % n, n + (k + 1) % n, n + k])));
+        Piece { name: name.into(), parent, offset: offset.map(|o| (o * ONE as f32) as i32), vertices, primitives, selection_primitive: None, children: Vec::new() }
+    }
+
+    /// A walker on two legs, each ending in a sole of the outline `sole`.
+    fn walker_on(sole: &[[f32; 2]]) -> Model3do {
+        let mut pieces = vec![
+            boxy("body", None, [0.0, 12.0, 0.0], 10.0, 8.0, 6.0),
+            boxy("lleg", Some(0), [6.0, -12.0, 0.0], 2.0, 12.0, 2.0),
+            prism("lfoot", Some(1), [0.0, 0.0, 0.0], sole, 1.5),
+            boxy("rleg", Some(0), [-6.0, -12.0, 0.0], 2.0, 12.0, 2.0),
+            prism("rfoot", Some(3), [0.0, 0.0, 0.0], sole, 1.5),
+        ];
+        for k in 0..pieces.len() {
+            if let Some(p) = pieces[k].parent {
+                pieces[p].children.push(k);
+            }
+        }
+        Model3do { pieces }
+    }
+
+    /// A sole of discs and ovals is round (its print an oval): a disc of sixteen sides, an octagon,
+    /// an oval twice as long as it is wide; a box's, a boot's square heel under a pointed toe, a
+    /// box with its corners rounded a fifth of its width off, a bird's three toes spread to the
+    /// corners of its fore end, TA's faceted boots (a Commander's pentagon, a Warrior's diamond, a
+    /// Thud's hexagon), a long boot with its corners cut off (a Krogoth's) and a spindle pointed at
+    /// both ends (a Spy's) are not.
+    #[test]
+    fn a_round_sole_is_told_from_a_square_one() {
+        let ring = |n: usize, rx: f32, rz: f32| (0..n).map(|k| k as f32 * std::f32::consts::TAU / n as f32).map(|a| [rx * a.cos(), rz * a.sin()]).collect::<Vec<_>>();
+        let octagon = ring(8, 4.0, 4.0).into_iter().map(|p| {
+            // (Turned an eighth of a side, so its flat sides face the rectangle's.)
+            let a = std::f32::consts::PI / 8.0;
+            [p[0] * a.cos() - p[1] * a.sin(), p[0] * a.sin() + p[1] * a.cos()]
+        });
+        let rounded = |w: f32, l: f32, r: f32| {
+            let mut out = Vec::new();
+            for (cx, cz, from) in [(w / 2.0 - r, l / 2.0 - r, 0.0), (-(w / 2.0 - r), l / 2.0 - r, 90.0), (-(w / 2.0 - r), -(l / 2.0 - r), 180.0), (w / 2.0 - r, -(l / 2.0 - r), 270.0_f32)] {
+                for k in 0..=4 {
+                    let a = (from + k as f32 * 22.5).to_radians();
+                    out.push([cx + r * a.cos(), cz + r * a.sin()]);
+                }
+            }
+            out
+        };
+        let soles: [(&str, Vec<[f32; 2]>, bool); 12] = [
+            ("a disc", ring(16, 4.0, 4.0), true),
+            ("an octagon", octagon.collect(), true),
+            ("an oval", ring(16, 3.0, 6.0), true),
+            ("a box", vec![[-3.0, -5.0], [3.0, -5.0], [3.0, 5.0], [-3.0, 5.0]], false),
+            ("a boot", vec![[-3.0, 5.0], [3.0, 5.0], [3.0, -2.0], [0.0, -6.0], [-3.0, -2.0]], false),
+            ("a box rounded off", rounded(6.0, 10.0, 1.2), false),
+            ("a bird's toes", vec![[0.0, 4.0], [-4.0, -5.0], [-1.0, -3.0], [0.0, -5.0], [1.0, -3.0], [4.0, -5.0]], false),
+            ("a pentagon", ring(5, 4.0, 4.0).into_iter().map(|p| [-p[1], p[0]]).collect(), false),
+            ("a diamond", vec![[0.0, -7.0], [5.0, 0.0], [0.0, 7.0], [-5.0, 0.0]], false),
+            ("a hexagon", vec![[0.0, -7.0], [3.0, -3.5], [3.0, 3.5], [0.0, 7.0], [-3.0, 3.5], [-3.0, -3.5]], false),
+            ("a long boot cut off", vec![[-6.0, -20.0], [-3.0, -24.0], [3.0, -24.0], [6.0, -20.0], [6.0, 20.0], [3.0, 24.0], [-3.0, 24.0], [-6.0, 20.0]], false),
+            ("a spindle", vec![[-1.0, 15.0], [1.0, 15.0], [6.0, 2.0], [6.0, -2.0], [1.0, -15.0], [-1.0, -15.0], [-6.0, -2.0], [-6.0, 2.0]], false),
+        ];
+        for (what, sole, round) in soles {
+            let feet = measure(&walker_on(&sole), &[]);
+            assert_eq!(feet.len(), 2, "{what}: {feet:?}");
+            assert!(feet.iter().all(|f| f.pads.len() == 1 && f.pads[0].round == round), "{what}: {feet:?}");
+        }
+        // A spider's leg ending in a point, and a sole of two points: none.
+        assert!(!round(&[[0.0, 0.0], [1.0, 1.0]], [0.0, 0.0], [1.0, 1.0]));
+        assert!(!round(&ring(16, 0.9, 0.9), [-0.9, -0.9], [0.9, 0.9]), "no bigger than the least a pad measures");
     }
 
     #[test]
@@ -482,10 +648,10 @@ mod tests {
     }
 
     /// Every walker of the install (and of the mod `TA_TEST_MOD=<mod folder>` mounted over it;
-    /// `TA_UNITS=a,b` for some): its footprint, how many feet and the pads, as the game measures
-    /// them (without what its script hides once built), and with those pieces where that differs
-    /// (`cargo test --release -p ta_game --bin ta-reborn feet::tests::the_feet_of_every_walker --
-    /// --ignored --nocapture`).
+    /// `TA_UNITS=a,b` for some): its footprint, how many feet and the pads (round or not), as the
+    /// game measures them (without what its script hides once built), and with those pieces where
+    /// that differs (`cargo test --release -p ta_game --bin ta-reborn
+    /// feet::tests::the_feet_of_every_walker -- --ignored --nocapture`).
     #[test]
     #[ignore = "reads the install"]
     fn the_feet_of_every_walker() {
@@ -500,7 +666,7 @@ mod tests {
         let data = ta_data::GameData::load(&vfs);
         let types = ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p));
         let (mut walkers, mut without, mut posing) = (0, Vec::new(), std::time::Duration::ZERO);
-        let show = |feet: &[Foot]| feet.iter().map(|f| f.pads.iter().map(|p| format!("{:.1}x{:.1}@({:.1},{:.1})", p.size[0], p.size[1], p.at[0], p.at[1])).collect::<Vec<_>>().join("+")).collect::<Vec<_>>().join("  ");
+        let show = |feet: &[Foot]| feet.iter().map(|f| f.pads.iter().map(|p| format!("{:.1}x{:.1}{}@({:.1},{:.1})", p.size[0], p.size[1], if p.round { " round" } else { "" }, p.at[0], p.at[1])).collect::<Vec<_>>().join("+")).collect::<Vec<_>>().join("  ");
         for t in &types.types {
             if t.locomotion != ta_sim::Locomotion::Ground || !walks(t) || only.as_ref().is_some_and(|o| !o.contains(&t.name)) {
                 continue;

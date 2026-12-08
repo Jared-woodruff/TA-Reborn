@@ -27,6 +27,17 @@ fn cruise_aim(world: &World, pos: FxVec3, to: FxVec3) -> FxVec3 {
     FxVec3::new(to.x, flat * short / clearance, to.z)
 }
 
+/// Where a missile that flies in an arc (`trajectoryheight`, [`WeaponType::loft`]), its target
+/// `to` away, steers: over its target by its distance across from it times `loft`, so it climbs,
+/// turns over and comes down onto its target from above as the distance closes, the point it
+/// makes for coming down to the target with it (a straight course at a point held over the target
+/// would pass over it). The Supreme Commander factions' tactical missiles fly so, out of their
+/// launchers upright: straight at their targets from the top of their climb, they came in a few
+/// degrees above the ground, a long low glide where Forged Alliance's come down from high above.
+pub(super) fn lofted_aim(to: FxVec3, loft: Fx) -> FxVec3 {
+    FxVec3::new(to.x, to.y + to.length_xz() * loft, to.z)
+}
+
 /// How far on (px) a torpedo comes to its target's depth.
 const TORPEDO_RUN_UP: i64 = 48;
 
@@ -177,8 +188,17 @@ impl Sim {
                     let to = p.target_pos - p.pos;
                     // TA's `cruise` missiles launched upright (its strategic ones: the nukes, the
                     // EMP and tactical missiles) cross the map level, high over everything, and
-                    // dive onto their target from above (see `cruise_aim`).
-                    let aim = if w.vlaunch && w.def.cruise { cruise_aim(&self.world, p.pos, to) } else if w.torpedo { torpedo_aim(to) } else { to };
+                    // dive onto their target from above (see `cruise_aim`); a missile that flies in
+                    // an arc steers over its target (`lofted_aim`).
+                    let aim = if w.vlaunch && w.def.cruise {
+                        cruise_aim(&self.world, p.pos, to)
+                    } else if w.torpedo {
+                        torpedo_aim(to)
+                    } else if w.loft > Fx::ZERO {
+                        lofted_aim(to, w.loft)
+                    } else {
+                        to
+                    };
                     // (Gathering speed to its top, or a missile launched faster than that losing it;
                     // never turned about by its slowing: `WeaponType::speed_after`.)
                     let speed = w.speed_after(p.vel.length()).max(Fx::ZERO);

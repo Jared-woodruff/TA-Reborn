@@ -1081,6 +1081,10 @@ pub struct WeaponType {
     /// Passes through targets damaging each (the Commander's D-gun).
     pub no_explode: bool,
     pub vlaunch: bool,
+    /// How high over its target a guided missile steers, of its distance across from it (TA
+    /// Reborn's `trajectoryheight`, `combat/projectiles.rs`'s `lofted_aim`): it flies in an arc and
+    /// comes down onto its target from above. 0 for every other weapon, and TA's own.
+    pub loft: Fx,
     pub paralyzer: bool,
     pub line_of_sight: bool,
     /// The nearest it fires (`minrange`, px across the ground from its unit to the target): 0, as
@@ -1315,6 +1319,7 @@ impl WeaponTypes {
                     command_fire: w.command_fire,
                     no_explode: w.no_explode,
                     vlaunch: w.vlaunch,
+                    loft: if trajectory == Trajectory::Guided { Fx::from_f64(w.trajectory_height) } else { Fx::ZERO },
                     paralyzer: w.paralyzer,
                     line_of_sight: w.line_of_sight,
                     min_range: Fx::from_f64(w.min_range.min(1.0e9)),

@@ -30,20 +30,25 @@ const WEAPONS: &str = "
 
 /// A game of made-up units (`UnitName` and their FBI keys) on flat ground 60 high, 1024 px a side.
 fn game_of(units: &[(&str, &str)]) -> Sim {
+    game_with(units, WEAPONS, 64)
+}
+
+/// [`game_of`] with these weapons, `side` tiles (16 px) a side.
+fn game_with(units: &[(&str, &str)], weapons: &str, side: u32) -> Sim {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!("ta-launch-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(dir.join("units")).unwrap();
     std::fs::create_dir_all(dir.join("weapons")).unwrap();
     for &(name, keys) in units {
-        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; MaxDamage=1000; SightDistance=900; {keys} }}")).unwrap();
+        let sight = if keys.contains("SightDistance") { "" } else { "SightDistance=900;" };
+        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; MaxDamage=1000; {sight} {keys} }}")).unwrap();
     }
-    std::fs::write(dir.join("weapons/launch.tdf"), WEAPONS).unwrap();
+    std::fs::write(dir.join("weapons/launch.tdf"), weapons).unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let data = Arc::new(ta_data::GameData::load(&vfs));
     let types = Arc::new(crate::UnitTypes::compile(&data, &|_| None));
     std::fs::remove_dir_all(dir).unwrap();
-    let side = 64;
     let map = ta_formats::tnt::TntMap { width: side, height: side, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; (side * side) as usize], features: vec![ta_formats::tnt::FEATURE_NONE; (side * side) as usize], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
     let players: Vec<_> = (0..2).map(|i| crate::PlayerSetup { side: "ARM".into(), color: i, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false }).collect();
     let mut sim = Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
@@ -256,3 +261,85 @@ fn a_shot_leaves_from_where_the_fire_script_puts_its_firing_piece() {
     assert!(muzzles.windows(2).all(|m| m[0].x != m[1].x), "from one muzzle and the other in turn: {muzzles:?}");
     assert_eq!(muzzles[0].x, muzzles[2].x);
 }
+
+/// Missiles that fly in an arc (`trajectoryheight`), as the Supreme Commander factions' tactical
+/// missiles are made (a missile truck's: ta_supcom's `units::lofted`): out of the launcher
+/// upright, and the same without the arc; and a rack that fires its missiles in an arc from where
+/// it stands, without an upright launch.
+const ARCS: &str = "
+    [LOFTED] { range=2000; minrange=160; reloadtime=5; rendertype=1; vlaunch=1; tracks=1; selfprop=1;
+        guidance=1; lineofsight=1; startvelocity=120; weaponvelocity=384; weaponacceleration=96;
+        turnrate=32768; weapontimer=0.5; flighttime=12; trajectoryheight=1; areaofeffect=40;
+        [DAMAGE] { default=1; } }
+    [LEVEL] { range=2000; minrange=160; reloadtime=5; rendertype=1; vlaunch=1; tracks=1; selfprop=1;
+        guidance=1; lineofsight=1; startvelocity=120; weaponvelocity=384; weaponacceleration=96;
+        turnrate=32768; weapontimer=0.5; flighttime=12; areaofeffect=40; [DAMAGE] { default=1; } }
+    [LOBBED] { range=900; reloadtime=5; rendertype=1; tracks=1; selfprop=1; guidance=1;
+        startvelocity=200; weaponvelocity=300; weaponacceleration=100; turnrate=16000;
+        flighttime=12; trajectoryheight=1; areaofeffect=40; [DAMAGE] { default=1; } }
+";
+
+/// The highest a flight goes over where it was launched, and how steeply it comes down at its end
+/// (degrees below the level, over its last few ticks).
+fn apex_and_dive(flight: &[(FxVec3, Fx)]) -> (i64, f64) {
+    let launched = flight[0].0;
+    let apex = flight.iter().map(|&(p, _)| (p.y - launched.y).to_int()).max().unwrap_or(0);
+    let n = flight.len();
+    let (a, b) = (flight[n.saturating_sub(4)].0, flight[n - 1].0);
+    let (drop, across) = ((a.y - b.y).to_f64(), (b - a).length_xz().to_f64());
+    (apex, drop.atan2(across).to_degrees())
+}
+
+/// A missile that flies in an arc (`trajectoryheight`: the Supreme Commander factions' tactical
+/// missiles) leaves its launcher upright, turns over high over the straight line to its target
+/// and comes down onto it from above, near and far: at its shortest range and its longest. The
+/// same missile without the arc turns over at the top of its climb and glides down onto its target
+/// in a long, low line (as the factions' tactical missiles flew, out of their launchers raised
+/// for them, straight at what they were sent at).
+#[test]
+fn a_missile_that_flies_in_an_arc_comes_down_onto_its_target_from_above() {
+    let mut sim = game_with(&[("TRUCK", "Weapon1=LOFTED; Category=GROUND; SightDistance=2500;"), ("PLAIN", "Weapon1=LEVEL; Category=GROUND; SightDistance=2500;"), ("TARGET", "Category=GROUND;")], ARCS, 128);
+    sim.cheats_allowed = true;
+    sim.step(&[Command::Cheat { player: 1, cheat: crate::Cheat::Invulnerable(true) }]);
+    for (k, far) in [170i64, 600, 1200, 1850].into_iter().enumerate() {
+        let x = 150 + 300 * k as i64;
+        let truck = spawn(&mut sim, "TRUCK", 0, x, 1990);
+        let target = spawn(&mut sim, "TARGET", 1, x, 1990 - far);
+        let (flight, hit) = first_flight(&mut sim, truck, target, 30 * 14);
+        assert!(hit, "{far} px off: at its target, last at {:?}", flight.last());
+        let launched = flight[0].0;
+        assert!(flight[10].0.x == launched.x && flight[10].0.z == launched.z && flight[10].0.y > launched.y, "{far} px off: out of the launcher upright");
+        let (apex, dive) = apex_and_dive(&flight);
+        eprintln!("{far} px off: apex {apex} px, down at {dive:.0} degrees, {} ticks", flight.len());
+        assert!(apex * 5 >= far, "{far} px off: high over the line, a fifth as high as it is far at least ({apex} px)");
+        assert!(dive >= 45.0, "{far} px off: down onto its target from above ({dive:.0} degrees)");
+        sim.unit_mut(truck).unwrap().dead = true;
+    }
+    // Without the arc: lower, and in at a shallow angle from far off.
+    let plain = spawn(&mut sim, "PLAIN", 0, 1500, 1990);
+    let target = spawn(&mut sim, "TARGET", 1, 1500, 1990 - 1850);
+    let (flight, hit) = first_flight(&mut sim, plain, target, 30 * 14);
+    let (apex, dive) = apex_and_dive(&flight);
+    eprintln!("without the arc: apex {apex} px, down at {dive:.0} degrees, hit {hit}");
+    assert!(apex * 10 < 1850 && dive < 30.0, "a long low glide without the arc: apex {apex}, down at {dive:.0} degrees");
+}
+
+/// A missile that flies in an arc and is not launched upright leaves its launcher at the point over
+/// its target it steers for (`Sim::launch_pitch`): up, at 45° for an arc as high as it is far over
+/// level ground, and comes down onto its target.
+#[test]
+fn a_missile_that_flies_in_an_arc_leaves_its_launcher_climbing() {
+    let mut sim = game_with(&[("RACK", "Weapon1=LOBBED; Category=GROUND;"), ("TARGET", "Category=GROUND;")], ARCS, 64);
+    sim.cheats_allowed = true;
+    sim.step(&[Command::Cheat { player: 1, cheat: crate::Cheat::Invulnerable(true) }]);
+    let rack = spawn(&mut sim, "RACK", 0, 500, 900);
+    let target = spawn(&mut sim, "TARGET", 1, 500, 300);
+    let (flight, hit) = first_flight(&mut sim, rack, target, 30 * 10);
+    assert!(hit, "at its target, last at {:?}", flight.last());
+    let (a, b) = (flight[0].0, flight[1].0);
+    let climb = (b.y - a.y).to_f64().atan2((b - a).length_xz().to_f64()).to_degrees();
+    assert!((30.0..60.0).contains(&climb), "leaving at about 45 degrees up: {climb:.0}");
+    let (apex, dive) = apex_and_dive(&flight);
+    assert!(apex >= 120 && dive >= 45.0, "an arc: apex {apex} px, down at {dive:.0} degrees");
+}
+

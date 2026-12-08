@@ -53,8 +53,13 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// from their attach bones, and the passengers' `TransportClass`; the Personal Teleporter,
 /// `CanTeleport` at Forged Alliance's charge; the drones, `[DRONES]`: the Kennel's and the UEF
 /// commanders' pods, made as units of their own; and the factories that move, `MobileFactory`
-/// with their `BuildPiece`, the carriers air bases).
-pub const VERSION: u32 = 20;
+/// with their `BuildPiece`, the carriers air bases; 21: the tactical missiles their launchers do
+/// not store, the missile trucks', the cruisers' and the submarines', leave upright (`vlaunch`) and
+/// fly in an arc onto their targets (TA Reborn's `trajectoryheight`, `units::lofted`); and every
+/// projectile is drawn with the mesh and paint its blueprint names (`effects::projectile_lod`):
+/// the Flapjack's missile was the larger mesh left in its folder; and the commanders warp in with
+/// their own `CommanderArrival` (the sound key `arrive`), not TA's commander's words.
+pub const VERSION: u32 = 21;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -472,7 +477,7 @@ mod tests {
                 "Defense = {{ MaxHealth = 12000, RegenRate = 10 }}, Economy = {{ BuildCostMass = 18000, BuildCostEnergy = 5000000, BuildTime = 6000000, BuildRate = 10, BuildableCategory = {{ 'BUILTBYCOMMANDER UEF' }}, \
                    TeleportEnergyMod = 0.03, TeleportMassMod = 0, TeleportTimeMod = 0.0001 }}, \
                  General = {{ FactionName = 'UEF', BuildBones = {{ YawBone = 'Turret', BuildEffectBones = {{ 'Turret_Barrel' }} }} }}, Intel = {{ VisionRadius = 26, SonarRadius = 60 }}, \
-                 Physics = {{ MotionType = 'RULEUMT_Amphibious', MaxSpeed = 1.7, TurnRate = 90 }}, \
+                 Physics = {{ MotionType = 'RULEUMT_Amphibious', MaxSpeed = 1.7, TurnRate = 90 }}, Audio = {{ CommanderArrival = Sound {{ Bank = 'UELWeapon', Cue = 'Gun' }} }}, \
                  Weapon = {{ {}, {{ Label = 'Missile', WeaponCategory = 'Missile', Damage = 3000, MaxRadius = 60, RateOfFire = 1, CountedProjectile = true, ProjectileId = '/projectiles/Tactical/Tactical_proj.bp' }} }}, \
                  Enhancements = {{ Slots = {{ Back = {{ name = 'Back' }} }}, \
                    AdvancedEngineering = {{ BuildCostMass = 720, BuildCostEnergy = 18000, BuildTime = 900, BuildableCategoryAdds = 'BUILTBYTIER2COMMANDER UEF', Name = '<LOC e_1>Tech 2 Engineering Suite', NewBuildRate = 30, NewHealth = 3000, NewRegenRate = 20, Slot = 'LCH', Icon = 'aes' }}, \
@@ -682,8 +687,10 @@ mod tests {
             ramp.extend_from_slice(&[(255 - i * 16) as u8 / 2, (255 - i * 16) as u8, 255, 255 - (i * 12) as u8]);
         }
         files.push(("textures/particles/test_ramp.dds".into(), ramp));
-        files.push(("projectiles/Tactical/Tactical_lod0.scm".into(), mesh.clone()));
-        files.push(("projectiles/Tactical/Tactical_proj.bp".into(), projectile("'TACTICAL', 'MISSILE'", "Economy = { BuildCostMass = 180, BuildCostEnergy = 3600, BuildTime = 300 }, Physics = { MaxSpeed = 12, TrackTarget = true }").into_bytes()));
+        // (The tactical missile drawn with another's mesh, as the Flapjack's is: none in its folder.)
+        files.push(("projectiles/Cruise/Cruise_lod0.scm".into(), mesh.clone()));
+        files.push(("projectiles/Tactical/Tactical_proj.bp".into(), projectile("'TACTICAL', 'MISSILE'", "Economy = { BuildCostMass = 180, BuildCostEnergy = 3600, BuildTime = 300 }, Physics = { MaxSpeed = 12, TrackTarget = true }, \
+             Display = { UniformScale = 0.2, Mesh = { LODs = { { MeshName = '/projectiles/Cruise/Cruise_lod0.scm', ShaderName = 'TMeshAlpha' } } } }").into_bytes()));
         files.push(("projectiles/Nuke/Nuke_proj.bp".into(), projectile("'STRATEGIC', 'MISSILE'", "Economy = { BuildCostMass = 12000, BuildCostEnergy = 1350000, BuildTime = 324000 }, Physics = { MaxSpeed = 30, Acceleration = 3 }").into_bytes()));
         files.push(("projectiles/AntiNuke/AntiNuke_proj.bp".into(), projectile("'ANTIMISSILE'", "Economy = { BuildCostMass = 3600, BuildCostEnergy = 360000, BuildTime = 259200 }, Physics = { MaxSpeed = 90, Acceleration = 30, TrackTarget = true, TurnRate = 180 }").into_bytes()));
         let entries: Vec<(&str, &[u8], bool)> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice(), true)).collect();
@@ -807,14 +814,16 @@ mod tests {
         let amplified = weapons.section("UEL0001_RIGHTZEPHYR_HEAVYANTIMATTERCANNON").expect("the gun as amplified");
         assert_eq!(amplified.get("range"), Some("960"), "30 ogrids");
         assert!(weapons.section("UEL0001_MISSILE").is_some());
-        // Its sounds: the tank's own category (TA's tank's for the rest), its gun's and its shell's
-        // keys (its barrels' loop a loop), the missile truck's script playing its unpacking and
-        // packing, the announcer's alerts, the sets and their waves.
+        // Its sounds: the tank's own category (TA's tank's for the rest), the commander's warp-in,
+        // its gun's and its shell's keys (its barrels' loop a loop), the missile truck's script
+        // playing its unpacking and packing, the announcer's alerts, the sets and their waves.
         let table = ta_formats::tdf::parse(&texts[sounds::TABLE]);
         let tank = table.section("SUPCOM_UEL0201").expect("the tank's category");
         assert_eq!((tank.get("base"), tank.get("select1"), tank.get("startmove"), tank.get("moveloop"), tank.get("death")), (Some("ARM_TANK"), Some("FA_UELWEAPON_LATE"), Some("FA_UELWEAPON_GUN"), Some("FA_UELWEAPON_ENGINE"), Some("FA_UELWEAPON_LAYERED")));
         assert!(tank.get("stopmove").is_none(), "a bank the copy has not");
         assert!(tank.get("donebuilt").is_none(), "a loop is no one-shot");
+        let commander = table.section("SUPCOM_UEL0001").expect("the commander's category");
+        assert_eq!((commander.get("base"), commander.get("arrive")), (Some("ARM_COM"), Some("FA_UELWEAPON_GUN")), "its warp-in as it appears, TA's commander's replies");
         assert!(texts["units/uel0201.fbi"].contains("SoundCategory=SUPCOM_UEL0201;") && texts["units/ueb0101.fbi"].contains("SoundCategory=TANKPLANT;"), "TA's for a unit with no sounds of its own");
         let gun = weapons.section("UEL0201_MAINGUN").unwrap();
         assert_eq!((gun.get("soundstart"), gun.get("soundloop"), gun.get("soundhit"), gun.get("soundwater"), gun.get("soundtrigger")), (Some("FA_UELWEAPON_GUN"), Some("FA_UELWEAPON_ENGINE"), Some("FA_UELWEAPON_LATE"), Some("FA_UELWEAPON_LATE"), None));
@@ -855,6 +864,10 @@ mod tests {
         assert_eq!(hit.bursts.iter().map(|b| b.kind.name()).collect::<Vec<_>>(), ["glow", "spark", "smoke"], "the flash, the sparks flying, the smoke");
         assert!(gun.get("rgbcolor").is_some(), "its shot in its own colour");
         assert_eq!(weapons.section("UEL0111_MISSILEWEAPON").and_then(|w| w.get("model")), Some("tactical"));
+        // (Its missiles up out of its launcher and over in an arc: `units::lofted`.)
+        let missile = weapons.section("UEL0111_MISSILEWEAPON").unwrap();
+        assert_eq!((missile.get("vlaunch"), missile.get("trajectoryheight")), (Some("1"), Some("1")));
+        // (Its missile's model made of the mesh its blueprint names, in another's folder.)
         assert!(paths.iter().any(|p| p == "objects3d/tactical.3do") && paths.iter().any(|p| p == "objects3d/tactical.surface") && paths.iter().any(|p| p == "textures/supcom/tactical_albedo.dds"), "the missile's model: {paths:?}");
         assert!(generator.get("AdjacencyBeamColor").is_some() && generator.get("AdjacencyBeamThickness").is_some(), "the generator's beam");
         assert!(station("ueb0101").get("AdjacencyBeamColor").is_none(), "a factory gives nothing: no beam of its own");
@@ -962,7 +975,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "44d074721571a75fc4adaaa33bd228e507b386da4adf9b2033fd0622742b71bd";
+    const EXPECTED: &str = "45712b2d6d49ac4a933cf3e7b9e570b397d56bd153770fc9fafec345550a6196";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

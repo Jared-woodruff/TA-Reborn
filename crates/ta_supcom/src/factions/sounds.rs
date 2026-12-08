@@ -299,6 +299,8 @@ fn unit_keys(u: &UnitBlueprint, scripted: bool) -> Vec<(&'static str, &'static [
         ("reclaimloop", &["ReclaimLoop"], true),
         ("captureloop", &["CaptureLoop"], true),
         ("donebuilt", &["DoneBeingBuilt"], false),
+        // (A Commander's warp-in, as it appears on the battlefield.)
+        ("arrive", &["CommanderArrival"], false),
         ("activeloop", &["ActiveLoop"], true),
         ("shieldon", &["ShieldOn"], false),
         ("shieldoff", &["ShieldOff"], false),

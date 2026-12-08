@@ -899,7 +899,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | Keys | Given by | Section |
 | --- | --- | --- |
 | `gamedata/sound_<name>.tdf` (a sound add-on), `base`, `[SOUNDSETS]` (`sound<n>`, `weight<n>`, `volume`, `pitch`, `priority`, `radius`, `maxplaying`, `norepeat`, `fadeout`) | The sound tables | [Sounds](#sounds) |
-| `death`, `crash`, `sink`, `collapse`, `startmove`, `stopmove`, `moveloop`, `takeoff`, `landing`, `buildloop`, `reclaimloop`, `captureloop`, `buildstop`, `reclaimstop`, `capturestop`, `donebuilt`, `activeloop`, `open`, `close`, `shieldon`, `shieldoff` | A unit's sound category | [Sounds](#sounds) |
+| `death`, `crash`, `sink`, `collapse`, `startmove`, `stopmove`, `moveloop`, `takeoff`, `landing`, `buildloop`, `reclaimloop`, `captureloop`, `buildstop`, `reclaimstop`, `capturestop`, `donebuilt`, `arrive`, `activeloop`, `open`, `close`, `shieldon`, `shieldoff` | A unit's sound category | [Sounds](#sounds) |
 | `soundloop`, `soundstop`, `soundstartwater` (and TA's `soundtrigger`, now honoured) | A weapon | [Sounds](#sounds) |
 | `alerts` (`commanderattacked`, `nuclearlaunch`) | A side | [Sounds](#sounds) |
 | `firegaf`, `fireart`, `trailgaf`, `trailart`, `rgbcolor`, `rgbcolor2`, `thickness`, `fireeffect`, `traileffect`, `hiteffect`, `waterhiteffect` | A weapon | [How weapons look](#how-weapons-look-and-effects-of-a-mods-own) |
@@ -913,6 +913,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `CanTeleport`, `TeleportEnergy`, `TeleportTime` | A unit, or an enhancement | [Logistics](#logistics) |
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
 | `MobileFactory`, `BuildPiece` | A unit | [Logistics](#logistics) |
+| `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
 ("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields and the
@@ -969,6 +970,17 @@ logistics.
   about): TA: Escalation's vertical missiles say `weaponvelocity=-10` and slow from their start
   speed. Launched upright (`vlaunch=1`) at a negative `startvelocity`, a missile goes straight
   down. Its `flighttime` is its life: give one that slows the time to get where it is sent.
+- **A missile's arc.** `trajectoryheight=` (TA Reborn's, under Spring's name; a guided missile:
+  `guidance`, `tracks` or `vlaunch` with a `turnrate`) makes it fly in an arc: it steers for a
+  point over its target as high as its distance across from it times this, the point coming down
+  to the target as the distance closes, so it climbs, turns over and comes down onto its target
+  from above. Not launched upright, it leaves at that point too (1: at 45° over level ground).
+  At 1, with a climb out of an upright launch (`vlaunch=1`, `weapontimer=0.5`) and half a turn a
+  second (`turnrate=32768`), a missile tops out some two fifths as high as its target is far and
+  comes down at 75° to 80° (the Supreme Commander factions' missile trucks' and cruisers' tactical
+  missiles); turning slower than that, one sent at a target near it may circle over it. None,
+  or 0, flies straight at its target (TA's own); at most 4. A `cruise` missile launched upright
+  crosses the map level instead, as TA's strategic missiles.
 - **Where a shot leaves from.** The piece the weapon's `Query` function names, where it is once
   the weapon's `Fire` function has run as far as its first wait (`sleep`, `wait-for-turn`,
   `wait-for-move`): a fire function may move that piece into place before the shot leaves (as TA:
@@ -1027,6 +1039,7 @@ random each time):
 | `buildloop`, `reclaimloop`, `captureloop` | While it builds (a factory too), reclaims, captures: a loop | Following it |
 | `buildstop`, `reclaimstop`, `capturestop` | As it stops that work | Where it is |
 | `donebuilt` | It is done, anyone's in sight | Where it is |
+| `arrive` | It comes onto the battlefield, anyone's in sight: a Commander at the battle's start, a frame a builder starts, a unit a staged scene raises on its own. One with an `arrive` says no `unitcomplete` as it is finished (Forged Alliance's Commanders warp in in their own words, not TA's commander's) | Where it is |
 | `activeloop`, `open`, `close` | While it is on and at work (finished, its upkeep paid): a loop; as it comes on and goes off | Where it is |
 | `shieldon`, `shieldoff` | Its shield comes up and goes down ([Shields](#shields)) | Where it is |
 | `base` | The category it takes every key it does not give from (and that one's `base`, in turn): a unit of its own sounds keeps TA's replies and countdown with `base=ARM_TANK;` | |

@@ -92,6 +92,10 @@ pub enum SoundEvent {
     CaptureStop,
     /// Finished, where it stands (`donebuilt`; `unitcomplete` is the factory's voice).
     DoneBuilt,
+    /// It comes onto the battlefield, where it appears (`arrive`): a Commander warping in at the
+    /// battle's start, a frame a builder starts, a unit rising on its own in a staged scene. One
+    /// that arrives so says no `unitcomplete` as it is finished.
+    Arrive,
     /// While it is on and at work (`activeloop`), as it opens up and closes (`open`, `close`).
     ActiveLoop,
     Open,
@@ -107,7 +111,7 @@ pub enum SoundEvent {
 
 impl SoundEvent {
     /// Every event except the countdown, in `sound.tdf` key order (TA's, then TA Reborn's).
-    pub const SIMPLE: [SoundEvent; 38] = [
+    pub const SIMPLE: [SoundEvent; 39] = [
         SoundEvent::Select,
         SoundEvent::Ok,
         SoundEvent::Arrived,
@@ -139,6 +143,7 @@ impl SoundEvent {
         SoundEvent::CaptureLoop,
         SoundEvent::CaptureStop,
         SoundEvent::DoneBuilt,
+        SoundEvent::Arrive,
         SoundEvent::ActiveLoop,
         SoundEvent::Open,
         SoundEvent::Close,
@@ -190,6 +195,7 @@ impl SoundEvent {
             SoundEvent::CaptureLoop => "captureloop",
             SoundEvent::CaptureStop => "capturestop",
             SoundEvent::DoneBuilt => "donebuilt",
+            SoundEvent::Arrive => "arrive",
             SoundEvent::ActiveLoop => "activeloop",
             SoundEvent::Open => "open",
             SoundEvent::Close => "close",
