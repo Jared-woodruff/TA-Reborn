@@ -378,6 +378,17 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   (`firesubmersed`). A missile flies long enough to reach as far as its range (a nuke's, the whole
   map) half again, with its climb to speed; a nuke at TA's nukes' 350 pixels a second at least
   (FA's leave their silo at a crawl and speed up on the way, which a TA missile cannot).
+- **Tactical missiles not stored** (the missile trucks', the Flapjack's, the Viper's, the
+  Serpentine's, the Ythisah's, the Spearhead's; the cruisers' and the submarines', `units::lofted`)
+  leave upright too, as TA's missile trucks' and ships' rockets (`vlaunch`): FA's leave the
+  launchers their trucks raise for them, or hatches in a deck, at a crawl, turning a few degrees a
+  second, and their scripts turn them faster and faster as they near their targets
+  (`SetTurnRateByDist`): up, over in a high arc and steeply down. In TA Reborn's keys: half a
+  second's climb straight up (`weapontimer=0.5`, some 70 px), then an arc as high as its target is
+  far (`trajectoryheight=1`, TA Reborn's: it tops out some two fifths as high and comes down at
+  75° to 80°), homing on what it is sent at at half a turn a second (`turnrate=32768`: slower, sent
+  at a target near its least range, one circled over it), at its projectile's speeds. (Sent off
+  straight at their targets, they left the raised launchers level and glided in low.)
 - **Missile defences** take what FA's take (TA's `interceptor` and `targetable` as classes,
   docs/FORMATS.md): strategic missiles (`STRATEGIC MISSILE` projectiles) `targetable=1`, the
   anti-nukes (`TargetRestrictOnlyAllow = 'STRATEGIC MISSILE'`) `interceptor=1`; tactical missiles
@@ -808,6 +819,7 @@ units keep TA's sounds of their kinds, as before.
 | `Construct`, `ConstructLoop`, `ConstructStop` | `build`, `buildloop`, `buildstop` |
 | `StartReclaim`, `ReclaimLoop`; `CaptureLoop` | `working`, `reclaimloop`; `captureloop` |
 | `DoneBeingBuilt` | `donebuilt` |
+| `CommanderArrival` (a Commander's warp-in, its `Gate_In` cue) | `arrive`: as it appears at the battle's start, in place of TA's commander's `unitcomplete` (converter version 21) |
 | `ActiveLoop`; `Open` and `Close` (else `Unpack`, `Pack`) | `activeloop`; `open`, `close`, as its switch goes on and off |
 | A weapon's `Unpack` or `Open` and `Pack` or `Close` (else its unit's), where it unpacks before it fires | Its script's `play-sound` as it starts to unpack and to pack up |
 | `ShieldOn`, `ShieldOff` | `shieldon`, `shieldoff`: as its shield comes up and goes down |
@@ -899,17 +911,25 @@ shells, the Cybran's red lasers, the Aeon's green and white, the Seraphim's yell
   whiter. A ribbon's own width (hundredths of an ogrid) is no bolt's: a bolt keeps TA Reborn's
   width for its damage.
 - **Projectiles' own models.** A weapon TA Reborn draws as a model (missiles, torpedoes, bombs,
-  nukes, anti-missiles, anti-air missiles) whose projectile has a mesh (`<name>_lod0.scm` beside its
-  blueprint) is drawn with it, in its owner's colour: the mesh made a model with its surface and
-  paint as a unit's is (`model::convert`, at its blueprint's `UniformScale`; its paint glowing all
-  over where its shader glows), 27 projectiles' for 47 weapons. A shell keeps TA Reborn's glow, in
-  its own colours: its mesh, a fraction of an ogrid, would be lost at TA's distances.
+  nukes, anti-missiles, anti-air missiles) whose projectile has a mesh is drawn with it, in its
+  owner's colour: the mesh made a model with its surface and paint as a unit's is
+  (`model::convert`, at its blueprint's `UniformScale`; its paint glowing all over where its shader
+  glows), 54 projectiles' for 99 weapons. The mesh and paint are those the blueprint's first level
+  of detail names, as the game reads them (`effects::projectile_lod`, `unit::display_of`):
+  `Display.Mesh.LODs`' `MeshName`, `AlbedoName`, `NormalsName` and `SpecularName`, or another's
+  under `MeshBlueprint`, and its own files beside its blueprint (`<name>_lod0.scm`,
+  `<name>_albedo.dds`...) for those it names none of. 27 of them are drawn with another's: the
+  Flapjack's cruise missile, TIFMissileCruise03, is TIFMissileCruise01's mesh and paint, an ogrid
+  long, half the length of the mesh left in its own folder (up to version 20 that larger mesh was
+  drawn, and the projectiles whose folder holds no mesh had TA's missile, torpedo or nuke). A shell
+  keeps TA Reborn's glow, in its own colours: its mesh, a fraction of an ogrid, would be lost at
+  TA's distances.
 - **Adjacency beams.** A structure giving bonuses draws its faction's beam to those it helps
   (`AdjacencyBeamColor`, `AdjacencyBeamThickness`), its colour and width the beam the game draws
   between them (`adjacency_<faction>_beam_01_emit.bp`: the UEF's blue, the Cybran's red, the
   Aeon's blue-green); the Seraphim's draw none.
 - **Cost.** Made in under half a second; the four effects' files take 285 KB, the projectiles'
-  models and paint 24 MB (the mod 3.5% larger than version 15's).
+  models and paint 46 MB (24 MB up to version 20; the mod 3.5% larger than version 15's then).
 
 Not made: Forged Alliance's decals and camera shakes of its impacts (TA Reborn's scorch and shake
 for the blast stay), its explosions of dying units, the units' own effects (an engineer's build

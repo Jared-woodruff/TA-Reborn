@@ -46,7 +46,7 @@ pub use teleport::TeleportDef;
 pub use toggle::ToggleDef;
 pub use transport::TransportSlotDef;
 pub use unit::{ExitDef, UnitDef};
-pub use weapon::{RenderType, STRATEGIC_CLASS, WeaponDef, WeaponLook};
+pub use weapon::{MAX_TRAJECTORY_HEIGHT, RenderType, STRATEGIC_CLASS, WeaponDef, WeaponLook};
 
 /// Largest supported unit, feature or movement-class side, in 16-pixel map cells.
 /// Keeps occupancy/yard arrays and per-placement work bounded for untrusted mods.

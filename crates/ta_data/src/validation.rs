@@ -60,8 +60,9 @@ mod logistics;
 /// model has not (`unit.logistics_piece`); 28: two sides of one name as the game reads them (the
 /// side data's both checked, a side add-on's passed over), build buttons as the game takes them
 /// (`attribs` 32 whatever their `commonattribs`, no tab), archives' names of Windows' letters
-/// read, and a GAF frame of more than 65,535 layers unreadable).
-pub const SCHEMA_VERSION: u32 = 28;
+/// read, and a GAF frame of more than 65,535 layers unreadable); 29: `arrive` among the sound keys
+/// the game plays).
+pub const SCHEMA_VERSION: u32 = 29;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -70,7 +71,7 @@ pub const SCHEMA_VERSION: u32 = 28;
 pub const PLAYED_SOUND_KEYS: &[&str] = &[
     "select", "ok", "arrived", "cant", "underattack", "build", "repair", "working", "activate", "deactivate", "unitcomplete", "cloak", "uncloak", "capture", "canceldestruct",
     "death", "crash", "sink", "collapse", "startmove", "stopmove", "moveloop", "takeoff", "landing", "buildloop", "buildstop", "reclaimloop", "reclaimstop", "captureloop", "capturestop",
-    "donebuilt", "activeloop", "open", "close", "shieldon", "shieldoff", "commanderattacked", "nuclearlaunch",
+    "donebuilt", "arrive", "activeloop", "open", "close", "shieldon", "shieldoff", "commanderattacked", "nuclearlaunch",
 ];
 
 /// The section of a sound table holding its sound sets (`ta_audio`'s `SoundCategories::SETS`).

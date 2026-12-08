@@ -305,7 +305,12 @@ pub const RECORD_VERSION: u32 = 48;
 /// fires its third weapon, whatever bad targets it names, as TA's button does (TA: Escalation's
 /// Olympus and destroyers, Total Mayhem's cruisers), its whole burst, and the unit closes to that
 /// weapon's reach; never an interceptor.
-pub const SIMULATION_VERSION: u32 = 128;
+/// 129: a guided missile may fly in an arc (`trajectoryheight`, TA Reborn's key under Spring's
+/// name): it leaves, and steers, for a point over its target as high as its distance across from
+/// it times that, and comes down onto its target from above (the Supreme Commander factions'
+/// tactical missiles, which also leave their launchers upright now); without the key, every
+/// missile flies as before.
+pub const SIMULATION_VERSION: u32 = 129;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Forged Alliance's tactical missiles that their launchers don't store, the Flapjack's, Viper's,
+  Serpentine's, Ythisah's and Spearhead's and the cruisers' and submarines', leave their launchers
+  upright and fly in a high arc down onto their targets, as in Forged Alliance. They used to leave
+  level, along the line to the target, and skim the ground. A mod can give any guided missile such
+  an arc with `trajectoryheight` (docs/MODDING.md).
+- Forged Alliance's projectiles are drawn with the mesh and paint their blueprints name, as Forged
+  Alliance draws them. The Flapjack's missile was a larger mesh left beside it, twice as long, and
+  dark. 53 weapons that had TA's missile, torpedo or nuke now have their own, among them the
+  Spearhead's missiles, the Aeon and Cybran tactical missile launchers', the Seraphim strategic
+  missile launcher's and the missile submarines' nukes, the Monkeylord's anti-air missiles and most
+  torpedoes.
+- Forged Alliance's Commanders warp in with Forged Alliance's own warp-in sound. They used to say
+  TA's commander's lines as the battle began. A mod's unit can sound as it comes onto the
+  battlefield with the new sound key `arrive` (docs/MODDING.md).
+- Walkers with round feet leave round footprints. The Galactic Colossus and Forged Alliance's other
+  walkers that stand on discs left rectangular prints. TA's walkers keep their boots' prints.
+- The launcher offers to UPDATE the Supreme Commander factions for all of these. Games saved
+  before can't be resumed, and multiplayer needs every player on the same version.
+
 ## 1.1.2 — 2026-12-07
 
 Fixes from players' reports: units told to stop roll to a halt, unguided rockets come down where

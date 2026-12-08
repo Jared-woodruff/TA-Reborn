@@ -496,12 +496,21 @@ impl GameAudio {
                 }
                 self.intensity += 1.0;
             }
+            // Come onto the battlefield, where it appears (seen): its `arrive` (Forged Alliance's
+            // Commanders warping in, at the battle's start or rising on their own in a scene).
+            SimEvent::UnitCreated { id, type_id } => {
+                if let Some(pos) = sim.unit(*id).map(|u| u.pos).filter(|p| seen(*p)) {
+                    self.type_sound(sim, *type_id, &[SoundEvent::Arrive], pos.to_f32(), 1.0);
+                }
+            }
             SimEvent::UnitCompleted { id, type_id } => {
                 // Done, where it stands (seen): its `donebuilt`.
                 if let Some(pos) = sim.unit(*id).map(|u| u.pos).filter(|p| seen(*p)) {
                     self.type_sound(sim, *type_id, &[SoundEvent::DoneBuilt], pos.to_f32(), 1.0);
                 }
-                if sim.unit(*id).is_some_and(|u| u.owner == local_player) {
+                // (One that arrived with a sound of its own said so as it came, not in its base's
+                // words: a Commander of Forged Alliance's, not TA's.)
+                if sim.unit(*id).is_some_and(|u| u.owner == local_player) && !self.type_has(sim, *type_id, SoundEvent::Arrive) {
                     // Factory-built units announce themselves; buildings chime.
                     if let Some(cat) = self.unit_category(sim, *id).cloned() {
                         let pos = sim.unit(*id).map(|u| u.pos.to_f32()).unwrap_or_default();
@@ -1356,8 +1365,9 @@ number = 1
 
     /// A battle for the unit sounds' tests: a tank whose category gives its moves and death (a
     /// sound set), a builder, a radar at work, a commander of a side with an announcer, a gun of a
-    /// loop, a burst gun of one sound a burst, a nuke; the sounds in a sound add-on, their files
-    /// in the bank. The audio logs what it plays.
+    /// loop, a burst gun of one sound a burst, a nuke, a commander arriving with a sound of its own
+    /// and one with a `unitcomplete` alone; the sounds in a sound add-on, their files in the bank.
+    /// The audio logs what it plays.
     fn sounding() -> (std::path::PathBuf, GameAudio, Sim) {
         use ta_sim::{Fx, FxVec3, PlayerSetup, UnitTypes};
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -1366,12 +1376,13 @@ number = 1
         std::fs::write(dir.join("gamedata/sound_test.tdf"), "[MOVER]\n{\nstartmove=go;\nstopmove=halt;\nmoveloop=engine;\ndeath=BOOMSET;\ncrash=wreck;\nok1=yes;\narrived1=there;\n}\n\
             [WORKER]\n{\nbuildloop=drill;\nbuildstop=drilled;\n}\n[DISH]\n{\nactiveloop=hum;\nopen=unfold;\nclose=fold;\ndonebuilt=done;\n}\n\
             [ALERTS_UEF]\n{\ncommanderattacked=help;\nnuclearlaunch=launch;\n}\n[STARTER]\n{\nstartmove=go;\nstopmove=halt;\n}\n[FARMOVER]\n{\nmoveloop=FARSET;\n}\n\
+            [GATE]\n{\nbase=READY;\narrive=warp;\n}\n[READY]\n{\nunitcomplete=ready;\n}\n\
             [SOUNDSETS]\n{\n[BOOMSET]\n{\nsound1=boom;\nvolume=0.5;\n}\n[FARSET]\n{\nsound1=engine;\nradius=3;\n}\n}\n").unwrap();
         let mut vfs = Vfs::new();
         vfs.mount_mod_dir(&dir, "sounds").unwrap();
         let vfs = Arc::new(vfs);
         let bank = Arc::new(SoundBank::from_vfs(vfs.clone()));
-        for name in ["go", "halt", "engine", "boom", "wreck", "yes", "there", "drill", "drilled", "hum", "unfold", "fold", "done", "help", "launch", "whirr", "spun", "fire", "bubble", "zap", "xplomed2", "xplosml2"] {
+        for name in ["go", "halt", "engine", "boom", "wreck", "yes", "there", "drill", "drilled", "hum", "unfold", "fold", "done", "help", "launch", "whirr", "spun", "fire", "bubble", "zap", "xplomed2", "xplosml2", "warp", "ready"] {
             bank.insert(name, ta_audio::SoundData::new(1000, 1, vec![0.2; 3000]).unwrap());
         }
         let mut engine = AudioEngine::new_offline(AudioSettings::default(), bank, 1000);
@@ -1384,6 +1395,8 @@ number = 1
             "[UNITINFO] { UnitName=BOSS; Commander=1; CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2; SoundCategory=MOVER; }",
             "[UNITINFO] { UnitName=STARTER; CanMove=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=2000; FootprintX=2; FootprintZ=2; SoundCategory=STARTER; }",
             "[UNITINFO] { UnitName=FARTANK; CanMove=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=2000; FootprintX=2; FootprintZ=2; SoundCategory=FARMOVER; }",
+            "[UNITINFO] { UnitName=WARPER; Commander=1; CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2; SoundCategory=GATE; }",
+            "[UNITINFO] { UnitName=PLAIN; Commander=1; CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2; SoundCategory=READY; }",
         ] {
             data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
         }
@@ -1467,6 +1480,27 @@ number = 1
         step(&mut sim, &mut audio, 3, &[switch(false)]);
         assert_eq!(started(&mut audio), ["fold"]);
         assert_eq!(audio.units.playing()[2], 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Commander heard coming onto the battlefield as it appears (`arrive`): made whole, as at the
+    /// battle's start, or a frame rising on its own, saying nothing in its base's words as it is
+    /// finished (Forged Alliance's Commanders, not TA's); one without an `arrive` its `unitcomplete`.
+    #[test]
+    fn a_commander_is_heard_arriving_in_its_own_words() {
+        use ta_sim::FxVec3;
+        let (dir, mut audio, mut sim) = sounding();
+        sim.spawn_unit(5, 0, FxVec3::from_ints(100, 0, 100), 0, true).unwrap();
+        step(&mut sim, &mut audio, 1, &[]);
+        assert_eq!(started(&mut audio), ["warp"], "its arrival, not its base's unitcomplete");
+        sim.spawn_unit(6, 0, FxVec3::from_ints(300, 0, 100), 0, true).unwrap();
+        step(&mut sim, &mut audio, 1, &[]);
+        assert_eq!(started(&mut audio), ["ready"]);
+        let frame = sim.spawn_unit(5, 0, FxVec3::from_ints(500, 0, 300), 0, false).unwrap();
+        step(&mut sim, &mut audio, 1, &[]);
+        assert_eq!(started(&mut audio), ["warp"], "as its frame appears");
+        audio.on_event(&SimEvent::UnitCompleted { id: frame, type_id: 5 }, &sim, 0, None);
+        assert!(started(&mut audio).is_empty(), "nothing more as it is finished");
         let _ = std::fs::remove_dir_all(dir);
     }
 
