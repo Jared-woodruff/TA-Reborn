@@ -439,6 +439,113 @@ fn cover_answers_the_missiles_of_the_launchers_seen() {
     }
 }
 
+/// Every player is told of a nuclear launch (the game's "Nuclear launch detected!"): an enemy's
+/// calls for anti-nuclear cover at once, its silo seen or not, on Easy and on an economy too thin
+/// to put cover up unasked (a player's report: computer allies that never saw the enemy's silo
+/// put up none and went on being nuked). Our own launch tells us nothing of the enemy's silos.
+#[test]
+fn a_nuclear_launch_heard_calls_for_cover() {
+    // (Easy on a grown economy, Normal on a thin one: neither puts cover up unasked.)
+    for (d, thin) in [(Difficulty::Easy, false), (Difficulty::Normal, true)] {
+        let economy = |sim: &mut Sim| {
+            grown(sim);
+            if thin {
+                let e = &mut sim.players[0].economy;
+                (e.metal_income, e.energy_income) = (fx(8), fx(300));
+            }
+        };
+        let launch = |sim: &mut Sim, silo: UnitId, player: u8, at: FxVec3| {
+            sim.grant_stockpile(silo, 1);
+            sim.step(&[Command::Order { player, units: vec![silo], order: Order::ManualFire(Target::Ground(at)), queue: false }]);
+            let flying = |sim: &Sim| sim.projectiles.iter().any(|p| !p.dead && p.owner_player == player);
+            for _ in 0..300 {
+                if flying(sim) {
+                    break;
+                }
+                sim.step(&[]);
+            }
+            assert!(flying(sim), "player {player}'s missile in flight");
+        };
+        let mut sim = tech_fixture(40);
+        // (With sight: the enemy's silo, far off, is never seen.)
+        sim.los_enabled = true;
+        put(&mut sim, "FACT2", 0, 400, 400);
+        let builder = put(&mut sim, "BUILD2", 0, 500, 500);
+        let ours = put(&mut sim, "SILO", 0, 300, 700);
+        let theirs = put(&mut sim, "SILO", 1, 2200, 2200);
+        let mut ai = SkirmishAi::new(0, &sim, d);
+        launch(&mut sim, ours, 0, FxVec3::from_ints(2200, 60, 400));
+        economy(&mut sim);
+        ai.remember(&sim, &ai.survey(&sim));
+        assert!(!ai.enemy_silo, "{d:?}: our own launch tells us nothing of the enemy's silos");
+        assert_eq!(project(&mut ai, &sim, builder), None, "{d:?}: no cover unasked");
+        launch(&mut sim, theirs, 1, FxVec3::from_ints(400, 60, 400));
+        economy(&mut sim);
+        assert_ne!(sim.seen_by(sim.unit(theirs).unwrap(), 0), Seen::Visible, "the enemy's silo stays out of sight");
+        ai.remember(&sim, &ai.survey(&sim));
+        assert!(ai.enemy_silo, "{d:?}: the enemy's launch heard");
+        assert_eq!(project(&mut ai, &sim, builder), Some(id(&sim, "ANTI")), "{d:?}: anti-nuclear cover once an enemy's launch is heard");
+    }
+}
+
+/// The job an idle constructor of ours would take up now, if any.
+fn job(ai: &mut SkirmishAi, sim: &Sim, builder: UnitId) -> Option<usize> {
+    let s = ai.survey(sim);
+    let (mut plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
+    let b = sim.unit(builder).unwrap();
+    match ai.builder_task(sim, &s, b, &mut plan) {
+        Some(Task::Build(t, _)) => Some(t),
+        _ => None,
+    }
+}
+
+/// With missiles known, anti-nuclear cover is an advanced constructor's first job, before an
+/// experimental (else the first of the big projects), as many as the level keeps (Hard: two), one
+/// at a time; then the rest as before. (Computer allies that knew of the enemy's silo put theirs
+/// up behind anti-aircraft, a factory of experimentals and their own silo's power, after the first
+/// missiles had come down.)
+#[test]
+fn cover_against_missiles_known_comes_first() {
+    let mut sim = tech_fixture(30);
+    put(&mut sim, "FACT2", 0, 400, 400);
+    let builder = put(&mut sim, "BUILD2", 0, 500, 500);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    assert_eq!(job(&mut ai, &sim, builder), Some(id(&sim, "BIGBOT")), "no missiles known: an experimental first");
+    ai.enemy_silo = true;
+    assert_eq!(job(&mut ai, &sim, builder), Some(id(&sim, "ANTI")), "missiles known: cover first");
+    // One going up: the next waits for it (an experimental beside it).
+    let frame = sim.spawn_unit(id(&sim, "ANTI"), 0, FxVec3::from_ints(900, 60, 900), 0, false).unwrap();
+    assert_eq!(job(&mut ai, &sim, builder), Some(id(&sim, "BIGBOT")), "one cover going up at a time");
+    // Built: Hard keeps two.
+    sim.remove_unit(frame);
+    put(&mut sim, "ANTI", 0, 900, 900);
+    assert_eq!(job(&mut ai, &sim, builder), Some(id(&sim, "ANTI")), "Hard keeps two");
+    put(&mut sim, "ANTI", 0, 1300, 900);
+    assert_eq!(job(&mut ai, &sim, builder), Some(id(&sim, "BIGBOT")), "two standing: the experimental");
+}
+
+/// Short of metal, a share of the factories stand for anti-nuclear cover going up against
+/// missiles known, as for a strategic silo; for cover put up against missiles that may come, none.
+#[test]
+fn factories_stand_for_cover_against_missiles_known() {
+    let mut sim = late_fixture(40);
+    for k in 0..3 {
+        put(&mut sim, "FACT1", 0, 1100 + 200 * k, 700);
+    }
+    for k in 0..4 {
+        put(&mut sim, "TANK1", 0, 600 + k * 40, 1300);
+    }
+    sim.spawn_unit(id(&sim, "ANTI"), 0, FxVec3::from_ints(400, 60, 1500), 0, false).unwrap();
+    // (Its 1,500 of metal more than two minutes of our five a second.)
+    sim.players[0].economy.metal_income = fx(5);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    ai.metal_avg = Fx::from_ratio(5, 100);
+    let s = ai.survey(&sim);
+    assert!(ai.standing_for_projects(&sim, &s).is_empty(), "no missiles known: none stand");
+    ai.enemy_silo = true;
+    assert_eq!(ai.standing_for_projects(&sim, &s).len(), 1, "missiles known: a third of the three");
+}
+
 /// A tactical missile goes at the buildings that matter (a tower before a store of about its
 /// price), never at units in the open; a strategic one at the richest cluster, units and all.
 #[test]

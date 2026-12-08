@@ -564,6 +564,11 @@ impl SkirmishAi {
         if !self.paused.is_empty() && let Some(t) = self.yard_tower_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
+        // Anti-nuclear cover against missiles known (a silo of the enemy's seen, a launch heard),
+        // before anti-aircraft, the tiers and the other projects (`urgent_cover_task`).
+        if t2 && let Some(t) = self.urgent_cover_task(sim, s, b, &opts, plan) {
+            return Some(t);
+        }
         // Enemy aircraft about (`air_threat`): the anti-aircraft wanted before more of what they
         // would bomb, on an income that pays for it: under bombers (`air_heavy`) a third of the
         // builders at it; else one at a time, and only while a tower costs twenty seconds of our
@@ -2140,14 +2145,15 @@ impl SkirmishAi {
     }
 
     /// The factories that stand while a project saved for is under way on short metal or power
-    /// (an experimental in the field or in a factory's yard, a strategic silo going up, and a
-    /// strategic silo's first missile: one standing with none in its stock) with more metal or
-    /// energy left to pay than two minutes of our income (TA's silo and its missiles are waited
-    /// for by their build time, not their price: they cost less), leaving it what they would
-    /// spend: the level's share of them (`Params::save_share`), the lowest tier first and the
-    /// farthest from home; never a factory of experimentals, nor one at an experimental, nor a
-    /// shipyard (the war at sea has its own measure). None while the enemy's army seen lately
-    /// outweighs ours: the army comes first. (They still turn out constructors.)
+    /// (an experimental in the field or in a factory's yard, a strategic silo going up,
+    /// anti-nuclear cover going up against missiles known, and a strategic silo's first missile:
+    /// one standing with none in its stock) with more metal or energy left to pay than two
+    /// minutes of our income (TA's silo and its missiles are waited for by their build time, not
+    /// their price: they cost less), leaving it what they would spend: the level's share of them
+    /// (`Params::save_share`), the lowest tier first and the farthest from home; never a factory
+    /// of experimentals, nor one at an experimental, nor a shipyard (the war at sea has its own
+    /// measure). None while the enemy's army seen lately outweighs ours: the army comes first.
+    /// (They still turn out constructors.)
     pub(crate) fn standing_for_projects(&self, sim: &Sim, s: &Survey) -> Vec<UnitId> {
         let short = self.metal_avg < Fx::from_ratio(25, 100) || self.energy_avg < Fx::from_ratio(25, 100);
         if self.p.save_share == 0 || !short || s.army_value < self.enemy_army_value() {
@@ -2160,7 +2166,10 @@ impl SkirmishAi {
             left(t.cost_metal, u.build_progress) > metal_2 || left(t.cost_energy, u.build_progress) > energy_2
         };
         let saved_for = s.yard_projects.iter().any(|&(u, _)| big(u))
-            || s.nanoframes.iter().any(|n| (self.info[n.type_id].experimental || self.info[n.type_id].strategic_silo()) && big(n))
+            || s.nanoframes.iter().any(|n| {
+                let i = &self.info[n.type_id];
+                (i.experimental || i.strategic_silo() || self.enemy_silo && i.role == Role::AntiNuke) && big(n)
+            })
             || self.first_missile_due(s);
         if !saved_for {
             return Vec::new();

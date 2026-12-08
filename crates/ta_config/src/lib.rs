@@ -310,7 +310,11 @@ pub const RECORD_VERSION: u32 = 48;
 /// it times that, and comes down onto its target from above (the Supreme Commander factions'
 /// tactical missiles, which also leave their launchers upright now); without the key, every
 /// missile flies as before.
-pub const SIMULATION_VERSION: u32 = 129;
+/// 130: computer players hear an enemy's nuclear launch, as every player is told of one, and put
+/// up anti-nuclear cover then, whatever their level and economy, its silo seen or not (computer
+/// allies that never saw the enemy's silo had gone on being nuked); against missiles known, cover
+/// is an advanced constructor's first job, factories standing for it on short metal.
+pub const SIMULATION_VERSION: u32 = 130;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

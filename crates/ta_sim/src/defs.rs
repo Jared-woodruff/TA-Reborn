@@ -1124,6 +1124,15 @@ impl WeaponType {
         self.damage.get(&unit_type).copied().unwrap_or(self.default_damage)
     }
 
+    /// Whether its launch is told to every player as a nuclear launch ("Nuclear launch
+    /// detected!", the impact marker, the minimap's track), and so tells the computer players
+    /// that its side has a strategic silo, seen or not: a stored strategic missile (`targetable`
+    /// of the strategic class, [`ta_data::STRATEGIC_CLASS`]: TA's nukes, EMP and tactical
+    /// missiles), not an interceptor.
+    pub fn nuclear_launch(&self) -> bool {
+        self.def.stockpile && !self.def.interceptor && self.def.targetable_classes() & ta_data::STRATEGIC_CLASS != 0
+    }
+
     /// Whether its missiles strike a place, not a unit: sent at a unit, one flies to the ground
     /// the unit stands on as it is launched (one in flight: where it is in the air then) and never
     /// follows it, as TA's did. Every guided weapon of TA's that does not say `tracks`, an
