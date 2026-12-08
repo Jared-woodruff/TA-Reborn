@@ -633,6 +633,9 @@ pub struct SkirmishAi {
     own_aa: Grid,
     air_exposed: Vec<(FxVec3, i64)>,
     aa_posts: Vec<FxVec3>,
+    /// Whether an enemy has a strategic silo, as we know it: one seen, or a nuclear launch of an
+    /// enemy's heard (every player is told of one). Anti-nuclear cover goes up then, whatever the
+    /// level and the economy (`projects.rs`).
     enemy_silo: bool,
     /// When a tactical launcher of the enemy's (`TypeInfo::tactical_silo`) was first seen: cover
     /// against its missiles is put up (`projects.rs`).
@@ -1727,6 +1730,9 @@ impl SkirmishAi {
             // (Strategic missiles alone call for anti-nukes: a mod's tactical launcher's call for
             // tactical cover.)
             if i.strategic_silo() {
+                if !self.enemy_silo {
+                    log::debug!("{} min: P{} sees an enemy's strategic silo, {}", s.minutes, self.player, sim.unit_type(e).name);
+                }
                 self.enemy_silo = true;
             } else if i.tactical_silo() && self.enemy_tactical.is_none() {
                 self.enemy_tactical = Some(now);
@@ -1759,6 +1765,13 @@ impl SkirmishAi {
                 self.enemy_commander = Some((e.id, e.pos, now, e.owner));
                 self.enemy_commander_type = e.type_id;
             }
+        }
+        // Every player is told of a nuclear launch (the game's "Nuclear launch detected!", wherever
+        // the silo stands): an enemy's tells us it has a strategic silo, seen or not. (Computer
+        // allies that never saw the enemy's silo put up no cover and went on being nuked.)
+        if !self.enemy_silo && sim.projectiles.iter().any(|p| !p.dead && sim.is_enemy(self.player, p.owner_player) && sim.weapon_types.get(p.weapon).nuclear_launch()) {
+            log::debug!("{} min: P{} hears of an enemy's nuclear launch", s.minutes, self.player);
+            self.enemy_silo = true;
         }
         for &c in &s.contacts {
             self.threat.add_disc(c, CONTACT_RANGE, CONTACT_WORTH);

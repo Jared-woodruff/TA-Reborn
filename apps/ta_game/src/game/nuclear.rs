@@ -16,12 +16,6 @@ pub(crate) fn strategic(w: &ta_sim::WeaponType) -> bool {
     (w.def.targetable_classes() | w.def.interceptor_classes()) & ta_sim::STRATEGIC_CLASS != 0
 }
 
-/// A missile warned of as a nuclear launch (the launch notice, the impact marker, the minimap's
-/// track): a stored strategic missile, not an interceptor.
-pub(crate) fn nuclear_missile(w: &ta_sim::WeaponType) -> bool {
-    w.def.stockpile && !w.def.interceptor && w.def.targetable_classes() & ta_sim::STRATEGIC_CLASS != 0
-}
-
 /// Whether `viewer` is shown where a missile is going (and when it gets there): its own side's,
 /// unless it follows a unit the viewer cannot see now (showing where it goes would show where the
 /// unit is: a mod's stockpiled missile that says `tracks`; TA's own are sent at the place the unit
@@ -91,7 +85,7 @@ pub(crate) struct ImpactMarker {
 pub(crate) fn impact_markers(sim: &Sim, viewer: Option<u8>) -> impl Iterator<Item = ImpactMarker> + '_ {
     sim.projectiles.iter().filter_map(move |p| {
         let w = sim.weapon_types.get(p.weapon);
-        (!p.dead && nuclear_missile(w) && destination_shown(sim, viewer, p))
+        (!p.dead && w.nuclear_launch() && destination_shown(sim, viewer, p))
             .then(|| ImpactMarker { at: Vec3::from_array(p.target_pos.to_f32()), radius: w.aoe_radius.to_f32(), age: p.age as f32 / 30.0, seconds: time_to_impact(sim, p) })
     })
 }
@@ -147,7 +141,7 @@ mod tests {
             ("targetable=1;", false, true),
         ] {
             let w = weapon(keys);
-            assert_eq!((nuclear_missile(&w), strategic(&w)), (nuclear, followed), "{keys}");
+            assert_eq!((w.nuclear_launch(), strategic(&w)), (nuclear, followed), "{keys}");
         }
         let mut sim = missiles();
         let mut data = (*sim.data).clone();

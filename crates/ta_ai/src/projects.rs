@@ -1,10 +1,11 @@
 //! Projects: the big buildings advanced constructors put up one at a time, the others helping to
-//! finish them: anti-nuclear cover once missiles may be coming (and cover against tactical
-//! missiles once an enemy launcher of them is seen), strategic silos (built by the constructors
-//! whose options hold one: Forged Alliance's tech 3 engineers), tactical launchers in reach of
-//! the enemy's base, heavy defences on the approach, long-range guns in reach of it,
-//! experimentals (or a factory of them); each once the economy can feed it, as the difficulty and
-//! the persona have it (Easy builds none but anti-missile cover against a launcher it has seen).
+//! finish them: anti-nuclear cover once missiles may be coming, at once against a silo seen or a
+//! launch heard (and cover against tactical missiles once an enemy launcher of them is seen),
+//! strategic silos (built by the constructors whose options hold one: Forged Alliance's tech 3
+//! engineers), tactical launchers in reach of the enemy's base, heavy defences on the approach,
+//! long-range guns in reach of it, experimentals (or a factory of them); each once the economy
+//! can feed it, as the difficulty and the persona have it (Easy builds none but anti-missile
+//! cover against a launcher it has seen, or whose launch it has heard).
 //! The experimentals and strategic silos are saved for: they go ahead on a metal income that
 //! feeds them however short the store is (the factories then leave them a share of the metal,
 //! `economy.rs`), and constructors lend them a hand, those in a factory's yard too. And the
@@ -115,23 +116,18 @@ impl SkirmishAi {
         {
             return Some(t);
         }
-        // Anti-nuclear cover: against a silo seen, as many as the level keeps; else one once
-        // missiles may be coming (late in the game, on an economy that could build them too).
-        let antis = s.count[Role::AntiNuke as usize] + plan.pending[Role::AntiNuke as usize];
-        let wanted = if self.enemy_silo {
-            self.p.anti_nukes.max(1)
-        } else if s.minutes >= self.p.anti_minute && e >= 600 && m >= 15 {
-            self.p.anti_nukes.min(1)
-        } else {
-            0
-        };
+        // Anti-nuclear cover once missiles may be coming (late in the game, on an economy that
+        // could build them too; against missiles known, at once: `urgent_cover_task`, which
+        // comes before this).
+        let wanted = if s.minutes >= self.p.anti_minute && e >= 600 && m >= 15 { self.p.anti_nukes.min(1) } else { 0 };
         // (On the economy the projects saved for go ahead on, too: cover before our own silo.)
-        let anti_frame = s.nanoframes.iter().any(|n| self.info[n.type_id].role == Role::AntiNuke) || plan.pending[Role::AntiNuke as usize] > 0;
-        if antis < wanted && (!under_way && (!short || saved_for) || self.enemy_silo && !anti_frame) {
-            let anti = opts.iter().copied().filter(|&o| self.info[o].role == Role::AntiNuke && self.info[o].land).min_by_key(|&o| (self.info[o].cost, o));
-            if let Some(a) = anti && let Some(site) = self.place(sim, b, a, Zone::Ring, 60, plan) {
-                return Some(Task::Build(a, site));
-            }
+        if self.anti_nukes(s, plan) < wanted && !under_way && (!short || saved_for)
+            && let Some(t) = self.anti_nuke_task(sim, s, b, opts, plan)
+        {
+            return Some(t);
+        }
+        if let Some(t) = self.urgent_cover_task(sim, s, b, opts, plan) {
+            return Some(t);
         }
         // Cover against tactical missiles once a launcher of them of the enemy's is seen: a
         // tactical defence (an interceptor of their class: never an anti-nuclear one, nor one
@@ -211,6 +207,39 @@ impl SkirmishAi {
             }
         }
         None
+    }
+
+    /// Our anti-nuclear cover, standing or going up (planned this think too).
+    fn anti_nukes(&self, s: &Survey, plan: &Plan) -> usize {
+        s.count[Role::AntiNuke as usize] + plan.pending[Role::AntiNuke as usize]
+    }
+
+    /// Whether anti-nuclear cover is due at once: missiles known (`enemy_silo`: a silo of the
+    /// enemy's seen, or a launch of theirs heard), less of it than the level keeps, none going
+    /// up (one at a time).
+    fn cover_due(&self, s: &Survey, plan: &Plan) -> bool {
+        let going_up = s.nanoframes.iter().any(|n| self.info[n.type_id].role == Role::AntiNuke) || plan.pending[Role::AntiNuke as usize] > 0;
+        self.enemy_silo && !going_up && self.anti_nukes(s, plan) < self.p.anti_nukes.max(1)
+    }
+
+    /// Anti-nuclear cover against missiles known while it is due (`cover_due`): an advanced
+    /// constructor's first job (`builder_task`: before anti-aircraft, the tiers, power for our
+    /// own silo's missile and the other projects, an experimental too), whatever the economy.
+    /// (Computer allies that knew of the enemy's silo put theirs up behind all that, after the
+    /// first missiles had come down.)
+    pub(crate) fn urgent_cover_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+        if !self.cover_due(s, plan) {
+            return None;
+        }
+        self.anti_nuke_task(sim, s, b, opts, plan)
+    }
+
+    /// The cheapest anti-nuclear cover the constructor's options hold, on a site round our base.
+    fn anti_nuke_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+        let anti = opts.iter().copied().filter(|&o| self.info[o].role == Role::AntiNuke && self.info[o].land).min_by_key(|&o| (self.info[o].cost, o))?;
+        let site = self.place(sim, b, anti, Zone::Ring, 60, plan)?;
+        log::debug!("{} min: P{} puts up anti-nuclear cover, {}{}", s.minutes, self.player, sim.types.get(anti).name, if self.enemy_silo { " (the enemy has missiles)" } else { "" });
+        Some(Task::Build(anti, site))
     }
 
     /// An experimental: one the constructor builds itself where it can (Forged Alliance's), else

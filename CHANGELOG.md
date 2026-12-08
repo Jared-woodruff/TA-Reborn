@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixed
+- Computer players put up anti-nuclear cover as soon as they know of the enemy's missiles: on
+  seeing the enemy's silo, as before, or on hearing a launch, which every player is told of,
+  whatever the difficulty and economy. Cover is then their advanced constructors' first job.
+  Computer allies that never found the enemy's silo used to build none and went on being nuked,
+  and those that had found it put cover up behind anti-aircraft and an experimental (from a
+  player's report).
 - Forged Alliance's tactical missiles that their launchers don't store, the Flapjack's, Viper's,
   Serpentine's, Ythisah's and Spearhead's and the cruisers' and submarines', leave their launchers
   upright and fly in a high arc down onto their targets, as in Forged Alliance. They used to leave
