@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixed
+- On a Wayland desktop on Linux the battlefield could look far too dark while the interface
+  looked right (reported on KDE Plasma with NVIDIA's driver). The game took the first plain colour
+  format the driver offered for its window. When that one had no sRGB counterpart (a 10-bit or
+  16-bit format), the battlefield's colours went to the screen without their sRGB encoding. It now
+  takes a format that has one, as the Windows and X11 drivers offer first, and its log names the
+  formats offered.
 - Computer players put up anti-nuclear cover as soon as they know of the enemy's missiles: on
   seeing the enemy's silo, as before, or on hearing a launch, which every player is told of,
   whatever the difficulty and economy. Cover is then their advanced constructors' first job.

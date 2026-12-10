@@ -176,6 +176,23 @@ pub(crate) fn backend_options() -> wgpu::BackendOptions {
     options
 }
 
+/// A window's swapchain format, from those its surface offers in the driver's order: the first
+/// plain one with an sRGB twin (`Bgra8Unorm`, `Rgba8Unorm`), the battlefield drawn through its
+/// sRGB view (the card encoding its linear light) and the interface into it as it is (egui
+/// encoding its own); else the first sRGB one, everything drawn into that; else the first offered.
+/// (Not merely the first plain one: a driver may offer one without an sRGB twin first, 10-bit
+/// `Rgb10a2Unorm` or 16-bit, and through it the battlefield's linear light goes out unencoded, far
+/// too dark, while the interface looks right, as reported under KDE Plasma's Wayland on NVIDIA's
+/// driver: issue #201.)
+pub fn surface_format(offered: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
+    offered
+        .iter()
+        .copied()
+        .find(|f| !f.is_srgb() && f.add_srgb_suffix() != *f)
+        .or_else(|| offered.iter().copied().find(|f| f.is_srgb()))
+        .or_else(|| offered.first().copied())
+}
+
 /// Direct3D 12's shader compiler: DXC from `shipped`, the dxcompiler.dll the Windows packages put
 /// beside the game's programs (Microsoft's, `installer/windows_package.ps1`), else FXC
 /// (d3dcompiler_47.dll, which every Windows has: several times slower over the game's shaders).
@@ -340,12 +357,16 @@ impl Gpu {
             .get_default_config(&adapter, width.max(1), height.max(1))
             .context("surface is not supported by the adapter")?;
         let caps = surface.get_capabilities(&adapter);
-        // Prefer a non-sRGB swapchain format and render through an sRGB view.
-        let base = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(config.format);
+        // A plain swapchain format, the battlefield drawn through its sRGB view (`surface_format`).
+        let base = surface_format(&caps.formats).unwrap_or(config.format);
         config.format = base;
         let view_format = base.add_srgb_suffix();
         if view_format != base {
             config.view_formats = vec![view_format];
+        }
+        log::info!("window: {base:?}, the battlefield drawn as {view_format:?} (offered: {:?})", caps.formats);
+        if !view_format.is_srgb() {
+            log::warn!("window: no format with an sRGB view offered: the battlefield may look too dark");
         }
         config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         config.desired_maximum_frame_latency = 2;
@@ -465,6 +486,25 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window's format has an sRGB twin for the battlefield to be drawn through, whatever the
+    /// driver offers first (one without, the battlefield is far too dark: issue #201); an sRGB one
+    /// if none has, else the first offered.
+    #[test]
+    fn the_window_takes_a_format_with_an_srgb_view() {
+        use wgpu::TextureFormat as F;
+        // (What drivers offer on Windows and X11: as before.)
+        assert_eq!(surface_format(&[F::Bgra8UnormSrgb, F::Bgra8Unorm, F::Rgba8UnormSrgb, F::Rgba8Unorm]), Some(F::Bgra8Unorm));
+        assert_eq!(surface_format(&[F::Bgra8Unorm, F::Bgra8UnormSrgb]), Some(F::Bgra8Unorm));
+        // A format without an sRGB twin first: passed over.
+        assert_eq!(surface_format(&[F::Rgb10a2Unorm, F::Bgra8UnormSrgb, F::Bgra8Unorm]), Some(F::Bgra8Unorm));
+        assert_eq!(surface_format(&[F::Rgba16Float, F::Rgb10a2Unorm, F::Rgba8Snorm, F::Rgba8Unorm, F::Rgba8UnormSrgb]), Some(F::Rgba8Unorm));
+        // Only an sRGB one with a twin: drawn into as it is.
+        assert_eq!(surface_format(&[F::Rgb10a2Unorm, F::Bgra8UnormSrgb]), Some(F::Bgra8UnormSrgb));
+        // None: the first.
+        assert_eq!(surface_format(&[F::Rgb10a2Unorm, F::Rgba16Float]), Some(F::Rgb10a2Unorm));
+        assert_eq!(surface_format(&[]), None);
+    }
 
     /// Direct3D 12 compiles with the dxcompiler.dll shipped beside the game, by its own path (never
     /// one found along the PATH), and with FXC without it; side-by-side pipeline builds follow FXC.
