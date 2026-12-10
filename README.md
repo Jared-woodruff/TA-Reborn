@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="https://img.shields.io/badge/release-1.1.2-d8b456?style=flat-square&labelColor=1f1e1a" alt="Release 1.1.2"></a>
+  <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="https://img.shields.io/badge/release-1.1.3-d8b456?style=flat-square&labelColor=1f1e1a" alt="Release 1.1.3"></a>
   <img src="https://img.shields.io/badge/windows%20%C2%B7%20macOS%20%C2%B7%20linux-x64%20%C2%B7%20ARM64-9e998a?style=flat-square&labelColor=1f1e1a" alt="Windows, macOS and Linux, x64 and ARM64">
   <img src="https://img.shields.io/badge/built%20in-rust-9e998a?style=flat-square&labelColor=1f1e1a&logo=rust&logoColor=e2deb6" alt="Built in Rust">
   <a href="#credits"><img src="https://img.shields.io/badge/licence-GPL%20v3-e2deb6?style=flat-square&labelColor=1f1e1a" alt="GNU GPL v3 licence"></a>
@@ -434,6 +434,10 @@ remember you: an enemy Commander you have fought before greets you by who won la
   air plant of yours), anti-aircraft goes up by their extractors, power and factories, more of it
   the harder they are bombed, with fighters on patrol. Playing Supreme Commander's factions, they
   climb its tiers, upgrading their factories as their income grows.
+- **They answer a nuke and keep a truce**: once they know of your missiles (your silo seen, or a
+  launch heard, as every player hears one), anti-nuclear cover is their advanced constructors'
+  first job. In a skirmish with a ceasefire (no rush), they build behind it, gather at their rally
+  points in its last seconds and go in as it ends.
 - **Their transmissions** go quiet at once with Options, Gameplay: ENEMY TRANSMISSIONS (a
   scenario's story still comes in).
 - **Highlights**: after a battle, its decisive moments replay with a circling camera and slow
@@ -764,7 +768,7 @@ credits name everyone who made the game, read from your install.
 
 > [!NOTE]
 > This page shows the current development build. The latest release is
-> [1.1.2](https://github.com/Jared-woodruff/TA-Reborn/releases/latest); [CHANGELOG.md](CHANGELOG.md)
+> [1.1.3](https://github.com/Jared-woodruff/TA-Reborn/releases/latest); [CHANGELOG.md](CHANGELOG.md)
 > says what each release brought.
 
 Settings, mods, skins and downloads live in `%APPDATA%\TA Reborn` (each commander's own below
