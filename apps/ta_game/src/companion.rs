@@ -261,7 +261,8 @@ impl Companion {
         let size = window.inner_size();
         let mut config = surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).context("the graphics card cannot draw the companion screen")?;
         let caps = surface.get_capabilities(&gpu.adapter);
-        if let Some(format) = caps.formats.iter().copied().find(|f| !f.is_srgb()) {
+        // (As the battle's window: `surface_format`.)
+        if let Some(format) = ta_render::gpu::surface_format(&caps.formats) {
             config.format = format;
         }
         // (In turn with its display (Fifo): drawn at most every other refresh, each frame is shown

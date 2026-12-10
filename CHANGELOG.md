@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixed
+- On a Wayland desktop on Linux the battlefield could look far too dark while the interface
+  looked right (reported on KDE Plasma with NVIDIA's driver). The game took the first plain colour
+  format the driver offered for its window. When that one had no sRGB counterpart (a 10-bit or
+  16-bit format), the battlefield's colours went to the screen without their sRGB encoding. It now
+  takes a format that has one, as the Windows and X11 drivers offer first, and its log names the
+  formats offered.
 - Computer players keep a skirmish's ceasefire (no rush). Their attack waves used to set out 45
   seconds before it ended and, on a smaller map, came in with time still on the clock. Now the
   waves gather at their rally point in those last seconds and go in as the ceasefire ends. Until
