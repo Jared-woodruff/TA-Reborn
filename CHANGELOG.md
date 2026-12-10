@@ -9,6 +9,14 @@
   16-bit format), the battlefield's colours went to the screen without their sRGB encoding. It now
   takes a format that has one, as the Windows and X11 drivers offer first, and its log names the
   formats offered.
+- Computer players keep a skirmish's ceasefire (no rush). Their attack waves used to set out 45
+  seconds before it ended and, on a smaller map, came in with time still on the clock. Now the
+  waves gather at their rally point in those last seconds and go in as the ceasefire ends. Until
+  then they send no air strikes, missiles, fleets or landings, and don't chase the enemy's scouts
+  about their base.
+- In a ceasefire, nobody's units fire on an enemy of their own accord any more, which fits the
+  "weapons free!" at its end. Scouts and towers used to fire away at each other to no harm, which
+  looked like an attack. An order to attack still fires, to no harm.
 - Computer players put up anti-nuclear cover as soon as they know of the enemy's missiles: on
   seeing the enemy's silo, as before, or on hearing a launch, which every player is told of,
   whatever the difficulty and economy. Cover is then their advanced constructors' first job.

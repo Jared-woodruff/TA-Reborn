@@ -446,7 +446,7 @@ impl SkirmishAi {
         } else if let (Some(sp), Some(way)) = (spec, lead) {
             // Most of the transport room wanted, and passengers for it.
             let ready = min.max(self.want_transports(sim, s) * 2 / 3);
-            if idle_room >= ready && waiting.len() >= min && !s.peace && now >= self.last_lift + LIFT_COOLDOWN {
+            if idle_room >= ready && waiting.len() >= min && !s.ceasefire && now >= self.last_lift + LIFT_COOLDOWN {
                 let first: i64 = waiting.iter().take(idle_room).map(|u| self.info[u.type_id].cost).sum();
                 match self.lift_target(sim, &sp, pad, pad, first, self.dominant(s), &way) {
                     Some((target, _, false)) if way == Way::Air && now >= self.scouted + 3 * MINUTE => {

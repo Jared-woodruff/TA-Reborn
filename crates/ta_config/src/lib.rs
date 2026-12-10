@@ -314,7 +314,10 @@ pub const RECORD_VERSION: u32 = 48;
 /// up anti-nuclear cover then, whatever their level and economy, its silo seen or not (computer
 /// allies that never saw the enemy's silo had gone on being nuked); against missiles known, cover
 /// is an advanced constructor's first job, factories standing for it on short metal.
-pub const SIMULATION_VERSION: u32 = 130;
+/// 131: in a ceasefire (no rush) nobody fires on an enemy of their own accord, and computer
+/// players send no attack until it is over (their waves gather in its last 45 seconds and go
+/// in as it ends), answer no raids and launch no strikes, missiles or landings in it.
+pub const SIMULATION_VERSION: u32 = 131;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

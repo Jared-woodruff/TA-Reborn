@@ -41,6 +41,76 @@ fn a_scouts_new_tour_is_not_overwritten_by_the_same_thinks_attack_wave() {
     assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Fight(_) | Order::Attack(_), .. } if units.contains(&scout))), "the scout keeps its tour");
 }
 
+/// No rush: no wave goes in while the ceasefire lasts. In its last 45 seconds the wave gathers
+/// at the rally point, on our side (on Easy too, whose waves otherwise go straight in), and goes
+/// in once it is over. (Waves used to set out 45 seconds before the end and, on a small map, came
+/// in with the ceasefire still running.)
+#[test]
+fn a_ceasefire_holds_the_waves_back_until_it_ends() {
+    for d in [Difficulty::Easy, Difficulty::Hard] {
+        let mut sim = fixture();
+        sim.set_mutators(ta_sim::Mutators { no_rush_minutes: 3, ..Default::default() });
+        let end = sim.mutators.ceasefire_ticks();
+        for k in 0..6 { put(&mut sim, "TANK", 0, 150 + k * 20, 200); }
+        let mut ai = SkirmishAi::new(0, &sim, d);
+        let enemy = FxVec3::from_ints(900, 60, 900);
+        ai.enemy_bases = vec![enemy];
+        ai.enemy_base_seen = vec![false];
+        ai.enemy_base_owners = vec![u8::MAX];
+        ai.p.wave_base = 1;
+        ai.p.wave_growth = 0;
+        ai.p.wave_cooldown = 0;
+        ai.rally = FxVec3::from_ints(300, 60, 400);
+        let fights = |ai: &mut SkirmishAi, sim: &Sim| {
+            let mut out = Vec::new();
+            ai.run_army(sim, &ai.survey(sim), &mut out);
+            out.into_iter().filter_map(|c| match c { Command::Order { order: Order::Fight(p), .. } => Some(p), _ => None }).collect::<Vec<_>>()
+        };
+        sim.tick = end - MINUTE;
+        assert_eq!(fights(&mut ai, &sim), [], "{d:?}: no wave with a minute of the ceasefire left");
+        sim.tick = end - 30 * SECOND;
+        assert_eq!(fights(&mut ai, &sim), [ai.rally], "{d:?}: in its last seconds the wave gathers at the rally point");
+        // (Gathered, or waited there long enough: it still waits for the end.)
+        ai.muster.as_mut().unwrap().since = 0;
+        sim.tick = end - SECOND;
+        assert_eq!(fights(&mut ai, &sim), [], "{d:?}: the wave waits for the ceasefire's end");
+        sim.tick = end;
+        let sent = fights(&mut ai, &sim);
+        assert!(!sent.is_empty() && sent.iter().all(|p| p.within_xz(enemy, fx(300))), "{d:?}: in as it ends: {sent:?}");
+    }
+}
+
+/// Raids are not answered in a ceasefire, nor an enemy in reach fired on (the enemy's scouts do
+/// no harm, and chased about the base, fired on, it looked like an attack); once it is over they
+/// are.
+#[test]
+fn a_ceasefire_leaves_raids_unanswered_until_it_ends() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    sim.set_mutators(ta_sim::Mutators { no_rush_minutes: 3, ..Default::default() });
+    for k in 0..6 { put(&mut sim, "TANK", 0, 150 + k * 20, 200); }
+    // (One of them in our guns' reach.)
+    let raid = [(260, 300), (440, 420), (460, 420)];
+    for (x, z) in raid { put(&mut sim, "TANK", 1, x, z); }
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let orders = |ai: &mut SkirmishAi, sim: &Sim| {
+        let s = ai.survey(sim);
+        ai.remember(sim, &s);
+        assert!(!ai.threats(sim, &s).is_empty(), "the raid is seen");
+        let mut out = Vec::new();
+        ai.run_army(sim, &s, &mut out);
+        // (Met: sent to fight where the raiders stand. Not counting the fight orders queued after
+        // attacks, back where the shooters stood.)
+        let met = out.iter().any(|c| matches!(c, Command::Order { order: Order::Fight(p), .. } if raid.iter().any(|&(x, z)| p.within_xz(FxVec3::from_ints(x, 60, z), fx(2)))));
+        let fired_on = out.iter().any(|c| matches!(c, Command::Order { order: Order::Attack(Target::Unit(t)), .. } if sim.unit(*t).is_some_and(|u| u.owner == 1)));
+        (met, fired_on)
+    };
+    sim.tick = MINUTE;
+    assert_eq!(orders(&mut ai, &sim), (false, false), "in the ceasefire: the raid neither met nor fired on");
+    sim.tick = sim.mutators.ceasefire_ticks();
+    assert!(orders(&mut ai, &sim).0, "once it is over the raid is met");
+}
+
 #[test]
 fn mission_scripted_planes_are_not_recruited_as_scouts() {
     let mut sim = fixture_edit(|d| { let t = d.unit_id("BOMBER").unwrap(); d.units[t].weapons = Default::default(); });
