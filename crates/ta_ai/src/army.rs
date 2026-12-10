@@ -79,9 +79,11 @@ impl SkirmishAi {
         let mut defending: FxHashSet<UnitId> = self.defending.iter().map(|d| d.0).collect();
 
         // 1. Meet raids with the nearest home units (enough of them to win); an ally's call to
-        // defend a spot first, with what we see of the enemy there (or enough to hold it).
-        let mut threats = self.threats(sim, s);
-        let asked = self.requests.defend.filter(|r| now < r.until);
+        // defend a spot first, with what we see of the enemy there (or enough to hold it). (None
+        // in a ceasefire: the enemy's scouts do no harm, and chased about they took it for an
+        // attack.)
+        let mut threats = if s.ceasefire { Vec::new() } else { self.threats(sim, s) };
+        let asked = self.requests.defend.filter(|r| now < r.until && !s.ceasefire);
         if let Some(r) = asked {
             let seen: i64 = s.enemies.iter().filter(|e| e.is_complete() && e.pos.within_xz(r.at, fx(700))).map(|e| self.info[e.type_id].worth).sum();
             threats.retain(|(p, _)| !p.within_xz(r.at, fx(500)));
@@ -155,8 +157,8 @@ impl SkirmishAi {
         // (Warships are the fleet's: `run_navy`.)
         let dominant = self.dominant(s);
         // A wave gathering goes in once most of it is there (or it has waited long enough),
-        // at a target picked afresh. (Units sent off to meet a raid meanwhile are no longer
-        // its.)
+        // at a target picked afresh, and not before a ceasefire is over. (Units sent off to meet
+        // a raid meanwhile are no longer its.)
         if let Some(m) = self.muster.as_mut() {
             m.units.retain(|&id| !defending.contains(&id) && !repairing.contains(&id) && sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
         }
@@ -165,7 +167,7 @@ impl SkirmishAi {
             let there = m.units.iter().filter_map(|&id| sim.unit(id)).filter(|u| u.pos.within_xz(m.at, near)).count();
             there * 4 >= m.units.len() * 3 || now > m.since + 40 * SECOND
         });
-        if gathered && let Some(m) = self.muster.take() {
+        if gathered && !s.ceasefire && let Some(m) = self.muster.take() {
             let units: Vec<&Unit> = m.units.iter().filter_map(|&id| sim.unit(id)).collect();
             let finish = if dominant { self.finishing_target(sim, &units) } else { None };
             if let Some(target) = finish.or_else(|| self.asked_target(now)).or_else(|| self.pick_target(sim, &units)) {
@@ -236,24 +238,30 @@ impl SkirmishAi {
                     self.cannot_reach_asked();
                 }
                 if sent.len() >= 3 {
-                    log::debug!("{} min: P{me} wave {} of {} units (strength {strength}, kept {kept}) at ({}, {})", s.minutes, self.wave + 1, sent.len(), target.x.to_int(), target.z.to_int());
-                    self.wave += 1;
-                    self.last_attack_tick = now;
                     // Spread over the guard posts: they gather at the rally point first (not on
-                    // Easy, whose waves are there to be beaten one by one).
+                    // Easy, whose waves are there to be beaten one by one). In a ceasefire's last
+                    // seconds they gather there, all of them, to go in as it ends; with nowhere
+                    // to gather, the wave waits at home for its end.
                     let group: Vec<FxVec3> = sent.iter().filter_map(|&id| sim.unit(id)).map(|u| u.pos).collect();
                     let n = group.len().max(1) as i64;
                     let sum = group.iter().fold(FxVec3::ZERO, |a, &p| a + p);
                     let centre = FxVec3::new(sum.x / n, Fx::ZERO, sum.z / n);
                     let rally = self.rally;
                     let spread = group.iter().any(|p| !p.within_xz(centre, fx(MUSTER_SPREAD)));
-                    if spread && self.difficulty != Difficulty::Easy && !rally.within_xz(target, fx(600)) && sent.iter().filter_map(|&id| sim.unit(id)).all(|u| self.unit_reaches(sim, u, rally)) {
-                        self.muster = Some(Muster { units: sent.clone(), at: rally, since: now });
-                        out.push(Command::Order { player: me, units: sent, order: Order::Fight(rally), queue: false });
-                    } else {
-                        self.attacking.extend(&sent);
-                        self.answer_attack(sim, now, target, strength, out);
-                        out.push(Command::Order { player: me, units: sent, order: Order::Fight(target), queue: false });
+                    let gather = (s.ceasefire || spread && self.difficulty != Difficulty::Easy) && !rally.within_xz(target, fx(600))
+                        && sent.iter().filter_map(|&id| sim.unit(id)).all(|u| self.unit_reaches(sim, u, rally));
+                    if gather || !s.ceasefire {
+                        log::debug!("{} min: P{me} wave {} of {} units (strength {strength}, kept {kept}) at ({}, {}){}", s.minutes, self.wave + 1, sent.len(), target.x.to_int(), target.z.to_int(), if s.ceasefire { ", gathering for the ceasefire's end" } else { "" });
+                        self.wave += 1;
+                        self.last_attack_tick = now;
+                        if gather {
+                            self.muster = Some(Muster { units: sent.clone(), at: rally, since: now });
+                            out.push(Command::Order { player: me, units: sent, order: Order::Fight(rally), queue: false });
+                        } else {
+                            self.attacking.extend(&sent);
+                            self.answer_attack(sim, now, target, strength, out);
+                            out.push(Command::Order { player: me, units: sent, order: Order::Fight(target), queue: false });
+                        }
                     }
                 }
             }
@@ -338,7 +346,9 @@ impl SkirmishAi {
             }
             self.post_anti_air(sim, s, out);
         }
-        if self.p.micro {
+        // (Not in a ceasefire: its orders to attack would fire, to no harm, on an enemy scout
+        // passing by.)
+        if self.p.micro && !s.ceasefire {
             self.focus_fire(sim, s, out);
         }
     }
@@ -691,7 +701,7 @@ impl SkirmishAi {
         let me = self.player;
         self.account_air_strike(sim, s);
         // (No strikes in a ceasefire: the planes wait at home.)
-        if s.peace {
+        if s.ceasefire {
             return;
         }
         // Island wars: find the enemy Commander, then strike it with bombers massed for it.
@@ -1032,9 +1042,9 @@ impl SkirmishAi {
                 return;
             }
         }
-        // D-gun anything that gets too close.
+        // D-gun anything that gets too close (not in a ceasefire: it would do no harm).
         let eco = &sim.players[me as usize].economy;
-        if eco.energy <= fx(700) || matches!(c.orders.front(), Some(Order::ManualFire(_))) {
+        if s.ceasefire || eco.energy <= fx(700) || matches!(c.orders.front(), Some(Order::ManualFire(_))) {
             return;
         }
         // Mobile attackers only (buildings don't threaten the commander), and never with one
@@ -1068,7 +1078,8 @@ impl SkirmishAi {
     /// look at the enemy's bases when a silo holds missiles and we know of nothing in its reach
     /// (`send_recon`).
     pub(crate) fn run_silos(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
-        if s.peace {
+        // (None in a ceasefire: a missile launched late in one would come down after it.)
+        if s.ceasefire {
             return;
         }
         let mut blind = false;
