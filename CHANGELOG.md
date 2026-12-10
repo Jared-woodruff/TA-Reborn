@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.1.3 — 2026-12-11
+
+Computer players put up anti-nuclear cover as soon as they hear a launch and keep a skirmish's
+ceasefire (no rush) to its end, and in a ceasefire nobody's units fire of their own accord. On a
+Wayland desktop on Linux the battlefield no longer looks far too dark. Forged Alliance's tactical
+missiles fly their high arc, its projectiles look as they do in Forged Alliance, its Commanders
+warp in with its own sound, and walkers with round feet leave round prints: the launcher offers to
+UPDATE the Supreme Commander factions. Multiplayer needs every player on 1.1.3. Games saved with
+1.1.2 can't be resumed; replays recorded with it still play, but may turn out differently.
 
 ### Fixed
 - On a Wayland desktop on Linux the battlefield could look far too dark while the interface
@@ -39,8 +47,7 @@
   battlefield with the new sound key `arrive` (docs/MODDING.md).
 - Walkers with round feet leave round footprints. The Galactic Colossus and Forged Alliance's other
   walkers that stand on discs left rectangular prints. TA's walkers keep their boots' prints.
-- The launcher offers to UPDATE the Supreme Commander factions for all of these. Games saved
-  before can't be resumed, and multiplayer needs every player on the same version.
+- The launcher offers to UPDATE the Supreme Commander factions for all of these.
 
 ## 1.1.2 — 2026-12-07
 
