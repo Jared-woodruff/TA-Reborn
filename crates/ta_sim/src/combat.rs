@@ -1280,8 +1280,13 @@ impl Sim {
     /// contact in the fog is fired on by order alone, as players asked (long-range guns kept
     /// firing at will on radar alone, never spotted, past what their cost was balanced for), and
     /// as TA had it without its Targeting Facility. `reach`: how far it looks (the weapon's range,
-    /// a roving bomber's sight).
+    /// a roving bomber's sight). None while a ceasefire lasts (no rush): nobody fires on an enemy
+    /// of their own accord, at will, on an attack-move or a patrol, until its end ("weapons
+    /// free"); an order to attack still fires, to no harm ([`Sim::ceasefire_spares`]).
     fn find_target(&mut self, id: UnitId, weapon_slot: usize, w: &WeaponType, owner: u8, skip: Option<UnitId>, reach: Fx) -> Option<Target> {
+        if self.ceasefire_left().is_some() {
+            return None;
+        }
         let u = self.unit(id)?;
         let (pos, radar_guided) = (u.pos, self.fires_on_radar(u));
         let bad_mask = self.types.get(u.type_id).weapon_bad_masks[weapon_slot];

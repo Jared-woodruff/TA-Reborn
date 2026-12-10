@@ -794,7 +794,13 @@ pub struct SkirmishAi {
 struct Survey<'a> {
     now: u64,
     minutes: u64,
-    /// A ceasefire with more than a march left to run (no rush): no attack sets out.
+    /// A ceasefire on (no rush): until it is over no attack goes in, nor any air strike, missile,
+    /// long-range shell, fleet or landing, the Commander's D-gun stays cold and raids are not
+    /// answered (nobody does harm, nor fires of their own accord: `Sim::find_target`).
+    ceasefire: bool,
+    /// A ceasefire with more than its last 45 seconds left: no wave even gathers. (In those
+    /// seconds the waves gather at the rally point, on our side, to go in as it ends. They used
+    /// to set out then, and on a small map came in with the ceasefire still running.)
     peace: bool,
     own: Vec<&'a Unit>,
     /// Finished mobile builders (commander included).
@@ -1415,6 +1421,7 @@ impl SkirmishAi {
         let mut s = Survey {
             now,
             minutes: now / MINUTE,
+            ceasefire: sim.ceasefire_left().is_some(),
             peace: sim.ceasefire_left().is_some_and(|left| left > 45 * SECOND),
             own: Vec::new(),
             builders: Vec::new(),

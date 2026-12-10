@@ -338,7 +338,7 @@ impl SkirmishAi {
     /// allies' units; each turns to the next after a minute (what it shells may be gone out of
     /// our sight), and back to fire at will with nothing known in reach.
     pub(crate) fn run_long_guns(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
-        if s.peace || s.now % GUNS_LOOK >= THINK_TICKS {
+        if s.ceasefire || s.now % GUNS_LOOK >= THINK_TICKS {
             return;
         }
         let me = self.player;

@@ -2366,6 +2366,48 @@ fn a_ceasefire_spares_enemies_until_it_ends() {
     assert!(build(&mut sim, 800, 800));
 }
 
+/// No rush: while the ceasefire lasts nobody fires on an enemy of their own accord (a computer
+/// player's scouts and towers fired away at each other, to no harm, and it looked like an
+/// attack); an order to attack still fires, to no harm. As it ends, weapons are free.
+#[test]
+fn a_ceasefire_holds_fire_until_it_ends() {
+    let data = data_of(&[unit("SHOOTER", "Weapon1=SHOT;"), unit("TARGET", "FootprintX=2; FootprintZ=2;"), weapon_file("SHOT", "")]);
+    let mut sim = sim_of(data, 2);
+    sim.los_enabled = false;
+    sim.set_mutators(crate::Mutators { no_rush_minutes: 1, ..Default::default() });
+    let (shooter, target) = (sim.types.id("SHOOTER").unwrap(), sim.types.id("TARGET").unwrap());
+    let idle = sim.spawn_unit(shooter, 0, FxVec3::from_ints(200, 60, 300), 0, true).unwrap();
+    let ordered = sim.spawn_unit(shooter, 0, FxVec3::from_ints(200, 60, 500), 0, true).unwrap();
+    let enemy = sim.spawn_unit(target, 1, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    let full = sim.unit(enemy).unwrap().health;
+    let shots = |sim: &mut Sim, ticks: usize| {
+        let mut by = (0, 0);
+        for _ in 0..ticks {
+            sim.step(&[]);
+            for e in sim.take_events() {
+                match e {
+                    SimEvent::WeaponFired { unit, .. } if unit == idle => by.0 += 1,
+                    SimEvent::WeaponFired { unit, .. } if unit == ordered => by.1 += 1,
+                    _ => {}
+                }
+            }
+        }
+        by
+    };
+    assert_eq!(shots(&mut sim, 120), (0, 0), "no fire at will in the ceasefire");
+    assert!(sim.unit(idle).unwrap().weapons[0].target.is_none(), "nor a target taken");
+    sim.step(&[Command::Order { player: 0, units: vec![ordered], order: Order::Attack(Target::Unit(enemy)), queue: false }]);
+    let (unasked, asked) = shots(&mut sim, 120);
+    assert_eq!(unasked, 0, "the other holds its fire");
+    assert!(asked > 0, "an order to attack fires");
+    assert_eq!(sim.unit(enemy).unwrap().health, full, "to no harm");
+    // Weapons free.
+    sim.step(&[Command::Order { player: 0, units: vec![ordered], order: Order::Stop, queue: false }]);
+    sim.tick = 1800 - 10;
+    assert!(shots(&mut sim, 120).0 > 0, "as it ends, fire at will");
+    assert!(sim.unit(enemy).unwrap().health < full, "and harm");
+}
+
 /// Kinds of unit left out go from what can be built, with the factories that would make
 /// only them; the rest stays.
 #[test]

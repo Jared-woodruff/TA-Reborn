@@ -255,10 +255,12 @@ impl SkirmishAi {
         let post = self.naval.as_ref().map_or(self.rally, |n| n.post);
         let (sailing, home): (Vec<&Unit>, Vec<&Unit>) = ships.iter().partition(|u| self.fleet.contains(&u.id));
 
-        // 1. Enemy warships in our waters: the ships at home meet them.
+        // 1. Enemy warships in our waters: the ships at home meet them (not in a ceasefire: they
+        // do no harm).
         let intruder = s
             .enemies
             .iter()
+            .filter(|_| !s.ceasefire)
             .filter(|e| e.is_complete() && self.info[e.type_id].kind == Locomotion::Naval && e.pos.within_xz(post, fx(2000)))
             .filter(|e| home.iter().any(|u| self.ship_reaches(sim, u, e.pos) && self.ground_target_range(sim, u, e.type_id, e.pos).is_some()))
             .min_by_key(|e| (dist(e.pos, post), e.id.slot));
@@ -278,7 +280,7 @@ impl SkirmishAi {
         let enemy_navy: i64 = self.enemy_army.iter().filter(|a| a.3).map(|a| a.1).sum();
         let repelled = if now < self.fleet_repelled.1 + 4 * MINUTE { self.fleet_repelled.0 } else { 0 };
         let threshold = (self.p.wave_base / 3).max(400).max(enemy_navy * 13 / 10).max(repelled * 13 / 10);
-        if home.len() >= 3 && !s.peace && strength >= threshold && now >= self.last_fleet_attack + self.p.wave_cooldown {
+        if home.len() >= 3 && !s.ceasefire && strength >= threshold && now >= self.last_fleet_attack + self.p.wave_cooldown {
             let probe = home.iter().copied().max_by_key(|u| (cost(u), u.id.slot)).unwrap();
             if let Some(target) = self.naval_target(sim, s, post, probe) {
                 let units: Vec<UnitId> = home.iter().filter(|u| self.ship_reaches(sim, u, target)).map(|u| u.id).collect();

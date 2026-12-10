@@ -20,8 +20,9 @@ pub struct Mutators {
     /// How tough units are, in quarters (4: as TA has it): damage is divided by it, so 8 takes
     /// twice the beating and 2 half.
     pub toughness: u8,
-    /// A ceasefire over the battle's first minutes (no rush): weapons do enemies no harm, and
-    /// nobody builds near an enemy's start (0: none).
+    /// A ceasefire over the battle's first minutes (no rush): nobody fires on an enemy of their
+    /// own accord (`Sim::find_target`), weapons do enemies no harm, and nobody builds near an
+    /// enemy's start (0: none).
     pub no_rush_minutes: u8,
     /// Kinds of unit left out of the build menus, with the factories that would make only them:
     /// aircraft; ships and submarines; missile silos, nuclear and EMP (and the defences against

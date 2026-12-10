@@ -13,7 +13,8 @@
 //! the game's random seed (7), and with it the AIs' choices; `TA_TEST_TWEAKS=expanders=0`
 //! changes every AI's level parameters (`SkirmishAi::tweak`); `TA_TEST_GIVE_WAY=1` plays with
 //! the rule "units give way"; `TA_TEST_MUTATORS=no_rush=5,resources=8` with a skirmish's
-//! mutators (`Mutators::parse`).
+//! mutators (`Mutators::parse`; with a ceasefire, each player's shots at enemies while it lasts
+//! and when its army first pushed at an enemy's start are reported).
 //!
 //! `TA_TEST_MOD=<folder>` plays with a mod (a folder with its mod.toml, as the launcher
 //! installs them) mounted over the game; players then alternate the data's first two sides
@@ -365,6 +366,13 @@ fn ai_vs_ai_plays_a_game() {
     // armed aircraft and armed ships it finished.
     let starts: Vec<FxVec3> = players.iter().map(|p| p.start).collect();
     let mut first_push: Vec<Option<u64>> = vec![None; n];
+    // A ceasefire (no rush, `TA_TEST_MUTATORS=no_rush=n`): per player, the bursts fired at an
+    // enemy while it lasts (the first's tick, by what at what) and when its army first pushed at
+    // an enemy's start (as `first_push`, looked at every two seconds): none should come before it
+    // ends.
+    let ceasefire = sim.mutators.ceasefire_ticks();
+    let mut truce_shots: Vec<(u32, Option<(u64, String, String)>)> = vec![(0, None); n];
+    let mut truce_push: Vec<Option<u64>> = vec![None; n];
     let (mut towers, mut planes, mut ships) = (vec![0u32; n], vec![0u32; n], vec![0u32; n]);
     let mut peak_units = 0;
     let mut dead_ids = HashSet::new();
@@ -436,9 +444,20 @@ fn ai_vs_ai_plays_a_game() {
         sim.step(&commands);
         for e in sim.take_events() {
             match e {
-                SimEvent::WeaponFired { unit, weapon, burst_start, .. } => {
+                SimEvent::WeaponFired { unit, weapon, target, burst_start, .. } => {
                     shots += 1;
                     let w = sim.weapon_types.get(weapon);
+                    // (In a ceasefire, at an enemy: one of theirs where the shot goes.)
+                    if tick < ceasefire && burst_start && let Some(p) = owners.get(&unit).copied().or_else(|| sim.unit(unit).map(|u| u.owner)).map(|o| o as usize).filter(|&p| p < n)
+                        && let Some(v) = sim.units().filter(|u| !u.dead && sim.is_enemy(p as u8, u.owner) && u.pos.within_xz(target, Fx::from_int(96))).min_by_key(|u| ((u.pos - target).xz().length_sq_raw(), u.id.slot))
+                    {
+                        let entry = &mut truce_shots[p];
+                        entry.0 += 1;
+                        if entry.1.is_none() {
+                            let by = sim.unit(unit).map_or_else(|| "?".to_string(), |u| sim.unit_type(u).name.clone());
+                            entry.1 = Some((tick, by, sim.unit_type(v).name.clone()));
+                        }
+                    }
                     if fire_rate {
                         let kind = sim.unit(unit).map_or_else(|| "?".to_string(), |u| sim.unit_type(u).name.clone());
                         *shots_by_weapon.entry(format!("{kind} {}", w.name)).or_insert(0) += 1;
@@ -605,18 +624,25 @@ fn ai_vs_ai_plays_a_game() {
             }
         }
         peak_units = peak_units.max(sim.unit_count());
+        // (Pushing at an enemy's start: three armed units or more within 1,500 px of it.)
+        let pushing = |p: usize| {
+            sim.units().filter(|u| {
+                let t = sim.unit_type(u);
+                u.owner == p as u8 && u.is_complete() && t.locomotion != Locomotion::Static && !t.is_builder && t.weapons.iter().any(|w| w.is_some())
+                    && (0..n).any(|e| sim.is_enemy(p as u8, e as u8) && u.pos.within_xz(starts[e], Fx::from_int(1500)))
+            }).count() >= 3
+        };
         if tick % 900 == 0 {
             for p in 0..n {
-                if first_push[p].is_some() {
-                    continue;
-                }
-                let near = sim.units().filter(|u| {
-                    let t = sim.unit_type(u);
-                    u.owner == p as u8 && u.is_complete() && t.locomotion != Locomotion::Static && !t.is_builder && t.weapons.iter().any(|w| w.is_some())
-                        && (0..n).any(|e| sim.is_enemy(p as u8, e as u8) && u.pos.within_xz(starts[e], Fx::from_int(1500)))
-                }).count();
-                if near >= 3 {
+                if first_push[p].is_none() && pushing(p) {
                     first_push[p] = Some(tick / 1800);
+                }
+            }
+        }
+        if tick < ceasefire && tick % 60 == 0 {
+            for p in 0..n {
+                if truce_push[p].is_none() && pushing(p) {
+                    truce_push[p] = Some(tick);
                 }
             }
         }
@@ -829,6 +855,17 @@ fn ai_vs_ai_plays_a_game() {
     }
     for p in 0..n {
         println!("P{p} {:?}: first push at minute {:?}, armed buildings {}, armed aircraft {}, armed ships {}", ais[p].persona, first_push[p], towers[p], planes[p], ships[p]);
+    }
+    if ceasefire > 0 {
+        let clock = |t: u64| format!("{}:{:02}", t / 1800, t % 1800 / 30);
+        for p in 0..n {
+            let shot = match &truce_shots[p].1 {
+                Some((t, by, at)) => format!("the first at {} ({} before its end), {by} at {at}", clock(*t), clock(ceasefire - t)),
+                None => "none".to_string(),
+            };
+            let push = truce_push[p].map_or_else(|| "none".to_string(), |t| format!("{} ({} before its end)", clock(t), clock(ceasefire - t)));
+            println!("ceasefire of {} min: P{p} fired at enemies {} times ({shot}); its army at an enemy's start: {push}", ceasefire / 1800, truce_shots[p].0);
+        }
     }
     println!("{:?}", sim.stats);
     // (The same game ends in the same state: a change to the simulation or the AI that keeps

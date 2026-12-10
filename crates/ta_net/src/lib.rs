@@ -134,7 +134,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 134: simulation 128, a unit that can D-gun with nothing fired on command fires its third weapon.
 /// 135: simulation 129, missiles that fly in an arc (`trajectoryheight`).
 /// 136: simulation 130, computer players put up anti-nuclear cover on hearing a launch.
-pub const PROTOCOL: u32 = 136;
+/// 137: simulation 131, a ceasefire holds fire, and the computer players keep it.
+pub const PROTOCOL: u32 = 137;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
