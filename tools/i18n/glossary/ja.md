@@ -772,3 +772,26 @@ round the pointer is 爆風範囲.
 | Minimap: {look_click} / Look there / Order the selection there (controls) | ミニマップ：{look_click} / その場所にカメラを移動 / 選択中のユニットにその場所への命令を出す |
 | Each shot needs {need} energy in storage; you / its player can store {have} | 1発ごとにエネルギー{need}の貯蔵が必要ですが、（所有プレイヤーが）貯蔵できるのは{have}までです |
 | Waiting for energy to fire: {have} of {need} | エネルギー不足で射撃待ち：{have}/{need} |
+
+## A mod's scenarios, soundtracks, mutator presets and translations; a map's look in the editor (`validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`, `editor/ui.rs`, `settings.rs`)
+
+The check's notes follow the mod.toml notes above (two sentences, 〜してください). Keys, values and file
+names stay as written (name, sides, replaces_ta, file, part, [[track]], [mutators], IconType, shape=, size=,
+reborntime=, rebornweather=, rebornworld=, the shapes circle … bar, the worlds Green Planet … Asteroid Belt,
+the position words start 2, centre…); a list of values takes 、 and のいずれか. Pages and tabs in sentences:
+「シナリオ」画面 (as スカーミッシュ画面), 「ミューテーター」タブ; the soundtrack setting
+「オプション」→「サウンド」→「サウンドトラック」.
+
+| English | 日本語 |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the editor's world look) | 外観 / 惑星の外観 / 惑星本来の外観の代わりに |
+| WEATHER's Its world's / Clear / Showers / Rain all the time / In place of its world's | 世界の天候 (as photo mode's THE WORLD'S) / 晴天 (as CLEAR SKY) / にわか雨 / 常に雨 / 世界本来の天候の代わりに |
+| An hour of its own / ITS HOUR / Where a player's is TA's day | 独自の時刻 / 時刻 / 設定が「TAの昼」のプレイヤーに適用 |
+| mutator preset / SCENARIOS & PRESETS (the report's group) | ミューテーターのプリセット / シナリオとプリセット |
+| force (a scenario's player, enemy or ally) | 勢力 |
+| a soundtrack's list (soundtrack.toml) / track / part (menu, battle…) | 曲リスト / 曲 (曲{file}) / パート |
+| OTHERS (SOUNDTRACK's segment: the other soundtracks) / The others: {names} | その他 / その他：{names} |
+| icon type (IconType, gamedata/icontypes.tdf) / its shape, size | アイコンタイプ / 形、大きさ |
+| placeholder (in braces) / string (a translated text) / LANGUAGES (the report's tile) | プレースホルダー / 文字列 / 言語 |
+| "English" = "Translation" (a lang file's line, as an example) | "英語" = "翻訳" |
+| as TA has it (a mutator's value, as without it) | TA本来の値のまま |

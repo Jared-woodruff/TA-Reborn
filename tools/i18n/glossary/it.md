@@ -856,3 +856,30 @@ DIFFICOLTÀ and AVVERSARI. Straight apostrophes, as the game's other strings.
 | Each shot needs {need} energy in storage; you / its player can store {have} | Ogni colpo richiede {need} energia in riserva; puoi / il suo giocatore può immagazzinarne solo {have} |
 | Waiting for energy to fire: {have} of {need} | In attesa di energia per sparare: {have} di {need} |
 | Minimap: {look_click} / Look there / Order the selection there (the controls reference) | Minimappa: {look_click} / Inquadra quel punto / Dai un ordine alla selezione in quel punto |
+
+## Scenari, preset e colonne sonore delle mod, l'atmosfera della mappa nell'editor (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's mutator preset (a file in its mutators/) is il preset di mutatori (m., invariable), il preset
+for short, as the MUTATORS tab's caption PRESET; the mod report's group SCENARIOS & PRESETS is SCENARI E
+PRESET. The Scenarios page is la pagina Scenari, the MUTATORS tab la scheda MUTATORI, "SOUNDTRACK in the
+options' SOUND" is "COLONNA SONORA nelle opzioni AUDIO". A key that a list or a section sets is la voce
+(f.): "il gioco la ignora". A preset's mutator is introduced as "Nel preset, {name} è …". Values the
+modder writes stay in English: shapes (circle … bar), world names (Green Planet …), the reborntime and
+rebornweather words, a scenario's position words, soundtrack parts (menu … film), file, part, name,
+sides, replaces_ta, true/false and 0.25. Formations get the Italian word with the value in parentheses:
+in linea (line) o a griglia (grid). The schematic "English" = "Translation" is translated inside its
+straight escaped quotes. Straight apostrophes, as the validator's other strings.
+
+| English | Italiano |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the map's look, Map Properties) | ASPETTO / Del suo pianeta / Al posto di quello del pianeta |
+| Its world's / In place of its world's (WEATHER: METEO) | Del suo mondo / Al posto di quello del mondo |
+| Clear / Showers / Rain all the time | Sereno / Rovesci / Pioggia continua |
+| Where a player's is TA's day (TIME OF DAY's hint) | Per chi usa Giorno di TA |
+| An hour of its own / ITS HOUR | Un'ora specifica / ORARIO |
+| OTHERS / The others: {names} (SOUNDTRACK's segment when there are several) | ALTRE / Le altre: {names} |
+| mutator preset / SCENARIOS & PRESETS / LANGUAGES | preset di mutatori (m.) / SCENARI E PRESET / LINGUE |
+| icon type {name} | il tipo di icona {name} |
+| strings (a language file's entries) / placeholders in braces | stringhe / segnaposto tra parentesi graffe |
+| "English" = "Translation" (the schematic) | "Testo inglese" = "Traduzione" |
+| the switches no_air … / a whole number | gli interruttori no_air … / un numero intero |

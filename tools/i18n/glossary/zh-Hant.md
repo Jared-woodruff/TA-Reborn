@@ -742,3 +742,30 @@ the list with ", "). +showranges's "every range" is 所有範圍 (as 範圍顯�
 | Minimap: {look_click} / Look there / Order the selection there (controls) | 小地圖：{look_click} / 查看該位置 / 對該位置向選取的單位下達命令 |
 | Each shot needs {need} energy in storage; you / its player can store {have} | 每發需要儲存 {need} 能量；你（其所屬玩家）最多只能儲存 {have} |
 | Waiting for energy to fire: {have} of {need} | 能量不足，等待開火：{have}/{need} |
+
+## A map's look in the editor; a mod's scenarios, soundtracks, mutator presets, icon types and translations (`editor/ui.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`, `pages/mod_report.rs`, `settings.rs`)
+
+What a modder writes stays as written, a list of values taking 、 and 或: shape=, size= and the shapes
+(circle … bar), the worlds (Green Planet … Asteroid Belt), reborntime= (dawn, day, dusk, night, cycle),
+rebornweather= (clear, showers, rain), a scenario's position words (start 2, centre, northeast…) and
+formations (line, grid, deposits), a soundtrack's name, sides, replaces_ta, [[track]], file and part (menu …
+film), a preset's name, description and [mutators] names. The game passes a key over: 遊戲會略過它 (as above);
+it skips a track: 遊戲會跳過它. The time of day in a sentence is 時段, as TIME OF DAY.
+
+| English | 繁體中文 |
+|---|---|
+| DRAWN AS (the editor: the world a map is drawn as) / Its planet's / In place of its planet's | 繪製為 / 與行星相同 / 取代其行星的外觀 |
+| the editor's weather Its world's / Clear / Showers / Rain all the time; In place of its world's | 與世界相同 (as photo mode's THE WORLD'S) / 晴朗 / 陣雨 / 持續降雨；取代其世界的天氣 |
+| An hour of its own / ITS HOUR (a map's own hour) / Where a player's is TA's day | 自訂時刻 / 時刻 / 玩家設為「TA 的白天」時生效 |
+| icon type (IconType, gamedata/icontypes.tdf) / its units' own icons | 圖示類型 / 其單位原本的圖示 (TA Reborn's icons in a sentence: 戰略圖示) |
+| the Scenarios page / the MUTATORS tab | 「劇本」頁面 / 「突變規則」分頁 |
+| mutator preset, preset / SCENARIOS & PRESETS (the mod check's group) | 突變規則預設，預設 / 劇本與預設 |
+| a soundtrack's list (soundtrack.toml) / part (where a track plays: menu, briefing…) | 曲目清單 / 播放場合（part） |
+| OTHERS (SOUNDTRACK's choice: the other soundtracks) / The others: {names} | 其他 / 其他配樂：{names} |
+| SOUNDTRACK in the options' SOUND (in a sentence) | 「選項 · 音訊」的「配樂」 |
+| plays {name} as TA has it (a mutator left as TA's) | 讓 {name} 維持與 TA 相同 (as As in TA 與 TA 相同) |
+| language file / language code / which the game does not speak | 語言檔 / 語言代碼 / 遊戲不支援這種語言 |
+| strings (a language file's entries) / the English (a text's original) / translation(s) / placeholders in braces | 字串 / 英文原文 / 譯文 / 大括號中的預留位置 |
+| "English" = "Translation" (the format a language file is written in) | `"英文原文" = "譯文"` |
+| LANGUAGES (IN THIS MOD's tile) / strings by language | 語言 / 各語言的字串數 |
+| a scenario's position / the formation deposits; in a line or a grid | 位置 / deposits 隊形；排成一列（line）或網格（grid） |

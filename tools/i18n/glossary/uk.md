@@ -823,3 +823,34 @@ Notices and dialog lines read for one mod or several: "те, що від ньо�
 | you can store {have} / its player can store {have} (a shot dearer than storage) | ваші сховища вміщують {have} / сховища власника вміщують {have} |
 | Waiting for energy to fire: {have} of {need} | Чекає на енергію для пострілу: {have} з {need} (as "Чекає на роботу") |
 | Minimap: {look_click} (a controls keycap) / Order the selection there | Мінікарта: {look_click} / Віддати наказ виділеним юнітам у цю точку |
+
+## Сценарії, набори мутаторів і саундтреки модів, атмосфера карти в редакторі (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's mutator preset (a file of its mutators/) is набір мутаторів, набір for short (as PRESET: НАБІР);
+the report's group SCENARIOS & PRESETS is СЦЕНАРІЇ Й НАБОРИ. The Scenarios page is сторінка «Сценарії»,
+the MUTATORS tab вкладка «МУТАТОРИ»; SOUNDTRACK in the options' SOUND is "налаштування САУНДТРЕК у
+параметрах, категорія «Звук»" (the game's Options are Параметри). A soundtrack's track is композиція, as
+the jukebox's. A key with its value opens with Ключ ("Ключ shape={shape} типу значка {name}", as "Ключ
+thickness={value} зброї {name}"); [mutators] and [strings] are таблиці. A file the check names opens with
+Файл ("Файл {file} названо за мовою {code}"). What the modder types stays in English: shapes (circle …
+bar), worlds (Green Planet …), the reborntime and rebornweather words, position words, soundtrack parts
+(menu … film), name, sides, replaces_ta, file, part, true/false, 0.25. Formations: the Ukrainian word with
+the value in parentheses, "лінією (line) або сіткою (grid)", "стрій deposits". The schematic "English" =
+"Translation" is translated inside its escaped quotes: "Англійський текст" = "Переклад".
+
+| English | Українська |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the editor's map properties) | ТИП СВІТУ (not ВИГЛЯД, the editor's camera view) / Як у планети / Замість світу її планети |
+| Its world's / In place of its world's (WEATHER) | Як у світі (as THE WORLD'S) / Замість погоди її світу |
+| Clear / Showers / Rain all the time (weather choices) | Ясно (not the button's ОЧИСТИТИ) / Зливи / Постійний дощ |
+| Where a player's is TA's day (TIME OF DAY's hint) | Якщо в гравця вибрано «День TA» |
+| An hour of its own / ITS HOUR | Свій час / ЧАС КАРТИ |
+| OTHERS / The others: {names} (SOUNDTRACK's choice when there are several) | ІНШІ / Інші: {names} |
+| LANGUAGES (IN THIS MOD's figure) / strings by language | МОВИ / кількість рядків за мовами |
+| a mod's soundtrack / its list / part (menu, briefing…) | саундтрек / список саундтреку / частина ("Композицію {file} призначено на частину {part}") |
+| icon type (gamedata/icontypes.tdf) / its units | тип значка ("тип значка {name}") / його юніти |
+| as TA has it (a mutator the game keeps) / switch (no_air…) | як у TA ("гра лишає {name} як у TA") / перемикач |
+| It takes {offered} (a mutator's values) | Допустимі значення: {offered} |
+| slash (in a scenario's id) | скісна риска (/) |
+| placeholders in braces | заповнювачі у фігурних дужках |
+| a language file / named for the language {code} | мовний файл / названо за мовою {code} |

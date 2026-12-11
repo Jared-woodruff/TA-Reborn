@@ -874,3 +874,26 @@ round the pointer is 폭발 범위. A shot's price takes no particle after {need
 | Minimap: {look_click} / Look there / Order the selection there (controls) | 미니맵: {look_click} / 그곳으로 화면 이동 / 선택한 유닛에게 그 위치로 명령 내리기 |
 | Each shot needs {need} energy in storage; you / its player can store {have} | 발사할 때마다 저장된 에너지가 {need} 필요하지만, (이 유닛의 플레이어는) 최대 {have}까지만 저장할 수 있습니다 |
 | Waiting for energy to fire: {have} of {need} | 에너지 부족으로 발사 대기 중: {have}/{need} |
+
+## A mod's scenarios, soundtracks, mutator presets and translations; a map's look in the editor (`validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`, `editor/ui.rs`, `settings.rs`)
+
+The check's notes follow the mod.toml notes above (two sentences, 하세요). Keys, values and file names stay
+as written (name, sides, replaces_ta, file, part, [[track]], [mutators], IconType, shape=, size=, reborntime=,
+rebornweather=, rebornworld=, the shapes circle … bar, the worlds Green Planet … Asteroid Belt, the position
+words start 2, centre…), with a noun before a particle that changes ({key} 항목은, shape={shape} 값은,
+{file} 곡은, {other} 파일의); a list of values ends in 중 하나. Pages and tabs in sentences: 시나리오 화면
+(as 스커미시 화면), '뮤테이터' 탭; the soundtrack setting 옵션 · 사운드의 '사운드트랙'.
+
+| English | 한국어 |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the editor's world look) | 외형 / 행성 그대로 / 행성 고유의 외형 대신 |
+| WEATHER's Its world's / Clear / Showers / Rain all the time / In place of its world's | 세계 그대로 (as photo mode's THE WORLD'S) / 맑음 (as CLEAR SKY) / 소나기 / 항상 비 / 세계 고유의 날씨 대신 |
+| An hour of its own / ITS HOUR / Where a player's is TA's day | 고유 시각 / 시각 / 설정이 'TA의 낮'인 플레이어에게 적용 |
+| mutator preset / SCENARIOS & PRESETS (the report's group) | 뮤테이터 프리셋 / 시나리오 & 프리셋 |
+| force (a scenario's player, enemy or ally) | 세력 |
+| a soundtrack's list (soundtrack.toml) / track / part (menu, battle…) | 곡 목록 / 곡 ({file} 곡) / 파트 |
+| OTHERS (SOUNDTRACK's segment: the other soundtracks) / The others: {names} | 다른 음악 (not 기타, which beside music reads as a guitar) / 다른 음악: {names} |
+| icon type (IconType, gamedata/icontypes.tdf) / its shape, size | 아이콘 유형 / 모양, 크기 |
+| placeholder (in braces) / string (a translated text) / LANGUAGES (the report's tile) | 자리 표시자 / 문자열 / 언어 |
+| "English" = "Translation" (a lang file's line, as an example) | "영어" = "번역" |
+| as TA has it (a mutator's value, as without it) | TA 원작의 값대로 |

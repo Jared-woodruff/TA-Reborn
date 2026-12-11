@@ -796,3 +796,30 @@ DIFICULDADE and ADVERSÁRIOS. A unit's player is "o jogador dela" (seu jogador w
 | Each shot needs {need} energy in storage; you / its player can store {have} | Cada tiro precisa de {need} de energia armazenada; você só pode / o jogador dela só pode armazenar {have} |
 | Waiting for energy to fire: {have} of {need} | Aguardando energia para disparar: {have} de {need} |
 | Minimap: {look_click} / Look there / Order the selection there (the controls reference) | Minimapa: {look_click} / Olhar para lá / Dar uma ordem à seleção ali |
+
+## Cenários, predefinições e trilhas sonoras dos mods, a atmosfera do mapa no editor (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's mutator preset (a file in its mutators/) is a predefinição de mutadores (f.), as the MUTATORS
+tab's caption PREDEFINIÇÃO; the mod report's group SCENARIOS & PRESETS is CENÁRIOS E PREDEFINIÇÕES. The
+Scenarios page is a página Cenários, the MUTATORS tab a aba MUTADORES, "SOUNDTRACK in the options'
+SOUND" is "a opção TRILHA SONORA, em Opções, SOM". A key is a chave (f.): "o jogo a ignora"; the switches
+no_air … are opções liga/desliga, so they do not read as chaves. A language file's strings stay strings
+(the modders' word). A preset's mutator is introduced as "Na predefinição, {name} é …". Values the modder
+writes stay in English: shapes, world names, the reborntime and rebornweather words, a scenario's
+position words, soundtrack parts, file, part, name, sides, replaces_ta, true/false and 0.25. Formations
+get the Portuguese word with the value in parentheses: em linha (line) ou em grade (grid). The schematic
+"English" = "Translation" is translated inside its straight escaped quotes. The weather labels stay
+within 1.3× of the English: Limpo (not Céu limpo), Chuvas (as the settings' weather text).
+
+| English | pt-BR |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the map's look, Map Properties) | APARÊNCIA / A do planeta / Em vez da aparência do planeta |
+| Its world's / In place of its world's (WEATHER: CLIMA) | O do mundo / Em vez do clima do mundo |
+| Clear / Showers / Rain all the time | Limpo / Chuvas / Chuva contínua |
+| Where a player's is TA's day (TIME OF DAY's hint) | Para quem usa Dia do TA |
+| An hour of its own / ITS HOUR | Hora específica / HORÁRIO |
+| OTHERS / The others: {names} (SOUNDTRACK's segment when there are several) | OUTRAS / As outras: {names} |
+| mutator preset / SCENARIOS & PRESETS / LANGUAGES | predefinição de mutadores (f.) / CENÁRIOS E PREDEFINIÇÕES / IDIOMAS |
+| icon type {name} | tipo de ícone {name} |
+| placeholders in braces | marcadores entre chaves |
+| "English" = "Translation" (the schematic) | "Texto em inglês" = "Tradução" |

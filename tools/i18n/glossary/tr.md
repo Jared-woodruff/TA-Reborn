@@ -791,3 +791,35 @@ Notices and dialog lines read for one mod or several: "ona ihtiyaç duyan her ş
 | you can store {have} / its player can store {have} (a shot dearer than storage) | en fazla {have} enerji depolayabilirsin / sahibi en fazla {have} enerji depolayabilir ({have} before its noun, no suffix) |
 | Waiting for energy to fire: {have} of {need} | Ateş etmek için enerji bekliyor: {have} / {need} |
 | Minimap: {look_click} (a controls keycap) / hold the button and drag / Order the selection there | Mini harita: {look_click} / düğmeyi basılı tutup sürükle (as the radial menu's row) / Seçili birimlere oraya emir ver |
+
+## Modların senaryoları, mutatör hazır ayarları ve müzik setleri, editörde haritanın atmosferi (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's soundtrack (a folder of music/ with its list, soundtrack.toml) is müzik seti, pl. müzik setleri
+(as ses seti, the sound set), where one is counted or named ("Kendi müzik setleri: {names}"); Forged
+Alliance's own stays "Supreme Commander: Forged Alliance müzikleri". A soundtrack's part (menu,
+briefing…) is bölüm, as parça is its track ("{file} parçası {part} bölümüne ayarlanmış"). A mod's mutator
+preset is mutatör hazır ayarı (HAZIR AYAR as PRESET); the report's group SCENARIOS & PRESETS is SENARYOLAR
+& HAZIR AYARLAR. The Scenarios page is SENARYOLAR sayfası, the MUTATORS tab MUTATÖRLER sekmesi; SOUNDTRACK
+in the options' SOUND is "MÜZİK SEÇİMİ ayarı (Ayarlar, Ses)". A key with its value follows its owner with
+-deki: "{name} simge türündeki shape={shape}" (as "{name} silahındaki thickness={value}"). What the
+modder types stays in English: shapes (circle … bar), worlds (Green Planet …), the reborntime and
+rebornweather words, position words (30% 70% as typed), soundtrack parts (menu … film), name, sides,
+replaces_ta, file, part, true/false, 0.25. Formations: "sıra (line) ya da ızgara (grid) düzeninde",
+"deposits düzeninde". The schematic "English" = "Translation" is translated inside its escaped quotes:
+"İngilizce metin" = "Çeviri".
+
+| English | Türkçe |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the editor's map properties) | DÜNYA TÜRÜ (not GÖRÜNÜM, a skin) / Gezegeninki / Gezegeninki yerine |
+| Its world's / In place of its world's (WEATHER) | Dünyanınki (as DÜNYANINKİ) / Dünyanınki yerine |
+| Clear / Showers / Rain all the time (weather choices) | Açık hava (not Açık, read as "on") / Sağanak / Sürekli yağmur |
+| Where a player's is TA's day (TIME OF DAY's hint) | Oyuncuda TA'nın günü seçiliyse |
+| An hour of its own / ITS HOUR | Kendi saati / HARİTA SAATİ |
+| OTHERS / The others: {names} (SOUNDTRACK's choice when there are several) | DİĞERLERİ / Diğerleri: {names} |
+| LANGUAGES (IN THIS MOD's figure) / strings by language / string (a translation's entry) | DİLLER / dillere göre dize sayısı / dize |
+| icon type (gamedata/icontypes.tdf) / its units | simge türü ("simge türü {name}") / birimleri |
+| as TA has it (a mutator the game keeps) / switch (no_air…) | TA'daki gibi ("oyun {name} mutatörünü TA'daki gibi oynatır") / açılıp kapatılan seçenek |
+| It takes {offered} (a mutator's values) | Alabileceği değerler: {offered} |
+| slash (in a scenario's id) | eğik çizgi (/) |
+| placeholders in braces | süslü parantez içindeki yer tutucular |
+| a language file / named for the language {code} | dil dosyası / {code} diline göre adlandırılmış |
