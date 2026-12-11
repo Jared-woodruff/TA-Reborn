@@ -228,3 +228,67 @@ fn a_goal_to_destroy_a_type_of_unit_names_every_one_of_them() {
     assert!(matches!(&run.victory[0], GoalView::DestroyEvery { unit } if !unit.is_empty()), "{:?}", run.victory[0]);
     assert!(matches!(&run.victory[1], GoalView::Destroy { .. }), "{:?}", run.victory[1]);
 }
+
+/// A mod's scenarios are listed with the mod, while it is on, each known by the mod's id and its
+/// own: two mods' files of one name and one id are two scenarios, neither in the other's place
+/// (nor in the place of one of TA Reborn's own, whose ids have no slash). A battle started from
+/// one is known by that id, so its records are the mod's scenario's; its words are as the mod
+/// gives them.
+#[test]
+fn each_mods_scenarios_are_listed_and_known_by_the_mods_id() {
+    static SERIAL: AtomicU32 = AtomicU32::new(0);
+    let root = std::env::temp_dir().join(format!("ta_scenario_mods_{}_{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+    let base = root.join("base");
+    std::fs::create_dir_all(base.join("units")).unwrap();
+    std::fs::create_dir_all(base.join("gamedata")).unwrap();
+    for name in ["ARMCOM", "CORCOM", "TANK"] {
+        std::fs::write(base.join(format!("units/{name}.fbi")), format!("[UNITINFO]{{UnitName={name};ObjectName={name};Commander={};CanMove=1;MaxVelocity=1;MaxDamage=1000;}}", u8::from(name != "TANK"))).unwrap();
+    }
+    std::fs::write(base.join("gamedata/sidedata.tdf"), "[SIDE0]{name=ARM;commander=ARMCOM;} [SIDE1]{name=CORE;commander=CORCOM;}").unwrap();
+    let mut mods = Vec::new();
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_mod_dir(&base, "base").unwrap();
+    for (id, name, title) in [("alpha", "Alpha Mod", "Alpha's Siege"), ("beta", "Beta Mod", "Beta's Siege")] {
+        let dir = root.join(id);
+        std::fs::create_dir_all(dir.join("scenarios")).unwrap();
+        std::fs::write(dir.join("scenarios/siege.toml"), SOURCE.replace("id = \"review\"", "id = \"siege\"").replace("title = \"Review\"", &format!("title = \"{title}\""))).unwrap();
+        vfs.mount_mod_dir(&dir, id).unwrap();
+        let manifest = ta_vfs::mods::ModManifest { id: id.into(), name: name.into(), ..Default::default() };
+        mods.push(ta_vfs::mods::ModInfo { manifest, path: dir, kind: ta_vfs::mods::ModKind::Directory });
+    }
+    let data = Arc::new(ta_data::GameData::load(&vfs));
+    let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+    let maps = vec![crate::setup::MapEntry { name: "test".into(), title: "Test".into(), description: String::new(), planet: String::new(), size: String::new(), start_positions: 0, origin: Default::default(), info: ta_data::MapInfo::default(), favourite: false }];
+    let assets = Assets { vfs: Arc::new(vfs), data, types, maps: maps.clone(), selectable_maps: maps, campaigns: Vec::new(), data_hash: 0, compatibility: Default::default(), mods: crate::record_mods::InPlay::new(mods) };
+    let listed: Vec<Entry> = catalogue(&assets).into_iter().filter(|e| matches!(e.origin, Origin::Mod { .. })).collect();
+    std::fs::remove_dir_all(&root).unwrap();
+    let ids: Vec<&str> = listed.iter().map(|e| e.scenario.id.as_str()).collect();
+    assert_eq!(ids, ["alpha/siege", "beta/siege"]);
+    assert_eq!(listed[1].origin, Origin::Mod { id: "beta".into(), name: "Beta Mod".into() });
+    assert_eq!((listed[0].scenario.title.as_str(), listed[1].scenario.title.as_str()), ("Alpha's Siege", "Beta's Siege"));
+    assert!(listed.iter().all(|e| e.problem.is_none()), "{:?}", listed.iter().map(|e| &e.problem).collect::<Vec<_>>());
+    let setup = listed[1].scenario.setup(&listed[1].source, Difficulty::Normal, &assets, 7).unwrap();
+    let start = setup.scenario.unwrap();
+    assert_eq!(start.id, "beta/siege", "the battle is known by the mod's scenario's id");
+    assert_eq!(Scenario::parse(&start.source).unwrap().known_as(&start.id).id, "beta/siege", "as the game reads it again");
+    assert_eq!(words(&start.id, "Beta's Siege"), "Beta's Siege");
+    assert!(BUILT_IN.iter().all(|source| !Scenario::parse(source).unwrap().id.contains('/')), "TA Reborn's own scenarios' ids have no slash");
+}
+
+/// The scenario format's mutators (`ta_data::scenario`, read by the mod check too) are the
+/// simulation's: the same names, the same defaults, each value carried over; and a scenario has
+/// as many forces as the simulation has players at most.
+#[test]
+fn the_scenario_formats_mutators_and_forces_are_the_simulations() {
+    let every = ta_sim::Mutators { resources: 8, build_speed: 3, toughness: 12, no_rush_minutes: 10, no_air: true, no_naval: true, no_nukes: true, no_artillery: true, no_experimentals: true };
+    let table = toml::to_string(&every).unwrap();
+    let keys: Vec<&str> = table.lines().filter_map(|line| line.split_once(" = ").map(|(key, _)| key)).collect();
+    assert_eq!(keys, ta_data::scenario::MUTATOR_KEYS, "the format's names are the simulation's");
+    let source = format!("{SOURCE}\n[mutators]\n{table}");
+    assert_eq!(Scenario::parse(&source).unwrap().sim_mutators(), every);
+    assert_eq!(Scenario::parse(SOURCE).unwrap().sim_mutators(), ta_sim::Mutators::default(), "none: as TA plays");
+    let defaults: ta_data::scenario::Mutators = toml::from_str("").unwrap();
+    let shown = toml::to_string(&ta_sim::Mutators::default()).unwrap();
+    assert_eq!(toml::from_str::<ta_data::scenario::Mutators>(&shown).unwrap(), defaults, "the same defaults");
+    assert_eq!(ta_data::scenario::MAX_FORCES, ta_sim::unit::MAX_PLAYERS);
+}

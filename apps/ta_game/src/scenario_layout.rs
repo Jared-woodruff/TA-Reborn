@@ -5,13 +5,7 @@ use ta_sim::{Fx, FxVec3, Locomotion, Sim, UnitId, UnitType, world::World};
 
 use super::Placement;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Formation {
-    Line,
-    Grid,
-    Deposits,
-}
+pub use ta_data::scenario::Formation;
 
 /// How far inside the map's edge a footprint (and a factory's apron) keeps.
 const EDGE: f32 = 48.0;

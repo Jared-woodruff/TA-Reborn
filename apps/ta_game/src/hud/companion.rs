@@ -239,7 +239,7 @@ fn header_line(ui: &mut egui::Ui, rect: Rect, game: &Game) -> bool {
     p.text(pos2(clock_rect.right() + 10.0, mid + 1.0), Align2::LEFT_CENTER, pace, strong(12.0), tone);
     // The title at the left, short of the clock: what kind of battle over its name.
     let kind = match (&game.scenario, &game.mission, game.playback.as_ref().filter(|p| !p.resume), game.spectator) {
-        (Some(s), _, _, _) => ta_ui::i18n::upper(t(&s.title)),
+        (Some(s), _, _, _) => ta_ui::i18n::upper(crate::scenario::words(&s.id, &s.title)),
         (None, Some(_), _, _) => t("CAMPAIGN MISSION").to_string(),
         (None, None, Some(_), _) => t("REPLAY").to_string(),
         (None, None, None, true) => t("SPECTATING").to_string(),

@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use ta_data::map::Origin;
 use ta_data::{GameData, MapInfo};
-use ta_formats::tdf;
 use ta_render::Renderer;
 use ta_sim::UnitTypes;
 use ta_ui::i18n::n;
@@ -913,20 +912,7 @@ impl MapEntry {
     /// have scripted objectives) are excluded by their `ac*/cc*/bt*`-style numbering.
     pub fn catalogue(vfs: &Vfs) -> Vec<MapEntry> {
         let mut out = Vec::new();
-        for path in vfs.list("maps", Some("ota"), false) {
-            let Some(bytes) = vfs.read_opt(&path) else { continue };
-            let info = MapInfo::from_ota(&tdf::parse_bytes(&bytes));
-            // OTAs list StartPos1..10 even on small maps; `numplayers` ("2, 3, 4") is the
-            // designer's real limit.
-            let listed = info.schemas.first().map_or(0, |s| s.start_positions.len());
-            let designed = info.num_players.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<usize>().ok()).max();
-            let starts = designed.map_or(listed, |d| d.min(listed));
-            let stem = path.trim_start_matches("maps/").trim_end_matches(".ota").to_string();
-            if starts < 2 || campaign_stem(&stem) || !vfs.exists(&format!("maps/{stem}.tnt")) {
-                continue;
-            }
-            // Title-case the file stem when the OTA has no name.
-            let title = if info.name.trim().is_empty() { stem.clone() } else { info.name.trim().to_string() };
+        for ta_data::map::SkirmishMap { stem, title, info, starts } in ta_data::map::skirmish_maps(vfs) {
             // (Where it comes from: the terrain's source, and its OTA for one made from Supreme
             // Commander's.)
             let origin = vfs.origin(&format!("maps/{stem}.tnt")).map_or(Origin::Mod, |source| Origin::of(&source.layer, &source.path, &info));
@@ -1192,10 +1178,4 @@ mod tests {
 
 /// Whether a map's file stem is one of the campaigns' ("cc5", "ac12", "exp1ac3"...): Skirmish
 /// doesn't list those.
-pub fn campaign_stem(stem: &str) -> bool {
-    let stem = stem.to_ascii_lowercase();
-    stem.len() <= 9
-        && ["ac", "cc", "bt", "exp1ac", "exp1cc", "ec", "am", "cm", "ct"].iter().any(|p| {
-            stem.strip_prefix(p).is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
-        })
-}
+pub use ta_data::map::campaign_stem;

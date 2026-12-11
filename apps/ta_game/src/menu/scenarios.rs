@@ -10,7 +10,7 @@ use ta_ui::widgets as w;
 
 use super::{Menu, MenuAction, Page};
 use crate::palette::team_color;
-use crate::scenario::{Entry, GoalSpec, Ground, Kind, difficulty_key};
+use crate::scenario::{Entry, GoalSpec, Ground, Kind, Origin, difficulty_key, words};
 use crate::setup::Assets;
 use crate::theme::*;
 
@@ -45,6 +45,16 @@ fn time_tag(time: &crate::stage::Hours) -> Option<&'static str> {
         Some("DAWN")
     } else {
         None
+    }
+}
+
+/// The heading of the scenarios from `origin` on the page, and its colour: TA Reborn's own, the
+/// player's, a mod's (by the mod's name).
+fn origin_heading(origin: &Origin) -> (String, Color32) {
+    match origin {
+        Origin::BuiltIn => (t(ta_data::map::Origin::Reborn.name()).to_uppercase(), crate::map_list::color(ta_data::map::Origin::Reborn)),
+        Origin::Own => (t("YOUR OWN").to_string(), SKY),
+        Origin::Mod { name, .. } => (name.to_uppercase(), crate::map_list::color(ta_data::map::Origin::Mod)),
     }
 }
 
@@ -113,11 +123,19 @@ impl Menu {
                     panel::section(ui, &format!("{} · {}", t("SCENARIOS"), self.scenarios.len()));
                     let height = scroll::whole_rows(panel::fit_height(&ctx, 290.0, 300.0, 560.0), panel::LIST_ROW + 1.0, 1.0);
                     let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+                    // Under headings by where they come from, where some are the player's or a
+                    // mod's.
+                    let headed = self.scenarios.iter().any(|e| e.origin != Origin::BuiltIn);
                     scroll::well(ui, area, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         for (i, e) in self.scenarios.iter().enumerate() {
+                            if headed && (i == 0 || self.scenarios[i - 1].origin != e.origin) {
+                                let (name, tint) = origin_heading(&e.origin);
+                                crate::map_list::heading_row(ui, &name, tint, self.scenarios.iter().filter(|o| o.origin == e.origin).count());
+                            }
                             let won = progress.scenarios.get(&e.scenario.id).is_some_and(|r| !r.won.is_empty() || (e.scenario.kind == Kind::Endless && !r.best.is_empty()));
-                            let mut label = RichText::new(if won { format!("✔ {}", t(&e.scenario.title)) } else { t(&e.scenario.title).to_string() });
+                            let title = words(&e.scenario.id, &e.scenario.title);
+                            let mut label = RichText::new(if won { format!("✔ {title}") } else { title.to_string() });
                             let mut tag = RichText::new(t(e.scenario.kind.label())).font(strong(10.5));
                             // One that can't be played here is greyed, but can still be chosen:
                             // its page says why (under it, START SCENARIO stays dark).
@@ -160,8 +178,8 @@ impl Menu {
                     panel::section(ui, "BATTLEFIELD");
                     self.scenario_map(ui, assets, &entry);
                     ui.add_space(10.0);
-                    w::fitted_title(ui, t(&s.title), 26.0, TEXT_BRIGHT);
-                    w::pretty_label(ui, RichText::new(t(&s.tagline)).font(strong(13.0)).color(AMBER));
+                    w::fitted_title(ui, words(&s.id, &s.title), 26.0, TEXT_BRIGHT);
+                    w::pretty_label(ui, RichText::new(words(&s.id, &s.tagline)).font(strong(13.0)).color(AMBER));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -174,18 +192,20 @@ impl Menu {
                         if !s.allies.is_empty() {
                             w::tag(ui, "WITH ALLIES", SKY);
                         }
-                        if let Some(tag) = s.time.as_ref().and_then(time_tag) {
+                        if let Some(tag) = s.hours().as_ref().and_then(time_tag) {
                             w::tag(ui, tag, STEEL);
                         }
                         if s.rain == Some(true) {
                             w::tag(ui, "RAIN", STEEL);
                         }
-                        if entry.custom {
-                            w::tag(ui, "YOUR OWN", SKY);
+                        // Where it comes from, when not TA Reborn's own.
+                        if entry.origin != Origin::BuiltIn {
+                            let (name, tint) = origin_heading(&entry.origin);
+                            w::tag(ui, &name, tint);
                         }
                     });
                     // What its mutators make of the battle.
-                    let mutators = crate::menu::mutator_tags(&s.mutators.unwrap_or_default());
+                    let mutators = crate::menu::mutator_tags(&s.sim_mutators());
                     if !mutators.is_empty() {
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
@@ -204,7 +224,7 @@ impl Menu {
                     panel::well(ui, |ui| {
                         // As tall as the words, up to the room the page has; cut between two
                         // lines when they need more.
-                        let text = RichText::new(t(s.briefing.trim())).font(body(13.5)).color(TEXT);
+                        let text = RichText::new(words(&s.id, s.briefing.trim())).font(body(13.5)).color(TEXT);
                         let wrap = ui.available_width() - scroll::LANE - 20.0;
                         let words = egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), wrap, egui::TextStyle::Body);
                         let line = words.rows.first().map_or(16.0, |r| r.height());

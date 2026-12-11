@@ -3190,20 +3190,24 @@ where the units go (`hud/domain.rs`, below).
   `Audio::music_folder`) play as `file:` paths, which the decoder streams from disk.
   Titles and durations are read on a background worker; rescanning invalidates metadata for
   files changed in place and ignores the old worker's replies. Custom-file duration probes
-  seek through the container without reading its entire audio payload. Supreme Commander's
-  soundtrack, where its mod is on (docs/SUPCOM_MUSIC.md: `music/supcom/*.flac`, listed in
-  `music/supcom/soundtrack.toml`, read by `audio::fa_tracks`), has a section of its own, its
-  tracks by their parts (`fa_track_name`).
+  seek through the container without reading its entire audio payload. Each soundtrack beside
+  TA's (a folder of `music/` with its `soundtrack.toml`, read by `ta_data::soundtrack::read`:
+  Supreme Commander's, where its mod is on, docs/SUPCOM_MUSIC.md, `music/supcom/*.flac`; a mod's,
+  docs/MODDING.md) has a section of its own under its name (`GameAudio::jukebox_soundtracks`),
+  Forged Alliance's tracks by their parts (`fa_track_name`), another's by their files' names.
 * **Soundtrack** (`audio.rs`, Options, SOUND: SOUNDTRACK, `ta_config::Soundtrack`): the playlists
-  are TA's (`GameAudio::ta_music`: the player's `music.toml`, or the game's), or made by
-  `audio::soundtrack_music` with Forged Alliance's tracks: its building themes at peace, its
-  battle themes in battle, its menu theme and briefings in the menus (`Mood::Briefing`), in TA's
-  place, beside them (BOTH), or by side (`GameAudio::set_side`, each frame: Forged Alliance's
-  while the battle's player commands one of `FORGED_ALLIANCE_SIDES`). TA's victory and defeat
-  stay; TA's alone without the mod. A change goes to the music player at once
+  are TA's (`GameAudio::ta_music`: the player's `music.toml`, or the game's, with the parts of the
+  soundtracks that play in its place, `replaces_ta`, for the player's side where they name
+  sides), or made by `audio::soundtrack_music` with the other soundtracks' tracks (Forged
+  Alliance's, mods'): their building themes at peace, their battle themes in battle, their menu
+  themes and briefings in the menus (`Mood::Briefing`), their victory and defeat where they have
+  them, in TA's place (`ForgedAlliance`, shown as the soundtrack's name, or OTHERS), beside them
+  (BOTH), or by side (`GameAudio::set_side`, each frame: those whose list names the side the
+  battle's player commands; Forged Alliance's list, which names none, its four factions). TA's
+  alone without them. A change goes to the music player at once
   (`apply_soundtrack`), a track playing that its mood's new playlist lacks skipped; the player's
-  own music (`UserMusic`) is laid over whichever playlists these are. `ta_audio` lists
-  `music/supcom/` and `music/supcom-menus/` beside `music/` (`engine::music_files`). The launcher
+  own music (`UserMusic`) is laid over whichever playlists these are. `ta_audio` lists every
+  folder of `music/` beside it (`engine::music_files`, `SoundSource::folders`). The launcher
   moves the setting as the mod is turned on or off: TA to FORGED ALLIANCE and back, BOTH and BY
   SIDE left as chosen (`supcom::Followed`).
 * **Menu theme** (`menu_theme.rs`, Options, INTERFACE: MENU THEME, `ta_config::MenuTheme`; the mod
@@ -3610,7 +3614,9 @@ where the units go (`hud/domain.rs`, below).
   the Commanders; a factory none of whose mobile products are left goes too). The computer
   players respect `allowed` and send no attack (waves, fleets, strikes, lifts, silos) while
   more than 45 s of ceasefire remain (`Survey::peace`). Presets (Blitz, Peacetime, Arms race,
-  Ground war, No superweapons, Ironclad, Glass cannons) set several at once; the battlefield
+  Ground war, No superweapons, Ironclad, Glass cannons, and the mods' `mutators/*.toml` after
+  them under each mod's name: `menu::read_mod_presets`, read once into `InPlay::presets`) set
+  several at once; the battlefield
   column, the pause menu's card and a HUD strip with the ceasefire's clock list what is set.
   `Mutators::parse` reads `resources=8,no_rush=5,no_air` (`TA_MUTATORS` for `--map` captures,
   `TA_TEST_MUTATORS` in the AI soak test).
@@ -4378,10 +4384,13 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
 
 ## Scenarios (`apps/ta_game/src/scenario.rs`, `menu/scenarios.rs`, `hud/scenario.rs`)
 
-* **Files**: TOML, built in (`apps/ta_game/scenarios/*.toml`, `include_str!`) and from the
-  settings folder's `scenarios/` (the page reads the folder when it opens; a bad file is
-  logged and skipped; one that needs a map or unit the game lacks is listed, greyed, with
-  why). A scenario names its map, a `kind` (survive, endless, hold, escort, strike, clock,
+* **Files**: TOML (the format, `ta_data::scenario`, shared with the mod check), built in
+  (`apps/ta_game/scenarios/*.toml`, `include_str!`), from the settings folder's `scenarios/`
+  (the page reads the folder when it opens; a bad file is logged and skipped; one that needs a
+  map or unit the game lacks is listed, greyed, with why) and from the mods that are on (each
+  mod's own `scenarios/*.toml`, `Vfs::layer_list`, known as `<mod id>/<id>`:
+  `ta_data::scenario::mod_id`, `Origin::Mod`; their words shown as written, `scenario::words`).
+  A scenario names its map, a `kind` (survive, endless, hold, escort, strike, clock,
   race, battle: the list's tag), a briefing, the player's force and the enemies' (side,
   start, resources, Commander, placed units with `patrol`, `hold`, `xp`, and `from` /
   `until` a difficulty; an enemy's `ai` is a computer player, "chosen" the difficulty

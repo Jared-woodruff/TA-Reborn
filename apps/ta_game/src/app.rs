@@ -6231,11 +6231,10 @@ impl State {
         } else {
             1.0
         };
-        // (The soundtrack by side: Forged Alliance's music while the battle's player commands one
-        // of its factions.)
-        let forged_alliance = self.screen == Screen::Playing
-            && self.game.sim.players.get(self.game.local_player as usize).is_some_and(|p| crate::audio::FORGED_ALLIANCE_SIDES.iter().any(|s| p.side.eq_ignore_ascii_case(s)));
-        self.audio.set_side(forged_alliance);
+        // (The soundtrack by side: a soundtrack of the side the battle's player commands, Forged
+        // Alliance's for one of its factions; none in the menus.)
+        let side = if self.screen == Screen::Playing { self.game.sim.players.get(self.game.local_player as usize).map_or("", |p| p.side.as_str()) } else { "" };
+        self.audio.set_side(side);
         self.audio.update(&self.camera, ear, dt);
 
         // UI. (TA's ~ steps through when units show health bars, and keeps the choice.)
@@ -6360,7 +6359,7 @@ impl State {
         let settings = &mut self.settings;
         let controls_open = &mut self.controls_open;
         let options_open = &mut self.options_open;
-        let fa_soundtrack = audio.has_fa_soundtrack();
+        let soundtracks = audio.soundtrack_names();
         let fa_menus = self.menu_theme_installed;
         let loading = self.loading.clone();
         let curtain = &mut self.curtain;
@@ -6404,6 +6403,7 @@ impl State {
         menu.credits = self.credits_show.as_ref().map(|s| s.showing());
         let (now_playing, music_on) = audio.now_playing();
         let ta_tracks = if self.jukebox.open { audio.ta_tracks() } else { Vec::new() };
+        let jukebox_soundtracks = if self.jukebox.open { audio.jukebox_soundtracks() } else { Vec::new() };
         let music_position = audio.music_position();
         let music_source = audio.music_source();
         // (The music's spectrum is only worked out while the jukebox shows it.)
@@ -6477,7 +6477,7 @@ impl State {
                     }
                 }
                 Screen::Menu if *options_open => {
-                    if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, fa_soundtrack, fa_menus, &displays, &mut changes) {
+                    if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, &soundtracks, fa_menus, &displays, &mut changes) {
                         *options_open = false;
                         options_closed = true;
                     }
@@ -6609,7 +6609,7 @@ impl State {
                         }
                     }
                     if *options_open {
-                        if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, fa_soundtrack, fa_menus, &displays, &mut changes) {
+                        if options_panel(ui.ctx(), settings_view, settings, msaa_started, ray_tracing_running, native, gpu_kind, &soundtracks, fa_menus, &displays, &mut changes) {
                             *options_open = false;
                             options_closed = true;
                         }
@@ -6685,7 +6685,7 @@ impl State {
                 } else {
                     (14.0, None)
                 };
-                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &music, &music_source, &settings.audio, bottom, left, lockup);
+                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, bottom, left, lockup);
             }
             if dev.visible && !minimal_view {
                 draw_dev_panel(ui.ctx(), dev, lighting, post, camera, game);
@@ -7615,13 +7615,13 @@ fn in_game_overlays(
                     ui.vertical(|ui| {
                         ui.set_width(460.0);
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        w::fitted_title(ui, ta_ui::i18n::t(&run.title), 24.0, TEXT_BRIGHT);
+                        w::fitted_title(ui, crate::scenario::words(&run.id, &run.title), 24.0, TEXT_BRIGHT);
                         ui.add_space(6.0);
                         panel::section(ui, "BRIEFING");
                         ta_ui::scroll::well(ui, egui::ScrollArea::vertical().max_height(300.0), |ui| {
                             egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.add(egui::Label::new(RichText::new(ta_ui::i18n::t(run.briefing.trim())).color(TEXT)).wrap());
+                                ui.add(egui::Label::new(RichText::new(crate::scenario::words(&run.id, run.briefing.trim())).color(TEXT)).wrap());
                             });
                         });
                     });
@@ -9804,7 +9804,7 @@ fn options_panel(
     ray_tracing_running: bool,
     native: Option<(u32, u32)>,
     gpu_kind: ta_config::GpuKind,
-    fa_soundtrack: bool,
+    soundtracks: &[String],
     fa_menus: bool,
     displays: &[(String, String)],
     changes: &mut ta_ui::settings::Changes,
@@ -9815,7 +9815,7 @@ fn options_panel(
     let (dirs, languages) = languages();
     let width = panel::fit_width(ctx, 1100.0);
     let compact = ta_ui::settings::compact(width) || ctx.content_rect().height() < 540.0;
-    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 260.0, 260.0, 640.0)), experimental: false, fa_soundtrack, fa_menus, optimise: None, displays };
+    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 260.0, 260.0, 640.0)), experimental: false, soundtracks, fa_menus, optimise: None, displays };
     // (A dialog: its close cross, Escape or a click outside closes it, the settings saved.)
     let mut page = Panel::new("OPTIONS").subtitle("CHANGES TAKE EFFECT AT ONCE").width(width).exit(Exit::Close);
     if compact {

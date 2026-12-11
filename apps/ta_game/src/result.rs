@@ -401,8 +401,8 @@ fn captions(game: &Game) -> Vec<(String, Color32)> {
     let endless = game.scenario.as_ref().is_some_and(|s| s.kind == crate::scenario::Kind::Endless);
     let won = game.outcome == Some(Outcome::Victory);
     match &game.scenario {
-        Some(s) if endless => vec![(tf("{title} · HELD OUT FOR {clock}", &[("title", &upper(t(&s.title))), ("clock", &time)]), AMBER_BRIGHT)],
-        Some(s) => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(t(&s.title))), ("clock", &time)]), STEEL)],
+        Some(s) if endless => vec![(tf("{title} · HELD OUT FOR {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), AMBER_BRIGHT)],
+        Some(s) => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), STEEL)],
         // A Conquest battle: the system taken or holding out, and where its report is.
         None if let Some(cs) = &game.setup.conquest => {
             let name = upper(&game.map_title);

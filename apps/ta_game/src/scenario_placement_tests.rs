@@ -1,7 +1,8 @@
 //! Every built-in scenario's starting forces and arriving waves held to the simulation's own
 //! placement rules, on every difficulty: buildings where a constructor could build them and
 //! squared to the grid as TA builds them, units where they can stand and move off, nothing
-//! inside anything else, and the goals on ground the forces can reach.
+//! inside anything else, and the goals on ground the forces can reach. With `TA_TEST_MOD`, the
+//! mod's scenarios too (`<mod>/<id>`).
 //!
 //! `scenario_layout_maps` (ignored) draws each one from above for a look, and lists what is
 //! wrong: `TA_LAYOUT_DIR=<folder>` (`TA_SCENARIO=<id>`, a custom one of the settings folder's
@@ -15,6 +16,11 @@ use ta_sim::{Locomotion, Unit};
 const DIFFICULTIES: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
 /// Farthest a wave's ground unit may come in from where the wave says it appears.
 const WAVE_SPREAD: i64 = 900;
+
+/// A scenario's id as a picture's file name: a mod's (`<mod>/<id>`) with a dash for its slash.
+fn file_name(id: &str) -> String {
+    id.replace('/', "-")
+}
 
 /// A unit's footprint as world pixels: (x0, z0, x1, z1).
 fn rect(t: &ta_sim::UnitType, pos: FxVec3) -> (i64, i64, i64, i64) {
@@ -269,15 +275,15 @@ pub(super) fn placement_issues(sim: &Sim, bare: &Sim, scenario: &Scenario, groun
     issues
 }
 
-/// Every built-in scenario, on every difficulty, places what it places by the simulation's
-/// own rules (see the module's comment).
+/// Every built-in scenario (and with `TA_TEST_MOD`, the mod's), on every difficulty, places
+/// what it places by the simulation's own rules (see the module's comment).
 #[test]
 fn every_scenario_places_its_forces_by_the_simulations_rules() {
     let Some(assets) = test_assets() else {
         eprintln!("TA install not found; skipping");
         return;
     };
-    let entries: Vec<Entry> = catalogue(&assets).into_iter().filter(|e| !e.custom).collect();
+    let entries: Vec<Entry> = catalogue(&assets).into_iter().filter(|e| e.origin != Origin::Own).collect();
     let mut all = Vec::new();
     for entry in &entries {
         for difficulty in DIFFICULTIES {
@@ -454,7 +460,7 @@ fn scenario_layout_maps() {
     };
     let mut report = String::new();
     // (A custom scenario of the settings folder's too, when named: a layout tried out there.)
-    for entry in catalogue(&assets).iter().filter(|e| (!e.custom || wanted.is_some()) && wanted.as_deref().is_none_or(|w| e.scenario.id == w)) {
+    for entry in catalogue(&assets).iter().filter(|e| (e.origin != Origin::Own || wanted.is_some()) && wanted.as_deref().is_none_or(|w| e.scenario.id == w)) {
         let s = &entry.scenario;
         for &difficulty in &difficulties {
             let (bare, ground) = bare_battle(&assets, entry, difficulty);
@@ -510,7 +516,7 @@ fn scenario_layout_maps() {
                 view.cross(&mut img, (x, z), 8, [255, 255, 0, 255]);
                 view.number(&mut img, (x + 40.0 * scale / 4.0, z), k + 1, 2, [255, 255, 0, 255]);
             }
-            img.save(dir.join(format!("{}_map.png", s.id))).unwrap();
+            img.save(dir.join(format!("{}_map.png", file_name(&s.id)))).unwrap();
             // Where a tank can go (`TA_REGION_UNIT`, ARMSTUMP by default), a cell a pixel: the
             // ground the player's start is on green, other ground in colours of its own, what it
             // cannot stand on black; brighter higher.
@@ -542,7 +548,7 @@ fn scenario_layout_maps() {
                 for &(x, z, r) in &run.areas {
                     view.circle(&mut img, (x, z), r, None, [255, 255, 255, 255]);
                 }
-                img.save(dir.join(format!("{}_regions.png", s.id))).unwrap();
+                img.save(dir.join(format!("{}_regions.png", file_name(&s.id)))).unwrap();
             }
             // Close up round each force's start, and round each wave's way in.
             let mut spots: Vec<(String, (f32, f32))> = starts.iter().enumerate().map(|(k, &p)| (format!("p{k}"), p)).collect();
@@ -568,7 +574,7 @@ fn scenario_layout_maps() {
                 for &(ax, az, r) in &run.areas {
                     view.circle(&mut img, (ax, az), r, None, [255, 255, 255, 255]);
                 }
-                img.save(dir.join(format!("{}_{label}.png", s.id))).unwrap();
+                img.save(dir.join(format!("{}_{label}.png", file_name(&s.id)))).unwrap();
             }
         }
     }

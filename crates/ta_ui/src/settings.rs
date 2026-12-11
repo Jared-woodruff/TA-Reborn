@@ -109,9 +109,10 @@ pub struct Host<'a> {
     /// In the launcher: some of its features are still being tried out (its
     /// `experimental::Feature::ALL`), so LAUNCHER shows ENABLE EXPERIMENTAL FEATURES.
     pub experimental: bool,
-    /// Supreme Commander: Forged Alliance's soundtrack is installed and on (its music mod, made
-    /// from the player's own copy): SOUNDTRACK offers it.
-    pub fa_soundtrack: bool,
+    /// The soundtracks installed and on beside TA's music, by name (as their lists give them):
+    /// Supreme Commander: Forged Alliance's (its music mod, made from the player's own copy), a
+    /// mod's. SOUNDTRACK offers them.
+    pub soundtracks: &'a [String],
     /// Supreme Commander: Forged Alliance's look for the menus is installed and on (its mod, made
     /// from the player's own copy): MENU THEME offers it.
     pub fa_menus: bool,
@@ -513,7 +514,7 @@ impl SettingsView {
                     level_picked = graphics(ui, &mut rows, &mut config.graphics, host);
                 }
                 Category::Display => self.display(ui, &mut rows, &mut config.graphics, host),
-                Category::Sound => sound(ui, &mut rows, &mut config.audio, host.fa_soundtrack),
+                Category::Sound => sound(ui, &mut rows, &mut config.audio, host.soundtracks),
                 Category::Launcher => launcher(ui, &mut rows, &mut config.launcher, &mut config.audio, &mut config.updates, host.experimental),
             }
         }
@@ -1228,17 +1229,31 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     picked
 }
 
-fn sound(ui: &mut Ui, rows: &mut Rows, a: &mut Audio, fa_soundtrack: bool) {
+fn sound(ui: &mut Ui, rows: &mut Rows, a: &mut Audio, soundtracks: &[String]) {
     let value_box = rows.value_box;
     setting_row(ui, rows, "MASTER VOLUME", "", "sound audio loudness mute", |ui| percent(ui, &mut a.master, limits::VOLUME, value_box));
     setting_row(ui, rows, "MUSIC", "", "soundtrack volume", |ui| percent(ui, &mut a.music, limits::VOLUME, value_box));
-    // (Forged Alliance's choices once its music is installed; before, said where it comes from.)
-    setting_row(ui, rows, "SOUNDTRACK", "Whose music plays in the menus and battles: Total Annihilation's, Supreme Commander: Forged Alliance's, both, or by side (Forged Alliance's when you command one of its factions). TA's victory and defeat stay. A MENU THEME's own music joins the menus'.", "music soundtrack supreme commander forged alliance songs themes side faction", |ui| {
-        ui.add_enabled_ui(fa_soundtrack, |ui| {
-            widgets::segmented_fill(ui, &mut a.soundtrack, &[(Soundtrack::TotalAnnihilation, "TA"), (Soundtrack::ForgedAlliance, "FORGED ALLIANCE"), (Soundtrack::Both, "BOTH"), (Soundtrack::BySide, "BY SIDE")]);
+    // (The others' choices once one is installed, one by its name, several together and named
+    // under them; before, said where Forged Alliance's comes from.)
+    setting_row(ui, rows, "SOUNDTRACK", "Whose music plays in the menus and battles: Total Annihilation's, another soundtrack's (Supreme Commander: Forged Alliance's, made from your own copy, or a mod's), both, or by side (another's when you command a side it is for). TA's victory and defeat stay unless it has its own. A MENU THEME's own music joins the menus'.", "music soundtrack supreme commander forged alliance mods songs themes side faction", |ui| {
+        // (A soundtrack's name as its list gives it, not looked up among the interface's words: in
+        // capitals as English writes them, as a mod's name is shown.)
+        let others = match soundtracks {
+            [] => t("FORGED ALLIANCE").to_string(),
+            [one] => one.to_uppercase(),
+            _ => t("OTHERS").to_string(),
+        };
+        ui.add_enabled_ui(!soundtracks.is_empty(), |ui| {
+            widgets::segmented_raw_fill(ui, &mut a.soundtrack, &[(Soundtrack::TotalAnnihilation, t("TA")), (Soundtrack::ForgedAlliance, &others), (Soundtrack::Both, t("BOTH")), (Soundtrack::BySide, t("BY SIDE"))]);
         });
-        if !fa_soundtrack {
-            ui.add(Label::new(RichText::new(t("Forged Alliance's music is made from your own copy of the game: the launcher's Mods page, SUPREME COMMANDER…, MUSIC.")).font(body(12.0)).color(STEEL)).wrap());
+        match soundtracks {
+            [] => {
+                ui.add(Label::new(RichText::new(t("Forged Alliance's music is made from your own copy of the game: the launcher's Mods page, SUPREME COMMANDER…, MUSIC.")).font(body(12.0)).color(STEEL)).wrap());
+            }
+            [_] => {}
+            several => {
+                ui.add(Label::new(RichText::new(tf("The others: {names}", &[("names", &several.join(", "))])).font(body(12.0)).color(STEEL)).wrap());
+            }
         }
     });
     setting_row(ui, rows, "SOUND EFFECTS", "Weapons, explosions, machines and the interface", "sfx volume", |ui| percent(ui, &mut a.effects, limits::VOLUME, value_box));
@@ -1488,7 +1503,7 @@ mod tests {
     }
 
     fn host() -> Host<'static> {
-        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, fa_soundtrack: false, fa_menus: false, optimise: None, displays: &[] }
+        Host { in_game: true, msaa_running: 4, ray_tracing_running: false, native: Some((2560, 1440)), gpu_kind: None, languages: &[], language_dirs: &[], height: Some(600.0), experimental: true, soundtracks: &[], fa_menus: false, optimise: None, displays: &[] }
     }
 
     /// A key changed in Controls is the one pressed where it is on the keyboard, as the game reads
@@ -1515,6 +1530,30 @@ mod tests {
         // (No place known, as a gamepad's keys come: the key itself.)
         assert_eq!(press(Key::F7, None, Modifiers::NONE), "F7");
         assert_eq!(press(Key::Escape, Some(Key::Escape), Modifiers::NONE), Config::default().keys.get("chat"), "Escape leaves the key as it was");
+    }
+
+    /// SOUNDTRACK's second choice is the other soundtracks: greyed, with where Forged Alliance's
+    /// comes from, while there is none; named after the soundtrack where there is one, as its list
+    /// names it (a mod's not looked up among the interface's words); OTHERS where there are
+    /// several, their names under it.
+    #[test]
+    fn soundtrack_names_the_other_soundtracks() {
+        let texts = |soundtracks: &[String]| {
+            let mut config = Config::default();
+            let mut view = SettingsView::default();
+            view.open(Category::Sound);
+            let mut host = host();
+            host.soundtracks = soundtracks;
+            frame(&mut view, &mut config, &host).1
+        };
+        let none = texts(&[]);
+        assert!(none.iter().any(|t| t == "FORGED ALLIANCE") && none.iter().any(|t| t.starts_with("Forged Alliance's music is made from your own copy")), "{none:?}");
+        let one = texts(&["Forged Alliance".to_string()]);
+        assert!(one.iter().any(|t| t == "FORGED ALLIANCE") && !one.iter().any(|t| t.starts_with("Forged Alliance's music is made")), "{one:?}");
+        let mods = texts(&["Ashes of the Core".to_string()]);
+        assert!(mods.iter().any(|t| t == "ASHES OF THE CORE"), "{mods:?}");
+        let several = texts(&["Forged Alliance".to_string(), "Ashes of the Core".to_string()]);
+        assert!(several.iter().any(|t| t == "OTHERS") && several.iter().any(|t| t == "The others: Forged Alliance, Ashes of the Core"), "{several:?}");
     }
 
     #[test]

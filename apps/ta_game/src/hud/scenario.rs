@@ -121,7 +121,7 @@ impl Hud {
             ui.set_width(WIDTH);
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
-                ui.label(RichText::new(ta_ui::i18n::upper(ta_ui::i18n::t(&run.title))).font(strong(13.0)).color(pal().accent_bright).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                ui.label(RichText::new(ta_ui::i18n::upper(crate::scenario::words(&run.id, &run.title))).font(strong(13.0)).color(pal().accent_bright).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
                 ui.label(RichText::new(difficulty).font(strong(11.0)).color(pal().steel));
             });
             for GoalLine { text, value, bar, winning, urgent } in goal_lines(game) {

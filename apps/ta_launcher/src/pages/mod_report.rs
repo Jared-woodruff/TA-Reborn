@@ -46,7 +46,7 @@ enum ReportTab { Overview, Findings, Review }
 
 /// What the findings concern, in the order the report lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Group { Check, Packaging, Files, Units, Weapons, Features, Maps, Scripts, Models, Animations, Sounds, Menus, Presentation, Other }
+enum Group { Check, Packaging, Files, Units, Weapons, Features, Maps, Scripts, Models, Animations, Sounds, Menus, Battles, Presentation, Other }
 
 impl Group {
     fn of(issue: &Issue) -> Group {
@@ -59,6 +59,9 @@ impl Group {
         if code == "ARCHIVE_UNREADABLE" { return Group::Files; }
         if code.starts_with("render.sprite") { return Group::Animations; }
         if code.starts_with("render.texture") { return Group::Models; }
+        // (A mod's scenarios and mutator presets, the battles it sets up; its soundtracks.)
+        if code.starts_with("scenario.") || code.starts_with("preset.") { return Group::Battles; }
+        if code.starts_with("soundtrack.") { return Group::Sounds; }
         match issue.path.split('/').next().unwrap_or("") {
             "units" | "unitpics" => Group::Units,
             "weapons" => Group::Weapons,
@@ -67,8 +70,9 @@ impl Group {
             "scripts" => Group::Scripts,
             "objects3d" | "textures" => Group::Models,
             "anims" => Group::Animations,
-            "sounds" => Group::Sounds,
+            "sounds" | "music" => Group::Sounds,
             "guis" | "download" => Group::Menus,
+            "scenarios" | "mutators" => Group::Battles,
             "gamedata" => match issue.path.as_str() {
                 "gamedata/sound.tdf" => Group::Sounds,
                 "gamedata/sidedata.tdf" => Group::Menus,
@@ -93,6 +97,7 @@ impl Group {
             Group::Animations => n("ANIMATIONS & EFFECTS"),
             Group::Sounds => n("SOUNDS"),
             Group::Menus => n("MENUS & SIDES"),
+            Group::Battles => n("SCENARIOS & PRESETS"),
             Group::Presentation => n("PRESENTATION"),
             Group::Other => n("OTHER"),
         }
@@ -877,6 +882,8 @@ mod tests {
             ("reference.missing", "gamedata/sound.tdf", Group::Sounds), ("reference.missing", "gamedata/sidedata.tdf", Group::Menus),
             ("packaging.wrapped", "ta content", Group::Packaging), ("ARCHIVE_UNREADABLE", "Broken.ufo", Group::Files),
             ("DEPENDENCY", "", Group::Check), ("render.sprite_capacity", "", Group::Animations), ("format.invalid", "readme.pcx", Group::Files),
+            ("scenario.unit", "scenarios/siege.toml", Group::Battles), ("preset.mutator", "mutators/siege.toml", Group::Battles),
+            ("file.read", "scenarios/siege.toml", Group::Battles), ("soundtrack.file", "music/ashes/soundtrack.toml", Group::Sounds),
         ] {
             assert_eq!(Group::of(&issue(code, path)), group, "{code} {path}");
         }

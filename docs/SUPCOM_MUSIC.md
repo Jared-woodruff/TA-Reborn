@@ -31,18 +31,25 @@ repository.
     - **BY SIDE**: Forged Alliance's while the battle's player commands one of its factions (UEF,
       CYBRAN, AEON or SERAPHIM: the factions' mod), TA's otherwise.
 
-    TA's victory and defeat music stays with every choice. A change takes effect at once: a track
-    playing that the new playlist doesn't have is skipped. Without the mod installed and on,
-    SOUNDTRACK is greyed, with a note on where the music comes from, and TA's plays whatever it
-    says.
+    TA's victory and defeat music stays with every choice (the soundtrack has none of its own). A
+    change takes effect at once: a track playing that the new playlist doesn't have is skipped.
+    Without the mod installed and on (and no mod's soundtrack), SOUNDTRACK is greyed, with a note
+    on where the music comes from, and TA's plays whatever it says.
+
+    Mods may bring soundtracks of their own, in the same form (docs/MODDING.md, "Soundtracks").
+    The second choice is then all the soundtracks beside TA's, named after the soundtrack where
+    there is one alone (FORGED ALLIANCE) and OTHERS where there are several, their names under it.
+    BOTH mixes them all with TA's; BY SIDE plays those that list the side the player commands
+    (Forged Alliance's for its four factions).
 
     SOUNDTRACK follows the mod: turned on (on the launcher's Mods page, or by an import), TA
     becomes FORGED ALLIANCE; turned off (or removed), FORGED ALLIANCE becomes TA. BOTH and BY SIDE,
     the player's own choices, stay either way, and in between the player's choice stands
     (`supcom::Followed`, `supcom_music::follow`; another commander's settings are taken up as they
     were left).
-  - **The jukebox** lists the soundtrack in a section of its own, SUPREME COMMANDER, every track
-    by its part (Menu theme, Building theme 1-5, Battle theme 1-4, Briefing 1-6, and the films'
+  - **The jukebox** lists the soundtrack in a section of its own under its name, FORGED
+    ALLIANCE (each soundtrack has one), every track by its part (Menu theme, Building theme 1-5,
+    Battle theme 1-4, Briefing 1-6, and the films'
     Intro, Outro, Epilogue, Timeline and Credits).
   - **Online**, the other players need not have it: the mod adds no battle data (see
     Multiplayer).
@@ -61,7 +68,8 @@ The code:
 - `apps/ta_launcher/src/supcom_music.rs` and `pages/supcom.rs`: the tab.
 - `apps/ta_game/src/audio.rs`: SOUNDTRACK's playlists.
 - `apps/ta_game/src/jukebox.rs`: the jukebox's section.
-- `crates/ta_audio`: the music folders listed, `music/` and `music/supcom/`.
+- `crates/ta_data/src/soundtrack.rs`: the lists, as the game and the mod check read them.
+- `crates/ta_audio`: the music folders listed, `music/` and each folder of it.
 
 ## What the game holds
 
@@ -163,7 +171,9 @@ import reads each bank's file once, for all of its tracks.
   - `film_intro`, `film_outro`, `film_epilogue`, `film_timeline`, `film_credits`.
 - **`music/supcom/soundtrack.toml`:** the list the game reads (`soundtrack::LIST`): a `[[track]]`
   each, with its `file`, `part` (`menu`, `building`, `battle`, `briefing` or `film`), `number`
-  in its part, and `seconds`.
+  in its part, and `seconds`. It is the form of every soundtrack's list (`ta_data::soundtrack`):
+  the import writes no `name` and no `sides`, and the game takes a list in `music/supcom/`
+  without them for Forged Alliance's, its sides the four factions.
 - **Encoding.** The FLAC files are encoded by `flacenc` (Apache-2.0, pure Rust, on threads), at
   its default block size. Its threaded encoder writes the last block's length as the stream's
   least block size. A decoder then reads the blocks as variable-sized, and symphonia, the

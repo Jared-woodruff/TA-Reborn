@@ -187,12 +187,18 @@ pub fn row(ui: &mut Ui, m: &MapEntry, selected: bool, players: RichText) -> Resp
 /// Over the maps under `heading` in a list (the favourites, the rest, an origin's): its name and
 /// how many there are, a row's height.
 pub fn heading(ui: &mut Ui, heading: Heading, count: usize) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), panel::LIST_ROW), egui::Sense::hover());
     let (name, tint) = match heading {
         Heading::Favourites => (t("YOUR FAVOURITES").to_string(), AMBER_BRIGHT),
         Heading::More => (t("MORE MAPS").to_string(), STEEL),
         Heading::Origin(origin) => (t(origin.name()).to_uppercase(), color(origin)),
     };
+    heading_row(ui, &name, tint, count);
+}
+
+/// A heading over some of a list's rows (`name`, as shown) and how many there are, a row's
+/// height, in `tint`.
+pub fn heading_row(ui: &mut Ui, name: &str, tint: Color32, count: usize) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), panel::LIST_ROW), egui::Sense::hover());
     let text = tf("{origin} · {n}", &[("origin", &name), ("n", &count)]);
     let words = w::galley(ui, RichText::new(text).font(strong(11.0)).color(tint).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
     ui.painter().galley(egui::pos2(rect.min.x + 8.0, rect.max.y - words.size().y - 4.0), words, tint);

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Mods can bring scenarios, soundtracks and mutator presets (docs/MODDING.md).
+  - A mod's `scenarios/*.toml` are listed on the Scenarios page under the mod's name while the
+    mod is on. Each is known by the mod's id and its own (`<mod id>/<id>`), so it never takes the
+    place of TA Reborn's, the player's or another mod's, and its results are kept apart.
+  - A mod's soundtrack is a folder of `music/` with a list of its tracks by part
+    (`music/<folder>/soundtrack.toml`), as the Forged Alliance import makes. SOUNDTRACK in the
+    options offers the soundtracks beside TA's music: the second choice is named after the
+    soundtrack where there is one, and is OTHERS where there are several. BY SIDE plays a
+    soundtrack for the sides its list names, and one can play in TA's place. The jukebox lists
+    each soundtrack under its name, Forged Alliance's under FORGED ALLIANCE.
+  - A mod's `mutators/*.toml` are offered on the MUTATORS tab of a skirmish and of the multiplayer
+    lobby, after TA Reborn's own presets, under the mod's name. They set the existing mutators.
+  - The mod check reads them as the game does and names what the game would refuse or pass over,
+    with the file and the line: unknown units, sides, maps and keys, tracks that are missing or
+    not a kind of sound the game plays, and mutators of no name or with values the tab does not
+    offer.
+
 ## 1.1.3 — 2026-12-11
 
 Computer players put up anti-nuclear cover as soon as they hear a launch and keep a skirmish's

@@ -15,6 +15,11 @@ pub trait SoundSource: Send + Sync {
     fn read(&self, path: &str) -> Option<Vec<u8>>;
     /// Files directly inside `dir` (normalised paths, sorted).
     fn list(&self, dir: &str) -> Vec<String>;
+    /// The names of the folders directly inside `dir` (normalised, sorted): none where a source
+    /// keeps no folders.
+    fn folders(&self, _dir: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 impl SoundSource for Vfs {
@@ -24,6 +29,10 @@ impl SoundSource for Vfs {
 
     fn list(&self, dir: &str) -> Vec<String> {
         Vfs::list(self, dir, None, false)
+    }
+
+    fn folders(&self, dir: &str) -> Vec<String> {
+        Vfs::subdirs(self, dir)
     }
 }
 
@@ -180,6 +189,16 @@ impl SoundSource for MemorySource {
             prefix.push('/');
         }
         self.files.keys().filter(|k| k.starts_with(&prefix) && !k[prefix.len()..].contains('/')).cloned().collect()
+    }
+
+    fn folders(&self, dir: &str) -> Vec<String> {
+        let mut prefix = ta_vfs::normalize(dir);
+        if !prefix.is_empty() && !prefix.ends_with('/') {
+            prefix.push('/');
+        }
+        let mut out: Vec<String> = self.files.keys().filter_map(|k| k.strip_prefix(prefix.as_str())?.split_once('/').map(|(folder, _)| folder.to_string())).collect();
+        out.dedup();
+        out
     }
 }
 
