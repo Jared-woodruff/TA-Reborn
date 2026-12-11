@@ -7,7 +7,8 @@ A clean-room engine that plays Total Annihilation from the user's original game 
 apps/
   ta_game       ta-reborn.exe     — window, input, HUD, client-side presentation
   ta_launcher   ta-launcher.exe   — install detection, mods, settings, play
-  ta_tools      ta-tools.exe      — inspect / convert / validate game data
+  ta_tools      ta-tools.exe      — mod makers' tools (make, check, try, pack a mod; every package
+                                    ships it) and inspect / convert / validate game data
 crates/
   ta_formats    parsers: HPI, TDF, GAF, 3DO, COB, TNT, PCX, palette; TNT and TDF writers
   ta_vfs        layered virtual file system, install discovery (GOG, Steam, Heroic, Wine and
@@ -17,7 +18,8 @@ crates/
   ta_skins      bounded cosmetic skin packs, creator folders and deterministic import/export
   ta_data       typed game data: units, weapons, features, move classes, sides, map info
   ta_sim        deterministic simulation (fixed point, COB VM, pathfinding, combat, economy)
-  ta_ai         deterministic skirmish AI (emits the same commands as a human)
+  ta_ai         deterministic skirmish AI (emits the same commands as a human); `soak`, a
+                battle of computer players and its measures (the soak test's, `ta-tools soak`'s)
   ta_net        lockstep multiplayer: TCP transport, lobby protocol, tick bundles, desync checks
   ta_render     wgpu renderer (terrain, water, units, sprites, beams, lights, shadows, fog of war, HDR/bloom)
   ta_audio      audio engine (own mixer on cpal, symphonia MP3, spatial, music moods)
@@ -4545,7 +4547,11 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   own (`ARM#2`, labelled with their Commander), which `resolve_side` turns back into the
   side and its Commander. The title screen names the mods the game runs with.
 * **Testing a mod**: `ta-tools --mod <folder> data` loads its data over the game;
-  `TA_TEST_MOD=<folder>` (and `TA_TEST_SIDES=TAL,CORE`) has the AI soak test play it.
+  `ta-tools soak --mod <folder>` (or the AI soak test, `TA_TEST_MOD=<folder>` and
+  `TA_TEST_SIDES=TAL,CORE`) has computer players fight with it. Both play `ta_ai::soak`'s
+  battle: `Battle::new` sets it up from a `Setup`, `tick` plays a tick, `finish` measures it into a
+  `Report` (income, armies by tier, units built and those offered but never built, factories'
+  idle time, shortages); a harness, whose wall-clock times and shares are measures, not state.
 * **Automatic mod validation** (`ta_data::validation`, launcher `validation.rs` and
   `pages/mod_report.rs`; `ta-tools validate-mod` from the command line): installed and
   discovered mods are checked in a background queue, with persistent reports tied to their
@@ -4903,8 +4909,10 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   hosts remain credited, and files are never re-hosted. `--get-mod <id>` starts a supported
   automatic install (manual entries return instructions), `--offline` prevents network
   access, and `--mods-tab installed` opens the other tab.
-* **Finding the game** (`ta_vfs::install`, the launcher's `detect.rs`): the folder set in the
-  settings (one that is not a copy of the game is said so), else in order
+* **Finding the game** (`ta_vfs::install`, the launcher's `detect.rs`; `ta-tools` reads the
+  settings of the commander chosen in the launcher for it, `profiles::active_config_path`,
+  writing nothing): the folder set in the settings (one that is not a copy of the game is said
+  so), else in order
   `TA_REBORN_GAME_DIR`, GOG's registry key, the Steam release (its uninstall key, then every
   library's `appmanifest_298030.acf`) and the usual folders. On Linux and macOS GOG's place
   is taken by Heroic's record of its GOG installs (`gog_store/installed.json`, its Flatpak's

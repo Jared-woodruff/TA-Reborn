@@ -143,9 +143,12 @@ bash installer/build_macos.sh --target aarch64-apple-darwin --dist-dir dist/maco
 ```
 
 `--skip-build` reuses `target/<triple>/release`; `--target-dir` selects another Cargo target
-root. macOS packages contain both executables in `Contents/MacOS` and shared resources
-in `Contents/Resources`. Linux system packages install under `/opt/ta-reborn` with command
-wrappers and a desktop entry; the portable archive retains the per-user `install.sh`.
+root. macOS packages contain the three programs (the launcher, the game and `ta-tools`, the
+modders' tools) in `Contents/MacOS` and shared resources in `Contents/Resources`. Linux system
+packages install under `/opt/ta-reborn` with command wrappers (`ta-launcher`, `ta-reborn`, and
+`ta-reborn-tools` for `ta-tools`) and a desktop entry; the portable archive retains the per-user
+`install.sh`. `release.py record` and `assemble` refuse a target whose portable package or symbols
+lack one of the three programs.
 
 macOS builds are **ad-hoc signed by default**, not Developer ID signed or notarized.
 For local distribution signing, set `MACOS_SIGN_IDENTITY` to an installed Developer ID

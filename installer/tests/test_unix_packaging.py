@@ -270,12 +270,12 @@ class PackagingTests(unittest.TestCase):
             with self.subTest(identity=identity), mock.patch.object(pkg, "run") as command:
                 pkg.sign_macos_app(app, identity)
             calls = [call.args[0] for call in command.call_args_list]
-            self.assertEqual([call[-1] for call in calls[:3]],
-                             [app / "Contents/MacOS/ta-reborn", app / "Contents/MacOS/ta-launcher", app])
-            for call in calls[:3]:
+            self.assertEqual([call[-1] for call in calls[:4]],
+                             [app / "Contents/MacOS/ta-reborn", app / "Contents/MacOS/ta-tools", app / "Contents/MacOS/ta-launcher", app])
+            for call in calls[:4]:
                 self.assertEqual(call[:4], ["codesign", "--force", "--sign", identity])
                 self.assertEqual(call[4:-1], [] if identity == "-" else ["--options", "runtime", "--timestamp"])
-            self.assertEqual(calls[3], ["codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
+            self.assertEqual(calls[4], ["codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
 
     def test_disk_image_is_made_again_while_its_device_is_busy(self):
         busy = subprocess.CompletedProcess([], 1, "", "hdiutil: create failed - Resource busy\n")
@@ -349,7 +349,7 @@ class PackagingTests(unittest.TestCase):
         for name in pkg.PROGRAMS:
             subprocess.run(["codesign", "--verify", "--strict", str(binaries / name)], check=True)
 
-    def test_resources_have_target_specific_notices_and_never_tools(self):
+    def test_resources_have_target_specific_notices_and_not_the_tool_that_wrote_them(self):
         repo = self.root / "repo"
         for filename in ("assets/reborn/data.txt", "lang/en.toml", "docs/guide.md", "docs/media/ignored.txt", "docs/LAUNCHER_QA.md", "docs/AIR_REVIEW.md", "docs/RELEASE_QA_MODS.md", "docs/RELEASING.md", "CHANGELOG.md", "LICENSE", "installer/linux/README.txt", "installer/files/mods/README.txt"):
             self.file("repo/" + filename)
@@ -368,9 +368,29 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue((package / "docs/guide.md").is_file())
         for internal in ("LAUNCHER_QA.md", "AIR_REVIEW.md", "RELEASE_QA_MODS.md", "RELEASING.md"):
             self.assertFalse((package / "docs" / internal).exists(), internal)
+        # (ta-tools ships as one of the programs, built for the target: never the host's copy
+        # that wrote the notices.)
         self.assertFalse((package / "ta-tools").exists())
         self.assertEqual(calls[0][-2:], ["--target", target])
         self.assertEqual(json.loads((package / "build-info.json").read_text()), metadata)
+
+    def test_every_package_ships_the_modders_tools(self):
+        self.assertIn("ta-tools", pkg.PROGRAMS)
+        portable = self.root / "portable"
+        for name in (*pkg.PROGRAMS, "install.sh", "README.txt"):
+            self.file("portable/" + name, name.encode())
+        system = self.root / "system"
+        with mock.patch.object(pkg, "run"):
+            pkg.linux_system_tree(portable, system)
+        # On the PATH as ta-reborn-tools, its own name; the program itself beside the game.
+        self.assertEqual((system / "usr/bin/ta-reborn-tools").read_text(encoding="utf-8"),
+                         '#!/bin/sh\nexec /opt/ta-reborn/ta-tools "$@"\n')
+        self.assertFalse((system / "usr/bin/ta-tools").exists())
+        self.assertEqual((system / "opt/ta-reborn/ta-tools").read_bytes(), b"ta-tools")
+        for name in ("ta-launcher", "ta-reborn"):
+            self.assertEqual((system / "usr/bin" / name).read_text(encoding="utf-8"),
+                             f'#!/bin/sh\nexec /opt/ta-reborn/{name} "$@"\n')
+        self.assertFalse((system / "opt/ta-reborn/install.sh").exists())
 
     def test_checksum_artifact_names_match_release_aggregation_contract(self):
         for target, (system, arch, _, _, _) in pkg.TARGETS.items():
@@ -410,7 +430,7 @@ class PortableInstallTests(unittest.TestCase):
         for folder in ("assets", "lang", "docs"):
             (self.package / folder).mkdir()
             (self.package / folder / "file.txt").write_text("fixture", encoding="utf-8")
-        for filename in ("ta-launcher", "ta-reborn", "README.txt", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "build-info.json", "ta-reborn.png"):
+        for filename in ("ta-launcher", "ta-reborn", "ta-tools", "README.txt", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "build-info.json", "ta-reborn.png"):
             (self.package / filename).write_text("fixture", encoding="utf-8")
         shutil.copyfile(ROOT / "installer/linux/install.sh", self.package / "install.sh")
         self.data = self.root / "data with spaces"
@@ -451,6 +471,7 @@ class PortableInstallTests(unittest.TestCase):
         self.install()
         installed = self.data / "ta-reborn"
         self.assertTrue((installed / "ta-launcher").is_file())
+        self.assertTrue((installed / "ta-tools").is_file())
         entry = self.data / "applications/ta-reborn-launcher.desktop"
         self.assertIn('Exec="', entry.read_text())
         # The game alone, for Steam's "Add a Non-Steam Game".
@@ -467,6 +488,7 @@ class PortableInstallTests(unittest.TestCase):
         self.install("--uninstall")
         self.assertEqual(saved.read_text(), "keep my mod")
         self.assertFalse((installed / "ta-launcher").exists())
+        self.assertFalse((installed / "ta-tools").exists())
         self.assertFalse(entry.exists())
         self.assertFalse(game_entry.exists())
 

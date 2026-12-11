@@ -1,7 +1,7 @@
-//! Third-party notices: every library compiled into the game and the launcher, its licence
-//! and the licence texts, from `cargo metadata` (run from the repository root). Only what
-//! ends up in the executables counts: normal dependencies, not build tools, and no
-//! procedural macros (their code runs while compiling only).
+//! Third-party notices: every library compiled into the programs the packages ship (the game,
+//! the launcher and ta-tools), its licence and the licence texts, from `cargo metadata` (run from
+//! the repository root). Only what ends up in the executables counts: normal dependencies, not
+//! build tools, and no procedural macros (their code runs while compiling only).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -11,8 +11,8 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-/// The executables whose libraries are listed.
-const ROOTS: [&str; 2] = ["ta_game", "ta_launcher"];
+/// The executables whose libraries are listed: those the packages ship.
+const ROOTS: [&str; 3] = ["ta_game", "ta_launcher", "ta_tools"];
 
 /// Standard licence texts (copies in `installer/licenses`) for libraries that ship none of
 /// their own, in order of preference when a library offers a choice.
@@ -269,14 +269,16 @@ mod tests {
             "packages": [
                 package("game", "ta_game", None),
                 package("launcher", "ta_launcher", None),
+                package("tools", "ta_tools", None),
                 package("lib", "ta_render", None),
                 package("naga", "naga", None),
                 package("wgpu", "wgpu", Some("registry+https://github.com/rust-lang/crates.io-index")),
             ],
-            "workspace_members": ["game", "launcher", "lib"],
+            "workspace_members": ["game", "launcher", "tools", "lib"],
             "resolve": { "nodes": [
                 { "id": "game", "deps": [{ "pkg": "lib", "dep_kinds": [{ "kind": null }] }] },
                 { "id": "launcher", "deps": [] },
+                { "id": "tools", "deps": [] },
                 { "id": "lib", "deps": [{ "pkg": "wgpu", "dep_kinds": [{ "kind": null }] }, { "pkg": "naga", "dep_kinds": [{ "kind": null }] }] },
                 { "id": "wgpu", "deps": [] },
                 { "id": "naga", "deps": [] },

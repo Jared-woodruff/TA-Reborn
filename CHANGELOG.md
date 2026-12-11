@@ -25,6 +25,25 @@
   placeholders lost, strings that match no text) and counts the strings each language
   translates, and `ta-tools i18n mod <folder>` writes a mod's template (docs/MODDING.md,
   "Translations").
+- `ta-tools`, TA Reborn's tools for mod makers, comes with the game in every package: beside
+  `ta-reborn.exe` on Windows (the setup and the portable ZIP), beside the game in the Linux archive
+  and as `ta-reborn-tools` with the `.deb` and Arch packages, and inside the application on macOS
+  (`TA Reborn.app/Contents/MacOS/ta-tools`). It used to be built from the source. It plays the
+  copy of the game chosen in the launcher, and `ta-tools --help` lists the mod makers' commands
+  first (docs/MODDING.md, "Checking a mod").
+- `ta-tools mod new <folder>` makes a mod that plays at once: its `mod.toml`, a read-me, and an
+  example unit of its own, the Sprinter, a fast laser kbot on the Arm Kbot Lab's second page, with
+  its weapon, its button and its picture, each file commented. It uses the Peewee's model and
+  script from the player's own copy of the game.
+- `ta-tools mod pack <folder>` checks a mod as the launcher does, then packs it as
+  `<id>-<version>.zip` with what an install keeps (no sources, no programs). It installs the ZIP
+  in a scratch folder as the launcher does to prove it, and prints its size and SHA-256. It refuses
+  a mod with errors against it unless given `--force`.
+- `ta-tools soak` plays two computer players against each other with mods on, without a window
+  and as fast as the computer goes. It tells who won, each side's income, army and the
+  units it built, the units its menus offer that it never built, idle factories, shortages of
+  metal and energy, and script faults; its exit code says whether the battle went wrong or crashed
+  (docs/MODDING.md, "Testing in the game").
 
 ### Changed
 - A saved game or replay no longer needs a mod that gives a battle nothing: translations alone,

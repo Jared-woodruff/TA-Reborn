@@ -504,9 +504,30 @@ and why mods were not loaded.
 
 ### A first mod
 
-`ta-tools mod-new "%APPDATA%\TA Reborn\mods\Naval Additions"` makes steps 1 and 2: the folder,
-a `mod.toml` naming the mod (its id made from the name, every other key written out and
-commented), a `media` folder and a read-me of what goes where (`--id` and `--name` choose them).
+Start from the mod `ta-tools` makes. It comes with the game ([checking a mod](#checking-a-mod)
+says where to find it):
+
+```text
+ta-tools mod new "%APPDATA%\TA Reborn\mods\Naval Additions"
+```
+
+(On Linux and macOS the mods folder is `~/.config/ta-reborn/mods/`.) The folder must be new or
+empty. It gets:
+
+- `mod.toml`: the mod's name (the folder's, or `--name`), its id made from the name (or `--id`),
+  version `0.1`, this version of TA Reborn as the oldest it plays in, and every other key written
+  out and commented;
+- `README.md`: what goes where, and how to try, check and publish the mod;
+- an example unit of the mod's own, the Sprinter, a fast laser kbot on the Arm Kbot Lab's second
+  page: `units/sprinter.fbi` (the unit), `weapons/sprinter.tdf` (its laser),
+  `download/sprinter.tdf` (its button on the lab's menu) and `unitpics/sprinter.pcx` (the
+  button's picture), each commented. It uses the Peewee's model and script from the player's own
+  copy of the game by naming them (`Objectname=ARMPW`), so the mod holds nothing of TA's;
+- an empty `media/` folder for the launcher's pictures of the mod.
+
+In the launcher's **MODS** page, press **RESCAN**, turn the mod on and play a skirmish as Arm: the
+Sprinter is on the Kbot Lab's second page. Change it, or make it a unit of your own.
+
 By hand:
 
 1. Make a folder in your mods folder: `%APPDATA%\TA Reborn\mods\naval-additions\`.
@@ -2139,6 +2160,27 @@ the script values it answered that TA Reborn does not are named by the check.
 
 ### Checking a mod
 
+`ta-tools`, TA Reborn's tools for mod makers, comes with the game:
+
+| Package | Where it is | How to run it |
+| --- | --- | --- |
+| Windows, the setup or the portable ZIP | `ta-tools.exe`, beside `ta-reborn.exe` (`C:\Program Files\TA Reborn\` by default) | `& 'C:\Program Files\TA Reborn\ta-tools.exe' --help` in PowerShell |
+| Linux, the `.deb` and Arch packages | `/opt/ta-reborn/ta-tools` | `ta-reborn-tools --help` (it is on the PATH under that name) |
+| Linux, the portable archive | `ta-tools`, beside `ta-reborn` (in `~/.local/share/ta-reborn/` once `install.sh` has installed it) | `./ta-tools --help` in that folder |
+| macOS | Inside the application, `TA Reborn.app/Contents/MacOS/ta-tools` | `"/Applications/TA Reborn.app/Contents/MacOS/ta-tools" --help` |
+
+It is a command-line program: run it in a terminal (PowerShell or the Command Prompt on Windows).
+`ta-tools --help` lists its commands, mod makers' first; `ta-tools <command> --help` tells one. Run
+it from a folder of your own, not the game's: `mod pack` writes its ZIP in the current folder.
+
+It plays the copy of the original game the launcher plays: the folder chosen on the launcher's
+**PLAY** page (**CHANGE…**), read from the launcher's settings (those of the commander chosen
+there). It only reads them, and never changes them. With no folder chosen, it looks where the
+game looks by itself: `TA_REBORN_GAME_DIR` if set, then the registry, Steam and the usual
+folders. `--config <file>` reads another settings file, as the launcher's own `--config` does.
+From TA Reborn's source, `cargo build --release -p ta_tools` builds it as
+`target/release/ta-tools`.
+
 The launcher checks every installed mod (**MOD INFO**). `ta-tools validate-mod` runs the same check
 from the command line:
 
@@ -2154,13 +2196,10 @@ ta-tools validate-mod "<mod folder or TA archive>" [--mod <dependency>]... [--js
 | `--inherited` | Also list the findings that are there without the mod. |
 
 It prints what counts against the mod, then how TA Reborn plays what it uses
-([above](#how-ta-reborn-plays-it)); `--json` gives both. It finds the TA install by itself (the
-registry, Steam, the usual folders); `TA_REBORN_GAME_DIR` names another. A mod whose `mod.toml` does not read is refused, as the game leaves it out. It
-checks folders and TA archives: to check a `.zip`, install it first with `ta-tools mod-install`
-into a scratch folder ([below](#installing-a-package-as-the-launcher-does)).
-
-`ta-tools` is not in TA Reborn's packages. Build it from the source with
-`cargo build --release -p ta_tools`: it is then `target/release/ta-tools`.
+([above](#how-ta-reborn-plays-it)); `--json` gives both. A mod whose `mod.toml` does not read is
+refused, as the game leaves it out. It checks folders and TA archives: to check a `.zip`, install
+it first with `ta-tools mod-install` into a scratch folder
+([below](#installing-a-package-as-the-launcher-does)).
 
 Its other commands read the game with mods over it: `--mod`, repeatable, mounts each in the order
 given (without resolving dependencies).
@@ -2227,6 +2266,41 @@ The game's log (`logs\game.log` in the settings folder) names the mods mounted, 
 game's archives they replace; for a mission, how many units it placed (and the names it left out,
 unknown), and once it is decided, the goals that decided it.
 
+#### A battle of computer players: `ta-tools soak`
+
+```text
+ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--json]
+```
+
+Two computer players fight a battle with the mod on, with no window, as fast as the computer goes
+(a twelve-minute battle takes a few seconds). The mods are mounted as the game mounts those
+turned on: give each mod yours depends on with `--mod` too, in any order. The battle is on
+Mossvale, one of TA Reborn's own maps (`--map` names another), and lasts 12 minutes (`--minutes`,
+up to 240). Arm plays Core, or the data's first two sides play. `--sides` names two: P0 plays the
+first, P1 the second (`--sides ARM,ARM` plays a side against itself). `--seed` plays another battle
+on the same map.
+
+It tells:
+
+- who won, or, when no side was beaten, which is ahead (what each owns, at its cost);
+- each side's income at 5, 10, 20 and 30 minutes and in all, its army at the end by tier, the
+  units it built by type (your mod's by name), and those its menus offer that it never built;
+- how long its factories stood idle, and how long it was short of metal and of energy;
+- your mod's units that are on no menu of the sides that played;
+- script faults, and the other warnings the game logged;
+- if the simulation crashes, when, what it was doing, and the battle up to then.
+
+A unit never built is no fault in itself: the computer players choose by their own rules, and a
+longer battle, another map or another seed tells more. `--json` gives the whole report as JSON. It
+exits with:
+
+| Code | When |
+| --- | --- |
+| 0 | The battle played to its end |
+| 1 | It could not start: no copy of the game found, a mod that does not read, mods the game would not load together, no such map or side |
+| 2 | It played, but something went wrong: a side never finished a factory (in a battle of three minutes or more), scripts the simulation had to stop, a unit destroyed or finished twice |
+| 3 | The simulation or a computer player crashed |
+
 #### From the source tree
 
 With TA Reborn's source and a Rust toolchain, the tests play a mod over the game. `TA_TEST_MOD`
@@ -2234,7 +2308,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 
 | Test | What it does |
 | --- | --- |
-| `cargo test --release -p ta_ai --test skirmish -- --nocapture` | Computer players fight a battle with the mod (`TA_TEST_SIDES=TAL,CORE` its sides, `TA_TEST_MAP`, `TA_TEST_MINUTES`) |
+| `cargo test --release -p ta_ai --test skirmish -- --nocapture` | Computer players fight a battle with the mod (`TA_TEST_SIDES=TAL,CORE` its sides, P0's first, `TA_TEST_MAP`, `TA_TEST_MINUTES`): the battle `ta-tools soak` plays, with more settings and the battle's details as it goes |
 | `cargo test --release -p ta_sim --test animation_scan -- --ignored --nocapture` | Every unit's animations, checked for pieces sunk into the ground, flown off or crossed over, and pieces standing on nothing (`TA_UNITS=a,b` for some) |
 | `cargo test --release -p ta_sim --test mod_upgrades -- --ignored --nocapture` | Each building and factory builds the module or upgrade its menu offers, and takes it on |
 | `cargo test --release -p ta_sim --test mission every_mission -- --ignored --nocapture` | Every campaign mission with the mod, 30 seconds each with the computer players: those decided early, and the goals that decided them; `every_campaign_mission_can_be_played` (not ignored) lists those the mod's data cannot play, and why |
@@ -2256,6 +2330,22 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 - Declare in `depends` the mods yours needs: players are told, and turn them on with a click.
 - Run `ta-tools validate-mod` (with `--mod` for each dependency) until nothing counts against the
   mod, or you know why. `--fail-on error` suits an automated build.
+- Pack it with `ta-tools mod pack`:
+
+  ```text
+  ta-tools mod pack "<mod folder>" [--mod <dependency>]... [--out <folder>] [--force]
+  ```
+
+  It checks the mod as `validate-mod` does and prints the summary. When errors count against the
+  mod, or the check is incomplete (give each mod it depends on with `--mod`), it packs nothing;
+  `--force` packs it all the same. It writes `<id>-<version>.zip` into `--out`, else the current
+  folder (never into the mod's own folder): the `mod.toml` at its top, and what an install of the
+  folder keeps (TA's folders, archives, read-me files, the launcher's pictures, and the empty
+  placeholders that blank the original game's archives of their names), none of your sources or
+  programs. It then unpacks the ZIP and installs it in a scratch folder as the launcher does, and
+  checks that the install holds the same files as the folder's own and replaces the same original
+  archives. It prints what went in and what it left out, the ZIP's size and its SHA-256, for your
+  download page.
 - Try the package with `ta-tools mod-install`, then play it.
 
 ### Where to look in the code
@@ -2268,6 +2358,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Units, weapons, features, sides, build menus | `crates/ta_data/src/lib.rs`, `crates/ta_data/src/unit.rs` |
 | Sound tables, add-ons, sets and keys; the engine's caps and reach; units heard as they go | `crates/ta_audio/src/categories.rs`, `crates/ta_audio/src/voices.rs`, `apps/ta_game/src/audio.rs`, `apps/ta_game/src/audio/units.rs` |
 | The mod check | `crates/ta_data/src/validation.rs`, `apps/ta_launcher/src/validation.rs` |
+| `ta-tools mod new`, `mod pack` and `soak` | `apps/ta_tools/src/mod_new.rs`, `apps/ta_tools/src/mod_pack.rs`, `apps/ta_tools/src/soak.rs`; the battle and its measures, `crates/ta_ai/src/soak.rs` |
 | A mod's presentation: its pictures, preview and links, and their check | `crates/ta_vfs/src/mods.rs` (`Media`), `apps/ta_launcher/src/mod_media.rs`, `crates/ta_data/src/presentation.rs` |
 | A mod's interface theme: the palette, applying it in battle (the HUD alone: `hud`, `reborn`), its check | `crates/ta_vfs/src/mods.rs` (`Theme`), `crates/ta_ui/src/theme.rs` (`Palette`, `hud`), `apps/ta_game/src/mod_theme.rs`, `apps/ta_game/src/hud_skin.rs`, `crates/ta_data/src/presentation.rs` |
 | Script values | `crates/ta_sim/src/host.rs` |

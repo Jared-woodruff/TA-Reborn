@@ -53,6 +53,8 @@ SetFont "Segoe UI" 9
 !define APP_COMMENTS "Unofficial engine reimplementation. Requires a legitimately owned copy of Total Annihilation."
 !define LAUNCHER_EXE "ta-launcher.exe"
 !define GAME_EXE "ta-reborn.exe"
+; The modders' tools (a console program: no shortcut, and the PATH is left alone).
+!define TOOLS_EXE "ta-tools.exe"
 !define UNINSTALL_EXE "Uninstall.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define SM_DIR "$SMPROGRAMS\${APP_NAME}"
@@ -104,6 +106,9 @@ SetFont "Segoe UI" 9
 !endif
 !if ! /FileExists "${STAGE_DIR}\${GAME_EXE}"
   !error "${STAGE_DIR}\${GAME_EXE} not found: stage the files first (build_installer.ps1 -StageOnly)."
+!endif
+!if ! /FileExists "${STAGE_DIR}\${TOOLS_EXE}"
+  !error "${STAGE_DIR}\${TOOLS_EXE} not found: stage the files first (build_installer.ps1 -StageOnly)."
 !endif
 
 !ifdef TEST_PER_USER
@@ -274,7 +279,7 @@ FunctionEnd
 
 !macro TA_DEFINE_SHARED_FUNCTIONS UN
 
-; Pushes the file name of a TA Reborn program (launcher or game) running from $INSTDIR, or
+; Pushes the file name of a TA Reborn program (launcher, game or ta-tools) running from $INSTDIR, or
 ; "" if there is none. Programs of the same name elsewhere (e.g. a development build) are ignored.
 Function ${UN}FindRunningApp
   Push $0
@@ -297,6 +302,7 @@ Function ${UN}FindRunningApp
       System::Call '*$1(i, i, i .r3, p, i, i, i, i, i, &w260 .r4)'
       ${If} $4 == "${LAUNCHER_EXE}"
       ${OrIf} $4 == "${GAME_EXE}"
+      ${OrIf} $4 == "${TOOLS_EXE}"
         StrCpy $6 ""
         System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r3) p .r5' ; PROCESS_QUERY_LIMITED_INFORMATION
         ${If} $5 P<> 0
@@ -350,7 +356,7 @@ Function ${UN}EnsureNotRunning
       Sleep 250
       ${Continue}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} is running ($0).$\r$\n$\r$\nClose the launcher and the game, then click Retry." /SD IDCANCEL IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} is running ($0).$\r$\n$\r$\nClose the launcher, the game and ta-tools, then click Retry." /SD IDCANCEL IDRETRY retry
     StrCpy $1 0
     ${ExitDo}
   retry:
@@ -1307,6 +1313,7 @@ Section "Uninstall"
   ${EndIf}
   Delete "$INSTDIR\${LAUNCHER_EXE}"
   Delete "$INSTDIR\${GAME_EXE}"
+  Delete "$INSTDIR\${TOOLS_EXE}"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\LICENSE-MIT"

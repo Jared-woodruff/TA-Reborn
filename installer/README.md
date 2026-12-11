@@ -17,6 +17,14 @@ matrix, CI workflow, signing requirements and local commands. Windows setup uses
 | `package_unix.py`, `build_macos.sh` | Native Unix packages: portable Linux, DEB, pacman, macOS app ZIP/DMG, and symbols. |
 | `windows_package.ps1` | Windows payload architecture checks and safe staging helpers. |
 
+Every package holds the three programs: the launcher, the game and `ta-tools`, the tools for mod
+makers (a command-line program: making, checking, trying and packing mods; docs/MODDING.md). On
+Windows and in the Linux archive `ta-tools` stands beside the game; the `.deb` and Arch packages
+install it as `/opt/ta-reborn/ta-tools`, on the PATH as `ta-reborn-tools`; on macOS it is in the
+application, `Contents/MacOS/ta-tools`. Each is built for the package's target, its symbols beside
+the others'. `tools/release/release.py` refuses a target's portable package or symbols without one
+of the three.
+
 TA Reborn ships **no original game data**. Neither the build nor the installer ever copies
 anything from a Total Annihilation install; the build script refuses to package TA archives
 (`.hpi`, `.ufo`, `.ccx`, `.gp3`, `.gpf`) should one ever end up in the staging folder, and the NSIS
@@ -46,11 +54,11 @@ The script
 1. runs `cargo build --release -p ta_game -p ta_launcher -p ta_tools` (warning when the working
    tree has uncommitted changes: the programs show the commit they were built from);
 2. stages everything to install in `dist\stage-windows-<arch>\TA Reborn\`:
-   `ta-reborn.exe`, `ta-launcher.exe`, their required app-local Microsoft runtime DLLs,
+   `ta-reborn.exe`, `ta-launcher.exe`, `ta-tools.exe`, their required app-local Microsoft runtime DLLs,
    `MICROSOFT-RUNTIME-NOTICE.txt`, Microsoft's DirectX Shader Compiler (`dxcompiler.dll`, with
    `DXC-NOTICE.txt`; see below), `README.txt`, `LICENSE.txt` (the repository's `LICENSE`),
    `THIRD-PARTY-NOTICES.txt` (written by `ta-tools notices` from Cargo's metadata: every library
-   compiled into the two programs, with its licence texts), `assets\`, `lang\`, `mods\README.txt`
+   compiled into the three programs, with its licence texts), `assets\`, `lang\`, `mods\README.txt`
    and `docs\` (with `CHANGELOG.md`; not `docs\media`, the README's pictures);
 3. packs the staged folder as `dist\TA-Reborn-<version>-windows-<arch>.zip`,
    and the programs with their `.pdb` symbols as `dist\TA-Reborn-<version>-windows-<arch>-symbols.zip`. Keep
@@ -171,8 +179,9 @@ Windows version resource gets the numeric part of the version (`0.2.0-beta.1` â†
 * **Windows 10+ for x64, Windows 11 for ARM64**; setup checks the native OS architecture before installation. The x64 package also supports Windows 11 ARM64's x64 emulation.
 * Installs **for all users** to `C:\Program Files\TA Reborn` by default, so it asks for
   administrator rights (UAC).
-* Installs `ta-launcher.exe`, `ta-reborn.exe`, `assets\`, `docs\`, `README.txt`, and an empty
-  `mods\` folder containing a README.
+* Installs `ta-launcher.exe`, `ta-reborn.exe`, `ta-tools.exe` (the modders' tools: no shortcut,
+  and the PATH is left as it is), `assets\`, `docs\`, `README.txt`, and an empty `mods\` folder
+  containing a README.
 * Start menu folder **TA Reborn** with "TA Reborn" (the launcher), "TA Reborn (direct)"
   (the game without the launcher) and "Uninstall TA Reborn". A desktop shortcut for all users is
   optional (Components page, off by default).
@@ -191,7 +200,7 @@ Windows version resource gets the numeric part of the version (`0.2.0-beta.1` â†
 Running a setup over an existing installation reuses its folder (the directory page is skipped)
 and overwrites the program files; `assets\` and `docs\` are replaced so that no stale files remain.
 The desktop shortcut keeps its previous state, and the user's settings are never touched. Setup
-does not continue while the launcher or the game is running from the installation folder (it
+does not continue while the launcher, the game or `ta-tools` is running from the installation folder (it
 offers Retry/Cancel; copies of the programs elsewhere, e.g. development builds, do not count).
 
 The launcher updates an installation itself (`apps/ta_launcher/src/update.rs`): it downloads a

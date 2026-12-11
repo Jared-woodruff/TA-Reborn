@@ -4,8 +4,9 @@
 
 .DESCRIPTION
     1. Builds the release binaries:  cargo build --release -p ta_game -p ta_launcher -p ta_tools
-    2. Stages the files in dist\stage-windows-<arch>\TA Reborn\ (with licences and the
-       third-party notices, which ta-tools writes from Cargo's metadata), with Microsoft's
+    2. Stages the files in dist\stage-windows-<arch>\TA Reborn\ (the game, the launcher and
+       ta-tools, the modders' tools, beside them; with licences and the third-party notices,
+       which ta-tools writes from Cargo's metadata), with Microsoft's
        DirectX Shader Compiler (dxcompiler.dll, for Direct3D 12) from its pinned release
        (windows_package.ps1), downloaded once into <TargetDir>\dxc\ and checked by SHA-256
     3. Packs the staged folder as a portable archive, and the programs with their symbols
@@ -224,10 +225,15 @@ if ($SkipBuild) {
 
 # ---- 2. Stage -------------------------------------------------------------------------------
 
+# The programs installed, each with its symbols: the game, the launcher, and ta-tools (the
+# modders' tools: checking, making, trying and packing mods), all three built for the target.
+$Programs = @(@('ta-reborn.exe', 'ta_reborn.pdb'), @('ta-launcher.exe', 'ta_launcher.pdb'), @('ta-tools.exe', 'ta_tools.pdb'))
+$ProgramNames = @($Programs | ForEach-Object { $_[0] })
+
 Write-Step "Staging files in $StageDir"
 # Validate the payload before replacing a previous staging tree.
-foreach ($exe in 'ta-reborn.exe', 'ta-launcher.exe') { Assert-PeTarget (Join-Path $ReleaseDir $exe) $Target }
-$runtimeFiles = @(Get-MsvcRuntimeFiles @((Join-Path $ReleaseDir 'ta-reborn.exe'), (Join-Path $ReleaseDir 'ta-launcher.exe')) $Target $VCRedistDir)
+foreach ($exe in $ProgramNames) { Assert-PeTarget (Join-Path $ReleaseDir $exe) $Target }
+$runtimeFiles = @(Get-MsvcRuntimeFiles @($ProgramNames | ForEach-Object { Join-Path $ReleaseDir $_ }) $Target $VCRedistDir)
 # Microsoft's DirectX Shader Compiler, which Direct3D 12 compiles the game's shaders with: the
 # pinned release's dxcompiler.dll for this architecture (windows_package.ps1), checked too before
 # the previous stage is replaced.
@@ -237,7 +243,7 @@ $dxcSource = if ($DxcArchive) { $DxcArchive } else { Get-DxcArchive (Join-Path $
 $dxcDll = Expand-DxcCompiler $dxcSource $DxcSha256 $Target $dxcWork
 Reset-PackageDirectory $StageDir $DistDir
 
-foreach ($exe in 'ta-reborn.exe', 'ta-launcher.exe') {
+foreach ($exe in $ProgramNames) {
     $source = Join-Path $ReleaseDir $exe
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
         throw "$source was not found. Build the release binaries first (run without -SkipBuild)."
@@ -360,9 +366,9 @@ Get-ChildItem -LiteralPath $StageDir -Recurse -File | ForEach-Object {
 
 if ($SignScript) {
     Write-Step 'Signing the programs'
-    foreach ($exe in 'ta-reborn.exe', 'ta-launcher.exe') { Invoke-Sign (Join-Path $StageDir $exe) }
+    foreach ($exe in $ProgramNames) { Invoke-Sign (Join-Path $StageDir $exe) }
 }
-foreach ($exe in 'ta-reborn.exe', 'ta-launcher.exe') { Assert-PeTarget (Join-Path $StageDir $exe) $Target }
+foreach ($exe in $ProgramNames) { Assert-PeTarget (Join-Path $StageDir $exe) $Target }
 
 if ($StageOnly) {
     Write-Step 'Staged only (-StageOnly); no packages were made.'
@@ -381,7 +387,7 @@ $symbols = Join-Path $DistDir "$ArtifactPrefix-symbols.zip"
 Write-Step "Packing the symbols $symbols"
 $symbolStage = Join-Path $DistDir "symbols-windows-$($targetInfo.Arch)"
 Reset-PackageDirectory $symbolStage $DistDir
-foreach ($pair in @(@('ta-reborn.exe', 'ta_reborn.pdb'), @('ta-launcher.exe', 'ta_launcher.pdb'))) {
+foreach ($pair in $Programs) {
     Copy-Item -LiteralPath (Join-Path $StageDir $pair[0]) -Destination $symbolStage
     $pdb = Join-Path $ReleaseDir $pair[1]
     if (Test-Path -LiteralPath $pdb -PathType Leaf) {
