@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- A mod's units can choose their strategic icons. A unit's `IconType` (the Spring engine's key)
+  names one of the shapes the game draws, or an icon type the mod defines in
+  `gamedata/icontypes.tdf` with a `shape` and a `size` (a multiple of the unit's own icon). Four
+  shapes are new: a cross, a chevron, an octagon and a bar. The battlefield and the companion
+  screen's map draw them alike. Units without the key keep their icons. The mod check tells an
+  `IconType` naming nothing there is, and icon types the game reads otherwise than written.
+- A map can name its own time of day, weather and world in its OTA: `reborntime` (hours, or dawn,
+  day, dusk, night or cycle), `rebornweather` (clear, showers or rain the whole battle) and
+  `rebornworld` (the world it is drawn as, where that differs from its planet). The map's time is
+  taken at the TIME OF DAY setting's TA's day; a player's own Dawn, Dusk, Night or Day and night
+  wins. Scenarios' and staged scenes' own time and rain win over the map's. The map editor's MAP
+  PROPERTIES set all three, and the mod check reads their values.
 - Mods can translate the game's text: units' names and descriptions, weapons' names, features'
   descriptions, sides' names, campaigns' titles, missions' names and briefings, and the mod's own
   name and description in the launcher. A mod's `lang/<code>.toml` gives them in the format of TA

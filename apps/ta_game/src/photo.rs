@@ -1174,7 +1174,7 @@ pub fn photo_size(window: (u32, u32), large: bool) -> (u32, u32) {
 }
 
 /// "06:45".
-fn clock(hours: f32) -> String {
+pub(crate) fn clock(hours: f32) -> String {
     let minutes = (hours.rem_euclid(24.0) * 60.0).round() as u32 % (24 * 60);
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }

@@ -73,6 +73,14 @@ fn sd_triangle(p_in: vec2<f32>, r: f32) -> f32 {
     return -length(p) * sign(p.y);
 }
 
+// Distance to the segment from `a` to `b`.
+fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
 // Regular hexagon, `r` = distance to its sides (Inigo Quilez's).
 fn sd_hexagon(p_in: vec2<f32>, r: f32) -> f32 {
     let k = vec3<f32>(-0.866025404, 0.5, 0.577350269);
@@ -97,7 +105,18 @@ fn sd_star5(p_in: vec2<f32>, r: f32, rf: f32) -> f32 {
     return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
 }
 
-// Signed distance (units of half the icon's size) to shape `shape` at `p`.
+// Regular octagon, `r` = distance to its sides (Inigo Quilez's).
+fn sd_octagon(p_in: vec2<f32>, r: f32) -> f32 {
+    let k = vec3<f32>(-0.9238795325, 0.3826834323, 0.4142135623);
+    var p = abs(p_in);
+    p -= 2.0 * min(dot(vec2<f32>(k.x, k.y), p), 0.0) * vec2<f32>(k.x, k.y);
+    p -= 2.0 * min(dot(vec2<f32>(-k.x, k.y), p), 0.0) * vec2<f32>(-k.x, k.y);
+    p -= vec2<f32>(clamp(p.x, -k.z * r, k.z * r), r);
+    return length(p) * sign(p.y);
+}
+
+// Signed distance (units of half the icon's size) to shape `shape` at `p` (the minimap's marks
+// draw the same shapes: minimap/marks.rs in ta_game, kept in step).
 fn shape_sdf(shape: u32, p: vec2<f32>) -> f32 {
     switch shape {
         case 1u: {
@@ -123,6 +142,20 @@ fn shape_sdf(shape: u32, p: vec2<f32>) -> f32 {
         }
         case 8u: {
             return min(abs(length(p) - 0.72) - 0.15, length(p) - 0.2);
+        }
+        case 9u: {
+            return min(sd_box(p, vec2<f32>(0.86, 0.27)), sd_box(p, vec2<f32>(0.27, 0.86))) - 0.05;
+        }
+        case 10u: {
+            // Two strokes as heavy as the cross's meeting at the top: open below, it stays a
+            // chevron down to the smallest icons, where a notched triangle fills in.
+            return sd_segment(vec2<f32>(abs(p.x), p.y), vec2<f32>(0.0, 0.36), vec2<f32>(0.6, -0.39)) - 0.28;
+        }
+        case 11u: {
+            return sd_octagon(p, 0.8);
+        }
+        case 12u: {
+            return sd_box(p, vec2<f32>(0.84, 0.28)) - 0.08;
         }
         default: {
             return length(p) - 0.8;

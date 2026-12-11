@@ -1,4 +1,5 @@
-//! Map metadata from `maps/<name>.ota`, and where a map comes from ([`Origin`]).
+//! Map metadata from `maps/<name>.ota`, where a map comes from ([`Origin`]), and how it is drawn
+//! ([`Atmosphere`]: its time of day, weather and world, TA Reborn's own keys).
 
 use std::path::Path;
 
@@ -58,7 +59,157 @@ pub struct MapInfo {
     pub reborn_art: bool,
     /// The Supreme Commander map it was made from (`supcommap`, that map's folder: `SCMP_009`).
     pub supcom_source: Option<String>,
+    /// Its time of day, weather and the world it is drawn as, where it names them
+    /// (`reborntime`, `rebornweather`, `rebornworld`).
+    pub atmosphere: Atmosphere,
     pub schemas: Vec<MapSchema>,
+}
+
+/// The keys of a map's [`Atmosphere`] in its OTA's `[GlobalHeader]` (TA Reborn's own: TA ignores
+/// them).
+pub const TIME_KEY: &str = "reborntime";
+pub const WEATHER_KEY: &str = "rebornweather";
+pub const WORLD_KEY: &str = "rebornworld";
+
+/// The worlds a map may be drawn as (`rebornworld`): the planets of TA's maps and of TA Reborn's
+/// own, each drawn as maps of that planet are (its ground's detail and colour, its sky, the ground
+/// beyond the map's edges, the weather and what hangs in the air).
+pub const WORLDS: [&str; 17] = [
+    "Green Planet", "Lush", "Archipelago", "Water World", "Wet Desert", "Desert", "Red Planet", "Lava", "Metal", "Urban", "Ice", "Slate", "Lunar", "Crystal", "Acid", "Earth", "Asteroid Belt",
+];
+
+/// The time of day a map is drawn at (`reborntime`): taken where the player's TIME OF DAY is TA's
+/// day (their own dawn, dusk, night or day and night wins), and by the modern camera (the classic
+/// view keeps TA's light).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MapTime {
+    /// TA's own light (`day`): as though the map named none.
+    Day,
+    /// The settings' dawn, dusk and moonlit night (`dawn`, `dusk`, `night`).
+    Dawn,
+    Dusk,
+    Night,
+    /// A day and a night every twenty minutes of play (`cycle`), as the setting's.
+    Cycle,
+    /// A clock of its own, hours from midnight, 0 to 24 (`reborntime=21.5`).
+    Hours(f32),
+}
+
+impl MapTime {
+    /// The words `reborntime` takes besides a number of hours.
+    pub const WORDS: [&str; 5] = ["dawn", "day", "dusk", "night", "cycle"];
+
+    /// A `reborntime` value as the game reads it (case aside); none when it reads as no time.
+    pub fn parse(value: &str) -> Option<MapTime> {
+        let value = value.trim();
+        Some(match value.to_ascii_lowercase().as_str() {
+            "dawn" => MapTime::Dawn,
+            "day" => MapTime::Day,
+            "dusk" => MapTime::Dusk,
+            "night" => MapTime::Night,
+            "cycle" => MapTime::Cycle,
+            _ => MapTime::Hours(value.parse::<f32>().ok().filter(|h| (0.0..=24.0).contains(h))?),
+        })
+    }
+
+    /// How `reborntime` says it.
+    pub fn value(self) -> String {
+        match self {
+            MapTime::Dawn => "dawn".into(),
+            MapTime::Day => "day".into(),
+            MapTime::Dusk => "dusk".into(),
+            MapTime::Night => "night".into(),
+            MapTime::Cycle => "cycle".into(),
+            MapTime::Hours(h) => format!("{}", (h * 100.0).round() / 100.0),
+        }
+    }
+}
+
+/// The weather over a map (`rebornweather`), in place of its world's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapWeather {
+    /// Nothing falls: no showers, no snow (a world's embers, dust, spores and glitter stay, being
+    /// the world's own).
+    Clear,
+    /// Showers that come and go, as green worlds have them, on any world.
+    Showers,
+    /// Rain the whole battle, heavier at times, with lightning in the heaviest.
+    Rain,
+}
+
+impl MapWeather {
+    pub const ALL: [MapWeather; 3] = [MapWeather::Clear, MapWeather::Showers, MapWeather::Rain];
+
+    /// A `rebornweather` value as the game reads it (case aside).
+    pub fn parse(value: &str) -> Option<MapWeather> {
+        MapWeather::ALL.into_iter().find(|w| w.value().eq_ignore_ascii_case(value.trim()))
+    }
+
+    /// How `rebornweather` says it.
+    pub fn value(self) -> &'static str {
+        match self {
+            MapWeather::Clear => "clear",
+            MapWeather::Showers => "showers",
+            MapWeather::Rain => "rain",
+        }
+    }
+}
+
+/// How a map is drawn, where its OTA says (TA Reborn's own keys in its `[GlobalHeader]`; TA
+/// ignores them): its time of day (`reborntime`), its weather (`rebornweather`) and the world it is
+/// drawn as (`rebornworld`), when that should differ from its `planet` (which TA groups maps by,
+/// and the editor offers features by). Presentation only: none of it changes how the battle plays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Atmosphere {
+    pub time: Option<MapTime>,
+    pub weather: Option<MapWeather>,
+    /// One of [`WORLDS`], as written there.
+    pub world: Option<&'static str>,
+}
+
+/// A key of a map's [`Atmosphere`] the game reads as not given: its key and its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtmosphereProblem {
+    pub key: &'static str,
+    pub value: String,
+}
+
+impl Atmosphere {
+    /// A map's atmosphere from its OTA's `[GlobalHeader]`, and the keys given that read as none
+    /// (an empty value is none given).
+    pub fn read(header: &TdfSection) -> (Atmosphere, Vec<AtmosphereProblem>) {
+        let mut problems = Vec::new();
+        let take = |key: &'static str| {
+            let value = header.get(key).map(str::trim).filter(|v| !v.is_empty())?;
+            Some((key, value.to_string()))
+        };
+        let mut atmosphere = Atmosphere::default();
+        if let Some((key, value)) = take(TIME_KEY) {
+            atmosphere.time = MapTime::parse(&value);
+            if atmosphere.time.is_none() {
+                problems.push(AtmosphereProblem { key, value });
+            }
+        }
+        if let Some((key, value)) = take(WEATHER_KEY) {
+            atmosphere.weather = MapWeather::parse(&value);
+            if atmosphere.weather.is_none() {
+                problems.push(AtmosphereProblem { key, value });
+            }
+        }
+        if let Some((key, value)) = take(WORLD_KEY) {
+            atmosphere.world = world(&value);
+            if atmosphere.world.is_none() {
+                problems.push(AtmosphereProblem { key, value });
+            }
+        }
+        (atmosphere, problems)
+    }
+}
+
+/// The world of that name (case aside), one of [`WORLDS`].
+pub fn world(name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    WORLDS.into_iter().find(|w| w.eq_ignore_ascii_case(name))
 }
 
 /// Where a map comes from, as the menus tell maps apart: Total Annihilation's own, one of its
@@ -183,8 +334,14 @@ impl MapInfo {
             water_damage: f("waterdamage", 0.0),
             reborn_art: h.get_bool_or("rebornart", false),
             supcom_source: Some(st("supcommap")).filter(|source| !source.is_empty()),
+            atmosphere: Atmosphere::read(h).0,
             schemas,
         }
+    }
+
+    /// The world the map is drawn as: the one its `rebornworld` names, else its planet.
+    pub fn drawn_as(&self) -> &str {
+        self.atmosphere.world.unwrap_or(&self.planet)
     }
 }
 
@@ -288,6 +445,43 @@ mod tests {
             assert_eq!(Origin::of(layer, Path::new("C:/mods/x"), &made), Origin::SupremeCommander, "{layer}");
         }
         assert!(Origin::ALL.iter().all(|o| !o.name().is_empty() && !o.tag().is_empty() && !o.about().is_empty()));
+    }
+
+    /// A map's time of day, weather and world are read from its header's keys, case aside; one
+    /// that reads as none is told, and the map drawn as though it named none.
+    #[test]
+    fn a_maps_atmosphere_is_read_from_its_header() {
+        let read = |keys: &str| {
+            let doc = ta_formats::tdf::parse_bytes(format!("[GlobalHeader]{{planet=Green Planet;{keys}}}").as_bytes());
+            (MapInfo::from_ota(&doc), Atmosphere::read(doc.section("GlobalHeader").unwrap()).1)
+        };
+        let (info, problems) = read("reborntime=Night;rebornweather=RAIN;rebornworld=lava;");
+        assert_eq!(info.atmosphere, Atmosphere { time: Some(MapTime::Night), weather: Some(MapWeather::Rain), world: Some("Lava") });
+        assert_eq!(info.drawn_as(), "Lava");
+        assert!(problems.is_empty());
+        let (info, _) = read("reborntime=21.5;rebornweather=clear;");
+        assert_eq!(info.atmosphere.time, Some(MapTime::Hours(21.5)));
+        assert_eq!(info.drawn_as(), "Green Planet", "no world named: its planet");
+        let (info, _) = read("reborntime=;");
+        assert_eq!(info.atmosphere, Atmosphere::default(), "an empty value is none given");
+        let (info, problems) = read("reborntime=25;rebornweather=snow;rebornworld=Mars;");
+        assert_eq!(info.atmosphere, Atmosphere::default());
+        let told: Vec<(&str, &str)> = problems.iter().map(|p| (p.key, p.value.as_str())).collect();
+        assert_eq!(told, [("reborntime", "25"), ("rebornweather", "snow"), ("rebornworld", "Mars")]);
+        assert_eq!(MapInfo::default().atmosphere, Atmosphere::default(), "TA's maps name none");
+    }
+
+    /// What `reborntime` and `rebornweather` say reads back as itself.
+    #[test]
+    fn the_atmospheres_values_read_back() {
+        for time in [MapTime::Dawn, MapTime::Day, MapTime::Dusk, MapTime::Night, MapTime::Cycle, MapTime::Hours(0.0), MapTime::Hours(6.25), MapTime::Hours(24.0)] {
+            assert_eq!(MapTime::parse(&time.value()), Some(time), "{time:?}");
+        }
+        for weather in MapWeather::ALL {
+            assert_eq!(MapWeather::parse(weather.value()), Some(weather));
+        }
+        assert!(MapTime::WORDS.iter().all(|w| MapTime::parse(w).is_some_and(|t| !matches!(t, MapTime::Hours(_)))));
+        assert!(WORLDS.iter().all(|w| world(&w.to_ascii_uppercase()) == Some(*w)));
     }
 
     #[test]
