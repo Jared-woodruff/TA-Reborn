@@ -424,7 +424,8 @@ pub struct BattlePrompt {
 /// A record's mods against those the game would play with now (the load order of the mods on,
 /// as `mods` resolves it) and those installed; `None` for a record that does not name its mods.
 /// (The launcher reads no file to tell copies apart: a mod's version tells it here, its files in
-/// the game.)
+/// the game. A mod that gives a battle nothing, translations or a menu theme, it knows by its
+/// files' names: no record needs it, nor is it one more on.)
 pub fn mod_check(record: &Record, mods: &crate::modlist::ModList) -> Option<ta_config::records::mods::ModCheck> {
     let recorded = record.mods.as_ref()?;
     let as_record = |info: &ta_vfs::mods::ModInfo| ta_config::records::RecordMod { id: info.manifest.id.clone(), name: info.manifest.name.clone(), version: info.manifest.version.clone(), digest: [0; 16] };
@@ -434,7 +435,8 @@ pub fn mod_check(record: &Record, mods: &crate::modlist::ModList) -> Option<ta_c
         crate::modlist::Resolution::Err(_) => Vec::new(),
     };
     let installed: Vec<_> = mods.mods.iter().map(|m| as_record(&m.info)).collect();
-    Some(ta_config::records::mods::check(recorded, &on, &installed))
+    let gives_nothing = |id: &str| mods.get(id).is_some_and(|m| m.gives_battle_nothing);
+    Some(ta_config::records::mods::check(recorded, &on, &installed).knowing_what_gives_nothing(gives_nothing))
 }
 
 /// Whether to ask before opening: a mod it needs is not as it was, the order is another, or a mod
@@ -602,6 +604,46 @@ mod tests {
         bytes[..4].copy_from_slice(&46u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
         assert!(read_record(&path).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// CONTINUE and WATCH ask nothing of a battle made with a mod of translations alone, opened
+    /// without it, nor of one made without it, opened with it on; a mod with a unit file as well
+    /// as translations is still needed, and still one more.
+    #[test]
+    fn a_mod_of_translations_alone_is_no_reason_to_ask() {
+        use ta_config::records::RecordMod;
+        let dir = temp_dir("translations_alone");
+        for (id, unit) in [("words", false), ("unit", true)] {
+            let folder = dir.join(id);
+            std::fs::create_dir_all(folder.join("lang")).unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\n")).unwrap();
+            std::fs::write(folder.join("lang/de.toml"), "[strings]\n\"Commander\" = \"Kommandant\"\n").unwrap();
+            if unit {
+                std::fs::create_dir_all(folder.join("units")).unwrap();
+                std::fs::write(folder.join("units/tank.fbi"), "[UNITINFO]{UnitName=TANK;}").unwrap();
+            }
+        }
+        let folders = || vec![crate::modlist::ModFolder { label: "test", path: dir.clone(), exists: true }];
+        let made_with = |mods: Vec<RecordMod>| Record {
+            path: dir.join("battle.tasav"), title: "Battle".into(), length: 60, when: SystemTime::UNIX_EPOCH,
+            autosave: false, playable: true, current: true, mods: Some(mods),
+        };
+        let named = |id: &str, digest: [u8; 16]| RecordMod { id: id.into(), name: id.into(), version: "1".into(), digest };
+        let words = named("words", ta_config::records::mods::GIVES_NOTHING);
+        let none_on = crate::modlist::ModList::scan(folders(), &[]);
+        assert!(none_on.get("words").is_some_and(|m| m.gives_battle_nothing) && none_on.get("unit").is_some_and(|m| !m.gives_battle_nothing));
+        let asked = |record: &Record, mods: &crate::modlist::ModList| mod_check(record, mods).is_some_and(|check| asks(&check));
+        assert!(!asked(&made_with(vec![words.clone()]), &none_on), "made with the translations, opened without them");
+        let words_on = crate::modlist::ModList::scan(folders(), &["words".into()]);
+        assert!(!asked(&made_with(Vec::new()), &words_on), "made without them, opened with them on");
+        assert!(asked(&made_with(vec![named("unit", [9; 16])]), &none_on), "a unit file as well: needed");
+        let unit_on = crate::modlist::ModList::scan(folders(), &["unit".into()]);
+        assert!(asked(&made_with(Vec::new()), &unit_on), "and one more on");
+        // A record whose digest of the mod took in every file of its folder (as records did once)
+        // still opens with it on as before, and still needs it.
+        let older = || made_with(vec![named("words", [5; 16])]);
+        assert!(!asked(&older(), &words_on) && asked(&older(), &none_on));
         let _ = std::fs::remove_dir_all(dir);
     }
 

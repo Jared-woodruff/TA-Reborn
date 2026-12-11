@@ -176,8 +176,8 @@ impl Readouts {
             })
             .collect();
         Some(Readouts {
-            name: ty.def.display_name.clone(),
-            kind: ty.def.description.clone(),
+            name: ta_ui::i18n::td(&ty.def.display_name).to_string(),
+            kind: ta_ui::i18n::td(&ty.def.description).to_string(),
             health,
             hp: u.health.to_f32().round() as i32,
             hp_max: u.max_health(ty).to_f32().round() as i32,

@@ -4,7 +4,7 @@
 //! the veterans, the journal of battles).
 
 use egui::{Color32, Rect, RichText, Sense, Shape, Stroke, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -371,7 +371,7 @@ impl ConquestPage {
             let full = ui.available_width();
             for (k, veteran) in c.roster.iter().enumerate() {
                 let available = assets.types.id(&veteran.unit);
-                let name = available.map_or_else(|| veteran.unit.clone(), |id| assets.types.get(id).def.display_name.clone());
+                let name = available.map_or_else(|| veteran.unit.clone(), |id| td(&assets.types.get(id).def.display_name).to_string());
                 let mut deploy = selected.contains(&k);
                 ui.push_id(k, |ui| {
                     egui::Frame::new().fill(if deploy { PANEL_HI } else { INSET }).inner_margin(6.0).show(ui, |ui| {
@@ -423,7 +423,7 @@ impl ConquestPage {
             let y = rect.max.y - (6.5 + n as f32 * 5.0) * s;
             ui.painter().add(Shape::line(vec![pos2(rect.min.x + 5.0 * s, y), pos2(rect.min.x + 8.5 * s, y - 3.0 * s), pos2(rect.min.x + 12.0 * s, y)], Stroke::new(1.8 * s, AMBER)));
         }
-        let name = assets.types.id(&veteran.unit).map_or_else(|| veteran.unit.clone(), |id| assets.types.get(id).def.display_name.clone());
+        let name = assets.types.id(&veteran.unit).map_or_else(|| veteran.unit.clone(), |id| td(&assets.types.get(id).def.display_name).to_string());
         response.on_hover_text(tf("{unit} · {rank}", &[("unit", &name), ("rank", &rank_name(veteran.rank()))]))
     }
 
@@ -512,9 +512,9 @@ pub(super) fn counter_when(c: &Conquest, counter: Counter) -> String {
     }
 }
 
-/// A unit's name as the game data has it.
+/// A unit's name as the game data has it (in the player's language, where a mod translates it).
 pub(super) fn unit_name(assets: &Assets, unit: &str) -> String {
-    assets.types.id(unit).map_or_else(|| unit.to_string(), |id| assets.types.get(id).def.display_name.clone())
+    assets.types.id(unit).map_or_else(|| unit.to_string(), |id| td(&assets.types.get(id).def.display_name).to_string())
 }
 
 /// What a reward does, in words.

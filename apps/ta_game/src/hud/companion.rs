@@ -189,7 +189,7 @@ impl Hud {
 /// The battle's title as the menus give it: a campaign mission's name, else the map's.
 fn battle_title(game: &Game) -> String {
     match game.mission.as_ref().filter(|m| !m.name.is_empty()) {
-        Some(m) => crate::campaign::strip_number(&m.name).to_string(),
+        Some(m) => crate::campaign::mission_title(&m.name),
         None => game.map_title.trim().to_string(),
     }
 }

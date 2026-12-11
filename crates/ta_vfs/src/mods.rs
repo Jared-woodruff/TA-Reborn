@@ -1209,8 +1209,8 @@ pub fn content_digests(m: &ModInfo) -> std::io::Result<([u8; 16], [u8; 16])> {
 /// an archive at its top, or a file in one of TA's folders or in one its manifest renames to
 /// one of them; never what the system leaves beside them (see [`content_digest`]). TA Reborn's own
 /// folders ([`crate::package::REBORN_FOLDERS`]: a menu theme's `menus/`, a mod's particle
-/// `effects/`) are left out: they play no part in a battle's outcome, and the records made before
-/// a mod had them keep its digest.
+/// `effects/`, its translations' `lang/`) are left out: they play no part in a battle's outcome,
+/// and the records made before a mod had them keep its digest.
 fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     if ["thumbs.db", "desktop.ini", ".ds_store"].contains(&name) { return false; }
@@ -1223,6 +1223,58 @@ fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
             !from.is_empty() && relative.starts_with(&format!("{from}/"))
         }),
     }
+}
+
+/// Whether a mod gives a battle nothing: it renames no folder, replaces nothing of the original
+/// game, and [`content_digest`] reads none of its files (no archive at its top, no file in TA's
+/// folders). Its translations (`lang/`), a menu theme (`menus/`), particle effects (`effects/`),
+/// documents and pictures: every such mod has the same digest, that of nothing
+/// (`ta_config::records::mods::GIVES_NOTHING`), and the saved games and replays made with it do
+/// not need it. Told by its files' names, nothing read; a folder that cannot be looked through
+/// gives something, as far as anyone can tell.
+pub fn gives_battle_nothing(m: &ModInfo) -> bool {
+    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() {
+        return false;
+    }
+    // (With no folder renamed, the game reads only the archives at its top and the files in TA's
+    // folders: nothing else need be looked through.)
+    let Ok(entries) = std::fs::read_dir(&m.path) else { return false };
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
+        if crate::is_link(&meta) {
+            continue;
+        }
+        let name = crate::normalize(&entry.file_name().to_string_lossy());
+        let read = if meta.is_dir() {
+            crate::package::TA_FOLDERS.contains(&name.as_str()) && holds_a_file(&path, 0).unwrap_or(true)
+        } else {
+            meta.is_file() && read_by_game(&name, &m.manifest.rename)
+        };
+        if read {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a folder holds a file the game would read in one of TA's folders, at any depth (not
+/// links, nor what the system leaves there: [`read_by_game`]'s rule).
+fn holds_a_file(dir: &Path, depth: usize) -> std::io::Result<bool> {
+    if depth > 64 { return Err(std::io::Error::other("mod content nesting exceeds 64 levels")); }
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if crate::is_link(&meta) { continue; }
+        if meta.is_dir() {
+            if holds_a_file(&path, depth + 1)? { return Ok(true); }
+        } else if meta.is_file() {
+            let name = crate::normalize(&path.file_name().unwrap_or_default().to_string_lossy());
+            if !["thumbs.db", "desktop.ini", ".ds_store"].contains(&name.as_str()) { return Ok(true); }
+        }
+    }
+    Ok(false)
 }
 
 /// What of the original game a mod replaces wherever it is installed, for its digest: its
@@ -1529,6 +1581,10 @@ mod tests {
         std::fs::write(a.path.join("menus/supcom/theme.toml"), b"pictures = []").unwrap();
         std::fs::write(a.path.join("menus/supcom/pictures/space_1.dds"), b"DDS picture").unwrap();
         assert_eq!(digest, content_digest(&a).unwrap(), "a menu theme is no other copy");
+        // (Its translations of the game's data, `lang/`: what players read, not what plays.)
+        std::fs::create_dir_all(a.path.join("lang")).unwrap();
+        std::fs::write(a.path.join("lang/de.toml"), "[strings]\n\"Tank\" = \"Panzer\"\n").unwrap();
+        assert_eq!(digest, content_digest(&a).unwrap(), "a translation is no other copy");
         std::fs::write(a.path.join("units/tank2.fbi"), b"[UNITINFO]{}").unwrap();
         let more = content_digest(&a).unwrap();
         assert_ne!(digest, more, "a file more the game reads");
@@ -1551,6 +1607,46 @@ mod tests {
         assert_ne!(more, content_digest(&renamed).unwrap(), "its folders seen as others");
         let archive = ModInfo { manifest: implicit_manifest("pack"), path: a.path.join("pack.ufo"), kind: ModKind::Archive };
         assert_ne!(content_digest(&archive).unwrap(), [0; 16]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A mod of translations alone, a menu theme or particle effects (with documents and pictures)
+    /// gives a battle nothing: told by its files' names, and every such mod's digest is the same,
+    /// that of nothing. A file in one of TA's folders, an archive at its top, a folder renamed or an
+    /// archive of the original game's replaced gives it something.
+    #[test]
+    fn a_mod_of_translations_or_looks_alone_gives_a_battle_nothing() {
+        let root = std::env::temp_dir().join(format!("ta_mod_nothing_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make = |name: &str, files: &[(&str, &str)], manifest_more: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("mod.toml"), format!("id = \"{name}\"\nname = \"{name}\"\n{manifest_more}")).unwrap();
+            for (path, text) in files {
+                std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(path), text).unwrap();
+            }
+            read_mod(&dir).unwrap().unwrap()
+        };
+        let words = make("words", &[("lang/de.toml", "[strings]\n\"Commander\" = \"Kommandant\"\n"), ("Lang/FR.toml", "[strings]\n")], "");
+        let looks = make("looks", &[("menus/dark/theme.toml", "pictures = []"), ("effects/spark.tdf", "[spark]{}"), ("docs/readme.txt", "notes"), ("picture.png", "png"), ("units/Thumbs.db", "the system's")], "");
+        let empty = make("empty", &[], "");
+        let nothing = content_digest(&words).unwrap();
+        for m in [&words, &looks, &empty] {
+            assert!(gives_battle_nothing(m), "{}", m.manifest.id);
+            assert_eq!(content_digest(m).unwrap(), nothing, "{}: the digest of nothing", m.manifest.id);
+        }
+        let unit = make("unit", &[("lang/de.toml", "[strings]\n"), ("units/tank.fbi", "[UNITINFO]{}")], "");
+        let deep = make("deep", &[("lang/de.toml", "[strings]\n"), ("objects3d/parts/tank.3do", "model")], "");
+        let archive = make("archive", &[("lang/de.toml", "[strings]\n"), ("pack.ufo", "archive bytes")], "");
+        let renamed = make("renamed", &[("lang/de.toml", "[strings]\n")], "[rename]\nunitsm = \"units\"\n");
+        let replacing = make("replacing", &[("lang/de.toml", "[strings]\n")], "replaces = [\"rev31.gp3\"]\n");
+        for m in [&unit, &deep, &archive, &renamed, &replacing] {
+            assert!(!gives_battle_nothing(m), "{}", m.manifest.id);
+            assert_ne!(content_digest(m).unwrap(), nothing, "{}", m.manifest.id);
+        }
+        let packed = ModInfo { manifest: implicit_manifest("pack"), path: archive.path.join("pack.ufo"), kind: ModKind::Archive };
+        assert!(!gives_battle_nothing(&packed), "an archive mod is read whole");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

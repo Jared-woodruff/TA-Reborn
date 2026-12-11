@@ -509,7 +509,8 @@ impl Editor {
                                 ui.image((tex.id(), size * scale));
                             }
                             ui.label(RichText::new(&title).font(strong(13.0)).color(TEXT_BRIGHT));
-                            let what = if f.metal > 0.0 { format!("{} · metal {:.0}", f.description, f.metal) } else { f.description.clone() };
+                            let described = ta_ui::i18n::td(&f.description);
+                            let what = if f.metal > 0.0 { format!("{described} · metal {:.0}", f.metal) } else { described.to_string() };
                             if !what.trim().is_empty() {
                                 ui.label(RichText::new(what).color(STEEL));
                             }

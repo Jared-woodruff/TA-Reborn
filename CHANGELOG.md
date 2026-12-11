@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Mods can translate the game's text: units' names and descriptions, weapons' names, features'
+  descriptions, sides' names, campaigns' titles, missions' names and briefings, and the mod's own
+  name and description in the launcher. A mod's `lang/<code>.toml` gives them in the format of TA
+  Reborn's own language files, keyed by their English, whatever data they come from: a mod may
+  translate the original game's units too. They show at once in the language picked, and never
+  reach a battle's state: the simulation, multiplayer, saved games and replays read the English.
+  The mod check reads them (files that do not read, languages the game does not speak,
+  placeholders lost, strings that match no text) and counts the strings each language
+  translates, and `ta-tools i18n mod <folder>` writes a mod's template (docs/MODDING.md,
+  "Translations").
+
+### Changed
+- A saved game or replay no longer needs a mod that gives a battle nothing: translations alone,
+  a menu theme, particle effects. Opening one made with such a mod, without it, asks nothing,
+  nor does opening one made without it with it on, in the game and in the launcher. When a
+  record's mods are put back, such mods stay on, as map packs do.
+- Lists sorted by names shown in the player's language (the Units page, the mods' library) put
+  accented letters with their own: "Ä" among the A's.
+
 ## 1.1.3 — 2026-12-11
 
 Computer players put up anti-nuclear cover as soon as they hear a launch and keep a skirmish's

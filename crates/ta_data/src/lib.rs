@@ -15,6 +15,7 @@ pub mod effect;
 pub mod enhancement;
 pub mod feature;
 pub mod font;
+pub mod lang;
 pub mod map;
 pub mod mission;
 pub mod teleport;

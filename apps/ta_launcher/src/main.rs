@@ -30,6 +30,7 @@ mod native_crash;
 mod maps;
 mod mod_library;
 mod mod_media;
+mod mod_words;
 mod news;
 mod pad;
 mod pages;

@@ -7585,11 +7585,16 @@ fn in_game_overlays(
                         ui.set_width(460.0);
                         ui.spacing_mut().item_spacing.x = 8.0;
                         if !m.name.is_empty() {
-                            w::fitted_title(ui, &crate::campaign::strip_number(&m.name), 24.0, TEXT_BRIGHT);
+                            w::fitted_title(ui, &crate::campaign::mission_title(&m.name), 24.0, TEXT_BRIGHT);
                             ui.add_space(6.0);
                         }
                         panel::section(ui, "OBJECTIVES");
                         crate::campaign::objectives(ui, &m.victory, &m.defeat, assets);
+                        // (In the language picked since, where a mod translates it.)
+                        if game.briefing_in != ta_ui::i18n::data_generation() && !m.brief.is_empty() {
+                            game.briefing = crate::campaign::briefing(&assets.vfs, &m.brief);
+                            game.briefing_in = ta_ui::i18n::data_generation();
+                        }
                         if !game.briefing.is_empty() {
                             ui.add_space(10.0);
                             let narration = format!("camps/briefs/{}.wav", m.narration.to_ascii_lowercase());
@@ -7989,7 +7994,7 @@ fn meet_the_enemy(game: &mut Game, settings: &ta_config::Config, remember: bool)
 /// campaign mission's name.
 fn map_title(game: &Game, assets: &Assets) -> String {
     if let Some(m) = game.mission.as_ref().filter(|m| !m.name.is_empty()) {
-        return crate::campaign::strip_number(&m.name).to_string();
+        return crate::campaign::mission_title(&m.name);
     }
     assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&game.setup.map)).map_or_else(|| game.setup.map.clone(), |m| m.title.clone())
 }
@@ -8964,7 +8969,7 @@ impl State {
             self.menu.encyclopaedia.wallpaper_saving(None, now);
             return;
         };
-        let name = game.sim.types.get(type_id).def.display_name.clone();
+        let name = ta_ui::i18n::td(&game.sim.types.get(type_id).def.display_name).to_string();
         let label = crate::encyclopaedia::SIZES.iter().find(|s| s.1 == width && s.2 == height).map_or_else(|| format!("{width}x{height}"), |s| s.0.to_string());
         let dir = ta_config::pictures_dir().join("Wallpapers");
         let (send, receive) = std::sync::mpsc::channel();

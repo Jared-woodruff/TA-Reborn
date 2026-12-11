@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use egui::{Align2, Color32, Key, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, pos2, vec2};
 use ta_formats::pcx::PcxImage;
 use ta_sim::{Locomotion, UnitType};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, sort_key, t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets::{self as w, ActionButton};
@@ -418,13 +418,17 @@ impl Encyclopaedia {
         !ty.def.side.trim().is_empty() && !ty.def.display_name.trim().is_empty()
     }
 
-    /// Whether a unit type is one the search finds.
+    /// Whether a unit type is one the search finds: by its name or description as shown (in the
+    /// player's language, where a mod translates them) or in English, or by its key.
     fn found(&self, ty: &UnitType) -> bool {
-        let search = self.search.trim().to_ascii_lowercase();
+        let search = self.search.trim().to_lowercase();
+        let has = |text: &str| text.to_lowercase().contains(&search);
         search.is_empty()
-            || ty.def.display_name.to_ascii_lowercase().contains(&search)
-            || ty.def.description.to_ascii_lowercase().contains(&search)
-            || ty.name.to_ascii_lowercase().contains(&search)
+            || has(&ty.def.display_name)
+            || has(td(&ty.def.display_name))
+            || has(&ty.def.description)
+            || has(td(&ty.def.description))
+            || has(&ty.name)
     }
 
     fn of_side(&self, ty: &UnitType) -> bool {
@@ -439,7 +443,7 @@ impl Encyclopaedia {
     /// filters have it.
     fn listed<'a>(&self, game: &'a Game) -> Vec<&'a UnitType> {
         let mut list: Vec<&UnitType> = game.sim.types.types.iter().filter(|ty| Self::archived(ty) && self.of_side(ty) && self.of_kind(ty) && self.found(ty)).collect();
-        list.sort_by_key(|ty| (ty.def.side.trim().to_ascii_uppercase(), ty.def.display_name.to_ascii_lowercase()));
+        list.sort_by_cached_key(|ty| (ty.def.side.trim().to_ascii_uppercase(), sort_key(td(&ty.def.display_name))));
         list
     }
 
@@ -658,7 +662,7 @@ impl Encyclopaedia {
                                 ui.horizontal(|ui| {
                                     let (dot, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
                                     ui.painter().circle(dot.center(), 3.5, colour, Stroke::new(1.0, Color32::from_black_alpha(200)));
-                                    ui.label(RichText::new(&side).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+                                    ui.label(RichText::new(td(&side)).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
                                 });
                             }
                             let on = self.selected.as_ref().is_some_and(|s| s.eq_ignore_ascii_case(&ty.name));
@@ -701,10 +705,10 @@ impl Encyclopaedia {
             egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x + spacing.icon_spacing + spacing.icon_width + 2.0 * spacing.button_padding.x
         };
         let half = (width - 6.0) / 2.0;
-        let widest = sides.iter().map(String::as_str).chain([t("ALL SIDES")]).chain(Kind::ALL.iter().map(|k| t(k.label()))).map(needs).fold(0.0, f32::max);
+        let widest = sides.iter().map(|s| td(s)).chain([t("ALL SIDES")]).chain(Kind::ALL.iter().map(|k| t(k.label()))).map(needs).fold(0.0, f32::max);
         let across = widest <= half;
         let each = if across { half } else { width };
-        let side_text = self.side.clone().unwrap_or_else(|| t("ALL SIDES").to_string());
+        let side_text = self.side.as_deref().map_or_else(|| t("ALL SIDES").to_string(), |side| td(side).to_string());
         let side_combo = |ui: &mut egui::Ui, this: &mut Encyclopaedia| {
             egui::ComboBox::from_id_salt("enc_side").width(each).selected_text(side_text.clone()).truncate().show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
@@ -716,7 +720,7 @@ impl Encyclopaedia {
                 }
                 for (s, count) in sides.iter().zip(counts) {
                     let on = this.side.as_ref().is_some_and(|x| x.eq_ignore_ascii_case(s));
-                    if choice(ui, on, s, Some(crate::palette::team_color(side_colour(s))), count) {
+                    if choice(ui, on, td(s), Some(crate::palette::team_color(side_colour(s))), count) {
                         this.side = Some(s.clone());
                     }
                 }
@@ -772,8 +776,8 @@ impl Encyclopaedia {
     fn draw_info(&mut self, ctx: &egui::Context, layout: &ShowroomLayout, assets: &Assets, game: &Game, ty: &UnitType, portraits: &mut Portraits) -> Rect {
         let mut follow = None;
         let shown = egui::Area::new(egui::Id::new("enc_info")).anchor(Align2::RIGHT_TOP, [-layout.margin, layout.margin + if layout.info_inline { 0.0 } else { 40.0 }]).show(ctx, |ui| {
-            let title = ty.def.display_name.to_uppercase();
-            let subtitle = format!("{} · {}", ty.def.side.trim().to_uppercase(), t(Kind::of(ty).label()));
+            let title = td(&ty.def.display_name).to_uppercase();
+            let subtitle = format!("{} · {}", td(ty.def.side.trim()).to_uppercase(), t(Kind::of(ty).label()));
             Panel::new(&title).subtitle(&subtitle).width(layout.info_width).show(ui, |ui| {
                 // (An area offers only the room it took last frame: the height is asked for
                 // outright, all of it down to the stage's foot when the facts need it.)
@@ -789,7 +793,7 @@ impl Encyclopaedia {
                     }
                     // Who builds it, and what it builds: links along the chain.
                     let mut builders: Vec<&UnitType> = game.sim.types.types.iter().filter(|b| Self::archived(b) && b.build_options.contains(&ty.id)).collect();
-                    builders.sort_by_key(|b| b.def.display_name.to_ascii_lowercase());
+                    builders.sort_by_cached_key(|b| (sort_key(td(&b.def.display_name)), b.def.display_name.clone()));
                     builders.dedup_by(|a, b| a.def.display_name == b.def.display_name);
                     if !builders.is_empty() {
                         panel::section(ui, n("BUILT BY"));
@@ -1211,16 +1215,17 @@ fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool) ->
             p.paint(&painter, pic_rect, Color32::WHITE);
             painter.rect_stroke(pic_rect, 0.0, egui::Stroke::new(1.0, LINE), egui::StrokeKind::Outside);
         }
-        None => no_picture(&painter, pic_rect, &ty.def.display_name),
+        None => no_picture(&painter, pic_rect, td(&ty.def.display_name)),
     }
     let x = pic_rect.max.x + 8.0;
     let width = rect.max.x - x - 6.0;
-    let name = one_line(&painter, ty.def.display_name.clone(), strong(13.0), if on { AMBER_BRIGHT } else { TEXT_BRIGHT }, width, 0.0);
+    let shown = td(&ty.def.display_name);
+    let name = one_line(&painter, shown.to_string(), strong(13.0), if on { AMBER_BRIGHT } else { TEXT_BRIGHT }, width, 0.0);
     let cut = name.elided;
     let compact = rect.width() < 240.0;
     painter.galley(egui::pos2(x, rect.min.y + if compact { 14.0 } else { 5.0 }), name, TEXT_BRIGHT);
     // What it is, in TA's words; what kind of unit it is where they only say its name again.
-    let about = Some(ty.def.description.trim()).filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case(ty.def.display_name.trim()));
+    let about = Some(ty.def.description.trim()).filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case(ty.def.display_name.trim())).map(td);
     if !compact {
         let line = match about {
             Some(about) => one_line(&painter, about.to_owned(), body(11.5), STEEL, width, 0.0),
@@ -1228,12 +1233,12 @@ fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool) ->
         };
         painter.galley(egui::pos2(x, rect.min.y + 23.0), line, STEEL);
     }
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, &ty.def.display_name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, shown));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     match (about, cut) {
-        (Some(about), true) => response.on_hover_text(format!("{}\n{about}", ty.def.display_name)),
+        (Some(about), true) => response.on_hover_text(format!("{shown}\n{about}")),
         (Some(about), false) => response.on_hover_text(about),
-        (None, true) => response.on_hover_text(&ty.def.display_name),
+        (None, true) => response.on_hover_text(shown),
         (None, false) => response,
     }
 }
@@ -1248,15 +1253,13 @@ fn unit_chip(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, width: f32)
     let pic_rect = Rect::from_min_size(rect.min + vec2(3.0, 3.0), vec2(LINK_PICTURE, LINK_PICTURE));
     match pic {
         Some(p) => p.paint(&painter, pic_rect, Color32::WHITE),
-        None => no_picture(&painter, pic_rect, &ty.def.display_name),
+        None => no_picture(&painter, pic_rect, td(&ty.def.display_name)),
     }
     let x = pic_rect.max.x + 7.0;
-    let text = one_line(&painter, ty.def.display_name.clone(), strong(12.0), if hot { AMBER_BRIGHT } else { TEXT_BRIGHT }, rect.max.x - x - 6.0, 0.0);
+    let text = one_line(&painter, td(&ty.def.display_name).to_string(), strong(12.0), if hot { AMBER_BRIGHT } else { TEXT_BRIGHT }, rect.max.x - x - 6.0, 0.0);
     painter.galley(pos2(x, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &ty.def.display_name));
-    let about = ty.def.description.trim();
-    let tip = if about.is_empty() || about.eq_ignore_ascii_case(ty.def.display_name.trim()) { ty.def.display_name.clone() } else { format!("{}
-{about}", ty.def.display_name) };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, td(&ty.def.display_name)));
+    let tip = unit_tip(ty);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
 
@@ -1267,14 +1270,23 @@ fn unit_tile(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>) -> egui::Re
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     match pic {
         Some(p) => p.paint(&painter, rect, Color32::WHITE),
-        None => no_picture(&painter, rect, &ty.def.display_name),
+        None => no_picture(&painter, rect, td(&ty.def.display_name)),
     }
     let hot = response.hovered();
     painter.rect_stroke(rect, 0.0, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { AMBER } else { LINE }), StrokeKind::Inside);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &ty.def.display_name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, td(&ty.def.display_name)));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(unit_tip(ty))
+}
+
+/// A unit's name over what it is, as a link's tip says them (its name alone where TA's description
+/// only says it again): in the player's language, where a mod translates them.
+fn unit_tip(ty: &UnitType) -> String {
     let about = ty.def.description.trim();
-    let tip = if about.is_empty() || about.eq_ignore_ascii_case(ty.def.display_name.trim()) { ty.def.display_name.clone() } else { format!("{}\n{about}", ty.def.display_name) };
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+    if about.is_empty() || about.eq_ignore_ascii_case(ty.def.display_name.trim()) {
+        td(&ty.def.display_name).to_string()
+    } else {
+        format!("{}\n{}", td(&ty.def.display_name), td(about))
+    }
 }
 
 /// Where the unit comes from: the game, an expansion, a mod.

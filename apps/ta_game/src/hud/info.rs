@@ -4,7 +4,7 @@
 
 use egui::{Align2, Color32, RichText, Vec2 as EVec2};
 use ta_sim::{Fx, Locomotion, UnitType, WeaponType};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_vfs::Vfs;
 
@@ -27,14 +27,14 @@ impl Hud {
         // The unit itself while it lives and is in sight; its kind after that.
         let unit = info.unit.and_then(|id| game.sim.unit(id)).filter(|u| u.type_id == info.type_id && game.seen(u) == ta_sim::Seen::Visible);
         let ty = game.sim.types.get(info.type_id);
-        let title = ty.def.display_name.to_uppercase();
+        let title = td(&ty.def.display_name).to_uppercase();
         let key = game.keys.text("help").to_string();
         let subtitle = match unit.and_then(|u| game.sim.players.get(u.owner as usize).map(|p| (u, p))) {
             Some((u, _)) if u.owner == game.local_player && !game.spectator => tf("YOURS · {key} CLOSES", &[("key", &key)]),
             Some((u, p)) => {
                 let who = game.player_label(u.owner).to_uppercase();
                 let ally = !game.spectator && game.sim.allied(u.owner, game.local_player);
-                let side = p.side.to_uppercase();
+                let side = td(&p.side).to_uppercase();
                 if ally { tf("ALLY {player} · {side} · {key} CLOSES", &[("player", &who), ("side", &side), ("key", &key)]) } else { tf("{player} · {side} · {key} CLOSES", &[("player", &who), ("side", &side), ("key", &key)]) }
             }
             None => tf("{key} CLOSES", &[("key", &key)]),
@@ -102,7 +102,7 @@ pub(crate) fn head(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&
     let mut lines = Vec::new();
     let description = ty.def.description.trim();
     if !description.is_empty() && !description.eq_ignore_ascii_case(ty.def.display_name.trim()) {
-        lines.push(painter.layout(description.to_owned(), body(13.5), pal().text_bright, column));
+        lines.push(painter.layout(td(description).to_owned(), body(13.5), pal().text_bright, column));
     }
     lines.push(painter.layout(moves(ty), body(12.5), pal().text, column));
     // A unit in play: its health as a bar, how far it is built and its rank.
@@ -151,7 +151,7 @@ pub(crate) fn head(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&
             p.paint_framed(&painter, plate, square, Color32::WHITE);
             painter.rect_stroke(plate.expand(1.0), 0.0, egui::Stroke::new(1.0, pal().line_hi), egui::StrokeKind::Outside);
         }
-        None => crate::encyclopaedia::no_picture(&painter, plate, &ty.def.display_name),
+        None => crate::encyclopaedia::no_picture(&painter, plate, td(&ty.def.display_name)),
     }
 
     let left = plate.max.x + BESIDE_GAP;
@@ -231,7 +231,7 @@ fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: 
     ];
     if let Some(builder) = usual_builder(&game.sim, ty) {
         let time = duration((ty.build_work as f64 / builder.work_rate.max(1) as f64 / 30.0) as f32);
-        let hover = tf("Build time {time} ({builder})", &[("time", &time), ("builder", &unbroken(&builder.def.display_name))]);
+        let hover = tf("Build time {time} ({builder})", &[("time", &time), ("builder", &unbroken(td(&builder.def.display_name)))]);
         out.push(KeyFigure { hover: Some(hover), ..plain(n("BUILD TIME"), time) });
     }
     if health {

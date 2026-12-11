@@ -25,11 +25,12 @@ impl Game {
         self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player && self.sim.can_toggle(u))).collect()
     }
 
-    /// The selection's weapon toggle, if any of it has one.
+    /// The selection's weapon toggle, if any of it has one (its name as shown: in the player's
+    /// language, where a mod translates it).
     pub fn weapon_toggle(&self) -> Option<WeaponToggle> {
         let units = self.toggles();
         let first = self.sim.unit(*units.first()?)?;
-        let name = self.sim.unit_type(first).def.toggle.as_ref().map_or_else(String::new, |t| t.name.clone());
+        let name = self.sim.unit_type(first).def.toggle.as_ref().map_or_else(String::new, |t| ta_ui::i18n::td(&t.name).to_string());
         let on = units.iter().filter(|&&id| self.sim.unit(id).is_some_and(|u| u.toggled)).count();
         Some(WeaponToggle { name, on: on == units.len(), mixed: on > 0 && on < units.len() })
     }

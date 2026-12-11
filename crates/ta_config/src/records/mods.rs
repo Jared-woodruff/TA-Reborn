@@ -5,6 +5,10 @@
 //!
 //! A record's data hash says whether its battle can be played back as it was; this says why not,
 //! where mods are why, and what would put it right.
+//!
+//! A mod that gives a battle nothing (its digest [`GIVES_NOTHING`]: translations, a menu theme,
+//! particle effects) is no mod a record needs, whether it names it or not, nor one more on: it
+//! stays on as it is, as map packs do.
 
 use super::RecordMod;
 
@@ -30,8 +34,8 @@ pub struct ModCheck {
     /// The record's mods in its load order, each with what became of it.
     pub needed: Vec<(RecordMod, Need)>,
     /// Mods on now that the record was made without, in today's load order (map packs of the
-    /// Maps page among them, which change no battle but one on their maps: [`ModCheck::others`]
-    /// leaves them out).
+    /// Maps page among them, which change no battle but one on their maps, and mods that give a
+    /// battle nothing, named in the record or not: [`ModCheck::others`] leaves them out).
     pub extra: Vec<RecordMod>,
     /// Its mods are on, but in another load order.
     pub reordered: bool,
@@ -44,9 +48,22 @@ impl ModCheck {
         self.needed.iter().all(|(_, need)| *need == Need::Same) && self.others().next().is_none() && !self.reordered
     }
 
-    /// The mods on now that it was made without, but map packs ([`is_map_pack`]).
+    /// The same, where the mods on now that it was made without are known to give a battle nothing
+    /// (`gives_nothing`, by id: by their files' names) before their digests are: the launcher works
+    /// out none, the game may not have yet. Those are no more mods. (The mods it was made with are
+    /// compared as they were: a record made before digests left those mods' files out knows them
+    /// by their versions, or by the earlier digest.)
+    pub fn knowing_what_gives_nothing(mut self, gives_nothing: impl Fn(&str) -> bool) -> ModCheck {
+        for m in self.extra.iter_mut().filter(|m| !m.digest_known() && gives_nothing(&m.id)) {
+            m.digest = GIVES_NOTHING;
+        }
+        self
+    }
+
+    /// The mods on now that it was made without, but map packs ([`is_map_pack`]) and those that
+    /// give a battle nothing ([`gives_nothing`]).
     pub fn others(&self) -> impl Iterator<Item = &RecordMod> {
-        self.extra.iter().filter(|m| !is_map_pack(&m.id))
+        self.extra.iter().filter(|m| !stays_on(m))
     }
 
     /// The mods it needs that are not installed.
@@ -65,10 +82,11 @@ impl ModCheck {
 
     /// The load order that gives the battle its mods: the record's, as the settings keep it, and
     /// after them the map packs on now that it was made without ([`is_map_pack`]: they change no
-    /// battle but one on their maps, which would have named them).
+    /// battle but one on their maps, which would have named them) and the mods on that give a
+    /// battle nothing ([`gives_nothing`]: the player's translations stay).
     pub fn load_order(&self) -> Vec<String> {
         self.needed.iter().map(|(m, _)| m.id.clone())
-            .chain(self.extra.iter().filter(|m| is_map_pack(&m.id)).map(|m| m.id.clone()))
+            .chain(self.extra.iter().filter(|m| stays_on(m)).map(|m| m.id.clone()))
             .collect()
     }
 
@@ -82,6 +100,24 @@ impl ModCheck {
 /// which change no battle but one on them.
 pub fn is_map_pack(id: &str) -> bool {
     id.starts_with("map-pack-")
+}
+
+/// The digest ([`RecordMod::digest`]) of a mod that gives a battle nothing: one of whose files the
+/// game reads none in a battle (its translations, `lang/`; a menu theme, `menus/`; particle
+/// effects, `effects/`; documents and pictures), that renames no folder and replaces nothing of
+/// the original game. `ta_vfs::mods::content_digest` gives every such mod this one, the digest of
+/// nothing (`ta_vfs::mods::gives_battle_nothing` tells them by their files' names).
+pub const GIVES_NOTHING: [u8; 16] = [0x6b, 0x08, 0xf8, 0x78, 0xb7, 0xda, 0x6a, 0xbb, 0x84, 0x24, 0x25, 0x9c, 0x42, 0xf5, 0xc3, 0x96];
+
+/// Whether a mod gives a battle nothing ([`GIVES_NOTHING`]): no record needs it.
+pub fn gives_nothing(m: &RecordMod) -> bool {
+    m.digest == GIVES_NOTHING
+}
+
+/// Whether a mod on now stays on whatever the record's mods: a map pack, or one that gives a
+/// battle nothing.
+fn stays_on(m: &RecordMod) -> bool {
+    is_map_pack(&m.id) || gives_nothing(m)
 }
 
 /// Whether two copies of a mod have the same files: `None` when either could not be read.
@@ -98,7 +134,10 @@ pub fn check(record: &[RecordMod], on: &[RecordMod], installed: &[RecordMod]) ->
 /// [`check`], where `earlier` gives mods on now (by id) their digest by the rule records were made
 /// with before (`ta_vfs::mods::content_digests`): a record made then knows the same copy by it.
 pub fn check_against(record: &[RecordMod], on: &[RecordMod], installed: &[RecordMod], earlier: &[(String, [u8; 16])]) -> ModCheck {
-    let needed: Vec<(RecordMod, Need)> = record.iter().map(|wanted| {
+    // (Of the record's mods, those that gave its battle something: one of translations alone, a
+    // menu theme, is none it needs.)
+    let record: Vec<&RecordMod> = record.iter().filter(|m| !gives_nothing(m)).collect();
+    let needed: Vec<(RecordMod, Need)> = record.iter().map(|&wanted| {
         let need = if let Some(now) = on.iter().find(|m| m.id == wanted.id) {
             let earlier_same = wanted.digest_known() && earlier.iter().any(|(id, digest)| *id == now.id && *digest == wanted.digest);
             match same_copy(wanted, now).map(|same| same || earlier_same) {
@@ -196,6 +235,48 @@ mod tests {
         assert!(is_map_pack("map-pack-1f") && !is_map_pack("mappack"));
         let pack_only = super::check(&record[..1], &[m("a", "1", 1), m("map-pack-1f", "", 7)], &installed);
         assert!(pack_only.matches() && !pack_only.switchable(), "a map pack more is no other battle");
+    }
+
+    /// A mod that gives a battle nothing (translations, a menu theme: the digest of nothing) is
+    /// never needed, whether the record names it or not, nor one more on; it stays on when the
+    /// record's mods are put back. One that gave the battle something, or gives it now, counts.
+    #[test]
+    fn a_mod_that_gives_a_battle_nothing_is_neither_needed_nor_one_more() {
+        let nothing = |id: &str| RecordMod { id: id.into(), name: id.to_uppercase(), version: "1".into(), digest: GIVES_NOTHING };
+        let (a, words) = (m("a", "1", 1), nothing("words"));
+        // Made with it, opened without it: nothing asked, nothing said of it.
+        let without = check(&[a.clone(), words.clone()], &[a.clone()], &[a.clone()]);
+        assert!(without.matches() && without.needed.len() == 1 && without.missing().next().is_none(), "{without:?}");
+        assert!(check(&[words.clone()], &[], &[]).matches(), "made with it alone, nothing on");
+        // Made without it, opened with it on (before the others, too): the same battle.
+        let with = check(&[a.clone()], &[words.clone(), a.clone()], &[a.clone(), words.clone()]);
+        assert!(with.matches() && !with.reordered && with.others().next().is_none(), "{with:?}");
+        // Another mod off: it is turned on, and the translations stay on after it.
+        let off = check(&[a.clone(), words.clone()], &[words.clone()], &[a.clone(), words.clone()]);
+        assert!(off.switchable());
+        assert_eq!(off.load_order(), ["a", "words"]);
+        // A mod with a unit file as well as its translations gave the battle something: needed.
+        let unit = m("unit", "1", 9);
+        let missing = check(&[a.clone(), unit.clone()], &[a.clone()], &[a.clone()]);
+        assert_eq!(missing.missing().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["unit"]);
+        assert!(!missing.matches());
+        // Recorded when it gave nothing, on now with units of its own: one more mod on.
+        let grown = check(&[words.clone()], &[m("words", "2", 7)], &[]);
+        assert!(!grown.matches() && grown.others().count() == 1);
+        // Recorded with units, on now with its translations alone: another copy.
+        let shrunk = check(&[m("words", "1", 7)], &[words.clone()], &[]);
+        assert_eq!(shrunk.needed[0].1, Need::OtherFiles);
+        // Digests not known (the launcher's, the game's before it has worked them out): told by
+        // name, those that give nothing are no more mods; those it was made with are compared by
+        // version, as before, an earlier digest in the record or not.
+        let unknown = |id: &str| m(id, "1", 0);
+        let told = |id: &str| id == "words";
+        let named = check(&[a.clone()], &[unknown("words"), unknown("a")], &[]).knowing_what_gives_nothing(told);
+        assert!(named.matches() && named.load_order() == ["a", "words"], "{named:?}");
+        assert!(!check(&[a.clone()], &[unknown("a"), unknown("b")], &[]).knowing_what_gives_nothing(told).matches(), "b gives something");
+        let earlier = check(&[m("words", "1", 5)], &[unknown("words")], &[]).knowing_what_gives_nothing(told);
+        assert!(earlier.matches() && earlier.needed[0].1 == Need::Same, "{earlier:?}");
+        assert!(!check(&[m("words", "1", 5)], &[], &[]).knowing_what_gives_nothing(told).matches(), "still needed, as before");
     }
 
     #[test]

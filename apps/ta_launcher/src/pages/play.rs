@@ -362,7 +362,7 @@ impl LauncherApp {
             // (Why, as LOAD ORDER says it: the banner's FIX IT goes there.)
             (Resolution::Err(problem), _) => tf("Load order: {problem}", &[("problem", problem)]),
             (Resolution::Ok(order), _) => {
-                let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| m.info.manifest.name.as_str())).collect();
+                let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| crate::supcom::mod_name(&m.info.manifest))).collect();
                 tf("Mods: {names}", &[("names", &names.join(" → "))])
             }
         }
