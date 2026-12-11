@@ -788,3 +788,33 @@ Notices and dialog lines read for one mod or several: "то, что от нег�
 | you can store {have} / its player can store {have} (a shot dearer than storage) | ваши хранилища вмещают {have} / хранилища владельца вмещают {have} |
 | Waiting for energy to fire: {have} of {need} | Ждёт энергии для выстрела: {have} из {need} |
 | Minimap: {look_click} (a controls keycap) / Order the selection there | Мини-карта: {look_click} / Отдать приказ выбранным юнитам в эту точку |
+
+## Сценарии, наборы мутаторов и саундтреки модов, атмосфера карты в редакторе (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's mutator preset (a file of its mutators/) is набор мутаторов, набор for short (as PRESET: НАБОР);
+the report's group SCENARIOS & PRESETS is СЦЕНАРИИ И НАБОРЫ. The Scenarios page is страница «Сценарии»,
+the MUTATORS tab вкладка «МУТАТОРЫ»; SOUNDTRACK in the options' SOUND is "параметр САУНДТРЕК в
+настройках, раздел «Звук»". A key with its value opens with Ключ ("Ключ shape={shape} типа значка
+{name}", as "Ключ thickness={value} оружия {name}"); [mutators] and [strings] are таблицы. A file the
+check names opens with Файл ("Файл {file} назван по языку {code}"). What the modder types stays in
+English: shapes (circle … bar), worlds (Green Planet …), the reborntime and rebornweather words, position
+words, soundtrack parts (menu … film), name, sides, replaces_ta, file, part, true/false, 0.25. Formations:
+the Russian word with the value in parentheses, "линией (line) или сеткой (grid)", "строй deposits". The
+schematic "English" = "Translation" is translated inside its escaped quotes: "Английский текст" = "Перевод".
+
+| English | Русский |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the editor's map properties) | ВИД МИРА / Как у планеты / Вместо вида её планеты |
+| Its world's / In place of its world's (WEATHER) | Как в мире (as THE WORLD'S) / Вместо погоды её мира |
+| Clear / Showers / Rain all the time (weather choices) | Ясно (not the button's СБРОСИТЬ) / Ливни / Постоянный дождь |
+| Where a player's is TA's day (TIME OF DAY's hint) | Если у игрока выбран «День TA» |
+| An hour of its own / ITS HOUR | Свой час / ЧАС КАРТЫ |
+| OTHERS / The others: {names} (SOUNDTRACK's choice when there are several) | ДРУГИЕ / Другие: {names} |
+| LANGUAGES (IN THIS MOD's figure) / strings by language | ЯЗЫКИ / число строк по языкам |
+| a mod's soundtrack / its list / part (menu, briefing…) | саундтрек / список саундтрека / часть ("Трек {file} назначен на часть {part}") |
+| icon type (gamedata/icontypes.tdf) / its units | тип значка ("тип значка {name}") / его юниты |
+| as TA has it (a mutator the game keeps) / switch (no_air…) | как в TA ("игра оставляет {name} как в TA") / переключатель |
+| It takes {offered} (a mutator's values) | Допустимые значения: {offered} |
+| slash (in a scenario's id) | косая черта (/) |
+| placeholders in braces | заполнители в фигурных скобках |
+| a language file / named for the language {code} | языковой файл / назван по языку {code} |

@@ -762,3 +762,30 @@ the list with ", "). +showranges's "every range" is 所有范围 (as 范围显�
 | Minimap: {look_click} / Look there / Order the selection there (controls) | 小地图：{look_click} / 查看该位置 / 对该位置向选中单位下达指令 |
 | Each shot needs {need} energy in storage; you / its player can store {have} | 每发需要储存 {need} 能量；你（其所属玩家）最多只能储存 {have} |
 | Waiting for energy to fire: {have} of {need} | 能量不足，等待开火：{have}/{need} |
+
+## A map's look in the editor; a mod's scenarios, soundtracks, mutator presets, icon types and translations (`editor/ui.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`, `pages/mod_report.rs`, `settings.rs`)
+
+What a modder writes stays as written, a list of values taking 、 and 或: shape=, size= and the shapes
+(circle … bar), the worlds (Green Planet … Asteroid Belt), reborntime= (dawn, day, dusk, night, cycle),
+rebornweather= (clear, showers, rain), a scenario's position words (start 2, centre, northeast…) and
+formations (line, grid, deposits), a soundtrack's name, sides, replaces_ta, [[track]], file and part (menu …
+film), a preset's name, description and [mutators] names. The game passes a key over: 游戏会忽略它 (as above);
+it skips a track: 游戏会跳过它.
+
+| English | 简体中文 |
+|---|---|
+| DRAWN AS (the editor: the world a map is drawn as) / Its planet's / In place of its planet's | 绘制为 / 星球外观 / 代替其星球的外观 |
+| the editor's weather Its world's / Clear / Showers / Rain all the time; In place of its world's | 世界天气 (as photo mode's THE WORLD'S) / 晴朗 / 阵雨 / 持续降雨；代替其世界的天气 |
+| An hour of its own / ITS HOUR (a map's own hour) / Where a player's is TA's day | 自定义时刻 / 时刻 / 玩家设为“TA 的白天”时生效 |
+| icon type (IconType, gamedata/icontypes.tdf) / its units' own icons | 图标类型 / 其单位原有图标 (TA Reborn's icons in a sentence: 战略图标) |
+| the Scenarios page / the MUTATORS tab | “剧本”页面 / “突变规则”标签页 |
+| mutator preset, preset / SCENARIOS & PRESETS (the mod check's group) | 突变规则预设，预设 / 剧本与预设 |
+| a soundtrack's list (soundtrack.toml) / part (where a track plays: menu, briefing…) | 曲目列表 / 播放场合（part） |
+| OTHERS (SOUNDTRACK's choice: the other soundtracks) / The others: {names} | 其他 / 其他配乐：{names} |
+| SOUNDTRACK in the options' SOUND (in a sentence) | “选项 · 声音”的“配乐” |
+| plays {name} as TA has it (a mutator left as TA's) | 让 {name} 保持与 TA 相同 (as As in TA 与 TA 相同) |
+| language file / named for the language {code} / which the game does not speak | 语言文件 / 以语言（代码）{code} 命名 / 游戏不支持该语言 |
+| strings (a language file's entries) / the English (a text's original) / translation(s) / placeholders in braces | 字符串 / 英文原文 / 译文 / 花括号括起的占位符 |
+| "English" = "Translation" (the format a language file is written in) | `"英文原文" = "译文"` |
+| LANGUAGES (IN THIS MOD's tile) / strings by language | 语言 / 各语言的字符串数 |
+| a scenario's position / the formation deposits; in a line or a grid | 位置 / deposits 队形；排成一行（line）或网格（grid） |

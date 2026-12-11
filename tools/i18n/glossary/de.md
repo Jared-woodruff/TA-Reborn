@@ -926,3 +926,36 @@ its clause after the colon on "Jeder", not "Sie" (it would read as the formal yo
 | Each shot needs {need} energy in storage; you / its player can store {have} | Jeder Schuss braucht {need} gespeicherte Energie (gespeichertes Metall); dein Speicher / der Speicher ihres Spielers fasst nur {have} |
 | Waiting for energy to fire: {have} of {need} | Wartet auf Energie zum Feuern: {have} von {need} |
 | Minimap: {look_click} (the controls reference) / Order the selection there | Minikarte: {look_click} / Der Auswahl dort einen Befehl geben |
+
+## Mods' scenarios, soundtracks, mutator presets, icon types and translations; the map's atmosphere (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's mutator preset is eine Mutator-Vorgabe (die Vorgabe, as the MUTATORS tab's VORGABE); a
+soundtrack's list is its Liste, a [[track]] a Titel (as the jukebox's) and the part it plays (menu,
+battle…) its Teil ("Teil für Teil"). An icon type is ein Symboltyp, its shape eine Form. The
+Scenarios page is die Seite SZENARIEN (as die Seite MODS), the MUTATORS tab der Reiter MUTATOREN
+("auf dem Reiter", as ÖKONOMIE), the options' SOUND "in den Optionen unter AUDIO". A key of a
+scenario, a list, a preset or a lang file is an Eintrag (as mod.toml's): a finding about one opens
+"Der Eintrag shape={shape} des Symboltyps {name} …", and a preset left as TA has it is "Es belässt
+{name} wie in TA". A lang file's strings are Einträge or Texte, never Strings; its placeholders are
+Platzhalter in geschweiften Klammern, and the example "English" = "Translation" is written
+"Englisch" = "Übersetzung". "Its translations are checked on their own" opens on "Die", not "Ihre"
+(it would read as the formal you). The editor's atmosphere row keeps its hints short: they
+continue the caption ("Ersetzt die des Planeten" under DARSTELLUNG, "Ersetzt das der Welt" under
+WETTER).
+
+| English | Deutsch |
+|---|---|
+| mutator preset / preset / SCENARIOS & PRESETS (the mod report's group) | Mutator-Vorgabe / Vorgabe / SZENARIEN & VORGABEN |
+| a soundtrack's list / track / part (menu, briefing, battle…) / its parts for TA's music | Liste / Titel / Teil / Teil für Teil |
+| icon type / shape / icon type {name} (a reference) | Symboltyp / Form / Symboltyp {name} |
+| key (of a scenario, list, preset or lang file) / strings (a lang file's) | Eintrag / Einträge, Texte |
+| placeholders in braces | Platzhalter in geschweiften Klammern |
+| switch (no_air, no_naval…) | Schalter |
+| force (a scenario's) / the game data / the side data | Streitmacht / die Spieldaten / die Seitendaten |
+| id (a scenario's) / slash | ID / Schrägstrich |
+| the Scenarios page / the MUTATORS tab / the options' SOUND | die Seite SZENARIEN / der Reiter MUTATOREN (auf dem Reiter) / in den Optionen unter AUDIO |
+| DRAWN AS / Its planet's / In place of its planet's (map editor) | DARSTELLUNG / Wie der Planet / Ersetzt die des Planeten |
+| weather Its world's / In place of its world's / Clear / Showers / Rain all the time (map editor) | Wie die Welt / Ersetzt das der Welt / Klar / Schauer / Dauerregen |
+| An hour of its own / ITS HOUR / Where a player's is TA's day (map editor) | Eigene Uhrzeit / UHRZEIT / Für Spieler mit TA-Licht |
+| OTHERS / The others: {names} (SOUNDTRACK's other soundtracks) | ANDERE / Die anderen: {names} |
+| LANGUAGES (the mod report's figure) | SPRACHEN |

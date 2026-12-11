@@ -875,3 +875,34 @@ mods sigue siendo bonificación.
 | Each shot needs {need} energy in storage; you / its player can store {have} | Cada disparo necesita {need} de energía almacenada; solo puedes / su jugador solo puede almacenar {have} |
 | Waiting for energy to fire: {have} of {need} | Esperando energía para disparar: {have} de {need} |
 | Minimap: {look_click} / Look there / Order the selection there (referencia de controles) | Minimapa: {look_click} / Mirar allí / Dar una orden a la selección allí |
+
+## Escenarios, bandas sonoras, preajustes de mutadores, tipos de icono y traducciones de los mods; la atmósfera del mapa (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+El mutator preset de un mod es «preajuste de mutadores» (el preajuste, como el PREAJUSTE de la pestaña
+MUTADORES); la lista de una banda sonora es su «lista», un [[track]] una «pista» (como en la gramola) y
+el papel que hace (menu, battle…) su «parte» («parte por parte»). Un icon type es «tipo de icono» y su
+shape, «forma». La página de escenarios es «la página ESCENARIOS» (como «la página MODS»), la pestaña
+MUTATORS «la pestaña MUTADORES» y el SOUND de las opciones «SONIDO de las opciones». Una clave de un
+escenario, una lista, un preajuste o un archivo lang es una «entrada» (como las de mod.toml): un
+hallazgo sobre una empieza «La entrada shape={shape} del tipo de icono {name}…», y un preajuste que se
+queda como en TA es «deja {name} como en TA». Las cadenas de un archivo lang son entradas o textos; sus
+placeholders, «marcadores de posición entre llaves», y el ejemplo "English" = "Translation" se escribe
+"Inglés" = "Traducción". «Its translations are checked on their own» empieza por «Las», no por «Sus»
+(podría leerse como usted).
+
+| English | Español |
+|---|---|
+| mutator preset / preset / SCENARIOS & PRESETS (grupo del informe de mods) | preajuste de mutadores / preajuste / ESCENARIOS Y PREAJUSTES |
+| a soundtrack's list / track / part (menu, briefing, battle…) / its parts for TA's music | lista / pista / parte / parte por parte |
+| icon type / shape / icon type {name} (una referencia) | tipo de icono / forma / el tipo de icono {name} |
+| key (de un escenario, lista, preajuste o archivo lang) / strings (de un archivo lang) | entrada / entradas, textos |
+| placeholders in braces | marcadores de posición entre llaves |
+| switch (no_air, no_naval…) | interruptor |
+| force (de un escenario) / the game data / the side data | fuerza / los datos del juego / los datos de bandos |
+| id (de un escenario) / slash | identificador / barra inclinada |
+| the Scenarios page / the MUTATORS tab / the options' SOUND | la página ESCENARIOS / la pestaña MUTADORES / SONIDO de las opciones |
+| DRAWN AS / Its planet's / In place of its planet's (editor de mapas) | ASPECTO / El de su planeta / Sustituye al de su planeta |
+| weather Its world's / In place of its world's / Clear / Showers / Rain all the time (editor de mapas) | El de su mundo / Sustituye al de su mundo / Despejado / Chubascos / Lluvia continua |
+| An hour of its own / ITS HOUR / Where a player's is TA's day (editor de mapas) | Una hora propia / SU HORA / Si el jugador usa Día de TA |
+| OTHERS / The others: {names} (las otras bandas sonoras de BANDA SONORA) | OTRAS / Las otras: {names} |
+| LANGUAGES (cifra del informe de mods) | IDIOMAS |

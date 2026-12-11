@@ -860,3 +860,31 @@ Notices and dialog lines read for one mod or several: „to, co go wymaga: {mods
 | Each shot needs {need} energy in storage; you can store {have} / its player can store {have} | Każdy strzał wymaga {need} energii w magazynach; twoje magazyny mieszczą {have} / magazyny właściciela mieszczą {have} |
 | Waiting for energy to fire: {have} of {need} | Czeka na energię do strzału: {have} z {need} |
 | Minimap: {look_click} (a controls keycap) / Order the selection there | Minimapa: {look_click} / Wydaj tam rozkaz zaznaczonym jednostkom |
+
+## Mods' scenarios, mutator presets and soundtracks; the map's atmosphere in the editor (`editor/ui.rs`, `scenario.rs`, `pages/mod_report.rs`, `settings.rs`, `validation.rs`, `validation/content.rs`, `validation/looks.rs`, `validation/translations.rs`)
+
+A mod's mutator preset (a file in its mutators/) is „ustawienie mutatorów” (n.: „zakładka MUTATORY je
+pomija”, „Nadaj mu nazwę”), as the MUTATORS tab's caption USTAWIENIE. The mod report's group SCENARIOS &
+PRESETS is SCENARIUSZE I MUTATORY (USTAWIENIA alone would read as settings). The Scenarios page is
+„strona SCENARIUSZE”, the MUTATORS tab „zakładka MUTATORY”, and "SOUNDTRACK in the options' SOUND" is
+„ustawienie ŚCIEŻKA DŹWIĘKOWA w Opcjach, w sekcji DŹWIĘK”. A key is „klucz” (m.: „gra go pomija”). A
+language file's strings are „wpisy” („liczba wpisów w każdym języku”). Sides in the mod check stay
+„frakcja”. A preset's mutator is introduced as „W ustawieniu mutatorów {name} jest …”. Values the modder
+writes stay in English: shapes, world names, the reborntime and rebornweather words, a scenario's position
+words, soundtrack parts, file, part, name, sides, replaces_ta, true/false and 0.25. Formations get the
+Polish word with the value in parentheses: „w linii (line) lub w siatce (grid)”. The schematic "English" =
+"Translation" keeps its straight escaped quotes, with the words inside translated.
+
+| English | Polski |
+|---|---|
+| DRAWN AS / Its planet's / In place of its planet's (the map's look, Map Properties) | WYGLĄD / Wygląd planety / Zamiast wyglądu planety |
+| Its world's / In place of its world's (WEATHER: POGODA) | Pogoda świata / Zamiast pogody świata |
+| Clear / Showers / Rain all the time | Pogodnie / Ulewy (as the settings' weather text) / Ciągły deszcz |
+| Where a player's is TA's day (TIME OF DAY's hint) | Gdy gracz ma ustawiony Dzień TA |
+| An hour of its own / ITS HOUR | Własna godzina / GODZINA |
+| OTHERS / The others: {names} (SOUNDTRACK's segment when there are several) | INNE / Pozostałe: {names} |
+| mutator preset / SCENARIOS & PRESETS / LANGUAGES | ustawienie mutatorów / SCENARIUSZE I MUTATORY / JĘZYKI |
+| icon type {name} | typ ikony {name} |
+| strings (a language file's entries) / placeholders in braces | wpisy / symbole zastępcze w nawiasach klamrowych |
+| "English" = "Translation" (the schematic) | "Tekst angielski" = "Tłumaczenie" |
+| the switches no_air … / a whole number | przełączniki no_air … / liczba całkowita |
