@@ -362,7 +362,7 @@ impl LauncherApp {
             // (Why, as LOAD ORDER says it: the banner's FIX IT goes there.)
             (Resolution::Err(problem), _) => tf("Load order: {problem}", &[("problem", problem)]),
             (Resolution::Ok(order), _) => {
-                let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| m.info.manifest.name.as_str())).collect();
+                let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| crate::supcom::mod_name(&m.info.manifest))).collect();
                 tf("Mods: {names}", &[("names", &names.join(" → "))])
             }
         }
@@ -799,8 +799,10 @@ impl LauncherApp {
         };
         match choice {
             BattleChoice::Switch => {
-                log::info!("{}: its mods turned on ({:?})", prompt.record.path.display(), prompt.check.load_order());
-                self.order_before_play = Some(std::mem::replace(&mut self.config.mods.enabled, prompt.check.load_order()));
+                // (The mods kept on, translations and map packs, only with what they depend on.)
+                let order = prompt.check.load_order(|id| self.mods.ties(id));
+                log::info!("{}: its mods turned on ({order:?})", prompt.record.path.display());
+                self.order_before_play = Some(std::mem::replace(&mut self.config.mods.enabled, order));
                 self.mods.refresh(&self.config.mods.enabled);
                 self.push(Action::PlayWith(args(false)));
             }
@@ -1414,6 +1416,55 @@ fn radar(c: egui::Pos2, r: f32, time: f64) -> egui::Shape {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    /// The mods kept on as a battle's mods are put back (translations) go off with the mod they
+    /// depend on, where the battle's mods leave it off: else the load order would not resolve and
+    /// the launcher would not start the game. With it among the battle's mods they stay on.
+    #[test]
+    fn a_mod_kept_on_goes_off_with_the_mod_it_depends_on() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_kept_mods_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // (A gameplay mod, another, and translations of the first that depend on it.)
+        for (id, file, more) in [("gameplay", "units/tank.fbi", ""), ("other", "units/other.fbi", ""), ("translations", "lang/de.toml", "depends = [\"gameplay\"]\n")] {
+            let folder = root.join("mods").join(id);
+            std::fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
+            std::fs::write(folder.join(file), "[strings]\n").unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\n{more}")).unwrap();
+        }
+        let config = root.join("config.toml");
+        let mut seed = ta_config::Config::default();
+        seed.mods.enabled = vec!["gameplay".into(), "translations".into()];
+        seed.save_to(&config).unwrap();
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]);
+        let ctx = egui::Context::default();
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        assert!(matches!(app.mods.resolution, crate::modlist::Resolution::Ok(_)));
+        let replay = |name: &str, mods: Vec<ta_config::records::RecordMod>| {
+            let path = root.join("replays").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"").unwrap();
+            Record { path, title: name.into(), length: 60, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: Some(mods) }
+        };
+        let plays = |app: &mut LauncherApp| app.actions.drain(..).filter(|a| matches!(a, Action::PlayWith(_))).count();
+        // Made without mods: asked; the gameplay mod goes off, and the translations with it, so
+        // the load order resolves and the replay opens.
+        app.open_battle(replay("plain.tarep", Vec::new()), "--replay");
+        app.choose_for_battle(BattleChoice::Switch);
+        assert!(app.config.mods.enabled.is_empty(), "{:?}", app.config.mods.enabled);
+        assert!(matches!(app.mods.resolution, crate::modlist::Resolution::Ok(_)));
+        assert_eq!(plays(&mut app), 1);
+        // Made with the gameplay mod alone, another on as well: the translations stay on.
+        app.config.mods.enabled = vec!["other".into(), "gameplay".into(), "translations".into()];
+        app.mods.refresh(&app.config.mods.enabled);
+        let gameplay = ta_config::records::RecordMod { id: "gameplay".into(), name: "gameplay".into(), version: "1".into(), digest: [4; 16] };
+        app.open_battle(replay("with.tarep", vec![gameplay]), "--replay");
+        app.choose_for_battle(BattleChoice::Switch);
+        assert_eq!(app.config.mods.enabled, ["gameplay", "translations"]);
+        assert!(matches!(app.mods.resolution, crate::modlist::Resolution::Ok(_)));
+        assert_eq!(plays(&mut app), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// A battle made with other mods than those on is asked about before the game starts: its
     /// mods turned on (map packs kept) and it opened, or opened as it is (the game asks nothing

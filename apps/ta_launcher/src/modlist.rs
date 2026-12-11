@@ -23,6 +23,9 @@ pub struct ModEntry {
     pub info: ModInfo,
     /// Index into [`ModList::folders`].
     pub folder: usize,
+    /// It gives a battle nothing (`ta_vfs::mods::gives_battle_nothing`: translations, a menu
+    /// theme...): no saved game or replay needs it ([`crate::battles::mod_check`]).
+    pub gives_battle_nothing: bool,
 }
 
 impl ModEntry {
@@ -185,10 +188,12 @@ impl ModList {
                     ));
                     continue;
                 }
-                mods.push(ModEntry { info, folder: index });
+                mods.push(ModEntry { gives_battle_nothing: ta_vfs::mods::gives_battle_nothing(&info), info, folder: index });
             }
         }
-        mods.sort_by_cached_key(|m| m.info.manifest.name.to_lowercase());
+        // (Their names in the language in use, where their own files translate them.)
+        crate::mod_words::learn(&mods.iter().map(|m| &m.info).collect::<Vec<_>>());
+        mods.sort_by_cached_key(|m| ta_ui::i18n::sort_key(crate::supcom::mod_name(&m.info.manifest)));
         // (A download put in a mods folder as it came: not a mod until it is installed.)
         let mut packages = Vec::new();
         for (index, folder) in folders.iter().enumerate().filter(|(_, folder)| folder.exists) {
@@ -215,6 +220,13 @@ impl ModList {
 
     pub fn get(&self, id: &str) -> Option<&ModEntry> {
         self.mods.iter().find(|m| m.id() == id)
+    }
+
+    /// What the mod `id` asks of the mods on with it, if it is installed: its manifest's
+    /// `depends` and `conflicts` (a record's mods put back keep a mod on only with them,
+    /// `ModCheck::load_order`).
+    pub fn ties(&self, id: &str) -> Option<ta_config::records::mods::Ties> {
+        self.get(id).map(|m| ta_config::records::mods::Ties { depends: m.info.manifest.depends.clone(), conflicts: m.info.manifest.conflicts.clone() })
     }
 
     /// The folder of mods the mod `id` is installed in (where an update of it keeps the version it
@@ -251,7 +263,7 @@ impl ModList {
     /// The mods that need `id` (installed, their names), and those of them that are on.
     pub fn needed_by(&self, id: &str, enabled: &[String]) -> (Vec<String>, Vec<String>) {
         let needing: Vec<&ModEntry> = self.mods.iter().filter(|m| m.id() != id && m.info.manifest.depends.iter().any(|d| d == id)).collect();
-        let names = |list: &[&ModEntry]| list.iter().map(|m| m.info.manifest.name.clone()).collect::<Vec<_>>();
+        let names = |list: &[&ModEntry]| list.iter().map(|m| crate::supcom::mod_name(&m.info.manifest).to_string()).collect::<Vec<_>>();
         let on: Vec<&ModEntry> = needing.iter().copied().filter(|m| enabled.iter().any(|e| e == m.id())).collect();
         (names(&needing), names(&on))
     }
@@ -284,7 +296,7 @@ impl ModList {
 
     /// A load order's problem in the player's words (and language), the mods by their names.
     fn describe(&self, e: &ModError) -> String {
-        problem_words(e, &self.broken, &|id| self.get(id).map(|m| m.info.manifest.name.clone()))
+        problem_words(e, &self.broken, &|id| self.get(id).map(|m| crate::supcom::mod_name(&m.info.manifest).to_string()))
     }
 
     /// Dependencies of `id` that are installed but not enabled (candidates for a quick fix).

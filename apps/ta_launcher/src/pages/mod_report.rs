@@ -225,7 +225,7 @@ impl LauncherApp {
         let Some(id) = self.mod_validation.selected.clone() else { return };
         let entry = self.mods.get(&id);
         let reviewed = catalogue::get(&id);
-        let name = entry.map(|e| e.info.manifest.name.as_str())
+        let name = entry.map(|e| crate::supcom::mod_name(&e.info.manifest))
             .or_else(|| reviewed.map(|e| e.name)).unwrap_or(&id);
         let installed = entry.is_some();
         let status = self.mod_validation.status(&id);
@@ -508,7 +508,7 @@ fn holds(ui: &mut Ui, own: &Own) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // (Its files the checks read: a mod's music and pictures are not.)
-        let kinds = [(n("UNITS"), own.units), (n("WEAPONS"), own.weapons), (n("FEATURES"), own.features), (n("MAPS"), own.maps), (n("SOUNDS"), own.sounds), (n("FILES CHECKED"), own.files)];
+        let kinds = [(n("UNITS"), own.units), (n("WEAPONS"), own.weapons), (n("FEATURES"), own.features), (n("MAPS"), own.maps), (n("SOUNDS"), own.sounds), (n("LANGUAGES"), own.translations.len() as u64), (n("FILES CHECKED"), own.files)];
         for (label, count) in kinds.into_iter().filter(|&(label, count)| count > 0 || label == "FILES CHECKED") {
             let figure = widgets::galley(ui, RichText::new(grouped(count)).font(display(22.0)).color(TEXT_BRIGHT));
             let word = widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
@@ -521,6 +521,12 @@ fn holds(ui: &mut Ui, own: &Own) {
             painter.galley(pos2(rect.center().x - word.size().x / 2.0, rect.min.y + 6.0 + figure.size().y), word, STEEL);
         }
     });
+    // (Its translations of the game's text: how many strings each language has.)
+    if !own.translations.is_empty() {
+        let languages: Vec<String> = own.translations.iter().map(|each| format!("{} ({})", each.language, grouped(each.strings))).collect();
+        ui.add_space(2.0);
+        wrapped(ui, tf("Its translations of the game's text, strings by language: {languages}", &[("languages", &languages.join(", "))]), STEEL);
+    }
 }
 
 /// How TA Reborn plays what the mod uses of TA's later engines: each thing a lamp, PLAYED or
@@ -927,7 +933,8 @@ mod tests {
             engine: vec![used("engine.ai_lists", Support::Played, "Build lists for the computer players."), used("engine.ai_profiles", Support::Unused, "Files for TA's own computer players.")],
             ..Default::default()
         };
-        report.counts.own = Some(Own { files: 120, units: 40, maps: 3, ..Own::default() });
+        let translated = |language: &str, strings| ta_data::validation::Translated { language: language.into(), strings };
+        report.counts.own = Some(Own { files: 120, units: 40, maps: 3, translations: vec![translated("de", 1200), translated("pt-BR", 64)], ..Own::default() });
         let saved = |report: &ta_data::validation::Report| -> SavedReport { serde_json::from_value(serde_json::json!({
             "mod_id": "overview", "name": "Overview", "version": "1.0", "reborn_version": "2.1.0", "checked_unix": 1792790000u64,
             "scope": ["Original game", "overview"], "fingerprint": "test", "cache_version": 1, "report": report,
@@ -946,7 +953,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..3 { texts = frame(&current, Vec::new()); }
         let has = |texts: &[(String, egui::Rect)], words: &str| texts.iter().any(|(text, _)| text.contains(words));
-        for words in ["Errors to put right", "IN THIS MOD", "UNITS", "HOW TA REBORN PLAYS IT", "Build lists for the computer players.", "PLAYED", "NOT USED", "FIX FIRST", "ARMMLV Weapon1"] {
+        for words in ["Errors to put right", "IN THIS MOD", "UNITS", "LANGUAGES", "de (1,200), pt-BR (64)", "HOW TA REBORN PLAYS IT", "Build lists for the computer players.", "PLAYED", "NOT USED", "FIX FIRST", "ARMMLV Weapon1"] {
             assert!(has(&texts, words), "{words} is shown: {:?}", texts.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>());
         }
         assert!(!has(&texts, "A note."), "notes are not first to fix");

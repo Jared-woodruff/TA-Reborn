@@ -490,9 +490,10 @@ pub struct Entry {
 
 /// A scenario's words (its title, tagline, briefing, transmissions) as the player reads them,
 /// by its id: TA Reborn's own and the player's in the player's language, as far as it has them;
-/// a mod's as the mod gives them (in English).
+/// a mod's in it where the mods in play translate them (`ta_ui::i18n::td`: the mod's own
+/// `lang/<code>.toml`, or another's), else as the mod gives them.
 pub fn words<'a>(id: &str, text: &'a str) -> &'a str {
-    if ta_data::scenario::mod_of(id).is_some() { text } else { t(text) }
+    if ta_data::scenario::mod_of(id).is_some() { ta_ui::i18n::td(text) } else { t(text) }
 }
 
 /// Every scenario: the built-in ones, then the settings folder's (`scenarios/*.toml`), then the

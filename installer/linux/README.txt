@@ -58,6 +58,11 @@ User files normally live in ~/.config/ta-reborn (or $XDG_CONFIG_HOME/ta-reborn).
 System packages live in /opt/ta-reborn and should not be edited. Use the launcher's
 Mods and Maps pages to import user content instead.
 
+Making mods: ta-tools, beside the game, makes, checks, tries and packs them
+(ta-tools --help; docs/MODDING.md, "A first mod" and "Checking a mod"). The .deb and
+Arch packages put it on the PATH as ta-reborn-tools; in the portable archive (and
+once installed by install.sh) it is ./ta-tools in the program's folder.
+
 docs/ contains the project documentation; LICENSE.txt and THIRD-PARTY-NOTICES.txt
 contain licence information. The separate symbols archive is for crash diagnosis.
 Release binaries are built natively on Ubuntu 22.04 for the glibc baseline. The Arch

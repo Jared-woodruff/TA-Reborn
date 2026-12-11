@@ -13,7 +13,7 @@ use ta_formats::image::Palette;
 use ta_render::{Camera, DrawInstance, ModelId, Renderer, SpriteId, SpriteInstance};
 use ta_vfs::Vfs;
 
-use super::doc::{CELL_PX, MapDoc};
+use super::doc::{CELL_PX, MapDoc, MapProps};
 use super::history::Changes;
 
 /// How one feature type is drawn (as the game's feature view does).
@@ -54,7 +54,9 @@ pub struct View {
     burnt: Vec<bool>,
     /// Which terrain chunks were under water when the water surface was last built.
     wet: Option<Vec<bool>>,
+    /// The planet and the world drawn last (its seas are the planet's, its look the world's).
     planet: String,
+    world: String,
 }
 
 impl View {
@@ -76,6 +78,7 @@ impl View {
             burnt: Vec::new(),
             wet: None,
             planet: String::new(),
+            world: String::new(),
         };
         view.reload_terrain(renderer, doc, palette);
         view
@@ -84,15 +87,16 @@ impl View {
     /// Uploads the whole terrain again (and the water, the ground beyond the edges...).
     pub fn reload_terrain(&mut self, renderer: &mut Renderer, doc: &MapDoc, palette: &Palette) {
         renderer.load_map(&doc.tnt, palette);
-        self.set_world(renderer, &doc.props.planet);
+        self.set_world(renderer, &doc.props);
         self.wet = renderer.terrain.as_ref().and_then(|t| ta_render::water::wet_chunks(&t.field));
     }
 
-    fn set_world(&mut self, renderer: &mut Renderer, planet: &str) {
-        // (Its world's ground, look, grade and sky, as in a battle, not the last battle's; its
-        // tiles exactly as they are painted with; the sea of dark clouds beyond its edges, as a
-        // battle has, so the map's bounds are plain.)
-        renderer.set_ground_world(planet, false);
+    fn set_world(&mut self, renderer: &mut Renderer, props: &MapProps) {
+        let planet = props.planet.as_str();
+        // (Its world's ground, look, grade and sky, as in a battle, not the last battle's (the
+        // world it is drawn as, where it names one); its tiles exactly as they are painted with;
+        // the sea of dark clouds beyond its edges, as a battle has, so the map's bounds are plain.)
+        renderer.set_ground_world(props.drawn_as(), false);
         renderer.lighting.sky.beyond = ta_render::Beyond::Clouds;
         // Lava planets' seas are lava, acid planets' acid; elsewhere the painted art decides (as
         // in a battle).
@@ -105,12 +109,13 @@ impl View {
             _ => None,
         };
         self.planet = planet.to_owned();
+        self.world = props.drawn_as().to_owned();
     }
 
     /// Shows what an edit changed: heights and tiles in place, features again.
     pub fn push(&mut self, renderer: &mut Renderer, doc: &MapDoc, data: &GameData, vfs: &Arc<Vfs>, palette: &Palette, changes: &Changes) {
-        if changes.props && self.planet != doc.props.planet {
-            self.set_world(renderer, &doc.props.planet);
+        if changes.props && (self.planet != doc.props.planet || self.world != doc.props.drawn_as()) {
+            self.set_world(renderer, &doc.props);
         }
         let atlas_short = renderer.terrain.as_ref().is_none_or(|t| t.tile_count() < doc.tnt.tiles.len());
         if changes.sea_level || (changes.tiles.is_some() && atlas_short) {

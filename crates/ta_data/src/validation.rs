@@ -20,6 +20,8 @@ use crate::words::{en, enf, Fill, Words};
 mod abilities;
 mod content;
 mod logistics;
+mod looks;
+pub mod translations;
 
 /// Bumped whenever the checks change what they report, so cached reports are made again (5:
 /// WAV music not misplaced, a replaced definition's findings not the replacing mod's, a folder of
@@ -62,11 +64,19 @@ mod logistics;
 /// side data's both checked, a side add-on's passed over), build buttons as the game takes them
 /// (`attribs` 32 whatever their `commonattribs`, no tab), archives' names of Windows' letters
 /// read, and a GAF frame of more than 65,535 layers unreadable); 29: `arrive` among the sound keys
-/// the game plays; 30: a mod's scenarios (`scenario.*`), soundtracks (`soundtrack.*`, the files of
-/// a soundtrack's folder not misplaced) and mutator presets (`preset.*`), read as the game reads
-/// them, and told among how it plays the mod (`engine.scenarios`, `engine.soundtracks`,
-/// `engine.presets`); a mod of them alone not one with nothing to check).
-pub const SCHEMA_VERSION: u32 = 30;
+/// the game plays; 30: how units and maps are drawn, a unit's strategic icon (`IconType`, naming
+/// nothing there is: `unit.icon_type`), the mod's icon types (`gamedata/icontypes.tdf`: `icon.*`)
+/// and a map's atmosphere keys (`reborntime`, `rebornweather`, `rebornworld`: `map.atmosphere`);
+/// 31: a mod's translations of the game's data, `lang/<code>.toml` (`lang.*`:
+/// files that do not read, languages the game does not speak, translations that are no text or
+/// lose a placeholder, strings no text of the game matches), how many strings each language
+/// translates (`Own::translations`), and a mod of translations alone told so
+/// (`validation.translations_only`); 32: a mod's scenarios (`scenario.*`), soundtracks
+/// (`soundtrack.*`, the files of a soundtrack's folder not misplaced) and mutator presets
+/// (`preset.*`), read as the game reads them, and told among how it plays the mod
+/// (`engine.scenarios`, `engine.soundtracks`, `engine.presets`); a mod of them alone not one
+/// with nothing to check).
+pub const SCHEMA_VERSION: u32 = 32;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -230,6 +240,18 @@ pub struct Own {
     pub features: u64,
     pub maps: u64,
     pub sounds: u64,
+    /// Its translations of the game's data (`lang/<code>.toml`, [`translations`]): how many
+    /// strings each language that reads translates, by the languages' codes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<Translated>,
+}
+
+/// How many strings a mod translates into a language ([`Own::translations`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Translated {
+    /// The language's code, as the game names it (`de`, `pt-BR`).
+    pub language: String,
+    pub strings: u64,
 }
 
 /// How the game plays something a mod uses ([`EngineUse`]).
@@ -300,6 +322,10 @@ impl Report {
         let _ = writeln!(out, "Validator schema: {}\nStatus: {:?}\nComplete: {}", self.schema_version, self.status(), self.complete);
         if let Some(own) = &self.counts.own {
             let _ = writeln!(out, "This mod: {} files ({} not read); {} units, {} weapons, {} features, {} maps, {} sounds.", own.files, own.failed, own.units, own.weapons, own.features, own.maps, own.sounds);
+            if !own.translations.is_empty() {
+                let languages: Vec<String> = own.translations.iter().map(|t| format!("{} {}", t.language, t.strings)).collect();
+                let _ = writeln!(out, "Its translations (strings by language): {}.", languages.join(", "));
+            }
             let _ = writeln!(out, "Checked with what it plays over: {}/{} files ({} not read); {} units, {} weapons, {} features, {} maps, {} sounds.", self.counts.files_checked, self.counts.files_total, self.counts.files_failed, self.counts.units, self.counts.weapons, self.counts.features, self.counts.maps, self.counts.sounds);
         } else {
             let _ = writeln!(out, "Checked {}/{} files; {} parse/read failures; {} units, {} weapons, {} features, {} maps, {} sounds.", self.counts.files_checked, self.counts.files_total, self.counts.files_failed, self.counts.units, self.counts.weapons, self.counts.features, self.counts.maps, self.counts.sounds);
@@ -421,10 +447,15 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
         if !own.iter().any(|p| known(p)) {
             // Music, documents or pictures only: nothing of the game's data to check, and
             // nothing the mod changes in it. (Its scenarios, soundtracks and mutator presets are
-            // read all the same: a mod of them alone has something to check.)
+            // read all the same: a mod of them alone has something to check. Translations of it
+            // are checked on their own: `translations::check`.)
             if !content::any(&own) {
                 scan.report.empty = true;
-                scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
+                if own.iter().any(|p| p.starts_with("lang/") && p.ends_with(".toml")) {
+                    scan.note("validation.translations_only", "", Words::text(en("This mod holds translations of the game's text (its lang folder) and nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds. Its translations are checked on their own.")), en("Nothing to do if that is what the mod is."));
+                } else {
+                    scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
+                }
             }
             scan.content();
             // (What it brings that TA Reborn does not use is still told: a patch alone, an
@@ -628,6 +659,7 @@ fn describe(reference: &str) -> Words {
         "sounds" => enf("sound category {name} (gamedata/sound.tdf or a sound add-on)", [("name", upper())]),
         "soundset" => enf("sound set {name}", [("name", upper())]),
         "effect" => enf("effect {name} (effects/*.tdf)", [("name", upper())]),
+        "icon" => enf("icon type {name}", [("name", upper())]),
         "placed" => enf("unit or feature {name}", [("name", upper())]),
         "gaf" => match name.split_once('#') { Some((file, entry)) => enf("animation {entry} in {file}", [("entry", Fill::name(entry.to_ascii_uppercase())), ("file", Fill::name(file))]), None => Words::raw(name) },
         _ => Words::raw(reference),
@@ -1072,7 +1104,8 @@ enum Use { File(String), Record(String) }
 /// `script`: the unit's script as the game finds it (`UnitDef::script_path`); `builds`: it has
 /// build power (`WorkerTime`), which makes it a builder whatever its Builder flag, as the game
 /// has it; `takes_no_ground`: a mod's upgrade module (`UnitDef::takes_no_ground`).
-struct UnitFacts { name: String, object: String, script: String, builds: bool, upgrades_alone: bool, takes_no_ground: bool, weapons: [bool; crate::unit::MAX_WEAPONS], named_pieces: Vec<String> }
+/// `icon_type`: the strategic icon its `IconType` names (`looks.rs`).
+struct UnitFacts { name: String, object: String, script: String, builds: bool, upgrades_alone: bool, takes_no_ground: bool, weapons: [bool; crate::unit::MAX_WEAPONS], named_pieces: Vec<String>, icon_type: String }
 #[derive(Default)]
 struct Animation { frames: usize, size: AnimSize }
 
@@ -1247,7 +1280,7 @@ impl<'a> Scan<'a> {
         // copied; a mod's replacing the original game's is how mods change it, unless the
         // original's comes later: then the mod's is never used. (Sides are kept otherwise, each
         // under a key of its own: `text` reads the side data.)
-        if let Some((kind, _)) = key.split_once(':') && matches!(kind, "unit" | "weapon" | "feature" | "move" | "sounds") && let Some(old) = self.records.get(&key) {
+        if let Some((kind, _)) = key.split_once(':') && matches!(kind, "unit" | "weapon" | "feature" | "move" | "sounds" | "icon") && let Some(old) = self.records.get(&key) {
             let layer = |path: &str| self.vfs.origin(path).map_or(String::new(), |o| o.layer.clone());
             let (old_path, old_layer, new_layer) = (old.path.clone(), layer(&old.path), layer(&record.path));
             let what = describe(&key);
@@ -1611,7 +1644,7 @@ impl<'a> Scan<'a> {
             // drones are made.)
             let drone_pieces = unit.drones.iter().chain(unit.enhancements.iter().flat_map(|e| e.drones.iter())).map(|d| d.piece.clone());
             let named_pieces = unit.transport_slots.iter().map(|s| s.piece.clone()).chain(Some(unit.build_piece.clone())).chain(drone_pieces).filter(|p| !p.trim().is_empty()).collect();
-            let facts = UnitFacts { name: unit.name.clone(), object: unit.object.clone(), script, builds: unit.worker_time > 0.0, upgrades_alone, takes_no_ground: unit.takes_no_ground, weapons: unit.weapons.clone().map(|w| w.is_some_and(|w| !w.trim().is_empty())), named_pieces };
+            let facts = UnitFacts { name: unit.name.clone(), object: unit.object.clone(), script, builds: unit.worker_time > 0.0, upgrades_alone, takes_no_ground: unit.takes_no_ground, weapons: unit.weapons.clone().map(|w| w.is_some_and(|w| !w.trim().is_empty())), named_pieces, icon_type: unit.icon_type.clone() };
             self.record(key("unit", &unit.name), Record { path: path.into(), refs, unit: Some(facts) });
         } else if direct(path, "weapons", "tdf") {
             let own = self.own(path);
@@ -1672,6 +1705,9 @@ impl<'a> Scan<'a> {
                 self.record(key("feature", &f.name), Record { path: path.into(), refs, ..Default::default() });
                 if self.halted { break; }
             }
+        } else if path == crate::icon::ICON_TYPES {
+            // The mod's strategic icon types (TA Reborn's: `crate::icon`).
+            self.icon_types(path, doc);
         } else if path == "gamedata/moveinfo.tdf" {
             for s in &doc.sections {
                 if let Some(n) = s.get("name") {
@@ -1791,6 +1827,8 @@ impl<'a> Scan<'a> {
         } else if direct(path, "maps", "ota") {
             if doc.section("GlobalHeader").is_none() { self.issue(Severity::Warning, "map.header", path, Words::text(en("Missing [GlobalHeader]; this map has no usable metadata.")), en("Export a matching OTA with a GlobalHeader and the desired game-type schemas.")); }
             let map = crate::MapInfo::from_ota(doc);
+            // (How it is drawn: TA Reborn's own keys.)
+            self.map_atmosphere(path, doc);
             // (Without its terrain the game and the launcher leave the map out of their lists: its
             // description alone does no harm, a mod's for a map of a pack of its own, say.)
             let mut refs = vec![Reference::new("file", &format!("{}.tnt", path.trim_end_matches(".ota")), Words::text(en("Map terrain, without which the map is left out of the lists")), Severity::Warning)];
@@ -1969,6 +2007,9 @@ impl<'a> Scan<'a> {
             }
             if let Some(unit) = &record.unit {
                 self.unit_checks(record_key, &record.path, unit);
+                if !self.halted {
+                    self.unit_icon(record_key, &record.path, unit, &records);
+                }
             }
             if self.halted { break; }
         }
@@ -2355,7 +2396,7 @@ mod tests {
     /// A finding's words: their English is its message, and every text in them, and what to do,
     /// is one the languages' files collect (marked `en`, or `enf`'s first argument, here).
     fn assert_words(report: &Report) {
-        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/logistics.rs"), include_str!("words.rs")].concat();
+        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("words.rs")].concat();
         let marked = |text: &str| sources.contains(&format!("en(\"{text}\")")) || sources.contains(&format!("enf(\"{text}\""));
         for issue in &report.issues {
             assert_eq!(issue.words.english(), issue.message, "{}", issue.code);
@@ -2940,6 +2981,48 @@ mod tests {
         assert!(report.issues.iter().filter(|i| i.code.starts_with("effect.")).all(|i| i.path == "effects/fx.tdf" && i.severity == Severity::Warning), "{text}");
         // (An effect's file is where the game reads one: no misplaced file.)
         assert!(!report.issues.iter().any(|i| i.path == "effects/fx.tdf" && i.code.starts_with("packaging")), "{text}");
+    }
+
+    /// A unit's `IconType` names one of the mod's icon types or a shape the game draws, else is
+    /// told; the icon types are read as the game reads them, and what is wrong with one counts for
+    /// the mod where its units name it. Two of a name in the file: the later is used.
+    #[test]
+    fn a_mods_strategic_icons_are_checked() {
+        let f = Fixture::new(); f.valid("mod");
+        f.put("mod", "gamedata/icontypes.tdf", b"[artillery]{shape=hexagon;size=1.3;} [odd]{shape=blob;size=big;bitmap=icons/odd.tga;} [huge]{size=9;} [blank]{} [artillery]{shape=cross;}");
+        for (unit, icon) in [("ARTY", "Artillery"), ("ODDLY", "odd"), ("PLUS", "chevron"), ("LOST", "missile")] {
+            f.put("mod", &format!("units/{unit}.fbi"), format!("[UNITINFO]{{UnitName={unit};ObjectName=example;Side=ARM;IconType={icon};}}").as_bytes());
+        }
+        let report = validate_all(&f.vfs(&["mod"]));
+        let text = report.to_text();
+        let has = |code: &str, words: &str| report.issues.iter().any(|i| i.code == code && i.message.contains(words));
+        assert!(has("unit.icon_type", "LOST's IconType=missile is no icon type of the mod's (gamedata/icontypes.tdf) nor a shape the game draws"), "{text}");
+        assert!(!has("unit.icon_type", "ARTY") && !has("unit.icon_type", "PLUS") && !has("unit.icon_type", "ODDLY"), "a type of the mod's, a shape: {text}");
+        assert!(has("icon.shape", "Icon type odd's shape=blob is none the game draws"), "{text}");
+        assert!(has("icon.size", "Icon type odd's size=big is no number above 0") && has("icon.size", "Icon type huge's size=9 is held to 0.25 to 4"), "{text}");
+        assert!(report.issues.iter().any(|i| i.code == "icon.key" && i.severity == Severity::Info && i.message.contains("bitmap")), "{text}");
+        assert!(has("icon.empty", "Icon type blank gives neither a shape nor a size"), "{text}");
+        assert!(has("definition.duplicate", "icon type ARTILLERY is defined twice in this file"), "{text}");
+        assert!(report.issues.iter().filter(|i| i.code.starts_with("icon.")).all(|i| i.path == "gamedata/icontypes.tdf" && i.affects_status), "{text}");
+        assert!(!report.issues.iter().any(|i| i.path == "gamedata/icontypes.tdf" && i.code.starts_with("packaging")), "read where the game reads it: {text}");
+    }
+
+    /// A map's atmosphere keys are read as the game reads them: one that reads as none is told,
+    /// TA's own keys and good values not.
+    #[test]
+    fn a_maps_atmosphere_keys_are_checked() {
+        let f = Fixture::new();
+        let map = ta_formats::tnt::TntMap { width: 2, height: 2, sea_level: 0, tiles: vec![Box::new([0; 1024])], tile_map: vec![0], heights: vec![0; 4], features: vec![65535; 4], feature_names: Vec::new(), minimap: ta_formats::image::IndexedImage::new(1, 1, 0), flags: Vec::new() };
+        for name in ["good", "bad"] { f.put("mod", &format!("maps/{name}.tnt"), map.write().unwrap()); }
+        f.put("mod", "maps/good.ota", b"[GlobalHeader]{missionname=Good;planet=Green Planet;reborntime=21.5;rebornweather=Rain;rebornworld=ice;}");
+        f.put("mod", "maps/bad.ota", b"[GlobalHeader]{missionname=Bad;planet=Green Planet;reborntime=noon;rebornweather=snow;rebornworld=Mars;}");
+        let report = validate_all(&f.vfs(&["mod"]));
+        let text = report.to_text();
+        let told: Vec<&Issue> = report.issues.iter().filter(|i| i.code == "map.atmosphere").collect();
+        assert_eq!(told.len(), 3, "{text}");
+        assert!(told.iter().all(|i| i.path == "maps/bad.ota" && i.severity == Severity::Warning), "{text}");
+        let has = |words: &str| told.iter().any(|i| i.message.contains(words));
+        assert!(has("reborntime=noon is no time of day the game reads") && has("rebornweather=snow is no weather the game draws") && has("rebornworld=Mars is no world the game draws"), "{text}");
     }
 
     /// A weapon's explosion painted too big to decode at once (TA: Escalation's are up to

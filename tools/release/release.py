@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {
@@ -19,6 +21,8 @@ TARGETS = {
     'x86_64-unknown-linux-gnu': ('linux-x64', ('.tar.gz', '-ubuntu.deb', '-arch.pkg.tar.zst', '-symbols.tar.gz')),
     'aarch64-unknown-linux-gnu': ('linux-arm64', ('.tar.gz', '-ubuntu.deb', '-arch.pkg.tar.zst', '-symbols.tar.gz')),
 }
+# The programs every package ships: the launcher, the game and ta-tools (the modders' tools).
+PROGRAMS = ('ta-launcher', 'ta-reborn', 'ta-tools')
 
 
 def version(root=ROOT):
@@ -90,7 +94,46 @@ def validate_group(folder, ver, target):
     return {**listed, sums: digest(checked_file(folder, sums))}
 
 
+def program_entries(ver, target):
+    """What a target's portable package and its symbols must hold, by archive: every program, and
+    its symbols. (These are the archives the standard library reads; the setup, the disk image and
+    the distributions' packages are made from the same staged files, and checked as they are made.)"""
+    platform, _ = TARGETS[target]
+    prefix = f'TA-Reborn-{ver}-{platform}'
+    symbols = prefix + '-symbols'
+    if platform.startswith('windows'):
+        return {prefix + '.zip': [f'TA Reborn/{p}.exe' for p in PROGRAMS],
+                symbols + '.zip': [n for p in PROGRAMS for n in (f'{p}.exe', p.replace('-', '_') + '.pdb')]}
+    if platform.startswith('macos'):
+        return {prefix + '.zip': [f'TA Reborn.app/Contents/MacOS/{p}' for p in PROGRAMS],
+                symbols + '.tar.gz': [n for p in PROGRAMS for n in (f'{symbols}/{p}', f'{symbols}/{p}.dSYM/Contents/Resources/DWARF/{p}')]}
+    return {prefix + '.tar.gz': [f'{prefix}/{p}' for p in PROGRAMS],
+            symbols + '.tar.gz': [n for p in PROGRAMS for n in (f'{symbols}/{p}', f'{symbols}/{p}.debug')]}
+
+
+def archive_files(path):
+    """The names of the files in a ZIP or a gzipped tarball."""
+    try:
+        if path.name.endswith('.zip'):
+            with zipfile.ZipFile(path) as archive:
+                return {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+        with tarfile.open(path, 'r:gz') as archive:
+            return {member.name for member in archive if member.isfile()}
+    except (zipfile.BadZipFile, tarfile.TarError, EOFError) as error:
+        raise ValueError(f'{path.name} cannot be read: {error}') from error
+
+
+def check_programs(folder, ver, target):
+    """Refuses a target's files when its portable package or its symbols lack a program."""
+    for name, wanted in program_entries(ver, target).items():
+        held = archive_files(checked_file(folder, name))
+        missing = [entry for entry in wanted if entry not in held]
+        if missing:
+            raise ValueError(f'{name} lacks {", ".join(missing)}')
+
+
 def record(folder, ver, target, revision):
+    check_programs(folder, ver, target)
     hashes = validate_group(folder, ver, target)
     _, _, name = names(ver, target)
     data = dict(schema=1, version=ver, target=target, commit=revision, files=hashes)
@@ -117,6 +160,8 @@ def assemble(source, destination, ver, revision):
     files = validate_build_records(source, ver, revision)
     if {p.name for p in source.iterdir()} != set(files):
         raise ValueError('Input contains unexpected files or directories; refusing an ambiguous release')
+    for target in TARGETS:
+        check_programs(source, ver, target)
     destination.mkdir(parents=True)
     for name in files:
         shutil.copyfile(checked_file(source, name), destination / name)

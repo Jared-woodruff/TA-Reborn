@@ -12,7 +12,7 @@
 use egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2 as EVec2};
 use glam::Vec3;
 use ta_sim::UnitId;
-use ta_ui::i18n::{n, t, tf, upper};
+use ta_ui::i18n::{n, t, td, tf, upper};
 
 use crate::game::Game;
 
@@ -84,7 +84,7 @@ impl Reach {
 fn label(range: Range, weapons: &ta_sim::WeaponTypes) -> String {
     let name = |id: usize| {
         let w = weapons.get(id);
-        upper(if w.def.display_name.trim().is_empty() { &w.name } else { &w.def.display_name })
+        upper(if w.def.display_name.trim().is_empty() { &w.name } else { td(&w.def.display_name) })
     };
     let caption = range.reach.caption(range.radius);
     match range.reach {

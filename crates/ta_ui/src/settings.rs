@@ -1211,7 +1211,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     toggle_row(ui, rows, "HEAT HAZE", "Hot air shimmering over explosions, fires and lava", "distortion shimmer", &mut g.heat_haze);
     toggle_row(ui, rows, "WEATHER", "Snow on ice worlds, embers on lava, showers and lightning on green and water worlds, dust on deserts", "rain snow storm lightning", &mut g.weather);
     toggle_row(ui, rows, "INTRO ROOM", "TA's intro plays on an old monitor in a bedroom at night, as it did in 1997; off: full screen", "intro movie video crt monitor nostalgia cutscene", &mut g.intro_room);
-    setting_row(ui, rows, "TIME OF DAY", "TA's own light, dawn, dusk, a moonlit night, or a day and a night every twenty minutes of play (modern camera)", "night dusk dawn sunset sun moon stars cycle lighting", |ui| {
+    setting_row(ui, rows, "TIME OF DAY", "TA's own light (or the map's own time, where it names one), dawn, dusk, a moonlit night, or a day and a night every twenty minutes of play (modern camera)", "night dusk dawn sunset sun moon stars cycle lighting", |ui| {
         let options = [
             (TimeOfDay::TaDay, n("TA's day")),
             (TimeOfDay::Dawn, n("Dawn")),
@@ -1236,11 +1236,11 @@ fn sound(ui: &mut Ui, rows: &mut Rows, a: &mut Audio, soundtracks: &[String]) {
     // (The others' choices once one is installed, one by its name, several together and named
     // under them; before, said where Forged Alliance's comes from.)
     setting_row(ui, rows, "SOUNDTRACK", "Whose music plays in the menus and battles: Total Annihilation's, another soundtrack's (Supreme Commander: Forged Alliance's, made from your own copy, or a mod's), both, or by side (another's when you command a side it is for). TA's victory and defeat stay unless it has its own. A MENU THEME's own music joins the menus'.", "music soundtrack supreme commander forged alliance mods songs themes side faction", |ui| {
-        // (A soundtrack's name as its list gives it, not looked up among the interface's words: in
-        // capitals as English writes them, as a mod's name is shown.)
+        // (A soundtrack's name as the caller gives it, its list's or as the mods translate it, not
+        // looked up among the interface's words: in capitals, as a mod's name is shown.)
         let others = match soundtracks {
             [] => t("FORGED ALLIANCE").to_string(),
-            [one] => one.to_uppercase(),
+            [one] => crate::i18n::upper(one),
             _ => t("OTHERS").to_string(),
         };
         ui.add_enabled_ui(!soundtracks.is_empty(), |ui| {

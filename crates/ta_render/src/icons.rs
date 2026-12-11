@@ -25,6 +25,58 @@ pub enum IconShape {
     HollowSquare = 7,
     /// A circle's outline with a dot in it.
     HollowCircle = 8,
+    /// An upright cross (a plus).
+    Cross = 9,
+    /// A chevron pointing up the screen: two strokes meeting at the top.
+    Chevron = 10,
+    /// A regular octagon, flat on top.
+    Octagon = 11,
+    /// A bar across, about a third as tall as it is wide.
+    Bar = 12,
+}
+
+impl IconShape {
+    /// Every shape, in the order of their numbers.
+    pub const ALL: [IconShape; 13] = [
+        IconShape::Circle,
+        IconShape::Square,
+        IconShape::Triangle,
+        IconShape::Diamond,
+        IconShape::Star,
+        IconShape::Hexagon,
+        IconShape::Ring,
+        IconShape::HollowSquare,
+        IconShape::HollowCircle,
+        IconShape::Cross,
+        IconShape::Chevron,
+        IconShape::Octagon,
+        IconShape::Bar,
+    ];
+
+    /// The shape a mod's icon names (a unit's `IconType`, an icon type's `shape`: ta_data's
+    /// `icon::SHAPES`), case aside. The selection's ring is none of them.
+    pub fn named(name: &str) -> Option<IconShape> {
+        IconShape::ALL.into_iter().find(|s| s.name().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+    }
+
+    /// Its name for mods (none for the selection's ring).
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            IconShape::Circle => "circle",
+            IconShape::Square => "square",
+            IconShape::Triangle => "triangle",
+            IconShape::Diamond => "diamond",
+            IconShape::Star => "star",
+            IconShape::Hexagon => "hexagon",
+            IconShape::Ring => return None,
+            IconShape::HollowSquare => "hollowsquare",
+            IconShape::HollowCircle => "hollowcircle",
+            IconShape::Cross => "cross",
+            IconShape::Chevron => "chevron",
+            IconShape::Octagon => "octagon",
+            IconShape::Bar => "bar",
+        })
+    }
 }
 
 /// One icon.
@@ -166,5 +218,25 @@ impl IconRenderer {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..4, 0..self.count);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every shape is drawn by the shader (a case of its own: the default is the circle's), and
+    /// numbered in [`IconShape::ALL`]'s order, which the minimap's atlas lays its columns in.
+    #[test]
+    fn every_shape_has_its_own_case_in_the_shader() {
+        let shader = include_str!("shaders/icon.wgsl");
+        for (i, shape) in IconShape::ALL.into_iter().enumerate() {
+            assert_eq!(shape as usize, i, "{shape:?}");
+            if shape != IconShape::Circle {
+                assert!(shader.contains(&format!("case {i}u:")), "{shape:?} has no case in icon.wgsl");
+            }
+        }
+        assert_eq!(IconShape::named(" Chevron "), Some(IconShape::Chevron));
+        assert_eq!(IconShape::named("ring"), None, "the selection's ring is no unit's");
     }
 }

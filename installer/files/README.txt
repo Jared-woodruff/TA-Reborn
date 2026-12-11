@@ -83,6 +83,8 @@ What is installed
 
   ta-launcher.exe     The launcher: install detection, mods and settings.
   ta-reborn.exe   The game. The launcher starts it with --game-dir <your TA folder>.
+  ta-tools.exe        Tools for making mods, run from a terminal: ta-tools --help, and
+                      docs\MODDING.md ("A first mod", "Checking a mod").
   assets\             Engine resources (no original game assets).
   lang\               Interface languages (translation files).
   mods\               Mods for every user of this PC (see mods\README.txt).

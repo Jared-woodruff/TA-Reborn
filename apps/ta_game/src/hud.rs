@@ -12,7 +12,7 @@ use ta_vfs::Vfs;
 
 use crate::game::Game;
 use crate::hud_skin;
-use ta_ui::i18n::n;
+use ta_ui::i18n::{n, td};
 
 pub(crate) mod abilities;
 pub(crate) mod adjacency;
@@ -1520,9 +1520,9 @@ impl Hud {
                 let t = game.sim.unit_type(u);
                 let owner = game.sim.players.get(u.owner as usize);
                 let more = rest >= 1.0;
-                let mut lines = vec![(t.def.display_name.clone(), Color32::WHITE, 14.0)];
+                let mut lines = vec![(td(&t.def.display_name).to_string(), Color32::WHITE, 14.0)];
                 if more && !t.def.description.trim().is_empty() && !t.def.description.trim().eq_ignore_ascii_case(t.def.display_name.trim()) {
-                    lines.push((t.def.description.clone(), Color32::from_gray(170), 11.0));
+                    lines.push((td(&t.def.description).to_string(), Color32::from_gray(170), 11.0));
                 }
                 if game.team_markers {
                     let marker = crate::team_markers::player(game, u.owner);
@@ -1584,7 +1584,7 @@ impl Hud {
                 let feature = &game.sim.features[f];
                 let def = &game.sim.data.features[feature.def];
                 let left = (1.0 - feature.reclaimed.to_f32()).clamp(0.0, 1.0);
-                let name = if def.description.is_empty() { def.name.clone() } else { def.description.clone() };
+                let name = if def.description.is_empty() { def.name.clone() } else { td(&def.description).to_string() };
                 let mut lines = vec![(name, Color32::WHITE, 13.0)];
                 // (A wreck's metal alone, whatever its file gives: `Sim::reclaim_value`.)
                 let (metal_worth, energy_worth) = game.sim.reclaim_value(feature.def);
@@ -1599,7 +1599,7 @@ impl Hud {
                     lines.push((worth, pal().metal_bar, 11.0));
                 }
                 if let Some(t) = game.sim.wreck_type(f) {
-                    lines.push((ta_ui::i18n::tf("Can be resurrected as {unit}", &[("unit", &game.sim.types.get(t).def.display_name)]), Color32::from_rgb(150, 220, 150), 11.0));
+                    lines.push((ta_ui::i18n::tf("Can be resurrected as {unit}", &[("unit", &crate::chat::unit_label(&game.sim, t))]), Color32::from_rgb(150, 220, 150), 11.0));
                 }
                 hover_card(view, &painter, mouse, lines, None, Vec::new());
             }
@@ -2515,7 +2515,7 @@ pub(crate) fn players_panel(ctx: &egui::Context, game: &Game, offset: [f32; 2], 
                     let name = if game.team_markers { format!("{} {}", crate::team_markers::player(game, i).label(), game.player_label(i)) } else { game.player_label(i) };
                     let name = egui::RichText::new(name);
                     ui.label(if me { name.strong().color(pal().accent) } else { name.color(Color32::WHITE) });
-                    ui.label(p.side.as_str());
+                    ui.label(td(&p.side));
                     ui.label(format!("{}", p.team + 1));
                     if game.may_inspect(i) {
                         let e = &p.economy;
@@ -2559,7 +2559,7 @@ pub(crate) fn share_menu(ui: &mut egui::Ui, game: &Game) -> Option<Gift> {
     use ta_ui::i18n::{t, tf};
     let mut gift = None;
     for a in game.allies() {
-        let side = game.sim.players.get(a as usize).map_or("", |p| p.side.as_str()).to_string();
+        let side = game.sim.players.get(a as usize).map_or("", |p| td(&p.side)).to_string();
         ui.label(egui::RichText::new(format!("{} · {side}", game.player_label(a))).strong());
         ui.horizontal(|ui| {
             for (m, e) in [(100, 0), (500, 0), (0, 1000), (0, 5000)] {

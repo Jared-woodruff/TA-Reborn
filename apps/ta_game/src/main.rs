@@ -650,6 +650,8 @@ fn run() -> Result<()> {
             }
         }
     }
+    // (The mods' translations of the data, shown in the language picked.)
+    in_play.translate();
     app::run(args, mounted.vfs, in_play, config, profile)
 }
 

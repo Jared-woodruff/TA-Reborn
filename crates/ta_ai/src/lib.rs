@@ -22,7 +22,8 @@
 //! and metal makers, `army` the military, `air` the defence against the enemy's aircraft,
 //! `navy` the shipyard and the fleet, `transport` lifts over water and cliffs. Allies
 //! (`Sim::allied`) are never targets and are kept out of the line of fire; only our own units
-//! are commanded.
+//! are commanded. `soak` plays computer players against each other on the game's data and
+//! measures the battle (the soak test's, and `ta-tools soak`'s): a harness, no part of them.
 
 mod adjacency;
 mod air;
@@ -38,6 +39,7 @@ mod mobile;
 mod navy;
 mod projects;
 mod shields;
+pub mod soak;
 mod toggle;
 mod transport;
 mod upgrade;

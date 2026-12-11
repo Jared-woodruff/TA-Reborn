@@ -142,7 +142,7 @@ pub fn catalogue_matches(entry: &Entry, query: &str) -> bool {
 /// Whether an installed mod matches a search: its name, id, words, authors and tags.
 pub fn installed_matches(entry: &ModEntry, query: &str) -> bool {
     let manifest = &entry.info.manifest;
-    matches_words(query, [manifest.name.as_str(), crate::supcom::mod_name(manifest), manifest.id.as_str(), manifest.description.as_str(), t(&manifest.description)]
+    matches_words(query, [manifest.name.as_str(), crate::supcom::mod_name(manifest), manifest.id.as_str(), manifest.description.as_str(), crate::supcom::mod_description(manifest)]
         .into_iter().chain(manifest.authors.iter().map(String::as_str)).chain(manifest.tags.iter().map(String::as_str)))
 }
 
@@ -211,7 +211,8 @@ pub fn sort(items: &mut [Item], sort: Sort) {
             (None, None) => std::cmp::Ordering::Equal,
         }
     }
-    let name = |item: &Item| item.name.to_lowercase();
+    // (Names as shown, a mod's in the player's language: "Ä" among the A's.)
+    let name = |item: &Item| ta_ui::i18n::sort_key(&item.name);
     let date = |item: &Item| item.catalogue.map(|entry| entry.release().date).filter(|date| !date.is_empty());
     let bytes = |item: &Item| item.catalogue.and_then(|entry| entry.release().bytes);
     items.sort_by(|a, b| {
@@ -708,6 +709,7 @@ description = "Naval maps"
         let entry = ModEntry {
             info: ta_vfs::mods::ModInfo { manifest, path: "map-pack".into(), kind: ta_vfs::mods::ModKind::Directory },
             folder: 0,
+            gives_battle_nothing: false,
         };
         assert!(installed_matches(&entry, "builder naval"));
         assert!(installed_matches(&entry, "MAP-PACK"));

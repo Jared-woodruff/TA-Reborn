@@ -3,6 +3,47 @@
 ## Unreleased
 
 ### Added
+- A mod's units can choose their strategic icons. A unit's `IconType` (the Spring engine's key)
+  names one of the shapes the game draws, or an icon type the mod defines in
+  `gamedata/icontypes.tdf` with a `shape` and a `size` (a multiple of the unit's own icon). Four
+  shapes are new: a cross, a chevron, an octagon and a bar. The battlefield and the companion
+  screen's map draw them alike. Units without the key keep their icons. The mod check tells an
+  `IconType` naming nothing there is, and icon types the game reads otherwise than written.
+- A map can name its own time of day, weather and world in its OTA: `reborntime` (hours, or dawn,
+  day, dusk, night or cycle), `rebornweather` (clear, showers or rain the whole battle) and
+  `rebornworld` (the world it is drawn as, where that differs from its planet). The map's time is
+  taken at the TIME OF DAY setting's TA's day; a player's own Dawn, Dusk, Night or Day and night
+  wins. Scenarios' and staged scenes' own time and rain win over the map's. The map editor's MAP
+  PROPERTIES set all three, and the mod check reads their values.
+- Mods can translate the game's text: units' names and descriptions, weapons' names, features'
+  descriptions, sides' names, campaigns' titles, missions' names, planets and briefings, and the
+  mod's own name and description in the launcher. A mod's `lang/<code>.toml` gives them in the format of TA
+  Reborn's own language files, keyed by their English, whatever data they come from: a mod may
+  translate the original game's units too. They show at once in the language picked, and never
+  reach a battle's state: the simulation, multiplayer, saved games and replays read the English.
+  The mod check reads them (files that do not read, languages the game does not speak,
+  placeholders lost, strings that match no text) and counts the strings each language
+  translates, and `ta-tools i18n mod <folder>` writes a mod's template (docs/MODDING.md,
+  "Translations").
+- `ta-tools`, TA Reborn's tools for mod makers, comes with the game in every package: beside
+  `ta-reborn.exe` on Windows (the setup and the portable ZIP), beside the game in the Linux archive
+  and as `ta-reborn-tools` with the `.deb` and Arch packages, and inside the application on macOS
+  (`TA Reborn.app/Contents/MacOS/ta-tools`). It used to be built from the source. It plays the
+  copy of the game chosen in the launcher, and `ta-tools --help` lists the mod makers' commands
+  first (docs/MODDING.md, "Checking a mod").
+- `ta-tools mod new <folder>` makes a mod that plays at once: its `mod.toml`, a read-me, and an
+  example unit of its own, the Sprinter, a fast laser kbot on the Arm Kbot Lab's second page, with
+  its weapon, its button and its picture, each file commented. It uses the Peewee's model and
+  script from the player's own copy of the game.
+- `ta-tools mod pack <folder>` checks a mod as the launcher does, then packs it as
+  `<id>-<version>.zip` with what an install keeps (no sources, no programs). It installs the ZIP
+  in a scratch folder as the launcher does to prove it, and prints its size and SHA-256. It refuses
+  a mod with errors against it unless given `--force`.
+- `ta-tools soak` plays two computer players against each other with mods on, without a window
+  and as fast as the computer goes. It tells who won, each side's income, army and the
+  units it built, the units its menus offer that it never built, idle factories, shortages of
+  metal and energy, and script faults; its exit code says whether the battle went wrong or crashed
+  (docs/MODDING.md, "Testing in the game").
 - Mods can bring scenarios, soundtracks and mutator presets (docs/MODDING.md).
   - A mod's `scenarios/*.toml` are listed on the Scenarios page under the mod's name while the
     mod is on. Each is known by the mod's id and its own (`<mod id>/<id>`), so it never takes the
@@ -19,6 +60,18 @@
     with the file and the line: unknown units, sides, maps and keys, tracks that are missing or
     not a kind of sound the game plays, and mutators of no name or with values the tab does not
     offer.
+  - Their words translate as the game's data does: a mod's `lang/<code>.toml` gives a scenario's
+    title, tagline, briefing and transmissions, a preset's name and description and a
+    soundtrack's name in other languages, and `ta-tools i18n mod` writes them into its template.
+
+### Changed
+- A saved game or replay no longer needs a mod that gives a battle nothing: translations alone,
+  a menu theme, particle effects. Opening one made with such a mod, without it, asks nothing,
+  nor does opening one made without it with it on, in the game and in the launcher. When a
+  record's mods are put back, such mods stay on, as map packs do, unless they depend on a mod
+  that goes off.
+- Lists sorted by names shown in the player's language (the Units page, the mods' library) put
+  accented letters with their own: "Ä" among the A's.
 
 ## 1.1.3 — 2026-12-11
 

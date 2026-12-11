@@ -14,7 +14,7 @@
 use glam::Vec2;
 use ta_ai::Duty;
 use ta_sim::{Locomotion, Unit, UnitId};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 
 use crate::game::{CommandMode, Game, UnitInfo};
 use crate::input::Input;
@@ -817,7 +817,7 @@ fn type_entry(game: &Game, id: Id, ty: usize, builder: &ta_sim::UnitType) -> Ent
     let secs = if builder.worker_rate > ta_sim::Fx::ZERO { (k.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
     let mut hint = vec![label.clone()];
     if !k.def.description.trim().is_empty() {
-        hint.push(k.def.description.trim().to_string());
+        hint.push(td(k.def.description.trim()).to_string());
     }
     hint.push(tf(
         "Metal {metal}  ·  Energy {energy}  ·  Build time {time} ({duration})",

@@ -3,7 +3,9 @@
 //! what the mods of now make of a record's (`ta_config::records::mods`): what the saved games and
 //! replays page says of each, and what is asked as one is opened (the menu's prompt). Mods mount
 //! as the game starts, so a record's are turned on by starting again ([`restart`]); one not
-//! installed is got in the launcher ([`open_launcher_on`]).
+//! installed is got in the launcher ([`open_launcher_on`]). A mod that gives a battle nothing
+//! (translations, a menu theme: `ta_vfs::mods::gives_battle_nothing`) is named too, by the digest
+//! of nothing, and no record needs it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,9 @@ use ta_vfs::mods::ModInfo;
 #[derive(Clone, Default)]
 pub struct InPlay {
     mods: Arc<Vec<ModInfo>>,
+    /// Which of them give a battle nothing (`ta_vfs::mods::gives_battle_nothing`), known before
+    /// their digests are worked out ([`InPlay::gives_nothing`]).
+    nothing: Arc<Vec<bool>>,
     digests: Arc<OnceLock<Vec<([u8; 16], [u8; 16])>>>,
     worker: Arc<Mutex<Option<std::thread::JoinHandle<Vec<([u8; 16], [u8; 16])>>>>>,
     /// Their mutator presets, read from the game's files the first time asked for.
@@ -28,6 +33,8 @@ pub struct InPlay {
 
 impl InPlay {
     pub fn new(mods: Vec<ModInfo>) -> InPlay {
+        // (By their files' names, nothing read: a moment.)
+        let nothing = Arc::new(mods.iter().map(ta_vfs::mods::gives_battle_nothing).collect());
         let mods = Arc::new(mods);
         let list = mods.clone();
         let worker = if mods.is_empty() {
@@ -35,7 +42,7 @@ impl InPlay {
         } else {
             std::thread::Builder::new().name("mod digests".into()).spawn(move || digests(&list)).ok()
         };
-        InPlay { mods, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default() }
+        InPlay { mods, nothing, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default() }
     }
 
     /// The mods mounted, in load order (their manifests and folders).
@@ -47,6 +54,14 @@ impl InPlay {
     /// files they are mounted in: read once.
     pub fn presets(&self, vfs: &ta_vfs::Vfs) -> &[crate::menu::ModPreset] {
         self.presets.get_or_init(|| crate::menu::read_mod_presets(vfs, &self.mods))
+    }
+
+    /// Has the interface show the game's data in the player's language where these mods translate
+    /// it: their `lang/` folders, a later mod's word over an earlier's (`ta_ui::i18n::td`, at
+    /// display only: the simulation, records and multiplayer read the data as it is).
+    pub fn translate(&self) {
+        let folders = self.mods.iter().filter(|m| m.kind == ta_vfs::mods::ModKind::Directory).map(|m| m.path.clone()).collect();
+        ta_ui::i18n::set_data_sources(folders);
     }
 
     /// What a record made now keeps of them (waiting for their digests if they are not done).
@@ -77,6 +92,20 @@ impl InPlay {
             }
         }
         self.record()
+    }
+
+    /// Whether the mod `id` in play gives a battle nothing (translations, a menu theme): by its
+    /// files' names, known before its digest is worked out.
+    pub fn gives_nothing(&self, id: &str) -> bool {
+        self.mods.iter().zip(self.nothing.iter()).any(|(m, nothing)| *nothing && m.manifest.id == id)
+    }
+
+    /// What the mod `id` in play asks of the mods on with it: its manifest's `depends` and
+    /// `conflicts` (a record's mods put back keep a mod on only with them,
+    /// `ModCheck::load_order`; the mods kept on are among those in play). `None` for a mod not in
+    /// play.
+    pub fn ties(&self, id: &str) -> Option<ta_config::records::mods::Ties> {
+        self.mods.iter().find(|m| m.manifest.id == id).map(|m| ta_config::records::mods::Ties { depends: m.manifest.depends.clone(), conflicts: m.manifest.conflicts.clone() })
     }
 }
 
@@ -123,7 +152,7 @@ impl Verdict {
         Verdict {
             data: recorded == assets.expected_record_hash(version, setup),
             simulation: ta_config::records::simulation_compatible(version, metadata),
-            mods: mods.map(|mods| ta_config::records::mods::check_against(mods, &assets.mods.known(), installed, &assets.mods.earlier())),
+            mods: mods.map(|mods| ta_config::records::mods::check_against(mods, &assets.mods.known(), installed, &assets.mods.earlier()).knowing_what_gives_nothing(|id| assets.mods.gives_nothing(id))),
         }
     }
 
@@ -272,6 +301,90 @@ mod tests {
         assert!(record.iter().all(RecordMod::digest_known) && record[0].digest != record[1].digest);
         assert_eq!(in_play.known(), record);
         assert!(InPlay::default().record().is_empty(), "no mods: none named");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The mods in play give their ties by id: a record's mods put back keep translations that
+    /// depend on a gameplay mod only with it.
+    #[test]
+    fn the_mods_in_play_tell_what_they_depend_on() {
+        let root = std::env::temp_dir().join(format!("ta-record-ties-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut mods = Vec::new();
+        for (id, file, more) in [("gameplay", "units/tank.fbi", ""), ("translations", "lang/de.toml", "depends = [\"gameplay\"]\nconflicts = [\"rival\"]\n")] {
+            let folder = root.join(id);
+            std::fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
+            std::fs::write(folder.join(file), "[strings]\n").unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\n{more}")).unwrap();
+            mods.push(ta_vfs::mods::read_mod(&folder).unwrap().unwrap());
+        }
+        let in_play = InPlay::new(mods);
+        let ties = in_play.ties("translations").unwrap();
+        assert_eq!((ties.depends, ties.conflicts), (vec!["gameplay".to_string()], vec!["rival".to_string()]));
+        assert!(in_play.ties("elsewhere").is_none());
+        let on = in_play.record();
+        let without = ta_config::records::mods::check(&[], &on, &on);
+        assert!(without.load_order(|id| in_play.ties(id)).is_empty(), "made without mods: both off");
+        let with = ta_config::records::mods::check(&on[..1], &on, &on);
+        assert!(with.matches(), "the translations give nothing: nothing asked");
+        assert_eq!(with.load_order(|id| in_play.ties(id)), ["gameplay", "translations"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A record made with a mod of translations alone opens without it, nothing asked: its
+    /// battle's data is the same, and no mod it needs is missing (the mod is named by the digest
+    /// of nothing). A mod with a unit file as well as translations is still needed.
+    #[test]
+    fn a_record_made_with_translations_alone_opens_without_them() {
+        let root = std::env::temp_dir().join(format!("ta-record-nothing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        put("base/units/armcom.fbi", "[UNITINFO]{UnitName=ARMCOM;Name=Commander;}");
+        put("base/maps/battle.tnt", "terrain");
+        put("base/maps/battle.ota", "[GlobalHeader]{missionname=Battle;numplayers=2;}");
+        put("words/mod.toml", "id = \"words\"\nname = \"Words\"\nversion = \"1\"\n");
+        put("words/lang/de.toml", "[strings]\n\"Commander\" = \"Kommandant\"\n");
+        put("unit/mod.toml", "id = \"unit\"\nname = \"Unit\"\nversion = \"1\"\n");
+        put("unit/lang/de.toml", "[strings]\n\"Tank\" = \"Panzer\"\n");
+        put("unit/units/tank.fbi", "[UNITINFO]{UnitName=TANK;Name=Tank;}");
+        // (The game's data with these mods on, as the game mounts it.)
+        let assets = |ids: &[&str]| {
+            let mut vfs = ta_vfs::Vfs::new();
+            vfs.mount_mod_dir(&root.join("base"), "base").unwrap();
+            let mut mods = Vec::new();
+            for id in ids {
+                vfs.mount_mod_dir(&root.join(id), id).unwrap();
+                mods.push(ta_vfs::mods::read_mod(&root.join(id)).unwrap().unwrap());
+            }
+            let vfs = Arc::new(vfs);
+            let data = Arc::new(ta_data::GameData::load(&vfs));
+            let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+            let compatibility = ta_data::Compatibility::load(&vfs);
+            let maps = crate::setup::MapEntry::catalogue(&vfs);
+            crate::setup::Assets { vfs, data, types, maps: maps.clone(), selectable_maps: maps, campaigns: Vec::new(), data_hash: compatibility.global(), compatibility, mods: InPlay::new(mods) }
+        };
+        let setup = crate::setup::GameSetup { map: "battle".into(), players: Vec::new(), local_player: None, seed: 1, mission: None, rules: Default::default(), conquest: None, scenario: None };
+        let without = assets(&[]);
+        let words = assets(&["words"]);
+        assert!(words.mods.gives_nothing("words"), "known at once");
+        assert_eq!(words.mods.record()[0].digest, ta_config::records::mods::GIVES_NOTHING, "the digest of nothing");
+        for (id, with) in [("words", words), ("unit", assets(&["unit"]))] {
+            // Recorded with it, opened without it (nor installed).
+            let recorded = with.mods.record();
+            let verdict = Verdict::of(ta_config::RECORD_VERSION, None, with.record_data_hash(&setup), &setup, Some(&recorded), &without, &[]);
+            let check = verdict.mods.clone().expect("a record naming its mods");
+            let opens = id == "words";
+            assert_eq!(verdict.opens(), opens, "{id}: the battle's data without it");
+            assert_eq!(check.matches(), opens, "{id}: {check:?}");
+            assert_eq!(check.missing().count(), usize::from(!opens), "{id}: needed or not");
+            // Recorded without it, opened with it on.
+            let verdict = Verdict::of(ta_config::RECORD_VERSION, None, without.record_data_hash(&setup), &setup, Some(&[]), &with, &with.mods.record());
+            assert_eq!(verdict.opens() && verdict.mods.as_ref().unwrap().matches(), opens, "{id} on: {:?}", verdict.mods);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -6,7 +6,7 @@ use ta_data::map::Origin;
 use ta_data::{GameData, MapInfo};
 use ta_render::Renderer;
 use ta_sim::UnitTypes;
-use ta_ui::i18n::n;
+use ta_ui::i18n::{n, td};
 use ta_vfs::Vfs;
 
 /// Everything that does not change between matches.
@@ -112,10 +112,10 @@ pub fn side_choices(data: &ta_data::GameData) -> Vec<SideChoice> {
         // (The name alone only for the data's first side of that name, offered or not: that is
         // the side `resolve_side` finds by the name.)
         if data.sides.iter().position(|o| o.name == s.name) != Some(i) {
-            let commander = data.unit(&s.commander).map_or(s.commander.clone(), |u| u.display_name.clone());
-            out.push(SideChoice { key: format!("{}#{i}", s.name), label: format!("{} ({commander})", s.name) });
+            let commander = data.unit(&s.commander).map_or(s.commander.clone(), |u| td(&u.display_name).to_string());
+            out.push(SideChoice { key: format!("{}#{i}", s.name), label: format!("{} ({commander})", td(&s.name)) });
         } else {
-            out.push(SideChoice { key: s.name.clone(), label: s.name.clone() });
+            out.push(SideChoice { key: s.name.clone(), label: td(&s.name).to_string() });
         }
     }
     if out.is_empty() {

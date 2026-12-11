@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 
 use egui::emath::TSTransform;
 use egui::{Align2, Color32, CornerRadius, Id, Order, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
-use ta_ui::i18n::{n, t, tf, upper};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -490,7 +490,7 @@ fn verdict(game: &Game, outcome: Outcome) -> Option<String> {
         return None;
     }
     if let Some(m) = game.mission.as_ref().filter(|m| !m.name.is_empty()) {
-        return Some(crate::campaign::strip_number(&m.name).to_string());
+        return Some(crate::campaign::mission_title(&m.name));
     }
     let sim = &game.sim;
     let me = game.local_player;
@@ -650,12 +650,12 @@ fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<Uni
                     p.paint(ui.painter(), rect, Color32::WHITE);
                     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Outside);
                 }
-                None => crate::encyclopaedia::no_picture(ui.painter(), rect, &ty.def.display_name),
+                None => crate::encyclopaedia::no_picture(ui.painter(), rect, td(&ty.def.display_name)),
             }
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = if compact { 1.0 } else { 3.0 };
-                ui.add(egui::Label::new(RichText::new(&ty.def.display_name).font(strong(if compact { 15.0 } else { 17.0 })).color(TEXT_BRIGHT)).wrap());
+                ui.add(egui::Label::new(RichText::new(td(&ty.def.display_name)).font(strong(if compact { 15.0 } else { 17.0 })).color(TEXT_BRIGHT)).wrap());
                 let kills = if best.kills == 1 { t("1 kill").to_string() } else { tf("{n} kills", &[("n", &best.kills)]) };
                 ui.label(RichText::new(kills).font(strong(if compact { 13.5 } else { 15.0 })).color(AMBER_BRIGHT));
                 let fate = if best.alive { t("Still standing") } else { t("Destroyed in the battle") };

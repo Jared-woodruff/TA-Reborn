@@ -18,7 +18,7 @@ marker="$dest/.ta-reborn-install"
 [[ ! -L "$dest" && ! -L "$apps" && ! -L "$entry" && ! -L "$game_entry" && ! -L "$marker" ]] || { echo 'Refusing a linked install or menu destination.' >&2; exit 1; }
 [[ "$(realpath -m -- "$dest")" == "$data/ta-reborn" ]] || { echo 'Unsafe install destination.' >&2; exit 1; }
 [[ $# -eq 0 || ( $# -eq 1 && "$1" == --uninstall ) ]] || { echo 'Usage: ./install.sh [--uninstall]' >&2; exit 1; }
-items=(ta-launcher ta-reborn assets lang docs README.txt LICENSE.txt THIRD-PARTY-NOTICES.txt build-info.json ta-reborn.png install.sh)
+items=(ta-launcher ta-reborn ta-tools assets lang docs README.txt LICENSE.txt THIRD-PARTY-NOTICES.txt build-info.json ta-reborn.png install.sh)
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     [[ -f "$marker" && "$(cat -- "$marker")" == TA_REBORN_PER_USER_INSTALL_V1 ]] || {
@@ -51,7 +51,7 @@ for item in "${items[@]}"; do
 done
 for item in "${items[@]}"; do cp -R -- "$here/$item" "$dest/"; done
 printf '%s\n' TA_REBORN_PER_USER_INSTALL_V1 > "$marker"
-chmod +x -- "$dest/ta-launcher" "$dest/ta-reborn" "$dest/install.sh"
+chmod +x -- "$dest/ta-launcher" "$dest/ta-reborn" "$dest/ta-tools" "$dest/install.sh"
 # A path for a desktop entry's Exec, quoted and escaped as the specification asks.
 exec_path() {
     local path="$1"
@@ -88,3 +88,4 @@ X-TA-Reborn-Managed=true
 EOF
 echo "Installed to $dest. Start TA Reborn from the applications menu."
 echo 'Select your existing Total Annihilation data folder in the launcher.'
+echo "The tools for making mods: $dest/ta-tools --help"

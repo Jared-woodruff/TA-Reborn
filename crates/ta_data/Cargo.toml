@@ -18,7 +18,8 @@ image.workspace = true
 gif.workspace = true
 skrifa.workspace = true
 serde.workspace = true
-# Scenarios', soundtracks' and mutator presets' files (`scenario`, `soundtrack`, `mutators`).
+# Scenarios', soundtracks' and mutator presets' files (`scenario`, `soundtrack`, `mutators`),
+# and mods' translations of the game's data (`lang`), in the interface's language files' format.
 toml.workspace = true
 
 [dev-dependencies]

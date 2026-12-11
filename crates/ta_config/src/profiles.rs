@@ -1502,6 +1502,18 @@ pub fn initialize(root: PathBuf, requested_id: Option<&str>) -> io::Result<Optio
     Ok(profile)
 }
 
+/// The settings file read for the player chosen in the launcher, found without changing
+/// anything: beside `shared` (the shared settings file, [`crate::config_path`]'s unless another
+/// is named), the active profile's, else `shared` itself. The launcher reads its window and
+/// language from it as it starts; `ta-tools` the game folder chosen in it.
+pub fn active_config_path(shared: &Path) -> PathBuf {
+    shared.parent().and_then(|root| {
+        let store = ProfileStore::open(root).ok()?;
+        let active = store.active().ok()??;
+        store.config_path(&active.id).ok()
+    }).unwrap_or_else(|| shared.to_path_buf())
+}
+
 /// Explicitly switch the local UI's pinned identity. Games call this before a match.
 pub fn pin(root: PathBuf, id: &str) -> io::Result<Profile> {
     let store = ProfileStore::open(root.clone())?;
@@ -1743,6 +1755,39 @@ mod tests {
     }
     impl Drop for TestRoot { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
     fn create(store: &ProfileStore, name: &str) -> Profile { store.create(name, Allegiance::Arm, None, &Config::default()).unwrap() }
+
+    /// Every file under `dir`, with its size and when it last changed.
+    fn files(dir: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() { out.extend(files(&path)); continue; }
+            let metadata = entry.metadata().unwrap();
+            out.push((path, metadata.len(), metadata.modified().ok()));
+        }
+        out.sort();
+        out
+    }
+
+    /// The settings of the player chosen in the launcher: the active profile's beside the shared
+    /// file, else the shared file itself (no profile yet, or a selection that does not read).
+    /// Finding them writes nothing.
+    #[test]
+    fn the_chosen_players_settings_are_found_without_writing() {
+        let root = TestRoot::new();
+        let shared = root.0.join("settings.toml");
+        assert_eq!(active_config_path(&shared), shared, "no profile yet");
+        let store = root.store();
+        let alex = create(&store, "Alex");
+        create(&store, "Sam");
+        store.select(&alex.id).unwrap();
+        let before = files(&root.0);
+        assert_eq!(active_config_path(&shared), store.config_path(&alex.id).unwrap());
+        assert_eq!(files(&root.0), before, "nothing written");
+        fs::write(root.0.join("profiles.toml"), "version = [").unwrap();
+        assert_eq!(active_config_path(&shared), shared, "a selection that does not read");
+        assert_eq!(active_config_path(Path::new("settings.toml")), Path::new("settings.toml"), "no folder to look in");
+    }
 
     #[test]
     fn profiles_isolate_settings_history_and_selection() {

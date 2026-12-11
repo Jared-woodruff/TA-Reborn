@@ -140,10 +140,10 @@ try {
     foreach ($triple in 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc') {
         $info = Get-WindowsTarget $triple
         $release = Join-Path $target "$triple/release"
-        foreach ($exe in 'ta-reborn.exe', 'ta-launcher.exe') { Write-FixturePe (Join-Path $release $exe) $info.Machine }
+        foreach ($exe in 'ta-reborn.exe', 'ta-launcher.exe', 'ta-tools.exe') { Write-FixturePe (Join-Path $release $exe) $info.Machine }
         $crt = Join-Path $redist "$($info.Arch)/Microsoft.VC143.CRT"
         Write-FixturePe (Join-Path $crt 'vcruntime140.dll') $info.Machine @('kernel32.dll')
-        foreach ($pdb in 'ta_reborn.pdb', 'ta_launcher.pdb') { [IO.File]::WriteAllText((Join-Path $release $pdb), 'fixture symbols') }
+        foreach ($pdb in 'ta_reborn.pdb', 'ta_launcher.pdb', 'ta_tools.pdb') { [IO.File]::WriteAllText((Join-Path $release $pdb), 'fixture symbols') }
         $log = Join-Path $case "$($info.Arch)-package.log"
         & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fixture 'installer/build_installer.ps1') -SkipBuild -Target $triple -TargetDir $target -DistDir $dist -HostTools $stub -VCRedistDir $redist @dxcArgs *> $log
         Expect ($LASTEXITCODE -eq 0) "Packaging $triple failed; see $log"
@@ -170,6 +170,7 @@ try {
         $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dist "$prefix.zip"))
         try {
             Expect ($null -ne $zip.GetEntry('TA Reborn/ta-launcher.exe')) 'Portable root folder or path separators are wrong.'
+            Expect ($null -ne $zip.GetEntry('TA Reborn/ta-tools.exe')) 'The modders'' tools (ta-tools.exe) are missing from the portable package.'
             Expect ($null -ne $zip.GetEntry('TA Reborn/vcruntime140.dll')) 'Required app-local Microsoft runtime is missing.'
             Expect ($null -ne $zip.GetEntry('TA Reborn/MICROSOFT-RUNTIME-NOTICE.txt')) 'Microsoft runtime notice is missing.'
             Expect ($null -ne $zip.GetEntry('TA Reborn/dxcompiler.dll')) 'The DirectX Shader Compiler is missing from the portable package.'
@@ -177,9 +178,16 @@ try {
             Expect ((Get-FileHash -LiteralPath (Join-Path $stage 'vcruntime140.dll')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $crt 'vcruntime140.dll')).Hash) 'Runtime DLL was modified.'
             Expect (@($zip.Entries | Where-Object { $_.FullName.Contains('\') }).Count -eq 0) 'ZIP contains Windows path separators.'
         } finally { $zip.Dispose() }
+        $symbolsZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dist "$prefix-symbols.zip"))
+        try {
+            foreach ($name in 'ta-reborn.exe', 'ta_reborn.pdb', 'ta-launcher.exe', 'ta_launcher.pdb', 'ta-tools.exe', 'ta_tools.pdb', 'BUILD.txt') {
+                Expect ($null -ne $symbolsZip.GetEntry($name)) "The symbols package lacks $name."
+            }
+        } finally { $symbolsZip.Dispose() }
         $preprocessed = @(& $Makensis /PPO /DAPP_VERSION=0.0.0 "/DAPP_ARCH=$($info.Arch)" "/DSTAGE_DIR=$stage" (Join-Path $fixture 'installer/ta_reborn.nsi')) -join "`n"
         Expect ($LASTEXITCODE -eq 0) 'Could not inspect compiled uninstall commands.'
         Expect ($preprocessed -match 'Delete "\$INSTDIR\\vcruntime140\.dll"') 'Uninstaller does not remove its bundled runtime.'
+        Expect ($preprocessed -match 'Delete "\$INSTDIR\\ta-tools\.exe"') 'Uninstaller does not remove ta-tools.exe.'
         Expect ($preprocessed -notmatch 'Delete "\$INSTDIR\\msvcp140\.dll"') 'Uninstaller removes a runtime it did not install.'
         Expect ($preprocessed -match 'Delete "\$INSTDIR\\dxcompiler\.dll"') 'Uninstaller does not remove the DirectX Shader Compiler.'
         Expect ($preprocessed -match 'Delete "\$INSTDIR\\DXC-NOTICE\.txt"') 'Uninstaller does not remove the DXC notice.'
@@ -279,7 +287,7 @@ try {
     Expect-Failure { Reset-PackageDirectory $cleanupRoot $case } 'linked'
     Expect (Test-Path -LiteralPath (Join-Path $protected 'keep.txt')) 'Linked cleanup deleted outside content.'
 } finally { [IO.Directory]::Delete($link) }
-Write-Output "PASS: x64/ARM64 packaging, app-local runtime dependency closure/notices/architecture/version/uninstall checks, the DirectX Shader Compiler (pinned SHA-256, architecture, notice, uninstall), target notices, three-file checksums, ZIP paths, PE rejection, original-archive rejection, NSIS host rejection and safe cleanup. Fixtures: $case"
+Write-Output "PASS: x64/ARM64 packaging (the game, the launcher and ta-tools, with their symbols), app-local runtime dependency closure/notices/architecture/version/uninstall checks, the DirectX Shader Compiler (pinned SHA-256, architecture, notice, uninstall), target notices, three-file checksums, ZIP paths, PE rejection, original-archive rejection, NSIS host rejection and safe cleanup. Fixtures: $case"
 # The expected-failure cases deliberately leave a nonzero native LASTEXITCODE.
 # Report the suite's asserted outcome explicitly, including when ARM64 skips the
 # final x64-only host-rejection check and GitHub's pwsh wrapper reads that variable.

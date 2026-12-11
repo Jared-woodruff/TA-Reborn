@@ -115,10 +115,10 @@ pub fn fa_tracks(source: &dyn ta_audio::SoundSource) -> Vec<FaTrack> {
     read_soundtracks(source).into_iter().find(|s| s.folder == "supcom").map_or_else(Vec::new, |s| s.tracks)
 }
 
-/// A soundtrack's name as the player reads it (the jukebox, SOUNDTRACK): as its list gives it, in
-/// English (a mod's own words).
+/// A soundtrack's name as the player reads it (the jukebox, SOUNDTRACK): in the player's language
+/// where the mods in play translate it (`ta_ui::i18n::td`), else as its list gives it.
 pub fn soundtrack_name(soundtrack: &Soundtrack) -> &str {
-    &soundtrack.name
+    ta_ui::i18n::td(&soundtrack.name)
 }
 
 /// Whether a music file is in a folder of `music/`: a soundtrack's or a menu theme's, not TA's.
@@ -935,10 +935,11 @@ impl GameAudio {
         self.soundtracks.iter().filter(|s| !s.replaces_ta && !s.tracks.is_empty()).map(|s| soundtrack_name(s).to_string()).collect()
     }
 
-    /// The soundtracks beside TA's music for the jukebox, a list each: its name (in capitals, as
-    /// English writes them, as a mod's name is shown) and its files, every track (its films' too).
+    /// The soundtracks beside TA's music for the jukebox, a list each: its name (in capitals, as a
+    /// mod's name is shown, as the player's language writes them) and its files, every track (its
+    /// films' too).
     pub fn jukebox_soundtracks(&self) -> Vec<(String, Vec<String>)> {
-        self.soundtracks.iter().filter(|s| !s.tracks.is_empty()).map(|s| (soundtrack_name(s).to_uppercase(), s.tracks.iter().map(|t| t.file.clone()).collect())).collect()
+        self.soundtracks.iter().filter(|s| !s.tracks.is_empty()).map(|s| (ta_ui::i18n::upper(soundtrack_name(s)), s.tracks.iter().map(|t| t.file.clone()).collect())).collect()
     }
 
     /// The screen's music again, after the jukebox stopped it (a battle's at peace).

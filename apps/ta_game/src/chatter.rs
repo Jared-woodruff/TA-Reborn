@@ -12,7 +12,7 @@
 //! so turned on again they take it up from there, with no greeting come too late.
 
 use ta_sim::{Locomotion, Sim, SimEvent};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 
 use crate::chat::ChatLine;
 use crate::rivals::{Rival, Rivals};
@@ -616,7 +616,7 @@ impl Chatter {
                 let killer_owner = killer.and_then(|k| sim.unit(k)).map(|u| u.owner);
                 let building = t.locomotion == Locomotion::Static && t.cost_metal.to_f32() >= 150.0;
                 let cost = t.cost_metal.to_f32();
-                let name = || vec![("unit", t.def.display_name.clone())];
+                let name = || vec![("unit", td(&t.def.display_name).to_string())];
                 // Experimentals, theirs and the player's: always worth a word.
                 if cost >= EXPERIMENTAL && !t.def.is_commander {
                     if let Some(v) = voice_of(*owner, &self.voices).filter(|_| killer_owner == Some(self.human)) {
@@ -673,7 +673,7 @@ impl Chatter {
                     return;
                 }
                 let Some(owner) = sim.unit(*id).map(|u| u.owner) else { return };
-                let name = t.def.display_name.clone();
+                let name = td(&t.def.display_name).to_string();
                 if let Some(v) = voice_of(owner, &self.voices) {
                     if !self.voices[v].experimentals.contains(type_id) {
                         self.voices[v].experimentals.push(*type_id);
@@ -705,7 +705,7 @@ impl Chatter {
                     && let Some(u) = sim.unit(*id)
                     && self.may_remark(v, Moment::Captured, now)
                 {
-                    let name = sim.unit_type(u).def.display_name.clone();
+                    let name = td(&sim.unit_type(u).def.display_name).to_string();
                     self.speak_with(v, Moment::Captured, now, 1.0, vec![("unit", name)]);
                 }
             }

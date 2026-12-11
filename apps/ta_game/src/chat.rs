@@ -4,7 +4,7 @@
 
 use glam::Vec3;
 use ta_sim::{Cheat, Command, Sim};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 
 use crate::game::{ALLY_PREFIX, Game, fx_vec};
 
@@ -517,14 +517,15 @@ Cheat codes: {codes}", &[("commands", &COMMANDS), ("codes", &CODES)]);
     }
 }
 
-/// A unit type as players know it: its name, else its key.
+/// A unit type as players know it: its name (in their language, where a mod translates it), else
+/// its key.
 pub fn unit_label(sim: &Sim, type_id: usize) -> String {
     let t = sim.types.get(type_id);
-    if t.def.display_name.trim().is_empty() { t.name.clone() } else { t.def.display_name.trim().to_string() }
+    if t.def.display_name.trim().is_empty() { t.name.clone() } else { td(t.def.display_name.trim()).trim().to_string() }
 }
 
-/// Unit types matching a search, best first: by key or name, whole, then the start of a
-/// word, then anywhere (the description counts last); among equals by name.
+/// Unit types matching a search, best first: by key or name (as shown, or in English), whole,
+/// then the start of a word, then anywhere (the description counts last); among equals by name.
 pub fn find_unit_types(sim: &Sim, query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     let mut found: Vec<(u8, String, usize)> = sim
@@ -533,21 +534,24 @@ pub fn find_unit_types(sim: &Sim, query: &str) -> Vec<usize> {
         .iter()
         .filter_map(|ty| {
             let key = ty.name.to_lowercase();
-            let name = ty.def.display_name.trim().to_lowercase();
+            let name = td(ty.def.display_name.trim()).trim().to_lowercase();
+            let english = ty.def.display_name.trim().to_lowercase();
+            let names = [name.as_str(), english.as_str()];
+            let described = |text: &str| text.to_lowercase().contains(&q);
             let rank = if q.is_empty() {
                 3
-            } else if key == q || name == q {
+            } else if key == q || names.contains(&q.as_str()) {
                 0
-            } else if name.starts_with(&q) || key.starts_with(&q) || name.split_whitespace().any(|w| w.starts_with(&q)) {
+            } else if key.starts_with(&q) || names.iter().any(|n| n.starts_with(&q) || n.split_whitespace().any(|w| w.starts_with(&q))) {
                 1
-            } else if name.contains(&q) || key.contains(&q) {
+            } else if key.contains(&q) || names.iter().any(|n| n.contains(&q)) {
                 2
-            } else if ty.def.description.to_lowercase().contains(&q) {
+            } else if described(&ty.def.description) || described(td(&ty.def.description)) {
                 3
             } else {
                 return None;
             };
-            let sort = if name.is_empty() { key } else { name };
+            let sort = if name.is_empty() { key } else { ta_ui::i18n::sort_key(&name) };
             Some((rank, sort, ty.id))
         })
         .collect();

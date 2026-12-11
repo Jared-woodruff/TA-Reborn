@@ -1,6 +1,6 @@
 [package]
 name = "ta_tools"
-description = "Developer CLI for inspecting and converting Total Annihilation data"
+description = "TA Reborn's tools for mod makers (make, check, try and pack mods) and its developers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -32,7 +32,11 @@ image.workspace = true
 rayon.workspace = true
 # The map generator's tile grouping.
 rustc-hash.workspace = true
-
-[dev-dependencies]
-# The built-in maps judged by the game's own rules (`mapgen::qa`).
+# `soak`: computer players against each other on the game's data, mods mounted.
+ta_ai.workspace = true
 ta_sim.workspace = true
+# `soak --json`.
+serde.workspace = true
+# `mod pack`: the ZIP's entries compressed, and the package's SHA-256.
+flate2.workspace = true
+sha2.workspace = true

@@ -156,8 +156,8 @@ impl LauncherApp {
                 found.push((Found { kind: crate::app::page_label(page), name, detail: String::new() }, Place::Library(page)));
             }
         };
-        let mut mods: Vec<(String, String, Place)> = self.mods.mods.iter().filter(|m| matches(&[&m.info.manifest.name, m.id()]))
-            .map(|m| (m.info.manifest.name.clone(), String::new(), Place::Mod(m.id().to_string()))).collect();
+        let mut mods: Vec<(String, String, Place)> = self.mods.mods.iter().filter(|m| matches(&[&m.info.manifest.name, crate::supcom::mod_name(&m.info.manifest), m.id()]))
+            .map(|m| (crate::supcom::mod_name(&m.info.manifest).to_string(), String::new(), Place::Mod(m.id().to_string()))).collect();
         mods.extend(crate::catalogue::MODS.iter().filter(|entry| self.mods.get(entry.id).is_none() && matches(&[entry.name, entry.id]))
             .map(|entry| (entry.name.to_string(), String::new(), Place::Mod(entry.id.to_string()))));
         library(&mut found, n("MOD"), Page::Mods, mods);

@@ -473,6 +473,19 @@ impl Vfs {
         out
     }
 
+    /// The layers mounted (`base`, `reborn`, each mod's), each once, in the order they were
+    /// mounted: with [`Vfs::layer_list`], every layer's files of a kind, those a later layer's
+    /// hide too.
+    pub fn layers(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for source in &self.sources {
+            if !out.contains(&source.info.layer.as_str()) {
+                out.push(&source.info.layer);
+            }
+        }
+        out
+    }
+
     /// Reads the file at `path` as the layer `layer` has it, whether a later layer's file of the
     /// same path hides it or not (see [`Vfs::layer_list`]).
     pub fn read_layer(&self, layer: &str, path: &str) -> Result<Vec<u8>> {

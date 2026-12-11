@@ -28,3 +28,10 @@ Example mod.toml:
 
 Enable mods and arrange their load order on the launcher's Mods page. Mods lower in
 the load order override those above them; dependencies are loaded first automatically.
+
+To make a mod, start from the one ta-tools makes (ta-tools comes with TA Reborn):
+
+  ta-tools mod new "<a new folder in a mods folder>"
+
+docs/MODDING.md tells the rest: checking a mod (ta-tools validate-mod), trying it in a
+battle of computer players (ta-tools soak) and packing it to publish (ta-tools mod pack).

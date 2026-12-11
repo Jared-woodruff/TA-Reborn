@@ -30,6 +30,7 @@ mod native_crash;
 mod maps;
 mod mod_library;
 mod mod_media;
+mod mod_words;
 mod news;
 mod pad;
 mod pages;
@@ -235,11 +236,7 @@ fn main() {
 
     // The window as the player left it last time (a size of their own on the command line
     // aside).
-    let active_path = config_path.parent().and_then(|root| {
-        let store = ta_config::profiles::ProfileStore::open(root).ok()?;
-        let active = store.active().ok()??;
-        store.config_path(&active.id).ok()
-    }).unwrap_or_else(|| config_path.clone());
+    let active_path = ta_config::profiles::active_config_path(&config_path);
     let saved = ta_config::Config::try_load_from(&active_path).ok();
     // The menus' language, known now for what is said before the window opens, or in its place
     // (the boxes below; English with no settings yet).

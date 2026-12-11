@@ -3,7 +3,7 @@
 
 use egui::{Align2, Color32, RichText, Sense, Stroke, vec2};
 use ta_ai::Difficulty;
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets as w;
@@ -49,12 +49,12 @@ fn time_tag(time: &crate::stage::Hours) -> Option<&'static str> {
 }
 
 /// The heading of the scenarios from `origin` on the page, and its colour: TA Reborn's own, the
-/// player's, a mod's (by the mod's name).
+/// player's, a mod's (by the mod's name, in the player's language when the mod translates it).
 fn origin_heading(origin: &Origin) -> (String, Color32) {
     match origin {
         Origin::BuiltIn => (t(ta_data::map::Origin::Reborn.name()).to_uppercase(), crate::map_list::color(ta_data::map::Origin::Reborn)),
         Origin::Own => (t("YOUR OWN").to_string(), SKY),
-        Origin::Mod { name, .. } => (name.to_uppercase(), crate::map_list::color(ta_data::map::Origin::Mod)),
+        Origin::Mod { name, .. } => (ta_ui::i18n::upper(ta_ui::i18n::td(name)), crate::map_list::color(ta_data::map::Origin::Mod)),
     }
 }
 
@@ -62,7 +62,7 @@ fn origin_heading(origin: &Origin) -> (String, Color32) {
 fn goal_text(g: &GoalSpec, assets: &Assets, endless: bool, several: bool) -> String {
     let unit = |name: &str| assets.types.id(name).map_or(name.to_string(), |t| {
         let def = &assets.types.get(t).def;
-        if def.display_name.trim().is_empty() { name.to_string() } else { def.display_name.trim().to_string() }
+        if def.display_name.trim().is_empty() { name.to_string() } else { td(def.display_name.trim()).trim().to_string() }
     });
     match g {
         GoalSpec::Survive { survive } => tf("Survive for {time}", &[("time", &clock(*survive))]),

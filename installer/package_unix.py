@@ -30,7 +30,12 @@ import zipfile
 
 REPO = Path(__file__).resolve().parent.parent
 ARCHIVES = {".hpi", ".ufo", ".ccx", ".gp3", ".gpf"}
-PROGRAMS = ("ta-launcher", "ta-reborn")
+# The programs every package ships: the launcher, the game and ta-tools (the modders' tools:
+# checking, making, trying and packing mods), all three built for the target.
+PROGRAMS = ("ta-launcher", "ta-reborn", "ta-tools")
+# The commands the system packages put in /usr/bin, each running its program in /opt/ta-reborn:
+# ta-tools under a name of its own there, the generic one being too likely to clash.
+COMMANDS = {"ta-launcher": "ta-launcher", "ta-reborn": "ta-reborn", "ta-tools": "ta-reborn-tools"}
 TARGETS = {
     "x86_64-unknown-linux-gnu": ("linux", "x64", "x86_64", "amd64", 62),
     "aarch64-unknown-linux-gnu": ("linux", "arm64", "aarch64", "arm64", 183),
@@ -334,7 +339,7 @@ def linux_system_tree(portable, root):
     copy_tree(portable, root / "opt/ta-reborn")
     (root / "opt/ta-reborn/install.sh").unlink()
     for name in PROGRAMS:
-        write_text(root / "usr/bin" / name, f'#!/bin/sh\nexec /opt/ta-reborn/{name} "$@"\n', 0o755)
+        write_text(root / "usr/bin" / COMMANDS[name], f'#!/bin/sh\nexec /opt/ta-reborn/{name} "$@"\n', 0o755)
     copy_file(REPO / "installer/linux/ta-reborn.desktop", root / "usr/share/applications/ta-reborn-launcher.desktop")
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
         copy_file(REPO / f"branding/emblem-{size}.png", root / f"usr/share/icons/hicolor/{size}x{size}/apps/ta-reborn.png")
@@ -537,9 +542,9 @@ def sign_macos_app(app, identity):
     if identity != "-":
         signing += ["--options", "runtime", "--timestamp"]
     # codesign can recognize the main executable as its enclosing bundle and
-    # validate nested code immediately. Sign the companion first, even when the
-    # linker did not supply an ad-hoc signature (as on Intel).
-    for binary in ("ta-reborn", "ta-launcher"):
+    # validate nested code immediately. Sign the companions (the game and ta-tools)
+    # first, even when the linker did not supply an ad-hoc signature (as on Intel).
+    for binary in ("ta-reborn", "ta-tools", "ta-launcher"):
         run(["codesign", *signing, app / "Contents/MacOS" / binary])
     run(["codesign", *signing, app])
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
@@ -653,7 +658,7 @@ def main(argv=None):
         if args.platform == "macos": environment["MACOSX_DEPLOYMENT_TARGET"] = MIN_MACOS
         run(["cargo", "build", "--release", "--locked", "--target", target, "--target-dir", target_dir,
              "-p", "ta_game", "-p", "ta_launcher", "-p", "ta_tools"], cwd=REPO, env=environment)
-    for binary in (*PROGRAMS, "ta-tools"):
+    for binary in PROGRAMS:
         validate_binary(release / binary, target)
     metadata = metadata_for(target, version)
     with staging(dist, name) as work:

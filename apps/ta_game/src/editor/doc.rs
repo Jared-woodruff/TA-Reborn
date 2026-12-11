@@ -94,6 +94,11 @@ pub struct MapProps {
     pub surface_metal: f32,
     /// TA's `MohoMetal`, kept for TA's own use.
     pub moho_metal: f32,
+    /// TA Reborn's own: the map's time of day, its weather, and the world it is drawn as when
+    /// not its planet's (`reborntime`, `rebornweather`, `rebornworld`; none: not written).
+    pub time: Option<ta_data::map::MapTime>,
+    pub weather: Option<ta_data::map::MapWeather>,
+    pub world: Option<&'static str>,
 }
 
 impl Default for MapProps {
@@ -108,12 +113,15 @@ impl Default for MapProps {
             gravity: 112.0,
             surface_metal: 3.0,
             moho_metal: 30.0,
+            time: None,
+            weather: None,
+            world: None,
         }
     }
 }
 
 impl MapProps {
-    fn from_info(info: &MapInfo) -> MapProps {
+    pub(super) fn from_info(info: &MapInfo) -> MapProps {
         let schema = info.schemas.first();
         MapProps {
             name: info.name.clone(),
@@ -126,7 +134,16 @@ impl MapProps {
             gravity: info.gravity as f32,
             surface_metal: schema.map_or(3.0, |s| s.surface_metal as f32),
             moho_metal: schema.map_or(30.0, |s| s.moho_metal as f32),
+            // (`day` is TA's own light, as though none were named: shown and kept so.)
+            time: info.atmosphere.time.filter(|t| *t != ta_data::map::MapTime::Day),
+            weather: info.atmosphere.weather,
+            world: info.atmosphere.world,
         }
+    }
+
+    /// The world the map is drawn as: the one it names, else its planet.
+    pub fn drawn_as(&self) -> &str {
+        self.world.unwrap_or(&self.planet)
     }
 }
 
@@ -523,6 +540,14 @@ impl MapDoc {
             }
         } else if header.get("waterdoesdamage").is_some() {
             header.set("waterdoesdamage", "0");
+        }
+        // TA Reborn's own keys (TA ignores them), written where they are set, else taken out.
+        use ta_data::map::{TIME_KEY, WEATHER_KEY, WORLD_KEY};
+        for (key, value) in [(TIME_KEY, p.time.map(|t| t.value())), (WEATHER_KEY, p.weather.map(|w| w.value().to_string())), (WORLD_KEY, p.world.map(str::to_string))] {
+            match value {
+                Some(value) => header.set(key, value),
+                None => header.entries.retain(|(k, _)| !k.eq_ignore_ascii_case(key)),
+            }
         }
         if !header.sections.iter().any(|s| s.name.to_ascii_lowercase().starts_with("schema")) {
             header.sections.push(standard_schema(0));

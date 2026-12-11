@@ -10,7 +10,7 @@
 use egui::{Align, Align2, Color32, Id, LayerId, Layout, Mesh, Order, Pos2, Rect, Sense, Shape, Stroke, UiBuilder, pos2, vec2};
 use ta_render::Camera;
 use ta_render::icons::IconShape;
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::metal;
 use ta_vfs::Vfs;
 
@@ -264,7 +264,7 @@ fn card(ui: &egui::Ui, game: &Game, hovered: Hovered) {
         return;
     }
     let ty = game.sim.unit_type(u);
-    let mut lines = vec![(ty.def.display_name.clone(), Color32::WHITE, 14.0)];
+    let mut lines = vec![(td(&ty.def.display_name).to_string(), Color32::WHITE, 14.0)];
     let owner = game.sim.players.get(u.owner as usize);
     let who = if game.team_markers {
         let marker = crate::team_markers::player(game, u.owner);

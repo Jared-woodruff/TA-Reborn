@@ -21,7 +21,7 @@ use glam::Vec3;
 use ta_ai::Duty;
 use ta_render::Camera;
 use ta_sim::{Command, Fx, Locomotion, Order, Seen, Target, Unit, UnitId, UnitType};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::metal::{self, Slab};
 use ta_vfs::Vfs;
 
@@ -844,7 +844,7 @@ impl Hud {
                     embossed_wrapped(ui, &title, strong(14.0), pal().button_text);
                     let about = if all_same {
                         let d = ty.def.description.trim();
-                        (!d.is_empty() && !d.eq_ignore_ascii_case(&name)).then(|| d.to_string())
+                        (!d.is_empty() && !d.eq_ignore_ascii_case(ty.def.display_name.trim()) && !td(d).eq_ignore_ascii_case(&name)).then(|| td(d).to_string())
                     } else {
                         Some(tf("{n} kinds of unit", &[("n", &kinds.len())]))
                     };
@@ -1723,7 +1723,7 @@ impl Hud {
         let secs = if builder.worker_rate > Fx::ZERO { (kind.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
         let mut tip = vec![label.clone()];
         if !kind.def.description.trim().is_empty() {
-            tip.push(kind.def.description.trim().to_string());
+            tip.push(td(kind.def.description.trim()).to_string());
         }
         let (metal_cost, energy_cost, time) = (format!("{:.0}", kind.cost_metal.to_f32()), format!("{:.0}", kind.cost_energy.to_f32()), format!("{:.0}", kind.build_time.to_f32()));
         tip.push(tf(

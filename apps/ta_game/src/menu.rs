@@ -1501,7 +1501,8 @@ impl Menu {
                 }
                 ui.add_space(6.0);
                 if !crate::mod_names().is_empty() {
-                    w::tag(ui, &tf("MOD · {names}", &[("names", &crate::mod_names().join(", ").to_uppercase())]), AMBER);
+                    let names: Vec<&str> = crate::mod_names().iter().map(|name| ta_ui::i18n::td(name)).collect();
+                    w::tag(ui, &tf("MOD · {names}", &[("names", &ta_ui::i18n::upper(&names.join(", ")))]), AMBER);
                 }
                 if let Some(problem) = crate::mod_problem() {
                     w::tag(ui, t("MODS NOT LOADED"), RED).on_hover_text(tf("The mods that are on could not be loaded together, so this is the original game: {problem}. Put it right in the launcher's load order.", &[("problem", &problem)]));
@@ -1566,7 +1567,7 @@ impl Menu {
         // Where the campaign would pick up.
         let campaign = assets.campaigns.get(self.campaign.campaign).map(|c| {
             let next = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
-            tf("{campaign} · mission {n} of {total}", &[("campaign", &crate::campaign::dashes(&c.title)), ("n", &(next + 1)), ("total", &c.missions.len())])
+            tf("{campaign} · mission {n} of {total}", &[("campaign", &crate::campaign::campaign_title(&c.title)), ("n", &(next + 1)), ("total", &c.missions.len())])
         });
         if items.menu_item(ui, "CAMPAIGN", campaign.as_deref(), !assets.campaigns.is_empty()).clicked() {
             // Resume at the furthest unlocked mission of the current campaign.
@@ -2245,10 +2246,11 @@ pub struct ModPreset {
 }
 
 impl ModPreset {
-    /// Its words (its name, what it makes of a battle) as the player reads them: as the mod gives
-    /// them, in English.
+    /// Its words (its name, what it makes of a battle) as the player reads them: in the player's
+    /// language where the mods in play translate them (`ta_ui::i18n::td`), else as the mod gives
+    /// them.
     pub fn words<'a>(&self, text: &'a str) -> &'a str {
-        text
+        ta_ui::i18n::td(text)
     }
 }
 
@@ -2347,7 +2349,7 @@ pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bo
                 for (i, preset) in mods.iter().enumerate() {
                     if i == 0 || mods[i - 1].mod_id != preset.mod_id {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(preset.mod_name.to_uppercase()).font(strong(10.5)).color(crate::map_list::color(ta_data::map::Origin::Mod)));
+                        ui.label(RichText::new(ta_ui::i18n::upper(ta_ui::i18n::td(&preset.mod_name))).font(strong(10.5)).color(crate::map_list::color(ta_data::map::Origin::Mod)));
                     }
                     let chip = ui.selectable_label(*m == preset.mutators, preset.words(&preset.name));
                     let chip = if preset.description.is_empty() { chip } else { chip.on_hover_text(preset.words(&preset.description)) };

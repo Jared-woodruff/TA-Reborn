@@ -2,33 +2,38 @@
 //! Alliance's, imported, and any mod's `music/<folder>/soundtrack.toml`), by name, as Settings'
 //! SOUNDTRACK offers them: read from the mods' files mounted together, as the game mounts them
 //! (a later mod's list of a folder taking the place of an earlier one's), so the names and their
-//! order are the game's Options' own. Read once for each set of mods on, not every frame.
+//! order are the game's Options' own; in the player's language where the mods on translate them,
+//! as the game's `ta_ui::i18n::td` does. Read once for each set of mods on and language, not every
+//! frame.
 
 use std::path::PathBuf;
 
 use crate::modlist::ModList;
 
-/// The names, and the mods on they were read for (each its id, place and version).
+/// The names, and the mods on and the language they were read for (each mod its id, place and
+/// version).
 #[derive(Default)]
 pub struct Names {
-    read_for: Option<Vec<(String, PathBuf, String)>>,
+    read_for: Option<(Vec<(String, PathBuf, String)>, String)>,
     names: Vec<String>,
 }
 
 impl Names {
-    /// Read again where the mods on (`enabled`, as `mods` has them) are not those last read.
+    /// Read again where the mods on (`enabled`, as `mods` has them) or the language are not those
+    /// last read.
     pub fn refresh(&mut self, mods: &ModList, enabled: &[String]) {
         let on: Vec<_> = enabled.iter().filter_map(|id| mods.get(id)).collect();
         let key: Vec<(String, PathBuf, String)> = on.iter().map(|m| (m.id().to_string(), m.info.path.clone(), m.info.manifest.version.clone())).collect();
+        let key = (key, ta_ui::i18n::language());
         if self.read_for.as_ref() == Some(&key) {
             return;
         }
-        self.names = offered(&on.iter().map(|m| &m.info).collect::<Vec<_>>());
+        self.names = offered(&on.iter().map(|m| &m.info).collect::<Vec<_>>(), &key.1);
         self.read_for = Some(key);
     }
 
-    /// The soundtracks' names, as their lists give them, in the order of their folders (the
-    /// game's).
+    /// The soundtracks' names, as their lists give them or the mods translate them, in the order
+    /// of their folders (the game's).
     pub fn names(&self) -> &[String] {
         &self.names
     }
@@ -36,13 +41,21 @@ impl Names {
 
 /// The soundtracks the mods bring that SOUNDTRACK offers (those not in TA's place, with tracks),
 /// read from their files mounted together (what of them mounts: the game's log tells what does
-/// not).
-fn offered(mods: &[&ta_vfs::mods::ModInfo]) -> Vec<String> {
+/// not), in the language `code` where the mods translate their names: their `lang/<code>.toml`,
+/// a later mod's word over an earlier one's (`ta_data::lang::merged`, as the game's).
+fn offered(mods: &[&ta_vfs::mods::ModInfo], code: &str) -> Vec<String> {
     if mods.is_empty() {
         return Vec::new();
     }
     let mounted = ta_vfs::mods::mount(None, None, mods, &|m| m.manifest.id.clone());
-    ta_data::soundtrack::read(&mounted.vfs).into_iter().filter(|s| !s.replaces_ta && !s.tracks.is_empty()).map(|s| s.name).collect()
+    let names = ta_data::soundtrack::read(&mounted.vfs).into_iter().filter(|s| !s.replaces_ta && !s.tracks.is_empty()).map(|s| s.name);
+    let words = if code.is_empty() || code == ta_ui::i18n::PSEUDO_CODE {
+        Default::default()
+    } else {
+        let folders: Vec<PathBuf> = mods.iter().filter(|m| m.kind == ta_vfs::mods::ModKind::Directory).map(|m| m.path.clone()).collect();
+        ta_data::lang::merged(&folders, code)
+    };
+    names.map(|name| words.get(name.trim()).cloned().unwrap_or(name)).collect()
 }
 
 #[cfg(test)]
@@ -68,7 +81,7 @@ mod tests {
         std::fs::create_dir_all(later.join("music/ashes")).unwrap();
         std::fs::create_dir_all(later.join("music/amber")).unwrap();
         std::fs::write(later.join("mod.toml"), "id = \"embers\"\nname = \"Embers\"\n").unwrap();
-        std::fs::write(later.join("music/ashes/soundtrack.toml"), list("Ashes Remastered", "ashes", "")).unwrap();
+        std::fs::write(later.join("music/ashes/soundtrack.toml"), list("Ashes Rekindled", "ashes", "")).unwrap();
         std::fs::write(later.join("music/amber/soundtrack.toml"), list("Amber", "amber", "")).unwrap();
         let mods = ModList::scan(vec![crate::modlist::ModFolder { label: "User folder", path: dir.clone(), exists: true }], &[]);
         let mut names = Names::default();
@@ -77,7 +90,17 @@ mod tests {
         names.refresh(&mods, &["ashes".to_string()]);
         assert_eq!(names.names(), ["Ashes of the Core"]);
         names.refresh(&mods, &["ashes".to_string(), "embers".to_string()]);
-        assert_eq!(names.names(), ["Amber", "Ashes Remastered"]);
+        assert_eq!(names.names(), ["Amber", "Ashes Rekindled"]);
+        // In German where a mod on translates a name (a later mod's word over an earlier one's),
+        // as the game's Options show it; as its list gives it where none does.
+        std::fs::create_dir_all(module.join("lang")).unwrap();
+        std::fs::create_dir_all(later.join("lang")).unwrap();
+        std::fs::write(module.join("lang/de.toml"), "[strings]\n\"Amber\" = \"Ambra\"\n\"Ashes Rekindled\" = \"Asche\"\n").unwrap();
+        std::fs::write(later.join("lang/de.toml"), "[strings]\n\"Amber\" = \"Bernstein\"\n").unwrap();
+        let mods = ModList::scan(vec![crate::modlist::ModFolder { label: "User folder", path: dir.clone(), exists: true }], &[]);
+        let on: Vec<_> = ["ashes", "embers"].iter().filter_map(|id| mods.get(id)).map(|m| &m.info).collect();
+        assert_eq!(offered(&on, "de"), ["Bernstein", "Asche"]);
+        assert_eq!(offered(&on, ""), ["Amber", "Ashes Rekindled"], "English: as their lists give them");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

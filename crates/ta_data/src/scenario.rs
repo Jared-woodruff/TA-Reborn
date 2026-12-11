@@ -142,7 +142,8 @@ pub struct Scenario {
     /// The time of day ([`Hours`]).
     #[serde(default)]
     pub time: Option<Hours>,
-    /// Rain from the start (`false`: dry weather); else the world's own.
+    /// Rain from the start (`false`: dry weather), over the map's own weather; else the map's
+    /// own, or its world's.
     #[serde(default)]
     pub rain: Option<bool>,
     /// Transmissions at their times.

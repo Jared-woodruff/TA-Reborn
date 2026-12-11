@@ -25,7 +25,7 @@ const SOURCES: &[&str] = &["apps/ta_game/src", "apps/ta_launcher/src", "crates/t
 /// The mod check's words and the maps' origins (`ta_data`, which has no `t`: the launcher and
 /// the game translate them): in these files only the texts marked `en`, and `enf`'s first
 /// argument, count (their other calls, `doc.section("UNITINFO")`, are no text).
-const DATA_SOURCES: &[&str] = &["crates/ta_data/src/validation.rs", "crates/ta_data/src/validation/abilities.rs", "crates/ta_data/src/validation/content.rs", "crates/ta_data/src/validation/logistics.rs", "crates/ta_data/src/scenario.rs", "crates/ta_data/src/presentation.rs", "crates/ta_data/src/words.rs", "crates/ta_data/src/map.rs"];
+const DATA_SOURCES: &[&str] = &["crates/ta_data/src/validation.rs", "crates/ta_data/src/validation/abilities.rs", "crates/ta_data/src/validation/content.rs", "crates/ta_data/src/validation/logistics.rs", "crates/ta_data/src/validation/looks.rs", "crates/ta_data/src/validation/translations.rs", "crates/ta_data/src/scenario.rs", "crates/ta_data/src/presentation.rs", "crates/ta_data/src/words.rs", "crates/ta_data/src/map.rs"];
 const DATA_TRANSLATING: &[&str] = &["en", "enf"];
 const DATA_FIRST_ONLY: &[&str] = &["enf"];
 
@@ -143,6 +143,82 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
+}
+
+/// `ta-tools i18n mod <folder>`: a mod's texts of the game's data (`groups`, by the file each is
+/// read from) into `<folder>/lang/template.toml`, and new ones added (empty) to the mod's
+/// languages there: their translations kept, those of other texts the game shows with the mod
+/// (`shown`) after them, those of none last.
+pub fn write_mod(folder: &Path, groups: &[(String, Vec<String>)], shown: &std::collections::BTreeSet<String>) -> Result<()> {
+    let lang_dir = std::fs::read_dir(folder)?
+        .flatten()
+        .find(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(ta_data::lang::FOLDER)) && e.file_type().is_ok_and(|t| t.is_dir()))
+        .map_or_else(|| folder.join(ta_data::lang::FOLDER), |e| e.path());
+    std::fs::create_dir_all(&lang_dir)?;
+    let total: usize = groups.iter().map(|g| g.1.len()).sum();
+    let template = lang_dir.join(format!("{}.toml", ta_data::lang::TEMPLATE));
+    std::fs::write(&template, render_mod("", groups, &BTreeMap::new(), shown))?;
+    println!("{total} texts from {} files -> {}", groups.len(), template.display());
+    for (code, path) in ta_data::lang::files(folder) {
+        let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+        // (One that does not read is left as it is: written again, its translations would be lost.)
+        let table: toml::Table = match text.strip_prefix('\u{feff}').unwrap_or(&text).parse() {
+            Ok(table) => table,
+            Err(e) => {
+                eprintln!("{}: does not read, left as it is: {}", path.display(), e.message().trim());
+                continue;
+            }
+        };
+        if !ta_data::lang::is_language(&code) {
+            eprintln!("{}: {code} is not one of the game's languages ({}): no player sees it", path.display(), ta_data::lang::LANGUAGES.join(", "));
+        }
+        let name = table.get("language").and_then(|l| l.get("name")).and_then(|n| n.as_str()).unwrap_or_default().to_string();
+        let old: BTreeMap<String, String> = table
+            .get("strings")
+            .and_then(|s| s.as_table())
+            .map(|t| t.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
+            .unwrap_or_default();
+        let done = groups.iter().flat_map(|g| &g.1).filter(|s| old.get(*s).is_some_and(|v| !v.trim().is_empty())).count();
+        std::fs::write(&path, render_mod(&name, groups, &old, shown))?;
+        println!("{}: {done} of {total} translated", path.display());
+    }
+    Ok(())
+}
+
+/// A mod's language file: its name, the mod's texts grouped by the file each is read from, then
+/// its translations of the game's other texts, then (commented as such) those of no text.
+fn render_mod(name: &str, groups: &[(String, Vec<String>)], old: &BTreeMap<String, String>, shown: &std::collections::BTreeSet<String>) -> String {
+    let q = quoted;
+    let mut out = String::new();
+    out.push_str("# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,\n");
+    out.push_str("# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the\n");
+    out.push_str("# translations; empty ones keep the English. A text is translated by its English as the game\n");
+    out.push_str("# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every\n");
+    out.push_str("# language.\n\n");
+    out.push_str(&format!("[language]\nname = {}\n\n[strings]\n", q(name)));
+    let mut used = std::collections::HashSet::new();
+    for (file, strings) in groups {
+        out.push_str(&format!("\n# {file}\n"));
+        for s in strings {
+            used.insert(s.as_str());
+            out.push_str(&format!("{} = {}\n", q(s), q(old.get(s).map_or("", |v| v.as_str()))));
+        }
+    }
+    let rest: Vec<(&String, &String)> = old.iter().filter(|(k, v)| !used.contains(k.as_str()) && !v.trim().is_empty()).collect();
+    let (others, unused): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(k, _)| shown.contains(k.trim()));
+    if !others.is_empty() {
+        out.push_str("\n# Other texts the game shows with the mod (the original game's, another mod's):\n");
+        for (k, v) in others {
+            out.push_str(&format!("{} = {}\n", q(k), q(v)));
+        }
+    }
+    if !unused.is_empty() {
+        out.push_str("\n# No text the game shows (never used):\n");
+        for (k, v) in unused {
+            out.push_str(&format!("{} = {}\n", q(k), q(v)));
+        }
+    }
+    out
 }
 
 /// A language file: its name, the strings grouped by source file, then (commented as

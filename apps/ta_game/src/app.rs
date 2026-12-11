@@ -6372,7 +6372,7 @@ impl State {
         let open_photo = &mut self.open_photo;
         let reel = &mut self.reel;
         let window_px = (self.window.inner_size().width, self.window.inner_size().height);
-        let battle_hours = time_of_day(&settings.graphics, crate::scene::game_seconds(game.sim.tick, game.alpha()));
+        let battle_hours = time_of_day(&settings.graphics, game.map_time, crate::scene::game_seconds(game.sim.tick, game.alpha()));
         let mut transition = None;
         let mut showroom_request = None;
         let mut record_mods_request = None;
@@ -7005,9 +7005,9 @@ impl State {
         let time = seconds as f32;
         let photo_hours = self.photo.as_ref().and_then(|p| p.hours).or_else(|| self.showroom.as_ref().filter(|_| self.screen == Screen::Menu).map(|r| r.hours));
         // (`TA_TIME` over a staged scene's time, over a scenario's (night falling, dawn
-        // coming), over the settings'.)
+        // coming), over the settings' and the map's.)
         let scenario_hours = self.game.scenario.as_ref().filter(|_| self.screen == Screen::Playing).and_then(|r| r.time.as_ref()).map(|h| h.at(time));
-        self.renderer.lighting.time_of_day = photo_hours.or(forced_time()).or(stage_hours).or(scenario_hours).or_else(|| time_of_day(&self.settings.graphics, seconds));
+        self.renderer.lighting.time_of_day = photo_hours.or(forced_time()).or(stage_hours).or(scenario_hours).or_else(|| time_of_day(&self.settings.graphics, self.game.map_time, seconds));
         // Beyond the map's edges: in a battle a sea of dark clouds under it, the battlefield the
         // focus; the land and sea carried on to the horizon in the films (the menu's, a staged
         // scene's, the credits').
@@ -7585,11 +7585,16 @@ fn in_game_overlays(
                         ui.set_width(460.0);
                         ui.spacing_mut().item_spacing.x = 8.0;
                         if !m.name.is_empty() {
-                            w::fitted_title(ui, &crate::campaign::strip_number(&m.name), 24.0, TEXT_BRIGHT);
+                            w::fitted_title(ui, &crate::campaign::mission_title(&m.name), 24.0, TEXT_BRIGHT);
                             ui.add_space(6.0);
                         }
                         panel::section(ui, "OBJECTIVES");
                         crate::campaign::objectives(ui, &m.victory, &m.defeat, assets);
+                        // (In the language picked since, where a mod translates it.)
+                        if game.briefing_in != ta_ui::i18n::data_generation() && !m.brief.is_empty() {
+                            game.briefing = crate::campaign::briefing(&assets.vfs, &m.brief);
+                            game.briefing_in = ta_ui::i18n::data_generation();
+                        }
                         if !game.briefing.is_empty() {
                             ui.add_space(10.0);
                             let narration = format!("camps/briefs/{}.wav", m.narration.to_ascii_lowercase());
@@ -7989,7 +7994,7 @@ fn meet_the_enemy(game: &mut Game, settings: &ta_config::Config, remember: bool)
 /// campaign mission's name.
 fn map_title(game: &Game, assets: &Assets) -> String {
     if let Some(m) = game.mission.as_ref().filter(|m| !m.name.is_empty()) {
-        return crate::campaign::strip_number(&m.name).to_string();
+        return crate::campaign::mission_title(&m.name);
     }
     assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&game.setup.map)).map_or_else(|| game.setup.map.clone(), |m| m.title.clone())
 }
@@ -8964,7 +8969,7 @@ impl State {
             self.menu.encyclopaedia.wallpaper_saving(None, now);
             return;
         };
-        let name = game.sim.types.get(type_id).def.display_name.clone();
+        let name = ta_ui::i18n::td(&game.sim.types.get(type_id).def.display_name).to_string();
         let label = crate::encyclopaedia::SIZES.iter().find(|s| s.1 == width && s.2 == height).map_or_else(|| format!("{width}x{height}"), |s| s.0.to_string());
         let dir = ta_config::pictures_dir().join("Wallpapers");
         let (send, receive) = std::sync::mpsc::channel();
@@ -9692,16 +9697,32 @@ fn beyond_the_map(battle: bool) -> ta_render::Beyond {
 }
 
 /// The clock over the battlefield at `seconds` of game time: the setting's fixed time of day,
-/// the cycle's hour (game time, so replays and rewinds see the same sky), or TA's own light.
-/// `TA_TIME=<hours>` overrides it, for captures (and a staged scene's `time` the settings).
-fn time_of_day(g: &ta_config::Graphics, seconds: f64) -> Option<f32> {
-    if let Some(hours) = forced_time() {
-        return Some(hours);
-    }
-    match g.time_of_day {
-        ta_config::TimeOfDay::Cycle => {
+/// the cycle's hour (game time, so replays and rewinds see the same sky), or at TA's day the
+/// map's own time where it names one (`map`, its OTA's `reborntime`), else TA's own light.
+/// `TA_TIME=<hours>` overrides it, for captures (and a staged scene's `time` and a scenario's the
+/// settings' and the map's).
+fn time_of_day(g: &ta_config::Graphics, map: Option<ta_data::map::MapTime>, seconds: f64) -> Option<f32> {
+    forced_time().or_else(|| clock_hours(g.time_of_day, map, seconds))
+}
+
+/// The clock the setting `setting` shows at `seconds` of game time, over a map that names its own
+/// time (`map`): the map's at TA's day, which is its whole meaning (TA's own light where the map
+/// names none); the setting's own dawn, dusk, night or cycle whatever the map says.
+fn clock_hours(setting: ta_config::TimeOfDay, map: Option<ta_data::map::MapTime>, seconds: f64) -> Option<f32> {
+    use ta_config::TimeOfDay;
+    use ta_data::map::MapTime;
+    let time = match (setting, map) {
+        (TimeOfDay::TaDay, Some(MapTime::Hours(hours))) => return Some(hours.rem_euclid(24.0)),
+        (TimeOfDay::TaDay, Some(MapTime::Dawn)) => TimeOfDay::Dawn,
+        (TimeOfDay::TaDay, Some(MapTime::Dusk)) => TimeOfDay::Dusk,
+        (TimeOfDay::TaDay, Some(MapTime::Night)) => TimeOfDay::Night,
+        (TimeOfDay::TaDay, Some(MapTime::Cycle)) => TimeOfDay::Cycle,
+        (setting, _) => setting,
+    };
+    match time {
+        TimeOfDay::Cycle => {
             // (Where in its cycle the day is, from the f64 seconds: exact in a game of any length.)
-            let cycle = ta_config::TimeOfDay::CYCLE_MINUTES as f64 * 60.0;
+            let cycle = TimeOfDay::CYCLE_MINUTES as f64 * 60.0;
             Some(ta_render::daylight::cycle_hours(seconds.rem_euclid(cycle) as f32, cycle as f32))
         }
         other => other.fixed_hours(),
@@ -10173,6 +10194,27 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A map's own time (`reborntime`) is the battle's at the setting's TA's day, the day it
+    /// stands in for; a player's own dawn, dusk, night or day and night wins over it.
+    #[test]
+    fn a_maps_own_time_is_taken_at_tas_day_alone() {
+        use ta_config::TimeOfDay;
+        use ta_data::map::MapTime;
+        let at = |setting, map| clock_hours(setting, map, 600.0);
+        assert_eq!(at(TimeOfDay::TaDay, None), None, "TA's own light");
+        assert_eq!(at(TimeOfDay::TaDay, Some(MapTime::Day)), None);
+        assert_eq!(at(TimeOfDay::TaDay, Some(MapTime::Night)), TimeOfDay::Night.fixed_hours());
+        assert_eq!(at(TimeOfDay::TaDay, Some(MapTime::Dawn)), TimeOfDay::Dawn.fixed_hours());
+        assert_eq!(at(TimeOfDay::TaDay, Some(MapTime::Hours(21.5))), Some(21.5));
+        assert_eq!(at(TimeOfDay::TaDay, Some(MapTime::Hours(24.0))), Some(0.0), "midnight");
+        assert_eq!(at(TimeOfDay::TaDay, Some(MapTime::Cycle)), at(TimeOfDay::Cycle, None), "the setting's cycle, on the game clock");
+        for setting in [TimeOfDay::Dawn, TimeOfDay::Dusk, TimeOfDay::Night, TimeOfDay::Cycle] {
+            for map in [None, Some(MapTime::Night), Some(MapTime::Hours(12.0)), Some(MapTime::Cycle)] {
+                assert_eq!(at(setting, map), at(setting, None), "the player's {setting:?} over the map's {map:?}");
+            }
+        }
+    }
 
     /// The companion screen's page over the battle (one display) goes away under a menu opened over
     /// the battle (the pause menu, F10, or the leave question), which it would hide while the

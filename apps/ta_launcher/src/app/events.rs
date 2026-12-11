@@ -271,7 +271,7 @@ impl LauncherApp {
                     }
                 }
                 None => {
-                    let name = self.mods.get(&id).map(|m| m.info.manifest.name.clone()).or_else(|| self.installer.packages.get(&key).cloned()).unwrap_or_else(|| id.clone());
+                    let name = self.mods.get(&id).map(|m| crate::supcom::mod_name(&m.info.manifest).to_string()).or_else(|| self.installer.packages.get(&key).cloned()).unwrap_or_else(|| id.clone());
                     // Classic archives are kept intact; their contents are read by the game.
                     let classic = self.mods.get(&id).is_some_and(|m| m.info.path.is_file());
                     let message = if classic {
