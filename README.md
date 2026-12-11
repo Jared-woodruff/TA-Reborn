@@ -665,9 +665,13 @@ https://github.com/user-attachments/assets/0c29747c-1139-4f19-877a-3661836a55c5
   play or show it, and turning it off sets it back; when a later TA Reborn makes them better,
   UPDATE ALL makes them again. Online, everyone in a battle with the factions needs them, made by
   the same version of TA Reborn.
-- **`ta-tools`** inspects, converts and validates TA's data files (`validate`, `map`, `gaf`, `model`,
-  `cob`, `cat`, `find`…), grows TA Reborn's maps (`mapgen`; [MAPS.md](docs/MAPS.md)), and makes
-  Supreme Commander's maps, units, music and menus' look into TA's (`supcom`, `supcom-units`,
+- **`ta-tools`**, which comes with the game, is the mod makers' kit: `mod new` makes a mod that
+  plays at once (with an example unit of its own), `validate-mod` checks it as the launcher does,
+  `soak` has computer players fight a battle with it and tells what they built and what went
+  wrong, and `mod pack` makes the ZIP to publish ([MODDING.md](docs/MODDING.md)). It also inspects,
+  converts and validates TA's data files (`validate`, `map`, `gaf`, `model`, `cob`, `cat`,
+  `find`…), grows TA Reborn's maps (`mapgen`; [MAPS.md](docs/MAPS.md)), and makes Supreme
+  Commander's maps, units, music and menus' look into TA's (`supcom`, `supcom-units`,
   `supcom-music`, `supcom-menus`).
 
 </details>

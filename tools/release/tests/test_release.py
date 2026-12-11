@@ -1,9 +1,12 @@
 import importlib.util
+import io
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 SPEC = importlib.util.spec_from_file_location('release', Path(__file__).parents[1] / 'release.py')
 release = importlib.util.module_from_spec(SPEC)
@@ -23,13 +26,36 @@ class ReleaseTests(unittest.TestCase):
         revision.start()
         self.addCleanup(revision.stop)
 
+    def archive(self, name, entries):
+        """A ZIP or gzipped tarball holding these files, each its own name as content."""
+        path = self.source / name
+        if name.endswith('.zip'):
+            with zipfile.ZipFile(path, 'w') as archive:
+                for entry in entries:
+                    archive.writestr(entry, 'fixture:' + entry)
+        else:
+            with tarfile.open(path, 'w:gz') as archive:
+                for entry in entries:
+                    data = ('fixture:' + entry).encode()
+                    info = tarfile.TarInfo(entry)
+                    info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
+
+    def manifest(self, target):
+        payloads, manifest, _ = release.names(self.ver, target)
+        (self.source / manifest).write_text(''.join(
+            f'{release.digest(self.source / name)}  {name}\n' for name in payloads), encoding='ascii')
+
     def fixtures(self):
         for target in release.TARGETS:
-            payloads, manifest, _ = release.names(self.ver, target)
+            payloads, _, _ = release.names(self.ver, target)
+            archives = release.program_entries(self.ver, target)
             for name in payloads:
-                (self.source / name).write_bytes(('fixture:' + name).encode())
-            (self.source / manifest).write_text(''.join(
-                f'{release.digest(self.source / name)}  {name}\n' for name in payloads), encoding='ascii')
+                if name in archives:
+                    self.archive(name, archives[name] + ['README.txt'])
+                else:
+                    (self.source / name).write_bytes(('fixture:' + name).encode())
+            self.manifest(target)
             release.record(self.source, self.ver, target, self.revision)
 
     def test_assembly_requires_all_six_matching_targets_and_preserves_x64_legacy_update(self):
@@ -64,6 +90,36 @@ class ReleaseTests(unittest.TestCase):
         (self.source / 'TA-Reborn-old-setup.exe').write_bytes(b'stale')
         with self.assertRaisesRegex(ValueError, 'unexpected'):
             release.assemble(self.source, self.root / 'publish', self.ver, self.revision)
+
+    def test_every_package_holds_the_modders_tools_and_their_symbols(self):
+        self.assertIn('ta-tools', release.PROGRAMS)
+        entries = release.program_entries(self.ver, 'aarch64-pc-windows-msvc')
+        self.assertIn('TA Reborn/ta-tools.exe', entries['TA-Reborn-2.1.0-windows-arm64.zip'])
+        self.assertIn('ta_tools.pdb', entries['TA-Reborn-2.1.0-windows-arm64-symbols.zip'])
+        entries = release.program_entries(self.ver, 'x86_64-apple-darwin')
+        self.assertIn('TA Reborn.app/Contents/MacOS/ta-tools', entries['TA-Reborn-2.1.0-macos-x64.zip'])
+        entries = release.program_entries(self.ver, 'aarch64-unknown-linux-gnu')
+        self.assertIn('TA-Reborn-2.1.0-linux-arm64/ta-tools', entries['TA-Reborn-2.1.0-linux-arm64.tar.gz'])
+        self.assertIn('TA-Reborn-2.1.0-linux-arm64-symbols/ta-tools.debug', entries['TA-Reborn-2.1.0-linux-arm64-symbols.tar.gz'])
+
+    def test_a_package_without_one_of_the_programs_is_refused(self):
+        self.fixtures()
+        target = 'x86_64-unknown-linux-gnu'
+        name = 'TA-Reborn-2.1.0-linux-x64.tar.gz'
+        self.archive(name, [e for e in release.program_entries(self.ver, target)[name] if not e.endswith('/ta-tools')])
+        self.manifest(target)
+        with self.assertRaisesRegex(ValueError, 'lacks TA-Reborn-2.1.0-linux-x64/ta-tools'):
+            release.record(self.source, self.ver, target, self.revision)
+        # Nor does a release set made of it pass, even with a build record made without the check.
+        with patch.object(release, 'check_programs'):
+            release.record(self.source, self.ver, target, self.revision)
+        with self.assertRaisesRegex(ValueError, 'lacks'):
+            release.assemble(self.source, self.root / 'publish', self.ver, self.revision)
+        self.assertFalse((self.root / 'publish').exists())
+        name = 'TA-Reborn-2.1.0-windows-x64-symbols.zip'
+        (self.source / name).write_bytes(b'not a zip')
+        with self.assertRaisesRegex(ValueError, 'cannot be read'):
+            release.check_programs(self.source, self.ver, 'x86_64-pc-windows-msvc')
 
     def test_checksum_manifest_cannot_omit_symbols_or_repeat_an_entry(self):
         self.fixtures()

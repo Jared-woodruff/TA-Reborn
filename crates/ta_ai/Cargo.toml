@@ -12,10 +12,11 @@ ta_sim.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
+# The soak battle (`soak`): the game's data and a map read from the content as mounted.
 ta_vfs.workspace = true
 ta_data.workspace = true
 ta_formats.workspace = true
+
+[dev-dependencies]
 # The soak test reads a mod's mod.toml (TA_TEST_MOD).
 toml.workspace = true

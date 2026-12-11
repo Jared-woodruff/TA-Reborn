@@ -10,15 +10,23 @@ mod i18n;
 mod inspect;
 mod mapgen;
 mod mod_new;
+mod mod_pack;
 mod notices;
+mod soak;
 mod sprites;
 mod supcom;
 mod supcom_menus;
 mod supcom_music;
 mod supcom_units;
+mod zip;
 
 #[derive(Parser)]
-#[command(name = "ta-tools", about = "Inspect and convert Total Annihilation data")]
+#[command(
+    name = "ta-tools",
+    version,
+    about = "TA Reborn's tools for mod makers: make, check, try and pack mods, and read Total Annihilation's data as the game reads it",
+    long_about = None
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -26,46 +34,23 @@ struct Cli {
     /// in load order.
     #[arg(long = "mod", global = true)]
     mods: Vec<PathBuf>,
+    /// The launcher's settings, to find the game folder chosen in it (only read), as the
+    /// launcher's own `--config`: this file and its folder's profiles, in place of
+    /// `%APPDATA%\TA Reborn\config.toml` (`~/.config/ta-reborn/` on Linux and macOS).
+    #[arg(long, global = true, value_name = "FILE")]
+    config: Option<PathBuf>,
 }
 
+/// The commands, the modders' first (as `--help` lists them); TA Reborn's own development
+/// commands ([`DEVELOPMENT`]) are listed after them, under a heading of their own.
 #[derive(Subcommand)]
 enum Cmd {
-    /// List the files inside an HPI-family archive.
-    Ls { archive: PathBuf },
-    /// Extract an archive (or files matching a substring) to a directory.
-    Extract {
-        archive: PathBuf,
-        out: PathBuf,
-        #[arg(long)]
-        filter: Option<String>,
-    },
-    /// Decompress every file of every archive in a directory, reporting failures.
-    Verify { dir: PathBuf },
-    /// Show files that appear in more than one archive of a game directory.
-    Overlaps { dir: PathBuf },
-    /// Locate the TA install and summarise the mounted virtual file system.
-    Info,
-    /// List VFS files under a directory (optionally filtered by extension).
-    Find {
-        dir: String,
-        #[arg(long)]
-        ext: Option<String>,
-        #[arg(long, short)]
-        recursive: bool,
-    },
-    /// Print a VFS text file (TDF/FBI/GUI/OTA...) to stdout, or save a binary file.
-    Cat {
-        path: String,
-        #[arg(long)]
-        out: Option<PathBuf>,
-    },
-    /// Parse every GAF/3DO/COB/TNT/PCX/TDF file in the VFS and report failures.
-    Validate,
-    /// Check a mod as the launcher does: its content over the original game, Reborn's own
-    /// and the `--mod`s (its dependencies), compared with the same without it, so what it
-    /// breaks in inherited files counts and what was broken before does not. Prints what
-    /// counts (`--inherited`: everything), or the report as JSON; exits 1 when a finding of
-    /// `--fail-on`'s severity or worse counts against it.
+    /// Check a mod as the launcher does (its MOD INFO)
+    ///
+    /// Its content over the original game, Reborn's own and the `--mod`s (its dependencies),
+    /// compared with the same without it, so what it breaks in inherited files counts and what was
+    /// broken before does not. Prints what counts (`--inherited`: everything), or the report as
+    /// JSON; exits 1 when a finding of `--fail-on`'s severity or worse counts against it.
     ValidateMod {
         /// The mod's folder (with or without a mod.toml) or a TA archive.
         path: PathBuf,
@@ -78,20 +63,61 @@ enum Cmd {
         #[arg(long)]
         inherited: bool,
     },
-    /// Dump every frame of a GAF to PNG files.
-    Gaf { path: String, out: PathBuf },
-    /// Render a map (by name, e.g. "Green Hills") to PNGs plus feature statistics.
-    Map { name: String, out: PathBuf },
-    /// Print the piece hierarchy of a 3DO model (`--obj <dir>`: also write it, its materials and
-    /// textures there as OBJ/MTL/PNG to look at in a 3D program).
-    Model {
-        path: String,
-        #[arg(long)]
-        obj: Option<PathBuf>,
+    /// Make a new mod (`mod new`), or pack one for publishing (`mod pack`)
+    Mod {
+        #[command(subcommand)]
+        cmd: ModCmd,
     },
-    /// Disassemble a COB unit script.
-    Cob { path: String },
-    /// Load all typed game data and cross-check references (weapons, models, scripts, menus).
+    /// Play computer players against each other with mods on, and tell how the battle went
+    ///
+    /// A battle of two computer players on the game's data, played as fast as the computer
+    /// goes, with the `--mod`s mounted as the game mounts them (each mod it depends on given with
+    /// `--mod` too, loaded first). It tells who won, each side's income, army, the units it built
+    /// and those its menus offer that it never built, its factories' idle time, its shortages of
+    /// metal and energy, and what the game logged (script faults among it).
+    ///
+    /// Exits 0 when the battle played to its end; 1 when it could not start (no TA install, a
+    /// mod that does not read, mods the game would not load together, no such map or side); 2 when it
+    /// played but something went wrong (a side never finished a factory in a battle of three
+    /// minutes or more, scripts the simulation had to stop, a unit destroyed or finished twice);
+    /// 3 when the simulation or a computer player crashed.
+    Soak {
+        /// The map, by name (default: Mossvale, one of TA Reborn's own maps).
+        #[arg(long, default_value = "Mossvale")]
+        map: String,
+        /// How long the battle lasts, in minutes of battle.
+        #[arg(long, default_value_t = 12)]
+        minutes: u64,
+        /// The two sides that play, by name, comma-separated: P0 plays the first, P1 the second
+        /// (`ARM,ARM`: a side against itself). Default: ARM and CORE, else the data's first two.
+        #[arg(long, value_delimiter = ',')]
+        sides: Vec<String>,
+        /// The computer players' difficulty.
+        #[arg(long, value_enum, default_value_t = Level::Normal)]
+        difficulty: Level,
+        /// The game's random seed: another plays another battle.
+        #[arg(long, default_value_t = 7)]
+        seed: u64,
+        /// The report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Also print the battle as it goes, as the soak test does (for tuning).
+        #[arg(long)]
+        details: bool,
+    },
+    /// Install a downloaded mod package (zip, rar, 7z) into a mods folder, as the launcher does
+    ///
+    /// Unpacks it, picks out the TA content, and writes the mod's folder and its mod.toml.
+    ModInstall {
+        package: PathBuf,
+        mods_dir: PathBuf,
+        /// The mod's id (default: the package's name).
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Load the game's data and cross-check it (weapons, models, scripts, menus)
     Data {
         /// Print one unit's parsed definition and build menu.
         #[arg(long)]
@@ -100,23 +126,77 @@ enum Cmd {
         #[arg(long)]
         menus: bool,
     },
-    /// Write an original-art-free unit/texture reference for skin creators, including mods.
-    SkinCatalogue { out: PathBuf },
-    /// List campaigns and check every mission: goals, placed units, scripts, unit names
+    /// List the game's files under a folder, each with the archive or folder it comes from
+    Find {
+        dir: String,
+        #[arg(long)]
+        ext: Option<String>,
+        #[arg(long, short)]
+        recursive: bool,
+    },
+    /// Print a game file (TDF, FBI, GUI, OTA...) as the game reads it, or save a binary one
+    Cat {
+        path: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Decode every GAF, 3DO, COB, TNT, PCX and TDF file the game reads, and report failures
+    Validate,
+    /// Disassemble a unit script (COB)
+    Cob { path: String },
+    /// Print the pieces of a 3DO model (`--obj <dir>`: also write it as OBJ)
+    ///
+    /// With `--obj`, its materials and textures are written there too, as MTL and PNG, to look
+    /// at in a 3D program.
+    Model {
+        path: String,
+        #[arg(long)]
+        obj: Option<PathBuf>,
+    },
+    /// Show the TA install found, its folders, and the mods in TA's folder left out of it
+    Info,
+    /// List the files inside a TA archive (HPI, UFO, CCX, GP3...)
+    Ls { archive: PathBuf },
+    /// Extract a TA archive (or the files matching a substring) into a folder
+    Extract {
+        archive: PathBuf,
+        out: PathBuf,
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    /// Decompress every file of every archive in a folder, reporting failures
+    Verify { dir: PathBuf },
+    /// Show the files that more than one archive of a game folder holds
+    Overlaps { dir: PathBuf },
+    /// Write every frame of a GAF to PNG files
+    Gaf { path: String, out: PathBuf },
+    /// Draw a map (by name, e.g. "Green Hills") as PNGs, with its features counted
+    Map { name: String, out: PathBuf },
+    /// List the campaigns and check every mission: goals, placed units, scripts, unit names
     Missions,
-    /// Draw TA Reborn's own art (the icon, the installer's pictures) into a directory, from the
-    /// emblem tools/branding/emblem.py draws.
-    Brand { out: PathBuf },
-    /// Make one of TA Reborn's own maps (or `all`) into a folder holding `maps/` (the game's
-    /// built-in maps are `assets/reborn`), with pictures of it in `--preview`.
+    /// Write a unit and texture reference for skin makers (no original art), mods included
+    SkinCatalogue { out: PathBuf },
+    /// The first name of `mod new`, kept: makes a new mod's folder
+    #[command(hide = true)]
+    ModNew {
+        folder: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Make one of TA Reborn's own maps (or `all`) into a folder holding `maps/`
+    ///
+    /// The game's built-in maps are `assets/reborn`; pictures of each go in `--preview`.
     Mapgen {
         id: String,
         out: PathBuf,
         #[arg(long)]
         preview: Option<PathBuf>,
     },
-    /// Make Supreme Commander: Forged Alliance's maps (its skirmish maps, or those `--only`
-    /// names, by folder or name) into TA maps, as the launcher does, into a folder holding
+    /// Make Supreme Commander: Forged Alliance's maps into TA maps, as the launcher does
+    ///
+    /// Its skirmish maps, or those `--only` names (by folder or name), into a folder holding
     /// `maps/`, with pictures of each beside the game's own preview in `--preview`.
     Supcom {
         out: PathBuf,
@@ -134,25 +214,10 @@ enum Cmd {
         #[arg(long, default_value_t = 1024)]
         max_cells: usize,
     },
-    /// Make Supreme Commander: Forged Alliance's look for TA Reborn's menus (its interface's
-    /// colours, its menus' pictures, its panel art, its interface sounds and its menu music) into
-    /// a folder to mount as a mod, the theme the game's MENU THEME reads.
-    SupcomMenus {
-        out: PathBuf,
-        #[arg(long)]
-        game: Option<PathBuf>,
-    },
-    /// Make Supreme Commander: Forged Alliance's soundtrack (its menus', building and battle
-    /// music, its briefings' and films') into TA Reborn's music: a FLAC file a track, into a
-    /// folder to mount as a mod.
-    SupcomMusic {
-        out: PathBuf,
-        #[arg(long)]
-        game: Option<PathBuf>,
-    },
-    /// Make Supreme Commander: Forged Alliance's units (those a player may make, or those
-    /// `--only` names by id, or of one `--faction`) into TA units, into a folder to mount as a
-    /// mod, with sheets of their build pictures in `--preview`.
+    /// Make Supreme Commander: Forged Alliance's units into TA units, a mod to mount
+    ///
+    /// Those a player may make, or those `--only` names by id, or of one `--faction`, with sheets
+    /// of their build pictures in `--preview`.
     SupcomUnits {
         out: PathBuf,
         #[arg(long)]
@@ -166,36 +231,39 @@ enum Cmd {
         #[arg(long)]
         preview: Option<PathBuf>,
     },
-    /// Pack paintings (RGBA PNGs, listed in a `manifest.json` as tools/features/sprites.py
-    /// writes it) into a GAF in TA's palette: TA Reborn's own feature art.
+    /// Make Supreme Commander: Forged Alliance's look for TA Reborn's menus, a mod to mount
+    ///
+    /// Its interface's colours, its menus' pictures, its panel art, its interface sounds and its
+    /// menu music: the theme the game's MENU THEME reads.
+    SupcomMenus {
+        out: PathBuf,
+        #[arg(long)]
+        game: Option<PathBuf>,
+    },
+    /// Make Supreme Commander: Forged Alliance's soundtrack into TA Reborn's music, a mod to mount
+    ///
+    /// Its menus', building and battle music, its briefings' and films': a FLAC file a track.
+    SupcomMusic {
+        out: PathBuf,
+        #[arg(long)]
+        game: Option<PathBuf>,
+    },
+    /// Pack paintings into a GAF in TA's palette: TA Reborn's own feature art
+    ///
+    /// RGBA PNGs, listed in a `manifest.json` as tools/features/sprites.py writes it.
     GafPack { manifest: PathBuf, out: PathBuf },
-    /// Collect the interface's translatable text into <dir>/template.toml and add new
-    /// strings to the languages there (run from the repository root).
+    /// Draw TA Reborn's own art (the icon, the installer's pictures) into a folder
+    ///
+    /// From the emblem tools/branding/emblem.py draws.
+    Brand { out: PathBuf },
+    /// Collect the interface's translatable text and add new strings to the languages
+    ///
+    /// Into <dir>/template.toml, and the languages there (run from the repository root).
     I18n { dir: PathBuf },
-    /// Install a downloaded mod package (zip, rar, 7z) into a mods folder, as the launcher
-    /// does: unpack, pick out the TA content, write the mod folder and its mod.toml.
-    ModInstall {
-        package: PathBuf,
-        mods_dir: PathBuf,
-        /// The mod's id (default: the package's name).
-        #[arg(long)]
-        id: Option<String>,
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Make a new mod's folder: a mod.toml naming it (every other key written out, commented),
-    /// a media folder and a read-me of what goes where.
-    ModNew {
-        folder: PathBuf,
-        /// The mod's id (default: made from its name).
-        #[arg(long)]
-        id: Option<String>,
-        /// Its name (default: the folder's).
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Write the notices of the third-party libraries compiled into the game and the
-    /// launcher, with their licence texts (run from the repository root).
+    /// Write the notices of the third-party libraries in TA Reborn's programs
+    ///
+    /// The game's, the launcher's and ta-tools', with their licence texts (run from the
+    /// repository root).
     Notices {
         out: PathBuf,
         /// Target triple the programs are built for.
@@ -204,14 +272,117 @@ enum Cmd {
     },
 }
 
+/// What `ta-tools mod` does.
+#[derive(Subcommand)]
+enum ModCmd {
+    /// Make a new mod's folder, one that plays at once
+    ///
+    /// Its mod.toml (every other key a mod may have written out, commented), a read-me, and an
+    /// example unit of the mod's own: the Sprinter, a fast laser kbot on the Arm Kbot Lab's menu,
+    /// using the Peewee's model and script from the player's own copy of the game. The folder
+    /// must be new, or empty.
+    New {
+        folder: PathBuf,
+        /// The mod's id (default: made from its name).
+        #[arg(long)]
+        id: Option<String>,
+        /// Its name (default: the folder's).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Pack a mod's folder into a ZIP to publish, as the launcher installs it
+    ///
+    /// Checks the mod first, as `validate-mod` does (with the `--mod`s it depends on), and
+    /// refuses when errors count against it (`--force` packs it all the same). The ZIP,
+    /// `<id>-<version>.zip`, holds the mod.toml at its top and what an install keeps (TA's
+    /// folders, archives, documents, the launcher's pictures): no sources, no programs. The
+    /// package is installed in a scratch folder, as the launcher installs it, to prove it holds
+    /// what the folder does.
+    Pack {
+        /// The mod's folder, with its mod.toml.
+        folder: PathBuf,
+        /// Where the ZIP goes (default: the current folder).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Pack it though errors count against it.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+/// The computer players' difficulty (`soak`).
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum Level {
+    Easy,
+    Normal,
+    Hard,
+}
+
+impl Level {
+    fn difficulty(self) -> ta_ai::Difficulty {
+        match self {
+            Level::Easy => ta_ai::Difficulty::Easy,
+            Level::Normal => ta_ai::Difficulty::Normal,
+            Level::Hard => ta_ai::Difficulty::Hard,
+        }
+    }
+}
+
+/// TA Reborn's own development commands: `--help` lists them after the modders', under a heading
+/// of their own.
+const DEVELOPMENT: [&str; 9] = ["mapgen", "supcom", "supcom-units", "supcom-menus", "supcom-music", "gaf-pack", "brand", "i18n", "notices"];
+
+/// The command line as `--help` shows it: the modders' commands, then TA Reborn's own development
+/// commands under a heading of their own (clap lists every command under one), then where making
+/// mods is told.
+fn command() -> clap::Command {
+    use clap::CommandFactory;
+    use std::fmt::Write as _;
+    let mut command = Cli::command();
+    let styles = command.get_styles().clone();
+    let (header, literal) = (styles.get_header(), styles.get_literal());
+    let mut text = clap::builder::StyledStr::new();
+    let _ = writeln!(text, "{header}Development commands{header:#} (TA Reborn's own, run from its source tree):");
+    let width = DEVELOPMENT.iter().map(|name| name.len()).max().unwrap_or(0);
+    for name in DEVELOPMENT {
+        let about = command.find_subcommand(name).and_then(|c| c.get_about()).map(|a| a.to_string()).unwrap_or_default();
+        let _ = writeln!(text, "  {literal}{name:width$}{literal:#}  {about}");
+        command = command.mut_subcommand(name, |c| c.hide(true));
+    }
+    let _ = write!(text, "\nMaking mods: https://github.com/Jared-woodruff/TA-Reborn/blob/main/docs/MODDING.md");
+    command.after_help(text)
+}
+
 /// Mods to mount over the game (`--mod`), set once from the command line.
 static MODS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+
+/// The launcher's settings file (`--config`), set once from the command line.
+static SETTINGS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The player's copy of Total Annihilation, found as the game and the launcher find it: the
+/// folder chosen in the launcher (in the settings of the player chosen there, only read;
+/// `--config` names other settings), else `TA_REBORN_GAME_DIR`, the registry, Steam and the usual
+/// folders.
+pub(crate) fn find_install() -> Result<ta_vfs::install::TaInstall> {
+    install_for(&SETTINGS.get().cloned().unwrap_or_else(ta_config::config_path))
+}
+
+/// The copy the launcher's settings `shared` choose, or the one found without them (see
+/// [`find_install`]). A folder chosen there is the one played, or none, as the game plays it.
+fn install_for(shared: &Path) -> Result<ta_vfs::install::TaInstall> {
+    let settings = ta_config::profiles::active_config_path(shared);
+    let chosen = ta_config::Config::load_from(&settings).game_dir;
+    ta_vfs::install::discover(chosen.as_deref()).map_err(|e| match chosen {
+        Some(_) => anyhow::anyhow!("{e}: it is the game folder chosen in the launcher ({}); choose your copy again there, on its PLAY page (CHANGE…)", settings.display()),
+        None => anyhow::anyhow!("{e}: choose your copy in the launcher, on its PLAY page, or set {} to its folder", ta_vfs::install::ENV_GAME_DIR),
+    })
+}
 
 /// Discovers the install and mounts it, Reborn's own content and the mods asked for (`--mod`, in
 /// the order given, each read as the game reads it from a mods folder), as the game mounts them:
 /// what the mods replace of the install left out.
 fn open_vfs() -> Result<(ta_vfs::install::TaInstall, ta_vfs::Vfs)> {
-    let install = ta_vfs::install::discover(None)?;
+    let install = find_install()?;
     let mods = given_mods()?;
     // (Each mod's layer named after its folder or archive.)
     let layer = |m: &ta_vfs::mods::ModInfo| m.path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
@@ -284,13 +455,31 @@ fn game_vfs(install: &Path, mods: &[&ta_vfs::mods::ModInfo], layer: &dyn Fn(&ta_
 
 /// `ta-tools validate-mod`: see [`Cmd::ValidateMod`]. Whether it failed.
 fn validate_mod(path: &Path, json: bool, fail_on: &str, inherited: bool) -> Result<bool> {
-    use ta_data::validation::{self, Options, Severity};
+    use ta_data::validation::Severity;
     let fail = match fail_on {
         "error" => Some(Severity::Error),
         "warning" => Some(Severity::Warning),
         "never" => None,
         other => anyhow::bail!("--fail-on takes error, warning or never, not {other}"),
     };
+    let mut report = check_mod(path)?;
+    if !inherited { report.issues.retain(|i| i.affects_status); }
+    if json { println!("{}", serde_json::to_string_pretty(&report)?); } else { print!("{}", report.to_text()); }
+    // (`never`: whatever it found, an incomplete check too.)
+    let failed = fail.is_some_and(|worst| !report.complete || report.issues.iter().any(|i| i.affects_status && match worst {
+        Severity::Warning => matches!(i.severity, Severity::Error | Severity::Warning),
+        _ => i.severity == Severity::Error,
+    }));
+    Ok(failed)
+}
+
+/// The mod check of `path` (a mod's folder or a TA archive), as the launcher's MOD INFO makes it:
+/// over the original game, Reborn's own content and the mods given with `--mod` (its
+/// dependencies), compared with the same without it. Every finding, in the order the launcher
+/// lists them (those there without the mod among them, not counting against it). It tells on
+/// stderr what it is checking.
+fn check_mod(path: &Path) -> Result<ta_data::validation::Report> {
+    use ta_data::validation::{self, Options, Severity};
     // The mod as the game reads it from a mods folder: one whose manifest does not read is left
     // out of the game, and so is refused here.
     let module = ta_vfs::mods::read_mod(path).map_err(|e| anyhow::anyhow!("the game leaves this mod out: {e}"))?
@@ -307,7 +496,7 @@ fn validate_mod(path: &Path, json: bool, fail_on: &str, inherited: bool) -> Resu
     // (Each mounted as the game mounts them, what they replace of the install left out: without
     // the mod, its dependencies' replacements alone.)
     let dependencies: Vec<&ta_vfs::mods::ModInfo> = plan.order.iter().filter(|m| !target(m)).collect();
-    let install = ta_vfs::install::discover(None)?.root;
+    let install = find_install()?.root;
     // (Every mod's layer named as the launcher names it, `mod:<id>`: a dependency called `base`
     // or `reborn` is no layer of the original game's or TA Reborn's.)
     let baseline_vfs = game_vfs(&install, &dependencies, &|m| format!("mod:{}", m.manifest.id))?;
@@ -392,16 +581,9 @@ fn validate_mod(path: &Path, json: bool, fail_on: &str, inherited: bool) -> Resu
     if path.is_dir() {
         report.issues.extend(ta_data::presentation::check(path, &module.manifest, &layer, Some(&ta_data::side_names(&vfs))));
     }
-    if !inherited { report.issues.retain(|i| i.affects_status); }
     // (In the order the launcher lists them.)
     report.sort();
-    if json { println!("{}", serde_json::to_string_pretty(&report)?); } else { print!("{}", report.to_text()); }
-    // (`never`: whatever it found, an incomplete check too.)
-    let failed = fail.is_some_and(|worst| !report.complete || report.issues.iter().any(|i| i.affects_status && match worst {
-        Severity::Warning => matches!(i.severity, Severity::Error | Severity::Warning),
-        _ => i.severity == Severity::Error,
-    }));
-    Ok(failed)
+    Ok(report)
 }
 
 /// `ta-tools mod-install`: see [`Cmd::ModInstall`].
@@ -491,21 +673,59 @@ fn mod_install(package: &Path, mods_dir: &Path, id: Option<String>, name: Option
 fn logger() {
     use std::io::Write;
     let default = if std::env::var_os("TA_SUPCOM_TIMES").is_some() { "warn,ta_mapart=info,ta_supcom=debug" } else { "warn,ta_mapart=info" };
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default))
+    let inner = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default))
         .format(|buf, r| match r.level() {
             log::Level::Error | log::Level::Warn => writeln!(buf, "  {}: {}", r.level().as_str().to_ascii_lowercase(), r.args()),
             _ => writeln!(buf, "  {}", r.args()),
         })
-        .init();
+        .build();
+    // (Warnings at least, whatever `RUST_LOG` says: `soak` tells them in its report.)
+    let level = inner.filter().max(log::LevelFilter::Warn);
+    if log::set_boxed_logger(Box::new(Logger(inner))).is_ok() {
+        log::set_max_level(level);
+    }
+}
+
+/// The tools' logger: env_logger's, on stderr, but for the game's warnings and errors while `soak`
+/// plays its battle, which it collects for its report ([`soak::collect`]).
+struct Logger(env_logger::Logger);
+
+impl log::Log for Logger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        (soak::collecting() && metadata.level() <= log::Level::Warn) || self.0.enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record) {
+        if soak::collecting() && record.level() <= log::Level::Warn {
+            soak::collect(record);
+        } else if self.0.matches(record) {
+            self.0.log(record);
+        }
+    }
+
+    fn flush(&self) {
+        self.0.flush();
+    }
 }
 
 fn main() -> Result<()> {
     logger();
-    let cli = Cli::parse();
+    let cli = {
+        use clap::FromArgMatches;
+        Cli::from_arg_matches(&command().get_matches()).unwrap_or_else(|e| e.exit())
+    };
     let _ = MODS.set(cli.mods);
+    if let Some(settings) = cli.config {
+        let _ = SETTINGS.set(settings);
+    }
     match cli.cmd {
         Cmd::ModInstall { package, mods_dir, id, name } => mod_install(&package, &mods_dir, id, name)?,
-        Cmd::ModNew { folder, id, name } => mod_new::run(&folder, id, name)?,
+        Cmd::Mod { cmd: ModCmd::New { folder, id, name } } | Cmd::ModNew { folder, id, name } => mod_new::run(&folder, id, name)?,
+        Cmd::Mod { cmd: ModCmd::Pack { folder, out, force } } => mod_pack::run(&folder, out.as_deref(), force)?,
+        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details } => {
+            let code = soak::run(&soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details })?;
+            if code != 0 { std::process::exit(code); }
+        }
         Cmd::Brand { out } => brand::run(&out)?,
         Cmd::Mapgen { id, out, preview } => {
             let (_, vfs) = open_vfs()?;
@@ -704,6 +924,52 @@ fn extract_file(root: &Path, name: &str, data: &[u8]) -> Result<()> {
 
 fn fnv1a(data: &[u8]) -> u64 {
     data.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    /// A folder holding what makes a copy of the game (the archives, empty) under `root`.
+    fn game(root: &Path, name: &str) -> PathBuf {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ta_vfs::install::REQUIRED_FILES {
+            std::fs::write(dir.join(file), b"").unwrap();
+        }
+        dir
+    }
+
+    /// The game folder chosen in the launcher is found in its settings: the chosen player's
+    /// (their profile's), else the shared file's; one that is no copy of the game is refused, the
+    /// settings named. Nothing is written to them.
+    #[test]
+    fn the_game_folder_chosen_in_the_launcher_is_found() {
+        use ta_config::{Config, profiles::{Allegiance, ProfileStore}};
+        let root = std::env::temp_dir().join(format!("ta_tools_install_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let settings = root.join("settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        let shared = settings.join("config.toml");
+        let first = game(&root, "first copy");
+        Config { game_dir: Some(first.clone()), ..Default::default() }.save_to(&shared).unwrap();
+        let written = std::fs::read(&shared).unwrap();
+        assert_eq!(install_for(&shared).unwrap().root, first);
+        assert_eq!(std::fs::read(&shared).unwrap(), written, "the settings only read");
+        // A player chosen in the launcher: their own settings choose.
+        let second = game(&root, "second copy");
+        let store = ProfileStore::open(&settings).unwrap();
+        store.create("Modder", Allegiance::Arm, None, &Config { game_dir: Some(second.clone()), ..Default::default() }).unwrap();
+        assert_eq!(install_for(&shared).unwrap().root, second);
+        // A folder chosen that holds no game: said so, with where it was chosen.
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let other = root.join("other.toml");
+        Config { game_dir: Some(empty), ..Default::default() }.save_to(&other).unwrap();
+        let refused = install_for(&other).unwrap_err().to_string();
+        assert!(refused.contains("missing totala1.hpi") && refused.contains("chosen in the launcher") && refused.contains("other.toml"), "{refused}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

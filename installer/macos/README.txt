@@ -26,4 +26,8 @@ Use the launcher's Mods and Maps pages to add content; do not modify the signed 
 Documentation, licences and third-party notices are in Contents/Resources. The
 separate symbols archive contains dSYM files for crash diagnosis.
 
+Making mods: ta-tools, inside the app, makes, checks, tries and packs them. Run it
+in Terminal: "/Applications/TA Reborn.app/Contents/MacOS/ta-tools" --help (and see
+docs/MODDING.md, "A first mod" and "Checking a mod").
+
 Project: https://github.com/Jared-woodruff/TA-Reborn
