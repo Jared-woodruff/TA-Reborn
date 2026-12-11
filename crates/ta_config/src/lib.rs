@@ -1301,15 +1301,20 @@ impl Default for Audio {
     }
 }
 
-/// Whose music plays: TA's own; Forged Alliance's (its menu, building and battle themes and its
-/// briefings' music, imported in the launcher from the player's own copy; TA's victory and defeat
-/// stay); both mixed; or by side: Forged Alliance's when the player commands one of its factions
-/// (UEF, Cybran, Aeon, Seraphim), TA's otherwise and in the menus. Without Forged Alliance's
-/// music installed, TA's plays whatever the choice.
+/// Whose music plays: TA's own; the other soundtracks' (`ForgedAlliance`, kept by that name in
+/// the settings: Forged Alliance's, imported in the launcher from the player's own copy, and the
+/// mods', `ta_data::soundtrack`; their menu, building and battle themes and their briefings'
+/// music, their victory and defeat where they have them, TA's kept where they have none of a
+/// part); both mixed; or by side: those for the side the player commands (Forged Alliance's for
+/// its factions, UEF, Cybran, Aeon, Seraphim; a mod's for the sides its list names), TA's
+/// otherwise and in the menus. Without another soundtrack installed, TA's plays whatever the
+/// choice.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Soundtrack {
     #[default]
     TotalAnnihilation,
+    /// The other soundtracks, in TA's place (the settings' name of the days when Forged
+    /// Alliance's was the only one).
     ForgedAlliance,
     Both,
     BySide,

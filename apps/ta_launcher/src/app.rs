@@ -341,6 +341,8 @@ pub struct LauncherApp {
     pub(crate) followed_mods: crate::supcom::Followed,
     /// Banners being made for the Supreme Commander imports' mods installed without one.
     pub(crate) supcom_banners: crate::supcom_banners::Banners,
+    /// The soundtracks the mods on bring, by name (SOUNDTRACK offers them).
+    pub(crate) soundtracks: crate::soundtracks::Names,
     /// The factions the factions' mod holds, as its page names them: its folder, its side
     /// add-on's time, and the sides (read again when that changes).
     pub(crate) held_factions: Option<(PathBuf, Option<std::time::SystemTime>, Vec<String>)>,
@@ -731,6 +733,7 @@ impl LauncherApp {
             supcom: crate::supcom::Import::new(supcom_choice, supcom_offered, supcom_pending, supcom_pending_maps),
             followed_mods,
             supcom_banners: Default::default(),
+            soundtracks: Default::default(),
             held_factions: None,
             game,
             browse_error: None,

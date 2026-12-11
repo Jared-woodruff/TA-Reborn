@@ -397,7 +397,7 @@ every battle recorded, to watch back as a broadcast, cast from a second screen, 
 | **Skirmish** | Up to ten players in teams (free for all, you against all, two teams, or your own), computer players at three levels, starting rules, mutators, TA's line of sight choices; Supreme Commander's four factions as sides once imported |
 | **Campaigns** | Every campaign of your install (Arm and Core, The Core Contingency's, Battle Tactics'), with TA's own mission scripts and briefings |
 | **Conquest** | A galaxy of TA's worlds taken system by system: rewards for every system held, counter-attacks to beat off, veterans carried from battle to battle, and a Commander who earns perks at each promotion |
-| **Scenarios** | Last Stand, King of the Hill, Extraction, Decapitation, Doomsday Clock, Metal Rush, Armageddon, Endless Siege, Until Dawn, Titans, Iron Rain, The Armistice and Brothers in Arms, on three difficulties; your own as TOML files |
+| **Scenarios** | Last Stand, King of the Hill, Extraction, Decapitation, Doomsday Clock, Metal Rush, Armageddon, Endless Siege, Until Dawn, Titans, Iron Rain, The Armistice and Brothers in Arms, on three difficulties; your own and mods' as TOML files |
 | **Multiplayer** | Lockstep over a local network or the internet: a lobby, spectators, chat, rejoining, an ally taking over a lost player's army |
 | **Replays** | Every game recorded: seek backwards and forwards, rewind, watch it as a cast, see its highlights, or **export it as an MP4** (720p to 4K, with the battle's sounds and music); EXPORT CLIP cuts its best 30 or 60 seconds for social media, vertical or horizontal. On a second display the companion screen is a caster's console: every player's card, the timeline with its big moments to jump to, what every factory builds, the fights now |
 | **Tutorial** | Five short lessons, each step spoken aloud in thirteen languages, and field notes on the loading screen |
@@ -634,6 +634,9 @@ https://github.com/user-attachments/assets/0c29747c-1139-4f19-877a-3661836a55c5
   energy cost); and **logistics** (air transports with several slots, teleporting, drones, factories
   that move). The computer players switch the toggles, raise the shields and fill the transports
   too; looks and sounds keep nobody out of a multiplayer battle.
+- **Scenarios, soundtracks and mutator presets in mods**: a mod's scenarios are listed on the
+  Scenarios page, its soundtracks offered by SOUNDTRACK and in the jukebox, its presets on the
+  MUTATORS tab, each under the mod's name ([MODDING.md](docs/MODDING.md#scenarios)).
 - **Saved games and replays remember their mods**: each keeps the mods it was played with, by name,
   version and contents. The lists say what a battle needs; opening one whose mods are missing, off
   or changed offers to turn them on (and to keep them as a mod set), to get them in the launcher,

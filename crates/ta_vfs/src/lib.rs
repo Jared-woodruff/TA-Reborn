@@ -137,6 +137,10 @@ pub struct Vfs {
     /// Normalised path → winning file. A BTreeMap keeps listings sorted and deterministic,
     /// which matters: load order feeds into simulation IDs.
     index: BTreeMap<String, FileRef>,
+    /// The files a later layer's file of the same path took the place of, earliest first: what
+    /// reads each layer's files of a kind (a mod's scenarios, [`Vfs::layer_list`]) finds those
+    /// too, where two mods have a file of the same name.
+    shadowed: Vec<(String, FileRef)>,
 }
 
 /// Normalises a path for lookup: lowercase, forward slashes, no leading or doubled slashes.
@@ -262,10 +266,16 @@ impl Vfs {
         self.hide(renames);
         let offset = self.sources.len() as u32;
         self.sources.extend(staged.sources);
-        self.index.extend(staged.index.into_iter().map(|(path, mut file)| {
+        let moved = |(path, mut file): (String, FileRef)| {
             file.source += offset;
             (path, file)
-        }));
+        };
+        self.shadowed.extend(staged.shadowed.into_iter().map(moved));
+        for (path, file) in staged.index.into_iter().map(moved) {
+            if let Some(before) = self.index.insert(path.clone(), file) {
+                self.shadowed.push((path, before));
+            }
+        }
     }
 
     /// Mounts an archive's files at their (mapped) paths; hiding is the caller's.
@@ -294,6 +304,7 @@ impl Vfs {
             for k in hidden {
                 self.index.remove(&k);
             }
+            self.shadowed.retain(|(k, _)| !k.starts_with(to.as_str()));
         }
     }
 
@@ -377,6 +388,11 @@ impl Vfs {
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
         let key = normalize(path);
         let r = *self.index.get(&key).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        self.read_ref(key, r)
+    }
+
+    /// Reads the file `r` is, at `key`.
+    fn read_ref(&self, key: String, r: FileRef) -> Result<Vec<u8>> {
         let source = &self.sources[r.source as usize];
         match &source.data {
             SourceData::Archive(a) => a
@@ -433,6 +449,52 @@ impl Vfs {
             .filter(|k| ext.as_ref().is_none_or(|e| k.ends_with(e.as_str())))
             .cloned()
             .collect()
+    }
+
+    /// The files under `dir` (not in folders below) of the layer `layer` (a mod's id), with the
+    /// extension `ext` (without the dot): those a later layer's file of the same path hides too.
+    /// Normalised and sorted. (What a kind of file each mod keeps apart reads: two mods'
+    /// scenarios of one file name are two scenarios.)
+    pub fn layer_list(&self, layer: &str, dir: &str, ext: Option<&str>) -> Vec<String> {
+        let mut prefix = normalize(dir);
+        if !prefix.is_empty() && !prefix.ends_with('/') {
+            prefix.push('/');
+        }
+        let ext = ext.map(|e| format!(".{}", e.to_ascii_lowercase()));
+        let wanted = |key: &str, r: &FileRef| {
+            key.starts_with(&prefix) && !key[prefix.len()..].contains('/') && ext.as_ref().is_none_or(|e| key.ends_with(e.as_str()))
+                && self.sources[r.source as usize].info.layer == layer
+        };
+        let mut out: Vec<String> = self.index.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone())
+            .chain(self.shadowed.iter().filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone()))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The layers mounted (`base`, `reborn`, each mod's), each once, in the order they were
+    /// mounted: with [`Vfs::layer_list`], every layer's files of a kind, those a later layer's
+    /// hide too.
+    pub fn layers(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for source in &self.sources {
+            if !out.contains(&source.info.layer.as_str()) {
+                out.push(&source.info.layer);
+            }
+        }
+        out
+    }
+
+    /// Reads the file at `path` as the layer `layer` has it, whether a later layer's file of the
+    /// same path hides it or not (see [`Vfs::layer_list`]).
+    pub fn read_layer(&self, layer: &str, path: &str) -> Result<Vec<u8>> {
+        let key = normalize(path);
+        let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
+        let found = self.index.get(&key).filter(|r| of_layer(r)).copied()
+            .or_else(|| self.shadowed.iter().rev().find(|(k, r)| *k == key && of_layer(r)).map(|(_, r)| *r));
+        let r = found.ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        self.read_ref(key, r)
     }
 
     /// Immediate subdirectory names of `dir`.
@@ -692,6 +754,43 @@ mod tests {
         assert!(vfs.mount_mod_dir_renamed(&module, "too-deep", &renames).is_err());
         assert_eq!(vfs.read("guis/armcom1.gui").unwrap(), b"base interface");
         assert_eq!(vfs.sources().count(), 1);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Two mods with a file of the same name: the game reads the later one's, and each mod's
+    /// own is there all the same, listed and read by its layer (a folder a mod renames over the
+    /// one beneath hides the files there of every layer under it).
+    #[test]
+    fn each_layers_files_are_found_where_a_later_layer_has_one_of_the_same_name() {
+        let base = std::env::temp_dir().join(format!("ta_vfs_layer_files_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (first, second, third) = (base.join("first"), base.join("second"), base.join("third"));
+        for (dir, file, text) in [
+            (&first, "scenarios/siege.toml", "first's siege"),
+            (&first, "scenarios/dawn.toml", "first's dawn"),
+            (&first, "guis/armcom1.gui", "first's"),
+            (&second, "Scenarios/SIEGE.toml", "second's siege"),
+            (&second, "scenarios/notes.txt", "not a scenario"),
+            (&third, "guiM/armcom1.gui", "third's"),
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&first, "first").unwrap();
+        vfs.mount_mod_dir(&second, "second").unwrap();
+        assert_eq!(vfs.read("scenarios/siege.toml").unwrap(), b"second's siege", "the later layer's wins");
+        assert_eq!(vfs.layer_list("first", "scenarios", Some("toml")), ["scenarios/dawn.toml", "scenarios/siege.toml"]);
+        assert_eq!(vfs.layer_list("second", "Scenarios/", Some("TOML")), ["scenarios/siege.toml"]);
+        assert!(vfs.layer_list("third", "scenarios", None).is_empty());
+        assert_eq!(vfs.read_layer("first", "scenarios/siege.toml").unwrap(), b"first's siege");
+        assert_eq!(vfs.read_layer("second", "SCENARIOS/siege.toml").unwrap(), b"second's siege");
+        assert!(vfs.read_layer("second", "scenarios/dawn.toml").is_err(), "not the second's");
+        let renames = Renames::new(&BTreeMap::from([("guim".into(), "guis".into())]));
+        vfs.mount_mod_dir_renamed(&third, "third", &renames).unwrap();
+        assert!(vfs.layer_list("first", "guis", None).is_empty(), "the folder the third replaces hides the first's");
+        assert_eq!(vfs.layer_list("third", "guis", None), ["guis/armcom1.gui"]);
         let _ = std::fs::remove_dir_all(base);
     }
 

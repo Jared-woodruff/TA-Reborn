@@ -1502,7 +1502,7 @@ impl Menu {
                 ui.add_space(6.0);
                 if !crate::mod_names().is_empty() {
                     let names: Vec<&str> = crate::mod_names().iter().map(|name| ta_ui::i18n::td(name)).collect();
-                    w::tag(ui, &tf("MOD · {names}", &[("names", &names.join(", ").to_uppercase())]), AMBER);
+                    w::tag(ui, &tf("MOD · {names}", &[("names", &ta_ui::i18n::upper(&names.join(", ")))]), AMBER);
                 }
                 if let Some(problem) = crate::mod_problem() {
                     w::tag(ui, t("MODS NOT LOADED"), RED).on_hover_text(tf("The mods that are on could not be loaded together, so this is the original game: {problem}. Put it right in the launcher's load order.", &[("problem", &problem)]));
@@ -1921,7 +1921,7 @@ impl Menu {
                         }
                     });
                     ui.add_space(14.0);
-                    battle_options(ui, "skirmish", &mut self.rules, true);
+                    battle_options(ui, "skirmish", &mut self.rules, true, assets.mods.presets(&assets.vfs));
                     ui.add_space(14.0);
                     let humans = self.slots.iter().take(max_players).filter(|s| s.kind == SlotKind::Human).count();
                     let active = self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed).count();
@@ -2204,11 +2204,9 @@ pub fn rules_editor(ui: &mut egui::Ui, rules: &mut ta_sim::GameRules, editable: 
 }
 
 /// What a skirmish's mutators can be set to: resources (quarters of TA's), build speed (times
-/// TA's), how tough units are (quarters) and the ceasefire (minutes; 0: none).
-const RESOURCES: [u8; 6] = [2, 4, 6, 8, 12, 16];
-const BUILD_SPEEDS: [u8; 4] = [1, 2, 3, 4];
-const TOUGHNESS: [u8; 5] = [2, 4, 6, 8, 12];
-const NO_RUSH: [u8; 7] = [0, 3, 5, 10, 15, 20, 30];
+/// TA's), how tough units are (quarters) and the ceasefire (minutes; 0: none). (The mod check
+/// holds a mod's presets to them.)
+use ta_data::mutators::{BUILD_SPEEDS, NO_RUSH, RESOURCES, TOUGHNESS};
 
 /// Quarters of TA's as a multiple: "Half", "As in TA", "×1.5", "×2".
 fn quarters(q: u8) -> String {
@@ -2233,6 +2231,45 @@ fn mutator_presets() -> [(&'static str, &'static str, ta_sim::Mutators); 8] {
         (n("Ironclad"), n("Units twice as tough: long, grinding battles."), ta_sim::Mutators { toughness: 8, ..ta }),
         (n("Glass cannons"), n("Units half as tough: every shot counts."), ta_sim::Mutators { toughness: 2, ..ta }),
     ]
+}
+
+/// A mod's mutator preset (`mutators/*.toml`, read as `ta_data::mutators` reads it), listed after
+/// TA Reborn's own under the mod's name: the mod, the preset's name and words as the mod gives
+/// them, and its mutators as the game reads them (`ta_sim::Mutators::parse`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModPreset {
+    pub mod_id: String,
+    pub mod_name: String,
+    pub name: String,
+    pub description: String,
+    pub mutators: ta_sim::Mutators,
+}
+
+impl ModPreset {
+    /// Its words (its name, what it makes of a battle) as the player reads them: in the player's
+    /// language where the mods in play translate them (`ta_ui::i18n::td`), else as the mod gives
+    /// them.
+    pub fn words<'a>(&self, text: &'a str) -> &'a str {
+        ta_ui::i18n::td(text)
+    }
+}
+
+/// The presets the mods in play bring (`mutators/*.toml`): each mod's, in their load order, its
+/// own files by name (a file of the same name in a later mod takes nothing from it). A file that
+/// does not read is logged and left out: the launcher's check of the mod names it, and why.
+pub fn read_mod_presets(vfs: &ta_vfs::Vfs, mods: &[ta_vfs::mods::ModInfo]) -> Vec<ModPreset> {
+    let mut out = Vec::new();
+    for m in mods {
+        let id = &m.manifest.id;
+        for path in vfs.layer_list(id, "mutators", Some("toml")) {
+            let read = vfs.read_layer(id, &path).map_err(|e| e.to_string()).and_then(|bytes| ta_data::mutators::Preset::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string()));
+            match read {
+                Ok(preset) => out.push(ModPreset { mod_id: id.clone(), mod_name: m.manifest.name.clone(), mutators: ta_sim::Mutators::parse(&preset.spec()), name: preset.name, description: preset.description }),
+                Err(e) => log::warn!("mutator preset {id}: {path}: {e}"),
+            }
+        }
+    }
+    out
 }
 
 /// The kinds of unit a battle can leave out: the switch's name, what it stands for, and
@@ -2282,24 +2319,42 @@ pub fn mutator_tags(m: &ta_sim::Mutators) -> Vec<String> {
     tags
 }
 
-/// A skirmish's mutators (`ta_sim::Mutators`): a preset, the resources, the build speed, how
-/// tough units are, a ceasefire to start with, and the kinds of unit in the battle. Returns
-/// whether anything changed; read-only unless `editable`.
-pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bool) -> bool {
+/// A skirmish's mutators (`ta_sim::Mutators`): a preset (TA Reborn's own, then the mods'
+/// `mods`, each under its mod's name), the resources, the build speed, how tough units are, a
+/// ceasefire to start with, and the kinds of unit in the battle. Returns whether anything
+/// changed; read-only unless `editable`.
+pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bool, mods: &[ModPreset]) -> bool {
     let before = *m;
     let presets = mutator_presets();
     let minutes = |n: u8| if n == 0 { t("Off").to_owned() } else { tf("{n} minutes", &[("n", &n)]) };
     let times = |n: u8| if n == 1 { t("As in TA").to_owned() } else { format!("×{n}") };
-    let choices: Vec<String> = presets.iter().map(|p| t(p.0).to_owned()).chain([t("Custom").to_owned()]).chain(RESOURCES.map(quarters)).chain(NO_RUSH.map(minutes)).collect();
+    let choices: Vec<String> = presets.iter().map(|p| t(p.0).to_owned()).chain(mods.iter().map(|p| p.words(&p.name).to_owned())).chain([t("Custom").to_owned()]).chain(RESOURCES.map(quarters)).chain(NO_RUSH.map(minutes)).collect();
     let width = w::combo_width(ui, choices, 200.0);
     ui.add_enabled_ui(editable, |ui| {
         egui::Grid::new("mutators").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
             ui.label(w::caption("PRESET"));
-            let chosen = presets.iter().find(|p| p.2 == *m).map_or(t("Custom"), |p| t(p.0));
-            egui::ComboBox::from_id_salt("mutators_preset").selected_text(chosen).width(width).show_ui(ui, |ui| {
+            let chosen = presets.iter().find(|p| p.2 == *m).map(|p| t(p.0)).or_else(|| mods.iter().find(|p| p.mutators == *m).map(|p| p.words(&p.name))).unwrap_or(t("Custom"));
+            // (With the mods' presets, the list as tall as the room above or below it allows: it
+            // opens where it fits.)
+            let (screen, at) = (ui.ctx().content_rect(), ui.cursor().top());
+            let room = (screen.bottom() - at - 60.0).max(at - screen.top() - 30.0);
+            let height = if mods.is_empty() { ui.spacing().combo_height } else { room.max(ui.spacing().combo_height) };
+            egui::ComboBox::from_id_salt("mutators_preset").selected_text(chosen).width(width).height(height).show_ui(ui, |ui| {
                 for (name, about, preset) in &presets {
                     if ui.selectable_label(*m == *preset, t(name)).on_hover_text(t(about)).clicked() {
                         *m = *preset;
+                    }
+                }
+                // The mods', under each mod's name.
+                for (i, preset) in mods.iter().enumerate() {
+                    if i == 0 || mods[i - 1].mod_id != preset.mod_id {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(ta_ui::i18n::upper(ta_ui::i18n::td(&preset.mod_name))).font(strong(10.5)).color(crate::map_list::color(ta_data::map::Origin::Mod)));
+                    }
+                    let chip = ui.selectable_label(*m == preset.mutators, preset.words(&preset.name));
+                    let chip = if preset.description.is_empty() { chip } else { chip.on_hover_text(preset.words(&preset.description)) };
+                    if chip.clicked() {
+                        *m = preset.mutators;
                     }
                 }
             });
@@ -2372,9 +2427,10 @@ enum OptionsTab {
 }
 
 /// A battle's rules and mutators, a tab each (`id` keeps which shows, and the room the taller
-/// takes, so that what follows stays where it is). Returns whether anything changed; read-only
-/// unless `editable` (the tabs still turn).
-pub fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, editable: bool) -> bool {
+/// takes, so that what follows stays where it is), the mods' mutator presets `presets` after TA
+/// Reborn's own. Returns whether anything changed; read-only unless `editable` (the tabs still
+/// turn).
+pub fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, editable: bool, presets: &[ModPreset]) -> bool {
     let key = egui::Id::new(("battle_options", id));
     let mut tab = ui.data(|d| d.get_temp::<OptionsTab>(key)).unwrap_or_default();
     let set = mutators_set(&rules.mutators);
@@ -2387,7 +2443,7 @@ pub fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules
     let top = ui.cursor().top();
     let changed = match tab {
         OptionsTab::Rules => rules_editor(ui, rules, editable),
-        OptionsTab::Mutators => mutators_editor(ui, &mut rules.mutators, editable),
+        OptionsTab::Mutators => mutators_editor(ui, &mut rules.mutators, editable, presets),
     };
     let used = ui.cursor().top() - top;
     if used > room + 0.5 {

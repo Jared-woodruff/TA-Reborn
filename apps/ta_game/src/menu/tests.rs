@@ -140,7 +140,7 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
     let mut menu = Menu::new(&assets);
     let entry = |id: &str, problem: Option<&str>| {
         let source = format!("id = '{id}'\ntitle = '{id}'\ntagline = 'A line.'\nbriefing = 'Words.'\nmap = 'First map'\nkind = 'battle'\nvictory = [{{ destroy = 'commander' }}]\n[player]\nside = 'ARM'\nstart = 'centre'\n[[enemy]]\nside = 'CORE'\nstart = 'north'\n");
-        crate::scenario::Entry { scenario: crate::scenario::Scenario::parse(&source).unwrap(), source, custom: true, problem: problem.map(str::to_string) }
+        crate::scenario::Entry { scenario: crate::scenario::Scenario::parse(&source).unwrap(), source, origin: crate::scenario::Origin::Own, problem: problem.map(str::to_string) }
     };
     menu.scenarios = vec![entry("playable", None), entry("unplayable", Some("Needs the map Elsewhere"))];
     menu.page = Page::Scenarios;
@@ -244,4 +244,34 @@ fn the_autosave_is_tagged_and_titled_by_its_battle() {
     // (A save the player named is as they named it, whatever it says.)
     assert_eq!(super::record_heading(&saves.join("1795988990-Coast_To_Coast-a1b2.tasav"), true, "Autosave · before the push"), (false, "Autosave · before the push"));
     assert_eq!(super::record_heading(&Path::new("replays").join("autosave.tarep"), false, "Autosave · x"), (false, "Autosave · x"));
+}
+
+/// The mods' mutator presets, after TA Reborn's own: each mod's in its load order, each with the
+/// mod's name and its words as the mod gives them, its mutators as the game reads them (those it
+/// cannot read as TA has them); two mods' files of one name are two presets, a file that does
+/// not read is left out. Read once for the mods in play.
+#[test]
+fn the_mods_presets_are_read_with_their_mods() {
+    let root = std::env::temp_dir().join(format!("ta-menu-presets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut vfs = ta_vfs::Vfs::new();
+    let mut mods = Vec::new();
+    for (id, name, preset) in [("alpha", "Alpha Mod", "name = \"Long Siege\"\ndescription = \"Dig in.\"\n[mutators]\nresources = 8\nno_rush = 10\nno_air = true\ntoughness = 300\n"), ("beta", "Beta Mod", "name = \"Skies Only\"\n[mutators]\nno_naval = true\n")] {
+        let dir = root.join(id);
+        std::fs::create_dir_all(dir.join("mutators")).unwrap();
+        std::fs::write(dir.join("mutators/siege.toml"), preset).unwrap();
+        std::fs::write(dir.join("mutators/broken.toml"), "description = \"no name\"\n").unwrap();
+        vfs.mount_mod_dir(&dir, id).unwrap();
+        mods.push(ta_vfs::mods::ModInfo { manifest: ta_vfs::mods::ModManifest { id: id.into(), name: name.into(), ..Default::default() }, path: dir, kind: ta_vfs::mods::ModKind::Directory });
+    }
+    let in_play = crate::record_mods::InPlay::new(mods);
+    let presets = in_play.presets(&vfs).to_vec();
+    std::fs::remove_dir_all(&root).unwrap();
+    let names: Vec<(&str, &str)> = presets.iter().map(|p| (p.mod_name.as_str(), p.name.as_str())).collect();
+    assert_eq!(names, [("Alpha Mod", "Long Siege"), ("Beta Mod", "Skies Only")]);
+    assert_eq!(presets[0].mutators, ta_sim::Mutators { resources: 8, no_rush_minutes: 10, no_air: true, ..Default::default() }, "a toughness it cannot read: as TA has it");
+    assert_eq!(presets[0].words(&presets[0].description), "Dig in.");
+    assert_eq!(presets[1].mutators, ta_sim::Mutators { no_naval: true, ..Default::default() });
+    assert_eq!(in_play.presets(&ta_vfs::Vfs::new()).len(), 2, "read once");
+    assert!(mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
 }

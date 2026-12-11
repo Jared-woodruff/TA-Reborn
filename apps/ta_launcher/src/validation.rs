@@ -781,9 +781,10 @@ fn snapshot(roots: &[(String, PathBuf, bool)], cancel: &AtomicBool) -> Result<Sn
         // makes no difference to a check), and what the report tells a mod brings by its
         // presence alone (its programs, TA's own computer players' files).
         let folder = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).map_or(String::new(), str::to_ascii_lowercase);
+        let above = path.parent().and_then(Path::parent).and_then(|p| p.file_name()).and_then(|n| n.to_str()).map_or(String::new(), str::to_ascii_lowercase);
         let read = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
             let name = n.to_ascii_lowercase();
-            is_archive(path) || validation::checked_file(&name) || validation::noted_file(&folder, &name)
+            is_archive(path) || validation::checked_file(&name) || validation::noted_file(&folder, &name) || validation::content_file(&above, &folder, &name)
         });
         if !directory && read {
             files.push(FileStamp { path: path.to_path_buf(), len: metadata.len(), modified: time(metadata.modified()), created: time(metadata.created()) });

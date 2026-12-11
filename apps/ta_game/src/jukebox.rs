@@ -2,8 +2,9 @@
 //! name and its sound as a spectrum, how far in (a click or a drag along it goes elsewhere in
 //! the track); back, stop or play, next; shuffle, repeat, the music's volume; TA's soundtrack,
 //! each track by its part in the music (the battle themes, the peace themes, victory, defeat,
-//! the briefing's), and the player's own music by its tags, each with its length, found by name;
-//! a click plays one. How the player's music plays with TA's, and where it is kept.
+//! the briefing's), each soundtrack beside it under its name (Forged Alliance's, a mod's), and
+//! the player's own music by its tags, each with its length, found by name; a click plays one.
+//! How the player's music plays with TA's, and where it is kept.
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
@@ -137,10 +138,15 @@ fn fa_track_name(path: &str) -> Option<String> {
 }
 
 /// A track of TA's by its part in the music ("music/7.mp3" → "Battle theme 6"); of Forged
-/// Alliance's soundtrack, by its part in that.
+/// Alliance's soundtrack, by its part in that; of another soundtrack (a mod's, in a folder of
+/// `music/`), by its file's name ("music/ashes/dawn_patrol.ogg" → "dawn patrol").
 pub fn ta_track_name(path: &str) -> String {
     if let Some(name) = fa_track_name(path) {
         return name;
+    }
+    if let Some((_, file)) = path.strip_prefix("music/").and_then(|rest| rest.split_once('/')) {
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        return stem.replace(['_', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
     }
     let n: Option<u32> = path.rsplit('/').next().and_then(|f| f.split('.').next()).and_then(|s| s.parse().ok());
     let Some(n) = n else { return path.to_string() };
@@ -282,12 +288,13 @@ impl Jukebox {
     }
 
     /// The jukebox's panel, when open. `ta_tracks`: TA's music files (read from `source`);
-    /// `music`: what plays, how far in and how it sounds; `audio`: the settings; `bottom`: the
+    /// `soundtracks`: those beside it, each its name (as shown) and its files; `music`: what
+    /// plays, how far in and how it sounds; `audio`: the settings; `bottom`: the
     /// room to leave under it (the title screen's footer's); `left`: where the room for it
     /// starts (right of the title menu's column); `lockup`: the corner of what it keeps clear of
     /// above that (the title's lockup: its right edge and its foot), where there is one.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, ctx: &egui::Context, ta_tracks: &[String], music: &Music, source: &Arc<dyn ta_audio::SoundSource>, audio: &ta_config::Audio, bottom: f32, left: f32, lockup: Option<egui::Pos2>) -> Vec<JukeboxRequest> {
+    pub fn draw(&mut self, ctx: &egui::Context, ta_tracks: &[String], soundtracks: &[(String, Vec<String>)], music: &Music, source: &Arc<dyn ta_audio::SoundSource>, audio: &ta_config::Audio, bottom: f32, left: f32, lockup: Option<egui::Pos2>) -> Vec<JukeboxRequest> {
         let mut out = Vec::new();
         if !self.open {
             self.revealed = None;
@@ -301,15 +308,16 @@ impl Jukebox {
         if self.tracks.is_none() {
             out.push(JukeboxRequest::Rescan);
         }
-        // (TA's two short duplicates, 9 and 10, are left out. Forged Alliance's soundtrack, where
-        // it is installed, has a list of its own.)
-        let ta_list: Vec<&String> = ta_tracks.iter().filter(|p| !p.starts_with("music/supcom/") && !p.contains("/9.") && !p.contains("/10.")).collect();
-        let fa_list: Vec<&String> = ta_tracks.iter().filter(|p| p.starts_with("music/supcom/")).collect();
+        // (TA's two short duplicates, 9 and 10, are left out. Each soundtrack beside it, where it
+        // is installed, has a list of its own.)
+        let in_soundtrack = |p: &str| soundtracks.iter().any(|(_, files)| files.iter().any(|f| f == p));
+        let ta_list: Vec<&String> = ta_tracks.iter().filter(|p| !p.starts_with("music/supcom/") && !in_soundtrack(p) && !p.contains("/9.") && !p.contains("/10.")).collect();
+        let soundtrack_files = || soundtracks.iter().flat_map(|(_, files)| files.iter());
         let user_keys: Vec<String> = self.tracks.as_deref().unwrap_or_default().iter().map(|(p, _)| format!("file:{}", p.display())).collect();
         if self.tracks.is_some() {
             // (The track playing too, of none of the lists: the menus' theme's music.)
-            let playing = now.filter(|p| !p.starts_with("file:") && !ta_list.iter().chain(&fa_list).any(|t| t.as_str() == *p)).map(str::to_owned);
-            self.read_metadata(ta_list.iter().chain(&fa_list).map(|p| (*p).clone()).chain(user_keys.iter().cloned()).chain(playing).collect(), source);
+            let playing = now.filter(|p| !p.starts_with("file:") && !ta_list.iter().any(|t| t.as_str() == *p) && !in_soundtrack(p)).map(str::to_owned);
+            self.read_metadata(ta_list.iter().map(|p| (*p).clone()).chain(soundtrack_files().cloned()).chain(user_keys.iter().cloned()).chain(playing).collect(), source);
         }
         // The record turns, and the spectrum moves, while the music plays (and settles after).
         let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
@@ -328,12 +336,12 @@ impl Jukebox {
         let card = match now.filter(|_| playing) {
             Some(path) => {
                 let place = match path.strip_prefix("file:") {
-                    Some(_) => user_keys.iter().position(|k| k == path).map(|i| (n("YOUR MUSIC"), i, user_keys.len())),
-                    None => ta_list.iter().position(|p| p.as_str() == path).map(|i| (n("TOTAL ANNIHILATION"), i, ta_list.len()))
-                        .or_else(|| fa_list.iter().position(|p| p.as_str() == path).map(|i| (n("SUPREME COMMANDER"), i, fa_list.len()))),
+                    Some(_) => user_keys.iter().position(|k| k == path).map(|i| (t("YOUR MUSIC").to_string(), i, user_keys.len())),
+                    None => ta_list.iter().position(|p| p.as_str() == path).map(|i| (t("TOTAL ANNIHILATION").to_string(), i, ta_list.len()))
+                        .or_else(|| soundtracks.iter().find_map(|(name, files)| files.iter().position(|p| p == path).map(|i| (name.clone(), i, files.len())))),
                 };
                 let line = match place {
-                    Some((list, i, count)) => tf("{list} · TRACK {n} OF {count}", &[("list", &t(list)), ("n", &(i + 1)), ("count", &count)]),
+                    Some((list, i, count)) => tf("{list} · TRACK {n} OF {count}", &[("list", &list), ("n", &(i + 1)), ("count", &count)]),
                     None => t("NOW PLAYING").to_string(),
                 };
                 (self.name_of(path), line, true)
@@ -501,23 +509,23 @@ impl Jukebox {
                             out.push(JukeboxRequest::Play((*path).clone()));
                         }
                     }
-                    // Forged Alliance's soundtrack, where it is installed.
-                    if !fa_list.is_empty() {
+                    // Each soundtrack beside TA's, where it is installed: Forged Alliance's, a mod's.
+                    for (title, files) in soundtracks {
                         ui.add_space(6.0);
-                        ui.label(section(n("SUPREME COMMANDER"), fa_list.iter().map(|p| self.length(p))));
-                        for (i, path) in fa_list.iter().enumerate() {
+                        ui.label(section_as_shown(title, files.iter().map(|p| self.length(p))));
+                        for (i, path) in files.iter().enumerate() {
                             let name = name_of(path);
                             if !found(&name, &search) {
                                 continue;
                             }
                             shown += 1;
                             let on = now == Some(path.as_str()) && playing;
-                            let row = panel::numbered_row(ui, on, true, i + 1, fa_list.len(), RichText::new(name), detail(path, on));
+                            let row = panel::numbered_row(ui, on, true, i + 1, files.len(), RichText::new(name), detail(path, on));
                             if on && reveal {
                                 row.scroll_to_me(Some(egui::Align::Center));
                             }
                             if row.clicked() {
-                                out.push(JukeboxRequest::Play((*path).clone()));
+                                out.push(JukeboxRequest::Play(path.clone()));
                             }
                         }
                     }
@@ -584,11 +592,16 @@ impl Jukebox {
 /// A list's heading in the jukebox: its name, how many tracks, and how long they play when all
 /// their lengths are known.
 fn section(name: &str, lengths: impl Iterator<Item = Option<f64>>) -> RichText {
+    section_as_shown(t(name), lengths)
+}
+
+/// [`section`] of a name as it is shown (a soundtrack's, as its list gives it).
+fn section_as_shown(name: &str, lengths: impl Iterator<Item = Option<f64>>) -> RichText {
     let lengths: Vec<Option<f64>> = lengths.collect();
     let count = if lengths.len() == 1 { t("1 TRACK").to_string() } else { tf("{n} TRACKS", &[("n", &lengths.len())]) };
     let text = match lengths.iter().copied().sum::<Option<f64>>() {
-        Some(total) if !lengths.is_empty() => format!("{} · {count} · {}", t(name), clock(total)),
-        _ => format!("{} · {count}", t(name)),
+        Some(total) if !lengths.is_empty() => format!("{name} · {count} · {}", clock(total)),
+        _ => format!("{name} · {count}"),
     };
     w::caption(&text).color(AMBER)
 }
@@ -787,6 +800,9 @@ mod tests {
         assert_eq!(ta_track_name("music/supcom/battle_4.flac"), "Battle theme 4");
         assert_eq!(ta_track_name("music/supcom/briefing_6.flac"), "Briefing 6");
         assert_eq!(ta_track_name("music/supcom/film_credits.flac"), "Credits");
+        // A mod's soundtrack, by its files' names.
+        assert_eq!(ta_track_name("music/ashes/dawn_patrol.ogg"), "dawn patrol");
+        assert_eq!(ta_track_name("music/ashes/2.ogg"), "2", "not one of TA's");
     }
 
     #[test]

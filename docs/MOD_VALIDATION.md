@@ -92,8 +92,8 @@ for every mod, since the game cannot start without them.
 - **Issues found:** warnings count against it: things the game works round, or that show.
 - **Errors found:** content the game cannot use, in the mod or caused by it. A card of a mod
   with errors carries a red lamp, and a check that finds errors in a mod that is on says so.
-- **Nothing to check:** the mod holds nothing the data checks read (music, documents,
-  pictures; WAV tracks in `music/` are checked as the WAVs they are), or is its `mod.toml` alone,
+- **Nothing to check:** the mod holds nothing the data checks read (music without a soundtrack
+  list, documents, pictures; WAV tracks in `music/` are checked as the WAVs they are), or is its `mod.toml` alone,
   one that themes the interface, presents the mod or blanks archives (`validation.manifest_only`;
   what its manifest gives is checked on its own), or holds translations alone
   (`validation.translations_only`; they are checked on their own, below).
@@ -153,6 +153,9 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.weapon_ids_shared` | Weapons sharing an ID with another weapon | Played, as above |
 | `engine.sides` | Sides of its own, beside TA's Arm and Core | Played: offered when a skirmish or a multiplayer battle is set up |
 | `engine.campaigns` | Campaigns of its own (`camps/*.tdf`) | Played from the campaign screen |
+| `engine.scenarios` | Scenarios of its own (`scenarios/*.toml`), by their titles | Played: listed on the Scenarios page under the mod's name, each known by the mod's id and its own |
+| `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
+| `engine.presets` | Mutator presets of its own (`mutators/*.toml`), by their names | Played: on the MUTATORS tab of a skirmish and of the lobby, after TA Reborn's own, under the mod's name |
 | `engine.ai_profiles` | Files for TA's own computer players (`ai/`) | Not used: TA Reborn's computer players are its own |
 | `engine.programs` | Programs and engine patches (a patched `TotalA.exe`, DLLs) | Not used: TA Reborn runs no program a mod brings |
 
@@ -290,6 +293,33 @@ original game's).
   Spring engine's `bitmap` (`icon.key`); a map's `reborntime`, `rebornweather` or `rebornworld`
   whose value reads as none (`map.atmosphere`). Warnings: the game draws the unit's own icon, or
   the map as though it named none.
+- **Scenarios, soundtracks and mutator presets** (`validation/content.rs`; docs/MODDING.md,
+  "Scenarios", "Soundtracks", "Mutator presets"), the mod's own read as the game reads them,
+  each finding with its line where it has one:
+  - a scenario (`scenarios/*.toml`, each mod's own whatever a later mod's file of the same name):
+    one that does not read, a key it does not know among the reasons (`scenario.unread`, an
+    error: the page leaves it out); a second of one id (`scenario.duplicate`); a map Skirmish does
+    not offer with the mod (`scenario.map`), a side or a unit the game data has not
+    (`scenario.side`, `scenario.unit`), position words that do not read on the map
+    (`scenario.place`), a unit stood on the deposits that extracts no metal
+    (`scenario.extractor`): errors, as the page lists it but cannot start it; a `[mutators]` key
+    the game passes over (`scenario.mutator`). Its units and sides are the game data's as the game
+    loads it with the mod (`GameData::load`), its map one of `ta_data::map::skirmish_maps`, its
+    positions read as the game reads them before the map is loaded;
+  - a soundtrack's list (`music/<folder>/soundtrack.toml`): one that does not read
+    (`soundtrack.unread`, an error), keys the game does not read (`soundtrack.key`), no track
+    (`soundtrack.empty`), a track of a part the game has not (`soundtrack.part`), not there
+    (`soundtrack.file`) or no kind of sound the music decoder reads by its extension and its first
+    bytes (`soundtrack.format`): warnings; files of its folder the list never names
+    (`soundtrack.unnamed`) and sides the game data has not (`soundtrack.sides`: another mod's,
+    perhaps): notes. Its folder's files are not misplaced, whatever their kind;
+  - a mutator preset (`mutators/*.toml`): one that does not read, without a `name` or with a key
+    the game does not know (`preset.unread`, an error); a mutator of no name, a value the game
+    cannot read or that the MUTATORS tab does not offer, a switch not true or false
+    (`preset.mutator`), and two of one name (`preset.duplicate`): warnings.
+
+  A mod of them alone is not one with nothing to check, and the fingerprint covers their files
+  (`validation::content_file`: the lists, and the music of a soundtrack's folder).
 - **Limits:** footprints (a footprint of none is an upgrade module's, which takes no ground: kept), texture frames and layers (the textures the models in `objects3d`
   paint with, as the game loads them: an entry no model names takes no room, and the rest fit
   two arrays of the reference card's 2,048 layers), the sprite atlas's room for explosions.

@@ -792,7 +792,8 @@ impl Game {
             return Err(crate::campaign::MissionNotPlayable(why).into());
         }
         let scenario = match &setup.scenario {
-            Some(sc) => Some(crate::scenario::Scenario::parse(&sc.source).with_context(|| format!("scenario {}", sc.id))?),
+            // (Known by the id it was started by: a mod's by the mod's too.)
+            Some(sc) => Some(crate::scenario::Scenario::parse(&sc.source).with_context(|| format!("scenario {}", sc.id))?.known_as(&sc.id)),
             None => None,
         };
         let schema = info.schemas.get(schema_index).cloned().unwrap_or_default();
@@ -1813,7 +1814,8 @@ impl Game {
                 Some(run) => {
                     let mut lines = Vec::new();
                     while let Some(m) = run.messages.get(run.next_message).filter(|m| m.tick <= self.sim.tick) {
-                        lines.push(crate::chat::ChatLine::transmission(ta_ui::i18n::t(&m.from).to_string(), m.title, ta_ui::i18n::t(&m.text).to_string(), m.player));
+                        let words = |text| crate::scenario::words(&run.id, text).to_string();
+                        lines.push(crate::chat::ChatLine::transmission(words(&m.from), m.title, words(&m.text), m.player));
                         run.next_message += 1;
                     }
                     lines

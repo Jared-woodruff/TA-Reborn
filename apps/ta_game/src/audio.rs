@@ -59,9 +59,13 @@ pub struct GameAudio {
     /// (the player's own `music.toml`, or the game's), and Forged Alliance's soundtrack as
     /// installed (none: TA's plays whatever the choice).
     soundtrack: ta_config::Soundtrack,
-    forged_alliance_side: bool,
+    /// The battle's player's side (upper case; none in the menus): BY SIDE plays a soundtrack of
+    /// that side's, a soundtrack in TA's place for some sides plays for them.
+    side: String,
     ta_music: ta_audio::MusicConfig,
-    fa_tracks: Vec<FaTrack>,
+    /// The soundtracks beside TA's music: Forged Alliance's made from the player's own copy, the
+    /// mods' ([`read_soundtracks`]).
+    soundtracks: Vec<Soundtrack>,
     /// The menus' theme (MENU THEME, `menu_theme`): its sound for each of TA's interface events,
     /// played while the menus are shown (`in_menus`), and its music, the menus' playlist. None:
     /// TA's.
@@ -75,38 +79,51 @@ pub struct GameAudio {
 /// Ticks between two announcements of a strategic missile's launch (a salvo is one).
 const LAUNCH_ANNOUNCED_EVERY: u64 = 150;
 
-/// The sides of Supreme Commander's factions (their mod, made from the player's own copy): the
-/// soundtrack by side plays Forged Alliance's music when the player commands one.
-pub const FORGED_ALLIANCE_SIDES: [&str; 4] = ["UEF", "CYBRAN", "AEON", "SERAPHIM"];
+/// A soundtrack beside TA's music, as its list gives it (`ta_data::soundtrack`).
+pub use ta_data::soundtrack::Soundtrack;
 
 /// The list of Forged Alliance's soundtrack as the music mod has it (`ta_supcom::soundtrack::LIST`).
 const FA_LIST: &str = "music/supcom/soundtrack.toml";
 
-/// A track of Forged Alliance's soundtrack: its file, its part (`menu`, `building`, `battle`,
-/// `briefing`, `film`) and its number in it.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-pub struct FaTrack {
-    pub file: String,
-    pub part: String,
-    pub number: usize,
+/// A track of a soundtrack beside TA's music (Forged Alliance's, a mod's): its file, its part
+/// (`menu`, `building`, `battle`, `briefing`, `victory`, `defeat`, `film`) and its number in it.
+pub type FaTrack = ta_data::soundtrack::Track;
+
+/// The soundtracks beside TA's music as installed, each read from its list in `source` (the
+/// game's files, `music/<folder>/soundtrack.toml`): Forged Alliance's where its music mod is on,
+/// and the mods'. In their folders' order; a list that does not read is left out.
+pub fn read_soundtracks(source: &dyn ta_audio::SoundSource) -> Vec<Soundtrack> {
+    let mut folders = source.folders("music");
+    // (A source that keeps no folders still has Forged Alliance's list, where it holds it.)
+    if !folders.iter().any(|f| f == "supcom") && source.read(FA_LIST).is_some() {
+        folders.push("supcom".into());
+    }
+    folders
+        .into_iter()
+        .filter_map(|folder| {
+            let path = ta_data::soundtrack::list_path(&folder);
+            let bytes = source.read(&path)?;
+            ta_data::soundtrack::parse(&folder, &String::from_utf8_lossy(&bytes)).map_err(|e| log::warn!("{path}: {e}")).ok()
+        })
+        .collect()
 }
 
-/// Forged Alliance's soundtrack as installed, read from its list in `source` (the game's files):
-/// none where the music mod is not on.
+/// Forged Alliance's soundtrack as installed, read from its list as every soundtrack's is: none
+/// where the music mod is not on.
+#[cfg(test)]
 pub fn fa_tracks(source: &dyn ta_audio::SoundSource) -> Vec<FaTrack> {
-    #[derive(serde::Deserialize)]
-    struct List {
-        #[serde(default)]
-        track: Vec<FaTrack>,
-    }
-    let Some(bytes) = source.read(FA_LIST) else { return Vec::new() };
-    match toml::from_str::<List>(&String::from_utf8_lossy(&bytes)) {
-        Ok(list) => list.track.into_iter().map(|t| FaTrack { file: ta_vfs::normalize(&t.file), ..t }).collect(),
-        Err(e) => {
-            log::warn!("{FA_LIST}: {e}");
-            Vec::new()
-        }
-    }
+    read_soundtracks(source).into_iter().find(|s| s.folder == "supcom").map_or_else(Vec::new, |s| s.tracks)
+}
+
+/// A soundtrack's name as the player reads it (the jukebox, SOUNDTRACK): in the player's language
+/// where the mods in play translate it (`ta_ui::i18n::td`), else as its list gives it.
+pub fn soundtrack_name(soundtrack: &Soundtrack) -> &str {
+    ta_ui::i18n::td(&soundtrack.name)
+}
+
+/// Whether a music file is in a folder of `music/`: a soundtrack's or a menu theme's, not TA's.
+fn in_folder(path: &str) -> bool {
+    path.strip_prefix("music/").is_some_and(|rest| rest.contains('/'))
 }
 
 /// Forged Alliance's menu theme as the music's mod has it: the menus' theme's own music is the
@@ -125,11 +142,11 @@ pub fn with_theme_music(list: &mut Vec<ta_audio::music::TrackRef>, theme: Option
     }
 }
 
-/// The playlists `soundtrack` asks for: TA's (`ta`), Forged Alliance's in their place (its
-/// building themes at peace, its battle themes in battle, its menu's theme and briefings' music in
-/// the menus; TA's victory and defeat kept), or both together. By side: Forged Alliance's where
-/// the player commands one of its factions (`fa_side`). TA's alone without Forged Alliance's
-/// tracks.
+/// The playlists `soundtrack` asks for: TA's (`ta`), another soundtrack's (`fa`: Forged
+/// Alliance's, a mod's) in their place (its building themes at peace, its battle themes in battle,
+/// its menu's theme and briefings' music in the menus, its victory and defeat where it has them:
+/// TA's kept where it has none of a part), or both together. By side: the other's where the
+/// player commands one of its sides (`fa_side`). TA's alone without the other's tracks.
 pub fn soundtrack_music(ta: &ta_audio::MusicConfig, fa: &[FaTrack], soundtrack: ta_config::Soundtrack, fa_side: bool) -> ta_audio::MusicConfig {
     use ta_audio::music::TrackRef;
     use ta_config::Soundtrack as S;
@@ -146,7 +163,14 @@ pub fn soundtrack_music(ta: &ta_audio::MusicConfig, fa: &[FaTrack], soundtrack: 
     let part = |parts: &[&str]| -> Vec<TrackRef> { fa.iter().filter(|t| parts.contains(&t.part.as_str())).map(|t| TrackRef::Path(t.file.clone())).collect() };
     let mut config = ta.clone();
     let lists = &mut config.playlists;
-    for (list, fa_list) in [(&mut lists.peace, part(&["building"])), (&mut lists.battle, part(&["battle"])), (&mut lists.briefing, part(&["menu", "briefing"]))] {
+    let parts = [
+        (&mut lists.peace, part(&["building"])),
+        (&mut lists.battle, part(&["battle"])),
+        (&mut lists.briefing, part(&["menu", "briefing"])),
+        (&mut lists.victory, part(&["victory"])),
+        (&mut lists.defeat, part(&["defeat"])),
+    ];
+    for (list, fa_list) in parts {
         if fa_list.is_empty() {
             continue;
         }
@@ -326,16 +350,16 @@ impl GameAudio {
             log: None,
             score_log: None,
             soundtrack: ta_config::Soundtrack::TotalAnnihilation,
-            forged_alliance_side: false,
+            side: String::new(),
             ta_music: ta_audio::MusicConfig::default(),
-            fa_tracks: Vec::new(),
+            soundtracks: Vec::new(),
             menu_sounds: std::collections::BTreeMap::new(),
             menu_music: None,
             in_menus: false,
             units: units::UnitSounds::default(),
         };
         audio.ta_music = audio.engine.music().config().clone();
-        audio.fa_tracks = fa_tracks(vfs.as_ref());
+        audio.soundtracks = read_soundtracks(vfs.as_ref());
         if let Some(wind) = synth_wind() {
             audio.engine.bank().insert("__wind", wind);
             audio.wind = audio.engine.play("__wind", PlayParams::ui(0.0).looping(true).priority(ta_audio::Priority::Low).bus(ta_audio::Bus::Effects).kind(SoundKind::Ambience));
@@ -839,13 +863,23 @@ impl GameAudio {
         self.engine.set_mood(mood);
     }
 
-    /// Whether the battle's player commands one of Forged Alliance's factions: with the
-    /// soundtrack by side, its music plays from then on (TA's otherwise), the track playing
-    /// changed at once where it is not one of the new playlist's.
-    pub fn set_side(&mut self, forged_alliance: bool) {
-        if std::mem::replace(&mut self.forged_alliance_side, forged_alliance) != forged_alliance && self.soundtrack == ta_config::Soundtrack::BySide {
+    /// The side the battle's player commands (none in the menus): with the soundtrack by side, a
+    /// soundtrack of that side's plays from then on (TA's otherwise; Forged Alliance's for its
+    /// factions), as does a soundtrack in TA's place for some sides; the track playing changed at
+    /// once where it is not one of the new playlist's.
+    pub fn set_side(&mut self, side: &str) {
+        if self.side.eq_ignore_ascii_case(side) {
+            return;
+        }
+        self.side = side.to_ascii_uppercase();
+        if self.soundtrack == ta_config::Soundtrack::BySide || self.soundtracks.iter().any(|s| s.replaces_ta && !s.sides.is_empty()) {
             self.apply_soundtrack();
         }
+    }
+
+    /// Whether a soundtrack is the side's the player commands.
+    fn of_side(&self, soundtrack: &Soundtrack) -> bool {
+        !self.side.is_empty() && soundtrack.sides.iter().any(|s| *s == self.side)
     }
 
     /// The playlists as SOUNDTRACK and the side say (none while logging sounds: a film's
@@ -855,7 +889,15 @@ impl GameAudio {
         if self.log.is_some() {
             return;
         }
-        let mut config = soundtrack_music(&self.ta_music, &self.fa_tracks, self.soundtrack, self.forged_alliance_side);
+        // TA's music: its own, with the parts of the soundtracks that play in its place (for the
+        // player's side, those of some sides).
+        let in_place: Vec<FaTrack> = self.soundtracks.iter().filter(|s| s.replaces_ta && (s.sides.is_empty() || self.of_side(s))).flat_map(|s| s.tracks.iter().cloned()).collect();
+        let ta = soundtrack_music(&self.ta_music, &in_place, ta_config::Soundtrack::ForgedAlliance, false);
+        // The others SOUNDTRACK offers beside it: all of them; by side, those of the player's side.
+        let by_side = self.soundtrack == ta_config::Soundtrack::BySide;
+        let others: Vec<&Soundtrack> = self.soundtracks.iter().filter(|s| !s.replaces_ta && (!by_side || self.of_side(s))).collect();
+        let tracks: Vec<FaTrack> = others.iter().flat_map(|s| s.tracks.iter().cloned()).collect();
+        let mut config = soundtrack_music(&ta, &tracks, self.soundtrack, !others.is_empty());
         // (The player's shuffle as it is now: the playlists change, not how they play.)
         config.shuffle = self.engine.music().shuffle();
         with_theme_music(&mut config.playlists.briefing, self.menu_music.as_deref());
@@ -887,9 +929,17 @@ impl GameAudio {
         self.in_menus = in_menus;
     }
 
-    /// Forged Alliance's soundtrack is installed (its music mod on).
-    pub fn has_fa_soundtrack(&self) -> bool {
-        !self.fa_tracks.is_empty()
+    /// The names of the soundtracks SOUNDTRACK offers beside TA's, as installed (Forged
+    /// Alliance's, its music mod on; the mods'): those not in TA's place.
+    pub fn soundtrack_names(&self) -> Vec<String> {
+        self.soundtracks.iter().filter(|s| !s.replaces_ta && !s.tracks.is_empty()).map(|s| soundtrack_name(s).to_string()).collect()
+    }
+
+    /// The soundtracks beside TA's music for the jukebox, a list each: its name (in capitals, as a
+    /// mod's name is shown, as the player's language writes them) and its files, every track (its
+    /// films' too).
+    pub fn jukebox_soundtracks(&self) -> Vec<(String, Vec<String>)> {
+        self.soundtracks.iter().filter(|s| !s.tracks.is_empty()).map(|s| (ta_ui::i18n::upper(soundtrack_name(s)), s.tracks.iter().map(|t| t.file.clone()).collect())).collect()
     }
 
     /// The screen's music again, after the jukebox stopped it (a battle's at peace).
@@ -965,17 +1015,17 @@ impl GameAudio {
     }
 
     /// TA's music files: the battle themes, the peace themes, the briefing's, victory, defeat (as
-    /// TA's playlists name them, whatever SOUNDTRACK plays); then Forged Alliance's soundtrack
-    /// where it is installed, every track of it (its films' too).
+    /// TA's playlists name them, whatever SOUNDTRACK plays); then the soundtracks beside it where
+    /// they are installed (Forged Alliance's, the mods'), every track of them (their films' too).
     pub fn ta_tracks(&self) -> Vec<String> {
         use ta_audio::music::Mood;
         let mut tracks: Vec<String> = Vec::new();
         for mood in [Mood::Battle, Mood::Peace, Mood::Briefing, Mood::Victory, Mood::Defeat] {
-            let mut list: Vec<String> = self.engine.music().resolve(&self.ta_music, mood).into_iter().filter(|p| !p.starts_with("file:") && !p.starts_with("music/supcom/") && !tracks.contains(p)).collect();
+            let mut list: Vec<String> = self.engine.music().resolve(&self.ta_music, mood).into_iter().filter(|p| !p.starts_with("file:") && !in_folder(p) && !tracks.contains(p)).collect();
             list.sort_by_key(|p| p.rsplit('/').next().and_then(|f| f.split('.').next()).and_then(|n| n.parse::<u32>().ok()).unwrap_or(u32::MAX));
             tracks.extend(list);
         }
-        tracks.extend(self.fa_tracks.iter().map(|t| t.file.clone()));
+        tracks.extend(self.soundtracks.iter().flat_map(|s| s.tracks.iter().map(|t| t.file.clone())));
         tracks
     }
 
@@ -1110,9 +1160,51 @@ number = 1
         audio.soundtrack = ta_config::Soundtrack::BySide;
         audio.apply_soundtrack();
         assert!(!audio.engine.music().shuffle());
-        audio.set_side(true);
+        audio.set_side("UEF");
         assert_eq!(audio.engine.music().playlist(Mood::Peace), ["music/supcom/building_1.flac"], "Forged Alliance's, for one of its factions");
         assert!(!audio.engine.music().shuffle(), "still off");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Mods' soundtracks (synthetic files): one beside TA's, for the Core, with a menu, a battle
+    /// and a victory theme; one in TA's place for the Arm, a building theme. SOUNDTRACK offers the
+    /// first alone, by its name; the jukebox lists both; each plays by its list: its parts where
+    /// it has them, TA's where not, by side for the sides it names.
+    #[test]
+    fn the_mods_soundtracks_play_by_their_lists() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ta-audio-mods-{}-{nanos}", std::process::id()));
+        for file in ["music/2.ogg", "music/11.ogg", "music/17.ogg", "music/0.ogg", "music/1.ogg", "music/ashes/dawn.ogg", "music/ashes/fight.ogg", "music/ashes/won.ogg", "music/anthems/march.ogg"] {
+            let at = dir.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, b"").unwrap();
+        }
+        std::fs::write(dir.join("music/ashes/soundtrack.toml"), "name = \"Ashes of the Core\"\nsides = [\"CORE\"]\n\n[[track]]\nfile = \"dawn.ogg\"\npart = \"menu\"\n\n[[track]]\nfile = \"fight.ogg\"\npart = \"battle\"\n\n[[track]]\nfile = \"won.ogg\"\npart = \"victory\"\n").unwrap();
+        std::fs::write(dir.join("music/anthems/soundtrack.toml"), "name = \"Arm Anthems\"\nsides = [\"ARM\"]\nreplaces_ta = true\n\n[[track]]\nfile = \"march.ogg\"\npart = \"building\"\n").unwrap();
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&dir, "music").unwrap();
+        let mut audio = audio_of(Arc::new(vfs));
+        assert_eq!(audio.soundtrack_names(), ["Ashes of the Core"], "the one in TA's place is not offered");
+        let jukebox: Vec<(String, Vec<String>)> = audio.jukebox_soundtracks();
+        assert_eq!(jukebox, [("ARM ANTHEMS".to_string(), vec!["music/anthems/march.ogg".to_string()]), ("ASHES OF THE CORE".to_string(), ["dawn", "fight", "won"].map(|f| format!("music/ashes/{f}.ogg")).to_vec())]);
+        let playlists = |audio: &GameAudio| [Mood::Peace, Mood::Battle, Mood::Briefing, Mood::Victory, Mood::Defeat].map(|mood| audio.engine.music().playlist(mood).to_vec());
+        // TA's: in the menus TA's own; for the Arm, its anthem in TA's place at peace.
+        audio.apply_soundtrack();
+        assert_eq!(playlists(&audio), [["music/11.ogg"], ["music/2.ogg"], ["music/17.ogg"], ["music/0.ogg"], ["music/1.ogg"]].map(|l| l.map(String::from).to_vec()));
+        audio.set_side("ARM");
+        assert_eq!(playlists(&audio)[0], ["music/anthems/march.ogg"]);
+        assert_eq!(playlists(&audio)[1], ["music/2.ogg"]);
+        // The others in TA's place: theirs where they have the part (its menu theme, its battle
+        // theme, its victory), TA's (with the anthem) where not.
+        audio.soundtrack = ta_config::Soundtrack::ForgedAlliance;
+        audio.apply_soundtrack();
+        assert_eq!(playlists(&audio), [["music/anthems/march.ogg"], ["music/ashes/fight.ogg"], ["music/ashes/dawn.ogg"], ["music/ashes/won.ogg"], ["music/1.ogg"]].map(|l| l.map(String::from).to_vec()));
+        // By side: the Core's for the Core; the Arm's TA's, its anthem at peace.
+        audio.soundtrack = ta_config::Soundtrack::BySide;
+        audio.apply_soundtrack();
+        assert_eq!(playlists(&audio)[1], ["music/2.ogg"], "the Arm: TA's battle themes");
+        audio.set_side("core");
+        assert_eq!(playlists(&audio)[..2], [vec!["music/11.ogg".to_string()], vec!["music/ashes/fight.ogg".to_string()]], "the Core: its soundtrack's battle theme, TA's peace");
         let _ = std::fs::remove_dir_all(dir);
     }
 

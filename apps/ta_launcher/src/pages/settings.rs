@@ -79,6 +79,8 @@ impl LauncherApp {
         let height = (ui.clip_rect().bottom() - 30.0 - ui.spacing().item_spacing.y - top - chrome).max(280.0);
         // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
         let optimise = self.optimise_state();
+        // (SOUNDTRACK's choices: the soundtracks the mods on bring, Forged Alliance's among them.)
+        self.soundtracks.refresh(&self.mods, &self.config.mods.enabled);
         let host = ta_ui::settings::Host {
             in_game: false,
             msaa_running: 0,
@@ -89,7 +91,7 @@ impl LauncherApp {
             language_dirs: &self.language_dirs,
             height: (!compact).then_some(height),
             experimental: !crate::experimental::Feature::ALL.is_empty(),
-            fa_soundtrack: self.mods.get(ta_supcom::soundtrack::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::soundtrack::MOD_ID),
+            soundtracks: self.soundtracks.names(),
             fa_menus: self.mods.get(ta_supcom::menus::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::menus::MOD_ID),
             optimise: Some(optimise.card()),
             // (Which displays there are is the game's to know: COMPANION DISPLAY offers AUTOMATIC

@@ -18,6 +18,7 @@ use ta_vfs::Vfs;
 use crate::words::{en, enf, Fill, Words};
 
 mod abilities;
+mod content;
 mod logistics;
 mod looks;
 pub mod translations;
@@ -70,8 +71,12 @@ pub mod translations;
 /// files that do not read, languages the game does not speak, translations that are no text or
 /// lose a placeholder, strings no text of the game matches), how many strings each language
 /// translates (`Own::translations`), and a mod of translations alone told so
-/// (`validation.translations_only`)).
-pub const SCHEMA_VERSION: u32 = 31;
+/// (`validation.translations_only`); 32: a mod's scenarios (`scenario.*`), soundtracks
+/// (`soundtrack.*`, the files of a soundtrack's folder not misplaced) and mutator presets
+/// (`preset.*`), read as the game reads them, and told among how it plays the mod
+/// (`engine.scenarios`, `engine.soundtracks`, `engine.presets`); a mod of them alone not one
+/// with nothing to check).
+pub const SCHEMA_VERSION: u32 = 32;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -441,14 +446,18 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
         scan.own_files = own.iter().filter(|p| p.starts_with("ai/") || p.starts_with("camps/") || is_program(p)).map(|p| p.to_string()).collect();
         if !own.iter().any(|p| known(p)) {
             // Music, documents or pictures only: nothing of the game's data to check, and
-            // nothing the mod changes in it. (Translations of it are checked on their own:
-            // `translations::check`.)
-            scan.report.empty = true;
-            if own.iter().any(|p| p.starts_with("lang/") && p.ends_with(".toml")) {
-                scan.note("validation.translations_only", "", Words::text(en("This mod holds translations of the game's text (its lang folder) and nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds. Its translations are checked on their own.")), en("Nothing to do if that is what the mod is."));
-            } else {
-                scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
+            // nothing the mod changes in it. (Its scenarios, soundtracks and mutator presets are
+            // read all the same: a mod of them alone has something to check. Translations of it
+            // are checked on their own: `translations::check`.)
+            if !content::any(&own) {
+                scan.report.empty = true;
+                if own.iter().any(|p| p.starts_with("lang/") && p.ends_with(".toml")) {
+                    scan.note("validation.translations_only", "", Words::text(en("This mod holds translations of the game's text (its lang folder) and nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds. Its translations are checked on their own.")), en("Nothing to do if that is what the mod is."));
+                } else {
+                    scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
+                }
             }
+            scan.content(&mut progress);
             // (What it brings that TA Reborn does not use is still told: a patch alone, an
             // engine's DLL, TA's own computer players' files.)
             scan.engine_uses();
@@ -485,6 +494,7 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
     }
     if !scan.halted { scan.blank_notes(); }
     if !scan.halted { scan.references(); }
+    if !scan.halted { scan.content(&mut progress); }
     if !scan.halted && options.target_layer.is_some() { scan.engine_uses(); }
     scan.finish_scope();
     scan.report.sort();
@@ -497,6 +507,16 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
 /// Whether the checks read a file of this (lower-case) name: with the game's archives, what a
 /// content fingerprint must cover.
 pub fn checked_file(name: &str) -> bool { known(name) }
+
+/// Whether the checks of a mod's scenarios, soundtracks and mutator presets (`validation/content.rs`)
+/// read a file of this (lower-case) name, in a folder of this (lower-case) name, itself in
+/// `above` (lower-case): `scenarios/*.toml`, `mutators/*.toml`, and a soundtrack's folder's list and
+/// music (`music/<folder>/`). With [`checked_file`], what a content fingerprint must cover.
+pub fn content_file(above: &str, folder: &str, name: &str) -> bool {
+    let extension = name.rsplit_once('.').map_or("", |(_, e)| e);
+    extension == "toml" && matches!(folder, "scenarios" | "mutators")
+        || above == "music" && (name == crate::soundtrack::LIST || crate::soundtrack::FORMATS.contains(&extension))
+}
 
 /// Whether what a mod uses of TA's later engines (`Report::engine`) is told from a file of this
 /// (lower-case) name in a folder of this (lower-case) name by its presence alone: a program or a
@@ -1114,6 +1134,8 @@ struct EngineFacts {
     abilities: abilities::AbilityUses,
     /// What its units use of TA Reborn's logistics (`validation/logistics.rs`).
     logistics: logistics::LogisticsUses,
+    /// Its scenarios, soundtracks and mutator presets (`validation/content.rs`).
+    content: content::ContentUses,
 }
 
 /// A program or a library of one (a patched `TotalA.exe`, a DLL).
@@ -1286,7 +1308,7 @@ impl<'a> Scan<'a> {
         for &path in own {
             if is_archive(path) && path.contains('/') {
                 self.issue(Severity::Warning, "packaging.nested_archive", path, Words::text(en("The game opens archives only at the mod's top level; this one, in a subfolder, is never read.")), en("Move the archive to the mod's top level, or unpack its contents into the mod's folders."));
-            } else if let Some(home) = misplaced(path) {
+            } else if let Some(home) = misplaced(path) && !content::in_soundtrack(self.vfs, path) {
                 misplaced_by_top.entry(path.split('/').next().unwrap_or("")).or_default().push((path, home));
             }
             if self.halted { return; }
@@ -2128,6 +2150,7 @@ impl<'a> Scan<'a> {
                 enf("Campaigns of its own: {n}.", [("n", Fill::number(campaigns))]),
                 en("Played from the campaign screen, with TA's own."));
         }
+        Self::content_uses(&facts.content, &mut add, &named);
         let profiles = files.iter().filter(|p| p.starts_with("ai/")).count();
         if profiles > 0 {
             add("engine.ai_profiles", Support::Unused,
@@ -2373,7 +2396,7 @@ mod tests {
     /// A finding's words: their English is its message, and every text in them, and what to do,
     /// is one the languages' files collect (marked `en`, or `enf`'s first argument, here).
     fn assert_words(report: &Report) {
-        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("words.rs")].concat();
+        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("words.rs")].concat();
         let marked = |text: &str| sources.contains(&format!("en(\"{text}\")")) || sources.contains(&format!("enf(\"{text}\""));
         for issue in &report.issues {
             assert_eq!(issue.words.english(), issue.message, "{}", issue.code);
@@ -3776,5 +3799,100 @@ mod tests {
         if let Some(path) = std::env::var_os("TA_VALIDATE_REPORT") { std::fs::write(path, report.to_text()).unwrap(); }
         println!("{:?}: {} checked; {} issues, {} affecting status", report.status(), report.counts.files_checked, report.issues.len(), report.issues.iter().filter(|i| i.affects_status).count());
         assert!(report.complete, "{}", report.to_text());
+    }
+
+    /// A scenario for the content tests: on the map Test Field, the player's Commander (EXAMPLE)
+    /// against an enemy's, with `extra` after its forces (units, goals, mutators).
+    fn scenario(id: &str, extra: &str) -> String {
+        format!("id = \"{id}\"\ntitle = \"{id} title\"\ntagline = \"t\"\nbriefing = \"b\"\nmap = \"Test Field\"\nkind = \"battle\"\nvictory = [{{ destroy = \"commander\" }}]\n\n[player]\nside = \"ARM\"\nstart = \"start 1\"\ncommander = true\n\n[[enemy]]\nside = \"ARM\"\nstart = \"start 2\"\ncommander = true\n{extra}")
+    }
+
+    /// A mod's scenarios, soundtracks and mutator presets, read as the game reads them: what the
+    /// game would refuse (a scenario's unknown unit, side, map or position, a file that does not
+    /// read) and what it passes over (a mutator of no name, a track not there or of no kind of
+    /// sound it plays, keys it does not read) told with the file and the line; a soundtrack's
+    /// files not misplaced; what the mod brings told among how the game plays it; a mod of them
+    /// alone one with something to check.
+    #[test]
+    fn a_mods_scenarios_soundtracks_and_presets_are_read_as_the_game_reads_them() {
+        let f = Fixture::new(); f.valid("base");
+        f.put("base", "maps/field.ota", b"[GlobalHeader]{missionname=Test Field;numplayers=2;[Schema 0]{Type=Network 1;[specials]{[special0]{specialwhat=StartPos1;XPos=500;ZPos=500;}[special1]{specialwhat=StartPos2;XPos=1500;ZPos=1500;}}}}");
+        f.put("base", "maps/field.tnt", b"");
+        f.put("mod", "scenarios/good.toml", scenario("good", "\n[[enemy.units]]\nunit = \"EXAMPLE\"\nat = \"start 2 toward centre by 200\"\n\n[mutators]\nresources = 8\nno_air = true\n"));
+        f.put("mod", "scenarios/twin.toml", scenario("GOOD", ""));
+        f.put("mod", "scenarios/wrong.toml", scenario("wrong", "\n[[enemy.units]]\nunit = \"NOSUCH\"\nat = \"start 7\"\n\n[mutators]\nno_rush = 5\n").replace("side = \"ARM\"\nstart = \"start 2\"", "side = \"TAL\"\nstart = \"start 2\""));
+        f.put("mod", "scenarios/elsewhere.toml", scenario("elsewhere", "").replace("Test Field", "Nowhere Isle"));
+        f.put("mod", "scenarios/broken.toml", scenario("broken", "\n[[enemy.units]]\nunit = \"EXAMPLE\"\nplace = \"centre\"\n"));
+        // A soundtrack: two tracks that play, one not there, one no sound, one of no part; a file
+        // it never names; a key it does not read.
+        let mut wave = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x22\x56\0\0\x44\xac\0\0\x02\0\x10\0data\0\0\0\0".to_vec();
+        wave.extend([0; 4]);
+        f.put("mod", "music/ashes/dawn.wav", &wave);
+        f.put("mod", "music/ashes/battle.wav", &wave);
+        f.put("mod", "music/ashes/notes.wav", b"not a sound");
+        f.put("mod", "music/ashes/spare.wav", &wave);
+        f.put("mod", "music/ashes/soundtrack.toml", "name = \"Ashes\"\ncomposer = \"me\"\nsides = [\"CORE\"]\n\n[[track]]\nfile = \"dawn.wav\"\npart = \"menu\"\n\n[[track]]\nfile = \"music/ashes/battle.wav\"\npart = \"battle\"\n\n[[track]]\nfile = \"gone.ogg\"\npart = \"battle\"\n\n[[track]]\nfile = \"notes.wav\"\npart = \"building\"\n\n[[track]]\nfile = \"battle.wav\"\npart = \"encore\"\n");
+        f.put("mod", "mutators/siege.toml", "name = \"Long Siege\"\ndescription = \"Dig in.\"\n\n[mutators]\nresources = 8\nno_rush = 10\nno_air = true\n");
+        f.put("mod", "mutators/odd.toml", "name = \"Odd\"\n\n[mutators]\nno_tanks = true\nresources = 5\ntoughness = 300\nno_air = \"yes\"\nno_nukes = [true]\n");
+        f.put("mod", "mutators/twin.toml", "name = \"long siege\"\n[mutators]\nno_naval = true\n");
+        f.put("mod", "mutators/nameless.toml", "description = \"no name\"\n");
+        let options = Options { target_layer: Some("mod".into()), ..Default::default() };
+        let report = validate(&f.vfs(&["base", "mod"]), &options, |_| true);
+        let text = report.to_text();
+        let found = |code: &str, path: &str, line: Option<u32>| report.issues.iter().any(|i| i.code == code && i.path == path && i.line == line && i.affects_status && i.layer == "mod");
+        // Scenarios.
+        assert!(!report.issues.iter().any(|i| i.path == "scenarios/good.toml"), "{text}");
+        assert!(found("scenario.duplicate", "scenarios/twin.toml", Some(1)), "{text}");
+        assert!(found("scenario.side", "scenarios/wrong.toml", Some(15)), "{text}");
+        assert!(found("scenario.unit", "scenarios/wrong.toml", Some(20)), "{text}");
+        assert!(found("scenario.place", "scenarios/wrong.toml", Some(21)), "{text}");
+        assert!(found("scenario.mutator", "scenarios/wrong.toml", Some(24)), "{text}");
+        assert!(found("scenario.map", "scenarios/elsewhere.toml", Some(5)), "{text}");
+        assert!(found("scenario.unread", "scenarios/broken.toml", Some(21)), "{text}");
+        assert!(report.issues.iter().filter(|i| i.code.starts_with("scenario.")).all(|i| i.code == "scenario.mutator" || i.code == "scenario.duplicate" || i.severity == Severity::Error), "{text}");
+        // The soundtrack.
+        assert!(found("soundtrack.key", "music/ashes/soundtrack.toml", Some(2)), "{text}");
+        assert!(found("soundtrack.file", "music/ashes/soundtrack.toml", Some(14)), "{text}");
+        assert!(found("soundtrack.format", "music/ashes/soundtrack.toml", Some(18)), "{text}");
+        assert!(found("soundtrack.part", "music/ashes/soundtrack.toml", Some(23)), "{text}");
+        assert!(report.issues.iter().any(|i| i.code == "soundtrack.unnamed" && i.message.contains("music/ashes/spare.wav") && !i.message.contains("dawn")), "{text}");
+        assert!(report.issues.iter().any(|i| i.code == "soundtrack.sides" && i.severity == Severity::Info), "{text}");
+        assert!(!report.issues.iter().any(|i| i.code == "packaging.misplaced"), "a soundtrack's files are where the game reads them: {text}");
+        // The presets.
+        assert!(!report.issues.iter().any(|i| i.path == "mutators/siege.toml"), "{text}");
+        let preset = |line: u32| report.issues.iter().any(|i| i.code == "preset.mutator" && i.path == "mutators/odd.toml" && i.line == Some(line) && i.severity == Severity::Warning);
+        assert!((4..=8).all(preset), "each fault on its line: {text}");
+        assert!(found("preset.duplicate", "mutators/twin.toml", Some(1)), "{text}");
+        assert!(found("preset.unread", "mutators/nameless.toml", Some(1)), "{text}");
+        // What it brings.
+        let uses: Vec<&str> = report.engine.iter().map(|e| e.code.as_str()).collect();
+        assert!(["engine.scenarios", "engine.soundtracks", "engine.presets"].iter().all(|c| uses.contains(c)), "{uses:?}");
+        let scenarios = report.engine.iter().find(|e| e.code == "engine.scenarios").unwrap();
+        assert!(scenarios.message.contains("good title") && scenarios.message.contains("wrong title"), "{}", scenarios.message);
+        // A mod of them alone has something to check.
+        let alone = Fixture::new(); alone.valid("base");
+        alone.put("presets", "mutators/siege.toml", "name = \"Long Siege\"\n[mutators]\nresources = 5\n");
+        let report = validate(&alone.vfs(&["base", "presets"]), &Options { target_layer: Some("presets".into()), ..Default::default() }, |_| true);
+        assert!(!report.empty && !report.issues.iter().any(|i| i.code == "validation.nothing"), "{}", report.to_text());
+        assert_eq!(report.status(), Status::Issues, "{}", report.to_text());
+        // (Its files counted among those checked, the mod's own.)
+        assert_eq!(report.counts.own.as_ref().map(|own| (own.files, own.failed)), Some((1, 0)), "{}", report.to_text());
+        assert_eq!(report.counts.files_checked, 1, "{}", report.to_text());
+        // Cancelled as the rest of the check is: before a scenario, a preset or a soundtrack's
+        // track is read (a mod of them alone, and the tracks of the mod above).
+        let cancelled = validate(&alone.vfs(&["base", "presets"]), &Options { target_layer: Some("presets".into()), ..Default::default() }, |p| !p.path.starts_with("mutators/"));
+        assert!(cancelled.issues.iter().any(|i| i.code == "validation.cancelled" && i.path == "mutators/siege.toml"), "{}", cancelled.to_text());
+        assert_eq!((cancelled.status(), cancelled.counts.files_checked), (Status::Incomplete, 0), "{}", cancelled.to_text());
+        // (The track is among the game's files too, checked before: cancelled at the soundtrack's
+        // reading of it, once its list has been read.)
+        let mut told: Vec<String> = Vec::new();
+        let cancelled = validate(&f.vfs(&["base", "mod"]), &options, |p| {
+            let go_on = !(p.path == "music/ashes/battle.wav" && told.iter().any(|t| t == "music/ashes/soundtrack.toml"));
+            told.push(p.path.to_string());
+            go_on
+        });
+        assert!(cancelled.issues.iter().any(|i| i.code == "validation.cancelled" && i.path == "music/ashes/battle.wav"), "{}", cancelled.to_text());
+        assert!(told.iter().any(|p| p == "music/ashes/soundtrack.toml") && told.iter().any(|p| p == "scenarios/good.toml"), "{told:?}");
+        assert!(!cancelled.issues.iter().any(|i| i.code.starts_with("preset.")), "nothing checked after: {}", cancelled.to_text());
     }
 }

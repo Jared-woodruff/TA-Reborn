@@ -133,7 +133,7 @@ What the installer does with a package or a folder:
   be unpacked, install 7-Zip from 7-zip.org and try again: some RAR files need it, and on Linux it
   (or `bsdtar`) is needed for any package.
 - It finds the content: the folder of a `mod.toml` that stands beside TA's folders (or TA
-  Reborn's own: `menus/`, `effects/`, `lang/`) or archives; else the folder holding the largest TA archive (recognised
+  Reborn's own: `menus/`, `effects/`, `lang/`, `scenarios/`, `mutators/`) or archives; else the folder holding the largest TA archive (recognised
   by its contents, whatever its extension); else the shallowest folder holding TA's folders; else
   the folder of a `mod.toml` with an interface theme, pictures or archives it replaces of its own
   (a mod that brings only those).
@@ -352,7 +352,7 @@ The badge on a mod's details and in its load order row:
 | ISSUES FOUND | Warnings count against it: things the game works round, or that show. |
 | ERRORS FOUND | Content the game cannot use, in the mod or caused by it. Its card carries a red lamp. |
 | CHECK INCOMPLETE | The check could not cover every file (a dependency missing, a limit reached). Never a pass. |
-| NOTHING TO CHECK | The mod holds nothing the checks read (music, documents). |
+| NOTHING TO CHECK | The mod holds nothing the checks read (documents, music without a soundtrack list). |
 | CHECK FAILED | The check itself could not run: run it again. |
 | NOT CHECKED, CHECK QUEUED, CHECKING MOD…, RECHECK NEEDED | No current result yet. |
 
@@ -405,6 +405,7 @@ mod.
 | Scripts asking TA 3.1's questions about units, or a later patch's cloak | Played: answered ([below](#scripts-and-ta-31s-questions)) |
 | Weapon IDs past 255, or shared with another weapon | Played: TA Reborn finds a weapon by its name and never reads its ID |
 | Sides and campaigns of its own | Played: offered in skirmish and multiplayer, and on the campaign screen |
+| Scenarios, soundtracks and mutator presets of its own | Played: on the Scenarios page, in SOUNDTRACK and the jukebox, on the MUTATORS tab, each under the mod's name ([scenarios](#scenarios), [soundtracks](#soundtracks), [mutator presets](#mutator-presets)) |
 | Files for TA's own computer players (`ai/`) | Not used: TA Reborn's computer players are its own |
 | Programs and engine patches (`TotalA.exe`, DLLs) | Not used ([below](#what-ta-reborn-does-not-run)) |
 
@@ -440,7 +441,8 @@ the same copy.) Records made before they kept their mods are judged by their gam
 
 A mod that gives a battle nothing is no mod a record needs: one the digest reads no file of, that
 renames no folder and replaces nothing of the original game. Such are translations alone
-(`lang/`), a menu theme, particle effects, documents and pictures. Such a mod is still listed, by
+(`lang/`), scenarios and mutator presets (a record carries a scenario's whole file and the
+mutators set), a menu theme, particle effects, documents and pictures. Such a mod is still listed, by
 its digest, the same for all of them (the digest of nothing). Opening a record made with it,
 without it, asks nothing; nor does opening one made without it, with it on. (A record made by a
 version whose digest covered every file of the folder names such a mod by that digest, and still
@@ -567,7 +569,9 @@ Paths are read in any case.
 | `maps/` | `<map>.ota` with its `<map>.tnt` (the OTA may give the map's [time of day, weather and world](#a-maps-time-of-day-weather-and-world)) | Top level only; a map without its `.tnt` is left out |
 | `camps/` | Campaigns and their missions | |
 | `sounds/` | `*.wav` sounds (`*.ogg` and `*.flac` too: [sounds](#sounds)) | Any depth: a name with a folder is a path |
-| `music/` | Music tracks | A track named as the install names its own (`music/7.mp3` in GOG's copy) replaces it |
+| `music/` | Music tracks; a soundtrack of the mod's own in a folder of its own, `music/<folder>/` with its `soundtrack.toml` ([soundtracks](#soundtracks)) | A track named as the install names its own (`music/7.mp3` in GOG's copy) replaces it |
+| `scenarios/` | `*.toml` scenarios ([scenarios](#scenarios)) | Top level only; each mod's own, whatever a later mod's file of the same name |
+| `mutators/` | `*.toml` mutator presets ([mutator presets](#mutator-presets)) | Top level only; each mod's own, whatever a later mod's file of the same name |
 | `palettes/`, `fonts/`, `bitmaps/` | The palette, fonts, interface pictures | |
 | `lang/` | `<code>.toml`: the game's text in other languages ([translations](#translations)) | Top level only; from a mod folder, not an archive |
 
@@ -827,9 +831,9 @@ The [example mod](examples/example-mod) has a theme of its own, with its panel a
 
 The interface speaks fourteen languages, and a mod can give its text in them too. Units' names
 and descriptions, weapons' names, features' descriptions, sides' names, campaigns' titles and
-their missions' names, planets and briefings are written in English in the data. A mod's `lang/` folder
-holds that text in other languages, a file a language, in the format of TA Reborn's own language
-files:
+their missions' names, planets and briefings, and a mod's scenarios, mutator presets and
+soundtracks' names are written in English in the data. A mod's `lang/` folder holds that text in
+other languages, a file a language, in the format of TA Reborn's own language files:
 
 ```toml
 # lang/de.toml
@@ -849,7 +853,10 @@ name = "Deutsch"
   file, its enhancements' `Name` (their id where they have none) and `Description`, its weapon
   toggle's `Name` ("Weapons" where it gives none), the `name` of a weapon a unit carries, a
   feature's `description`, a campaign's title, a mission's `missionname` and `planet`, and a
-  briefing a paragraph (a line of its file) at a time, TA's colour marks and all. A side's `name`
+  briefing a paragraph (a line of its file) at a time, TA's colour marks and all. A
+  [scenario](#scenarios)'s `title`, `tagline` and `briefing` (the whole briefing, one key) and
+  each transmission's `from` and `text`; a [mutator preset](#mutator-presets)'s `name` and
+  `description`; a [soundtrack](#soundtracks)'s `name` (one with tracks). A side's `name`
   is in capitals, as the game shows sides (`NEW FACTION`, whatever its side data's case), and so
   is a unit's `Side` where no side data names it. Spaces before and after are left out.
   `ta-tools i18n mod` writes every key in this form.
@@ -1016,10 +1023,13 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `IconType` (Spring's name) | A unit | [Strategic icons](#strategic-icons) |
 | `gamedata/icontypes.tdf`: icon types (`shape`, `size`) | The mod's files | [Strategic icons](#strategic-icons) |
 | `reborntime`, `rebornweather`, `rebornworld` | A map's OTA (`[GlobalHeader]`) | [A map's time of day, weather and world](#a-maps-time-of-day-weather-and-world) |
+| `scenarios/*.toml` (TA Reborn's scenario format: `id`, `title`, `map`, `kind`, `[player]`, `[[enemy]]`, `[[ally]]`, `[[wave]]`, `victory`, `defeat`, `[mutators]` and the rest) | The mod's files | [Scenarios](#scenarios) |
+| `music/<folder>/soundtrack.toml` (`name`, `sides`, `replaces_ta`, `[[track]]` with `file` and `part`) | The mod's files | [Soundtracks](#soundtracks) |
+| `mutators/*.toml` (`name`, `description`, `[mutators]`) | The mod's files | [Mutator presets](#mutator-presets) |
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
 ("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields and the
-logistics.
+logistics, and the scenarios, soundtracks and mutator presets it brings.
 
 #### Units, weapons and features
 
@@ -1229,6 +1239,144 @@ listed as a mission), none the data has (a total conversion's units in place of 
 where it is lost with one, or when every way to win it names a unit type the data lacks. `ta-tools
 --mod <folder> missions` lists the unit names a mod's data lacks mission by mission; the campaign
 smoke test plays every mission with a mod ([Testing in the game](#testing-in-the-game)).
+
+#### Scenarios
+
+A mod's `scenarios/*.toml` adds scenarios to the Scenarios page while the mod is on. They are
+written as TA Reborn's own are (`apps/ta_game/scenarios/` in its source: every key in use, with
+comments) and as a player's own in the settings folder's `scenarios`:
+
+```toml
+id = "last-harbour"
+title = "Last Harbour"
+tagline = "Hold the docks until the fleet comes."
+kind = "survive"          # survive, endless, hold, escort, strike, clock, race or battle
+minutes = 15
+map = "Coast To Coast"    # a map's title, or its file's name
+briefing = "The Core is coming by sea. Hold the harbour for fifteen minutes."
+
+victory = [{ survive = 900 }]
+defeat = [{ lose = "commander" }]
+
+[player]
+side = "ARM"
+start = "start 1"
+commander = true
+metal = 2000
+energy = 4000
+
+[[enemy]]
+side = "CORE"
+start = "start 2"
+ai = "chosen"             # the difficulty the player picks
+
+[[wave]]
+at = 120
+every = 90
+times = 6
+from = "start 2"
+units = [{ unit = "CORAK", count = 6 }]
+
+[mutators]                # a skirmish's, by the simulation's names
+resources = 8
+no_air = true
+```
+
+- **Where they are listed.** After TA Reborn's own and the player's, under the mod's name, in
+  the load order. A scenario that cannot be played here (its map or a unit missing) is listed
+  greyed, with why.
+- **Their ids.** Each is known by the mod's id and its own: `<mod id>/<id>`
+  (`naval-additions/last-harbour`). So none takes the place of TA Reborn's, the player's or
+  another mod's, whatever its file is called, and two mods may each have a `siege.toml`. Of two
+  of the mod's own files with one `id`, the first by file name is listed. A player's own
+  scenario may not have a `/` in its id.
+- **Its map** is one Skirmish offers with the mod on: the original game's, TA Reborn's own or
+  one in the mod's `maps/`. **Its units and sides** are the game data's with the mod, by name.
+- **Its words** (title, tagline, briefing, transmissions) are shown as the file gives them, or
+  in the player's language where a mod's `lang/` translates them ([Translations](#translations)).
+- **What is kept.** A scenario's results (won at each difficulty, the best time) are kept under
+  its id, so a mod's never mixes with one of TA Reborn's. The achievements for winning a
+  scenario count a mod's as any other. A saved game or a replay keeps the whole file: it plays
+  as it was, with the mods it was made with.
+- **Checking them.** The mod check reads each as the game does and names what the game would
+  refuse, with the file and the line: a file that does not read (a key it does not know among
+  them), two of one id, a map Skirmish does not offer, a side or a unit the game data has not,
+  position words that do not read on the map, a unit stood on the metal deposits that
+  extracts none, and a `[mutators]` key it passes over (`scenario.*`). Every scenario's forces
+  can be placed and pictured with the mod ([Testing in the game](#testing-in-the-game)).
+
+#### Soundtracks
+
+A mod's soundtrack is a folder of `music/` with a list of its tracks, `music/<folder>/soundtrack.toml`.
+The launcher's import of Forged Alliance's music is one ([SUPCOM_MUSIC.md](SUPCOM_MUSIC.md)).
+
+```toml
+name = "Ashes of the Core"     # shown in the options and the jukebox; the folder's name if none
+sides = ["CORE"]               # BY SIDE plays it for these sides (none: for no side)
+replaces_ta = false            # true: it plays in TA's place, whatever SOUNDTRACK says
+
+[[track]]
+file = "music/ashes/dawn.ogg"  # or "dawn.ogg": a name alone is the folder's file
+part = "menu"                  # menu, briefing, building, battle, victory, defeat or film
+
+[[track]]
+file = "battle_1.ogg"
+part = "battle"
+```
+
+- **The parts.** `menu` and `briefing` play in the menus and briefings, `building` while a battle
+  is at peace, `battle` in battle, `victory` and `defeat` at its end. `film` tracks are in no
+  playlist (the jukebox lists them with the rest). A part a soundtrack has no track of plays
+  TA's. A part's tracks play in the list's order, or shuffled as the player has it.
+- **The files.** Ogg Vorbis, FLAC, WAV, MP3 or M4A, as the game's own music decoder reads them.
+  Only the tracks the list names are played. (The import's lists also give each track's
+  `number` in its part and its `seconds`: the game passes them over, and reads a track's length
+  from its file.)
+- **SOUNDTRACK** (Options, SOUND) chooses whose music plays. **TA**: Total Annihilation's.
+  The second choice, the other soundtracks (named after the soundtrack where there is one alone:
+  FORGED ALLIANCE with the import; OTHERS, with their names under it, where there are several):
+  theirs in TA's place. **BOTH**: TA's and theirs together, a playlist each mood. **BY SIDE**:
+  those that list the side the player commands, TA's otherwise.
+- **`replaces_ta = true`** makes the soundtrack TA's music: its parts are played where TA's would
+  be, whatever SOUNDTRACK says (for its `sides` alone, where it lists any). It is not one of the
+  others SOUNDTRACK offers.
+- **The jukebox** lists each soundtrack in a section of its own, under its name, each track by
+  its file's name. The name shows in the player's language where a mod's `lang/` translates it
+  ([Translations](#translations)), in the options and the launcher too.
+- **Online,** a soundtrack is no part of what the players' computers compare: each player hears
+  their own.
+- **Checking them.** The mod check reads each list as the game does: a list that does not read,
+  keys it does not read, a track of no part the game plays, a file not there or no kind of sound
+  it plays music from, files of the folder the list never names, and sides the game data has
+  not (`soundtrack.*`). A soundtrack's files are where the game reads them, whatever their kind.
+
+#### Mutator presets
+
+A mod's `mutators/*.toml` adds presets to the MUTATORS tab of a skirmish and of the multiplayer
+lobby, after TA Reborn's own, under the mod's name:
+
+```toml
+name = "Long Siege"
+description = "Twice the resources, tougher units, and ten minutes to dig in."
+
+[mutators]
+resources = 8     # income in quarters of TA's: 2, 4, 6, 8, 12 or 16
+toughness = 8     # in quarters: 2, 4, 6, 8 or 12
+build_speed = 1   # times TA's: 1, 2, 3 or 4
+no_rush = 10      # the ceasefire's minutes: 0, 3, 5, 10, 15, 20 or 30
+no_air = true     # and no_naval, no_nukes, no_artillery, no_experimentals
+```
+
+- A preset sets the mutators the tab offers, by the names `TA_MUTATORS` takes; those it does not
+  give stay as TA has them. It adds no rule of its own.
+- Its name and description are shown as the file gives them, or in the player's language where
+  a mod's `lang/` translates them ([Translations](#translations)). Choosing one sets the
+  mutators, which can then be changed one by one, as with TA Reborn's own.
+- **Online,** the host's mutators reach everyone as they are, whichever preset set them: the
+  other players need not have the mod. (Where they have it not, their tab shows CUSTOM.)
+- **Checking them.** The mod check reads each as the game does: a file that does not read (no
+  `name`, a key it does not know), a mutator of no name, a value the game cannot take or the tab
+  does not offer, a switch not true or false, and two presets of one name (`preset.*`).
 
 #### Models with surfaces of their own
 
@@ -2260,6 +2408,8 @@ The game's options for trying a mod:
 | `--game-dir <folder>` | The original game's folder, when it is not found |
 | `--load <file.tasav>`, `--replay <file.tarep>`, with `--anyway` | Opens a saved game or replay; `--anyway` opens it as it is, though made with other mods |
 | `--mission "<campaign>:<n>"` | Starts a campaign's mission at once (`"arm campaign:0"`, the first; a campaign by its file's name or its title) |
+| `--scenario <id>` | Starts a scenario at once (a mod's by `<mod id>/<id>`; `TA_SCENARIO_DIFFICULTY=easy`, `normal` or `hard`) |
+| `--open scenarios` | Opens the Scenarios page (`TA_SCENARIO=<id>` with that one chosen) |
 | `--screenshot <file.png> --frames <n>` | Saves a picture after n frames and closes |
 
 The game's log (`logs\game.log` in the settings folder) names the mods mounted, and the original
@@ -2312,7 +2462,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | `cargo test --release -p ta_sim --test animation_scan -- --ignored --nocapture` | Every unit's animations, checked for pieces sunk into the ground, flown off or crossed over, and pieces standing on nothing (`TA_UNITS=a,b` for some) |
 | `cargo test --release -p ta_sim --test mod_upgrades -- --ignored --nocapture` | Each building and factory builds the module or upgrade its menu offers, and takes it on |
 | `cargo test --release -p ta_sim --test mission every_mission -- --ignored --nocapture` | Every campaign mission with the mod, 30 seconds each with the computer players: those decided early, and the goals that decided them; `every_campaign_mission_can_be_played` (not ignored) lists those the mod's data cannot play, and why |
-| `TA_LAYOUT_DIR=<dir> cargo test --release -p ta_game --bin ta-reborn scenario::placement_tests::scenario_layout_maps -- --ignored --nocapture` | Every scenario's layout pictured from above, with its faults listed |
+| `TA_LAYOUT_DIR=<dir> cargo test --release -p ta_game --bin ta-reborn scenario::placement_tests::scenario_layout_maps -- --ignored --nocapture` | Every scenario's layout pictured from above, the mod's own among them, with its faults listed (`TA_SCENARIO=<mod id>/<id>` one); `every_scenario_places_its_forces_by_the_simulations_rules` (not ignored) places each |
 
 ### Publishing a mod
 
@@ -2373,4 +2523,5 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_report.rs` |
 | The mods of saved games and replays | `crates/ta_config/src/records/mods.rs` |
 | Translations: reading a mod's `lang/`, the data's texts, showing them (`td`), the check, the launcher's mod words, `ta-tools i18n mod` | `crates/ta_data/src/lang.rs`, `crates/ta_ui/src/i18n.rs`, `crates/ta_data/src/validation/translations.rs`, `apps/ta_launcher/src/mod_words.rs`, `apps/ta_tools/src/i18n.rs` |
+| Scenarios, soundtracks and mutator presets: their formats, the game's lists, their check | `crates/ta_data/src/scenario.rs`, `soundtrack.rs`, `mutators.rs`, `crates/ta_data/src/validation/content.rs`, `apps/ta_game/src/scenario.rs` (`catalogue`), `apps/ta_game/src/audio.rs` (`apply_soundtrack`), `apps/ta_game/src/menu.rs` (`read_mod_presets`) |
 | `ta-tools` | `apps/ta_tools/src/main.rs` |

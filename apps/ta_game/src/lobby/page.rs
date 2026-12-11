@@ -136,7 +136,8 @@ impl NetLobby {
                     ui.set_width(if wide { 488.0 } else { ui.available_width() });
                     self.players(ui, assets, host, max, &mut changed, &mut mine, &mut requests);
                     ui.add_space(12.0);
-                    if crate::menu::battle_options(ui, "lobby", &mut self.state.rules, host && self.state.countdown.is_none()) {
+                    // (The host's mutators reach everyone as they are, whichever preset set them.)
+                    if crate::menu::battle_options(ui, "lobby", &mut self.state.rules, host && self.state.countdown.is_none(), assets.mods.presets(&assets.vfs)) {
                         changed = true;
                     }
                     ui.add_space(12.0);

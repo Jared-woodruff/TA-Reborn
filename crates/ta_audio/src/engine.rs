@@ -957,13 +957,22 @@ impl Drop for AudioEngine {
     }
 }
 
-/// The music files a playlist may name: TA's in `music/`, Forged Alliance's soundtrack made from
-/// the player's own copy in `music/supcom/` (`ta_supcom::soundtrack`), and its menu music with its
-/// look for the menus in `music/supcom-menus/` (`ta_supcom::menus`).
+/// The music files a playlist may name: TA's in `music/`, and those of each folder in it: a
+/// soundtrack's (`ta_data::soundtrack`: Forged Alliance's made from the player's own copy in
+/// `music/supcom/`, a mod's), a menu theme's music (Forged Alliance's in `music/supcom-menus/`,
+/// `ta_supcom::menus`).
 fn music_files(source: &dyn crate::SoundSource) -> Vec<String> {
     let mut files = source.list("music");
-    files.extend(source.list("music/supcom"));
-    files.extend(source.list("music/supcom-menus"));
+    let mut folders = source.folders("music");
+    // (A source that keeps no folders still has Forged Alliance's, where it holds them.)
+    for known in ["supcom", "supcom-menus"] {
+        if !folders.iter().any(|f| f == known) {
+            folders.push(known.to_string());
+        }
+    }
+    for folder in folders {
+        files.extend(source.list(&format!("music/{folder}")));
+    }
     files
 }
 

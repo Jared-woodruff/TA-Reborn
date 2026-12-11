@@ -216,9 +216,10 @@ pub struct DataText {
 
 /// Every text of the data the game reads from `vfs` that it shows players (each once a file, the
 /// files in order: units, weapons, features, sides, then the campaigns with their missions'
-/// files and briefings). Read as the game reads it, each as the game looks it up
-/// (`ta_ui::i18n::td`): a unit's name is what its card shows, a side's name in capitals, as the
-/// game names sides.
+/// files and briefings, then the mods' scenarios (their titles, taglines, briefings and
+/// transmissions), mutator presets and soundtracks' names). Read as the game reads it, each as
+/// the game looks it up (`ta_ui::i18n::td`): a unit's name is what its card shows, a side's name
+/// in capitals, as the game names sides.
 pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
     let mut texts = Texts { vfs, out: Vec::new(), seen: BTreeSet::new() };
     // (The sides the side data names, in capitals: a unit's side is shown apart, in the list of
@@ -292,25 +293,62 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
             }
         }
     }
+    // (TA Reborn's own files in the mods: each mod's scenarios and mutator presets, its own
+    // whatever a later mod's file of the same name, as the game lists them; and the soundtracks
+    // with tracks, a later mod's list of a folder in the place of an earlier one's.)
+    for layer in vfs.layers() {
+        for path in vfs.layer_list(layer, "scenarios", Some("toml")) {
+            let Some(text) = read_layer_text(vfs, layer, &path) else { continue };
+            let Ok(scenario) = crate::scenario::Scenario::parse(&text) else { continue };
+            for words in [&scenario.title, &scenario.tagline, &scenario.briefing] {
+                texts.add_in(words, &path, layer);
+            }
+            for message in &scenario.messages {
+                texts.add_in(&message.from, &path, layer);
+                texts.add_in(&message.text, &path, layer);
+            }
+        }
+        for path in vfs.layer_list(layer, "mutators", Some("toml")) {
+            let Some(text) = read_layer_text(vfs, layer, &path) else { continue };
+            let Ok(preset) = crate::mutators::Preset::parse(&text) else { continue };
+            texts.add_in(&preset.name, &path, layer);
+            texts.add_in(&preset.description, &path, layer);
+        }
+    }
+    for soundtrack in crate::soundtrack::read(vfs).into_iter().filter(|s| !s.tracks.is_empty()) {
+        texts.add(&soundtrack.name, &crate::soundtrack::list_path(&soundtrack.folder));
+    }
     texts.out
 }
 
-/// The texts found so far, each once a file.
+/// The texts found so far, each once a file of a layer.
 struct Texts<'a> {
     vfs: &'a Vfs,
     out: Vec<DataText>,
-    seen: BTreeSet<(String, String)>,
+    seen: BTreeSet<(String, String, String)>,
 }
 
 impl Texts<'_> {
+    /// A text of `file` as the game reads it: the layer that has it on top.
     fn add(&mut self, text: &str, file: &str) {
+        let layer = self.vfs.origin(file).map_or(String::new(), |source| source.layer.clone());
+        self.add_in(text, file, &layer);
+    }
+
+    /// A text of `file` as the layer `layer` has it, whether a later layer's file of the same path
+    /// hides it or not (what each mod keeps apart: its scenarios, its presets).
+    fn add_in(&mut self, text: &str, file: &str, layer: &str) {
         let text = text.trim();
-        if text.is_empty() || !self.seen.insert((file.to_string(), text.to_string())) {
+        if text.is_empty() || !self.seen.insert((layer.to_string(), file.to_string(), text.to_string())) {
             return;
         }
-        let layer = self.vfs.origin(file).map_or(String::new(), |source| source.layer.clone());
-        self.out.push(DataText { text: text.to_string(), file: file.to_string(), layer });
+        self.out.push(DataText { text: text.to_string(), file: file.to_string(), layer: layer.to_string() });
     }
+}
+
+/// A file as the layer `layer` has it, read as text, as the game reads TA Reborn's own files.
+fn read_layer_text(vfs: &Vfs, layer: &str, path: &str) -> Option<String> {
+    vfs.read_layer(layer, path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn read_tdf(vfs: &Vfs, path: &str) -> Option<TdfDocument> {
@@ -444,9 +482,16 @@ mod tests {
     /// units carry (`perspective::weapon_name`; one without a name is shown by its id, and an
     /// explosion nobody carries is not shown); a feature's description; a campaign's title, its
     /// missions' names (the list's and the battle's) and planets; a briefing a paragraph at a time
-    /// (`briefing_in`).
+    /// (`briefing_in`); a scenario's title, tagline, briefing (trimmed) and transmissions, who
+    /// speaks and what (`scenario::words`); a mutator preset's name and description
+    /// (`ModPreset::words`); the name of a soundtrack with tracks (`audio::soundtrack_name`: one
+    /// without is never shown).
     #[test]
     fn each_kind_is_collected_as_the_game_looks_it_up() {
+        const SCENARIO: &str = "id = \"hold\"\ntitle = \"Hold the Line\"\ntagline = \" Not a step back. \"\n\
+            briefing = \"\"\"\nHold.\n\nThen hold again.\n\"\"\"\nmap = \"Coast To Coast\"\nkind = \"survive\"\nvictory = [{ survive = 60 }]\n\n\
+            [player]\nside = \"ARM\"\nstart = \"start 1\"\ncommander = true\n\n[[enemy]]\nside = \"CORE\"\nstart = \"start 2\"\nai = \"chosen\"\n\n\
+            [[message]]\nat = 10\nfrom = \"Commander Beta\"\ntext = \"They come.\"\n";
         let game = Folder::new("kinds");
         game.put("gamedata/sidedata.tdf", "[SIDE0]{name=New Faction ;commander=NEWCOM;}")
             .put("units/newcom.fbi", "[UNITINFO]{UnitName=NEWCOM;Name= Commander ;Description=Leads the faction ;Side=New Faction;Weapon1=NEW_GUN;Weapon2=NAMELESS;\
@@ -457,7 +502,11 @@ mod tests {
             .put("features/all worlds/rocks.tdf", "[ROCK1]{description= Rock ;}")
             .put("camps/new campaign.tdf", "[HEADER]{campaignside=New Faction;}[MISSION1]{missionfile=nf01.ota;missionname=First Light;}")
             .put("maps/nf01.ota", "[GlobalHeader]{missionname=Landing;planet= Green Planet ;brief=nf01;}")
-            .put("camps/briefs/nf01.txt", "MISSION 1\r\n  The &YCore& waits.  \r\n\r\nGo.\r\nEND\r\n");
+            .put("camps/briefs/nf01.txt", "MISSION 1\r\n  The &YCore& waits.  \r\n\r\nGo.\r\nEND\r\n")
+            .put("scenarios/hold.toml", SCENARIO)
+            .put("mutators/dig.toml", "name = \"Long Siege\"\ndescription = \" Dig in. \"\n\n[mutators]\nresources = 8\n")
+            .put("music/epic/soundtrack.toml", "name = \"Epic Score\"\n\n[[track]]\nfile = \"one.ogg\"\npart = \"battle\"\n")
+            .put("music/quiet/soundtrack.toml", "name = \"Never Heard\"\n");
         let mut vfs = Vfs::new();
         vfs.mount_mod_dir(&game.0, "base").unwrap();
 
@@ -507,15 +556,52 @@ mod tests {
                 .unwrap();
             }
         }
+        let scenario = crate::scenario::Scenario::parse(SCENARIO).unwrap();
+        look(&scenario.title);
+        look(&scenario.tagline);
+        look(scenario.briefing.trim());
+        for message in &scenario.messages {
+            look(&message.from);
+            look(&message.text);
+        }
+        let preset = crate::mutators::Preset::parse(&String::from_utf8_lossy(&vfs.read("mutators/dig.toml").unwrap())).unwrap();
+        look(&preset.name);
+        look(&preset.description);
+        for soundtrack in crate::soundtrack::read(&vfs).iter().filter(|s| !s.tracks.is_empty()) {
+            look(&soundtrack.name);
+        }
         let looked_up = looked_up.into_inner();
 
         let collected: BTreeSet<String> = data_texts(&vfs).into_iter().map(|t| t.text).collect();
         assert_eq!(collected, looked_up);
+        for (key, why) in [("Hold.\n\nThen hold again.", "a scenario's briefing, whole and trimmed"), ("Commander Beta", "who speaks in a transmission"), ("They come.", "a transmission"), ("Not a step back.", "a tagline, trimmed"), ("Dig in.", "a preset's description, trimmed"), ("Epic Score", "a soundtrack's name")] {
+            assert!(collected.contains(key), "{why}: {key:?} in {collected:?}");
+        }
+        assert!(!collected.contains("Never Heard"), "a soundtrack without tracks is never shown");
         for (key, why) in [("NEW FACTION", "a side in capitals"), ("GOK", "a side only units name"), ("Weapons", "a toggle without a name"), ("Add-on Gun", "an enhancement's weapon"), ("Green Planet", "a planet"), ("Landing", "the battle's name of a mission"), ("The &YCore& waits.", "a paragraph, trimmed")] {
             assert!(collected.contains(key), "{why}: {key:?} in {collected:?}");
         }
         for (key, why) in [("New Faction", "a side as written"), ("Swaps its guns", "a toggle's description"), ("Big Boom", "an explosion nobody carries"), ("NAMELESS", "a weapon's id")] {
             assert!(!collected.contains(key), "{why}: {key:?} in {collected:?}");
         }
+    }
+
+    /// Each mod's scenarios and presets are its own, whatever a later mod's file of the same name
+    /// (the game lists them all): both mods' texts are collected, each under its mod, so a mod's
+    /// template has its own. A soundtrack's folder is the later mod's.
+    #[test]
+    fn each_mods_scenarios_and_presets_are_collected_under_it() {
+        let scenario = |title: &str| format!("id = \"x\"\ntitle = \"{title}\"\ntagline = \"\"\nbriefing = \"\"\nmap = \"Coast To Coast\"\nkind = \"survive\"\nvictory = [{{ survive = 60 }}]\n\n[player]\nside = \"ARM\"\nstart = \"start 1\"\n");
+        let first = Folder::new("first_mod");
+        first.put("scenarios/x.toml", &scenario("First Stand")).put("mutators/x.toml", "name = \"Shared Name\"\n").put("music/score/soundtrack.toml", "name = \"Old Score\"\n[[track]]\nfile = \"a.ogg\"\npart = \"battle\"\n");
+        let second = Folder::new("second_mod");
+        second.put("scenarios/x.toml", &scenario("Second Stand")).put("mutators/x.toml", "name = \"Shared Name\"\n").put("music/score/soundtrack.toml", "name = \"New Score\"\n[[track]]\nfile = \"a.ogg\"\npart = \"battle\"\n");
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&first.0, "first").unwrap();
+        vfs.mount_mod_dir(&second.0, "second").unwrap();
+        let texts = data_texts(&vfs);
+        let of = |layer: &str| texts.iter().filter(|t| t.layer == layer).map(|t| (t.file.as_str(), t.text.as_str())).collect::<Vec<_>>();
+        assert_eq!(of("first"), [("scenarios/x.toml", "First Stand"), ("mutators/x.toml", "Shared Name")]);
+        assert_eq!(of("second"), [("scenarios/x.toml", "Second Stand"), ("mutators/x.toml", "Shared Name"), ("music/score/soundtrack.toml", "New Score")]);
     }
 }

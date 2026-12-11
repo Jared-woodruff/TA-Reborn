@@ -43,6 +43,7 @@ mod supcom_wizard;
 mod persist;
 mod theme;
 mod sounds;
+mod soundtracks;
 mod skins;
 mod skin_patterns;
 mod skin_editor;
