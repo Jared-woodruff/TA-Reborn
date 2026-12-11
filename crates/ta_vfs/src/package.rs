@@ -393,11 +393,13 @@ pub const TA_FOLDERS: &[&str] = &[
 
 /// Folders TA Reborn reads that TA did not: `menus/`, a menu theme's pictures, panel art and list
 /// (`menus/<theme>/theme.toml`: Supreme Commander's, which the launcher makes of the player's own
-/// copy), `effects/`, a mod's particle effects (`effects/*.tdf`, ta_data's `effect`), and `lang/`,
-/// its translations of the game's data (`lang/<code>.toml`, ta_data's `lang`). An install keeps
-/// them whole, as it does TA's ([`TA_FOLDERS`]); none plays a part in a battle's outcome, so a
-/// mod's digest leaves them out.
-pub const REBORN_FOLDERS: &[&str] = &["menus", "effects", "lang"];
+/// copy), `effects/`, a mod's particle effects (`effects/*.tdf`, ta_data's `effect`), `lang/`,
+/// its translations of the game's data (`lang/<code>.toml`, ta_data's `lang`), `scenarios/`, its
+/// scenarios (`scenarios/*.toml`, ta_data's `scenario`), and `mutators/`, its mutator presets
+/// (`mutators/*.toml`, ta_data's `mutators`). An install keeps them whole, as it does TA's
+/// ([`TA_FOLDERS`]); none plays a part in a battle's outcome beyond what its record carries (a
+/// scenario's whole file, the mutators a preset set), so a mod's digest leaves them out.
+pub const REBORN_FOLDERS: &[&str] = &["menus", "effects", "lang", "scenarios", "mutators"];
 
 /// Whether a folder of this name (in lower case) at a mod's top holds what the game reads: one of
 /// TA's, or one of TA Reborn's own.
@@ -2711,6 +2713,24 @@ banner = \"docs/banner.png\"
         assert!(dir.join("sounds/supcom-menus/ui_menu_mousedown.wav").is_file());
         assert!(dir.join("lang/de.toml").is_file(), "its translations installed");
         assert!(game_folder("menus") && game_folder("effects") && game_folder("lang") && game_folder("units") && !game_folder("extras"));
+        assert!(game_folder("scenarios") && game_folder("mutators"));
+
+        // A mod of scenarios and mutator presets alone is a mod, kept whole; beside TA's content,
+        // they are kept with it.
+        let content = base.join("content");
+        write(content.join("mod.toml"), b"id = \"harbour\"\nname = \"Harbour\"\nversion = \"1\"\n");
+        write(content.join("scenarios/harbour.toml"), b"id = \"harbour\"\n");
+        write(content.join("mutators/siege.toml"), b"name = \"Long Siege\"\n");
+        let planned = plan(&content).unwrap();
+        assert_eq!(planned.folders, vec![content.join("mutators"), content.join("scenarios")]);
+        let dir = install(&planned, &manifest("harbour", "1"), &base.join("content_mods")).unwrap();
+        assert!(dir.join("scenarios/harbour.toml").is_file() && dir.join("mutators/siege.toml").is_file(), "its scenarios and presets installed");
+        let beside = base.join("beside");
+        write(beside.join("Pack/units/tank.fbi"), b"[UNITINFO]{UnitName=TANK;}");
+        write(beside.join("Pack/scenarios/tanks.toml"), b"id = \"tanks\"\n");
+        let planned = plan(&beside).unwrap();
+        assert_eq!(planned.root, beside.join("Pack"));
+        assert!(planned.folders.contains(&beside.join("Pack/scenarios")), "{:?}", planned.folders);
 
         // A theme alone beside its manifest is a mod of its own.
         let theme_only = base.join("theme_only");

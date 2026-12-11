@@ -378,10 +378,11 @@ mod tests {
         write(&folder.join("units/Thumbs.db"), b"junk");
         write(&folder.join("media/banner.png"), b"\x89PNG not really");
         write(&folder.join("CHANGES.txt"), b"0.1: the first");
+        write(&folder.join("mutators/siege.toml"), b"name = \"Long Siege\"\n\n[mutators]\nresources = 8\n");
         let packed = pack(&folder, &manifest(&folder), &root.join("out")).unwrap();
         assert_eq!(packed.zip, root.join("out").join("starter-0.1.zip"));
         let names: Vec<&str> = packed.files.iter().map(|(name, _, _)| name.as_str()).collect();
-        assert_eq!(names, ["mod.toml", "CHANGES.txt", "README.md", "download/sprinter.tdf", "media/banner.png", "unitpics/sprinter.pcx", "units/sprinter.fbi", "weapons/sprinter.tdf"]);
+        assert_eq!(names, ["mod.toml", "CHANGES.txt", "README.md", "download/sprinter.tdf", "media/banner.png", "mutators/siege.toml", "unitpics/sprinter.pcx", "units/sprinter.fbi", "weapons/sprinter.tdf"]);
         assert!(packed.left_out.iter().any(|w| w.contains("build.exe")) && packed.left_out.iter().any(|w| w.contains("sources")), "{:?}", packed.left_out);
         assert_eq!(packed.sha256.len(), 64);
         // (What is in it is the folder's, byte for byte.)

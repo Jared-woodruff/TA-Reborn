@@ -41,14 +41,28 @@ const SCENARIO_FORMAT: &str = en("Correct it as docs/MODDING.md describes scenar
 
 impl Scan<'_> {
     /// The mod's scenarios, soundtracks and mutator presets (the target's; none where the check
-    /// is of no mod).
-    pub(super) fn content(&mut self) {
+    /// is of no mod), `progress` told of each file before it is read: returning false cancels the
+    /// check there, as it does among the game data's files.
+    pub(super) fn content(&mut self, progress: &mut dyn FnMut(Progress<'_>) -> bool) {
         let Some(target) = self.options.target_layer.clone() else { return };
-        self.scenarios(&target);
+        self.scenarios(&target, progress);
         if self.halted { return; }
-        self.soundtracks(&target);
+        self.soundtracks(&target, progress);
         if self.halted { return; }
-        self.presets(&target);
+        self.presets(&target, progress);
+    }
+
+    /// Whether the check goes on to `path`: not once it has stopped, nor where `progress` cancels
+    /// it (told as among the game data's files: `validation.cancelled`).
+    fn going_on(&mut self, progress: &mut dyn FnMut(Progress<'_>) -> bool, path: &str) -> bool {
+        if self.halted {
+            return false;
+        }
+        if progress(Progress { checked: self.report.counts.files_checked, total: self.report.counts.files_total, path }) {
+            return true;
+        }
+        self.stop("validation.cancelled", path, en("Validation was cancelled; remaining files and references were not checked."), en("Run validation again to obtain a complete report."));
+        false
     }
 
     /// A finding about a file of the mod's (`line` from 1, where known): the mod's, whatever a
@@ -92,17 +106,21 @@ impl Scan<'_> {
     /// among those Skirmish offers, its sides, units and position words in the game data and on
     /// the map (as the Scenarios page checks them before it starts one), and its `[mutators]`'
     /// names.
-    fn scenarios(&mut self, target: &str) {
+    fn scenarios(&mut self, target: &str, progress: &mut dyn FnMut(Progress<'_>) -> bool) {
         let files = self.vfs.layer_list(target, "scenarios", Some("toml"));
-        if files.is_empty() {
+        let Some(first) = files.first() else { return };
+        // (The game data and the maps as the game reads them with the mod: a scenario is played
+        // on them. Read once the check is to go on.)
+        if !self.going_on(progress, first) {
             return;
         }
-        // (The game data and the maps as the game reads them with the mod: a scenario is played
-        // on them.)
         let data = crate::GameData::load(self.vfs);
         let maps = crate::map::skirmish_maps(self.vfs);
         let mut ids: Vec<(String, String)> = Vec::new();
         for path in files {
+            if !self.going_on(progress, &path) {
+                return;
+            }
             let Some(text) = self.layer_text(target, &path) else { continue };
             let parsed = scenario::Scenario::parse(&text);
             self.count_content(parsed.is_ok());
@@ -169,12 +187,15 @@ impl Scan<'_> {
     /// them): each list read, its keys and its tracks' read, each track's part one the game
     /// plays, its file there and a kind of sound the music decoder reads; the files of its folder
     /// it never names; sides the game data has not.
-    fn soundtracks(&mut self, target: &str) {
+    fn soundtracks(&mut self, target: &str, progress: &mut dyn FnMut(Progress<'_>) -> bool) {
         let mut sides: Option<Vec<String>> = None;
         for folder in self.vfs.subdirs("music") {
             let path = soundtrack::list_path(&folder);
             if self.vfs.origin(&path).is_none_or(|o| o.layer != target) {
                 continue;
+            }
+            if !self.going_on(progress, &path) {
+                return;
             }
             let Some(text) = self.layer_text(target, &path) else { continue };
             let parsed = soundtrack::parse(&folder, &text);
@@ -216,6 +237,11 @@ impl Scan<'_> {
                     continue;
                 }
                 let extension = track.file.rsplit_once('.').map_or("", |(_, e)| e);
+                // (Each track read whole, as large as music is: the check may be cancelled
+                // before each.)
+                if !self.going_on(progress, &track.file) {
+                    return;
+                }
                 let bytes = if self.vfs.exists(&track.file) { self.vfs.read(&track.file).ok() } else { None };
                 match bytes {
                     None => {
@@ -259,9 +285,12 @@ impl Scan<'_> {
     /// The mod's mutator presets (`mutators/*.toml` of its own, as the game lists them): each
     /// read, its mutators by the names the game reads and with values it takes, among those the
     /// MUTATORS tab offers; two of one name.
-    fn presets(&mut self, target: &str) {
+    fn presets(&mut self, target: &str, progress: &mut dyn FnMut(Progress<'_>) -> bool) {
         let mut names: Vec<(String, String)> = Vec::new();
         for path in self.vfs.layer_list(target, "mutators", Some("toml")) {
+            if !self.going_on(progress, &path) {
+                return;
+            }
             let Some(text) = self.layer_text(target, &path) else { continue };
             let parsed = mutators::Preset::parse(&text);
             self.count_content(parsed.is_ok());

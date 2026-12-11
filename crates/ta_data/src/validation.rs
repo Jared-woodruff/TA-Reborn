@@ -457,7 +457,7 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
                     scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
                 }
             }
-            scan.content();
+            scan.content(&mut progress);
             // (What it brings that TA Reborn does not use is still told: a patch alone, an
             // engine's DLL, TA's own computer players' files.)
             scan.engine_uses();
@@ -494,7 +494,7 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
     }
     if !scan.halted { scan.blank_notes(); }
     if !scan.halted { scan.references(); }
-    if !scan.halted { scan.content(); }
+    if !scan.halted { scan.content(&mut progress); }
     if !scan.halted && options.target_layer.is_some() { scan.engine_uses(); }
     scan.finish_scope();
     scan.report.sort();
@@ -3878,5 +3878,21 @@ mod tests {
         // (Its files counted among those checked, the mod's own.)
         assert_eq!(report.counts.own.as_ref().map(|own| (own.files, own.failed)), Some((1, 0)), "{}", report.to_text());
         assert_eq!(report.counts.files_checked, 1, "{}", report.to_text());
+        // Cancelled as the rest of the check is: before a scenario, a preset or a soundtrack's
+        // track is read (a mod of them alone, and the tracks of the mod above).
+        let cancelled = validate(&alone.vfs(&["base", "presets"]), &Options { target_layer: Some("presets".into()), ..Default::default() }, |p| !p.path.starts_with("mutators/"));
+        assert!(cancelled.issues.iter().any(|i| i.code == "validation.cancelled" && i.path == "mutators/siege.toml"), "{}", cancelled.to_text());
+        assert_eq!((cancelled.status(), cancelled.counts.files_checked), (Status::Incomplete, 0), "{}", cancelled.to_text());
+        // (The track is among the game's files too, checked before: cancelled at the soundtrack's
+        // reading of it, once its list has been read.)
+        let mut told: Vec<String> = Vec::new();
+        let cancelled = validate(&f.vfs(&["base", "mod"]), &options, |p| {
+            let go_on = !(p.path == "music/ashes/battle.wav" && told.iter().any(|t| t == "music/ashes/soundtrack.toml"));
+            told.push(p.path.to_string());
+            go_on
+        });
+        assert!(cancelled.issues.iter().any(|i| i.code == "validation.cancelled" && i.path == "music/ashes/battle.wav"), "{}", cancelled.to_text());
+        assert!(told.iter().any(|p| p == "music/ashes/soundtrack.toml") && told.iter().any(|p| p == "scenarios/good.toml"), "{told:?}");
+        assert!(!cancelled.issues.iter().any(|i| i.code.starts_with("preset.")), "nothing checked after: {}", cancelled.to_text());
     }
 }

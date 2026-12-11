@@ -63,6 +63,9 @@
   - Their words translate as the game's data does: a mod's `lang/<code>.toml` gives a scenario's
     title, tagline, briefing and transmissions, a preset's name and description and a
     soundtrack's name in other languages, and `ta-tools i18n mod` writes them into its template.
+  - A downloaded package of them installs whole, a mod of scenarios or presets alone included,
+    and `ta-tools mod pack` packs them. They give a battle nothing a saved game or replay needs
+    the mod for: the record carries a scenario's whole file and the mutators set.
 
 ### Changed
 - A saved game or replay no longer needs a mod that gives a battle nothing: translations alone,

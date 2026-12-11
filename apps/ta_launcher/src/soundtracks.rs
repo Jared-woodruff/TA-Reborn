@@ -20,7 +20,9 @@ pub struct Names {
 
 impl Names {
     /// Read again where the mods on (`enabled`, as `mods` has them) or the language are not those
-    /// last read.
+    /// last read. The mods are mounted in the game's load order (`ta_vfs::mods::mount_enabled`'s:
+    /// what each needs before it, then those it wishes to follow), and none where that order does
+    /// not resolve, as the game then mounts none.
     pub fn refresh(&mut self, mods: &ModList, enabled: &[String]) {
         let on: Vec<_> = enabled.iter().filter_map(|id| mods.get(id)).collect();
         let key: Vec<(String, PathBuf, String)> = on.iter().map(|m| (m.id().to_string(), m.info.path.clone(), m.info.manifest.version.clone())).collect();
@@ -28,7 +30,9 @@ impl Names {
         if self.read_for.as_ref() == Some(&key) {
             return;
         }
-        self.names = offered(&on.iter().map(|m| &m.info).collect::<Vec<_>>(), &key.1);
+        let available: Vec<ta_vfs::mods::ModInfo> = mods.mods.iter().map(|m| m.info.clone()).collect();
+        let order = ta_vfs::mods::resolve_load_order(enabled, &available).unwrap_or_default();
+        self.names = offered(&order, &key.1);
         self.read_for = Some(key);
     }
 
@@ -101,6 +105,28 @@ mod tests {
         let on: Vec<_> = ["ashes", "embers"].iter().filter_map(|id| mods.get(id)).map(|m| &m.info).collect();
         assert_eq!(offered(&on, "de"), ["Bernstein", "Asche"]);
         assert_eq!(offered(&on, ""), ["Amber", "Ashes Rekindled"], "English: as their lists give them");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The mods are read in the game's load order, not the settings': a mod that needs another
+    /// mounts after it whatever the settings' order, so its list of a folder they share is the one
+    /// named; with what it needs off, the game mounts no mod, and no soundtrack is named.
+    #[test]
+    fn the_soundtracks_are_read_in_the_games_load_order() {
+        let dir = std::env::temp_dir().join(format!("ta-launcher-soundtrack-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let list = |name: &str| format!("name = \"{name}\"\n[[track]]\nfile = \"music/shared/battle.ogg\"\npart = \"battle\"\n");
+        for (id, extra, name) in [("anthems", "", "Anthems"), ("encore", "depends = [\"anthems\"]\n", "Encore")] {
+            std::fs::create_dir_all(dir.join(id).join("music/shared")).unwrap();
+            std::fs::write(dir.join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\n{extra}")).unwrap();
+            std::fs::write(dir.join(id).join("music/shared/soundtrack.toml"), list(name)).unwrap();
+        }
+        let mods = ModList::scan(vec![crate::modlist::ModFolder { label: "User folder", path: dir.clone(), exists: true }], &[]);
+        let mut names = Names::default();
+        names.refresh(&mods, &["encore".to_string(), "anthems".to_string()]);
+        assert_eq!(names.names(), ["Encore"], "the mod after what it needs, as the game mounts them");
+        names.refresh(&mods, &["encore".to_string()]);
+        assert!(names.names().is_empty(), "what it needs off: the game mounts none");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

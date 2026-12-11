@@ -133,7 +133,7 @@ What the installer does with a package or a folder:
   be unpacked, install 7-Zip from 7-zip.org and try again: some RAR files need it, and on Linux it
   (or `bsdtar`) is needed for any package.
 - It finds the content: the folder of a `mod.toml` that stands beside TA's folders (or TA
-  Reborn's own: `menus/`, `effects/`, `lang/`) or archives; else the folder holding the largest TA archive (recognised
+  Reborn's own: `menus/`, `effects/`, `lang/`, `scenarios/`, `mutators/`) or archives; else the folder holding the largest TA archive (recognised
   by its contents, whatever its extension); else the shallowest folder holding TA's folders; else
   the folder of a `mod.toml` with an interface theme, pictures or archives it replaces of its own
   (a mod that brings only those).
@@ -441,7 +441,8 @@ the same copy.) Records made before they kept their mods are judged by their gam
 
 A mod that gives a battle nothing is no mod a record needs: one the digest reads no file of, that
 renames no folder and replaces nothing of the original game. Such are translations alone
-(`lang/`), a menu theme, particle effects, documents and pictures. Such a mod is still listed, by
+(`lang/`), scenarios and mutator presets (a record carries a scenario's whole file and the
+mutators set), a menu theme, particle effects, documents and pictures. Such a mod is still listed, by
 its digest, the same for all of them (the digest of nothing). Opening a record made with it,
 without it, asks nothing; nor does opening one made without it, with it on. (A record made by a
 version whose digest covered every file of the folder names such a mod by that digest, and still
