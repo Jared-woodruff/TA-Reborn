@@ -393,10 +393,11 @@ pub const TA_FOLDERS: &[&str] = &[
 
 /// Folders TA Reborn reads that TA did not: `menus/`, a menu theme's pictures, panel art and list
 /// (`menus/<theme>/theme.toml`: Supreme Commander's, which the launcher makes of the player's own
-/// copy), and `effects/`, a mod's particle effects (`effects/*.tdf`, ta_data's `effect`). An
-/// install keeps them whole, as it does TA's ([`TA_FOLDERS`]); neither plays a part in a battle's
-/// outcome, so a mod's digest leaves them out.
-pub const REBORN_FOLDERS: &[&str] = &["menus", "effects"];
+/// copy), `effects/`, a mod's particle effects (`effects/*.tdf`, ta_data's `effect`), and `lang/`,
+/// its translations of the game's data (`lang/<code>.toml`, ta_data's `lang`). An install keeps
+/// them whole, as it does TA's ([`TA_FOLDERS`]); none plays a part in a battle's outcome, so a
+/// mod's digest leaves them out.
+pub const REBORN_FOLDERS: &[&str] = &["menus", "effects", "lang"];
 
 /// Whether a folder of this name (in lower case) at a mod's top holds what the game reads: one of
 /// TA's, or one of TA Reborn's own.
@@ -2686,9 +2687,9 @@ banner = \"docs/banner.png\"
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    /// TA Reborn's own folders (`menus/`: a menu theme's pictures, art and list) are kept whole as
-    /// TA's are: the launcher's import of Supreme Commander's look for the menus installs its
-    /// theme, not only its sounds and music.
+    /// TA Reborn's own folders (`menus/`: a menu theme's pictures, art and list; `lang/`: a mod's
+    /// translations) are kept whole as TA's are: the launcher's import of Supreme Commander's look
+    /// for the menus installs its theme, not only its sounds and music.
     #[test]
     fn reborns_own_folders_are_installed_whole() {
         let base = fresh("reborn_folders");
@@ -2697,13 +2698,15 @@ banner = \"docs/banner.png\"
         write(package.join("menus/supcom/theme.toml"), b"pictures = [\"menus/supcom/pictures/space_1.dds\"]\n");
         write(package.join("menus/supcom/pictures/space_1.dds"), b"DDS picture");
         write(package.join("sounds/supcom-menus/ui_menu_mousedown.wav"), b"RIFF");
+        write(package.join("lang/de.toml"), b"[strings]\n\"Supreme Commander menus\" = \"Supreme-Commander-Menues\"\n");
         let planned = plan(&package).unwrap();
         assert_eq!(planned.root, package);
         assert!(planned.skipped.is_empty(), "nothing left out: {:?}", planned.skipped);
         let dir = install(&planned, &manifest("supcom-menus", "2"), &base.join("mods")).unwrap();
         assert!(dir.join("menus/supcom/theme.toml").is_file() && dir.join("menus/supcom/pictures/space_1.dds").is_file(), "the theme installed");
         assert!(dir.join("sounds/supcom-menus/ui_menu_mousedown.wav").is_file());
-        assert!(game_folder("menus") && game_folder("effects") && game_folder("units") && !game_folder("extras"));
+        assert!(dir.join("lang/de.toml").is_file(), "its translations installed");
+        assert!(game_folder("menus") && game_folder("effects") && game_folder("lang") && game_folder("units") && !game_folder("extras"));
 
         // A theme alone beside its manifest is a mod of its own.
         let theme_only = base.join("theme_only");

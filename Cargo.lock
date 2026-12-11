@@ -3971,6 +3971,7 @@ dependencies = [
  "ta_data",
  "ta_formats",
  "ta_sim",
+ "ta_ui",
  "ta_vfs",
  "toml",
 ]

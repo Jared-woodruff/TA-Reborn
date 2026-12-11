@@ -15,7 +15,7 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Rect, Sense, Vec2, pos2, vec2};
 use ta_render::Camera;
 use ta_sim::{Fx, UnitId};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
@@ -1417,8 +1417,8 @@ impl ClassicHud {
             Some(Tip::Unit(id)) => {
                 let t = game.sim.types.get(id);
                 let (name, desc) = (at("NAME", 132.0, 452.0), at("DESCRIPTION", 132.0, 465.0));
-                text(&painter, &font, tb, name.x, name.y, Align::Left, &t.def.display_name, pal().classic_text);
-                text(&painter, &font, tb, desc.x, desc.y, Align::Left, &t.def.description, pal().classic_dim);
+                text(&painter, &font, tb, name.x, name.y, Align::Left, td(&t.def.display_name), pal().classic_text);
+                text(&painter, &font, tb, desc.x, desc.y, Align::Left, td(&t.def.description), pal().classic_dim);
                 // Costs where the hovered unit goes; the time with the selected builder.
                 let x = at("DAMAGEBAR2", 510.0, 463.0).x - 34.0;
                 let metal = format!("{}  ", tf("Metal {n}", &[("n", &format!("{:.0}", t.cost_metal.to_f32()))]));
@@ -1457,10 +1457,11 @@ impl ClassicHud {
         }
         let n = game.selection.len();
         let same = game.selection.iter().all(|&id| game.sim.unit(id).is_some_and(|o| o.type_id == u.type_id));
+        let shown = td(&t.def.display_name);
         let name = match (n, same) {
-            (1, _) => t.def.display_name.clone(),
-            (_, true) => format!("{} x{n}", t.def.display_name),
-            _ => tf("{name} +{n} more", &[("name", &t.def.display_name), ("n", &(n - 1))]),
+            (1, _) => shown.to_string(),
+            (_, true) => format!("{shown} x{n}"),
+            _ => tf("{name} +{n} more", &[("name", &shown), ("n", &(n - 1))]),
         };
         let at = l.get("UNITNAME").map_or(pos2(245.0, 452.0), |r| r.min);
         text(painter, font, tb, at.x, at.y, Align::Center, &name, pal().classic_text);
@@ -1506,7 +1507,7 @@ impl ClassicHud {
         let at = l.get("UNITNAME2").map_or(pos2(555.0, 452.0), |r| r.min);
         if let Some(u) = game.hovered.and_then(|h| game.sim.unit(h)).filter(|u| game.seen(u) == ta_sim::Seen::Visible) {
             let t = game.sim.unit_type(u);
-            text(painter, font, tb, at.x, at.y, Align::Center, &t.def.display_name, pal().classic_text);
+            text(painter, font, tb, at.x, at.y, Align::Center, td(&t.def.display_name), pal().classic_text);
             if let Some(b) = l.get("DAMAGEBAR2").map(inclusive) {
                 health(painter, env, b, u, t, &game.sim);
             }
@@ -1539,7 +1540,7 @@ impl ClassicHud {
         let feature = &game.sim.features[f];
         let def = &game.sim.data.features[feature.def];
         let left = (1.0 - feature.reclaimed.to_f32()).clamp(0.0, 1.0);
-        let name = if def.description.is_empty() { def.name.clone() } else { def.description.clone() };
+        let name = if def.description.is_empty() { def.name.clone() } else { td(&def.description).to_string() };
         text(painter, font, tb, at.x, at.y, Align::Center, &name, pal().classic_text);
         let mut worth = Vec::new();
         // (A wreck's metal alone, whatever its file gives: `Sim::reclaim_value`.)

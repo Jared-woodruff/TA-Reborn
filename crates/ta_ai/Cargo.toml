@@ -20,3 +20,6 @@ ta_formats.workspace = true
 [dev-dependencies]
 # The soak test reads a mod's mod.toml (TA_TEST_MOD).
 toml.workspace = true
+# The translations test switches the interface's language (`ta_ui::i18n`): the battle never
+# reads it.
+ta_ui.workspace = true

@@ -38,6 +38,7 @@ release brought. Every check the launcher runs on a mod is in
 [The mod.toml manifest](#the-modtoml-manifest) ·
 [Presenting a mod in the launcher](#presenting-a-mod-in-the-launcher) ·
 [Theming the interface](#theming-the-interface) ·
+[Translations](#translations) ·
 [Archives or loose folders](#archives-or-loose-folders) ·
 [How mods are mounted](#how-mods-are-mounted) ·
 [Replacing the original game's archives](#replacing-the-original-games-archives) ·
@@ -132,14 +133,14 @@ What the installer does with a package or a folder:
   be unpacked, install 7-Zip from 7-zip.org and try again: some RAR files need it, and on Linux it
   (or `bsdtar`) is needed for any package.
 - It finds the content: the folder of a `mod.toml` that stands beside TA's folders (or TA
-  Reborn's own, `menus/`) or archives; else the folder holding the largest TA archive (recognised
+  Reborn's own: `menus/`, `effects/`, `lang/`) or archives; else the folder holding the largest TA archive (recognised
   by its contents, whatever its extension); else the shallowest folder holding TA's folders; else
   the folder of a `mod.toml` with an interface theme, pictures or archives it replaces of its own
   (a mod that brings only those).
 - It keeps the TA archives there (one with an extension of its own, such as Total Battletech's
   `rev31.mwp`, is installed as a `.gp3`), TA's folders, TA Reborn's own (`menus/`: a menu theme's
   pictures, panel art and list, as the Supreme Commander import makes them; `effects/`: particle
-  effects), folders the mod's own
+  effects; `lang/`: [translations](#translations)), folders the mod's own
   engine read in place of TA's ([renamed folders](#renamed-folders)) and documents (`.txt`, `.md`,
   `.rtf`, `.pdf`, `.doc`, `.docx`, `.htm`, `.html`, `.nfo`), which go in the mod's `docs/` folder:
   those beside the content, and those at the top of a folder of documents of its own (`Docs/`,
@@ -425,17 +426,25 @@ versions, and in the game, which compares their files too.
 
 | In the launcher | In the game | What it does |
 | --- | --- | --- |
-| USE ITS MODS AND CONTINUE, USE ITS MODS AND WATCH | USE ITS MODS AND RESTART | Turns its mods on in its order and the others off (map packs stay on), and opens it |
+| USE ITS MODS AND CONTINUE, USE ITS MODS AND WATCH | USE ITS MODS AND RESTART | Turns its mods on in its order and the others off (map packs and mods that give a battle nothing stay on, but those that depend on a mod it turns off, or cannot be on with one of its mods), and opens it |
 | GET IT, SHOW IN MODS | GET IT IN THE LAUNCHER | A missing mod: downloads it from the catalogue, or shows how to install it |
 | CONTINUE ANYWAY, WATCH ANYWAY | LOAD ANYWAY, WATCH ANYWAY | Opens it with the mods on now |
 
 A saved game is its battle played over from the start to where it was saved, and a replay its
 orders played over: with other mods they can lead elsewhere. The digest covers the files the game
 reads: a folder's archives, and its files in TA's folders or in folders it renames to them (not a
-menu theme's `menus/`, which plays no part in a battle). Editing or adding a read-me file, a
-picture or a program changes nothing; editing a unit makes earlier records say the mod's files
-have changed. (Records made by a version whose digest covered every file of the folder still know
+menu theme's `menus/` nor a mod's translations, `lang/`, which play no part in a battle). Editing
+or adding a read-me file, a picture or a program changes nothing; editing a unit makes earlier
+records say the mod's files have changed. (Records made by a version whose digest covered every file of the folder still know
 the same copy.) Records made before they kept their mods are judged by their game data alone.
+
+A mod that gives a battle nothing is no mod a record needs: one the digest reads no file of, that
+renames no folder and replaces nothing of the original game. Such are translations alone
+(`lang/`), a menu theme, particle effects, documents and pictures. Such a mod is still listed, by
+its digest, the same for all of them (the digest of nothing). Opening a record made with it,
+without it, asks nothing; nor does opening one made without it, with it on. (A record made by a
+version whose digest covered every file of the folder names such a mod by that digest, and still
+needs it.)
 
 In multiplayer everyone must have the same game data: in practice the same mods, in the same
 versions and order. A join that cannot go ahead says which mods differ and what to do (turn one on
@@ -549,17 +558,18 @@ Paths are read in any case.
 | `unitpics/` | `<unitname>.pcx` build pictures | |
 | `weapons/` | `*.tdf` weapon definitions, any number to a file | Top level only |
 | `features/` | `*.tdf` feature definitions | Any depth; a subfolder names the world (`features/<world>/`) |
-| `gamedata/` | `sidedata.tdf` (sides, `[CANBUILD]`), `sidedata_<name>.tdf` ([side add-ons](#sides-of-a-mods-own)), `moveinfo.tdf` (movement classes), `sound.tdf` (sound categories), `sound_<name>.tdf` ([sound add-ons](#sounds): categories and sound sets) | |
+| `gamedata/` | `sidedata.tdf` (sides, `[CANBUILD]`), `sidedata_<name>.tdf` ([side add-ons](#sides-of-a-mods-own)), `moveinfo.tdf` (movement classes), `sound.tdf` (sound categories), `sound_<name>.tdf` ([sound add-ons](#sounds): categories and sound sets), `icontypes.tdf` ([strategic icons](#strategic-icons)) | |
 | `guis/` | `*.gui` pages: builders' menus (`<builder><n>.gui`), the side panel's | Top level only |
 | `download/` | `*.tdf` entries putting units on builders' menus | Top level only |
 | `anims/` | `*.gaf`: effects, explosions, muzzle flashes and trails ([`firegaf`, `trailgaf`](#how-weapons-look-and-effects-of-a-mods-own)), build buttons' art, sides' emblems ([`logogaf`](#sides-of-a-mods-own)) | |
 | `effects/` | `*.tdf` particle effects of the mod's own (TA Reborn's: [below](#how-weapons-look-and-effects-of-a-mods-own)) | Top level only |
 | `textures/` | `*.gaf` textures the models paint with; the `*.dds` textures surfaces name (anywhere) | |
-| `maps/` | `<map>.ota` with its `<map>.tnt` | Top level only; a map without its `.tnt` is left out |
+| `maps/` | `<map>.ota` with its `<map>.tnt` (the OTA may give the map's [time of day, weather and world](#a-maps-time-of-day-weather-and-world)) | Top level only; a map without its `.tnt` is left out |
 | `camps/` | Campaigns and their missions | |
 | `sounds/` | `*.wav` sounds (`*.ogg` and `*.flac` too: [sounds](#sounds)) | Any depth: a name with a folder is a path |
 | `music/` | Music tracks | A track named as the install names its own (`music/7.mp3` in GOG's copy) replaces it |
 | `palettes/`, `fonts/`, `bitmaps/` | The palette, fonts, interface pictures | |
+| `lang/` | `<code>.toml`: the game's text in other languages ([translations](#translations)) | Top level only; from a mod folder, not an archive |
 
 - A file replaces the one at the same path below it. To change one of TA's units, ship its file at
   its path (`units/armcom.fbi`); to add a unit, a file of a new name.
@@ -813,6 +823,74 @@ accent = "#ff7a4d"
 
 The [example mod](examples/example-mod) has a theme of its own, with its panel and bar pictures.
 
+### Translations
+
+The interface speaks fourteen languages, and a mod can give its text in them too. Units' names
+and descriptions, weapons' names, features' descriptions, sides' names, campaigns' titles and
+their missions' names, planets and briefings are written in English in the data. A mod's `lang/` folder
+holds that text in other languages, a file a language, in the format of TA Reborn's own language
+files:
+
+```toml
+# lang/de.toml
+[language]
+name = "Deutsch"
+
+[strings]
+"Sentinel Scout" = "Wächter-Späher"
+"Light Recon Tank" = "Leichter Aufklärungspanzer"
+"Commander" = "Kommandant"
+```
+
+- **The files.** Each is named after a language's code as the game names it: `de`, `fr`, `es`,
+  `it`, `pt-BR`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zh-Hans` or `zh-Hant`, in any case. They are
+  TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
+- **The key is the English as the game shows it.** A unit's `Name` and `Description` from its FBI
+  file, its enhancements' `Name` (their id where they have none) and `Description`, its weapon
+  toggle's `Name` ("Weapons" where it gives none), the `name` of a weapon a unit carries, a
+  feature's `description`, a campaign's title, a mission's `missionname` and `planet`, and a
+  briefing a paragraph (a line of its file) at a time, TA's colour marks and all. A side's `name`
+  is in capitals, as the game shows sides (`NEW FACTION`, whatever its side data's case), and so
+  is a unit's `Side` where no side data names it. Spaces before and after are left out.
+  `ta-tools i18n mod` writes every key in this form.
+- **Any text, whatever data it comes from.** A mod may translate the original game's units as well
+  as its own. A mod of translations alone translates the game itself.
+- **The mod's own name and description** (in `mod.toml`) translate the same way: the launcher's
+  mod library and the mod's page show them in the player's language.
+- **Load order.** Where two mods in play translate a text, the later in the load order wins.
+- **Only the game's data.** The interface's own text (its buttons, menus and messages) is TA
+  Reborn's: a mod's file cannot change it.
+- **Never in a battle's state.** The data stays in English. The game shows a translation where
+  it shows the text, and the simulation, multiplayer, saved games and replays read the English.
+  A mod of translations alone keeps nobody out of a multiplayer game, and no saved game or replay
+  needs it ([above](#saved-games-replays-and-multiplayer)). Translations are no part of a mod's
+  digest: adding or editing them leaves the saved games and replays made with the mod as they
+  were.
+- **When it shows.** A change of language in the options shows the translations at once, in a
+  battle too.
+- **Folders, not archives.** The game reads `lang/` from a mod's folder. A mod that is one TA
+  archive has none; the launcher installs packages (`.zip`, `.7z`, `.rar`) as folders, so their
+  `lang/` is kept.
+- **The game's own searches** find a unit by its name in the player's language or in English
+  (the encyclopaedia, the chat's unit names).
+
+`ta-tools i18n mod <mod folder>` writes `lang/template.toml`: every text the mod brings, as the
+game shows it, grouped by the file it comes from, its `mod.toml`'s name and description first.
+Copy it to `<code>.toml` and fill in the translations. Run again after changing the mod: it adds the
+new texts (empty) to every language there, keeps the translations, lists after them those of
+other texts the game shows with the mod (the original game's, another mod's), and last, as a
+comment's heading says, those of no text the game shows. `--all` writes every text the game shows
+with the mod, the original game's too, for a mod that translates the game itself; `--mod` mounts
+the mods it needs under it.
+
+**MOD INFO**'s check reads the files as the game does. It tells of a file that does not read
+(`lang.unreadable`, with the line), a file named for a language the game does not speak
+(`lang.language`, with the code it likely meant: `pt` is `pt-BR`), a translation that is no text
+(`lang.not_text`) or that loses or adds a placeholder in braces (`lang.placeholders`): warnings.
+Strings that match no text the game shows with the mod are notes (`lang.unused`): a unit renamed
+since, or a typing slip. The report's **IN THIS MOD** counts the languages, with the strings each
+translates.
+
 ### Archives or loose folders
 
 TA's archives are one format (`HAPI`) under five extensions: `.hpi`, `.ufo`, `.ccx`, `.gpf`,
@@ -913,7 +991,7 @@ details. What mod makers ask about most:
 #### TA Reborn's own keys, at a glance
 
 Beside TA's own keys, TA Reborn reads keys of its own: TA itself ignores them, so a mod that gives
-them still loads in TA, without what they do. These came with the Supreme Commander factions, each
+them still loads in TA, without what they do. Most came with the Supreme Commander factions, each
 for any mod to use; the sections below tell them in full (older ones: [Adjacency](#adjacency),
 [Units that upgrade in place](#units-that-upgrade-in-place), [Enhancements](#enhancements)).
 
@@ -935,6 +1013,9 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
 | `MobileFactory`, `BuildPiece` | A unit | [Logistics](#logistics) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
+| `IconType` (Spring's name) | A unit | [Strategic icons](#strategic-icons) |
+| `gamedata/icontypes.tdf`: icon types (`shape`, `size`) | The mod's files | [Strategic icons](#strategic-icons) |
+| `reborntime`, `rebornweather`, `rebornworld` | A map's OTA (`[GlobalHeader]`) | [A map's time of day, weather and world](#a-maps-time-of-day-weather-and-world) |
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
 ("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields and the
@@ -1324,6 +1405,87 @@ bursts or particles than are played, and a colour or a thickness that is none
 ([MOD_VALIDATION.md](MOD_VALIDATION.md)'s `effect.*`, `weapon.look`, `unit.look`). The Supreme
 Commander factions' weapons look as Forged Alliance's so
 ([SUPCOM_UNITS.md](SUPCOM_UNITS.md#weapons-effects)).
+
+#### Strategic icons
+
+Far out, each unit the viewer sees shows as an icon in its owner's colour, and the companion
+screen's map draws the same. TA Reborn gives an icon its shape by what the unit is (the Commander a
+star; buildings squares, factories hollow, armed ones hexagons; land units circles, constructors
+hollow; aircraft triangles; ships and hovercraft diamonds) and its size by what the unit costs.
+A unit may choose its own: `IconType=` (the Spring engine's key) in its `[UNITINFO]` names one of
+the shapes the game draws, or an icon type the mod defines.
+
+The shapes: `circle`, `square`, `triangle`, `diamond`, `star`, `hexagon`, `hollowsquare`,
+`hollowcircle`, `cross`, `chevron` (pointing up), `octagon` and `bar` (a bar across). A unit naming
+a shape keeps the size the game gives it. The cheapest units' icons are the smallest, and an
+octagon that small looks round: give it a `size` above 1.
+
+An icon type is a section of `gamedata/icontypes.tdf`, named as the units name it (any case):
+
+```
+[artillery]
+{
+	shape=cross;
+	size=1.3;
+}
+```
+
+| Key | What it does |
+| --- | --- |
+| `shape` | One of the shapes above. None: the shape the game gives the unit. |
+| `size` | How many times larger than the game's own the unit's icon is drawn, from 0.25 to 4 (held to them). None: 1. A size alone keeps each unit's own shape. |
+
+- A type of the mod's comes before a shape of the same name.
+- A unit without the key, or naming nothing there is, keeps the icon the game gives it.
+- There is one `gamedata/icontypes.tdf`: a mod's takes the place of one under it (copy the types
+  you keep into yours).
+- The battle's minimap draws units as dots and buildings as squares, whatever their icon, as it
+  always has.
+
+None of it plays a part in a battle: the simulation never reads it. The mod check tells an
+`IconType` naming nothing there is (`unit.icon_type`), a shape the game does not draw or a size
+that is none (`icon.shape`, `icon.size`), a type giving neither (`icon.empty`), and notes keys it
+does not read (`icon.key`: the Spring engine's `bitmap`, `radiusadjust`, `distance`).
+
+#### A map's time of day, weather and world
+
+A map's OTA may say how the map is drawn, with keys of TA Reborn's own in its `[GlobalHeader]` (TA
+ignores them):
+
+```
+[GlobalHeader]
+{
+	missionname=Highland Rift;
+	planet=Green planet;
+	reborntime=night;
+	rebornweather=rain;
+	rebornworld=Ice;
+	...
+}
+```
+
+| Key | Values | What it does |
+| --- | --- | --- |
+| `reborntime` | Hours from midnight, 0 to 24 (`reborntime=21.5;`), or `dawn`, `day`, `dusk`, `night`, `cycle` | The time of day the map is drawn at. `day` is TA's own light; `cycle` a day and a night every twenty minutes of play; `dawn`, `dusk` and `night` the settings' own. |
+| `rebornweather` | `clear`, `showers`, `rain` | Its weather, in place of its world's. `clear`: no showers and no snow (a world's embers, dust, spores and glitter stay: they are its own). `showers`: showers that come and go, as on green worlds, on any world. `rain`: rain the whole battle, heavier at times, with lightning in the heaviest spells. |
+| `rebornworld` | `Green Planet`, `Lush`, `Archipelago`, `Water World`, `Wet Desert`, `Desert`, `Red Planet`, `Lava`, `Metal`, `Urban`, `Ice`, `Slate`, `Lunar`, `Crystal`, `Acid`, `Earth`, `Asteroid Belt` (any case) | The world it is drawn as, where that should differ from its `planet`: its ground's detail and colour, its sky, the ground beyond its edges, its weather and what hangs in the air. Its `planet` still groups it in the lists and decides the features the editor offers; its sea stays what `lavaworld` and `waterdoesdamage` make it. |
+
+What wins:
+
+- **Time of day.** The map's is taken where a player's TIME OF DAY (Options, GRAPHICS) is TA's
+  day, the default; a player's own Dawn, Dusk, Night or Day and night wins. A scenario's `time` and
+  a staged scene's win over both, and photo mode's while it is open. The modern camera only: the
+  classic view keeps TA's light.
+- **Weather.** The map's takes its world's place. A scenario's or a staged scene's `rain` wins over
+  it (in showers, as ever: `true` in the middle of one, `false` a couple of minutes before the
+  first). A player's WEATHER off (Options, GRAPHICS) still shows none, and photo mode's choice
+  holds while it is open.
+
+None of it plays a part in a battle: the simulation never reads it. Saved games and replays read
+the keys from the map as they open it (nothing of them is kept in the file), and showers and a day
+and night follow the game clock, as the world's own do. The map editor's MAP PROPERTIES set all
+three (DRAWN AS, WEATHER, TIME OF DAY). The mod check tells a value that reads as none (`map.atmosphere`): the map is then drawn
+as though it gave no such key.
 
 #### Build menus
 
@@ -2053,6 +2215,7 @@ given (without resolving dependencies).
 | `ta-tools --mod <mod> cob scripts/armcom.cob` | Disassembles a script |
 | `ta-tools --mod <mod> model objects3d/armcom.3do` | A model's pieces (`--obj <dir>` writes it as OBJ) |
 | `ta-tools info` | The install found, its folders, and the mods in TA's folder left out of it |
+| `ta-tools [--mod <dependency>] i18n mod <mod folder> [--all]` | Writes the mod's `lang/template.toml` and adds new texts to its languages ([translations](#translations)) |
 
 ### Installing a package as the launcher does
 
@@ -2200,10 +2363,12 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Adjacency, buildings working round them | `crates/ta_data/src/adjacency.rs`, `crates/ta_sim/src/sim/adjacency.rs`, `crates/ta_sim/src/sim/repair_round.rs`, `apps/ta_game/src/hud/adjacency.rs` |
 | Abilities: minimum ranges, toggles, stealth fields, remote viewing, stuns, auras | `crates/ta_data/src/toggle.rs`, `crates/ta_sim/src/defs.rs` (`Abilities`), `crates/ta_sim/src/combat.rs` (`too_near`), `crates/ta_sim/src/combat/stun.rs`, `crates/ta_sim/src/sim/toggle.rs`, `remote_view.rs`, `aura.rs`, `crates/ta_data/src/validation/abilities.rs`, `apps/ta_game/src/game/abilities.rs`, `apps/ta_game/src/hud/abilities.rs` |
 | Weapons' looks and effects of a mod's own, adjacency beams | `crates/ta_data/src/weapon.rs` (`WeaponLook`), `crates/ta_data/src/effect.rs`, `apps/ta_game/src/effects_mods.rs`, `crates/ta_render/src/gpu_particles.rs` |
+| Strategic icons (`IconType`, icon types), a map's time of day, weather and world, their check | `crates/ta_data/src/icon.rs`, `crates/ta_data/src/map.rs` (`Atmosphere`), `crates/ta_data/src/validation/looks.rs`, `apps/ta_game/src/strategic.rs`, `crates/ta_render/src/shaders/icon.wgsl`, `apps/ta_game/src/minimap/marks.rs`, `apps/ta_game/src/effects_ambient.rs` (`map_weather`), `apps/ta_game/src/app.rs` (`time_of_day`) |
 | Shields | `crates/ta_data/src/shield.rs`, `crates/ta_sim/src/defs.rs` (`Shield`), `crates/ta_sim/src/sim/shield.rs`, `crates/ta_ai/src/shields.rs`, `crates/ta_render/src/shields.rs`, `apps/ta_game/src/shields.rs`, `apps/ta_game/src/hud/shield.rs` |
 | Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
 | Models' surfaces and clips (walks, deaths, buildings at work) | `crates/ta_formats/src/surface.rs`, `crates/ta_formats/src/anims.rs`, `apps/ta_game/src/scene/walk.rs`, `apps/ta_game/src/scene/work.rs`, `apps/ta_game/src/effects_remains.rs` |
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_report.rs` |
 | The mods of saved games and replays | `crates/ta_config/src/records/mods.rs` |
+| Translations: reading a mod's `lang/`, the data's texts, showing them (`td`), the check, the launcher's mod words, `ta-tools i18n mod` | `crates/ta_data/src/lang.rs`, `crates/ta_ui/src/i18n.rs`, `crates/ta_data/src/validation/translations.rs`, `apps/ta_launcher/src/mod_words.rs`, `apps/ta_tools/src/i18n.rs` |
 | `ta-tools` | `apps/ta_tools/src/main.rs` |

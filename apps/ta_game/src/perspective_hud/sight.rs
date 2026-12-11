@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use egui::{Align2, Color32, Mesh, Pos2, Rect, Shape, Vec2, pos2, vec2};
 use glam::{Mat4, Quat, Vec3};
 use ta_sim::{Fx, Seen, Target};
-use ta_ui::i18n::t;
+use ta_ui::i18n::{t, td};
 
 use super::data::{Readouts, metres};
 use super::kit::{Pen, clock};
@@ -383,7 +383,7 @@ fn target_bracket(pen: &Pen, view: &View, window: &Window, p: &Perspective, game
     let taken = crate::perspective::ease(((now - since) as f32 / 0.3).clamp(0.0, 1.0));
     // NAME · 0000 M: the name in the side's colour, the range (metres) in amber.
     let size = 16.0;
-    let name = pen.fitted(&ty.def.display_name.to_uppercase(), size, pen.s(220.0));
+    let name = pen.fitted(&td(&ty.def.display_name).to_uppercase(), size, pen.s(220.0));
     let figure = format!(" · {:04} {}", metres(range).round().min(9999.0) as i32, t("M"));
     let (nw, fw) = (pen.width(&name, size), pen.width(&figure, size));
     let line_size = vec2(nw + fw, pen.s(size));

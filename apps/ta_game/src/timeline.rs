@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, pos2, vec2};
-use ta_data::mission::{BriefColor, Campaign, Mission};
+use ta_data::mission::{Campaign, Mission};
 use ta_ui::i18n::{n, t, tf, tracking};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
@@ -134,7 +134,7 @@ pub struct Timeline {
     track: usize,
     selected: usize,
     missions: HashMap<String, Option<Mission>>,
-    briefings: HashMap<String, Vec<(BriefColor, String)>>,
+    briefings: crate::campaign::Briefings,
     glamour: HashMap<String, Option<egui::TextureHandle>>,
     planets: crate::planet::Planets,
     /// The interface's pass when the page was last drawn (opened again, it is told again).
@@ -401,7 +401,7 @@ impl Timeline {
                         for i in fought {
                             let c = campaigns[i];
                             let done = progress.unlocked(&c.id).min(c.missions.len());
-                            let label = format!("{}  ·  {}/{}", crate::campaign::dashes(&c.title).to_uppercase(), done, c.missions.len());
+                            let label = format!("{}  ·  {}/{}", crate::campaign::campaign_title(&c.title).to_uppercase(), done, c.missions.len());
                             if ui.add(ActionButton::secondary(&label).height(30.0)).on_hover_text(t("Its missions, on the CAMPAIGNS tab")).clicked() {
                                 go = Some(i);
                             }
@@ -418,7 +418,7 @@ impl Timeline {
         let ctx = ui.ctx().clone();
         let mut go = None;
         // The campaigns, by their titles as the game data has them.
-        let titles: Vec<String> = campaigns.iter().map(|c| crate::campaign::dashes(&c.title).to_uppercase()).collect();
+        let titles: Vec<String> = campaigns.iter().map(|c| crate::campaign::campaign_title(&c.title).to_uppercase()).collect();
         let tracks: Vec<(usize, &str)> = titles.iter().enumerate().map(|(i, title)| (i, title.as_str())).collect();
         if w::segmented_raw(ui, &mut self.track, &tracks).changed() {
             self.selected = 0;
@@ -486,7 +486,7 @@ impl Timeline {
                     }
                 });
                 let title = if entry.name.is_empty() { mission.as_ref().map(|m| m.name.clone()).unwrap_or_default() } else { entry.name.clone() };
-                w::fitted_title(ui, &crate::campaign::strip_number(&title), 30.0, TEXT_BRIGHT);
+                w::fitted_title(ui, &crate::campaign::mission_title(&title), 30.0, TEXT_BRIGHT);
                 if let Some(m) = &mission
                     && !m.planet.is_empty()
                 {
@@ -496,11 +496,11 @@ impl Timeline {
                         let painter = ui.painter().clone();
                         let planet = m.planet.clone();
                         self.planets.paint(&painter, orb.center(), 7.0, &planet, crate::planet::seed_of(&planet), || crate::conquest_ui::paint_planet(&painter, orb.center(), 7.0, crate::conquest_ui::planet_color(&planet)));
-                        ui.label(RichText::new(m.planet.to_uppercase()).font(strong(12.0)).color(world_colour(&m.planet)).extra_letter_spacing(tracking(1.2)));
+                        ui.label(RichText::new(ta_ui::i18n::td(&m.planet).to_uppercase()).font(strong(12.0)).color(world_colour(&m.planet)).extra_letter_spacing(tracking(1.2)));
                     });
                 }
                 ui.add_space(8.0);
-                let brief = mission.as_ref().map(|m| self.briefings.entry(m.brief.clone()).or_insert_with(|| ta_data::mission::briefing(&assets.vfs, &m.brief).unwrap_or_default()).clone()).unwrap_or_default();
+                let brief = mission.as_ref().map(|m| self.briefings.get(&assets.vfs, &m.brief)).unwrap_or_default();
                 panel::well(ui, |ui| {
                     let height = ta_ui::scroll::whole_lines(panel::fit_height(&ctx, 560.0, 140.0, 300.0), crate::campaign::BRIEF_LINE, 8.0);
                     let area = egui::ScrollArea::vertical().id_salt("timeline_brief").max_height(height).auto_shrink([false, true]);

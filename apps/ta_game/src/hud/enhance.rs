@@ -3,7 +3,7 @@
 //! interface's page; and what the player may do with it now.
 
 use ta_sim::{EnhancementFit as Fit, Fx, Unit, UnitType};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, td, tf};
 
 use crate::game::Game;
 
@@ -15,9 +15,10 @@ pub(crate) enum EnhanceClick {
     Remove { index: u16 },
 }
 
-/// An enhancement's name (its id where it has none).
+/// An enhancement's name (its id where it has none), in the player's language where a mod
+/// translates it.
 pub(crate) fn name(ty: &UnitType, index: u16) -> String {
-    ty.def.enhancements.get(index as usize).map_or_else(String::new, |e| e.name.clone())
+    ty.def.enhancements.get(index as usize).map_or_else(String::new, |e| td(&e.name).to_string())
 }
 
 /// A whole number, as the figures are shown.
@@ -114,7 +115,7 @@ pub(crate) fn tip(game: &Game, u: &Unit, ty: &UnitType, index: u16) -> String {
     let Some(e) = ty.enhancements.get(index as usize) else { return String::new() };
     let mut lines = vec![name(ty, index)];
     if let Some(d) = ty.def.enhancements.get(index as usize).map(|d| d.description.trim()).filter(|d| !d.is_empty()) {
-        lines.push(d.to_string());
+        lines.push(td(d).to_string());
     }
     lines.push(tf(
         "Slot {slot}  ·  Metal {metal}  ·  Energy {energy}  ·  {duration} on its own build power",

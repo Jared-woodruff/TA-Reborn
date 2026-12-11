@@ -64,7 +64,7 @@ pub struct Briefing {
 impl Briefing {
     #[allow(clippy::too_many_arguments)]
     pub fn new(assets: &Assets, setup: GameSetup, side: &str, number: usize, count: usize, title: &str, mission: &Mission, difficulty: &str, glamour: Option<egui::TextureHandle>) -> Briefing {
-        let brief = ta_data::mission::briefing(&assets.vfs, &mission.brief).unwrap_or_default();
+        let brief = crate::campaign::briefing(&assets.vfs, &mission.brief);
         let path = format!("camps/briefs/{}.wav", mission.narration.to_ascii_lowercase());
         let narration = (!mission.narration.is_empty()).then(|| assets.vfs.read_opt(&path)).flatten().and_then(|bytes| wav_envelope(&bytes)).map(|(seconds, envelope)| Narration { path, seconds, envelope });
         // The theatre: the player's units on the map (player 1 of the mission's file), and
@@ -80,7 +80,7 @@ impl Briefing {
             number,
             count,
             title: title.to_string(),
-            planet: mission.planet.clone(),
+            planet: ta_ui::i18n::td(&mission.planet).to_string(),
             brief,
             victory: mission.victory.clone(),
             defeat: mission.defeat.clone(),

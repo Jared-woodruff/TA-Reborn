@@ -1410,11 +1410,13 @@ impl Perspective {
     }
 }
 
-/// A weapon's name as the interface shows it: TA's own, its one misspelling put right (the
-/// Anaconda's "Light Guass"), the data left as it is.
+/// A weapon's name as the interface shows it: TA's own (in the player's language, where a mod
+/// translates it; one without a name, by its id, as the data has it), its one misspelling put
+/// right (the Anaconda's "Light Guass"), the data left as it is.
 pub(crate) fn weapon_name(w: &ta_sim::WeaponType) -> String {
-    let name = if w.def.display_name.trim().is_empty() { w.name.trim() } else { w.def.display_name.trim() };
-    name.replace("Guass", "Gauss")
+    let name = w.def.display_name.trim();
+    let shown = if name.is_empty() { w.name.trim() } else { ta_ui::i18n::td(name) };
+    shown.replace("Guass", "Gauss")
 }
 
 /// One of the unit's weapons (or several that read the same), as the instruments show it.

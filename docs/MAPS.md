@@ -328,6 +328,15 @@ A feature definition's `rebornmodel` names its model, `rebornlight` the light it
 (colour, reach, height) and `rebornfireworks` sets off fireworks by night (docs/FORMATS.md).
 Their categories are `festive`, their worlds `Ice` (snowy ones) or `All Worlds`.
 
+## Time of day, weather and world
+
+A map's OTA may name the time of day it is drawn at (`reborntime`), its weather
+(`rebornweather`) and the world it is drawn as where that is not its planet's (`rebornworld`):
+TA Reborn's own keys in its `[GlobalHeader]`, which [MODDING.md](MODDING.md#a-maps-time-of-day-weather-and-world)
+tells in full. TA Reborn's own maps name none (`mapgen` writes none): they are drawn at the
+player's time of day, in their planet's weather. A copy of one in a mod may give them, as the map
+editor does (MAP PROPERTIES: DRAWN AS, WEATHER, TIME OF DAY).
+
 ## Checking them as a player would
 
 `cargo test --release -p ta_tools mapgen` holds every committed map to the game's own rules

@@ -59,7 +59,7 @@ pub(super) fn card(ui: &mut egui::Ui, screen: Rect, view: CompanionView, game: &
             let Some(done) = catching_up(game) else { return false };
             backdrop(ui, screen);
             let picture = crate::map_preview::picture_of(ui.ctx(), &game.setup.map, &game.map, &game.sim.data.palette, 640.0);
-            let title = game.mission.as_ref().filter(|m| !m.name.is_empty()).map_or_else(|| game.map_title.clone(), |m| crate::campaign::strip_number(&m.name).into_owned());
+            let title = game.mission.as_ref().filter(|m| !m.name.is_empty()).map_or_else(|| game.map_title.clone(), |m| crate::campaign::mission_title(&m.name));
             let end = game.playback.as_ref().map_or(game.sim.tick, |p| p.end_tick);
             let clock = tf("{time} of {length}", &[("time", &clock(game.sim.tick)), ("length", &clock(end))]);
             let lines = Lines { heading: t("LOADING SAVED GAME"), title: &title, words: t("The saved battle is played through to where it was saved"), done: Some(done), clock };

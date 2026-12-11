@@ -3,8 +3,9 @@
 //! [`GameData::load`] reads every unit (`units/*.fbi`), weapon (`weapons/*.tdf`), feature
 //! (`features/**/*.tdf`), movement class (`gamedata/moveinfo.tdf`), side
 //! (`gamedata/sidedata.tdf`) and particle effect (`effects/*.tdf`, TA Reborn's own:
-//! [`EffectDef`]), and assembles build menus. Parsing is tolerant: a broken file
-//! in a mod is logged and skipped rather than aborting the load.
+//! [`EffectDef`]), finds each unit's strategic icon (`IconType`, TA Reborn's own: [`icon`]),
+//! and assembles build menus. Parsing is tolerant: a broken file in a mod is logged and
+//! skipped rather than aborting the load.
 
 mod compatibility;
 pub use compatibility::Compatibility;
@@ -15,6 +16,8 @@ pub mod effect;
 pub mod enhancement;
 pub mod feature;
 pub mod font;
+pub mod icon;
+pub mod lang;
 pub mod map;
 pub mod mission;
 pub mod teleport;
@@ -246,6 +249,14 @@ impl GameData {
                     unit_index.insert(u.name.clone(), units.len());
                     units.push(u);
                 }
+            }
+        }
+        // Their strategic icons, where their `IconType` names one (presentation only).
+        let icon_types = icon::load(vfs);
+        for u in &mut units {
+            u.icon = icon::resolve(&u.icon_type, &icon_types);
+            if u.icon.is_none() && !u.icon_type.is_empty() {
+                log::warn!("{}: IconType={} is no icon type ({}) nor shape: its own icon is kept", u.name, u.icon_type, icon::ICON_TYPES);
             }
         }
 

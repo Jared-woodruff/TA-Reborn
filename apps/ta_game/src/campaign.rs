@@ -30,7 +30,7 @@ pub struct CampaignPage {
     pub mission: usize,
     difficulty: usize,
     missions: HashMap<String, Option<Mission>>,
-    briefings: HashMap<String, Vec<(BriefColor, String)>>,
+    briefings: Briefings,
     glamour: HashMap<String, Option<egui::TextureHandle>>,
     /// The mission's briefing, as it plays before the mission starts.
     briefing: Option<crate::briefing::Briefing>,
@@ -104,7 +104,7 @@ impl CampaignPage {
         let campaign = assets.campaigns[self.campaign].clone();
         let unlocked = progress.unlocked(&campaign.id).min(campaign.missions.len().saturating_sub(1));
         let done_count = progress.completed.get(&campaign.id).copied().unwrap_or(0).min(campaign.missions.len());
-        let subtitle = ta_ui::i18n::tf("{campaign} · {done} OF {total} MISSIONS COMPLETE", &[("campaign", &dashes(&campaign.title).to_uppercase()), ("done", &done_count), ("total", &campaign.missions.len())]);
+        let subtitle = ta_ui::i18n::tf("{campaign} · {done} OF {total} MISSIONS COMPLETE", &[("campaign", &campaign_title(&campaign.title).to_uppercase()), ("done", &done_count), ("total", &campaign.missions.len())]);
         let page = Panel::new("CAMPAIGN").subtitle(&subtitle).width(1160.0).exit(Exit::Back);
         // Keep a height, not a screen coordinate: the panel can move between frames
         // (sizing, animation, resizing) while its columns still need to line up.
@@ -120,10 +120,10 @@ impl CampaignPage {
                     ui.set_width(330.0);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     panel::section(ui, "OPERATIONS");
-                    egui::ComboBox::from_id_salt("campaign").width(330.0).selected_text(RichText::new(dashes(&campaign.title)).font(strong(14.0))).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("campaign").width(330.0).selected_text(RichText::new(campaign_title(&campaign.title)).font(strong(14.0))).show_ui(ui, |ui| {
                         for (i, c) in assets.campaigns.iter().enumerate() {
                             let done = progress.completed.get(&c.id).copied().unwrap_or(0);
-                            let label = format!("{}   ·   {}/{}", dashes(&c.title), done.min(c.missions.len()), c.missions.len());
+                            let label = format!("{}   ·   {}/{}", campaign_title(&c.title), done.min(c.missions.len()), c.missions.len());
                             if ui.selectable_label(i == self.campaign, label).clicked() && i != self.campaign {
                                 self.campaign = i;
                                 self.mission = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
@@ -145,7 +145,7 @@ impl CampaignPage {
                             for (i, m) in campaign.missions.iter().enumerate() {
                                 let locked = i > unlocked;
                                 let done = i < progress.unlocked(&campaign.id);
-                                let name = if m.name.is_empty() { m.file.trim_end_matches(".ota").to_string() } else { strip_number(&m.name).to_string() };
+                                let name = if m.name.is_empty() { m.file.trim_end_matches(".ota").to_string() } else { mission_title(&m.name) };
                                 let status = if done {
                                     RichText::new(ta_ui::i18n::t("DONE")).font(strong(11.0)).color(GREEN)
                                 } else if locked {
@@ -188,9 +188,9 @@ impl CampaignPage {
                         ui.vertical(|ui| {
                             ui.label(w::caption(&ta_ui::i18n::tf("MISSION {n} OF {total}", &[("n", &(self.mission + 1)), ("total", &campaign.missions.len())])).color(AMBER));
                             let title = if entry.name.is_empty() { mission.name.clone() } else { entry.name.clone() };
-                            w::fitted_title(ui, &strip_number(&title), 30.0, TEXT_BRIGHT);
+                            w::fitted_title(ui, &mission_title(&title), 30.0, TEXT_BRIGHT);
                             if !mission.planet.is_empty() {
-                                ui.label(RichText::new(mission.planet.to_uppercase()).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                                ui.label(RichText::new(ta_ui::i18n::td(&mission.planet).to_uppercase()).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
                             }
                             ui.add_space(12.0);
                             panel::section(ui, "OBJECTIVES");
@@ -203,7 +203,7 @@ impl CampaignPage {
                             }
                         });
                     });
-                    let brief = self.briefings.entry(mission.brief.clone()).or_insert_with(|| ta_data::mission::briefing(&assets.vfs, &mission.brief).unwrap_or_default()).clone();
+                    let brief = self.briefings.get(&assets.vfs, &mission.brief);
                     panel::section(ui, "BRIEFING");
                     // Down to the foot, less the start row under it and the well's margins, and
                     // five lines at least (the page grows for them); a longer briefing ends
@@ -239,7 +239,7 @@ impl CampaignPage {
                             {
                                 let title = if entry.name.is_empty() { mission.name.clone() } else { entry.name.clone() };
                                 let glamour = self.glamour(&ctx, assets, &mission.glamour);
-                                let b = crate::briefing::Briefing::new(assets, setup, &campaign.side, self.mission + 1, campaign.missions.len(), &strip_number(&title), &mission, self.difficulty(), glamour);
+                                let b = crate::briefing::Briefing::new(assets, setup, &campaign.side, self.mission + 1, campaign.missions.len(), &mission_title(&title), &mission, self.difficulty(), glamour);
                                 action = CampaignAction::Narrate(b.narration());
                                 self.briefing = Some(b);
                             }
@@ -313,6 +313,51 @@ impl std::fmt::Display for MissionNotPlayable {
 
 impl std::error::Error for MissionNotPlayable {}
 
+/// A mission's name as the interface shows it: in the player's language where a mod translates
+/// it (`ta_ui::i18n::td`, by the name as the data gives it), without its number ([`strip_number`]).
+pub(crate) fn mission_title(name: &str) -> String {
+    strip_number(ta_ui::i18n::td(name)).into_owned()
+}
+
+/// A campaign's title as the interface shows it: in the player's language where a mod translates
+/// it, its spaced hyphens dashes ([`dashes`]).
+pub(crate) fn campaign_title(title: &str) -> String {
+    dashes(ta_ui::i18n::td(title)).into_owned()
+}
+
+/// A mission's briefing (`brief`, its file's stem) as the interface shows it: its paragraphs in
+/// the player's language where a mod translates them (`ta_ui::i18n::td`), TA's markup and all.
+pub fn briefing(vfs: &ta_vfs::Vfs, brief: &str) -> Vec<(BriefColor, String)> {
+    ta_data::mission::briefing_in(vfs, brief, &|line| ta_ui::i18n::td(line).to_string()).unwrap_or_default()
+}
+
+/// Briefings as the interface shows them ([`briefing`]), each read once while the data's
+/// translations stay as they are (`ta_ui::i18n::data_generation`): in another language, read
+/// again.
+#[derive(Default)]
+pub struct Briefings {
+    read_in: u32,
+    kept: HashMap<String, Vec<(BriefColor, String)>>,
+}
+
+impl Briefings {
+    pub fn get(&mut self, vfs: &ta_vfs::Vfs, brief: &str) -> Vec<(BriefColor, String)> {
+        let now = ta_ui::i18n::data_generation();
+        if self.read_in != now {
+            self.kept.clear();
+            self.read_in = now;
+        }
+        self.kept.entry(brief.to_string()).or_insert_with(|| briefing(vfs, brief)).clone()
+    }
+
+    /// A briefing given as it is (tests).
+    #[cfg(test)]
+    pub fn insert(&mut self, brief: &str, text: Vec<(BriefColor, String)>) {
+        self.read_in = ta_ui::i18n::data_generation();
+        self.kept.insert(brief.to_string(), text);
+    }
+}
+
 /// A mission name without the number TA's campaign files put in front ("1: A Hero Returns").
 pub(crate) fn strip_number(name: &str) -> std::borrow::Cow<'_, str> {
     let digits = name.len() - name.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -377,7 +422,7 @@ pub fn describe(goal: &Goal, assets: &Assets) -> String {
 
 /// [`describe`] with the units named from `data` (a battle's own: the companion screen's goals).
 pub fn describe_in(goal: &Goal, data: &ta_data::GameData) -> String {
-    let name = |u: &str| data.unit(u).map(|d| d.display_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| u.to_string());
+    let name = |u: &str| data.unit(u).map(|d| ta_ui::i18n::td(&d.display_name).to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| u.to_string());
     let time = |s: f32| {
         let s = s.max(0.0) as u32;
         format!("{}:{:02}", s / 60, s % 60)
@@ -445,7 +490,7 @@ mod tests {
         let mut page = CampaignPage::default();
         page.missions.insert("test.ota".into(), Some(Mission { name: "First mission".into(), brief: "test".into(),
             victory: vec![Goal::DestroyAllUnits], ..Default::default() }));
-        page.briefings.insert("test".into(), vec![(BriefColor::Plain, "Briefing line\n".repeat(40))]);
+        page.briefings.insert("test", vec![(BriefColor::Plain, "Briefing line\n".repeat(40))]);
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         ta_ui::motion::set_reduced(&ctx, true);

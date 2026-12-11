@@ -62,28 +62,29 @@ pub fn pack_name() -> &'static str {
 }
 
 /// A mod's name as the interface shows it: this pack's and the factions' in the language in use
-/// (their manifests keep them in English), any other's as its manifest has it.
+/// (their manifests keep them in English), any other's as its manifest has it, or as the mod's
+/// own language files put it in the language in use ([`crate::mod_words`]).
 pub fn mod_name(manifest: &ModManifest) -> &str {
     match manifest.id.as_str() {
         PACK_ID if manifest.name.trim() == PACK_NAME => pack_name(),
         crate::supcom_factions::MOD_ID if manifest.name.trim() == crate::supcom_factions::MOD_NAME => crate::supcom_factions::mod_name(),
         crate::supcom_music::MOD_ID if manifest.name.trim() == crate::supcom_music::MOD_NAME => crate::supcom_music::mod_name(),
         crate::supcom_menus::MOD_ID if manifest.name.trim() == crate::supcom_menus::MOD_NAME => crate::supcom_menus::mod_name(),
-        _ => &manifest.name,
+        _ => crate::mod_words::name(manifest),
     }
 }
 
 /// A mod's words as the Mods page shows them: an import's (named as its import names it) as this
 /// TA Reborn words them, in the language in use (an older import's manifest keeps its own: the
 /// factions' said "four factions", whatever it held); any other's as its manifest has them,
-/// translated where they can be.
+/// translated where they can be (by the mod's own language files first: [`crate::mod_words`]).
 pub fn mod_description(manifest: &ModManifest) -> &str {
     match import_tab(manifest) {
         Some(Tab::Maps) => t(PACK_DESCRIPTION),
         Some(Tab::Factions) => t(crate::supcom_factions::MOD_DESCRIPTION),
         Some(Tab::Music) => t(crate::supcom_music::MOD_DESCRIPTION),
         Some(Tab::Menus) => t(crate::supcom_menus::MOD_DESCRIPTION),
-        None => t(&manifest.description),
+        None => crate::mod_words::description(manifest),
     }
 }
 

@@ -34,7 +34,7 @@ use egui::{Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rec
 use glam::{Vec3, Vec4Swizzles};
 use ta_render::Camera;
 use ta_sim::{Fx, Locomotion, Seen};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 
 use crate::game::Game;
 use crate::perspective::{Cockpit, Perspective, WeaponState, ZOOMS};
@@ -1922,7 +1922,7 @@ fn boot_line(rect: Rect, p: &Perspective, since: f32, side: &str, game: &Game) -
     if p.leaving || since > 1.8 {
         return None;
     }
-    let name = game.sim.types.get(p.type_id).def.display_name.to_uppercase();
+    let name = td(&game.sim.types.get(p.type_id).def.display_name).to_uppercase();
     Some((format!("{} · {}", side.to_uppercase(), name), FontId::new(22.0 * lettering(rect), egui::FontFamily::Name(crate::theme::STRONG_FAMILY.into())), rect.center() - vec2(0.0, rect.height() * 0.12)))
 }
 

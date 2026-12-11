@@ -4717,6 +4717,20 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
 * Also collected: the built-in scenarios' `title`, `tagline` and `briefing`
   (`apps/ta_game/scenarios/*.toml`, shown through `t`; players' own scenarios stay as
   written), and the strings given to `message` (the map editor's translate themselves).
+* The game's data (units' names and descriptions, weapons' names, features' descriptions,
+  sides' names, campaigns' titles, missions' names and briefings) stays in English. Mods
+  translate it in `lang/<code>.toml` of their own (`ta_data::lang`, docs/MODDING.md,
+  "Translations"), and the interface shows it through `ta_ui::i18n::td`: a catalogue apart
+  from `t`'s, so a mod's file never changes the interface's words. It holds the mods in play's
+  translations into the language in use (`set_data_sources`, their folders in load order, a
+  later mod's word winning; the game sets them as it mounts the mods, `InPlay::translate`), read
+  again with each change of language; `data_generation` counts the changes for what keeps
+  translated text (the campaign pages' briefings, the pause menu's). Only display code calls
+  it: the simulation, the computer players, the network, saved games and replays read the
+  English (ta_sim and ta_ai do not depend on ta_ui), and a mod's `lang/` is in no digest.
+  `crates/ta_ai/tests/translations.rs` plays a battle in German with a mod translating every
+  text and holds its checksums to the English battle's. The launcher reads a mod's own name and
+  description the same way, from its folder (`mod_words.rs`).
 * Longer words: menu entries shrink their title and line, then cut them short
   (`widgets::fitted_galley`). The classic interface letters with TA's own bitmap fonts what
   they have every letter of; other text (Cyrillic, Chinese...) is drawn in the interface's

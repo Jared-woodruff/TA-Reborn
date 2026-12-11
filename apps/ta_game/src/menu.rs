@@ -1501,7 +1501,8 @@ impl Menu {
                 }
                 ui.add_space(6.0);
                 if !crate::mod_names().is_empty() {
-                    w::tag(ui, &tf("MOD · {names}", &[("names", &crate::mod_names().join(", ").to_uppercase())]), AMBER);
+                    let names: Vec<&str> = crate::mod_names().iter().map(|name| ta_ui::i18n::td(name)).collect();
+                    w::tag(ui, &tf("MOD · {names}", &[("names", &names.join(", ").to_uppercase())]), AMBER);
                 }
                 if let Some(problem) = crate::mod_problem() {
                     w::tag(ui, t("MODS NOT LOADED"), RED).on_hover_text(tf("The mods that are on could not be loaded together, so this is the original game: {problem}. Put it right in the launcher's load order.", &[("problem", &problem)]));
@@ -1566,7 +1567,7 @@ impl Menu {
         // Where the campaign would pick up.
         let campaign = assets.campaigns.get(self.campaign.campaign).map(|c| {
             let next = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
-            tf("{campaign} · mission {n} of {total}", &[("campaign", &crate::campaign::dashes(&c.title)), ("n", &(next + 1)), ("total", &c.missions.len())])
+            tf("{campaign} · mission {n} of {total}", &[("campaign", &crate::campaign::campaign_title(&c.title)), ("n", &(next + 1)), ("total", &c.missions.len())])
         });
         if items.menu_item(ui, "CAMPAIGN", campaign.as_deref(), !assets.campaigns.is_empty()).clicked() {
             // Resume at the furthest unlocked mission of the current campaign.

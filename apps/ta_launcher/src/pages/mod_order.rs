@@ -340,7 +340,7 @@ impl LauncherApp {
                     widgets::status_mark(ui, Mark::Ok);
                     ui.label(widgets::caption("EFFECTIVE ORDER"));
                     let mut chain = vec![t("Base game").to_owned()];
-                    chain.extend(order.iter().map(|id| self.mods.get(id).map_or(id.clone(), |m| m.info.manifest.name.clone())));
+                    chain.extend(order.iter().map(|id| self.mods.get(id).map_or(id.clone(), |m| crate::supcom::mod_name(&m.info.manifest).to_string())));
                     ui.add(egui::Label::new(RichText::new(chain.join("  →  ")).color(TEXT)).wrap());
                 });
             }
@@ -382,7 +382,7 @@ impl LauncherApp {
                 };
                 ui.horizontal_wrapped(|ui| {
                     for dependency in fixes {
-                        let name = self.mods.get(&dependency).map_or(dependency.clone(), |m| m.info.manifest.name.clone());
+                        let name = self.mods.get(&dependency).map_or(dependency.clone(), |m| crate::supcom::mod_name(&m.info.manifest).to_string());
                         if ui.add(widgets::ActionButton::primary(&tf("ENABLE {name}", &[("name", &ta_ui::i18n::upper(&name))])).height(28.0)).clicked() {
                             self.push(Action::EnableMod(dependency));
                         }
@@ -406,7 +406,7 @@ impl LauncherApp {
                         self.push(Action::BrowsePackage);
                     }
                     for id in off.into_iter().filter(|id| enabled.contains(id)) {
-                        let name = self.mods.get(&id).map_or(id.clone(), |m| m.info.manifest.name.clone());
+                        let name = self.mods.get(&id).map_or(id.clone(), |m| crate::supcom::mod_name(&m.info.manifest).to_string());
                         if ui.add(widgets::ActionButton::secondary(&tf("TURN OFF {name}", &[("name", &ta_ui::i18n::upper(&name))])).height(28.0)).clicked() {
                             self.push(Action::DisableMod(id));
                         }
