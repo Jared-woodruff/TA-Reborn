@@ -231,6 +231,12 @@ pub struct UnitDef {
     /// its script plays with `emit-sfx 1024 + n` (the nth, counted from 0: [`crate::effect`]).
     /// Presentation only.
     pub sfx_effects: Vec<String>,
+    /// Its strategic icon (`IconType`, the Spring engine's key: [`crate::icon`]): one of the
+    /// shapes the game draws, or an icon type of the mod's (`gamedata/icontypes.tdf`); and that
+    /// icon as [`crate::GameData::load`] finds it (none: the icon the game gives the unit).
+    /// Presentation only.
+    pub icon_type: String,
+    pub icon: Option<crate::icon::IconType>,
     /// What the computer players build with it besides: the 3.1 patch's `[CANBUILD]` list for it
     /// (`gamedata/sidedata.tdf`), its entries not on its menu. TA's computer players went by
     /// these lists, its players by the menus: mods list units of their AI there that players are
@@ -448,6 +454,8 @@ impl UnitDef {
             adjacency_size: s.get_i64_or("AdjacencySize", 0).clamp(0, u32::MAX as i64) as u32,
             adjacency_beam: s.get("AdjacencyBeamColor").and_then(crate::weapon::rgb).map(|c| (c, s.get_f64("AdjacencyBeamThickness").filter(|t| t.is_finite() && *t > 0.0).map_or(ADJACENCY_BEAM, |t| t.min(64.0) as f32))),
             sfx_effects: crate::effect::unit_effects(s),
+            icon_type: st("IconType"),
+            icon: None,
             build_options: Vec::new(),
             ai_build_options: Vec::new(),
             radar_stealth_field: f("RadarStealthField", 0.0).max(0.0),

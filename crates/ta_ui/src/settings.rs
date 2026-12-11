@@ -1210,7 +1210,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     toggle_row(ui, rows, "HEAT HAZE", "Hot air shimmering over explosions, fires and lava", "distortion shimmer", &mut g.heat_haze);
     toggle_row(ui, rows, "WEATHER", "Snow on ice worlds, embers on lava, showers and lightning on green and water worlds, dust on deserts", "rain snow storm lightning", &mut g.weather);
     toggle_row(ui, rows, "INTRO ROOM", "TA's intro plays on an old monitor in a bedroom at night, as it did in 1997; off: full screen", "intro movie video crt monitor nostalgia cutscene", &mut g.intro_room);
-    setting_row(ui, rows, "TIME OF DAY", "TA's own light, dawn, dusk, a moonlit night, or a day and a night every twenty minutes of play (modern camera)", "night dusk dawn sunset sun moon stars cycle lighting", |ui| {
+    setting_row(ui, rows, "TIME OF DAY", "TA's own light (or the map's own time, where it names one), dawn, dusk, a moonlit night, or a day and a night every twenty minutes of play (modern camera)", "night dusk dawn sunset sun moon stars cycle lighting", |ui| {
         let options = [
             (TimeOfDay::TaDay, n("TA's day")),
             (TimeOfDay::Dawn, n("Dawn")),

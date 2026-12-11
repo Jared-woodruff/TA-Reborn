@@ -432,6 +432,9 @@ pub struct Game {
     pub profile_allegiance: Option<ta_config::profiles::Allegiance>,
     /// The map's world (its OTA's `planet`), for the career's record of where battles were won.
     pub world: String,
+    /// The time of day the map names (its OTA's `reborntime`): the battle's clock where the
+    /// player's TIME OF DAY is TA's day (`app::time_of_day`).
+    pub map_time: Option<ta_data::map::MapTime>,
     /// The map's title (its OTA's `missionname`, else its file's name).
     pub map_title: String,
     /// What the battle has done for the player's career so far (its result's page shows it).
@@ -925,7 +928,8 @@ impl Game {
         renderer.load_map(&map, &assets.data.palette);
         // (TA Reborn's own maps were drawn without TA's hatching.)
         let painted_by_ta = !info.reborn_art && vfs.origin(&map_path).is_none_or(|o| o.layer != ta_vfs::BUILTIN_LAYER);
-        renderer.set_ground_world(&info.planet, painted_by_ta);
+        // (Its world as drawn: the one its `rebornworld` names, else its planet.)
+        renderer.set_ground_world(info.drawn_as(), painted_by_ta);
         // Lava and acid worlds say so in their OTA; otherwise the sea is classified from the art.
         // The painted art decides mist (void) seas and lava; a lava world's OTA flag turns
         // seas that merely look like water into lava too (mist maps flagged as lava worlds,
@@ -950,7 +954,15 @@ impl Game {
         effects.measure_hulls(&sim, &scene);
         effects.measure_feet(&sim, &scene);
         effects.set_world(&info.planet, setup.seed ^ (map_name.len() as u64 * 2654435761));
-        // A scenario's weather (`TA_RAIN` over it, for captures).
+        // The world it is drawn as, and its own weather, where its OTA names them
+        // (`rebornworld`, `rebornweather`).
+        if let Some(world) = info.atmosphere.world {
+            effects.draw_as(world);
+        }
+        if let Some(weather) = info.atmosphere.weather {
+            effects.map_weather(weather);
+        }
+        // A scenario's weather over the map's (`TA_RAIN` over it, for captures).
         if let Some(on) = scenario.as_ref().and_then(|s| s.rain)
             && std::env::var_os("TA_RAIN").is_none()
         {
@@ -976,6 +988,7 @@ impl Game {
             profile_progress: Default::default(),
             profile_allegiance: None,
             world: info.planet.clone(),
+            map_time: info.atmosphere.time,
             map_title: if info.name.trim().is_empty() { map_name.clone() } else { info.name.clone() },
             career_record: None,
             debrief: Default::default(),

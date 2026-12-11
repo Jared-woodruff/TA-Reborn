@@ -787,10 +787,11 @@ impl Minimap {
             if mark == Mark::Unit && game.team_markers && let Some(marker) = crate::team_markers::identified(game, u.owner, seen) {
                 ownership.push(s, marker);
             }
-            // (A mark's key: its shape, its owner's colour, whether it is finished.)
+            // (A mark's key: its shape, its owner's colour, whether it is finished; the other
+            // sprites, one past the icons' shapes.)
             let shape = match sprite {
                 Sprite::Icon(shape) => shape as u16,
-                _ => 15,
+                _ => IconShape::ALL.len() as u16,
             };
             let (x, y) = point(s);
             if laid.first(x, y, (shape << 9) | (u16::from(colour_index) << 1) | u16::from(tint.a() == 255)) {

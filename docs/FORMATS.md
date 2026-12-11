@@ -231,7 +231,13 @@ recognises; TA's own files never begin with one.
 * **OTA keys TA Reborn reads besides TA's**: `rebornart=1` (the art was painted by TA Reborn's
   own tools: the renderer cleans no TA painter's hatching from it); a converted map's
   `supcommap` (its Supreme Commander folder, which also makes its origin Supreme Commander's in
-  the menus) and `supcomversion` (the converter's version).
+  the menus) and `supcomversion` (the converter's version); and how a map is drawn
+  (`ta_data::map::Atmosphere`, docs/MODDING.md): `reborntime` (hours from midnight, 0 to 24, or
+  `dawn`, `day`, `dusk`, `night`, `cycle`), `rebornweather` (`clear`, `showers`, `rain`) and
+  `rebornworld` (one of `ta_data::map::WORLDS`, any case: the world its ground, sky, weather and
+  the ground beyond its edges are drawn as; its `planet` still groups it and decides its sea with
+  `lavaworld` and `waterdoesdamage`). Values are read case aside; one that reads as none is as
+  though not given. Presentation only: the simulation never reads them.
 * **Where a map comes from** (`ta_data::map::Origin`, shown in the menus): the layer and file its
   TNT is read from. Of the install's (layer `base`): `cc*.ccx` Core Contingency's, `bt*.ccx` and
   `tactics*.hpi` Battle Tactics', `totala*.hpi`, `worlds.hpi`, the 3.1 patch's `rev31.gp3` and

@@ -270,6 +270,15 @@ original game's).
   makes (`effect.count`), an effect of no bursts (`effect.empty`); a weapon's `rgbcolor` or
   `rgbcolor2` that is not three numbers, or a `thickness` of none (`weapon.look`), and a building's
   `AdjacencyBeamColor` that is no colour (`unit.look`).
+- **Strategic icons and maps' atmosphere** ([MODDING.md](MODDING.md#strategic-icons),
+  [MODDING.md](MODDING.md#a-maps-time-of-day-weather-and-world)), read as the game reads them: a
+  unit's `IconType` naming neither an icon type of the mod's nor a shape the game draws
+  (`unit.icon_type`); in `gamedata/icontypes.tdf` a `shape` the game does not draw
+  (`icon.shape`), a `size` that is no number above 0, or one held to 0.25 to 4 (`icon.size`), a
+  type giving neither (`icon.empty`), and, a note, a key the game does not read, such as the
+  Spring engine's `bitmap` (`icon.key`); a map's `reborntime`, `rebornweather` or `rebornworld`
+  whose value reads as none (`map.atmosphere`). Warnings: the game draws the unit's own icon, or
+  the map as though it named none.
 - **Limits:** footprints (a footprint of none is an upgrade module's, which takes no ground: kept), texture frames and layers (the textures the models in `objects3d`
   paint with, as the game loads them: an entry no model names takes no room, and the rest fit
   two arrays of the reference card's 2,048 layers), the sprite atlas's room for explosions.
