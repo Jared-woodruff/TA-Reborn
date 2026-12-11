@@ -1345,13 +1345,18 @@ fn player_sides(data: &[ta_data::SideDef], asked: &[String], players: usize) -> 
 
 /// Every unit a player starting with `commander` is offered: its menu, and in turn the menus of
 /// the builders and factories on it (what a player may build, not what only the computer
-/// players' lists add). The Commander itself is left out.
+/// players' lists add), with what a unit upgrades into in place (Supreme Commander's tech 2 and 3
+/// factories, which nothing builds outright) and what its enhancements add to its menu, as the
+/// simulation reaches what a player can field (`ta_sim`'s `fieldable`). The Commander itself is
+/// left out.
 fn menus_from(types: &UnitTypes, commander: usize) -> BTreeSet<usize> {
     let mut offered = BTreeSet::new();
     let mut pending = vec![commander];
     let mut seen = BTreeSet::from([commander]);
     while let Some(t) = pending.pop() {
-        for &o in &types.get(t).build_options {
+        let ty = types.get(t);
+        let reached = ty.build_options.iter().copied().chain(ty.upgrades_to).chain(ty.enhancements.iter().flat_map(|e| e.build_options.iter().copied()));
+        for o in reached.collect::<Vec<_>>() {
             if seen.insert(o) {
                 offered.insert(o);
                 pending.push(o);
@@ -1364,6 +1369,30 @@ fn menus_from(types: &UnitTypes, commander: usize) -> BTreeSet<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a player is offered reaches past the menus alone: what a factory upgrades into in place
+    /// and what an enhancement adds to a menu, and in turn their menus; a unit nothing reaches is
+    /// not offered.
+    #[test]
+    fn upgrades_and_enhancements_offer_what_they_reach() {
+        let doc = tdf::parse("[UNITINFO]{UnitName=COM;WorkerTime=100;[ENHANCEMENTS]{[Mount]{Name=Gun Mount;}}}\
+            [UNITINFO]{UnitName=FAC1;WorkerTime=100;}[UNITINFO]{UnitName=FAC2;WorkerTime=100;}\
+            [UNITINFO]{UnitName=TANK;}[UNITINFO]{UnitName=WALKER;}[UNITINFO]{UnitName=GUN;}[UNITINFO]{UnitName=SPARE;}");
+        let mut data = GameData::load(&ta_vfs::Vfs::new());
+        data.units.extend(doc.sections.iter().map(|s| ta_data::UnitDef::from_tdf(s).unwrap()));
+        let mut types = UnitTypes::compile(&data, &|_| None);
+        let id = |types: &UnitTypes, name: &str| types.types.iter().position(|t| t.name == name).unwrap();
+        let [com, fac1, fac2, tank, walker, gun] = ["COM", "FAC1", "FAC2", "TANK", "WALKER", "GUN"].map(|n| id(&types, n));
+        // (The Commander builds the first factory, which builds tanks and upgrades in place into
+        // the second, which builds walkers; the Commander's enhancement adds a gun to its menu.)
+        types.types[com].build_options = vec![fac1];
+        types.types[fac1].build_options = vec![tank];
+        types.types[fac1].upgrades_to = Some(fac2);
+        types.types[fac2].build_options = vec![walker];
+        types.types[com].enhancements[0].build_options = vec![gun];
+        let offered: BTreeSet<&str> = menus_from(&types, com).into_iter().map(|t| types.get(t).name.as_str()).collect();
+        assert_eq!(offered, BTreeSet::from(["FAC1", "FAC2", "GUN", "TANK", "WALKER"]));
+    }
 
     fn side(name: &str) -> ta_data::SideDef {
         ta_data::SideDef { name: name.into(), commander: format!("{name}COM"), ..Default::default() }

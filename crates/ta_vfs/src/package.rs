@@ -423,6 +423,8 @@ pub struct Plan {
     /// folder they blanked the original's archives of their names, so the mod's manifest says it
     /// replaces those ([`ModManifest::replaces`]); the files themselves are left out.
     pub replaces: Vec<String>,
+    /// Those placeholders, by path (what packing a mod's folder keeps of them: `ta-tools mod pack`).
+    pub placeholders: Vec<PathBuf>,
     /// Left out, for the report: programs, settings, placeholders, archives that do not read,
     /// optional extras.
     pub skipped: Vec<String>,
@@ -635,10 +637,12 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
         // (Beside the content, one blanks the original's of its name; elsewhere it is an extra's.)
         if stub.parent() == Some(root.as_path()) && let Some(name) = stub.file_name() {
             plan.replaces.push(name.to_string_lossy().to_lowercase());
+            plan.placeholders.push(stub.clone());
         }
     }
     plan.replaces.sort();
     plan.replaces.dedup();
+    plan.placeholders.sort();
     for (path, why) in &unreadable {
         plan.skipped.push(format!("{} (unreadable: {why})", rel(path)));
     }

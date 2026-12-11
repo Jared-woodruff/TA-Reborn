@@ -124,7 +124,7 @@ pub fn pack(folder: &Path, manifest: &ta_vfs::mods::ModManifest, out: &Path) -> 
         entries.push(crate::zip::Entry { name: name.clone(), source });
     }
     let written = crate::zip::write(&partial, &entries);
-    let proved = written.and_then(|written| prove(&partial, &files, manifest).map(|with| (written, with)));
+    let proved = written.and_then(|written| prove(&partial, &files, manifest, &plan.replaces).map(|with| (written, with)));
     let (written, unpacked_with) = match proved {
         Ok(done) => done,
         Err(error) => {
@@ -150,7 +150,9 @@ fn file_name(id: &str, version: &str) -> String {
 /// What an install of the planned content keeps, by each file's path in it (from the plan's root,
 /// `/` between folders): the manifest, the archives, every file of the TA folders (but the
 /// operating systems' own leavings, `Thumbs.db` and the like, which the game never reads), the
-/// documents and the pictures.
+/// documents and the pictures; and the empty placeholders beside them, which blank the original
+/// game's archives of their names as the game mounts the folder (an install names those in the
+/// mod's manifest, `replaces`, in their place).
 fn kept(plan: &Plan) -> Result<BTreeMap<String, PathBuf>> {
     let mut files = BTreeMap::new();
     let mut keep = |path: &Path| -> Result<()> {
@@ -163,7 +165,7 @@ fn kept(plan: &Plan) -> Result<BTreeMap<String, PathBuf>> {
     if manifest.is_file() {
         keep(&manifest)?;
     }
-    for path in plan.archives.iter().chain(&plan.docs).chain(plan.media.iter().map(|(path, _)| path)) {
+    for path in plan.archives.iter().chain(&plan.placeholders).chain(&plan.docs).chain(plan.media.iter().map(|(path, _)| path)) {
         keep(path)?;
     }
     for folder in &plan.folders {
@@ -194,8 +196,10 @@ fn files_in(folder: &Path) -> Result<Vec<PathBuf>> {
 
 /// Proves the ZIP at `zip`: unpacked (as the launcher unpacks downloads where it can), its content
 /// planned as an install plans it must keep what the folder's plan keeps (`files`), file for file,
-/// and it must install as the mod (`manifest`'s id and version). What unpacked it.
-fn prove(zip: &Path, files: &BTreeMap<String, PathBuf>, manifest: &ta_vfs::mods::ModManifest) -> Result<&'static str> {
+/// and it must install as the mod (`manifest`'s id and version), replacing the original game's
+/// archives the folder does (those its manifest names, and those its empty placeholders blank,
+/// `placeholders`). What unpacked it.
+fn prove(zip: &Path, files: &BTreeMap<String, PathBuf>, manifest: &ta_vfs::mods::ModManifest, placeholders: &[String]) -> Result<&'static str> {
     let scratch = Scratch::new()?;
     let unpacked = scratch.0.join("unpacked");
     let with = match package::Unpacker::find() {
@@ -230,6 +234,17 @@ fn prove(zip: &Path, files: &BTreeMap<String, PathBuf>, manifest: &ta_vfs::mods:
     let read = ta_vfs::mods::read_mod(&installed).map_err(|e| anyhow::anyhow!("{e}"))?.context("the installed mod does not read")?;
     if (read.manifest.id.as_str(), read.manifest.version.as_str()) != (manifest.id.as_str(), manifest.version.as_str()) {
         bail!("installed, the package is {} {}, not {} {}", read.manifest.id, read.manifest.version, manifest.id, manifest.version);
+    }
+    let names = |list: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+        let mut names: Vec<String> = list.map(|name| name.to_lowercase()).collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let (wanted, got) = (names(&mut manifest.replaces.iter().chain(placeholders)), names(&mut read.manifest.replaces.iter()));
+    if wanted != got {
+        let said = |names: &[String]| if names.is_empty() { "none".to_string() } else { names.join(", ") };
+        bail!("installed, the package replaces {} of the original game's archives, where the folder replaces {}", said(&got), said(&wanted));
     }
     Ok(with)
 }
@@ -378,6 +393,27 @@ mod tests {
         pack(&folder, &manifest(&folder), &root.join("out")).unwrap();
         let out: Vec<String> = std::fs::read_dir(root.join("out")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(out, ["starter-0.1.zip"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An empty placeholder beside the content blanks the original game's archive of its name, as
+    /// the game mounts the folder: the package keeps it, and installs as a mod replacing that
+    /// archive. A package without it, which would install another game, is refused by the proof.
+    #[test]
+    fn a_placeholder_is_packed_and_installs_as_what_it_blanks() {
+        let root = scratch("placeholder");
+        let folder = root.join("Starter");
+        crate::mod_new::run(&folder, Some("starter".into()), None).unwrap();
+        write(&folder.join("btdata.ccx"), b"");
+        let packed = pack(&folder, &manifest(&folder), &root.join("out")).unwrap();
+        assert!(packed.files.iter().any(|(name, _, _)| name == "btdata.ccx"), "{:?}", packed.files);
+        let bare = root.join("Bare");
+        crate::mod_new::run(&bare, Some("starter".into()), None).unwrap();
+        let without = pack(&bare, &manifest(&bare), &root.join("bare_out")).unwrap();
+        let blanked = package::plan(&folder).unwrap().replaces;
+        assert_eq!(blanked, ["btdata.ccx"]);
+        let refused = prove(&without.zip, &kept(&package::plan(&bare).unwrap()).unwrap(), &manifest(&bare), &blanked).unwrap_err().to_string();
+        assert!(refused.contains("replaces none") && refused.contains("btdata.ccx"), "{refused}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

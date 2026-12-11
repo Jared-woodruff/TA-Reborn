@@ -2340,10 +2340,12 @@ names the mod's folder (an absolute path, with its `mod.toml`):
   mod, or the check is incomplete (give each mod it depends on with `--mod`), it packs nothing;
   `--force` packs it all the same. It writes `<id>-<version>.zip` into `--out`, else the current
   folder (never into the mod's own folder): the `mod.toml` at its top, and what an install of the
-  folder keeps (TA's folders, archives, read-me files, the launcher's pictures), none of your
-  sources or programs. It then unpacks the ZIP and installs it in a scratch folder as the launcher
-  does, and checks that the install holds the same files as the folder's own. It prints what went
-  in and what it left out, the ZIP's size and its SHA-256, for your download page.
+  folder keeps (TA's folders, archives, read-me files, the launcher's pictures, and the empty
+  placeholders that blank the original game's archives of their names), none of your sources or
+  programs. It then unpacks the ZIP and installs it in a scratch folder as the launcher does, and
+  checks that the install holds the same files as the folder's own and replaces the same original
+  archives. It prints what went in and what it left out, the ZIP's size and its SHA-256, for your
+  download page.
 - Try the package with `ta-tools mod-install`, then play it.
 
 ### Where to look in the code

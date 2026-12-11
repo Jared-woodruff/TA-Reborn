@@ -46,9 +46,41 @@ const FACTORY_BY: u64 = 3;
 static TICK: AtomicU64 = AtomicU64::new(SETTING_UP);
 const SETTING_UP: u64 = u64::MAX;
 static COLLECTING: AtomicBool = AtomicBool::new(false);
-static LOGGED: Mutex<Vec<Logged>> = Mutex::new(Vec::new());
-/// The most different lines kept of what is logged: more are counted together.
+static LOGGED: Mutex<Collected> = Mutex::new(Collected { lines: Vec::new(), not_kept: 0, stopped: 0 });
+/// The most different lines kept of what is logged: those past them are counted.
 const MOST_LINES: usize = 200;
+
+/// What the game logged in the battle under way: its lines, each counted with the others of its
+/// words (the first [`MOST_LINES`] kinds kept); how many lines past those were not kept; and the
+/// unit scripts the simulation stopped, counted whether their lines are kept or not, so that how
+/// much of the log is kept never changes the battle's verdict.
+#[derive(Default)]
+struct Collected {
+    lines: Vec<Logged>,
+    not_kept: u64,
+    stopped: u64,
+}
+
+impl Collected {
+    fn add(&mut self, level: &str, target: &str, message: String, tick: u64) {
+        if stops_a_script(target, &message) {
+            self.stopped += 1;
+        }
+        if let Some(line) = self.lines.iter_mut().find(|l| l.level == level && l.target == target && l.message == message) {
+            line.count += 1;
+        } else if self.lines.len() >= MOST_LINES {
+            self.not_kept += 1;
+        } else {
+            self.lines.push(Logged { level: level.to_string(), target: target.to_string(), message, count: 1, first_tick: (tick != SETTING_UP).then_some(tick) });
+        }
+    }
+}
+
+/// Whether a line the game logged tells of a unit script the simulation had to stop (not one that
+/// only ran too long in a tick).
+fn stops_a_script(target: &str, message: &str) -> bool {
+    target.starts_with("ta_sim::cob") && message.contains("killing thread")
+}
 
 /// Whether the tools' logger gives what is logged to [`collect`], not to the terminal: while a
 /// battle is set up and played.
@@ -58,24 +90,9 @@ pub fn collecting() -> bool {
 
 /// Keeps a warning or an error the game logged, counted with the others of its words.
 pub fn collect(record: &log::Record) {
-    let message = record.args().to_string();
-    let tick = TICK.load(Ordering::Relaxed);
-    let mut logged = LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let level = record.level().as_str().to_ascii_lowercase();
-    if let Some(line) = logged.iter_mut().find(|l| l.level == level && l.target == record.target() && l.message == message) {
-        line.count += 1;
-        return;
-    }
-    if logged.len() >= MOST_LINES {
-        // (The rest counted on the last line.)
-        if let Some(last) = logged.last_mut() {
-            last.count += 1;
-            last.message = format!("(and other lines, {MOST_LINES} kept)");
-        }
-        return;
-    }
-    let first_tick = (tick != SETTING_UP).then_some(tick);
-    logged.push(Logged { level, target: record.target().to_string(), message, count: 1, first_tick });
+    let tick = TICK.load(Ordering::Relaxed);
+    LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).add(&level, record.target(), record.args().to_string(), tick);
 }
 
 /// A line the game logged, and how often.
@@ -95,11 +112,6 @@ impl Logged {
     /// A unit script's fault, as the simulation logs it (it does not name the unit).
     fn script_fault(&self) -> bool {
         self.target.starts_with("ta_sim::cob")
-    }
-
-    /// A script the simulation had to stop (not one that only ran too long in a tick).
-    fn script_stopped(&self) -> bool {
-        self.script_fault() && self.message.contains("killing thread")
     }
 }
 
@@ -127,6 +139,10 @@ struct Output<'a> {
     crash: Option<&'a Crash>,
     script_faults: Vec<Logged>,
     logged: Vec<Logged>,
+    /// Lines logged past the [`MOST_LINES`] kinds kept: counted, their words not kept.
+    lines_not_kept: u64,
+    /// The unit scripts the simulation stopped (whether their lines are kept or not).
+    stopped_scripts: u64,
     problems: Vec<String>,
 }
 
@@ -170,15 +186,15 @@ pub fn run(options: &Options) -> Result<i32> {
         Played::Crashed(report, crash) => (report, Some(crash)),
         Played::NotStarted(error) => anyhow::bail!("{error}"),
     };
-    let logged = std::mem::take(&mut *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-    let (script_faults, logged): (Vec<Logged>, Vec<Logged>) = logged.into_iter().partition(Logged::script_fault);
-    let problems = report.as_ref().map(|r| problems(r, &script_faults)).unwrap_or_default();
+    let collected = std::mem::take(&mut *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let (script_faults, logged): (Vec<Logged>, Vec<Logged>) = collected.lines.into_iter().partition(Logged::script_fault);
+    let problems = report.as_ref().map(|r| problems(r, collected.stopped)).unwrap_or_default();
     let exit_code = if crash.is_some() { CRASHED } else if problems.is_empty() { PLAYED } else { PROBLEMS };
     if options.json {
-        let output = Output { exit_code, mods, mod_units: mod_units.into_iter().collect(), report: report.as_ref(), crash: crash.as_ref(), script_faults, logged, problems };
+        let output = Output { exit_code, mods, mod_units: mod_units.into_iter().collect(), report: report.as_ref(), crash: crash.as_ref(), script_faults, logged, lines_not_kept: collected.not_kept, stopped_scripts: collected.stopped, problems };
         println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
-        print!("{}", told(options, &mods, &mod_units, report.as_ref(), crash.as_ref(), &script_faults, &logged, &problems, exit_code));
+        print!("{}", told(options, &mods, &mod_units, report.as_ref(), crash.as_ref(), &script_faults, &logged, collected.not_kept, &problems, exit_code));
     }
     Ok(exit_code)
 }
@@ -196,6 +212,7 @@ enum Played {
 fn play(vfs: &ta_vfs::Vfs, setup: Setup, options: &Options) -> Played {
     let catcher = Catcher::install();
     TICK.store(SETTING_UP, Ordering::Relaxed);
+    *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Collected::default();
     COLLECTING.store(true, Ordering::Relaxed);
     let (json, details) = (options.json, options.details);
     let mut out = |line: &str| {
@@ -314,16 +331,15 @@ fn mod_units(vfs: &ta_vfs::Vfs, order: &[String]) -> BTreeSet<String> {
 /// What went wrong in a battle that played: a side that never finished a factory (in a battle long
 /// enough to expect one), scripts the simulation had to stop, and the simulation's own checks
 /// failing (a unit destroyed or finished twice).
-pub fn problems(report: &Report, script_faults: &[Logged]) -> Vec<String> {
+pub fn problems(report: &Report, stopped_scripts: u64) -> Vec<String> {
     let mut problems = Vec::new();
     if report.ticks >= FACTORY_BY * 1800 {
         for p in report.players.iter().filter(|p| p.factories_finished == 0) {
             problems.push(format!("P{} ({}) never finished a factory: does a builder of its Commander's menu offer one it can build?", p.player, p.side));
         }
     }
-    let stopped: u64 = script_faults.iter().filter(|l| l.script_stopped()).map(|l| l.count).sum();
-    if stopped > 0 {
-        problems.push(format!("the simulation stopped unit scripts {stopped} times (see the script faults)"));
+    if stopped_scripts > 0 {
+        problems.push(format!("the simulation stopped unit scripts {stopped_scripts} times (see the script faults)"));
     }
     if report.destroyed_twice > 0 {
         problems.push(format!("{} units were destroyed twice (the simulation's own check)", report.destroyed_twice));
@@ -336,7 +352,7 @@ pub fn problems(report: &Report, script_faults: &[Logged]) -> Vec<String> {
 
 /// The report as text.
 #[allow(clippy::too_many_arguments)]
-fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, report: Option<&Report>, crash: Option<&Crash>, script_faults: &[Logged], logged: &[Logged], problems: &[String], exit_code: i32) -> String {
+fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, report: Option<&Report>, crash: Option<&Crash>, script_faults: &[Logged], logged: &[Logged], not_kept: u64, problems: &[String], exit_code: i32) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     let minutes = counted(options.minutes as usize, "minute", "minutes");
@@ -388,6 +404,9 @@ fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, repor
         for l in logged {
             let _ = writeln!(s, "  {} x {}: {} ({}, {})", l.count, l.level, l.message, l.target, first(l));
         }
+    }
+    if not_kept > 0 {
+        let _ = writeln!(s, "\n{}, not kept: only the first {MOST_LINES} kinds of line are.", counted(not_kept as usize, "more line logged", "more lines logged"));
     }
     if !problems.is_empty() {
         let _ = writeln!(s, "\nProblems:");
@@ -561,28 +580,45 @@ mod tests {
         }
     }
 
-    fn line(target: &str, message: &str) -> Logged {
-        Logged { level: "warn".into(), target: target.into(), message: message.into(), count: 3, first_tick: Some(40) }
-    }
-
     /// A battle that played with every side's factory and no script stopped has no problems; a
     /// side without a factory by minute 3, a script the simulation stopped, or a unit destroyed or
     /// finished twice is one (exit code 2), and a script that only ran long in a tick is not.
     #[test]
     fn what_counts_as_a_problem() {
-        assert!(problems(&report(12, [2, 1]), &[]).is_empty());
-        assert!(problems(&report(2, [0, 0]), &[]).is_empty(), "too short to expect a factory");
-        let none = problems(&report(12, [2, 0]), &[]);
+        assert!(problems(&report(12, [2, 1]), 0).is_empty());
+        assert!(problems(&report(2, [0, 0]), 0).is_empty(), "too short to expect a factory");
+        let none = problems(&report(12, [2, 0]), 0);
         assert_eq!(none.len(), 1);
         assert!(none[0].starts_with("P1 (CORE) never finished a factory"), "{none:?}");
-        let long = line("ta_sim::cob", "COB thread in AimPrimary exceeded its instruction budget; yielding");
-        let stopped = line("ta_sim::cob", "COB stack overflow; killing thread");
-        assert!(problems(&report(12, [1, 1]), &[long.clone()]).is_empty());
-        assert_eq!(problems(&report(12, [1, 1]), &[long, stopped]), ["the simulation stopped unit scripts 3 times (see the script faults)"]);
+        let mut log = Collected::default();
+        log.add("warn", "ta_sim::cob", "COB thread in AimPrimary exceeded its instruction budget; yielding".into(), 40);
+        assert!(problems(&report(12, [1, 1]), log.stopped).is_empty(), "a script that only ran long");
+        for tick in [41, 42, 43] {
+            log.add("warn", "ta_sim::cob", "COB stack overflow; killing thread".into(), tick);
+        }
+        assert_eq!(problems(&report(12, [1, 1]), log.stopped), ["the simulation stopped unit scripts 3 times (see the script faults)"]);
         let mut twice = report(12, [1, 1]);
         twice.destroyed_twice = 1;
         twice.finished_twice = 2;
-        assert_eq!(problems(&twice, &[]).len(), 2);
+        assert_eq!(problems(&twice, 0).len(), 2);
+    }
+
+    /// How much of the log is kept never changes the verdict: a script stopped once the most lines
+    /// are kept is counted all the same, the lines past those are counted, and no kept line is
+    /// written over.
+    #[test]
+    fn stopped_scripts_are_counted_past_the_lines_kept() {
+        let mut log = Collected::default();
+        for i in 0..MOST_LINES {
+            log.add("warn", "ta_sim::defs", format!("model {i} has no pieces"), SETTING_UP);
+        }
+        log.add("warn", "ta_sim::cob", "COB stack overflow; killing thread".into(), 900);
+        log.add("warn", "ta_sim::cob", "COB stack overflow; killing thread".into(), 901);
+        log.add("warn", "ta_sim::defs", "model 0 has no pieces".into(), SETTING_UP);
+        assert_eq!((log.lines.len(), log.not_kept, log.stopped), (MOST_LINES, 2, 2));
+        assert_eq!(log.lines[0].count, 2, "a kept line's words counted on it");
+        assert_eq!(log.lines.last().map(|l| l.message.as_str()), Some(format!("model {} has no pieces", MOST_LINES - 1).as_str()));
+        assert_eq!(problems(&report(12, [1, 1]), log.stopped).len(), 1);
     }
 
     /// The text names the result, each side, the mods' units that no menu offers, the problems and
@@ -595,15 +631,15 @@ mod tests {
         played.players[0].offered = vec!["SPRINTER".into()];
         let mods = [ModLine { id: "starter".into(), name: "Starter".into(), version: "0.1".into() }];
         let units: BTreeSet<String> = ["SPRINTER".to_string(), "LOST".to_string()].into();
-        let found = problems(&played, &[]);
-        let text = told(&options, &mods, &units, Some(&played), None, &[], &[], &found, PROBLEMS);
-        for part in ["Mods, in load order: Starter 0.1 (starter); 2 units of theirs.", "P0 (ARM) is ahead on points (what each owns at its cost, Commanders left out): P0 10, P1 5.", "The mods' units built: SPRINTER 4.", "no menu of ARM or CORE offers", ": LOST", "P1 (CORE) never finished a factory", "Exit code 2"] {
+        let found = problems(&played, 0);
+        let text = told(&options, &mods, &units, Some(&played), None, &[], &[], 3, &found, PROBLEMS);
+        for part in ["3 more lines logged, not kept: only the first 200 kinds of line are.", "Mods, in load order: Starter 0.1 (starter); 2 units of theirs.", "P0 (ARM) is ahead on points (what each owns at its cost, Commanders left out): P0 10, P1 5.", "The mods' units built: SPRINTER 4.", "no menu of ARM or CORE offers", ": LOST", "P1 (CORE) never finished a factory", "Exit code 2"] {
             assert!(text.contains(part), "{part:?} in:\n{text}");
         }
         // (Only the side whose menus offer them is told of the mods' units it built.)
         assert_eq!(text.matches("The mods' units built").count(), 1, "{text}");
         let crash = Crash { tick: Some(3600), doing: "thinking".into(), player: Some(1), message: "index out of bounds at crates/ta_ai/src/lib.rs:1".into() };
-        let text = told(&options, &[], &BTreeSet::new(), None, Some(&crash), &[], &[], &[], CRASHED);
+        let text = told(&options, &[], &BTreeSet::new(), None, Some(&crash), &[], &[], 0, &[], CRASHED);
         assert!(text.contains("crashed at tick 3600 (2:00), while computer player P1 chose its orders") && text.contains("Exit code 3"), "{text}");
     }
 
