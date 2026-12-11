@@ -606,7 +606,7 @@ impl LauncherApp {
         let installed = self.mods.get(id).cloned();
         let on = self.config.mods.enabled.iter().any(|enabled| enabled == id);
         let hidden = self.config.mods.is_hidden(id);
-        let name = item.map(|item| item.name.clone()).or_else(|| installed.as_ref().map(|entry| entry.info.manifest.name.clone())).unwrap_or_else(|| id.to_string());
+        let name = item.map(|item| item.name.clone()).or_else(|| installed.as_ref().map(|entry| crate::supcom::mod_name(&entry.info.manifest).to_string())).unwrap_or_else(|| id.to_string());
         let mut words = Vec::new();
         if let Some(item) = item { words.push(t(item.kind(&self.mods).label()).to_string()); }
         words.push(t(if on { n("ON") } else if installed.is_some() { n("INSTALLED") } else if item.is_some() { n("NOT INSTALLED") } else { n("NOT FOUND") }).to_string());
@@ -1312,7 +1312,7 @@ impl LauncherApp {
         }
         let screen = ctx.content_rect();
         let shot = self.mod_media.borrow_mut().screenshot(&info, index, true);
-        let title = format!("{} · {}", info.manifest.name.to_uppercase(), tf("{n} of {count}", &[("n", &(index + 1)), ("count", &count)]));
+        let title = format!("{} · {}", crate::supcom::mod_name(&info.manifest).to_uppercase(), tf("{n} of {count}", &[("n", &(index + 1)), ("count", &count)]));
         let mut focused_close = false;
         egui::Area::new(layer.id).order(egui::Order::Foreground).fixed_pos(screen.min).show(&ctx, |ui| {
             ui.set_min_size(screen.size());

@@ -3,7 +3,7 @@
 
 use egui::{Align2, Color32, RichText, Vec2 as EVec2};
 use ta_sim::Cheat;
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 use ta_vfs::Vfs;
@@ -238,7 +238,7 @@ impl Hud {
                     let x = icon.right() + 8.0;
                     painter.text(egui::pos2(x, rect.top() + 3.0), Align2::LEFT_TOP, unit_label(&game.sim, type_id), strong(13.0), if chosen { pal().accent_bright } else { pal().text_bright });
                     painter.text(egui::pos2(x, rect.bottom() - 3.0), Align2::LEFT_BOTTOM, detail, body(11.0), pal().steel_dim);
-                    if response.on_hover_text(ty.def.description.clone()).clicked() {
+                    if response.on_hover_text(td(&ty.def.description)).clicked() {
                         self.cheats.chosen = Some(type_id);
                     }
                 }

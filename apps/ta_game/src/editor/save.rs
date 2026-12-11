@@ -331,6 +331,7 @@ pub fn publish_in(saved: &Saved, assets: &mut crate::setup::Assets, settings: &m
         assets.vfs = Arc::new(fresh);
         // (Saved games and replays made from now on name the map's mod too.)
         assets.mods = crate::record_mods::InPlay::new(in_play);
+        assets.mods.translate();
     } else {
         // Loose files were replaced in place: the VFS still reads them, but records and
         // subsequent network games must no longer advertise the old terrain's hash.

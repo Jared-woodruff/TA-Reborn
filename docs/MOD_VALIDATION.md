@@ -95,7 +95,8 @@ for every mod, since the game cannot start without them.
 - **Nothing to check:** the mod holds nothing the data checks read (music, documents,
   pictures; WAV tracks in `music/` are checked as the WAVs they are), or is its `mod.toml` alone,
   one that themes the interface, presents the mod or blanks archives (`validation.manifest_only`;
-  what its manifest gives is checked on its own).
+  what its manifest gives is checked on its own), or holds translations alone
+  (`validation.translations_only`; they are checked on their own, below).
 - **Check incomplete:** the check could not cover every file (a resource limit, a missing
   dependency, a changed manifest). This is never presented as a pass.
 - **Check failed:** the check itself could not run; run it again.
@@ -113,7 +114,8 @@ The report has three tabs.
 - what the check found, in a word and a sentence (errors to put right, warnings to look at, no
   problems found...), with the errors, warnings and notes that count, each a way into
   **FINDINGS** showing only those;
-- what the mod holds of its own (units, weapons, features, maps, sounds, files);
+- what the mod holds of its own (units, weapons, features, maps, sounds, the languages it
+  translates into, files), and how many strings each language translates;
 - **HOW TA REBORN PLAYS IT**: what the mod uses of TA's later patched engines, and of what TA
   left to its own engine, with how the game plays it (below);
 - the findings to fix first (its gravest that count), and the way to all of them;
@@ -259,6 +261,15 @@ original game's).
   average colour, and on the sides' own dark metal where it gives the plates no picture), a side
   the game has not (`theme.side`). And a `requires_reborn` that is not a version
   (`presentation.requires`): the mod is then mounted in any TA Reborn.
+- **Translations** (`lang/<code>.toml`, [MODDING.md](MODDING.md#translations); `ta_data::lang`,
+  whose reader the game uses, `validation::translations`), the mod's own findings, read from its
+  folder: a file that does not read (`lang.unreadable`, with the line: TOML, UTF-8, within 8 MiB),
+  one named for a language the game does not speak (`lang.language`, with the code it likely
+  meant), translations that are no text (`lang.not_text`) or lose or add a `{placeholder}`
+  (`lang.placeholders`): warnings. Strings that match no text the game shows with the mod (its
+  data's, the original game's and its dependencies', and its own name and description) are a
+  note (`lang.unused`). The report counts the strings each language translates
+  (`Own::translations`). Editing a language file checks the mod again.
 - **Units' own keys that would do nothing:** an adjacency bonus (`[ADJACENCY]`) whose `Affects`
   names nothing TA Reborn plays, or that adds nothing (`unit.adjacency`), and a building set to work
   round it by itself (`DefaultMissionType=AssistPatrol`) with no build power (`unit.assist_patrol`):
@@ -300,7 +311,8 @@ dependencies, fingerprints inputs and keeps the reports under `cache/mod-validat
   and those whose presence the report notes (programs and their libraries, files in `ai/`:
   `validation::noted_file`), with their digests kept between launches by size and times
   (`digests.json`), and what each mod replaces of the original game; of the mod checked, its
-  whole manifest and the pictures and theme files it names (they are checked, by size and time);
+  whole manifest and the pictures and theme files it names (they are checked, by size and time),
+  and its language files (read whole);
   of the mods it depends on, only what decides what the game reads with them (their ids, order,
   renames and replacements): a dependency's name, pictures or theme change no fingerprint, and
   the content without the mod (its baseline) is not checked again for them. An explicit rescan

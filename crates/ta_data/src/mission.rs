@@ -562,10 +562,16 @@ pub fn use_only_units(vfs: &Vfs, name: &str) -> Option<Vec<String>> {
     Some(tdf::parse_bytes(&bytes).sections.iter().map(|s| s.name.to_ascii_uppercase()).collect())
 }
 
-/// A briefing's text with its markup parsed into coloured runs. The first line (a mission
-/// code) and the closing "END" are dropped.
-pub fn briefing(vfs: &Vfs, brief: &str) -> Option<Vec<(BriefColor, String)>> {
-    let bytes = vfs.read_opt(&format!("camps/briefs/{}.txt", brief.to_ascii_lowercase()))?;
+/// A briefing's file (`brief` its stem, as a mission names it).
+pub fn briefing_path(brief: &str) -> String {
+    ta_vfs::normalize(&format!("camps/briefs/{brief}.txt"))
+}
+
+/// A briefing's lines as written (a paragraph each, with the blank lines between them), the first
+/// (a mission code) and the closing "END" dropped. What a mod's translation of a briefing gives a
+/// paragraph at a time (`ta_data::lang`).
+pub fn briefing_lines(vfs: &Vfs, brief: &str) -> Option<Vec<String>> {
+    let bytes = vfs.read_opt(&briefing_path(brief))?;
     let text: String = bytes.iter().map(|&b| b as char).collect();
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.first().is_some_and(|l| l.trim_start().to_ascii_uppercase().starts_with("MISSION")) {
@@ -574,7 +580,20 @@ pub fn briefing(vfs: &Vfs, brief: &str) -> Option<Vec<(BriefColor, String)>> {
     while lines.last().is_some_and(|l| l.trim().is_empty() || l.trim().eq_ignore_ascii_case("END")) {
         lines.pop();
     }
-    let body = lines.join("\n");
+    Some(lines.into_iter().map(str::to_string).collect())
+}
+
+/// A briefing's text with its markup parsed into coloured runs. The first line (a mission
+/// code) and the closing "END" are dropped.
+pub fn briefing(vfs: &Vfs, brief: &str) -> Option<Vec<(BriefColor, String)>> {
+    briefing_in(vfs, brief, &|line| line.to_string())
+}
+
+/// [`briefing`] in the player's language: each paragraph as `translate` gives it (a mod's
+/// translation, the paragraph itself where there is none), markup and all.
+pub fn briefing_in(vfs: &Vfs, brief: &str, translate: &dyn Fn(&str) -> String) -> Option<Vec<(BriefColor, String)>> {
+    let lines = briefing_lines(vfs, brief)?;
+    let body = lines.iter().map(|line| if line.trim().is_empty() { line.clone() } else { translate(line) }).collect::<Vec<_>>().join("\n");
     // `&Y...&` yellow, `&R...&` red; anything else is plain.
     let mut out: Vec<(BriefColor, String)> = Vec::new();
     let mut rest = body.as_str();
@@ -616,6 +635,23 @@ pub enum BriefColor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_briefing_is_translated_a_paragraph_at_a_time_and_its_markup_read_after() {
+        let dir = std::env::temp_dir().join(format!("ta_data_briefing_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("camps/briefs")).unwrap();
+        std::fs::write(dir.join("camps/briefs/test1.txt"), b"MISSION 1\r\nThe &YCore& is near.\r\n\r\nGo north.\r\nEND\r\n").unwrap();
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&dir, "test").unwrap();
+        assert_eq!(briefing_lines(&vfs, "test1").unwrap(), ["The &YCore& is near.", "", "Go north."]);
+        let plain = |text: &str| (BriefColor::Plain, text.to_string());
+        let yellow = |text: &str| (BriefColor::Yellow, text.to_string());
+        assert_eq!(briefing(&vfs, "test1").unwrap(), [plain("The "), yellow("Core"), plain(" is near.\n\nGo north.")]);
+        let german = briefing_in(&vfs, "test1", &|line| if line == "The &YCore& is near." { "Der &YCore& ist nah.".into() } else { line.to_string() }).unwrap();
+        assert_eq!(german, [plain("Der "), yellow("Core"), plain(" ist nah.\n\nGo north.")]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn initial_mission_language() {

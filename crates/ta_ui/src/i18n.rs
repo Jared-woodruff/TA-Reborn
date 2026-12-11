@@ -17,6 +17,11 @@
 //! with every string it finds in the sources. The language `pseudo` brackets every string
 //! that passes through here and accents its vowels, which shows the text that is not
 //! translatable yet (it stays plain).
+//!
+//! The game's data (units' names, briefings...) is translated apart, by [`td`]: from the mods'
+//! own language files (`lang/<code>.toml` in a mod's folder, `ta_data::lang`), in the same
+//! format, for the same language. A mod's file never changes the interface's text, nor the
+//! interface's files the data's: the two catalogues are read and looked in apart.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -43,6 +48,83 @@ const PSEUDO_MAX: usize = 20_000;
 
 /// The pseudo-language's code.
 pub const PSEUDO_CODE: &str = "pseudo";
+
+/// The mods' translations of the game's data into the language in use ([`td`]'s), by their
+/// English; none in English, the pseudo-language, or without mods that translate into it.
+static DATA: RwLock<Option<HashMap<String, &'static str>>> = RwLock::new(None);
+/// [`DATA`] holds translations (the fast path skips the lookup otherwise).
+static DATA_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The folders of the mods in play, in load order, whose `lang/` translate the game's data.
+static DATA_SOURCES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Counts the changes of the data's translations: the language's, or the mods' in play.
+static DATA_GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// A text of the game's data (a unit's name, a weapon's, a briefing's paragraph...) in the
+/// current language, as the mods in play translate it ([`set_data_sources`]); the text itself
+/// where none does. Never the interface's text: that is [`t`]'s, which a mod does not change.
+/// The data itself stays in English: this is for what the interface shows, never for what the
+/// simulation, the network or a saved game reads.
+pub fn td(text: &str) -> &str {
+    if !DATA_ACTIVE.load(Ordering::Relaxed) {
+        return text;
+    }
+    let key = text.trim();
+    if key.is_empty() {
+        return text;
+    }
+    let Ok(guard) = DATA.read() else { return text };
+    guard.as_ref().and_then(|strings| strings.get(key).copied()).unwrap_or(text)
+}
+
+/// The mods in play, by their folders in load order: their `lang/<code>.toml` translate the
+/// game's data ([`td`]) from now on, in the current language and every language set after.
+/// Mods that are archives give none (their folder is not one).
+pub fn set_data_sources(folders: Vec<PathBuf>) {
+    *DATA_SOURCES.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+    reload_data();
+}
+
+/// Goes up each time the data's translations change (with the language, or the mods in play):
+/// what keeps translated data text (a sorted list, a briefing) reads it again then.
+pub fn data_generation() -> u32 {
+    DATA_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Reads the mods' translations into the language in use again.
+fn reload_data() {
+    let code = language();
+    let folders = DATA_SOURCES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let strings = if code.is_empty() || code == PSEUDO_CODE || folders.is_empty() {
+        None
+    } else {
+        let merged = ta_data::lang::merged(&folders, &code);
+        if !merged.is_empty() {
+            log::info!("language {code}: {} of the game's data's texts translated by its mods", merged.len());
+        }
+        (!merged.is_empty()).then(|| merged.into_iter().map(|(english, translation)| (english, kept(&translation))).collect::<HashMap<_, _>>())
+    };
+    let active = strings.is_some();
+    if let Ok(mut guard) = DATA.write() {
+        *guard = strings;
+    }
+    DATA_ACTIVE.store(active, Ordering::Relaxed);
+    DATA_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// A translation of the game's data, kept for the program's life ([`td`] hands it out), once
+/// however often it is read: reading the same files again (another language and back, the mods
+/// mounted again) keeps nothing more.
+fn kept(text: &str) -> &'static str {
+    static KEPT: Mutex<Option<std::collections::HashSet<&'static str>>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(Default::default);
+    if let Some(&known) = kept.get(text) {
+        return known;
+    }
+    let made: &'static str = Box::leak(text.to_string().into_boxed_str());
+    kept.insert(made);
+    made
+}
 
 /// `text` in the current language (the English itself when there is no translation).
 pub fn t(text: &str) -> &str {
@@ -148,6 +230,42 @@ pub fn tracking(px: f32) -> f32 {
 pub fn upper(text: &str) -> String {
     let dotted = matches!(language().split('-').next(), Some("tr" | "az"));
     if dotted { text.replace('i', "İ").to_uppercase() } else { text.to_uppercase() }
+}
+
+/// A key to sort names by as a reader would, whatever language they are shown in: case and the
+/// accents of Latin letters left out ("Ärger" among the A's, "Éclair" among the E's; ß as ss, æ
+/// as ae, œ as oe, þ as th), other scripts by their characters. For lists of names that a mod may
+/// translate ([`td`]) or the player's language changes.
+pub fn sort_key(text: &str) -> String {
+    let mut key = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let base = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+            'ď' | 'đ' | 'ð' => 'd',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
+            'ĺ' | 'ļ' | 'ľ' | 'ł' => 'l',
+            'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => 'o',
+            'ŕ' | 'ř' => 'r',
+            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's',
+            'ţ' | 'ť' | 'ț' => 't',
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ů' | 'ű' | 'ų' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ź' | 'ż' | 'ž' => 'z',
+            'ß' => { key.push_str("ss"); continue; }
+            'æ' => { key.push_str("ae"); continue; }
+            'œ' => { key.push_str("oe"); continue; }
+            'þ' => { key.push_str("th"); continue; }
+            // (Accents written apart, after their letter: left out too.)
+            '\u{300}'..='\u{36f}' => continue,
+            other => other,
+        };
+        key.push(base);
+    }
+    key
 }
 
 /// Whether a language's code is Chinese, Japanese or Korean ("zh-Hans", "ja", "ko").
@@ -332,11 +450,23 @@ fn install(catalog: Option<Catalog>) {
     }
     ACTIVE.store(active, Ordering::Relaxed);
     GENERATION.fetch_add(1, Ordering::Relaxed);
+    // (The data's translations follow the language at once: the mods' files for it.)
+    reload_data();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_sort_with_their_accents_and_case_left_out() {
+        let mut names = ["Zeus", "wombat", "Wächter-Späher", "Äther", "Éclair", "Straße", "Œuvre", "Panzer", "танк", "Ağır Tank"];
+        names.sort_by_cached_key(|name| sort_key(name));
+        assert_eq!(names, ["Ağır Tank", "Äther", "Éclair", "Œuvre", "Panzer", "Straße", "Wächter-Späher", "wombat", "Zeus", "танк"]);
+        assert_eq!(sort_key("Straße"), "strasse");
+        assert_eq!(sort_key("A\u{308}rger"), sort_key("Ärger"), "an accent written apart");
+        assert_eq!(sort_key("İzmir"), "izmir");
+    }
 
     #[test]
     fn app_bundle_languages_resolve_without_the_working_directory() {

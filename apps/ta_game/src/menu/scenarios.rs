@@ -3,7 +3,7 @@
 
 use egui::{Align2, Color32, RichText, Sense, Stroke, vec2};
 use ta_ai::Difficulty;
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets as w;
@@ -52,7 +52,7 @@ fn time_tag(time: &crate::stage::Hours) -> Option<&'static str> {
 fn goal_text(g: &GoalSpec, assets: &Assets, endless: bool, several: bool) -> String {
     let unit = |name: &str| assets.types.id(name).map_or(name.to_string(), |t| {
         let def = &assets.types.get(t).def;
-        if def.display_name.trim().is_empty() { name.to_string() } else { def.display_name.trim().to_string() }
+        if def.display_name.trim().is_empty() { name.to_string() } else { td(def.display_name.trim()).trim().to_string() }
     });
     match g {
         GoalSpec::Survive { survive } => tf("Survive for {time}", &[("time", &clock(*survive))]),

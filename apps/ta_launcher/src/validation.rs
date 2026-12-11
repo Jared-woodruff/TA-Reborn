@@ -396,10 +396,11 @@ fn mod_stamp(module: &ModInfo) -> ModStamp {
     let stat = |path: &Path| std::fs::metadata(path).map_or((0, None), |m| (m.len(), m.modified().ok()));
     ModStamp(match module.kind {
         ModKind::Archive => vec![stat(&module.path)],
-        // (And its pictures' and its theme's, which are checked: a new banner or theme picture
-        // is a change.)
+        // (And its pictures', its theme's and its translations', which are checked: a new banner,
+        // theme picture or language file is a change.)
         ModKind::Directory => [stat(&module.path), stat(&ta_vfs::mods::manifest_path(&module.path))].into_iter()
             .chain(module.manifest.media.files().chain(module.manifest.theme.files()).map(|named| ta_vfs::mods::media_path(&module.path, named).map_or((0, None), |path| stat(&path))))
+            .chain(ta_data::lang::files(&module.path).iter().map(|(_, path)| stat(path)))
             .collect(),
     })
 }
@@ -545,13 +546,18 @@ fn run(
             return Ok(saved);
         }
     };
-    saved.report = validation::validate(&vfs, &Options { target_layer: Some(target_layer), ..Options::default() }, |p| {
+    saved.report = validation::validate(&vfs, &Options { target_layer: Some(target_layer.clone()), ..Options::default() }, |p| {
         progress(ta_ui::i18n::tf("{checked} of {total} files", &[("checked", &ta_ui::i18n::grouped(p.checked)), ("total", &ta_ui::i18n::grouped(p.total))]).to_string(), Some(p.checked as f32 / p.total.max(1) as f32));
         !cancel.load(Ordering::Relaxed)
     });
     // (Told apart only from a whole check of the content without it: against part of one,
     // what the rest has would all look the mod's doing.)
     if baseline.complete { validation::compare(&mut saved.report, &baseline); }
+    // (Its translations of the game's text, against the text the game shows with it: the mod's
+    // own findings.)
+    if target.kind == ModKind::Directory {
+        validation::translations::check(&mut saved.report, &target.path, &target.manifest, &target_layer, &vfs);
+    }
     // (A folder whose content is all in archives the game cannot open: those are its findings.
     // One of its manifest alone, a theme or pictures: complete, nothing of the data to check.)
     validation::content_unreadable(&mut saved.report, &issues);
@@ -824,10 +830,10 @@ fn is_link(metadata: &std::fs::Metadata) -> bool {
 /// and mount rules may read the same files otherwise, checks again), `order`'s mods and what they
 /// replace of the original game, and every file's digest of `snapshot`'s layers, but those of the
 /// `without` layer. The mod `checked` is fingerprinted whole (its manifest, read and as written,
-/// and its pictures' and its theme's files: its presentation and its manifest's keys are
-/// checked); the others by what decides what the game reads with them (their ids, their order,
-/// their renames and what they replace): their names, their pictures and their themes change no
-/// finding.
+/// its pictures' and its theme's files and its translations: its presentation, its manifest's
+/// keys and its `lang/` are checked); the others by what decides what the game reads with them
+/// (their ids, their order, their renames and what they replace): their names, their pictures,
+/// their themes and their translations change no finding.
 fn fingerprint(snapshot: &Snapshot, order: &[&ModInfo], memo: &DigestMemo, cancel: &AtomicBool, without: Option<&str>, checked: Option<&str>) -> Result<String, String> {
     let mut hash = Sha256::new();
     hash.update(format!("{}:{}:{}", CACHE_VERSION, validation::SCHEMA_VERSION, env!("CARGO_PKG_VERSION")));
@@ -851,6 +857,13 @@ fn fingerprint(snapshot: &Snapshot, order: &[&ModInfo], memo: &DigestMemo, cance
                 let stamp = ta_vfs::mods::media_path(&module.path, named).and_then(|path| std::fs::metadata(path).ok())
                     .map(|meta| (meta.len(), meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos())));
                 hash.update(format!("{named}:{stamp:?}"));
+            }
+            // (Its translations, read whole: they are small, and a language file saved again in
+            // the same second is another.)
+            for (code, path) in ta_data::lang::files(&module.path) {
+                let text = std::fs::read(&path).unwrap_or_default();
+                hash.update(format!("lang/{code}:{}:", text.len()));
+                hash.update(&text);
             }
         }
     }

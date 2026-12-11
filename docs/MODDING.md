@@ -38,6 +38,7 @@ release brought. Every check the launcher runs on a mod is in
 [The mod.toml manifest](#the-modtoml-manifest) ·
 [Presenting a mod in the launcher](#presenting-a-mod-in-the-launcher) ·
 [Theming the interface](#theming-the-interface) ·
+[Translations](#translations) ·
 [Archives or loose folders](#archives-or-loose-folders) ·
 [How mods are mounted](#how-mods-are-mounted) ·
 [Replacing the original game's archives](#replacing-the-original-games-archives) ·
@@ -132,14 +133,14 @@ What the installer does with a package or a folder:
   be unpacked, install 7-Zip from 7-zip.org and try again: some RAR files need it, and on Linux it
   (or `bsdtar`) is needed for any package.
 - It finds the content: the folder of a `mod.toml` that stands beside TA's folders (or TA
-  Reborn's own, `menus/`) or archives; else the folder holding the largest TA archive (recognised
+  Reborn's own: `menus/`, `effects/`, `lang/`) or archives; else the folder holding the largest TA archive (recognised
   by its contents, whatever its extension); else the shallowest folder holding TA's folders; else
   the folder of a `mod.toml` with an interface theme, pictures or archives it replaces of its own
   (a mod that brings only those).
 - It keeps the TA archives there (one with an extension of its own, such as Total Battletech's
   `rev31.mwp`, is installed as a `.gp3`), TA's folders, TA Reborn's own (`menus/`: a menu theme's
   pictures, panel art and list, as the Supreme Commander import makes them; `effects/`: particle
-  effects), folders the mod's own
+  effects; `lang/`: [translations](#translations)), folders the mod's own
   engine read in place of TA's ([renamed folders](#renamed-folders)) and documents (`.txt`, `.md`,
   `.rtf`, `.pdf`, `.doc`, `.docx`, `.htm`, `.html`, `.nfo`), which go in the mod's `docs/` folder:
   those beside the content, and those at the top of a folder of documents of its own (`Docs/`,
@@ -425,17 +426,25 @@ versions, and in the game, which compares their files too.
 
 | In the launcher | In the game | What it does |
 | --- | --- | --- |
-| USE ITS MODS AND CONTINUE, USE ITS MODS AND WATCH | USE ITS MODS AND RESTART | Turns its mods on in its order and the others off (map packs stay on), and opens it |
+| USE ITS MODS AND CONTINUE, USE ITS MODS AND WATCH | USE ITS MODS AND RESTART | Turns its mods on in its order and the others off (map packs and mods that give a battle nothing stay on, but those that depend on a mod it turns off, or cannot be on with one of its mods), and opens it |
 | GET IT, SHOW IN MODS | GET IT IN THE LAUNCHER | A missing mod: downloads it from the catalogue, or shows how to install it |
 | CONTINUE ANYWAY, WATCH ANYWAY | LOAD ANYWAY, WATCH ANYWAY | Opens it with the mods on now |
 
 A saved game is its battle played over from the start to where it was saved, and a replay its
 orders played over: with other mods they can lead elsewhere. The digest covers the files the game
 reads: a folder's archives, and its files in TA's folders or in folders it renames to them (not a
-menu theme's `menus/`, which plays no part in a battle). Editing or adding a read-me file, a
-picture or a program changes nothing; editing a unit makes earlier records say the mod's files
-have changed. (Records made by a version whose digest covered every file of the folder still know
+menu theme's `menus/` nor a mod's translations, `lang/`, which play no part in a battle). Editing
+or adding a read-me file, a picture or a program changes nothing; editing a unit makes earlier
+records say the mod's files have changed. (Records made by a version whose digest covered every file of the folder still know
 the same copy.) Records made before they kept their mods are judged by their game data alone.
+
+A mod that gives a battle nothing is no mod a record needs: one the digest reads no file of, that
+renames no folder and replaces nothing of the original game. Such are translations alone
+(`lang/`), a menu theme, particle effects, documents and pictures. Such a mod is still listed, by
+its digest, the same for all of them (the digest of nothing). Opening a record made with it,
+without it, asks nothing; nor does opening one made without it, with it on. (A record made by a
+version whose digest covered every file of the folder names such a mod by that digest, and still
+needs it.)
 
 In multiplayer everyone must have the same game data: in practice the same mods, in the same
 versions and order. A join that cannot go ahead says which mods differ and what to do (turn one on
@@ -539,6 +548,7 @@ Paths are read in any case.
 | `sounds/` | `*.wav` sounds (`*.ogg` and `*.flac` too: [sounds](#sounds)) | Any depth: a name with a folder is a path |
 | `music/` | Music tracks | A track named as the install names its own (`music/7.mp3` in GOG's copy) replaces it |
 | `palettes/`, `fonts/`, `bitmaps/` | The palette, fonts, interface pictures | |
+| `lang/` | `<code>.toml`: the game's text in other languages ([translations](#translations)) | Top level only; from a mod folder, not an archive |
 
 - A file replaces the one at the same path below it. To change one of TA's units, ship its file at
   its path (`units/armcom.fbi`); to add a unit, a file of a new name.
@@ -791,6 +801,74 @@ accent = "#ff7a4d"
   to check.
 
 The [example mod](examples/example-mod) has a theme of its own, with its panel and bar pictures.
+
+### Translations
+
+The interface speaks fourteen languages, and a mod can give its text in them too. Units' names
+and descriptions, weapons' names, features' descriptions, sides' names, campaigns' titles and
+their missions' names, planets and briefings are written in English in the data. A mod's `lang/` folder
+holds that text in other languages, a file a language, in the format of TA Reborn's own language
+files:
+
+```toml
+# lang/de.toml
+[language]
+name = "Deutsch"
+
+[strings]
+"Sentinel Scout" = "Wächter-Späher"
+"Light Recon Tank" = "Leichter Aufklärungspanzer"
+"Commander" = "Kommandant"
+```
+
+- **The files.** Each is named after a language's code as the game names it: `de`, `fr`, `es`,
+  `it`, `pt-BR`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zh-Hans` or `zh-Hant`, in any case. They are
+  TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
+- **The key is the English as the game shows it.** A unit's `Name` and `Description` from its FBI
+  file, its enhancements' `Name` (their id where they have none) and `Description`, its weapon
+  toggle's `Name` ("Weapons" where it gives none), the `name` of a weapon a unit carries, a
+  feature's `description`, a campaign's title, a mission's `missionname` and `planet`, and a
+  briefing a paragraph (a line of its file) at a time, TA's colour marks and all. A side's `name`
+  is in capitals, as the game shows sides (`NEW FACTION`, whatever its side data's case), and so
+  is a unit's `Side` where no side data names it. Spaces before and after are left out.
+  `ta-tools i18n mod` writes every key in this form.
+- **Any text, whatever data it comes from.** A mod may translate the original game's units as well
+  as its own. A mod of translations alone translates the game itself.
+- **The mod's own name and description** (in `mod.toml`) translate the same way: the launcher's
+  mod library and the mod's page show them in the player's language.
+- **Load order.** Where two mods in play translate a text, the later in the load order wins.
+- **Only the game's data.** The interface's own text (its buttons, menus and messages) is TA
+  Reborn's: a mod's file cannot change it.
+- **Never in a battle's state.** The data stays in English. The game shows a translation where
+  it shows the text, and the simulation, multiplayer, saved games and replays read the English.
+  A mod of translations alone keeps nobody out of a multiplayer game, and no saved game or replay
+  needs it ([above](#saved-games-replays-and-multiplayer)). Translations are no part of a mod's
+  digest: adding or editing them leaves the saved games and replays made with the mod as they
+  were.
+- **When it shows.** A change of language in the options shows the translations at once, in a
+  battle too.
+- **Folders, not archives.** The game reads `lang/` from a mod's folder. A mod that is one TA
+  archive has none; the launcher installs packages (`.zip`, `.7z`, `.rar`) as folders, so their
+  `lang/` is kept.
+- **The game's own searches** find a unit by its name in the player's language or in English
+  (the encyclopaedia, the chat's unit names).
+
+`ta-tools i18n mod <mod folder>` writes `lang/template.toml`: every text the mod brings, as the
+game shows it, grouped by the file it comes from, its `mod.toml`'s name and description first.
+Copy it to `<code>.toml` and fill in the translations. Run again after changing the mod: it adds the
+new texts (empty) to every language there, keeps the translations, lists after them those of
+other texts the game shows with the mod (the original game's, another mod's), and last, as a
+comment's heading says, those of no text the game shows. `--all` writes every text the game shows
+with the mod, the original game's too, for a mod that translates the game itself; `--mod` mounts
+the mods it needs under it.
+
+**MOD INFO**'s check reads the files as the game does. It tells of a file that does not read
+(`lang.unreadable`, with the line), a file named for a language the game does not speak
+(`lang.language`, with the code it likely meant: `pt` is `pt-BR`), a translation that is no text
+(`lang.not_text`) or that loses or adds a placeholder in braces (`lang.placeholders`): warnings.
+Strings that match no text the game shows with the mod are notes (`lang.unused`): a unit renamed
+since, or a typing slip. The report's **IN THIS MOD** counts the languages, with the strings each
+translates.
 
 ### Archives or loose folders
 
@@ -2098,6 +2176,7 @@ given (without resolving dependencies).
 | `ta-tools --mod <mod> cob scripts/armcom.cob` | Disassembles a script |
 | `ta-tools --mod <mod> model objects3d/armcom.3do` | A model's pieces (`--obj <dir>` writes it as OBJ) |
 | `ta-tools info` | The install found, its folders, and the mods in TA's folder left out of it |
+| `ta-tools [--mod <dependency>] i18n mod <mod folder> [--all]` | Writes the mod's `lang/template.toml` and adds new texts to its languages ([translations](#translations)) |
 
 ### Installing a package as the launcher does
 
@@ -2202,4 +2281,5 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_report.rs` |
 | The mods of saved games and replays | `crates/ta_config/src/records/mods.rs` |
+| Translations: reading a mod's `lang/`, the data's texts, showing them (`td`), the check, the launcher's mod words, `ta-tools i18n mod` | `crates/ta_data/src/lang.rs`, `crates/ta_ui/src/i18n.rs`, `crates/ta_data/src/validation/translations.rs`, `apps/ta_launcher/src/mod_words.rs`, `apps/ta_tools/src/i18n.rs` |
 | `ta-tools` | `apps/ta_tools/src/main.rs` |

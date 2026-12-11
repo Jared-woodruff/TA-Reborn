@@ -170,8 +170,19 @@ enum Cmd {
     /// writes it) into a GAF in TA's palette: TA Reborn's own feature art.
     GafPack { manifest: PathBuf, out: PathBuf },
     /// Collect the interface's translatable text into <dir>/template.toml and add new
-    /// strings to the languages there (run from the repository root).
-    I18n { dir: PathBuf },
+    /// strings to the languages there (run from the repository root). `i18n mod <folder>`: a
+    /// mod's text of the game's data (its units' names and descriptions, its weapons', its
+    /// campaigns'...) into <folder>/lang/template.toml as the game shows it, and new texts added
+    /// to the mod's languages there (`--mod` mounts the mods it needs under it).
+    I18n {
+        dir: PathBuf,
+        /// With `mod`: the mod's folder.
+        folder: Option<PathBuf>,
+        /// With `mod`: every text the game shows with the mod, the original game's too (for a
+        /// mod that translates the game itself), not only those of the mod's own files.
+        #[arg(long)]
+        all: bool,
+    },
     /// Install a downloaded mod package (zip, rar, 7z) into a mods folder, as the launcher
     /// does: unpack, pick out the TA content, write the mod folder and its mod.toml.
     ModInstall {
@@ -391,6 +402,8 @@ fn validate_mod(path: &Path, json: bool, fail_on: &str, inherited: bool) -> Resu
     // (How it presents itself in the launcher, its pictures and links: notes, as the launcher's.)
     if path.is_dir() {
         report.issues.extend(ta_data::presentation::check(path, &module.manifest, &layer, Some(&ta_data::side_names(&vfs))));
+        // (Its translations of the game's text, against the text the game shows with it.)
+        validation::translations::check(&mut report, path, &module.manifest, &layer, &vfs);
     }
     if !inherited { report.issues.retain(|i| i.affects_status); }
     // (In the order the launcher lists them.)
@@ -402,6 +415,45 @@ fn validate_mod(path: &Path, json: bool, fail_on: &str, inherited: bool) -> Resu
         _ => i.severity == Severity::Error,
     }));
     Ok(failed)
+}
+
+/// `ta-tools i18n mod`: see [`Cmd::I18n`]. The mod mounted as the game mounts it, over the
+/// original game and the mods given with `--mod` (those it needs), and its texts read as the
+/// game shows them: by the file each comes from, its manifest's name and description first.
+fn i18n_mod(folder: &Path, all: bool) -> Result<()> {
+    let module = ta_vfs::mods::read_mod(folder).map_err(|e| anyhow::anyhow!("the game leaves this mod out: {e}"))?
+        .with_context(|| format!("{} is no mod's folder", folder.display()))?;
+    anyhow::ensure!(module.kind == ta_vfs::mods::ModKind::Directory, "a mod's translations are read from its folder, and {} is an archive: install it as a folder", folder.display());
+    let plan = mod_plan(&module, &given_mods()?);
+    if !plan.missing.is_empty() {
+        eprintln!("It needs {}, not given with --mod: what it takes from them is read as missing.", plan.missing.join(", "));
+    }
+    let install = ta_vfs::install::discover(None).ok();
+    if install.is_none() {
+        eprintln!("TA install not found: the mod is read without the original game.");
+    }
+    let layer = |m: &ta_vfs::mods::ModInfo| format!("mod:{}", m.manifest.id);
+    let mounted = ta_vfs::mods::mount(install.as_ref().map(|i| i.root.as_path()), ta_vfs::builtin_dir().as_deref(), &plan.order.iter().collect::<Vec<_>>(), &layer);
+    mounted.mods.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let own = layer(&module);
+    let texts = ta_data::lang::data_texts(&mounted.vfs);
+    let manifest: Vec<String> = [module.manifest.name.trim(), module.manifest.description.trim()].into_iter().filter(|t| !t.is_empty()).map(str::to_string).collect();
+    let mut shown: std::collections::BTreeSet<String> = texts.iter().map(|t| t.text.clone()).collect();
+    shown.extend(manifest.iter().cloned());
+    // (Each text once: under the first file that has it.)
+    let mut seen = std::collections::HashSet::new();
+    let mut groups: Vec<(String, Vec<String>)> = vec![("mod.toml".to_string(), manifest.into_iter().filter(|t| seen.insert(t.clone())).collect())];
+    for text in texts.into_iter().filter(|t| all || t.layer == own) {
+        if !seen.insert(text.text.clone()) {
+            continue;
+        }
+        match groups.last_mut() {
+            Some((file, strings)) if *file == text.file => strings.push(text.text),
+            _ => groups.push((text.file, vec![text.text])),
+        }
+    }
+    groups.retain(|(_, strings)| !strings.is_empty());
+    i18n::write_mod(folder, &groups, &shown)
 }
 
 /// `ta-tools mod-install`: see [`Cmd::ModInstall`].
@@ -523,7 +575,9 @@ fn main() -> Result<()> {
             let (_, vfs) = open_vfs()?;
             sprites::pack(&manifest, &out, &inspect::palette(&vfs)?)?;
         }
-        Cmd::I18n { dir } => i18n::run(&dir)?,
+        Cmd::I18n { dir, folder: None, all: false } => i18n::run(&dir)?,
+        Cmd::I18n { dir, folder: Some(folder), all } if dir.as_os_str() == "mod" => i18n_mod(&folder, all)?,
+        Cmd::I18n { .. } => anyhow::bail!("ta-tools i18n <languages folder> (the interface's), or ta-tools i18n mod <mod folder> [--all]"),
         Cmd::Notices { out, target } => notices::run(&out, &target)?,
         Cmd::Ls { archive } => {
             let a = HpiArchive::open(&archive)?;

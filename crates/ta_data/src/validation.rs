@@ -20,6 +20,7 @@ use crate::words::{en, enf, Fill, Words};
 mod abilities;
 mod logistics;
 mod looks;
+pub mod translations;
 
 /// Bumped whenever the checks change what they report, so cached reports are made again (5:
 /// WAV music not misplaced, a replaced definition's findings not the replacing mod's, a folder of
@@ -64,8 +65,13 @@ mod looks;
 /// read, and a GAF frame of more than 65,535 layers unreadable); 29: `arrive` among the sound keys
 /// the game plays; 30: how units and maps are drawn, a unit's strategic icon (`IconType`, naming
 /// nothing there is: `unit.icon_type`), the mod's icon types (`gamedata/icontypes.tdf`: `icon.*`)
-/// and a map's atmosphere keys (`reborntime`, `rebornweather`, `rebornworld`: `map.atmosphere`)).
-pub const SCHEMA_VERSION: u32 = 30;
+/// and a map's atmosphere keys (`reborntime`, `rebornweather`, `rebornworld`: `map.atmosphere`);
+/// 31: a mod's translations of the game's data, `lang/<code>.toml` (`lang.*`:
+/// files that do not read, languages the game does not speak, translations that are no text or
+/// lose a placeholder, strings no text of the game matches), how many strings each language
+/// translates (`Own::translations`), and a mod of translations alone told so
+/// (`validation.translations_only`)).
+pub const SCHEMA_VERSION: u32 = 31;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -229,6 +235,18 @@ pub struct Own {
     pub features: u64,
     pub maps: u64,
     pub sounds: u64,
+    /// Its translations of the game's data (`lang/<code>.toml`, [`translations`]): how many
+    /// strings each language that reads translates, by the languages' codes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<Translated>,
+}
+
+/// How many strings a mod translates into a language ([`Own::translations`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Translated {
+    /// The language's code, as the game names it (`de`, `pt-BR`).
+    pub language: String,
+    pub strings: u64,
 }
 
 /// How the game plays something a mod uses ([`EngineUse`]).
@@ -299,6 +317,10 @@ impl Report {
         let _ = writeln!(out, "Validator schema: {}\nStatus: {:?}\nComplete: {}", self.schema_version, self.status(), self.complete);
         if let Some(own) = &self.counts.own {
             let _ = writeln!(out, "This mod: {} files ({} not read); {} units, {} weapons, {} features, {} maps, {} sounds.", own.files, own.failed, own.units, own.weapons, own.features, own.maps, own.sounds);
+            if !own.translations.is_empty() {
+                let languages: Vec<String> = own.translations.iter().map(|t| format!("{} {}", t.language, t.strings)).collect();
+                let _ = writeln!(out, "Its translations (strings by language): {}.", languages.join(", "));
+            }
             let _ = writeln!(out, "Checked with what it plays over: {}/{} files ({} not read); {} units, {} weapons, {} features, {} maps, {} sounds.", self.counts.files_checked, self.counts.files_total, self.counts.files_failed, self.counts.units, self.counts.weapons, self.counts.features, self.counts.maps, self.counts.sounds);
         } else {
             let _ = writeln!(out, "Checked {}/{} files; {} parse/read failures; {} units, {} weapons, {} features, {} maps, {} sounds.", self.counts.files_checked, self.counts.files_total, self.counts.files_failed, self.counts.units, self.counts.weapons, self.counts.features, self.counts.maps, self.counts.sounds);
@@ -419,9 +441,14 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
         scan.own_files = own.iter().filter(|p| p.starts_with("ai/") || p.starts_with("camps/") || is_program(p)).map(|p| p.to_string()).collect();
         if !own.iter().any(|p| known(p)) {
             // Music, documents or pictures only: nothing of the game's data to check, and
-            // nothing the mod changes in it.
+            // nothing the mod changes in it. (Translations of it are checked on their own:
+            // `translations::check`.)
             scan.report.empty = true;
-            scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
+            if own.iter().any(|p| p.starts_with("lang/") && p.ends_with(".toml")) {
+                scan.note("validation.translations_only", "", Words::text(en("This mod holds translations of the game's text (its lang folder) and nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds. Its translations are checked on their own.")), en("Nothing to do if that is what the mod is."));
+            } else {
+                scan.note("validation.nothing", "", Words::text(en("This mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds (music, documents and pictures are not checked).")), en("Nothing to do if that is what the mod is. If it should change the game's data, check that its files are in the folders the game reads (units/, weapons/, maps/…)."));
+            }
             // (What it brings that TA Reborn does not use is still told: a patch alone, an
             // engine's DLL, TA's own computer players' files.)
             scan.engine_uses();

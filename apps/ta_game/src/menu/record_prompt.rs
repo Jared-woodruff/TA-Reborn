@@ -60,7 +60,8 @@ impl Menu {
         let lines = prompt.lines();
         let mods_differ = prompt.verdict.mods.as_ref().is_some_and(|check| !check.matches());
         let missing: Vec<RecordMod> = prompt.verdict.mods.as_ref().map(|c| c.missing().cloned().collect()).unwrap_or_default();
-        let switch = prompt.verdict.mods.as_ref().filter(|c| c.switchable()).map(|c| c.load_order());
+        // (The mods kept on, translations and map packs, only with what they depend on.)
+        let switch = prompt.verdict.mods.as_ref().filter(|c| c.switchable()).map(|c| c.load_order(|id| assets.mods.ties(id)));
         // (Its map, with the mods on now: without it, it cannot open as it is.)
         let map_here = assets.vfs.exists(&format!("maps/{}.tnt", prompt.record.setup.map));
         let title = if mods_differ { t("MADE WITH OTHER MODS") } else { t("MADE WITH OTHER GAME DATA") };

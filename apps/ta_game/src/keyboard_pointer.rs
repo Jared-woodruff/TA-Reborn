@@ -152,7 +152,7 @@ impl KeyboardPointer {
         }
         self.target = Some(id);
         if let Some(u) = game.sim.unit(id) {
-            let name = game.sim.unit_type(u).def.display_name.clone();
+            let name = crate::chat::unit_label(&game.sim, u.type_id);
             game.message(if enemy { ta_ui::i18n::tf("Target: {name}", &[("name", &name)]) } else { ta_ui::i18n::tf("Selected: {name}", &[("name", &name)]) });
         }
     }

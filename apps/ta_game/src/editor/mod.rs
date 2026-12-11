@@ -625,14 +625,17 @@ impl Editor {
     /// The feature types offered for the map's planet and the chosen group, by name.
     fn feature_list(&self, data: &ta_data::GameData) -> Vec<usize> {
         let planet = self.doc.props.planet.to_ascii_lowercase();
-        let search = self.feature_search.trim().to_ascii_lowercase();
+        let search = self.feature_search.trim().to_lowercase();
         let mut list: Vec<usize> = (0..data.features.len())
             .filter(|&i| {
                 let f = &data.features[i];
                 feature_group(f) == self.feature_group
                     && (self.feature_all_worlds || feature_group(f) == FeatureGroup::Wrecks || world_matches(&planet, &f.world))
                     && (f.is_sprite() || !f.object.is_empty())
-                    && (search.is_empty() || f.name.to_ascii_lowercase().contains(&search) || f.description.to_ascii_lowercase().contains(&search))
+                    && (search.is_empty()
+                        || f.name.to_lowercase().contains(&search)
+                        || f.description.to_lowercase().contains(&search)
+                        || ta_ui::i18n::td(&f.description).to_lowercase().contains(&search))
             })
             .collect();
         list.sort_by_key(|&i| data.features[i].name.to_ascii_lowercase());

@@ -49,7 +49,7 @@ pub(crate) fn lines(abilities: &Abilities, with_jamming: bool) -> Vec<String> {
 /// A type's weapon toggle, in words.
 pub(crate) fn toggle_line(ty: &UnitType) -> Option<String> {
     let toggle = ty.def.toggle.as_ref().filter(|_| ty.abilities.toggle.is_some())?;
-    Some(tf("Weapon toggle: {name}", &[("name", &toggle.name)]))
+    Some(tf("Weapon toggle: {name}", &[("name", &ta_ui::i18n::td(&toggle.name))]))
 }
 
 /// What an enhancement makes and takes a second.

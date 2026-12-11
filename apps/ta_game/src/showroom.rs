@@ -11,7 +11,7 @@ use glam::{Mat4, Vec2, Vec3};
 use ta_render::post::{DepthOfField, DofMode};
 use ta_render::{Camera, WaterSettings};
 use ta_sim::{Cheat, Command, Fx, FxVec3, Locomotion, Order, Target, UnitId, UnitType};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 
 use crate::game::Game;
 use crate::setup::{Controller, GameSetup, SlotSetup};
@@ -551,12 +551,12 @@ pub fn wallpaper_words(painter: &egui::Painter, rect: Rect, game: &Game, ty: &Un
     let facts = numbers(game, ty);
     let weapons: Vec<String> = ty.weapons.iter().flatten().map(|&w| game.sim.weapon_types.get(w)).map(crate::perspective::weapon_name).collect();
     // Bottom up: the block sits on the lower left, clear of the desktop's icons.
-    let name = ty.def.display_name.to_uppercase();
+    let name = td(&ty.def.display_name).to_uppercase();
     let title_size = if name.chars().count() > 16 { 84.0 } else { 112.0 };
     let title = painter.layout(name, display(title_size * s), Color32::WHITE, width);
     let mut lines: Vec<(String, FontId, Color32)> = Vec::new();
     if !description.is_empty() && !description.eq_ignore_ascii_case(ty.def.display_name.trim()) {
-        lines.push((description.to_string(), body(30.0 * s), TEXT_BRIGHT));
+        lines.push((td(description).to_string(), body(30.0 * s), TEXT_BRIGHT));
     }
     if !facts.is_empty() {
         lines.push((facts.join("    "), strong(22.0 * s), CREAM));

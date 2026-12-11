@@ -460,6 +460,9 @@ pub struct Game {
     pub scenario: Option<crate::scenario::ScenarioRun>,
     pub last_enemies: Vec<UnitId>,
     pub briefing: Vec<(ta_data::mission::BriefColor, String)>,
+    /// The data's translations `briefing` was read in (`ta_ui::i18n::data_generation`): in
+    /// another language, the pause menu reads it again.
+    pub briefing_in: u32,
     /// Where the camera starts (mission start position).
     pub start_focus: Option<Vec3>,
     /// Control groups (Ctrl+digit assigns, digit recalls, double tap looks).
@@ -876,7 +879,7 @@ impl Game {
                     groups[g as usize % 10].push(id);
                 }
             }
-            briefing = ta_data::mission::briefing(vfs, &m.brief).unwrap_or_default();
+            briefing = crate::campaign::briefing(vfs, &m.brief);
             start_focus = ms.start.map(|(x, z)| Vec3::new(x, 0.0, z));
         } else {
             let rules = &setup.rules;
@@ -1006,6 +1009,7 @@ impl Game {
             scenario: scenario_run,
             last_enemies: Vec::new(),
             briefing,
+            briefing_in: ta_ui::i18n::data_generation(),
             start_focus,
             groups,
             last_group_tap: None,
