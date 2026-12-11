@@ -222,6 +222,13 @@ impl ModList {
         self.mods.iter().find(|m| m.id() == id)
     }
 
+    /// What the mod `id` asks of the mods on with it, if it is installed: its manifest's
+    /// `depends` and `conflicts` (a record's mods put back keep a mod on only with them,
+    /// `ModCheck::load_order`).
+    pub fn ties(&self, id: &str) -> Option<ta_config::records::mods::Ties> {
+        self.get(id).map(|m| ta_config::records::mods::Ties { depends: m.info.manifest.depends.clone(), conflicts: m.info.manifest.conflicts.clone() })
+    }
+
     /// The folder of mods the mod `id` is installed in (where an update of it keeps the version it
     /// replaced).
     pub fn folder_of(&self, id: &str) -> Option<&Path> {

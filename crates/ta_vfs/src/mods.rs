@@ -1628,7 +1628,9 @@ mod tests {
             }
             read_mod(&dir).unwrap().unwrap()
         };
-        let words = make("words", &[("lang/de.toml", "[strings]\n\"Commander\" = \"Kommandant\"\n"), ("Lang/FR.toml", "[strings]\n")], "");
+        // (Its folder named in capitals, the others' not: one spelling a mod, as a file system that
+        // tells case apart would have two folders.)
+        let words = make("words", &[("Lang/de.toml", "[strings]\n\"Commander\" = \"Kommandant\"\n"), ("Lang/FR.toml", "[strings]\n")], "");
         let looks = make("looks", &[("menus/dark/theme.toml", "pictures = []"), ("effects/spark.tdf", "[spark]{}"), ("docs/readme.txt", "notes"), ("picture.png", "png"), ("units/Thumbs.db", "the system's")], "");
         let empty = make("empty", &[], "");
         let nothing = content_digest(&words).unwrap();

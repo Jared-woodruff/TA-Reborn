@@ -10,6 +10,8 @@
 //! particle effects) is no mod a record needs, whether it names it or not, nor one more on: it
 //! stays on as it is, as map packs do.
 
+use std::collections::BTreeSet;
+
 use super::RecordMod;
 
 /// What became of a mod a record was made with.
@@ -83,11 +85,32 @@ impl ModCheck {
     /// The load order that gives the battle its mods: the record's, as the settings keep it, and
     /// after them the map packs on now that it was made without ([`is_map_pack`]: they change no
     /// battle but one on their maps, which would have named them) and the mods on that give a
-    /// battle nothing ([`gives_nothing`]: the player's translations stay).
-    pub fn load_order(&self) -> Vec<String> {
-        self.needed.iter().map(|(m, _)| m.id.clone())
-            .chain(self.extra.iter().filter(|m| stays_on(m)).map(|m| m.id.clone()))
-            .collect()
+    /// battle nothing ([`gives_nothing`]: the player's translations stay). But of those, one whose
+    /// ties the order would break goes off with the others ([`Ties`], from the manifests: `ties`
+    /// gives them by id, `None` for a mod it does not know): one that depends on a mod the order
+    /// leaves off, or that cannot be on with one of its mods; and so one that depends on it.
+    pub fn load_order(&self, ties: impl Fn(&str) -> Option<Ties>) -> Vec<String> {
+        let mut order: Vec<String> = self.needed.iter().map(|(m, _)| m.id.clone()).collect();
+        let mut kept: Vec<String> = self.extra.iter().filter(|m| stays_on(m)).map(|m| m.id.clone()).collect();
+        let known: std::collections::BTreeMap<String, Ties> = order.iter().chain(&kept).filter_map(|id| ties(id).map(|t| (id.clone(), t))).collect();
+        // (Whether `id` may be on with the mods `on`: what it depends on there, none it cannot be on
+        // with, nor one there that cannot be on with it.)
+        let fits = |on: &BTreeSet<&str>, id: &str| {
+            let own = known.get(id).is_none_or(|t| t.depends.iter().all(|d| on.contains(d.as_str())) && !t.conflicts.iter().any(|c| c != id && on.contains(c.as_str())));
+            own && !on.iter().any(|&other| other != id && known.get(other).is_some_and(|t| t.conflicts.iter().any(|c| c == id)))
+        };
+        loop {
+            let left: Vec<String> = {
+                let on: BTreeSet<&str> = order.iter().chain(&kept).map(String::as_str).collect();
+                kept.iter().filter(|id| fits(&on, id)).cloned().collect()
+            };
+            if left.len() == kept.len() {
+                break;
+            }
+            kept = left;
+        }
+        order.extend(kept);
+        order
     }
 
     /// Of the mods it needs, those on now but not as they were (another version, other files).
@@ -100,6 +123,15 @@ impl ModCheck {
 /// which change no battle but one on them.
 pub fn is_map_pack(id: &str) -> bool {
     id.starts_with("map-pack-")
+}
+
+/// What a mod asks of the mods on with it, from its manifest (`ta_vfs::mods::ModManifest`): the
+/// mods it depends on, and those it says must not be on with it. A load order that breaks either
+/// does not resolve (`ta_vfs::mods::resolve_load_order`): the mod is not mounted, nor the others.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ties {
+    pub depends: Vec<String>,
+    pub conflicts: Vec<String>,
 }
 
 /// The digest ([`RecordMod::digest`]) of a mod that gives a battle nothing: one of whose files the
@@ -225,13 +257,13 @@ mod tests {
         assert!(check.reordered);
         assert_eq!(check.extra, [m("c", "1", 3)]);
         assert!(check.switchable());
-        assert_eq!(check.load_order(), ["a", "b"]);
+        assert_eq!(check.load_order(|_| None), ["a", "b"]);
         // Made without mods, one on now.
         let none = super::check(&[], &[m("c", "1", 3)], &installed);
-        assert!(!none.matches() && none.switchable() && none.load_order().is_empty());
+        assert!(!none.matches() && none.switchable() && none.load_order(|_| None).is_empty());
         // Maps imported on the launcher's Maps page stay on: they change no other battle.
         let packs = super::check(&record[..1], &[m("map-pack-1f", "", 7), m("a", "1", 1), m("c", "1", 3)], &installed);
-        assert_eq!(packs.load_order(), ["a", "map-pack-1f"]);
+        assert_eq!(packs.load_order(|_| None), ["a", "map-pack-1f"]);
         assert!(is_map_pack("map-pack-1f") && !is_map_pack("mappack"));
         let pack_only = super::check(&record[..1], &[m("a", "1", 1), m("map-pack-1f", "", 7)], &installed);
         assert!(pack_only.matches() && !pack_only.switchable(), "a map pack more is no other battle");
@@ -254,7 +286,7 @@ mod tests {
         // Another mod off: it is turned on, and the translations stay on after it.
         let off = check(&[a.clone(), words.clone()], &[words.clone()], &[a.clone(), words.clone()]);
         assert!(off.switchable());
-        assert_eq!(off.load_order(), ["a", "words"]);
+        assert_eq!(off.load_order(|_| None), ["a", "words"]);
         // A mod with a unit file as well as its translations gave the battle something: needed.
         let unit = m("unit", "1", 9);
         let missing = check(&[a.clone(), unit.clone()], &[a.clone()], &[a.clone()]);
@@ -272,11 +304,54 @@ mod tests {
         let unknown = |id: &str| m(id, "1", 0);
         let told = |id: &str| id == "words";
         let named = check(&[a.clone()], &[unknown("words"), unknown("a")], &[]).knowing_what_gives_nothing(told);
-        assert!(named.matches() && named.load_order() == ["a", "words"], "{named:?}");
+        assert!(named.matches() && named.load_order(|_| None) == ["a", "words"], "{named:?}");
         assert!(!check(&[a.clone()], &[unknown("a"), unknown("b")], &[]).knowing_what_gives_nothing(told).matches(), "b gives something");
         let earlier = check(&[m("words", "1", 5)], &[unknown("words")], &[]).knowing_what_gives_nothing(told);
         assert!(earlier.matches() && earlier.needed[0].1 == Need::Same, "{earlier:?}");
         assert!(!check(&[m("words", "1", 5)], &[], &[]).knowing_what_gives_nothing(told).matches(), "still needed, as before");
+    }
+
+    /// A mod kept on as the record's mods are put back (one that gives a battle nothing, a map
+    /// pack) stays on only with what it depends on: one that depends on a mod the record's order
+    /// leaves off goes off with the others, else that order would not resolve and nothing would
+    /// open. One whose dependency the record has stays on; so does one whose ties are not known.
+    #[test]
+    fn a_mod_kept_on_goes_off_with_the_mods_it_depends_on() {
+        let nothing = |id: &str| RecordMod { id: id.into(), name: id.into(), version: "1".into(), digest: GIVES_NOTHING };
+        let gameplay = m("gameplay", "1", 4);
+        let ties = |depends: &[&str], conflicts: &[&str]| Some(Ties { depends: depends.iter().map(|d| d.to_string()).collect(), conflicts: conflicts.iter().map(|c| c.to_string()).collect() });
+        let on = [gameplay.clone(), nothing("translations")];
+        let manifests = |id: &str| match id {
+            "translations" => ties(&["gameplay"], &[]),
+            "gameplay" => ties(&[], &[]),
+            _ => None,
+        };
+        // Enabled [gameplay, translations], the translations depending on it; a replay made
+        // without mods: the translations go off with it.
+        let without = check(&[], &on, &on);
+        assert!(!without.matches() && without.switchable(), "{without:?}");
+        assert!(without.load_order(manifests).is_empty(), "{:?}", without.load_order(manifests));
+        assert_eq!(without.load_order(|_| None), ["translations"], "ties not known: kept, as before");
+        // Made with the mod they depend on: they stay on.
+        let with = check(&[gameplay.clone()], &[gameplay.clone(), nothing("translations"), m("other", "1", 5)], &on);
+        assert_eq!(with.load_order(manifests), ["gameplay", "translations"]);
+        // One kept on that depends on another kept on that goes: both go; a map pack too.
+        let chain = |id: &str| match id {
+            "more" => ties(&["translations"], &[]),
+            "map-pack-1f" => ties(&["gameplay"], &[]),
+            other => manifests(other),
+        };
+        let all = [gameplay.clone(), nothing("translations"), nothing("more"), m("map-pack-1f", "", 6), nothing("alone")];
+        assert_eq!(check(&[], &all, &all).load_order(chain), ["alone"]);
+        // One that cannot be on with a mod of the record's goes; so does one a mod of the record's
+        // cannot be on with.
+        let clash = |id: &str| match id {
+            "rival" => ties(&[], &["gameplay"]),
+            "gameplay" => ties(&[], &["shunned"]),
+            _ => ties(&[], &[]),
+        };
+        let both = [gameplay.clone(), nothing("rival"), nothing("shunned"), nothing("fine")];
+        assert_eq!(check(&[gameplay.clone()], &both, &both).load_order(clash), ["gameplay", "fine"]);
     }
 
     #[test]

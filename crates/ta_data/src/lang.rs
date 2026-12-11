@@ -216,31 +216,46 @@ pub struct DataText {
 
 /// Every text of the data the game reads from `vfs` that it shows players (each once a file, the
 /// files in order: units, weapons, features, sides, then the campaigns with their missions'
-/// files and briefings). Read as the game reads it: a unit's name is what its card shows.
+/// files and briefings). Read as the game reads it, each as the game looks it up
+/// (`ta_ui::i18n::td`): a unit's name is what its card shows, a side's name in capitals, as the
+/// game names sides.
 pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
     let mut texts = Texts { vfs, out: Vec::new(), seen: BTreeSet::new() };
+    // (The sides the side data names, in capitals: a unit's side is shown apart, in the list of
+    // units, where none of them is its own.)
+    let sides: BTreeSet<String> = crate::side_names(vfs).into_iter().collect();
+    // (The weapons units carry, in their slots, with their toggles and their enhancements: the
+    // only ones the game names.)
+    let mut carried: BTreeSet<String> = BTreeSet::new();
     for path in vfs.list("units", Some("fbi"), false) {
         let Some(doc) = read_tdf(vfs, &path) else { continue };
         let Some(unit) = doc.section("UNITINFO").and_then(crate::UnitDef::from_tdf) else { continue };
         texts.add(&unit.display_name, &path);
         texts.add(&unit.description, &path);
+        if !sides.contains(unit.side.trim()) {
+            texts.add(&unit.side, &path);
+        }
+        carried.extend(unit.weapons.iter().flatten().cloned());
         for enhancement in &unit.enhancements {
             texts.add(&enhancement.name, &path);
             texts.add(&enhancement.description, &path);
+            carried.extend(enhancement.weapons.iter().flatten().cloned());
         }
         if let Some(toggle) = &unit.toggle {
-            // (Its name where it gives one: "Weapons" else, the interface's.)
-            let named = doc.section("UNITINFO").and_then(|info| info.sections.iter().find(|s| s.name.eq_ignore_ascii_case("TOGGLE"))).and_then(|s| s.get("Name")).is_some_and(|n| !n.trim().is_empty());
-            if named {
-                texts.add(&toggle.name, &path);
-            }
-            texts.add(&toggle.description, &path);
+            // (Its name, "Weapons" where it gives none: the game shows and looks up the one as the
+            // other. Its description it does not show.)
+            texts.add(&toggle.name, &path);
+            carried.extend(toggle.weapons.iter().flatten().filter(|w| !w.is_empty()).cloned());
         }
     }
     for path in vfs.list("weapons", Some("tdf"), false) {
         let Some(doc) = read_tdf(vfs, &path) else { continue };
         for section in &doc.sections {
-            texts.add(&crate::WeaponDef::from_tdf(section).display_name, &path);
+            // (A weapon without a name is shown by its id, as the data has it: no text.)
+            let weapon = crate::WeaponDef::from_tdf(section);
+            if carried.contains(&weapon.name) {
+                texts.add(&weapon.display_name, &path);
+            }
         }
     }
     for path in vfs.list("features", Some("tdf"), true) {
@@ -253,7 +268,8 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
     for path in side_files {
         let Some(doc) = read_tdf(vfs, &path) else { continue };
         for side in doc.sections.iter().filter(|s| s.name.to_ascii_uppercase().starts_with("SIDE")) {
-            texts.add(side.get("name").unwrap_or(""), &path);
+            // (In capitals, as the game names a side: `SideDef::name`, a player's, a unit's.)
+            texts.add(&side.get("name").unwrap_or("").to_ascii_uppercase(), &path);
         }
     }
     for campaign in crate::mission::campaigns(vfs) {
@@ -266,6 +282,7 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
             let ota = ta_vfs::normalize(&format!("maps/{}", entry.file));
             let Some(mission) = crate::mission::Mission::load(vfs, &entry.file) else { continue };
             texts.add(&mission.name, &ota);
+            texts.add(&mission.planet, &ota);
             if mission.brief.is_empty() {
                 continue;
             }
@@ -393,7 +410,7 @@ mod tests {
     fn the_datas_texts_are_those_players_see() {
         let game = Folder::new("game");
         game.put("units/armtank.fbi", "[UNITINFO]{UnitName=ARMTANK;Name= Tank ;Description=Light Tank;[TOGGLE]{Weapon1=GUN;Description=Swaps its gun;}}")
-            .put("units/armcom.fbi", "[UNITINFO]{UnitName=ARMCOM;Name=Commander;Description=Commander;[TOGGLE]{Name=Long Gun;Weapon1=LONG;}}")
+            .put("units/armcom.fbi", "[UNITINFO]{UnitName=ARMCOM;Name=Commander;Description=Commander;Weapon1=GUN;[TOGGLE]{Name=Long Gun;Weapon1=LONG;}}")
             .put("weapons/guns.tdf", "[GUN]{name=Light Laser;}[LONG]{name=;}")
             .put("features/all worlds/rocks.tdf", "[ROCK1]{description=Rock;}")
             .put("gamedata/sidedata.tdf", "[SIDE0]{name=ARM;}[SIDE1]{name=CORE;}")
@@ -416,5 +433,89 @@ mod tests {
         assert_eq!(of("camps/arm campaign.tdf"), ["Arm Campaign", "Start Here"]);
         assert_eq!(of("maps/ac01.ota"), ["Start Here"]);
         assert_eq!(of("camps/briefs/ac01.txt"), ["The &YCore& is near.", "Go north."], "a briefing a paragraph at a time, its markup kept");
+    }
+
+    /// Each kind of text is collected exactly as the game looks it up to show it (`td`, at the
+    /// display), nothing more: each key below is what a display site passes, from the data as the
+    /// game loads it. A side by its name in capitals (the setup's choices, `td(&s.name)`; the
+    /// battle's players, `td(&p.side)`; the units' list, `td(ty.def.side.trim())`), and a unit's
+    /// side no side data names; names and descriptions trimmed; a toggle's name, "Weapons" where
+    /// it gives none (`weapon_toggle`; its description is not shown); the names of the weapons
+    /// units carry (`perspective::weapon_name`; one without a name is shown by its id, and an
+    /// explosion nobody carries is not shown); a feature's description; a campaign's title, its
+    /// missions' names (the list's and the battle's) and planets; a briefing a paragraph at a time
+    /// (`briefing_in`).
+    #[test]
+    fn each_kind_is_collected_as_the_game_looks_it_up() {
+        let game = Folder::new("kinds");
+        game.put("gamedata/sidedata.tdf", "[SIDE0]{name=New Faction ;commander=NEWCOM;}")
+            .put("units/newcom.fbi", "[UNITINFO]{UnitName=NEWCOM;Name= Commander ;Description=Leads the faction ;Side=New Faction;Weapon1=NEW_GUN;Weapon2=NAMELESS;\
+                [TOGGLE]{Weapon1=ALT_GUN;Description=Swaps its guns;}\
+                [ENHANCEMENTS]{[Dome]{Name=Shield Dome;Description= Keeps shots off ;Weapon3=ADDON_GUN;}[Plain]{}}}")
+            .put("units/gokwalk.fbi", "[UNITINFO]{UnitName=GOKWALK;Name=Walker;Description=Walker;Side=Gok;}")
+            .put("weapons/guns.tdf", "[NEW_GUN]{name=New Gun;}[NAMELESS]{}[ALT_GUN]{name=Alt Gun;}[ADDON_GUN]{name=Add-on Gun;}[BOOM]{name=Big Boom;}")
+            .put("features/all worlds/rocks.tdf", "[ROCK1]{description= Rock ;}")
+            .put("camps/new campaign.tdf", "[HEADER]{campaignside=New Faction;}[MISSION1]{missionfile=nf01.ota;missionname=First Light;}")
+            .put("maps/nf01.ota", "[GlobalHeader]{missionname=Landing;planet= Green Planet ;brief=nf01;}")
+            .put("camps/briefs/nf01.txt", "MISSION 1\r\n  The &YCore& waits.  \r\n\r\nGo.\r\nEND\r\n");
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&game.0, "base").unwrap();
+
+        // (What the game looks up, from its data, as the display sites do: `td` trims.)
+        let data = crate::GameData::load(&vfs);
+        let looked_up = std::cell::RefCell::new(BTreeSet::new());
+        let look = |key: &str| {
+            if !key.trim().is_empty() {
+                looked_up.borrow_mut().insert(key.trim().to_string());
+            }
+        };
+        for side in &data.sides {
+            look(&side.name);
+        }
+        for unit in &data.units {
+            look(&unit.display_name);
+            look(&unit.description);
+            look(&unit.side);
+            let mut weapons: Vec<&String> = unit.weapons.iter().flatten().collect();
+            for enhancement in &unit.enhancements {
+                look(&enhancement.name);
+                look(&enhancement.description);
+                weapons.extend(enhancement.weapons.iter().flatten());
+            }
+            if let Some(toggle) = &unit.toggle {
+                look(&toggle.name);
+                weapons.extend(toggle.weapons.iter().flatten().filter(|w| !w.is_empty()));
+            }
+            for weapon in weapons.into_iter().filter_map(|name| data.weapon(name)) {
+                look(&weapon.display_name);
+            }
+        }
+        for feature in &data.features {
+            look(&feature.description);
+        }
+        for campaign in crate::mission::campaigns(&vfs) {
+            look(&campaign.title);
+            for entry in &campaign.missions {
+                look(&entry.name);
+                let mission = crate::mission::Mission::load(&vfs, &entry.file).unwrap();
+                look(&mission.name);
+                look(&mission.planet);
+                crate::mission::briefing_in(&vfs, &mission.brief, &|line| {
+                    look(line);
+                    line.to_string()
+                })
+                .unwrap();
+            }
+        }
+        let looked_up = looked_up.into_inner();
+
+        let collected: BTreeSet<String> = data_texts(&vfs).into_iter().map(|t| t.text).collect();
+        assert_eq!(collected, looked_up);
+        for (key, why) in [("NEW FACTION", "a side in capitals"), ("GOK", "a side only units name"), ("Weapons", "a toggle without a name"), ("Add-on Gun", "an enhancement's weapon"), ("Green Planet", "a planet"), ("Landing", "the battle's name of a mission"), ("The &YCore& waits.", "a paragraph, trimmed")] {
+            assert!(collected.contains(key), "{why}: {key:?} in {collected:?}");
+        }
+        for (key, why) in [("New Faction", "a side as written"), ("Swaps its guns", "a toggle's description"), ("Big Boom", "an explosion nobody carries"), ("NAMELESS", "a weapon's id")] {
+            assert!(!collected.contains(key), "{why}: {key:?} in {collected:?}");
+        }
     }
 }

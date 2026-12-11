@@ -16,8 +16,8 @@
   wins. Scenarios' and staged scenes' own time and rain win over the map's. The map editor's MAP
   PROPERTIES set all three, and the mod check reads their values.
 - Mods can translate the game's text: units' names and descriptions, weapons' names, features'
-  descriptions, sides' names, campaigns' titles, missions' names and briefings, and the mod's own
-  name and description in the launcher. A mod's `lang/<code>.toml` gives them in the format of TA
+  descriptions, sides' names, campaigns' titles, missions' names, planets and briefings, and the
+  mod's own name and description in the launcher. A mod's `lang/<code>.toml` gives them in the format of TA
   Reborn's own language files, keyed by their English, whatever data they come from: a mod may
   translate the original game's units too. They show at once in the language picked, and never
   reach a battle's state: the simulation, multiplayer, saved games and replays read the English.
@@ -30,7 +30,8 @@
 - A saved game or replay no longer needs a mod that gives a battle nothing: translations alone,
   a menu theme, particle effects. Opening one made with such a mod, without it, asks nothing,
   nor does opening one made without it with it on, in the game and in the launcher. When a
-  record's mods are put back, such mods stay on, as map packs do.
+  record's mods are put back, such mods stay on, as map packs do, unless they depend on a mod
+  that goes off.
 - Lists sorted by names shown in the player's language (the Units page, the mods' library) put
   accented letters with their own: "Ä" among the A's.
 

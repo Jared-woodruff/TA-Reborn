@@ -17,7 +17,9 @@ fn mods_translate_the_data_and_never_the_interface() {
     write("interface/de.toml", "[language]\nname = \"Deutsch\"\n[strings]\n\"SKIRMISH\" = \"GEFECHT\"\n");
     write("first/lang/de.toml", "[strings]\n\"Commander\" = \"Kommandant\"\n\"Light Laser\" = \"Leichter Laser\"\n\"SKIRMISH\" = \"GEKAPERT\"\n\"CAMPAIGN\" = \"GEKAPERT\"\n");
     write("second/Lang/DE.toml", "[strings]\n\"Commander\" = \"Befehlshaber\"\n");
-    write("second/lang/fr.toml", "[strings]\n\"Commander\" = \"Commandant\"\n");
+    // (One folder, named in capitals: on a file system that tells case apart, `Lang` and `lang`
+    // would be two, and a mod's translations are in one.)
+    write("second/Lang/fr.toml", "[strings]\n\"Commander\" = \"Commandant\"\n");
     let dirs = vec![root.join("interface")];
     let mods = vec![root.join("first"), root.join("second")];
 

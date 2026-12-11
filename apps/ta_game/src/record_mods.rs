@@ -91,6 +91,14 @@ impl InPlay {
     pub fn gives_nothing(&self, id: &str) -> bool {
         self.mods.iter().zip(self.nothing.iter()).any(|(m, nothing)| *nothing && m.manifest.id == id)
     }
+
+    /// What the mod `id` in play asks of the mods on with it: its manifest's `depends` and
+    /// `conflicts` (a record's mods put back keep a mod on only with them,
+    /// `ModCheck::load_order`; the mods kept on are among those in play). `None` for a mod not in
+    /// play.
+    pub fn ties(&self, id: &str) -> Option<ta_config::records::mods::Ties> {
+        self.mods.iter().find(|m| m.manifest.id == id).map(|m| ta_config::records::mods::Ties { depends: m.manifest.depends.clone(), conflicts: m.manifest.conflicts.clone() })
+    }
 }
 
 fn as_record(m: &ModInfo, digest: [u8; 16]) -> RecordMod {
@@ -285,6 +293,33 @@ mod tests {
         assert!(record.iter().all(RecordMod::digest_known) && record[0].digest != record[1].digest);
         assert_eq!(in_play.known(), record);
         assert!(InPlay::default().record().is_empty(), "no mods: none named");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The mods in play give their ties by id: a record's mods put back keep translations that
+    /// depend on a gameplay mod only with it.
+    #[test]
+    fn the_mods_in_play_tell_what_they_depend_on() {
+        let root = std::env::temp_dir().join(format!("ta-record-ties-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut mods = Vec::new();
+        for (id, file, more) in [("gameplay", "units/tank.fbi", ""), ("translations", "lang/de.toml", "depends = [\"gameplay\"]\nconflicts = [\"rival\"]\n")] {
+            let folder = root.join(id);
+            std::fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
+            std::fs::write(folder.join(file), "[strings]\n").unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\n{more}")).unwrap();
+            mods.push(ta_vfs::mods::read_mod(&folder).unwrap().unwrap());
+        }
+        let in_play = InPlay::new(mods);
+        let ties = in_play.ties("translations").unwrap();
+        assert_eq!((ties.depends, ties.conflicts), (vec!["gameplay".to_string()], vec!["rival".to_string()]));
+        assert!(in_play.ties("elsewhere").is_none());
+        let on = in_play.record();
+        let without = ta_config::records::mods::check(&[], &on, &on);
+        assert!(without.load_order(|id| in_play.ties(id)).is_empty(), "made without mods: both off");
+        let with = ta_config::records::mods::check(&on[..1], &on, &on);
+        assert!(with.matches(), "the translations give nothing: nothing asked");
+        assert_eq!(with.load_order(|id| in_play.ties(id)), ["gameplay", "translations"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -426,7 +426,7 @@ versions, and in the game, which compares their files too.
 
 | In the launcher | In the game | What it does |
 | --- | --- | --- |
-| USE ITS MODS AND CONTINUE, USE ITS MODS AND WATCH | USE ITS MODS AND RESTART | Turns its mods on in its order and the others off (map packs and mods that give a battle nothing stay on), and opens it |
+| USE ITS MODS AND CONTINUE, USE ITS MODS AND WATCH | USE ITS MODS AND RESTART | Turns its mods on in its order and the others off (map packs and mods that give a battle nothing stay on, but those that depend on a mod it turns off, or cannot be on with one of its mods), and opens it |
 | GET IT, SHOW IN MODS | GET IT IN THE LAUNCHER | A missing mod: downloads it from the catalogue, or shows how to install it |
 | CONTINUE ANYWAY, WATCH ANYWAY | LOAD ANYWAY, WATCH ANYWAY | Opens it with the mods on now |
 
@@ -806,7 +806,7 @@ The [example mod](examples/example-mod) has a theme of its own, with its panel a
 
 The interface speaks fourteen languages, and a mod can give its text in them too. Units' names
 and descriptions, weapons' names, features' descriptions, sides' names, campaigns' titles and
-their missions' names and briefings are written in English in the data. A mod's `lang/` folder
+their missions' names, planets and briefings are written in English in the data. A mod's `lang/` folder
 holds that text in other languages, a file a language, in the format of TA Reborn's own language
 files:
 
@@ -825,9 +825,13 @@ name = "Deutsch"
   `it`, `pt-BR`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zh-Hans` or `zh-Hant`, in any case. They are
   TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
 - **The key is the English as the game shows it.** A unit's `Name` and `Description` from its FBI
-  file, a weapon's `name`, a feature's `description`, a side's `name`, a campaign's title, a
-  mission's `missionname`, and a briefing a paragraph (a line of its file) at a time, TA's colour
-  marks and all. Spaces before and after are left out.
+  file, its enhancements' `Name` (their id where they have none) and `Description`, its weapon
+  toggle's `Name` ("Weapons" where it gives none), the `name` of a weapon a unit carries, a
+  feature's `description`, a campaign's title, a mission's `missionname` and `planet`, and a
+  briefing a paragraph (a line of its file) at a time, TA's colour marks and all. A side's `name`
+  is in capitals, as the game shows sides (`NEW FACTION`, whatever its side data's case), and so
+  is a unit's `Side` where no side data names it. Spaces before and after are left out.
+  `ta-tools i18n mod` writes every key in this form.
 - **Any text, whatever data it comes from.** A mod may translate the original game's units as well
   as its own. A mod of translations alone translates the game itself.
 - **The mod's own name and description** (in `mod.toml`) translate the same way: the launcher's
