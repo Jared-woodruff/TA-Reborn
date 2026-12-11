@@ -1148,6 +1148,7 @@ impl Editor {
             if p.max_wind < p.min_wind {
                 p.max_wind = p.min_wind;
             }
+            atmosphere(ui, p);
         });
         if response.exit {
             self.dialog = Dialog::None;
@@ -1349,6 +1350,76 @@ fn set_picture(map: &TntMap, palette: &Palette, k: u32, columns: u32) -> egui::C
 /// what was left, the row took all the height there was, and the dialog ran down the screen.)
 pub(super) fn button_row(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(vec2(ui.available_width(), height), egui::Layout::right_to_left(egui::Align::Center), add);
+}
+
+/// The map's atmosphere in its properties (TA Reborn's own keys): the world it is drawn as, its
+/// weather, and its time of day (one of the settings' or an hour of its own, set below them). One
+/// row of three, short hints: the dialog is shown smaller where it does not fit its room.
+pub(super) fn atmosphere(ui: &mut egui::Ui, p: &mut super::doc::MapProps) {
+    use ta_data::map::{MapTime, MapWeather, WORLDS};
+    let hours = match p.time {
+        Some(MapTime::Hours(h)) => Some(h),
+        _ => None,
+    };
+    ui.spacing_mut().item_spacing.x = space::XL;
+    ui.columns(3, |cols| {
+        for col in cols.iter_mut() {
+            col.spacing_mut().item_spacing.x = 8.0;
+        }
+        panel::setting(&mut cols[0], "DRAWN AS", Some("In place of its planet's"), |ui| {
+            let shown = p.world.map_or_else(|| t("Its planet's").to_string(), str::to_string);
+            egui::ComboBox::from_id_salt("editor_world").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+                ui.selectable_value(&mut p.world, None, t("Its planet's"));
+                for world in WORLDS {
+                    ui.selectable_value(&mut p.world, Some(world), world);
+                }
+            });
+        });
+        panel::setting(&mut cols[1], "WEATHER", Some("In place of its world's"), |ui| {
+            let options = [(None, n("Its world's")), (Some(MapWeather::Clear), n("Clear")), (Some(MapWeather::Showers), n("Showers")), (Some(MapWeather::Rain), n("Rain all the time"))];
+            let current = options.iter().find(|(v, _)| *v == p.weather).map_or("", |(_, label)| label);
+            egui::ComboBox::from_id_salt("editor_weather").selected_text(t(current)).width(ui.available_width()).show_ui(ui, |ui| {
+                for (value, label) in options {
+                    ui.selectable_value(&mut p.weather, value, t(label));
+                }
+            });
+        });
+        panel::setting(&mut cols[2], "TIME OF DAY", Some("Where a player's is TA's day"), |ui| {
+            let options = [(None, n("TA's day")), (Some(MapTime::Dawn), n("Dawn")), (Some(MapTime::Dusk), n("Dusk")), (Some(MapTime::Night), n("Night")), (Some(MapTime::Cycle), n("Day and night"))];
+            let current = options.iter().find(|(v, _)| *v == p.time).map_or(n("An hour of its own"), |(_, label)| label);
+            egui::ComboBox::from_id_salt("editor_time").selected_text(t(current)).width(ui.available_width()).show_ui(ui, |ui| {
+                for (value, label) in options {
+                    ui.selectable_value(&mut p.time, value, t(label));
+                }
+                if ui.selectable_label(hours.is_some(), t("An hour of its own")).clicked() && hours.is_none() {
+                    p.time = Some(MapTime::Hours(21.0));
+                }
+            });
+        });
+    });
+    if let Some(mut h) = hours {
+        panel::setting(ui, "ITS HOUR", None, |ui| {
+            // (Clamped and stepped as it is edited only, as the sliders above: egui would round
+            // the map's own 18.2 to 18:15 as it showed it, changing the map by opening the dialog.
+            // The box takes 21:30 as well as 21.5.)
+            let slider = egui::Slider::new(&mut h, 0.0..=24.0).step_by(0.25).clamping(egui::SliderClamping::Edits).custom_formatter(|v, _| crate::photo::clock(v as f32)).custom_parser(hours_typed);
+            if w::value_slider(ui, slider, 72.0).changed() {
+                p.time = Some(MapTime::Hours(h));
+            }
+        });
+    }
+}
+
+/// An hour typed into the map's time box: 21:30 as the box shows it, or 21.5.
+pub(super) fn hours_typed(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.split_once(':') {
+        Some((h, m)) => {
+            let (h, m) = (h.trim().parse::<u32>().ok()?, m.trim().parse::<u32>().ok()?);
+            (h <= 24 && m < 60).then(|| f64::from(h) + f64::from(m) / 60.0)
+        }
+        None => text.parse::<f64>().ok(),
+    }
 }
 
 /// Two settings side by side, row by row, a gutter between them.

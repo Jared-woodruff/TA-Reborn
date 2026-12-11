@@ -3,7 +3,8 @@
 //!
 //! A unit seen is its strategic icon, as the battlefield shows it far out (`strategic::icon_of`:
 //! the Commander a star, buildings squares, factories hollow, armed ones hexagons, land units
-//! circles, constructors hollow, aircraft triangles, ships and hovercraft diamonds); a contact on
+//! circles, constructors hollow, aircraft triangles, ships and hovercraft diamonds, or the shape a
+//! mod's `IconType` chooses: a cross, a chevron, an octagon, a bar among them); a contact on
 //! radar a ring round a dot, never a kind. Each shape is white inside a dark rim in the atlas and
 //! tinted with its owner's colour as it is laid, so that a pale colour keeps its edge on pale
 //! ground, and thousands of marks are one mesh.
@@ -54,38 +55,29 @@ pub(crate) enum Sprite {
     Remembered,
 }
 
-/// Sprites in the atlas (a column each): the nine icons, then the rest.
-const SPRITES: usize = 13;
+/// The icons' columns in the atlas (an icon's is its shape's number), the rest's after them.
+const ICONS: usize = IconShape::ALL.len();
+/// Sprites in the atlas (a column each): the icons, then the rest.
+const SPRITES: usize = ICONS + 4;
 
 impl Sprite {
     fn column(self) -> usize {
         match self {
             Sprite::Icon(shape) => shape as usize,
-            Sprite::Contact => 9,
-            Sprite::Metal => 10,
-            Sprite::Wreck => 11,
-            Sprite::Remembered => 12,
+            Sprite::Contact => ICONS,
+            Sprite::Metal => ICONS + 1,
+            Sprite::Wreck => ICONS + 2,
+            Sprite::Remembered => ICONS + 3,
         }
     }
 
     fn of_column(column: usize) -> Sprite {
-        const ICONS: [IconShape; 9] = [
-            IconShape::Circle,
-            IconShape::Square,
-            IconShape::Triangle,
-            IconShape::Diamond,
-            IconShape::Star,
-            IconShape::Hexagon,
-            IconShape::Ring,
-            IconShape::HollowSquare,
-            IconShape::HollowCircle,
-        ];
-        match column {
-            9 => Sprite::Contact,
-            10 => Sprite::Metal,
-            11 => Sprite::Wreck,
-            12 => Sprite::Remembered,
-            c => Sprite::Icon(ICONS[c.min(8)]),
+        match column.checked_sub(ICONS) {
+            None => Sprite::Icon(IconShape::ALL[column]),
+            Some(0) => Sprite::Contact,
+            Some(1) => Sprite::Metal,
+            Some(2) => Sprite::Wreck,
+            Some(_) => Sprite::Remembered,
         }
     }
 
@@ -104,6 +96,10 @@ impl Sprite {
             Sprite::Icon(IconShape::Ring) => (length(p) - 0.84).abs() - 0.1,
             Sprite::Icon(IconShape::HollowSquare) => ((sd_box(p, 0.6) - 0.1).abs() - 0.13).min(length(p) - 0.2),
             Sprite::Icon(IconShape::HollowCircle) => ((length(p) - 0.72).abs() - 0.15).min(length(p) - 0.2),
+            Sprite::Icon(IconShape::Cross) => sd_rect(p, [0.86, 0.27]).min(sd_rect(p, [0.27, 0.86])) - 0.05,
+            Sprite::Icon(IconShape::Chevron) => sd_segment([up[0].abs(), up[1]], [0.0, 0.36], [0.6, -0.39]) - 0.28,
+            Sprite::Icon(IconShape::Octagon) => sd_octagon(p, 0.8),
+            Sprite::Icon(IconShape::Bar) => sd_rect(p, [0.84, 0.28]) - 0.08,
             Sprite::Icon(IconShape::Circle) => length(p) - 0.8,
             Sprite::Contact => ((length(p) - 0.76).abs() - 0.11).min(length(p) - 0.24),
             Sprite::Metal => (length(p) - 0.74).abs() - 0.14,
@@ -142,6 +138,25 @@ fn sd_hexagon(p: [f32; 2], r: f32) -> f32 {
     let mut q = [p[0].abs(), p[1].abs()];
     let d = 2.0 * (k[0] * q[0] + k[1] * q[1]).min(0.0);
     q = [q[0] - d * k[0], q[1] - d * k[1]];
+    q = [q[0] - q[0].clamp(-k[2] * r, k[2] * r), q[1] - r];
+    q[0].hypot(q[1]) * q[1].signum()
+}
+
+/// A regular octagon, `r` the distance to its sides (Inigo Quilez's).
+/// Distance to the segment from `a` to `b`.
+fn sd_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (pa, ba) = ([p[0] - a[0], p[1] - a[1]], [b[0] - a[0], b[1] - a[1]]);
+    let h = ((pa[0] * ba[0] + pa[1] * ba[1]) / (ba[0] * ba[0] + ba[1] * ba[1])).clamp(0.0, 1.0);
+    (pa[0] - ba[0] * h).hypot(pa[1] - ba[1] * h)
+}
+
+fn sd_octagon(p: [f32; 2], r: f32) -> f32 {
+    let k = [-0.923_879_5f32, 0.382_683_43, 0.414_213_57];
+    let mut q = [p[0].abs(), p[1].abs()];
+    let d = 2.0 * (k[0] * q[0] + k[1] * q[1]).min(0.0);
+    q = [q[0] - d * k[0], q[1] - d * k[1]];
+    let d = 2.0 * (-k[0] * q[0] + k[1] * q[1]).min(0.0);
+    q = [q[0] + d * k[0], q[1] - d * k[1]];
     q = [q[0] - q[0].clamp(-k[2] * r, k[2] * r), q[1] - r];
     q[0].hypot(q[1]) * q[1].signum()
 }

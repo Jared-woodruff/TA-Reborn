@@ -21,10 +21,12 @@ use super::{EffectSound, Effects, Particle};
 pub struct WeatherState {
     weather: Weather,
     rain_phase: f32,
+    steady_rain: bool,
     wetness: Option<f32>,
 }
 
-/// Weather drawn over a world, chosen from the map's planet.
+/// Weather drawn over a world, chosen from the map's planet (or the world it is drawn as, and its
+/// own weather: [`Effects::draw_as`], [`Effects::map_weather`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Weather {
     #[default]
@@ -228,6 +230,9 @@ pub struct Ambient {
     pub(super) foot_sprites: Vec<(f32, bool, SpriteId)>,
     /// Where in the cycle of showers the world starts (0..1, from the game seed).
     pub(super) rain_phase: f32,
+    /// Whether it rains the whole battle, heavier as a shower would come (a map's
+    /// `rebornweather=rain`), rather than in showers.
+    pub(super) steady_rain: bool,
     /// The next lightning strike (game time), and the bolt on screen: its points and when
     /// it struck.
     pub(super) next_bolt: f32,
@@ -244,6 +249,34 @@ pub struct Ambient {
 }
 
 impl Ambient {
+    /// How hard it rains at game time `now` (see [`Effects::rain_strength`]).
+    fn rain_strength(&self, now: f32) -> f32 {
+        if self.weather != Weather::Rain {
+            return 0.0;
+        }
+        let t = (now + self.rain_phase * SHOWER_EVERY).rem_euclid(SHOWER_EVERY);
+        let start = SHOWER_EVERY - SHOWER_LENGTH;
+        let shower = ((t - start) / SHOWER_RAMP).min((SHOWER_EVERY - t) / SHOWER_RAMP).clamp(0.0, 1.0);
+        if self.steady_rain { STEADY_LIGHT + (STEADY_HEAVY - STEADY_LIGHT) * shower } else { shower }
+    }
+
+    /// A map's own weather in place of its world's (see [`Effects::map_weather`]).
+    fn map_weather(&mut self, weather: ta_data::map::MapWeather) {
+        use ta_data::map::MapWeather;
+        match weather {
+            MapWeather::Clear => {
+                if matches!(self.weather, Weather::Rain | Weather::Snow) {
+                    self.weather = Weather::None;
+                }
+            }
+            MapWeather::Showers => self.weather = Weather::Rain,
+            MapWeather::Rain => {
+                self.weather = Weather::Rain;
+                self.steady_rain = true;
+            }
+        }
+    }
+
     /// Forgets the tread marks, wakes, the weather in the air and lightning (see
     /// `Effects::clear_battle`): a battle sought back has its clock behind theirs.
     pub(super) fn clear_marks(&mut self) {
@@ -288,6 +321,9 @@ fn weather_area(focus: Option<Vec2>, lo: Vec2, hi: Vec2) -> (Vec2, Vec2) {
 const SHOWER_EVERY: f32 = 260.0;
 const SHOWER_LENGTH: f32 = 110.0;
 const SHOWER_RAMP: f32 = 20.0;
+/// Steady rain's strength between showers, and in one (lightning strikes over 0.6).
+const STEADY_LIGHT: f32 = 0.35;
+const STEADY_HEAVY: f32 = 0.85;
 /// How long a lightning bolt stays on screen.
 const BOLT_TIME: f32 = 0.3;
 const TRACKS_MAX: usize = 12_000;
@@ -567,6 +603,7 @@ impl Effects {
     pub fn set_world(&mut self, planet: &str, seed: u64) {
         self.ambient.weather = Weather::for_planet(planet);
         self.ambient.dust = dust_for_planet(planet);
+        self.ambient.steady_rain = false;
         self.lava_world = self.ambient.weather == Weather::Embers;
         let a = (seed % 6283) as f32 / 1000.0;
         self.ambient.wind_dir = Vec2::new(a.cos(), a.sin());
@@ -576,6 +613,22 @@ impl Effects {
         if let Some(v) = std::env::var_os("TA_RAIN") {
             self.ambient.rain_phase = if v == "0" { 0.0 } else { 0.7 };
         }
+    }
+
+    /// A map drawn as another world than its planet (its `rebornworld`): that world's weather and
+    /// the dust its ground raises. What bursts from its sea stays its planet's (lava on a lava
+    /// world's: the sea is the planet's, as its OTA's `lavaworld` says).
+    pub fn draw_as(&mut self, world: &str) {
+        self.ambient.weather = Weather::for_planet(world);
+        self.ambient.dust = dust_for_planet(world);
+    }
+
+    /// A map's own weather (its `rebornweather`) in place of its world's: clear (no showers, no
+    /// snow; a world's embers, dust, spores and glitter are its own and stay), showers on any
+    /// world, or rain the whole battle. On the game clock, as the world's own, so a replay sees
+    /// the same.
+    pub fn map_weather(&mut self, weather: ta_data::map::MapWeather) {
+        self.ambient.map_weather(weather);
     }
 
     /// A scene of the menu's film from game time `now` on (its scenes start at any time in its
@@ -592,12 +645,13 @@ impl Effects {
     /// The weather as it is (its kind, where its showers are, how wet the ground is), to be put
     /// back with [`Effects::set_weather_state`] (photo mode's).
     pub fn weather_state(&self) -> WeatherState {
-        WeatherState { weather: self.ambient.weather, rain_phase: self.ambient.rain_phase, wetness: self.ambient.wetness }
+        WeatherState { weather: self.ambient.weather, rain_phase: self.ambient.rain_phase, steady_rain: self.ambient.steady_rain, wetness: self.ambient.wetness }
     }
 
     pub fn set_weather_state(&mut self, state: WeatherState) {
         self.ambient.weather = state.weather;
         self.ambient.rain_phase = state.rain_phase;
+        self.ambient.steady_rain = state.steady_rain;
         self.ambient.wetness = state.wetness;
     }
 
@@ -634,12 +688,14 @@ impl Effects {
         }
     }
 
-    /// Staged scenes: in the middle of a shower from the start, on any world (`on`), or in dry
-    /// weather, a couple of minutes before the first.
+    /// Staged scenes and scenarios: in the middle of a shower from the start, on any world (`on`),
+    /// or in dry weather, a couple of minutes before the first; in showers either way, whatever
+    /// the map's own weather.
     pub fn set_rain(&mut self, on: bool) {
         if on {
             self.ambient.weather = Weather::Rain;
         }
+        self.ambient.steady_rain = false;
         self.ambient.rain_phase = if on { 0.7 } else { 0.0 };
     }
 
@@ -900,14 +956,10 @@ impl Effects {
     }
 
     /// How hard it rains at game time `now` (0..1): a shower of a couple of minutes every few
-    /// minutes, from the game clock, so a replay sees the same weather.
+    /// minutes, from the game clock, so a replay sees the same weather; steady rain all the time,
+    /// heavier as a shower would come.
     pub(super) fn rain_strength(&self, now: f32) -> f32 {
-        if self.ambient.weather != Weather::Rain {
-            return 0.0;
-        }
-        let t = (now + self.ambient.rain_phase * SHOWER_EVERY).rem_euclid(SHOWER_EVERY);
-        let start = SHOWER_EVERY - SHOWER_LENGTH;
-        ((t - start) / SHOWER_RAMP).min((SHOWER_EVERY - t) / SHOWER_RAMP).clamp(0.0, 1.0)
+        self.ambient.rain_strength(now)
     }
 
     /// Rain over the view, `dt` seconds' worth of GPU particles: streaks falling on the wind,
@@ -1326,6 +1378,34 @@ mod visual_tests {
         ambient.clear_marks();
         assert!(ambient.motes.is_empty());
         assert_eq!(ambient.next_bolt, 0.0, "the next strike not held off until the clock is back there");
+    }
+
+    /// A map's own weather takes its world's place: clear stops the showers and the snow (not a
+    /// world's own embers or dust), showers come and go on any world, and rain falls the whole
+    /// battle, as hard as a shower at times (lightning then), never stopping.
+    #[test]
+    fn a_maps_own_weather_takes_its_worlds_place() {
+        use ta_data::map::MapWeather;
+        let weather = |world: &str, map: Option<MapWeather>| {
+            let mut ambient = Ambient { weather: Weather::for_planet(world), ..Default::default() };
+            if let Some(map) = map {
+                ambient.map_weather(map);
+            }
+            ambient
+        };
+        assert_eq!(weather("Green Planet", Some(MapWeather::Clear)).weather, Weather::None);
+        assert_eq!(weather("Ice", Some(MapWeather::Clear)).weather, Weather::None, "no snow");
+        assert_eq!(weather("Lava", Some(MapWeather::Clear)).weather, Weather::Embers, "the lava's embers stay");
+        assert_eq!(weather("Desert", Some(MapWeather::Clear)).weather, Weather::Dust);
+        let showers = weather("Metal", Some(MapWeather::Showers));
+        assert_eq!(showers.weather, Weather::Rain, "showers on a world that has none");
+        let strengths = |a: &Ambient| (0..2600).map(|s| a.rain_strength(s as f32 * 0.5)).collect::<Vec<f32>>();
+        let own = strengths(&weather("Green Planet", None));
+        assert_eq!(strengths(&showers), own, "the world's own showers' clock");
+        assert!(own.iter().any(|&s| s == 0.0) && own.iter().any(|&s| s == 1.0));
+        let steady = strengths(&weather("Desert", Some(MapWeather::Rain)));
+        assert!(steady.iter().all(|&s| s >= STEADY_LIGHT), "it never stops");
+        assert!(steady.iter().any(|&s| s > 0.6) && steady.iter().any(|&s| s < 0.6), "lightning in the heaviest spells alone");
     }
 
     /// A footprint picture's opacity at texel (`x`, `y`).

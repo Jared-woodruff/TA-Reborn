@@ -132,7 +132,8 @@ pub struct Scenario {
     /// round: 30.5 is half past six the next morning).
     #[serde(default)]
     pub time: Option<crate::stage::Hours>,
-    /// Rain from the start (`false`: dry weather); else the world's own.
+    /// Rain from the start (`false`: dry weather), over the map's own weather; else the map's
+    /// own, or its world's.
     #[serde(default)]
     pub rain: Option<bool>,
     /// Transmissions at their times.

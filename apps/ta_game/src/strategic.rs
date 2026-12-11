@@ -3,7 +3,8 @@
 //! pulls back. The shape says what it is: the Commander a star; buildings squares (factories
 //! hollow, armed ones hexagons); land units circles (constructors hollow); aircraft
 //! triangles; ships and hovercraft diamonds. Bigger, costlier units get bigger icons, and the
-//! selection wears white rings.
+//! selection wears white rings. A mod's unit may choose its own (`IconType`: ta_data's `icon`):
+//! another shape, or its icon larger or smaller.
 
 use glam::{Vec2, Vec3};
 use ta_render::Camera;
@@ -32,8 +33,18 @@ pub fn shown(game: &Game, camera: &Camera, ppp: f32) -> f32 {
     if game.strategic_icons { amount(camera, ppp) } else { 0.0 }
 }
 
-/// A unit type's icon and its size in points.
+/// A unit type's icon and its size in points: the game's own for it ([`own_icon`]), or as its
+/// `IconType` chooses (the shape it names, the size a multiple of the game's own).
 pub fn icon_of(t: &UnitType) -> (IconShape, f32) {
+    let (shape, size) = own_icon(t);
+    match &t.def.icon {
+        Some(icon) => (icon.shape.and_then(IconShape::named).unwrap_or(shape), size * icon.size as f32),
+        None => (shape, size),
+    }
+}
+
+/// The icon the game gives a unit type by what it is, and its size in points by what it costs.
+fn own_icon(t: &UnitType) -> (IconShape, f32) {
     // 0 for the cheapest units, 1 for the costliest (in metal).
     let weight = ((t.cost_metal.to_f32() - 40.0) / 1400.0).clamp(0.0, 1.0).sqrt();
     if t.def.is_commander {
@@ -128,5 +139,41 @@ mod tests {
         // A high-DPI screen: the same size in points.
         camera.zoom = 0.4;
         assert!((amount(&camera, 2.0) - 1.0).abs() < 1e-5);
+    }
+
+    /// Every shape a mod may name (ta_data's list, which the mod check reads) is one the icons
+    /// draw, and the other way round.
+    #[test]
+    fn every_shape_a_mod_names_is_drawn() {
+        for name in ta_data::icon::SHAPES {
+            assert!(IconShape::named(name).is_some(), "{name} is no shape the icons draw");
+        }
+        for shape in IconShape::ALL {
+            assert!(shape.name().is_none_or(|name| ta_data::icon::SHAPES.contains(&name)), "{shape:?} is missing from ta_data's shapes");
+        }
+    }
+
+    /// A unit without an `IconType` keeps the game's own icon; one with keeps its size by what it
+    /// is and costs, its shape and size as its icon type says.
+    #[test]
+    fn a_units_icon_type_chooses_its_shape_and_size() {
+        use ta_data::icon::IconType;
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        let tank = |name: &str, icon: Option<IconType>| ta_data::unit::UnitDef {
+            name: name.into(), max_damage: 100.0, can_move: true, max_velocity: 2.0, acceleration: 0.5, brake_rate: 0.5, turn_rate: 2048.0,
+            footprint_x: 2, footprint_z: 2, max_slope: 90.0, build_cost_metal: 600.0, icon, ..Default::default()
+        };
+        data.units.push(tank("PLAIN", None));
+        data.units.push(tank("GUNNER", Some(IconType { shape: Some("cross"), size: 1.5 })));
+        data.units.push(tank("BIGGER", Some(IconType { shape: None, size: 2.0 })));
+        data.units.push(tank("UNKNOWN", Some(IconType { shape: Some("blob"), size: 1.0 })));
+        let types = ta_sim::UnitTypes::compile(&data, &|_| None);
+        let of = |name: &str| icon_of(types.types.iter().find(|t| t.name == name).unwrap());
+        let (shape, size) = of("PLAIN");
+        assert_eq!(shape, IconShape::Circle, "a tank's own icon");
+        assert!(size > 8.0, "sized by its cost: {size}");
+        assert_eq!(of("GUNNER"), (IconShape::Cross, size * 1.5));
+        assert_eq!(of("BIGGER"), (IconShape::Circle, size * 2.0), "a size alone keeps its shape");
+        assert_eq!(of("UNKNOWN"), (IconShape::Circle, size), "a shape the icons do not draw: its own");
     }
 }

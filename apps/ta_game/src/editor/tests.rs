@@ -416,6 +416,68 @@ fn the_ota_carries_the_properties_and_start_positions() {
     assert_eq!(info.schemas[0].start_positions, vec![(1, 100.0, 200.0), (2, 900.0, 300.0), (3, 500.0, 400.0)]);
 }
 
+/// The properties dialog shows a map's own hour as it is: opening it changes nothing, though
+/// the hour is off the quarter hours a drag keeps to.
+#[test]
+fn the_properties_show_the_maps_own_hour_without_changing_it() {
+    use ta_data::map::{MapTime, MapWeather};
+    let ctx = egui::Context::default();
+    crate::theme::install_compact(&ctx);
+    let mut props = super::doc::MapProps { time: Some(MapTime::Hours(18.2)), weather: Some(MapWeather::Rain), world: Some("Ice"), ..Default::default() };
+    let before = props.clone();
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() }, |ui| {
+            super::ui::atmosphere(ui, &mut props);
+        });
+        output.textures_delta.clear();
+    }
+    assert_eq!(props.time, before.time);
+    assert_eq!((props.weather, props.world), (before.weather, before.world));
+}
+
+/// The map's hour is typed as the box shows it, or as hours; nothing else is taken.
+#[test]
+fn an_hour_is_typed_as_a_clock_or_as_hours() {
+    let typed = super::ui::hours_typed;
+    assert_eq!(typed("21:30"), Some(21.5));
+    assert_eq!(typed(" 06:15 "), Some(6.25));
+    assert_eq!(typed("18.2"), Some(18.2));
+    assert_eq!(typed("24:00"), Some(24.0));
+    assert_eq!(typed("12:75"), None);
+    assert_eq!(typed("25:00"), None);
+    assert_eq!(typed("dusk"), None);
+}
+
+/// The map's time of day, weather and world as drawn are written as TA Reborn's own keys and
+/// read back; set back to none, they are taken out of the OTA the map came with.
+#[test]
+fn the_ota_carries_the_maps_atmosphere_and_takes_it_out() {
+    use ta_data::map::{Atmosphere, MapTime, MapWeather};
+    let mut doc = blank();
+    doc.props.planet = "Green Planet".into();
+    doc.props.time = Some(MapTime::Hours(21.5));
+    doc.props.weather = Some(MapWeather::Rain);
+    doc.props.world = Some("Ice");
+    assert_eq!(doc.props.drawn_as(), "Ice");
+    let written = tdf::parse_bytes(&doc.to_ota().to_bytes());
+    let info = MapInfo::from_ota(&written);
+    assert_eq!(info.atmosphere, Atmosphere { time: Some(MapTime::Hours(21.5)), weather: Some(MapWeather::Rain), world: Some("Ice") });
+    assert_eq!(info.planet, "Green Planet", "the planet stays, for TA's grouping");
+    // (Opened again, as the editor opens a map: its OTA kept, its keys read into the properties.)
+    doc.ota = Some(written);
+    doc.props.time = Some(MapTime::Night);
+    doc.props.weather = None;
+    doc.props.world = None;
+    let text = String::from_utf8_lossy(&doc.to_ota().to_bytes()).to_ascii_lowercase();
+    assert!(text.contains("reborntime=night;"), "{text}");
+    assert!(!text.contains("rebornweather") && !text.contains("rebornworld"), "none set: taken out");
+    assert_eq!(doc.props.drawn_as(), "Green Planet");
+    // (A map naming TA's own light, `day`, shows it as TA's day, as one naming none.)
+    let day = MapInfo::from_ota(&tdf::parse_bytes(b"[GlobalHeader]{planet=Green Planet;reborntime=day;}"));
+    assert_eq!(day.atmosphere.time, Some(MapTime::Day));
+    assert_eq!(super::doc::MapProps::from_info(&day).time, None);
+}
+
 #[test]
 fn map_names_become_safe_file_names_and_mod_ids() {
     assert_eq!(save::file_stem("  Isle: of \"Doom\"? . "), "Isle of Doom");

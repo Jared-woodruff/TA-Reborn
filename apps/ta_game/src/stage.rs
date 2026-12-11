@@ -21,7 +21,8 @@
 //! ```toml
 //! map = "The Desert Triad"   # the map, by name or title (`--map` wins)
 //! time = 17.4                # the time of day in hours, as TA_TIME: 0 night, 6.4 dawn,
-//!                            #   12 TA's own light, 17.75 dusk (default: the settings'); or keys
+//!                            #   12 TA's own light, 17.75 dusk (default: the settings', the map's
+//!                            #   own at TA's day, as in a battle); or keys
 //!                            #   of [seconds, hours] eased between, the sky, the sun and moon,
 //!                            #   the stars, the light and the units' lights following:
 //!                            #   time = [[0, 4.7], [1, 4.7], [5, 6.6], [6, 8.5]] runs night to
@@ -30,7 +31,7 @@
 //!                            #   above the horizon (default: 42 high in TA's north-west); it
 //!                            #   lights the night from there
 //! rain = true                # in the middle of a shower on any world (false: dry weather;
-//!                            #   unset: the world's own)
+//!                            #   unset: the map's own, else its world's)
 //! reveal = true              # no fog of war: everything is seen, by everyone (default true)
 //! hud = false                # the battle's interface, as player 0's (default false)
 //! icons = false              # strategic icons when far out (default false)
