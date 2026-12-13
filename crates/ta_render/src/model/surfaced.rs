@@ -770,7 +770,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run with --ignored"]
     fn paint_is_made_on_workers_and_let_go() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
         let features = adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_features: features, ..Default::default() })).expect("GPU device");
@@ -846,7 +846,7 @@ mod tests {
     /// read back.
     fn run_fixture(label: &str, source: String, cases: &[u8], count: u32, rows: u64) -> Vec<[f32; 4]> {
         use crate::gpu::CheckedBufferInit;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device");
         let input = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: cases, usage: wgpu::BufferUsages::STORAGE });

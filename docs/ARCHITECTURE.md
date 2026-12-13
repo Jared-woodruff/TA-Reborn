@@ -1001,6 +1001,14 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   threads of their own, side by side (`util::side_by_side`; FXC is a function keeping nothing
   between calls, while DXC is one compiler object wgpu shares, so never with DXC;
   `TA_PIPELINES_ONE_BY_ONE=1` turns it off).
+* **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
+  alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
+  `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
+  an instance without them, and opens that one alone. A backend's debug layer, once on, is on
+  for the whole process: wgpu's Direct3D 12 backend turned it on even when the adapter came
+  from Vulkan, and with it on beside NVIDIA's Vulkan device the game's native tests (hidden
+  windows, never drawn on) ended with exit code 2173 as their renderers were dropped. Release
+  builds have no debug layers and open every backend, as before.
 * **naga, patched** (`third_party/naga`, in place of the crates.io copy through the root
   `Cargo.toml`'s `[patch.crates-io]`): wgpu 30's shader translator writes the `SampleMask`
   built-in as a scalar in SPIR-V, where Vulkan requires an array of 32-bit integers

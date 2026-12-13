@@ -176,6 +176,55 @@ pub(crate) fn backend_options() -> wgpu::BackendOptions {
     options
 }
 
+/// The flags that turn backends' debug layers on: the build's in debug builds and the tests,
+/// `WGPU_VALIDATION=1`'s in any.
+const DEBUG_LAYERS: wgpu::InstanceFlags = wgpu::InstanceFlags::VALIDATION.union(wgpu::InstanceFlags::GPU_BASED_VALIDATION);
+
+/// A wgpu instance as the game opens one: the backends `WGPU_BACKEND` names, else the native
+/// ones; the build's flags and the environment's; the game's shader compiler; `budget`, the share
+/// of the card's memory it may take (see [`Gpu::new`]). With debug layers on, only the backend the
+/// adapter will come from is opened, chosen first on an instance without them as the caller will
+/// ask for the adapter (`power`, to draw on `window`): a backend's debug layer, once on, is on for
+/// the whole process, and Direct3D 12's, on beside a Vulkan device (NVIDIA's driver), ended the
+/// game's native tests with exit code 2173 as their renderers were dropped.
+pub(crate) fn open_instance(window: Option<&Arc<dyn wgpu::DisplayAndWindowHandle>>, power: wgpu::PowerPreference, budget: Option<u8>) -> wgpu::Instance {
+    let backends = wgpu::Backends::from_env().unwrap_or_else(native_backends);
+    let flags = wgpu::InstanceFlags::from_build_config().with_env();
+    let backends = if chosen_first(backends, flags) { backend_of_adapter(backends, choosing_flags(flags), window, power) } else { backends };
+    instance_of(backends, flags, budget)
+}
+
+/// The flags the backend is chosen with: `flags` without the debug layers or the debug names (on
+/// Vulkan the names' messenger logs the loader's notes, which the instance kept logs as well).
+fn choosing_flags(flags: wgpu::InstanceFlags) -> wgpu::InstanceFlags {
+    flags - DEBUG_LAYERS - wgpu::InstanceFlags::DEBUG
+}
+
+/// Whether the backend is chosen before the instance opens: with debug layers on and more than
+/// one backend to choose from.
+fn chosen_first(backends: wgpu::Backends, flags: wgpu::InstanceFlags) -> bool {
+    flags.intersects(DEBUG_LAYERS) && backends.bits().count_ones() > 1
+}
+
+fn instance_of(backends: wgpu::Backends, flags: wgpu::InstanceFlags, budget: Option<u8>) -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        flags,
+        backend_options: backend_options(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds { for_resource_creation: budget, for_device_loss: None },
+        display: None,
+    })
+}
+
+/// Of `backends`, the one the adapter comes from on an instance opened with `flags` (all of them
+/// when none offers one: the instance then fails as it would have).
+fn backend_of_adapter(backends: wgpu::Backends, flags: wgpu::InstanceFlags, window: Option<&Arc<dyn wgpu::DisplayAndWindowHandle>>, power: wgpu::PowerPreference) -> wgpu::Backends {
+    let probe = instance_of(backends, flags, None);
+    let surface = window.and_then(|window| probe.create_surface(window.clone()).ok());
+    let options = wgpu::RequestAdapterOptions { power_preference: power, compatible_surface: surface.as_ref(), force_fallback_adapter: false, apply_limit_buckets: false };
+    pollster::block_on(probe.request_adapter(&options)).map_or(backends, |adapter| adapter.get_info().backend.into())
+}
+
 /// A window's swapchain format, from those its surface offers in the driver's order: the first
 /// plain one with an sRGB twin (`Bgra8Unorm`, `Rgba8Unorm`), the battlefield drawn through its
 /// sRGB view (the card encoding its linear light) and the interface into it as it is (egui
@@ -271,17 +320,10 @@ impl Gpu {
         // the memory the system gives it, as a full card does; for trying the game short of memory.
         // Without it the system lends the card ordinary memory when its own runs out, slowly.)
         let budget = std::env::var("TA_GPU_BUDGET").ok().and_then(|v| v.parse::<u8>().ok());
-        let backend_options = backend_options();
-        let dx12_fxc = dx12_compiles_with_fxc(&backend_options.dx12.shader_compiler);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or_else(native_backends),
-            flags: wgpu::InstanceFlags::from_build_config().with_env(),
-            backend_options,
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds { for_resource_creation: budget, for_device_loss: None },
-            display: None,
-        });
+        let dx12_fxc = dx12_compiles_with_fxc(&backend_options().dx12.shader_compiler);
         // (The window kept: a surface lost is made again from it.)
         let window: Arc<dyn wgpu::DisplayAndWindowHandle> = Arc::new(window);
+        let instance = open_instance(Some(&window), wgpu::PowerPreference::HighPerformance, budget);
         let surface = instance.create_surface(window.clone()).context("creating window surface")?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -520,6 +562,23 @@ mod tests {
         assert!(dx12_compiles_with_fxc(&dx12_compiler(None)));
     }
 
+    /// The backend is chosen before the instance opens when, and only when, debug layers are on
+    /// and there is more than one backend: Direct3D 12's debug layer is never on beside a device of
+    /// another backend (the native tests' exit code 2173), and a release build opens them all.
+    #[test]
+    fn debug_layers_open_on_the_backend_drawn_with_alone() {
+        use wgpu::{Backends, InstanceFlags};
+        let both = Backends::DX12 | Backends::VULKAN;
+        assert!(chosen_first(both, InstanceFlags::debugging()));
+        assert!(chosen_first(native_backends(), InstanceFlags::debugging()));
+        assert!(chosen_first(both, InstanceFlags::GPU_BASED_VALIDATION));
+        assert!(!chosen_first(both, InstanceFlags::empty()), "a release build opens them all, as it did");
+        assert!(!chosen_first(both, InstanceFlags::DEBUG), "labels and names alone turn no debug layer on");
+        assert!(!chosen_first(Backends::VULKAN, InstanceFlags::debugging()), "one backend: nothing to choose");
+        assert!(!choosing_flags(InstanceFlags::all()).intersects(DEBUG_LAYERS | InstanceFlags::DEBUG), "chosen without them");
+        assert!(choosing_flags(InstanceFlags::all()).contains(InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER), "what bears on the adapters offered is kept");
+    }
+
     /// The card's refusals of memory reported outside an error scope are counted (a battlefield's
     /// loading fails cleanly on them), its other errors not.
     #[test]
@@ -538,13 +597,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run with --ignored"]
     fn a_buffer_the_card_cannot_make_is_no_crash() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or_else(native_backends),
-            flags: wgpu::InstanceFlags::from_build_config().with_env(),
-            backend_options: crate::gpu::backend_options(),
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-            display: None,
-        });
+        let instance = open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device");
         // Larger than the device makes buffers: invalid from the start, as one refused for want of
@@ -570,13 +623,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run with --ignored"]
     fn a_card_with_room_can_allocate() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or_else(native_backends),
-            flags: wgpu::InstanceFlags::from_build_config().with_env(),
-            backend_options: crate::gpu::backend_options(),
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-            display: None,
-        });
+        let instance = open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
         let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device");
         assert!(can_allocate(&device));

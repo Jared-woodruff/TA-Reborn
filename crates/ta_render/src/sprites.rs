@@ -969,7 +969,7 @@ fn check() {{
             section("fn billboard_vertex", "@vertex"),
             section("fn hd_sprite", "// Opaque-ish")
         );
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let module = crate::util::shader_standalone(&device, "sprite regression", &shader);
