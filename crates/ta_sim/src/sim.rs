@@ -6205,6 +6205,20 @@ impl Sim {
         self.world.placement_error(t, self.move_specs[type_id].max_slope.max(t.def.max_slope as i32), origin)
     }
 
+    /// Why a building of `type_id` could not stand at `pos` once the building `gone` is taken
+    /// down, or `None` if it could: [`Sim::placement_error`] with that building's cells free (an
+    /// extractor replaced with a better one, whose footprint may be larger). A unit no longer there
+    /// frees nothing.
+    pub fn placement_error_without(&self, type_id: usize, pos: FxVec3, gone: UnitId) -> Option<crate::world::PlacementError> {
+        let t = self.types.get(type_id);
+        let origin = World::footprint_origin(World::pos_to_anchor(pos, t.footprint), t.footprint);
+        let slope = self.move_specs[type_id].max_slope.max(t.def.max_slope as i32);
+        match self.unit(gone) {
+            Some(_) => self.world.placement_error_without(t, slope, origin, gone.slot),
+            None => self.world.placement_error(t, slope, origin),
+        }
+    }
+
     /// Which cells of the footprint of a building of `type_id` centred at `pos` it may have under
     /// it, row by row from its north-west corner (a building being placed shows them, green and
     /// red): those taken, off the map, too steep, too deep or dry where it needs water may not;

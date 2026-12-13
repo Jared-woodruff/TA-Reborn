@@ -60,7 +60,7 @@ pub fn label(duty: Duty) -> &'static str {
 /// What a duty does, in a line.
 pub fn blurb(duty: Duty) -> &'static str {
     match duty {
-        Duty::Economy => n("Builds metal extractors on free metal, power plants when power runs short (wind where it pays), and metal makers when there is power to spare."),
+        Duty::Economy => n("Builds metal extractors on free metal, power plants when power runs short (wind where it pays), and metal makers when there is power to spare. Advanced constructors also replace extractors with better ones."),
         Duty::Repair => n("Mends the most damaged buildings and units near the base, and finishes unfinished buildings."),
         Duty::Reclaim => n("Reclaims wrecks, then rocks and trees near the base, for their metal and energy."),
         Duty::Defence => n("Builds towers where the base faces the enemy, and anti-aircraft when planes show up."),
@@ -266,7 +266,8 @@ impl Game {
         }
         let Some(officer) = self.duty.as_mut().filter(|o| !o.is_empty()) else { return };
         let orders = officer.think(&self.sim);
-        // (What the officer did on its own, that the player is told: the Commander handed back.)
+        // (What the officer did on its own, that the player is told: the Commander handed back, a
+        // constructor with nothing to do, an extractor replaced.)
         for event in officer.take_events() {
             log::debug!("duty officer: {event:?}");
             match event {
@@ -276,6 +277,14 @@ impl Game {
                     let text = tf("{duty} · {line}", &[("duty", &t(label(duty))), ("line", &idle_words(why))]);
                     let at = self.sim.unit(unit).map(|u| super::Link::Place(glam::Vec3::from_array(u.pos.to_f32())));
                     super::post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 6.0, super::Tone::Note, at, crate::battle_history::Topic::General);
+                }
+                // (An extractor of the player's about to be reclaimed for a better one: no surprise,
+                // and a click looks at it.)
+                DutyEvent::Upgrade { from, to, at, .. } => {
+                    let (old, new) = (crate::chat::unit_label(&self.sim, from), crate::chat::unit_label(&self.sim, to));
+                    let text = tf("{duty} · Replacing {old} with {new}", &[("duty", &t(label(Duty::Economy))), ("old", &old), ("new", &new)]);
+                    let at = Some(super::Link::Place(glam::Vec3::from_array(at.to_f32())));
+                    super::post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 6.0, super::Tone::Note, at, crate::battle_history::Topic::Economy);
                 }
             }
         }

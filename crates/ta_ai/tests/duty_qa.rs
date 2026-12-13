@@ -389,10 +389,10 @@ fn every_duty_keeps_order_on_islands_and_at_sea() {
 }
 
 /// An advanced constructor on the economy duty builds its costly mines (a moho costs 1,500 metal)
-/// on free metal once the metal income can pay for them, and stays its hand before. It never takes
-/// one of our extractors apart to put a better one in its place: the duty is kept plain.
+/// on free metal once the metal income can pay for them, and stays its hand before. While free metal
+/// is left in its reach it takes none of our extractors apart to put a better one in its place.
 #[test]
-fn an_advanced_constructor_mines_free_metal_once_the_income_can_pay_and_replaces_nothing() {
+fn an_advanced_constructor_mines_free_metal_once_the_income_can_pay() {
     for (mines, expect) in [(4, false), (12, true)] {
         let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
         scene.sim.players[0].economy.metal = Fx::from_int(900);
@@ -417,9 +417,61 @@ fn an_advanced_constructor_mines_free_metal_once_the_income_can_pay_and_replaces
         println!("{mines} extractors: moho orders at {:?}", mohos.iter().map(|p| (p.x.to_int(), p.z.to_int())).collect::<Vec<_>>());
         assert_eq!(!mohos.is_empty(), expect, "{mines} extractors");
         assert!(mohos.iter().all(|&p| ours.iter().all(|&d| px(p, d) > 48)), "a moho only where no extractor of ours stands");
-        assert!(!a.ordered.iter().any(|(_, c)| matches!(c, Command::Order { order: Order::ReclaimUnit(id), .. } if extractors.contains(id))), "no extractor taken apart");
+        assert!(!a.ordered.iter().any(|(_, c)| matches!(c, Command::Order { order: Order::ReclaimUnit(id), .. } if extractors.contains(id))), "no extractor taken apart while free metal is left");
         assert!(extractors.iter().all(|&id| scene.sim.unit(id).is_some_and(|u| !u.dead)), "every extractor still standing");
     }
+}
+
+/// With the free metal in its reach taken, an advanced constructor on the economy duty puts moho
+/// mines in place of our extractors once the income can pay (a player asked for the base's mines to
+/// be brought up to date by the new constructors): each old one reclaimed for its metal and never
+/// blown up, the moho built on its deposit, the player told of each, and the others left standing.
+#[test]
+fn an_advanced_constructor_replaces_our_extractors_once_the_free_metal_is_taken() {
+    let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
+    let ours: Vec<(FxVec3, UnitId)> = deposits_near(&scene, 2600).into_iter().map(|d| (d, scene.spawn_at("ARMMEX", 0, d))).collect();
+    for k in 0..8 {
+        scene.spawn("ARMSOLAR", -140 - 70 * (k % 4), 250 + 90 * (k / 4));
+    }
+    scene.sim.players[0].economy.metal = Fx::from_int(2000);
+    scene.sim.players[0].economy.energy = Fx::from_int(5000);
+    serve(&mut scene, "ARMACK", Duty::Economy, 0);
+    let a = audit(&mut scene, 6 * 60, &[]);
+    let told: Vec<FxVec3> = scene.officer.take_events().into_iter().filter_map(|e| if let DutyEvent::Upgrade { at, .. } = e { Some(at) } else { None }).collect();
+    let reclaimed: Vec<(u64, FxVec3)> = a
+        .ordered
+        .iter()
+        .filter_map(|(tick, c)| match c {
+            Command::Order { order: Order::ReclaimUnit(id), .. } => ours.iter().find(|(_, x)| x == id).map(|(d, _)| (*tick, *d)),
+            _ => None,
+        })
+        .collect();
+    let moho = scene.type_id("ARMMOHO");
+    let built: Vec<(u64, FxVec3)> = a
+        .ordered
+        .iter()
+        .filter_map(|(tick, c)| match c {
+            Command::Order { order: Order::Build { type_id, pos }, .. } if *type_id == moho => Some((*tick, *pos)),
+            _ => None,
+        })
+        .collect();
+    let at = |p: &FxVec3| (p.x.to_int(), p.z.to_int());
+    println!("{} extractors, {} metal a second; told of {:?}; reclaimed {:?}; mohos ordered {:?}", ours.len(), scene.sim.players[0].economy.metal_income.to_int(), told.iter().map(at).collect::<Vec<_>>(), reclaimed.iter().map(|(t, p)| (t, at(p))).collect::<Vec<_>>(), built.iter().map(|(t, p)| (t, at(p))).collect::<Vec<_>>());
+    a.report("replacing extractors");
+    assert!(!reclaimed.is_empty(), "an extractor of ours replaced");
+    assert!(!a.ordered.iter().any(|(_, c)| matches!(c, Command::SelfDestruct { .. })), "never blown up");
+    for (tick, deposit) in &reclaimed {
+        assert!(told.contains(deposit), "the player told of it");
+        assert!(built.iter().any(|(t, p)| t > tick && px(*p, *deposit) <= 48), "a moho ordered on its deposit after it was reclaimed");
+    }
+    let mohos: Vec<FxVec3> = scene.sim.units().filter(|u| u.owner == 0 && !u.dead && u.type_id == moho && u.is_complete()).map(|u| u.pos).collect();
+    assert!(reclaimed.iter().any(|(_, d)| mohos.iter().any(|m| px(*m, *d) <= 48)), "a moho standing where an extractor stood: {:?}", mohos.iter().map(at).collect::<Vec<_>>());
+    for (deposit, id) in &ours {
+        if !reclaimed.iter().any(|(_, d)| d == deposit) {
+            assert!(scene.sim.unit(*id).is_some_and(|u| !u.dead), "the others left standing");
+        }
+    }
+    assert!(a.spam.is_empty() && a.conflicts.is_empty(), "{:?} {:?}", a.spam, a.conflicts);
 }
 
 /// With the stores empty and next to nothing coming in, the economy duty starts with what makes

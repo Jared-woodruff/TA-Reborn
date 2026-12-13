@@ -22,16 +22,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+use super::economy::UPGRADE_INCOME;
 
 /// What a constructor on duty does by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Duty {
     /// Metal extractors on free deposits, power plants when power runs short (solar collectors,
     /// wind generators where the wind pays better, tidal generators at sea; an advanced
-    /// constructor's big plant), metal makers when there is power to spare, and buildings of those
-    /// kinds left unfinished near it; nothing else (kept plain, so that it can be counted on: no
-    /// storage, geothermal plants, upgrades, reclaiming or help at the factories). Never
-    /// factories, defences or strategic buildings.
+    /// constructor's big plant), an advanced constructor's better extractors in place of the
+    /// player's small ones once the free metal in reach is taken and the income can pay (each old
+    /// one reclaimed for its metal, never blown up; the player told of each), metal makers when
+    /// there is power to spare, and buildings of those kinds left unfinished near it; nothing else
+    /// (kept plain, so that it can be counted on: no storage, geothermal plants, reclaiming or help
+    /// at the factories). Never factories, defences or strategic buildings.
     Economy,
     /// Mends the most damaged buildings and units near the base; otherwise finishes what is
     /// unfinished and helps the factories.
@@ -118,8 +121,9 @@ const HELPER_LOOK: u64 = 4;
 const IDLE_NOTICE: u64 = 20 * SECOND;
 /// The same notice (a duty and a reason) is not given again within this long, whichever unit it is for.
 const IDLE_AGAIN: u64 = 2 * MINUTE;
-/// What an advanced constructor on the economy duty waits for before it upgrades extractors or mines on free
-/// deposits: a metal income this high (a second) or this much in store.
+/// What an advanced constructor on the economy duty waits for before it mines free deposits: a metal income
+/// this high (a second) or this much in store. (Before it replaces extractors of ours with better ones, an
+/// income of `UPGRADE_INCOME`.)
 const ADVANCED_INCOME: i64 = 10;
 const ADVANCED_STOCK: i64 = 1500;
 
@@ -133,6 +137,10 @@ pub enum DutyEvent {
     /// player may want it elsewhere. Told once after a duty is given, and the same words (a duty and
     /// a reason) not again within two minutes, whichever unit it is for.
     Idle { unit: UnitId, duty: Duty, why: IdleReason },
+    /// An advanced constructor on the economy duty is off to put a better extractor (`to`, a type)
+    /// in place of one of the player's (`from`) on the deposit at `at`: the old one is reclaimed,
+    /// which should come as no surprise. Told of each.
+    Upgrade { unit: UnitId, from: usize, to: usize, at: FxVec3 },
 }
 
 /// Why a constructor on duty has nothing to do (the words are the game's).
@@ -358,7 +366,14 @@ impl DutyOfficer {
             self.ai.upgrades.retain(|u| u.builder != id);
             self.events.push(DutyEvent::Danger(id));
         }
+        let upgrading: Vec<(UnitId, UnitId)> = self.ai.upgrades.iter().map(|u| (u.builder, u.old)).collect();
         self.ai.run_duties(sim, &s, &self.duties, &mut self.fresh, &mut self.status, &mut out);
+        // (An extractor of the player's to be taken down for a better one: told of, and where.)
+        for u in &self.ai.upgrades {
+            if !upgrading.contains(&(u.builder, u.old)) && let Some(old) = sim.unit(u.old) {
+                self.events.push(DutyEvent::Upgrade { unit: u.builder, from: old.type_id, to: u.new_type, at: self.ai.deposits[u.deposit].pos });
+            }
+        }
         self.note_idleness(sim.tick);
         out
     }
@@ -514,10 +529,15 @@ impl SkirmishAi {
         }
         match duty {
             Duty::Economy => {
-                if !self.deposit_in_reach(sim, s, b, plan) {
-                    IdleReason::NoDeposits
-                } else if self.info[b.type_id].tech >= 2 && !(s.m_inc >= fx(ADVANCED_INCOME) || s.metal >= fx(ADVANCED_STOCK)) {
+                let t2 = self.info[b.type_id].tech >= 2;
+                let free = self.deposit_in_reach(sim, s, b, plan);
+                if free && t2 && !(s.m_inc >= fx(ADVANCED_INCOME) || s.metal >= fx(ADVANCED_STOCK)) {
                     IdleReason::WaitingForIncome(ADVANCED_INCOME)
+                } else if !free && t2 && s.m_inc < fx(UPGRADE_INCOME) && self.upgrade_in_reach(sim, s, b, plan) {
+                    // (Small extractors of ours it would replace, once the income can pay.)
+                    IdleReason::WaitingForIncome(UPGRADE_INCOME)
+                } else if !free {
+                    IdleReason::NoDeposits
                 } else {
                     IdleReason::EconomyDone
                 }
@@ -571,6 +591,17 @@ impl SkirmishAi {
         })
     }
 
+    /// Whether an advanced constructor on the economy duty has small extractors of ours in its reach
+    /// to put better ones in place of (`upgrade_candidates`), whatever the income.
+    fn upgrade_in_reach(&self, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> bool {
+        if !sim.unit_type(b).def.can_reclaim {
+            return false;
+        }
+        let (_, opts) = self.duty_options(sim, b);
+        let far = Some(self.economy_far(s, b, plan));
+        self.best_upgrade(sim, &opts).is_some_and(|best| !self.upgrade_candidates(sim, s, best, far).is_empty())
+    }
+
     /// The next job for a constructor on a duty.
     fn duty_task(&mut self, duty: Duty, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         match duty {
@@ -598,7 +629,8 @@ impl SkirmishAi {
     /// The economy, kept plain so that a player can tell what it will do: its own kinds of
     /// building left unfinished near by finished first; power when it is all but gone; free metal
     /// (an advanced constructor's costly mines once the income can pay for them); more power when
-    /// it runs short; metal makers with power to spare; else home.
+    /// it runs short; an advanced constructor's better extractors in place of small ones of ours;
+    /// metal makers with power to spare; else home.
     fn economy_duty(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         let (all_opts, opts) = self.duty_options(sim, b);
         let t2 = self.info[b.type_id].tech >= 2;
@@ -627,6 +659,14 @@ impl SkirmishAi {
             return Some(t);
         }
         if e_low && pend(plan, Role::Generator) < gen_limit && let Some(t) = self.plant_task(sim, s, b, &all_opts, plan) {
+            return Some(t);
+        }
+        // With the free metal in reach taken, an advanced constructor puts better extractors in
+        // place of small ones of ours, the richest nearest home first, once the income can pay
+        // (`upgrade_task`: two at a time, with power to run them). The old one is reclaimed for
+        // its metal and never blown up, and only where the better one will stand once it is gone:
+        // no deposit is left bare. The player is told of each (`DutyEvent::Upgrade`).
+        if mines && t2 && sim.unit_type(b).def.can_reclaim && let Some(t) = self.upgrade_task(sim, s, b, &opts, far) {
             return Some(t);
         }
         // Power to spare: metal makers (sooner when metal is what holds everything up).
