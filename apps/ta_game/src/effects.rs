@@ -370,6 +370,10 @@ pub struct Effects {
     /// The perspective camera draws the battle (its effects in 3D: fireballs and spray in place
     /// of TA's painted blasts and splashes); the classic camera keeps TA's.
     pub modern: bool,
+    /// A piercing hit's spark jet (`effects_particles.rs`), from the settings' combat effects:
+    /// the cone its sparks scatter in, and the scale on how far they fly.
+    pub impact_spread: f32,
+    pub impact_reach: f32,
     active: Vec<Anim>,
     particles: Vec<Particle>,
     /// Blasts of projectiles that met what they hit partway through a tick, each with the
@@ -466,6 +470,11 @@ pub struct Effects {
     volley: Option<(Vec3, f32, f32)>,
     /// The shields' looks (`shields.rs`): their hits' ripples, their collapses and comings up.
     pub shields: crate::shields::ShieldFx,
+    /// Recent shots and the way they fly (when, weapon, direction, target), kept a moment: so a
+    /// hit's blast can throw its sparks on along the way the shot flew, as if it passed through,
+    /// lasers included (their hits have no spent shot to read; their firing's target is where
+    /// they struck).
+    recent_shots: Vec<(f32, usize, Vec3, Vec3)>,
 }
 
 impl Effects {
@@ -698,6 +707,8 @@ impl Effects {
             flake,
             smoke,
             modern: false,
+            impact_spread: ta_config::Effects::default().impact_spread,
+            impact_reach: ta_config::Effects::default().impact_reach,
             active: Vec::new(),
             particles: Vec::new(),
             due_blasts: Vec::new(),
@@ -743,6 +754,7 @@ impl Effects {
             lava_world: false,
             remains: Vec::new(),
             shields: Default::default(),
+            recent_shots: Vec::new(),
             posed: Default::default(),
             clip_scratch: Default::default(),
             pops: Vec::new(),
@@ -1248,7 +1260,7 @@ impl Effects {
                         if let Some(&a) = self.generic_blasts.get("fx/explode2") {
                             self.blast_anim(a, contact, 22.0, 0.7, 2.2, now);
                         }
-                        self.blast_particles(contact, 14.0, contact.y, false, Blast::Shell);
+                        self.blast_particles(contact, 14.0, contact.y, false, Blast::Shell, d.vel);
                         d.landed = Some(now - 2.0);
                     } else if d.vel.y > -90.0 {
                         d.landed = Some(now);
@@ -1317,6 +1329,24 @@ impl Effects {
         self.debris = debris;
     }
 
+    /// The way a recent shot of `weapon` was flying where it hit `pos`: the firing whose target
+    /// landed nearest it (a laser's or lightning's hit has no spent shot to read from; its firing
+    /// flew at the place it struck). None where no recent firing of that weapon reached near
+    /// `pos`.
+    fn shot_direction(&self, weapon: usize, pos: Vec3, now: f32) -> Option<Vec3> {
+        let mut best: Option<(f32, Vec3)> = None;
+        for &(t, w, dir, target) in self.recent_shots.iter().rev() {
+            if w != weapon || now - t > 1.5 {
+                continue;
+            }
+            let d = target.distance(pos);
+            if d < 300.0 && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, dir));
+            }
+        }
+        best.map(|(_, dir)| dir)
+    }
+
     /// Reacts to simulation events.
     pub fn on_event(&mut self, e: &SimEvent, sim: &Sim, now: f32) {
         // (The shields' hits, collapses and comings up: `shields.rs`.)
@@ -1324,10 +1354,15 @@ impl Effects {
         // A projectile's blast goes off as the projectile drawn gets to where it hit: the world
         // is drawn a tick behind the game (between the last tick and this one), and the
         // projectile `when` of the way through this tick's flight.
-        // (The way a shot was flying as it hit, for a mod's hit effect: known now, from the
-        // simulation's shots spent this tick.)
+        // (The way a shot was flying as it hit: the spent shot's own way if this tick spent one,
+        // else the way a recent firing of that weapon flew at what is nearest its target.)
         let along = match e {
-            SimEvent::Explosion { weapon, pos, .. } if self.mods.weapon(*weapon).hit.is_some() => self.hit_direction(sim, *weapon, Vec3::from_array(pos.to_f32())).unwrap_or(Vec3::ZERO),
+            SimEvent::Explosion { weapon, pos, .. } => {
+                let p = Vec3::from_array(pos.to_f32());
+                self.hit_direction(sim, *weapon, p)
+                    .or_else(|| self.shot_direction(*weapon, p, now))
+                    .unwrap_or(Vec3::ZERO)
+            }
             _ => Vec3::ZERO,
         };
         if let SimEvent::Explosion { when, .. } = e
@@ -1429,7 +1464,7 @@ impl Effects {
                     _ => Blast::Shell,
                 };
                 if !own_hit {
-                    self.blast_particles(p, radius, ground, *water, blast);
+                    self.blast_particles(p, radius, ground, *water, blast, along);
                 }
                 if !water && !emp && !own_hit {
                     let n = if big { 8 } else { 2 };
@@ -1445,7 +1480,7 @@ impl Effects {
                 let p = Vec3::from_array(pos.to_f32());
                 let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
                 let sea = sim.world.sea_level.to_f32();
-                self.blast_particles(p, if *big { 90.0 } else { 40.0 }, ground, ground < sea - 2.0 && p.y < sea + 6.0, Blast::Death);
+                self.blast_particles(p, if *big { 90.0 } else { 40.0 }, ground, ground < sea - 2.0 && p.y < sea + 6.0, Blast::Death, Vec3::ZERO);
                 // (Its wreck's fire, if `unit_died` lit one already, burns as long as this.)
                 match self.burning.iter_mut().find(|b| b.pos.distance(p) < 8.0 && (now - b.start).abs() < 1.0) {
                     Some(b) => {
@@ -1471,6 +1506,14 @@ impl Effects {
             SimEvent::WeaponFired { weapon, pos, target, .. } => {
                 let w = &sim.weapon_types.types[*weapon];
                 let p = Vec3::from_array(pos.to_f32());
+                // (The way it flies, for a hit's blast to throw its sparks on along, as if it
+                // passed through: kept a moment, matched by weapon and by target nearest the hit.)
+                let tgt = Vec3::from_array(target.to_f32());
+                let dir = (tgt - p).normalize_or(Vec3::Z);
+                self.recent_shots.push((now, *weapon, dir, tgt));
+                if self.recent_shots.len() > 96 {
+                    self.recent_shots.remove(0);
+                }
                 // A stun round its unit as it fires (`paralyzeonfire`: the Chrono Dampener's pulse).
                 if let Some(stun) = w.stun.filter(|s| s.on_fire) {
                     self.emp_pulse(p, stun.radius.unwrap_or(w.aoe_radius).to_f32().max(24.0), now);

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Weapon hits read as pierced from a direction: a hit that knows the way its shot was flying
+  throws a narrow jet of sparks on along that path, as if the shot passed through, while its wide
+  shower of sparks thins to strays around it, so a burst points rather than fireworks. Hits whose
+  way is not known — a shell landing, a unit's death — spray every way as before. Two new settings
+  on the GRAPHICS page tune the jet: IMPACT SPREAD, the fan its sparks scatter in, and IMPACT
+  REACH, how far they fly.
+
 ## 1.1.4 — 2026-12-14
 
 Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and

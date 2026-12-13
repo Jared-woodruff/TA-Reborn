@@ -328,6 +328,8 @@ pub struct Config {
     /// Original Total Annihilation install; `None` = auto-detect (GOG registry, Steam, defaults).
     pub game_dir: Option<PathBuf>,
     pub graphics: Graphics,
+    /// Combat effects' tuning (see [`Effects`]).
+    pub effects: Effects,
     pub audio: Audio,
     pub mods: Mods,
     pub maps: maps::Maps,
@@ -1475,6 +1477,25 @@ pub struct RecentGame {
     pub title: String,
 }
 
+/// Combat effects' tuning (so far, the spark jet of a piercing hit: see the game's
+/// `effects_particles.rs`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Effects {
+    /// The half-angle (radians) of the cone a piercing hit's sparks scatter in: wider fans them
+    /// out around the way the shot flew.
+    pub impact_spread: f32,
+    /// How far a piercing hit's sparks fly: a scale on the jet's speed (1 = the default's reach,
+    /// less for a shorter burst).
+    pub impact_reach: f32,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self { impact_spread: 0.6, impact_reach: 0.7 }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Gameplay {
@@ -1658,6 +1679,10 @@ pub mod limits {
     pub const MSAA: [u32; 4] = [1, 2, 4, 8];
     pub const RENDER_SCALE: RangeInclusive<f32> = 0.5..=1.0;
     pub const TERRAIN_RELIGHT: RangeInclusive<f32> = 0.0..=1.5;
+    /// A piercing hit's spark jet: the cone it scatters in (radians, half-angle).
+    pub const IMPACT_SPREAD: RangeInclusive<f32> = 0.1..=1.4;
+    /// A piercing hit's spark jet: the scale on how far its sparks fly.
+    pub const IMPACT_REACH: RangeInclusive<f32> = 0.2..=2.0;
     pub const VOLUME: RangeInclusive<f32> = 0.0..=1.0;
     pub const MAX_VOICES: RangeInclusive<u32> = 8..=256;
     pub const UNIT_LIMIT: RangeInclusive<u32> = 50..=20_000;

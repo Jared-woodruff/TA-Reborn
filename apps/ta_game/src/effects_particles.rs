@@ -80,8 +80,12 @@ pub(super) fn fireball_bursts(p: Vec3, radius: f32, life: f32) -> Vec<Burst> {
 
 /// The bursts of a blast `radius` wide (the weapon's area of effect) at `p`, `ground` being the
 /// height of the ground under it. `fireball`: a fireball burns at its heart (the perspective
-/// camera's, see `fireball_bursts`), so fewer flames lick out of it.
-pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, blast: Blast, fireball: bool) -> Vec<Burst> {
+/// camera's, see `fireball_bursts`), so fewer flames lick out of it. `along`: the way a shot was
+/// flying as it hit (its velocity's direction), zero where not known; a blast it is known for
+/// throws its sparks on along that path, as if the shot passed through, so a hit reads as struck
+/// from a direction. `spread` and `reach` tune that jet: the cone its sparks scatter in (radians,
+/// half-angle) and the scale on how far they fly (see the settings' combat effects).
+pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, blast: Blast, fireball: bool, along: Vec3, spread: f32, reach: f32) -> Vec<Burst> {
     // (A mod's weapon may blast far wider than any of TA's: its smoke would hang for minutes.)
     let s = radius.clamp(4.0, 480.0);
     let at = |y: f32| [p.x, y, p.z];
@@ -99,9 +103,20 @@ pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, bla
     // a dense one blooms into a white fog. Thin, and flung at speeds over a wide range, so they
     // streak out unevenly rather than in a neat ring.)
     let sparks = ((10.0 + s * 2.2) * shower).min(1400.0) as u32;
-    let shower = Burst::new(Kind::Spark, at(p.y + 3.0), sparks)
+    // (A shot that struck reads as pierced: a narrow jet of sparks streams on along the way the
+    // shot was flying, as if it passed through, fast and brief, and the wide shower is thinned
+    // to strays around it, so the burst points rather than fireworks. `along` is the way the
+    // shot was flying as it hit; zero where not known, and then it sprays every way as before.)
+    let fwd = if along.length_squared() > 1e-6 { along.normalize() } else { Vec3::ZERO };
+    let struck = fwd.length_squared() > 1e-6;
+    let (shower_n, jet_n) = if struck {
+        (sparks / 3, ((8.0 + s * 1.8) * shower).min(450.0) as u32)
+    } else {
+        (sparks, 0)
+    };
+    let shower = Burst::new(Kind::Spark, at(p.y + 3.0), shower_n)
         .radius(s * 0.12)
-        .toward(UP, if low { 1.2 } else { PI })
+        .toward(if struck { (Vec3::from(UP) + fwd * 0.6).normalize().to_array() } else { UP }, if low { 1.2 } else { PI })
         .speed(30.0 + s * 0.5, (160.0 + s * 3.2).min(650.0))
         .life(0.6, 1.6 + (s / 80.0).min(1.6))
         .size(1.8 + s * 0.008, 1.0)
@@ -110,6 +125,18 @@ pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, bla
     // Energy beams throw sparks of their own colour, not hot metal; the sea quenches hot metal.
     if under != Ground::Sea {
         out.push(if matches!(blast, Blast::Beam(_)) { shower.cold() } else { shower });
+        if struck {
+            let jet = Burst::new(Kind::Spark, at(p.y + 3.0), jet_n)
+                .radius(s * 0.06)
+                .toward(fwd.to_array(), spread)
+                .velocity((fwd * (40.0 + s * 1.2) * reach).to_array())
+                .speed((140.0 + s * 1.2) * reach, (420.0 + s * 3.5).min(950.0) * reach)
+                .life(0.12, 0.4 + s / 200.0)
+                .size(2.4 + s * 0.01, 0.7)
+                .intensity(if blast == Blast::Death { 3.4 } else { 3.0 })
+                .color(tint);
+            out.push(if matches!(blast, Blast::Beam(_)) { jet.cold() } else { jet });
+        }
     }
     if let Blast::Beam(c) = blast {
         // A flash where the beam burns in; beams kick up little else.
@@ -160,12 +187,12 @@ pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, bla
         // Flames boiling out of the blast and rising.
         let n = ((s * if fireball { 0.15 } else { 0.3 }).min(90.0) * if blast == Blast::Flame { 2.0 } else { 1.0 }) as u32;
         let size = s.min(120.0);
-        out.push(Burst::new(Kind::Fire, at(p.y + s * 0.15), n).radius(s * 0.3).outward(0.9).speed(s * 0.3, s).life(0.35, 0.7 + s / 300.0).size(size * 0.35, size * 0.7).gravity(-70.0).drag(3.0).intensity(1.2));
+        out.push(Burst::new(Kind::Fire, at(p.y + s * 0.15), n).radius(s * 0.3).outward(0.9).velocity(if struck { (fwd * s * 0.12).to_array() } else { [0.0; 3] }).speed(s * 0.3, s).life(0.35, 0.7 + s / 300.0).size(size * 0.35, size * 0.7).gravity(-70.0).drag(3.0).intensity(1.2));
     }
     if s >= 20.0 || blast != Blast::Shell {
         // Embers drifting up from the blast.
         let n = ((s * 0.45).min(220.0) * if blast == Blast::Death { 1.8 } else { 1.0 }) as u32;
-        out.push(Burst::new(Kind::Ember, at(p.y + 4.0), n).radius(s * 0.3).toward(UP, 1.1).speed(20.0, 40.0 + s * 0.9).life(1.2, 2.5 + s / 80.0).size(3.0, 1.2).intensity(6.0).over(0.3));
+        out.push(Burst::new(Kind::Ember, at(p.y + 4.0), n).radius(s * 0.3).toward(if struck { (Vec3::from(UP) + fwd * 0.5).normalize().to_array() } else { UP }, 1.1).speed(20.0, 40.0 + s * 0.9).life(1.2, 2.5 + s / 80.0).size(3.0, 1.2).intensity(6.0).over(0.3));
     }
     if blast == Blast::Death || s >= 30.0 {
         // Burning chunks flung out in arcs, glowing on where they land.
@@ -298,14 +325,15 @@ impl Effects {
     }
 
     /// A blast's sparks, flames, embers, chunks, grit and dust (see `blast_bursts`); `water` =
-    /// it went off in the sea (lava on lava worlds).
-    pub(super) fn blast_particles(&mut self, p: Vec3, radius: f32, ground: f32, water: bool, blast: Blast) {
+    /// it went off in the sea (lava on lava worlds); `along` = the way a shot was flying as it
+    /// hit, zero where not known (then the blast sprays as it did before).
+    pub(super) fn blast_particles(&mut self, p: Vec3, radius: f32, ground: f32, water: bool, blast: Blast, along: Vec3) {
         let under = match (water, self.lava_world) {
             (false, _) => Ground::Land,
             (true, false) => Ground::Sea,
             (true, true) => Ground::Lava,
         };
-        for b in blast_bursts(p, radius, ground, under, blast, self.modern && under == Ground::Land) {
+        for b in blast_bursts(p, radius, ground, under, blast, self.modern && under == Ground::Land, along, self.impact_spread, self.impact_reach) {
             self.burst(b);
         }
     }
@@ -382,5 +410,52 @@ impl Effects {
         if n > 0 {
             self.burst(Burst::new(Kind::Spark, p.to_array(), n).toward((-dir).to_array(), 0.45).speed(40.0, 120.0).life(0.15, 0.4).size(1.8, 0.9).intensity(6.0).collide(false));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The piercing jet among a blast's bursts: a spark burst in a narrow cone aimed along
+    /// `along`. The wide shower is either flung nearly every way (π) or tilted up (1.2), and the
+    /// rest are flames, embers, grit, dust and spray, so this picks the jet out.
+    fn jets(bursts: &[Burst], along: Vec3) -> Vec<&Burst> {
+        bursts
+            .iter()
+            .filter(|b| b.kind == Kind::Spark && b.spread < 1.0 && Vec3::from_array(b.direction).dot(along) > 0.9)
+            .collect()
+    }
+
+    /// A hit whose direction is known throws a jet of sparks on along the way the shot flew,
+    /// instead of the plain every-way shower.
+    #[test]
+    fn a_hit_with_a_known_direction_throws_a_jet_along_the_shot() {
+        let along = Vec3::new(1.0, 0.0, 0.25);
+        let bursts = blast_bursts(Vec3::ZERO, 20.0, 0.0, Ground::Land, Blast::Shell, false, along, 0.6, 0.7);
+        let jets = jets(&bursts, along.normalize());
+        assert_eq!(jets.len(), 1, "exactly one jet, aimed along the shot");
+        let jet = jets[0];
+        assert!(jet.count > 0, "the jet carries sparks");
+        assert!((jet.spread - 0.6).abs() < 1e-4, "the jet scatters in the setting's cone");
+    }
+
+    /// Where no direction is known, the blast sprays every way as before: no jet.
+    #[test]
+    fn a_hit_with_no_known_direction_keeps_the_plain_shower() {
+        let bursts = blast_bursts(Vec3::ZERO, 20.0, 0.0, Ground::Land, Blast::Shell, false, Vec3::ZERO, 0.6, 0.7);
+        assert!(jets(&bursts, Vec3::X).is_empty(), "no jet without a direction");
+    }
+
+    /// The settings' reach scales how far the jet's sparks fly: their speeds and their kick along
+    /// the shot both shrink with it.
+    #[test]
+    fn the_reach_setting_scales_the_jet() {
+        let along = Vec3::Z;
+        let far = blast_bursts(Vec3::ZERO, 20.0, 0.0, Ground::Land, Blast::Shell, false, along, 0.6, 1.0);
+        let near = blast_bursts(Vec3::ZERO, 20.0, 0.0, Ground::Land, Blast::Shell, false, along, 0.6, 0.4);
+        let (far, near) = (jets(&far, along)[0], jets(&near, along)[0]);
+        assert!(near.speed[1] < far.speed[1], "a shorter reach flies slower");
+        assert!(Vec3::from_array(near.velocity).length() < Vec3::from_array(far.velocity).length(), "and with less of a kick");
     }
 }

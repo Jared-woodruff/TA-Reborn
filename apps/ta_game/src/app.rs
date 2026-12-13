@@ -7107,6 +7107,8 @@ impl State {
         self.game.effects.eye = self.game.effects.modern.then(|| self.camera.eye());
         self.game.effects.focus = self.game.effects.modern.then(|| Vec2::new(self.camera.focus.x, self.camera.focus.z));
         self.game.effects.reduced_flashes = self.settings.gameplay.reduced_flashes;
+        self.game.effects.impact_spread = self.settings.effects.impact_spread;
+        self.game.effects.impact_reach = self.settings.effects.impact_reach;
         self.game.scene.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // Burning 3D trees burn in their crowns (last frame's, see `FeatureView::flames`).
         self.game.effects.tree_flames.clone_from(self.game.features.flames());
