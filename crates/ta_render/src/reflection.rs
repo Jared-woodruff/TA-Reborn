@@ -340,7 +340,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run explicitly for rendering changes"]
     fn gpu_reflection_mips_preserve_odd_edges() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         println!("reflection reduction GPU: {}", adapter.get_info().name);
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();

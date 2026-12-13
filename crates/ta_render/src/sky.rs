@@ -429,7 +429,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run explicitly for rendering changes"]
     fn gpu_stars_cross_cell_and_face_edges() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         println!("star field GPU: {}", adapter.get_info().name);
         let timestamp = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);

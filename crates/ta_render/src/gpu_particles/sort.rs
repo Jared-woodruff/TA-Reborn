@@ -130,7 +130,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run explicitly for rendering changes"]
     fn gpu_particle_depth_order_survives_compaction() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
         println!("particle sorting GPU: {}", adapter.get_info().name);
         let timestamp = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);

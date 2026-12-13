@@ -412,13 +412,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU; run with --ignored"]
     fn edited_hills_update_shadow_clearance_on_gpu() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or_else(crate::gpu::native_backends),
-            flags: wgpu::InstanceFlags::from_build_config().with_env(),
-            backend_options: crate::gpu::backend_options(),
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-            display: None,
-        });
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device");
         let heights = util::Target::new(&device, "editable heights", 32, 8, wgpu::TextureFormat::Rgba8Unorm, 1, wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING);

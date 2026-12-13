@@ -38,12 +38,7 @@ pub struct UnitStudio {
 
 impl UnitStudio {
     pub fn new() -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or_else(crate::gpu::native_backends),
-            flags: wgpu::InstanceFlags::from_build_config().with_env(),
-            backend_options: crate::gpu::backend_options(),
-            memory_budget_thresholds: Default::default(), display: None,
-        });
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::HighPerformance, None);
         // (The card the game draws on, as `Gpu::new` asks for it: low power took a computer's
         // integrated graphics beside its graphics card, and their driver, not the game's.)
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
