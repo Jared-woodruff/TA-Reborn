@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The faster and slower keys gained a 1.25 step between TA's own 1× and 1.5×: from normal speed
+  the faster key now runs the battle at 1.25× before 1.5×, and the slower key steps back through
+  it.
+
 ## 1.1.4 — 2026-12-14
 
 Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and
