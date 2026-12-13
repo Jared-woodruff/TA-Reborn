@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="https://img.shields.io/badge/release-1.1.3-d8b456?style=flat-square&labelColor=1f1e1a" alt="Release 1.1.3"></a>
+  <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="https://img.shields.io/badge/release-1.1.4-d8b456?style=flat-square&labelColor=1f1e1a" alt="Release 1.1.4"></a>
   <img src="https://img.shields.io/badge/windows%20%C2%B7%20macOS%20%C2%B7%20linux-x64%20%C2%B7%20ARM64-9e998a?style=flat-square&labelColor=1f1e1a" alt="Windows, macOS and Linux, x64 and ARM64">
   <img src="https://img.shields.io/badge/built%20in-rust-9e998a?style=flat-square&labelColor=1f1e1a&logo=rust&logoColor=e2deb6" alt="Built in Rust">
   <a href="#credits"><img src="https://img.shields.io/badge/licence-GPL%20v3-e2deb6?style=flat-square&labelColor=1f1e1a" alt="GNU GPL v3 licence"></a>
@@ -326,9 +326,10 @@ and watching a replay, it becomes a caster's console.
   pointer or the stick comes to it, and turns into its ring (and back) without losing your place.
   The mouse, the keys or a gamepad's stick pick them; reduced motion and reduced flashes are kept.
 - **Duties**: put a constructor, or the Commander, to work on its own: *Economy* (extractors and
-  power, then makers and storage), *Repair*, *Reclaim* or *Defence*, from its DUTY button, Alt+D or
-  the radial menu. It is tagged on the map, no longer counted idle, kept in saved games, says what
-  it is waiting for or why it has nothing to do, and is yours again with any order.
+  power, then metal makers; an advanced constructor puts moho mines in place of the extractors),
+  *Repair*, *Reclaim* or *Defence*, from its DUTY button, Alt+D or the radial menu. It is tagged on
+  the map, no longer counted idle, kept in saved games, says what it is waiting for or why it has
+  nothing to do, and is yours again with any order.
 - **The figures where you look**: a building hovered says what it makes and uses of metal and
   energy; a building going up shows, small and dim, the time it has left; radar, sonar and jammers
   show their reach when selected, hovered or placed.
@@ -775,7 +776,7 @@ credits name everyone who made the game, read from your install.
 
 > [!NOTE]
 > This page shows the current development build. The latest release is
-> [1.1.3](https://github.com/Jared-woodruff/TA-Reborn/releases/latest); [CHANGELOG.md](CHANGELOG.md)
+> [1.1.4](https://github.com/Jared-woodruff/TA-Reborn/releases/latest); [CHANGELOG.md](CHANGELOG.md)
 > says what each release brought.
 
 Settings, mods, skins and downloads live in `%APPDATA%\TA Reborn` (each commander's own below
