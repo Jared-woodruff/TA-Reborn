@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.4 — 2026-12-14
+
+Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and
+translations, and a map can set its own time of day and weather. On a Mac, clicks no longer wait
+seconds or go missing, and advanced constructors on the economy duty replace extractors with moho
+mines once the free metal in reach is taken. The mod makers' kit, ta-tools, comes with the game in
+every package: it starts a mod that plays at once, has computer players fight a battle with it and
+tells what went wrong, and packs it to publish. Saved games and replays no longer ask for mods that
+give a battle nothing, such as translations or a menu theme. Players on 1.1.3 and 1.1.4 can play
+together, and games saved with 1.1.3 can be resumed.
 
 ### Added
 - A mod's units can choose their strategic icons. A unit's `IconType` (the Spring engine's key)
