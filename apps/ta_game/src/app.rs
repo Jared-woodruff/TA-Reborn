@@ -41,7 +41,20 @@ pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_co
     event_loop.set_control_flow(ControlFlow::Poll);
     // (What a film cut short the last time left behind goes.)
     crate::film::remove_unfinished();
-    let mut app = App { args, vfs: Arc::new(vfs), mods, config, profile, state: None, active_load: None, error: None, proxy: event_loop.create_proxy(), accessibility_active: false };
+    let mut app = App {
+        args,
+        vfs: Arc::new(vfs),
+        mods,
+        config,
+        profile,
+        state: None,
+        active_load: None,
+        error: None,
+        proxy: event_loop.create_proxy(),
+        accessibility_active: false,
+        #[cfg(target_os = "macos")]
+        event_gap: crate::event_gap::EventGap::new(Instant::now()),
+    };
     event_loop.run_app(&mut app)?;
     app.goodbye();
     // (A film's file being completed is waited for, as the photos being saved are.)
@@ -67,6 +80,9 @@ struct App {
     state: Option<State>,
     active_load: Option<ActiveLoad>,
     error: Option<anyhow::Error>,
+    /// A Mac's wait after each frame, for the mouse and the keys (`event_gap.rs`).
+    #[cfg(target_os = "macos")]
+    event_gap: crate::event_gap::EventGap,
 }
 
 impl App {
@@ -1381,6 +1397,9 @@ impl App {
             self.error = Some(e);
             event_loop.exit();
         }
+        // (The frame's end, from which a Mac's loop waits for the mouse and the keys.)
+        #[cfg(target_os = "macos")]
+        self.event_gap.frame_done(Instant::now());
     }
 }
 
@@ -1429,6 +1448,8 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 // (And the pointer the window wants set again, now and a few times as the change
                 // settles: see macos.rs.)
                 crate::macos::refresh_cursor_soon(window);
+                // (And the wait after each frame, by the refresh of the display it is on now.)
+                self.event_gap.display(window.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
             }
         }
         // The companion screen's window: its own (closing it closes only it), its keys passed on
@@ -1645,6 +1666,14 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                     event_loop.set_control_flow(ControlFlow::WaitUntil(due));
                     return;
                 }
+            }
+            // A Mac's loop waits a moment after each frame, for the mouse and the keys: asked for
+            // all the time, frames held clicks back for seconds (`event_gap.rs`). Not in a
+            // capture or the benchmark, which take no input and run as fast as they can.
+            #[cfg(target_os = "macos")]
+            if !capturing && let Some(end) = self.event_gap.until(Instant::now()) {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(end));
+                return;
             }
             event_loop.set_control_flow(ControlFlow::Poll);
             if !s.window_shown {

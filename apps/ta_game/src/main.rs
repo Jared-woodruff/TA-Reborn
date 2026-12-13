@@ -32,6 +32,8 @@ mod encyclopaedia;
 mod cursor;
 mod editor;
 mod effects;
+#[cfg(any(target_os = "macos", test))]
+mod event_gap;
 mod feature_strokes;
 mod features;
 mod fog;

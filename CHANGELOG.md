@@ -76,6 +76,11 @@
 - Lists sorted by names shown in the player's language (the Units page, the mods' library) put
   accented letters with their own: "Ä" among the A's.
 
+### Fixed
+- On a Mac, clicks in the game's menus and battles no longer wait one to three seconds, or go
+  missing when the pointer moves on: the game now leaves macOS a moment after each frame to
+  bring it the mouse and the keys (issue #154; the issue's reporter found and tried the change).
+
 ## 1.1.3 — 2026-12-11
 
 Computer players put up anti-nuclear cover as soon as they hear a launch and keep a skirmish's
