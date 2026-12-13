@@ -27,7 +27,7 @@ pub enum Topic {
     Combat,
     /// What the player must see at once: the Commander under attack, a nuclear launch.
     Alarm,
-    /// The stores: run dry, resources sent and received.
+    /// The stores: run dry, resources sent and received; an extractor replaced on duty.
     Economy,
     /// The allies: their signals, gifts and fate.
     Allies,

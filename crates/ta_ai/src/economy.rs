@@ -21,6 +21,9 @@ const BIG_PLANT_ENERGY_MINUTES: i64 = 3;
 /// Helpers a factory of one tier higher takes before a builder goes to help one of the tier
 /// below at the same distance (`factory_to_help`).
 const HANDS_PER_TIER: i64 = 2;
+/// The metal income (a second) below which no extractor of ours is replaced with a better one:
+/// an upgrade pays for itself within minutes, but not on next to nothing.
+pub(crate) const UPGRADE_INCOME: i64 = 12;
 
 impl SkirmishAi {
     // ---- Economy -------------------------------------------------------------------------------
@@ -712,7 +715,7 @@ impl SkirmishAi {
             if let Some(t) = self.extractor_task(sim, s, b, &all_opts, home, plan) {
                 return Some(t);
             }
-            if let Some(t) = self.upgrade_task(sim, s, b, &opts) {
+            if let Some(t) = self.upgrade_task(sim, s, b, &opts, None) {
                 return Some(t);
             }
         }
@@ -729,7 +732,7 @@ impl SkirmishAi {
             if let Some(t) = self.strategic_task(sim, s, b, &opts, plan) {
                 return Some(t);
             }
-            if let Some(t) = self.upgrade_task(sim, s, b, &opts) {
+            if let Some(t) = self.upgrade_task(sim, s, b, &opts, None) {
                 return Some(t);
             }
         } else if t2 {
@@ -1034,6 +1037,16 @@ impl SkirmishAi {
 
     /// The legal extractor site on a deposit covering the most metal.
     pub(crate) fn extractor_site(&self, sim: &Sim, ext: usize, pos: FxVec3) -> Option<FxVec3> {
+        self.site_on_deposit(sim, ext, pos, None)
+    }
+
+    /// Where an extractor of `ext` would stand on a deposit once our extractor `gone` there is
+    /// taken down (`extractor_site` then).
+    pub(crate) fn extractor_site_without(&self, sim: &Sim, ext: usize, pos: FxVec3, gone: UnitId) -> Option<FxVec3> {
+        self.site_on_deposit(sim, ext, pos, Some(gone))
+    }
+
+    fn site_on_deposit(&self, sim: &Sim, ext: usize, pos: FxVec3, gone: Option<UnitId>) -> Option<FxVec3> {
         let fp = sim.types.get(ext).footprint;
         let centre = World::pos_to_anchor(pos, fp);
         let mut best: Option<(i64, i32, FxVec3)> = None;
@@ -1041,7 +1054,11 @@ impl SkirmishAi {
             for dx in -1..=1i32 {
                 let a = (centre.0 + dx, centre.1 + dz);
                 let p = sim.world.anchor_to_pos(a, fp);
-                if !sim.can_place(ext, p) {
+                let fits = match gone {
+                    Some(gone) => sim.placement_error_without(ext, p, gone).is_none(),
+                    None => sim.can_place(ext, p),
+                };
+                if !fits {
                     continue;
                 }
                 let m = sim.world.metal_under(World::footprint_origin(a, fp), fp);
@@ -1488,16 +1505,15 @@ impl SkirmishAi {
         Some(Task::Build(tower, site))
     }
 
-    /// An extractor of ours worth replacing with a better one we can build (richest safe
-    /// deposits first), when metal and power allow; only where the better one can stand, as for
-    /// a free deposit (`pick_deposit`): a land extractor on dry land, one built under water under
-    /// it (the old one would be taken down for nothing).
-    pub(crate) fn upgrade_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize]) -> Option<Task> {
-        if self.upgrades.len() >= self.p.upgrades || s.m_inc < fx(12) || self.energy_avg < Fx::from_ratio(3, 10) {
+    /// An extractor of ours worth replacing with a better one we can build (`upgrade_candidates`:
+    /// the richest safe deposits nearest home first), when metal and power allow and the builder
+    /// can get there. `max_dist`: only deposits that near the base (a constructor on the economy
+    /// duty works within its reach).
+    pub(crate) fn upgrade_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>) -> Option<Task> {
+        if self.upgrades.len() >= self.p.upgrades || s.m_inc < fx(UPGRADE_INCOME) || self.energy_avg < Fx::from_ratio(3, 10) {
             return None;
         }
-        let best_ext = opts.iter().copied().filter(|&o| self.info[o].role == Role::Extractor && !sim.types.get(o).needs_geo).max_by_key(|&o| (sim.types.get(o).extracts_metal.0, Reverse(o)))?;
-        let rate = sim.types.get(best_ext).extracts_metal;
+        let best_ext = self.best_upgrade(sim, opts)?;
         // Broke is normal for an economy that spends everything; an upgrade pays for itself
         // within minutes, so only a small income holds it back.
         if s.metal * 2 < sim.types.get(best_ext).cost_metal && self.metal_avg < Fx::from_ratio(3, 10) && s.m_inc < fx(20) {
@@ -1506,7 +1522,32 @@ impl SkirmishAi {
         let spec = self.info[b.type_id].spec;
         let region = spec.map(|sp| map::region_at(&sim.world, &sp, b.pos));
         let slack = Self::build_slack(sim, b, best_ext);
-        let (sea, land) = (sim.world.sea_level, self.info[best_ext].land);
+        for (i, old) in self.upgrade_candidates(sim, s, best_ext, max_dist).into_iter().take(4) {
+            if let (Some(sp), Some(r)) = (spec, region) && !self.deposits[i].reachable(&sim.world, &sp, r, slack) {
+                continue;
+            }
+            return Some(Task::Upgrade(i, old, best_ext));
+        }
+        None
+    }
+
+    /// The extractor a builder with these options would put in place of ours: the one that
+    /// extracts the most (not one for a vent).
+    pub(crate) fn best_upgrade(&self, sim: &Sim, opts: &[usize]) -> Option<usize> {
+        opts.iter().copied().filter(|&o| self.info[o].role == Role::Extractor && !sim.types.get(o).needs_geo).max_by_key(|&o| (sim.types.get(o).extracts_metal.0, Reverse(o)))
+    }
+
+    /// Our extractors worth replacing with `best` (it extracts at least twice as much), each with
+    /// its deposit, the richest deposits nearest home first: finished, not upgraded already or in
+    /// hand, not lost there too often, under fire or nearer an enemy's base than ours, and only
+    /// where the better one can stand, as for a free deposit (`pick_deposit`): a land extractor on
+    /// dry land, one built under water under it (the old one would be taken down for nothing).
+    /// The economy duty's also only once its better one would fit there with the old one gone
+    /// (`extractor_site_without`: a larger footprint hemmed in by other buildings would leave the
+    /// player a deposit with nothing on it), and within `max_dist` of the base.
+    pub(crate) fn upgrade_candidates(&self, sim: &Sim, s: &Survey, best: usize, max_dist: Option<i64>) -> Vec<(usize, UnitId)> {
+        let rate = sim.types.get(best).extracts_metal;
+        let (sea, land) = (sim.world.sea_level, self.info[best].land);
         let mut cands: Vec<(i64, usize, UnitId)> = Vec::new();
         for (i, d) in self.deposits.iter().enumerate() {
             let Some((old, t)) = d.ours else { continue };
@@ -1524,19 +1565,16 @@ impl SkirmishAi {
                 continue;
             }
             let db = dist(d.pos, self.base);
-            if self.nearest_enemy_base(d.pos).is_some_and(|e| db * 10 > dist(d.pos, e) * 9) {
+            if self.nearest_enemy_base(d.pos).is_some_and(|e| db * 10 > dist(d.pos, e) * 9) || max_dist.is_some_and(|far| db > far) {
+                continue;
+            }
+            if self.helper && self.extractor_site_without(sim, best, d.pos, old).is_none() {
                 continue;
             }
             cands.push((db / 4 - d.metal, i, old));
         }
         cands.sort_unstable();
-        for (_, i, old) in cands.into_iter().take(4) {
-            if let (Some(sp), Some(r)) = (spec, region) && !self.deposits[i].reachable(&sim.world, &sp, r, slack) {
-                continue;
-            }
-            return Some(Task::Upgrade(i, old, best_ext));
-        }
-        None
+        cands.into_iter().map(|(_, i, old)| (i, old)).collect()
     }
 
     /// Advances extractor upgrades: once the builder is close it reclaims the old extractor

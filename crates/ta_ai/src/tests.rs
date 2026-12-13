@@ -1235,3 +1235,121 @@ fn the_ai_sets_its_fixed_guns_built_on_hold_fire_going() {
     ai.arm_defenses(&sim, &ai.survey(&sim), &mut out);
     assert!(matches!(&out[..], [Command::SetStates { units, fire: Some(2), movement: None, .. }] if units == &[tower]), "the tower set going, not the bomber");
 }
+
+/// An advanced constructor on the economy duty beside three extractors of ours, on the only
+/// metal there is (no free deposit): the fixture's BOMBER made into the better extractor it
+/// builds (three times as rich, 4 × 4 cells against the extractor's 2 × 2). `walled`: factories
+/// either side of the first extractor, where the better one would have to stand. The deposits,
+/// nearest home first, and the extractors on them.
+fn upgrade_scene(walled: bool, can_reclaim: bool) -> (Sim, DutyOfficer, UnitId, Vec<(FxVec3, UnitId)>) {
+    let mut sim = fixture_edit(|d| {
+        let ext = d.unit_id("EXTRACTOR").unwrap();
+        d.units[ext].extracts_metal = 0.004;
+        let moho = d.unit_id("BOMBER").unwrap();
+        let moho = &mut d.units[moho];
+        (moho.can_fly, moho.can_move, moho.max_velocity) = (false, false, 0.0);
+        moho.weapons = Default::default();
+        moho.extracts_metal = 0.012;
+        (moho.footprint_x, moho.footprint_z) = (4, 4);
+        let builder = d.unit_id("BUILDER").unwrap();
+        let builder = &mut d.units[builder];
+        builder.category = "LEVEL2".into();
+        builder.can_reclaim = can_reclaim;
+        // (It walks to the deposit: the fixture's builder works where it stands.)
+        (builder.acceleration, builder.brake_rate, builder.turn_rate) = (1.0, 1.0, 32768.0);
+        builder.build_options = vec!["BOMBER".into()];
+    });
+    // (Three patches of metal on the lattice the deposits are looked for on, 2 × 2 cells each.)
+    let width = sim.world.width as usize;
+    for (x, z) in [(16, 16), (24, 16), (16, 24)] {
+        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            sim.world.metal[(z + dz) * width + x + dx] = 200;
+        }
+    }
+    if walled {
+        let factory = sim.types.id("FACTORY").unwrap();
+        for anchor in [(15, 17), (19, 17)] {
+            sim.spawn_unit(factory, 0, sim.world.anchor_to_pos(anchor, (2, 2)), 0, true).unwrap();
+        }
+    }
+    let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let mut officer = DutyOfficer::new(0, &sim);
+    officer.ai.base = FxVec3::from_ints(300, 0, 300);
+    let mut deposits: Vec<FxVec3> = officer.ai.deposits.iter().map(|d| d.pos).collect();
+    assert_eq!(deposits.len(), 3, "a deposit on each patch");
+    deposits.sort_by_key(|p| (dist(*p, sim.world.anchor_to_pos((17, 17), (2, 2))), p.x.0, p.z.0));
+    let ext = sim.types.id("EXTRACTOR").unwrap();
+    let ours = deposits.into_iter().map(|p| (p, sim.spawn_unit(ext, 0, p, 0, true).unwrap())).collect();
+    officer.set(builder, Some(Duty::Economy));
+    (sim, officer, builder, ours)
+}
+
+/// Plays the officer with the metal income it sees held at `income` a second, collecting its
+/// orders and what it tells the player.
+fn play_paid(officer: &mut DutyOfficer, sim: &mut Sim, income: i64, seconds: u64, told: &mut Vec<DutyEvent>, ordered: &mut Vec<Command>) {
+    for _ in 0..30 * seconds {
+        sim.players[0].economy.metal_income = fx(income);
+        let commands = officer.think(sim);
+        ordered.extend(commands.iter().cloned());
+        sim.step(&commands);
+        told.extend(officer.take_events());
+    }
+}
+
+/// The extractors an officer's events tell of replacing, with the type each is replaced with.
+fn replacing(told: &[DutyEvent]) -> Vec<(UnitId, usize, usize, FxVec3)> {
+    told.iter().filter_map(|e| if let DutyEvent::Upgrade { unit, from, to, at } = *e { Some((unit, from, to, at)) } else { None }).collect()
+}
+
+/// An advanced constructor on the economy duty with no free metal in reach puts its better
+/// extractor in place of ours once the income can pay (a player asked for the base's mines to be
+/// brought up to date by the new constructors): before, it stays its hand and says what it waits
+/// for; then it reclaims the old one, never blows it up, builds the better one on its deposit,
+/// and the player is told of each, once.
+#[test]
+fn an_advanced_constructor_on_the_economy_duty_replaces_small_extractors_once_the_income_can_pay() {
+    let (mut sim, mut officer, builder, ours) = upgrade_scene(false, true);
+    let (ext, moho) = (sim.types.id("EXTRACTOR").unwrap(), sim.types.id("BOMBER").unwrap());
+    let (mut told, mut ordered) = (Vec::new(), Vec::new());
+    play_paid(&mut officer, &mut sim, 6, 10, &mut told, &mut ordered);
+    assert!(replacing(&told).is_empty() && ordered.is_empty(), "nothing on a small income: {told:?} {ordered:?}");
+    assert_eq!(officer.status(builder), Some(DutyStatus::Idle(IdleReason::WaitingForIncome(crate::economy::UPGRADE_INCOME))));
+    play_paid(&mut officer, &mut sim, 20, 90, &mut told, &mut ordered);
+    let told = replacing(&told);
+    println!("told: {told:?}");
+    assert!(!told.is_empty(), "replaced once the income can pay: {ordered:?}");
+    assert!(told.iter().all(|&(unit, from, to, _)| unit == builder && from == ext && to == moho), "{told:?}");
+    let places: Vec<FxVec3> = told.iter().map(|t| t.3).collect();
+    assert!(places.iter().enumerate().all(|(k, p)| !places[..k].contains(p)), "each told of once: {places:?}");
+    assert_eq!(places[0], ours[0].0, "the nearest home first");
+    let (first, old) = ours[0];
+    assert!(ordered.iter().any(|c| matches!(c, Command::Order { order: Order::ReclaimUnit(id), .. } if *id == old)), "reclaimed: {ordered:?}");
+    assert!(!ordered.iter().any(|c| matches!(c, Command::SelfDestruct { .. })), "never blown up");
+    assert!(sim.unit(old).is_none_or(|u| u.dead), "the old one gone");
+    let better = sim.units().filter(|u| u.type_id == moho && !u.dead && u.owner == 0).map(|u| u.pos).collect::<Vec<_>>();
+    assert!(better.iter().any(|p| p.within_xz(first, fx(48))), "the better one on its deposit: {better:?}");
+}
+
+/// The economy duty never takes an extractor of ours down where its better one would not stand
+/// once it is gone (a larger footprint hemmed in by other buildings): the deposit would be left
+/// bare. The others are replaced as ever. (A constructor that cannot reclaim replaces nothing:
+/// the player's extractors are never blown up for it.)
+#[test]
+fn the_economy_duty_takes_down_no_extractor_its_better_one_could_not_replace() {
+    let (mut sim, mut officer, _, ours) = upgrade_scene(true, true);
+    let (mut told, mut ordered) = (Vec::new(), Vec::new());
+    play_paid(&mut officer, &mut sim, 20, 120, &mut told, &mut ordered);
+    let told = replacing(&told);
+    let (walled, old) = ours[0];
+    assert!(!told.iter().any(|t| t.3 == walled), "not the walled one: {told:?}");
+    assert!(!ordered.iter().any(|c| matches!(c, Command::Order { order: Order::ReclaimUnit(id), .. } if *id == old)));
+    assert!(sim.unit(old).is_some_and(|u| !u.dead), "still standing");
+    assert!(told.iter().any(|t| t.3 == ours[1].0 || t.3 == ours[2].0), "the others replaced: {told:?}");
+
+    let (mut sim, mut officer, builder, ours) = upgrade_scene(false, false);
+    let (mut told, mut ordered) = (Vec::new(), Vec::new());
+    play_paid(&mut officer, &mut sim, 20, 30, &mut told, &mut ordered);
+    assert!(replacing(&told).is_empty() && ordered.is_empty(), "a constructor that cannot reclaim: {told:?} {ordered:?}");
+    assert!(ours.iter().all(|&(_, id)| sim.unit(id).is_some_and(|u| !u.dead)));
+    assert_eq!(officer.status(builder), Some(DutyStatus::Idle(IdleReason::NoDeposits)));
+}

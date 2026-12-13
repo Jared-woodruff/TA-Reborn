@@ -835,10 +835,21 @@ impl World {
     /// Why a building of type `t` cannot be placed with its footprint's top-left at
     /// `origin`, or `None` if it fits.
     pub fn placement_error(&self, t: &UnitType, max_slope: i32, origin: (i32, i32)) -> Option<PlacementError> {
+        self.placement_error_unless(t, max_slope, origin, None)
+    }
+
+    /// As [`World::placement_error`], with the cells of the building in slot `gone` taken to be
+    /// free: whether a building could stand there once that one is taken down (an extractor
+    /// replaced with a better one).
+    pub fn placement_error_without(&self, t: &UnitType, max_slope: i32, origin: (i32, i32), gone: u32) -> Option<PlacementError> {
+        self.placement_error_unless(t, max_slope, origin, Some(gone))
+    }
+
+    fn placement_error_unless(&self, t: &UnitType, max_slope: i32, origin: (i32, i32), gone: Option<u32>) -> Option<PlacementError> {
         let (fx, fz) = t.footprint;
         for z in origin.1..origin.1 + fz as i32 {
             for x in origin.0..origin.0 + fx as i32 {
-                if let Some(error) = self.cell_placement_error(t, max_slope, x, z) {
+                if let Some(error) = self.cell_error(t, max_slope, x, z, gone) {
                     return Some(error);
                 }
             }
@@ -856,6 +867,12 @@ impl World {
     /// will do: free, on the map, dry or as deep as it needs, and flat enough. (What it needs under
     /// it as a whole, a vent or a deposit, is [`World::placement_error`]'s.)
     pub fn cell_placement_error(&self, t: &UnitType, max_slope: i32, x: i32, z: i32) -> Option<PlacementError> {
+        self.cell_error(t, max_slope, x, z, None)
+    }
+
+    /// [`World::cell_placement_error`], with the cells of the building in slot `gone` (if any)
+    /// free.
+    fn cell_error(&self, t: &UnitType, max_slope: i32, x: i32, z: i32, gone: Option<u32>) -> Option<PlacementError> {
         let d = &t.def;
         // Land buildings say `MaxWaterDepth=0` (dry land only); water buildings (shipyards,
         // tidal generators, underwater extractors, platforms) give a minimum depth and leave
@@ -864,11 +881,12 @@ impl World {
         if self.is_void(x, z) {
             return Some(PlacementError::OutOfBounds);
         }
-        if self.reservations[self.idx(x, z)].is_some() {
+        if self.reservations[self.idx(x, z)].is_some_and(|slot| Some(slot) != gone) {
             return Some(PlacementError::Occupied);
         }
         match self.occupancy[self.idx(x, z)] {
             Occupant::Free => {}
+            Occupant::Unit(slot) if Some(slot) == gone => {}
             Occupant::Unit(_) => return Some(PlacementError::Occupied),
             Occupant::Feature(_) => return Some(PlacementError::Feature),
         }

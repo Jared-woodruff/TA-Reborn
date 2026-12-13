@@ -3951,3 +3951,45 @@ fn an_outlandish_jamming_radius_is_held_to_the_maps_scale() {
         assert!(sim.vision.flags_at(0, far) & bit != 0, "all the map covered ({bit})");
     }
 }
+
+/// Where a building could stand once another is taken down (an extractor replaced with a larger
+/// one): that one's cells are free, every other building and feature stays in the way, the ground
+/// under its cells is still judged, and an id that names no unit any more frees nothing.
+#[test]
+fn placing_without_a_building_frees_its_cells_alone() {
+    use crate::world::PlacementError;
+    let data = data_of(&[
+        unit("SMALL", "FootprintX=2; FootprintZ=2;"),
+        unit("BIG", "FootprintX=4; FootprintZ=4;"),
+        unit("DOCK", "FootprintX=4; FootprintZ=4; MinWaterDepth=10;"),
+        ("features/all/rock.tdf".into(), "[ROCK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=10; damage=500; }".into()),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let (small, big, dock) = (sim.types.id("SMALL").unwrap(), sim.types.id("BIG").unwrap(), sim.types.id("DOCK").unwrap());
+    let at = FxVec3::from_ints(400, 60, 400);
+    let old = sim.spawn_unit(small, 0, at, 0, true).unwrap();
+    assert_eq!(sim.placement_error(big, at), Some(PlacementError::Occupied), "the small one is in the way");
+    assert_eq!(sim.placement_error_without(big, at, old), None, "room once it is gone");
+    assert_eq!(sim.placement_error_without(dock, at, old), Some(PlacementError::NeedsWater), "the ground under it is judged still");
+    // Another building under the larger footprint stays in the way.
+    let beside = sim.spawn_unit(small, 0, FxVec3::from_ints(432, 60, 400), 0, true).unwrap();
+    assert_eq!(sim.placement_error_without(big, at, old), Some(PlacementError::Occupied), "the one beside it stays");
+    assert_eq!(sim.placement_error_without(big, at, beside), Some(PlacementError::Occupied), "and the first, without the other");
+    // (Removed units leave the ground at the next step.)
+    sim.remove_unit(beside);
+    sim.step(&[]);
+    assert_eq!(sim.placement_error_without(big, at, old), None, "room again");
+    // So does a rock.
+    let rock = sim.place_feature("ROCK", FxVec3::from_ints(400, 60, 432), 0).unwrap();
+    assert_eq!(sim.placement_error_without(big, at, old), Some(PlacementError::Feature), "the rock stays");
+    let origin = sim.features[rock].origin;
+    sim.world.release(crate::world::Occupant::Feature(rock as u32), origin, (2, 2));
+    sim.features[rock].alive = false;
+    // An id that names no unit any more (its slot perhaps another's by now) frees nothing.
+    sim.remove_unit(old);
+    sim.step(&[]);
+    let new = sim.spawn_unit(small, 0, at, 0, true).unwrap();
+    assert!(sim.unit(old).is_none());
+    assert_eq!(sim.placement_error_without(big, at, old), Some(PlacementError::Occupied), "the new one is in the way");
+    assert_eq!(sim.placement_error_without(big, at, new), None);
+}

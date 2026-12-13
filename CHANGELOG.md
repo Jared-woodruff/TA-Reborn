@@ -75,6 +75,13 @@
   that goes off.
 - Lists sorted by names shown in the player's language (the Units page, the mods' library) put
   accented letters with their own: "Ä" among the A's.
+- Advanced constructors on the economy duty bring the base's mines up to date: once the free
+  metal in their reach is taken and the metal income reaches 12 a second, they replace our
+  extractors with better ones (moho mines), the nearest first and two at a time. Each old
+  extractor is reclaimed for its metal, never blown up, and only where the better one has room to
+  stand once it is gone, so no deposit is left bare. Each replacement is told in the events, with
+  a link to its place. Until the income is there, an advanced constructor with nothing else to do
+  says what it waits for.
 
 ### Fixed
 - On a Mac, clicks in the game's menus and battles no longer wait one to three seconds, or go

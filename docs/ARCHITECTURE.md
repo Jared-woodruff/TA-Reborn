@@ -3499,7 +3499,11 @@ where the units go (`hud/domain.rs`, below).
   they never differ; `ta_ai::DutyOfficer`; off in replays, as a spectator and in lessons): the selected constructors
   (the Commander too) go on one of four duties or back under the player's command (what each
   does: `ta_ai::Duty`; the economy duty keeps to extractors, power plants and metal makers, and
-  finishing those, `SkirmishAi::economy_duty`). In single
+  finishing those, `SkirmishAi::economy_duty`; an advanced constructor that can reclaim also puts
+  better extractors in place of ours once the free metal in its reach is taken and the metal
+  income is `UPGRADE_INCOME`, two at a time, each old one reclaimed, never blown up, and only where
+  the better one will stand once it is gone (`Sim::placement_error_without`), the player told of
+  each, `DutyEvent::Upgrade`). In single
   player the officer's orders join the tick's commands (`Game::duty_orders`, before
   `tick_orders`), in multiplayer they go through `Session::submit` like any command of the
   player's (not while a client is catching up), so they are recorded and replayed with the

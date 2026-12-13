@@ -507,7 +507,7 @@ fn a_land_extractor_upgrade_leaves_the_extractors_under_water_alone() {
     // (The better one cannot stand under the sea: on a free deposit there, too deep.)
     let free = ai.deposits[nearest(&ai, 690, 600)].pos;
     assert_eq!(sim.placement_error(moho, free), Some(ta_sim::world::PlacementError::TooDeep));
-    let task = ai.upgrade_task(&sim, &s, b, &opts);
+    let task = ai.upgrade_task(&sim, &s, b, &opts, None);
     assert!(matches!(task, Some(Task::Upgrade(k, id, t)) if k == dry && id == old && t == moho), "the one on dry land: {task:?}");
 }
 
