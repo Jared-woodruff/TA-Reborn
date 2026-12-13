@@ -2716,6 +2716,15 @@ where the units go (`hud/domain.rs`, below).
   `with_borderless_game` sets them) are those the system restores when it closes, leaving a
   window without its menu bar. Out of full screen, any hiding left over is undone.
 
+* **A Mac's frames and its input** (`event_gap.rs`): winit 0.30 on macOS draws from AppKit's
+  run loop's observer just before the loop waits. With frames asked for all the time
+  (`ControlFlow::Poll` and `request_redraw` every time round), the loop found its own timer and
+  wake-up waiting whenever it came to wait, and the window server's port, which brings the mouse
+  and the keys, waited behind them: clicks took one to three seconds, or were lost (issue #154).
+  So on macOS the loop waits after each frame (`ControlFlow::WaitUntil`), counted from the
+  frame's end: three tenths of the display's refresh, between 1 and 5 ms (5 at 60 Hz). Events
+  that come meanwhile are handled at once; captures and the benchmark do without the wait.
+
 * **Colour-blind colours** (`gameplay.colour_blind`; `palette.rs`): player colours from a
   table after Okabe and Ito's palette (TA's red slot orange, green bluish green...),
   health bars blue-yellow-vermillion, the movement map and placement glows blue and
