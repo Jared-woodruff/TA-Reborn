@@ -1026,7 +1026,7 @@ impl LauncherApp {
                     version: "v2.2.0".into(),
                     url: "https://github.com/Jared-woodruff/TA-Reborn/releases/tag/v2.2.0".into(),
                     title: "TA Reborn 2.2.0".into(),
-                    notes: "The launcher made new: your battles a click away, mods that come and go, crashes told, and updates that install themselves.\n\n### Highlights\n- **The launcher:**\n  - The last saved game and replay on the Play page, a click from going on.\n  - Mods removed to the Recycle Bin, or installed by dropping them on the window.\n  - New versions downloaded, checked and installed from here.\n- **The licence:** TA Reborn is free software under the [GNU GPL](https://www.gnu.org/licenses/gpl-3.0.html), version 3 or later.".into(),
+                    notes: "**TA Reborn 2.2.0** makes the launcher new: your battles a click away, mods that come and go, crashes told, and updates that install themselves.\n\n### Highlights\n- **The launcher:**\n  - The last saved game and replay on the Play page, a click from going on.\n  - Mods removed to the Recycle Bin, or installed by dropping them on the window.\n  - New versions downloaded, checked and installed from here.\n- **The licence:** TA Reborn is free software under the [GNU GPL](https://www.gnu.org/licenses/gpl-3.0.html), version 3 or later.".into(),
                     setup: Some(crate::update::Asset { name: "TA-Reborn-2.2.0-setup.exe".into(), url: String::new(), size }),
                     // (A release with its sums to check it against, in a copy Setup installed, as
                     // offline captures cannot have: UPDATE NOW shown, never the real download.)

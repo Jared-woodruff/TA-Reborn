@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The launcher's card for a new version shows the release's summary as words: it began with
+  the release's name between asterisks, as its notes mark it bold. Its progress rail runs the
+  width of the card, with the cross that cancels the download level with the rail rather than
+  above it, and keeps its length as the download is checked. The mods' download rails have
+  their cross level with them too.
+
 ## 1.1.4 — 2026-12-14
 
 Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and
