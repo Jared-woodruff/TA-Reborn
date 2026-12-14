@@ -42,9 +42,6 @@ fn page_words(page: Page) -> &'static str {
     }
 }
 
-/// The room the shell leaves under a page, after it (its column's margin there): the settings'
-/// card ends that far above the window's foot.
-const PAGE_FOOT: f32 = 30.0;
 
 impl LauncherApp {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui) {
@@ -74,7 +71,7 @@ impl LauncherApp {
             ui.add_space(space::L);
         }
         // The list scrolls beside the categories, in what the window leaves: the card ends
-        // above the window's foot by the column's margin there (30, after a gap), from where it
+        // above the window's foot by the column's margin there (the frame's, after a gap), from where it
         // starts in this frame (under the page's head, and a notice if there is one), by how
         // much taller than the list it is (its margins and the list's head, one height in every
         // category and the search), as laid out last frame. A point to spare: the categories
@@ -84,7 +81,8 @@ impl LauncherApp {
         let card_top = ui.cursor().min.y;
         let chrome_id = egui::Id::new("launcher_settings_chrome");
         let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(200.0);
-        let height = (ui.clip_rect().bottom() - PAGE_FOOT - ui.spacing().item_spacing.y - card_top - chrome - 1.0).max(280.0);
+        let foot = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
+        let height = (ui.clip_rect().bottom() - foot - ui.spacing().item_spacing.y - card_top - chrome - 1.0).max(280.0);
         // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
         let optimise = self.optimise_state();
         // (SOUNDTRACK's choices: the soundtracks the mods on bring, Forged Alliance's among them.)

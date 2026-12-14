@@ -6666,7 +6666,14 @@ impl State {
                     .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 14.0))
                     .show(ui.ctx(), |ui| {
                         ui.multiply_opacity(1.0 - film_watch);
-                        ui.set_width(250.0_f32.min((ui.ctx().content_rect().width() - 36.0).max(160.0)));
+                        // As wide as the rank's line needs ("Warrant Officer · Level 45" and the
+                        // longer titles and languages whole, not cut short), 250 to 340 points:
+                        // the line, the portrait, the insignia's room and the card's margins.
+                        let rank_line = ta_ui::profiles::rank_text(career);
+                        let body = egui::TextStyle::Body.resolve(ui.style());
+                        let line = ui.ctx().fonts_mut(|f| f.layout_no_wrap(rank_line.clone(), body, egui::Color32::WHITE).size().x);
+                        let want = (line + 42.0 + ui.spacing().item_spacing.x * 2.0 + 40.0 + 22.0 + 4.0).clamp(250.0, 340.0);
+                        ui.set_width(want.min((ui.ctx().content_rect().width() - 36.0).max(160.0)));
                         // (In the title menu's own dark slot in a steel rim, lit when pointed at.)
                         let slot = ui.painter().add(egui::Shape::Noop);
                         let card = egui::Frame::new().inner_margin(egui::Margin::symmetric(11, 10)).show(ui, |ui| {
@@ -6675,7 +6682,7 @@ impl State {
                                 ui.vertical(|ui| {
                                     ui.set_width((ui.available_width() - 40.0).max(60.0));
                                     ui.add(egui::Label::new(egui::RichText::new(&profile.name).strong()).truncate());
-                                    ui.add(egui::Label::new(ta_ui::profiles::rank_text(career)).truncate());
+                                    ui.add(egui::Label::new(rank_line).truncate());
                                 });
                                 ta_ui::profiles::rank_insignia(ui, career, 36.0);
                             });

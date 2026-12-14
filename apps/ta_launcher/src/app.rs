@@ -64,7 +64,7 @@ fn content_width(page: Page) -> f32 {
 
 /// The room round a page, between it and the frame's pipes (and the window's edge): the same on
 /// every side, [`space::XL`], or [`space::M`] in a small window.
-fn page_margin(compact: bool) -> f32 {
+pub(crate) fn page_margin(compact: bool) -> f32 {
     if compact { space::M } else { space::XL }
 }
 
@@ -85,7 +85,7 @@ const PAGE_RISE: f32 = 14.0;
 const SETTLE: f64 = 60.0;
 /// At enlarged UI scales the navigation moves above the page, leaving its full width for
 /// readable settings. Pages with fixed-width cards retain horizontal scrolling.
-fn compact_layout(size: egui::Vec2) -> bool {
+pub(crate) fn compact_layout(size: egui::Vec2) -> bool {
     size.x < 900.0 || size.y < 640.0
 }
 /// How long transient notices stay visible, in seconds.
