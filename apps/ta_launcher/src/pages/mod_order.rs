@@ -5,7 +5,7 @@
 //! Play page's banner has the chooser too).
 
 use egui::{Align, Align2, Id, Layout, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
 
 use super::sentence;
@@ -19,7 +19,8 @@ const ROW: f32 = 56.0;
 
 impl LauncherApp {
     pub(super) fn load_order_view(&mut self, ui: &mut Ui) {
-        ui.add(egui::Label::new(RichText::new(t("Mods load from the top down: where two change the same file, the lower one wins. Drag a mod to move it, or use Alt with the arrow keys.")).color(STEEL)).wrap());
+        // (No word alone on its last line: "keys." was, at the default window's size.)
+        widgets::pretty_label(ui, RichText::new(t("Mods load from the top down: where two change the same file, the lower one wins. Drag a mod to move it, or use Alt with the arrow keys.")).color(STEEL));
         ui.add_space(space::S);
         // The mod sets: the one this order is (or none), the others to choose; and this order saved
         // as one.
@@ -336,19 +337,12 @@ impl LauncherApp {
     fn load_order_status(&mut self, ui: &mut Ui, enabled: &[String]) {
         match self.mods.resolution.clone() {
             Resolution::Ok(order) => {
-                ui.horizontal_wrapped(|ui| {
-                    widgets::status_mark(ui, Mark::Ok);
-                    ui.label(widgets::caption("EFFECTIVE ORDER"));
-                    let mut chain = vec![t("Base game").to_owned()];
-                    chain.extend(order.iter().map(|id| self.mods.get(id).map_or(id.clone(), |m| crate::supcom::mod_name(&m.info.manifest).to_string())));
-                    ui.add(egui::Label::new(RichText::new(chain.join("  →  ")).color(TEXT)).wrap());
-                });
+                let mut chain = vec![t("Base game").to_owned()];
+                chain.extend(order.iter().map(|id| self.mods.get(id).map_or(id.clone(), |m| crate::supcom::mod_name(&m.info.manifest).to_string())));
+                marked_lines(ui, Mark::Ok, Some(n("EFFECTIVE ORDER")), RichText::new(chain.join("  →  ")).color(TEXT));
             }
             Resolution::Err(message) => {
-                ui.horizontal_wrapped(|ui| {
-                    widgets::status_mark(ui, Mark::Error);
-                    ui.add(egui::Label::new(RichText::new(sentence(&message)).color(RED)).wrap());
-                });
+                marked_lines(ui, Mark::Error, None, RichText::new(sentence(&message)).color(RED));
                 let mut fixes: Vec<String> = Vec::new();
                 for id in enabled {
                     for dependency in self.mods.disabled_dependencies(id, enabled) {
@@ -415,4 +409,18 @@ impl LauncherApp {
             }
         }
     }
+}
+
+/// A mark, a caption after it (if any: marked with `n`, translated here) and words wrapped
+/// beside them: the words' second line under their first, not under the mark; the mark and the
+/// caption level with the first line.
+pub(super) fn marked_lines(ui: &mut Ui, mark: Mark, caption: Option<&str>, words: RichText) {
+    ui.horizontal_top(|ui| {
+        let line = ui.text_style_height(&egui::TextStyle::Body).max(18.0);
+        ui.allocate_ui_with_layout(vec2(0.0, line), Layout::left_to_right(Align::Center), |ui| {
+            widgets::status_mark(ui, mark);
+            if let Some(caption) = caption { ui.label(widgets::caption(caption)); }
+        });
+        ui.add(egui::Label::new(words).wrap());
+    });
 }

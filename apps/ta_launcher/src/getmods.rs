@@ -841,7 +841,7 @@ fn verify_file(path: &Path, file: &catalogue::File, cancelled: &dyn Fn() -> bool
 }
 
 fn manual_install_message() -> String {
-    ta_ui::i18n::t("Open the mod's website, then choose Have the file? to install your downloaded archive.").into()
+    ta_ui::i18n::t("Open the mod's website, then choose INSTALL FROM FILE… to install your downloaded archive.").into()
 }
 
 /// Downloads a catalogue mod's file into the cache and checks it; returns the file. Whatever
@@ -871,7 +871,7 @@ fn download(
     let result = download_sources(file, &urls, &referer, policy, cache, send, cancelled, running);
     match result {
         Err(Failure::Error(error)) if matches!(file.download, catalogue::Download::Direct(_)) =>
-            Err(tf("The download could not be completed: {error}. Open the mod's website or download link in your browser, then choose Have the file? to install it.", &[("error", &error)]).into()),
+            Err(tf("The download could not be completed: {error}. Open the mod's website or download link in your browser, then choose INSTALL FROM FILE… to install it.", &[("error", &error)]).into()),
         other => other,
     }
 }
@@ -1444,15 +1444,15 @@ mod tests {
         let mut installer = Installer::new(mods.clone(), cache.clone());
         installer.install(entry, None);
         assert!(!installer.busy(), "manual-only requests never enter the install queue");
-        assert!(matches!(installer.stages.get(entry.id), Some(Stage::Failed(why)) if why.contains("Have the file?")));
+        assert!(matches!(installer.stages.get(entry.id), Some(Stage::Failed(why)) if why.contains("INSTALL FROM FILE…")));
         assert!(installer.finished.is_empty());
         let stages = std::cell::RefCell::new(Vec::new());
         let send = |stage| stages.borrow_mut().push(stage);
         let running = Mutex::default();
         let result = install(&Source::Catalogue(entry, None), &mods, &cache, &send, &|| false, &running, &AtomicBool::new(false), &Mutex::default());
-        assert!(matches!(result, Err(Failure::Error(why)) if why.contains("Have the file?")));
+        assert!(matches!(result, Err(Failure::Error(why)) if why.contains("INSTALL FROM FILE…")));
         let result = download(entry, &file, &cache, &send, &|| false, &running);
-        assert!(matches!(result, Err(Failure::Error(why)) if why.contains("Have the file?")));
+        assert!(matches!(result, Err(Failure::Error(why)) if why.contains("INSTALL FROM FILE…")));
         assert!(stages.borrow().is_empty(), "no connecting, downloading or unpacking progress may start");
         assert!(running.lock().unwrap().is_none());
         assert!(!cache.exists() && !mods.exists(), "no download cache or install workspace is created");
@@ -1502,7 +1502,7 @@ mod tests {
         let url = Box::leak(url::Url::from_file_path(&source).unwrap().to_string().into_boxed_str());
         let file = catalogue::File { download: catalogue::Download::Direct(Box::leak(Box::new([url as &str, "http://example.invalid/test.zip"]))), ..pinned_file(b"test") };
         let result = download(website_entry(file), &file, &dir.join("cache"), &|_| {}, &|| false, &Mutex::default());
-        assert!(matches!(result, Err(Failure::Error(error)) if error.contains("Have the file?")));
+        assert!(matches!(result, Err(Failure::Error(error)) if error.contains("INSTALL FROM FILE…")));
         assert!(!dir.join("cache").exists(), "unsupported URLs must not read or write download files");
         assert_eq!(std::fs::read(source).unwrap(), b"test");
         std::fs::remove_dir_all(dir).unwrap();
@@ -1582,7 +1582,7 @@ mod tests {
         let mut installer = Installer::new(mods.clone(), cache.clone());
         installer.install(entry, None);
         assert!(!installer.busy());
-        assert!(matches!(installer.stages.get(entry.id), Some(Stage::Failed(why)) if why.contains("Have the file?")));
+        assert!(matches!(installer.stages.get(entry.id), Some(Stage::Failed(why)) if why.contains("INSTALL FROM FILE…")));
         assert!(matches!(install(&Source::Catalogue(entry, None), &mods, &cache, &|_| panic!("no work before a local file is selected"), &|| false, &Mutex::default(), &AtomicBool::new(false), &Mutex::default()), Err(Failure::Error(_))));
         assert!(!cache.exists() && !mods.exists());
         let mut media = Media::new();

@@ -433,6 +433,23 @@ pub struct SetDialog {
     pub focus: bool,
 }
 
+/// How long after a mod is brought into view the page may still move its grid (the Supreme
+/// Commander offer, sought as the page first shows, coming in above it): seconds.
+const SETTLE: f64 = 2.0;
+
+/// A mod brought into view: its id, how its grid was laid out then and until when, and whether
+/// the page follows it ([`Reveal`]).
+#[derive(Clone, Debug)]
+struct Settling { id: String, grid: [u32; 4], until: f64, follow: bool }
+
+/// A mod brought into view this frame ([`Library::reveal_in`]): where it is among those shown,
+/// and whether the page is to follow it as well as its grid, where the page scrolls (a mod
+/// chosen other than by clicking it). The first one shown, chosen as the library opens or a
+/// search changes what it shows, leaves the page where it is: it was jumping away from the
+/// search field as the player typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reveal { pub at: usize, pub follow: bool }
+
 /// The page's state: what is looked for and how it is shown, the chosen mod.
 #[derive(Default)]
 pub struct Library {
@@ -450,7 +467,11 @@ pub struct Library {
     /// before it did (chosen again when it no longer does).
     pub hidden_view: bool,
     pub chosen_before_hidden: Option<String>,
-    reveal: Option<String>,
+    /// The mod to bring into view, and whether the page follows it there ([`Reveal`]).
+    reveal: Option<(String, bool)>,
+    /// The mod last brought into view, while the page may still settle round it
+    /// ([`Library::reveal_in`]).
+    settling: Option<Settling>,
     pub changes: ChangesWork,
     /// The mod being dragged in the load order: its id (the order may change under the drag, an
     /// install finishing), and where it was taken from.
@@ -485,17 +506,40 @@ impl Library {
     pub fn reconcile(&mut self, visible: &[Item]) {
         if !visible.iter().any(|item| item.id == self.selected) {
             self.selected = visible.first().map_or(String::new(), |item| item.id.clone());
-            if !self.selected.is_empty() { self.reveal = Some(self.selected.clone()); }
+            if !self.selected.is_empty() { self.reveal = Some((self.selected.clone(), false)); }
         }
     }
 
     /// Chooses `id` and brings it into view (a choice made other than by clicking it).
     pub fn choose(&mut self, id: &str) {
         self.selected = id.to_string();
-        self.reveal = Some(id.to_string());
+        self.reveal = Some((id.to_string(), true));
     }
 
-    pub fn take_reveal(&mut self) -> Option<String> { self.reveal.take() }
+    /// Which of `visible` the grid brings into view this frame: the mod chosen other than by
+    /// clicking it, and for a moment after ([`SETTLE`]), while it is still the one chosen, again
+    /// whenever its grid comes out laid otherwise (`grid(index)`: its place, the columns, the
+    /// grid's height and its rows' pitch). The Supreme Commander offer comes in above the
+    /// library a moment after the page first shows: a card brought into view at the foot of the
+    /// grid was left half below it. `now` in seconds.
+    pub fn reveal_in(&mut self, visible: &[Item], grid: impl Fn(usize) -> [u32; 4], now: f64) -> Option<Reveal> {
+        if let Some((id, follow)) = self.reveal.take() {
+            let at = visible.iter().position(|item| item.id == id);
+            self.settling = at.map(|at| Settling { grid: grid(at), id, until: now + SETTLE, follow });
+            return at.map(|at| Reveal { at, follow });
+        }
+        let settling = self.settling.as_mut()?;
+        if now >= settling.until || settling.id != self.selected {
+            self.settling = None;
+            return None;
+        }
+        let at = visible.iter().position(|item| item.id == settling.id)?;
+        let laid = grid(at);
+        (laid != settling.grid).then(|| {
+            settling.grid = laid;
+            Reveal { at, follow: settling.follow }
+        })
+    }
 
     pub fn filters_set(&self) -> bool { !self.query.is_empty() || self.filter != Filter::All }
 }
@@ -503,6 +547,38 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mod_brought_into_view_is_brought_again_while_the_page_settles() {
+        let item = |id: &str, order| Item { id: id.into(), name: id.into(), catalogue: None, installed: true, order };
+        let visible = [item("a", 0), item("b", 1), item("c", 2)];
+        // (Its place, two columns, the grid's height, its rows' pitch.)
+        let laid = |height: u32| move |at: usize| [at as u32, 2, height, 173];
+        let chosen = |at| Some(Reveal { at, follow: true });
+        let mut library = Library::default();
+        library.choose("c");
+        assert_eq!(library.reveal_in(&visible, laid(400), 0.0), chosen(2), "brought into view when chosen, the page following");
+        assert_eq!(library.reveal_in(&visible, laid(400), 0.1), None, "then left to the player's scrolling while its grid stays as it was");
+        // (The Supreme Commander offer comes in above the library: the grid is shorter.)
+        assert_eq!(library.reveal_in(&visible, laid(340), 0.5), chosen(2), "brought into view again in a grid laid out otherwise");
+        assert_eq!(library.reveal_in(&visible, laid(340), 0.6), None, "once");
+        assert_eq!(library.reveal_in(&visible, laid(400), SETTLE + 0.1), None, "not once the page has settled");
+        // (Another mod clicked meanwhile: the grid moving leaves the library where the player has it.)
+        library.choose("b");
+        assert_eq!(library.reveal_in(&visible, laid(400), 10.0), chosen(1));
+        library.selected = "a".into();
+        assert_eq!(library.reveal_in(&visible, laid(340), 10.2), None, "not once another is chosen");
+        // (One the library does not show is not brought into view, now or later.)
+        library.choose("z");
+        assert_eq!(library.reveal_in(&visible, laid(400), 20.0), None);
+        assert_eq!(library.reveal_in(&visible, laid(340), 20.1), None);
+        // (The first shown, chosen as the library opens or a search changes what it shows: its
+        // grid brings it into view, again while the page settles, and the page stays where it is.)
+        library.reconcile(&visible);
+        let first = Some(Reveal { at: 0, follow: false });
+        assert_eq!(library.reveal_in(&visible, laid(400), 30.0), first);
+        assert_eq!(library.reveal_in(&visible, laid(340), 30.5), first);
+    }
 
     #[test]
     fn change_analysis_keys_include_renames_and_builtin_content() {

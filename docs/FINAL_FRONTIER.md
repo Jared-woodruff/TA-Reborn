@@ -11,7 +11,7 @@ The catalogue does not claim that development has officially ended.
 2. Choose **WEBSITE** to open the [mod's website](https://taff.tauniverse.com/index.html)
    in your browser and download `taffV74.zip` there. The expected release is 8,581,261
    bytes (about 8.2 MiB).
-3. Choose **Have the file?** in its details (or in the menu a right-click on its card opens) and
+3. Choose **INSTALL FROM FILE…** in its details (or in the menu a right-click on its card opens) and
    select the downloaded archive. The launcher
    verifies its pinned size and SHA-256 before installing it; a different or damaged
    release leaves any existing installation intact.
