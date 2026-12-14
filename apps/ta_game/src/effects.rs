@@ -370,8 +370,8 @@ pub struct Effects {
     /// The perspective camera draws the battle (its effects in 3D: fireballs and spray in place
     /// of TA's painted blasts and splashes); the classic camera keeps TA's.
     pub modern: bool,
-    /// Hits throw their sparks on along the way the shot flew, out of the far side of what they
-    /// struck (`effects_particles.rs`, `Strike`): the GRAPHICS page's DIRECTIONAL IMPACTS. Off,
+    /// Hits throw their sparks on along the way the shot flew, from where they struck
+    /// (`effects_particles.rs`, `Strike`): the GRAPHICS page's DIRECTIONAL IMPACTS. Off,
     /// every blast sprays its sparks every way, as before.
     pub directional_impacts: bool,
     active: Vec<Anim>,
@@ -1381,20 +1381,12 @@ impl Effects {
         self.happened(e, sim, now, strike);
     }
 
-    /// How a shot of `weapon` that blew up at `p` struck: the way its spent shot was flying, and
-    /// where it left the unit it was sent at if it struck it there (its sparks come out on that
-    /// side); else, with directional impacts, the way a recent firing of that weapon flew at what
-    /// is nearest it.
+    /// How a shot of `weapon` that blew up at `p` struck: the way its spent shot was flying; else,
+    /// with directional impacts, the way a recent firing of that weapon flew at what is nearest it.
     fn strike(&self, sim: &Sim, weapon: usize, p: Vec3, now: f32) -> Strike {
         match self.hit_direction(sim, weapon, p) {
-            Some((along, unit)) => {
-                let through = unit.and_then(|id| sim.unit(id)).map_or(0.0, |u| {
-                    let (centre, radius) = ta_sim::combat::hit_sphere(u, sim);
-                    particles::through_sphere(p, along, Vec3::from_array(centre.to_f32()), radius.to_f32())
-                });
-                Strike { along, through }
-            }
-            None if self.directional_impacts => Strike { along: self.shot_direction(weapon, p, now).unwrap_or(Vec3::ZERO), through: 0.0 },
+            Some(along) => Strike { along },
+            None if self.directional_impacts => Strike { along: self.shot_direction(weapon, p, now).unwrap_or(Vec3::ZERO) },
             None => Strike::default(),
         }
     }
