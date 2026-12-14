@@ -7,7 +7,7 @@ use ta_config::profiles::{Profile, Rank};
 
 use super::career::{CareerData, duration, utc_date};
 use crate::badges::{self, Look};
-use crate::i18n::{grouped, t, tf};
+use crate::i18n::{grouped, n, t, tf};
 use crate::theme::*;
 use crate::widgets;
 
@@ -76,7 +76,8 @@ pub fn hero(ui: &mut Ui, profile: &Profile, data: &CareerData, size: HeroSize) -
             } else {
                 facts.push(tf("{xp} career XP", &[("xp", &grouped(career.total_xp()))]));
             }
-            ui.add(egui::Label::new(RichText::new(facts.join(" \u{b7} ")).color(STEEL).size(12.0)).wrap());
+            // (A line may end after a dot, never begin with one.)
+            ui.add(egui::Label::new(RichText::new(facts.join("\u{a0}\u{b7} ")).color(STEEL).size(12.0)).wrap());
             if !compact && !one_row { ui.add(egui::Label::new(RichText::new(super::next_rank_text(&rank)).color(STEEL).size(12.0)).wrap()); }
         });
         if beside {
@@ -110,8 +111,7 @@ fn progress_row(ui: &mut Ui, rank: &Rank) {
     let value = super::progress_text(rank);
     let next = super::next_rank_text(rank);
     ui.horizontal(|ui| {
-        let caption = if rank.xp_for_next_level.is_some() { t("RANK PROGRESS") } else { t("SERVICE STARS") };
-        ui.label(RichText::new(caption).font(strong(11.0)).color(STEEL));
+        ui.label(widgets::caption(if rank.xp_for_next_level.is_some() { n("RANK PROGRESS") } else { n("SERVICE STARS") }));
         ui.label(RichText::new(&value).font(strong(13.0)).color(TEXT_BRIGHT));
         let after = widgets::galley(ui, RichText::new(&next).size(12.0)).size().x;
         let bar = (ui.available_width() - after - 2.0 * ui.spacing().item_spacing.x).max(60.0);

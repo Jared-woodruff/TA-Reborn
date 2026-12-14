@@ -32,6 +32,9 @@ pub struct AchievementsView {
     /// Laid out at its own height, in a page that scrolls whole (a short window, a large
     /// interface): the list and a page have no scroll of their own then.
     pub(super) natural: bool,
+    /// The screen's backdrop its scrolls lie on, if not a card's plate (the launcher's: cards cut
+    /// at their edges there, as a page's are, not short ones left out).
+    pub(super) backdrop: Option<Color32>,
 }
 
 /// What the list is drawn from: a career, and where its pictures are.
@@ -67,8 +70,11 @@ impl AchievementsView {
         let sorts = [(Sort::Catalogue, n("In list order")), (Sort::Recent, n("Recently earned")), (Sort::Nearest, n("Nearest to earning")), (Sort::Tier, n("Rarest tier first"))];
         let sort_width = widgets::combo_width(ui, sorts.iter().map(|(_, l)| t(l)), 120.0);
         if compact {
+            // (Side by side as drop-down lists, the categories' "all" told from the statuses'.)
+            let mut kinds = categories;
+            kinds[0].1 = n("ALL KINDS");
             ui.horizontal(|ui| {
-                drop_down(ui, "achievement_category", &mut self.category, &categories);
+                drop_down(ui, "achievement_category", &mut self.category, &kinds);
                 drop_down(ui, "achievement_status", &mut self.status, &statuses);
                 widgets::search_field(ui, &mut self.query, t("Search achievements…"), ui.available_width().max(80.0), None);
             });
@@ -92,9 +98,13 @@ impl AchievementsView {
         } else {
             let area = egui::ScrollArea::vertical().id_salt("achievement_results").max_height(ui.available_height().max(96.0))
                 .min_scrolled_height(96.0).auto_shrink([false, false]);
-            crate::scroll::show(ui, area, crate::scroll::Behind::Plate, |ui| self.results(ui, career, &list, compact));
+            crate::scroll::show(ui, area, self.behind(), |ui| self.results(ui, career, &list, compact));
         }
         None
+    }
+
+    fn behind(&self) -> crate::scroll::Behind {
+        self.backdrop.map_or(crate::scroll::Behind::Plate, crate::scroll::Behind::Backdrop)
     }
 
     /// The summary and the latest earned (unless `compact`), and the cards of `list`.
@@ -216,8 +226,15 @@ impl AchievementsView {
             }
         });
         if self.selected.is_none() { return action; }
+        let behind = self.behind();
+        // (How tall the view is, when the page scrolls in it: the moment's picture is fitted to
+        // what is left of it, never cut by its foot.)
+        let view = (!self.natural).then(|| ui.available_height().max(96.0));
         let body = |ui: &mut Ui| {
-            let wide = ui.available_width() >= 420.0;
+            let top = ui.cursor().min.y;
+            let fit = view.map(|height| top + height - space::S);
+            let width = ui.available_width();
+            let wide = width >= 420.0;
             let size = if wide { 128.0 } else { 96.0 };
             let (name, description) = shown_text(a, earned);
             let head = |ui: &mut Ui| {
@@ -230,29 +247,54 @@ impl AchievementsView {
                 ui.add_space(4.0);
                 status(ui, a, career);
             };
-            if wide {
-                ui.horizontal_top(|ui| {
+            // The citation: the badge large, its name, its tier, what it asks and when it was earned.
+            let citation = |ui: &mut Ui| {
+                if wide {
+                    ui.horizontal_top(|ui| {
+                        badges::badge(ui, a, size, Look::of(a, earned));
+                        ui.add_space(space::M);
+                        ui.vertical(|ui| { ui.set_width((ui.available_width()).max(120.0)); head(ui); });
+                    });
+                } else {
                     badges::badge(ui, a, size, Look::of(a, earned));
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| { ui.set_width((ui.available_width()).max(120.0)); head(ui); });
+                    head(ui);
+                }
+            };
+            let below = |ui: &mut Ui, fit: Option<f32>| {
+                if earned {
+                    moment(ui, a, record, fit);
+                } else if secret {
+                    quiet(ui, t("This achievement is a secret until you earn it."));
+                }
+            };
+            // Where there is room, the moment beside the citation, as a photograph beside the
+            // medal, both in sight at once; else under it.
+            if width >= 760.0 && (earned || secret) {
+                let gap = space::XL;
+                let left = ((width - gap) * 0.42).clamp(320.0, 460.0);
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(vec2(left, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(left);
+                        citation(ui);
+                    });
+                    ui.add_space(gap);
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        below(ui, fit);
+                    });
                 });
             } else {
-                badges::badge(ui, a, size, Look::of(a, earned));
-                head(ui);
-            }
-            ui.add_space(10.0);
-            if earned {
-                moment(ui, a, record);
-            } else if secret {
-                quiet(ui, t("This achievement is a secret until you earn it."));
+                citation(ui);
+                ui.add_space(space::M);
+                below(ui, fit);
             }
         };
         if self.natural {
             body(ui);
         } else {
-            let area = egui::ScrollArea::vertical().id_salt(("achievement_page", a.id)).max_height(ui.available_height().max(96.0))
+            let area = egui::ScrollArea::vertical().id_salt(("achievement_page", a.id)).max_height(view.unwrap_or(96.0))
                 .auto_shrink([false, false]);
-            crate::scroll::show(ui, area, crate::scroll::Behind::Plate, body);
+            crate::scroll::show(ui, area, behind, body);
         }
         action
     }
@@ -403,8 +445,12 @@ fn status(ui: &mut Ui, a: &Achievement, career: &Career) {
     }
 }
 
-/// The moment it was earned: the picture taken then, the battle and how far into it.
-fn moment(ui: &mut Ui, a: &Achievement, record: &Record) {
+/// A moment's picture is never fitted smaller than this tall.
+const PICTURE_LEAST: f32 = 150.0;
+
+/// The moment it was earned: the picture taken then, the battle and how far into it. The picture
+/// as wide as the column, or less, so that it ends above `fit` (where the view ends).
+fn moment(ui: &mut Ui, a: &Achievement, record: &Record, fit: Option<f32>) {
     let unlock = record.career.unlocks.get(a.id);
     ui.label(widgets::caption("THE MOMENT"));
     if let Some(u) = unlock.filter(|u| !u.map.is_empty() && !u.earlier) {
@@ -419,16 +465,15 @@ fn moment(ui: &mut Ui, a: &Achievement, record: &Record) {
     match picture.as_deref().map(|path| super::pictures::texture(ui.ctx(), path)) {
         Some(Picture::Ready(texture)) => {
             let [w, h] = texture.size();
-            let width = ui.available_width();
-            let height = width * h as f32 / w.max(1) as f32;
-            let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            let rect = picture_rect(ui, h as f32 / w.max(1) as f32, fit);
+            let response = ui.interact(rect, ui.id().with("moment"), Sense::hover());
             ui.painter().image(texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_black_alpha(170)), StrokeKind::Inside);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, t("The battle the moment it was earned")));
         }
         Some(Picture::Reading) => {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ui.available_width() * 9.0 / 16.0), Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, BG_DEEP);
+            let rect = picture_rect(ui, 9.0 / 16.0, fit);
+            ui.painter().rect_filled(rect, 0.0, BG_DEEP);
             let bar = Rect::from_center_size(rect.center(), vec2(rect.width() * 0.4, 10.0));
             crate::progress::paint(ui, bar, None, true);
         }
@@ -437,6 +482,21 @@ fn moment(ui: &mut Ui, a: &Achievement, record: &Record) {
         None if unlock.is_some_and(|u| u.earlier) => quiet(ui, t("Earned from your service record: no picture of this moment.")),
         None => quiet(ui, t("No picture of this moment.")),
     }
+}
+
+/// Room for a picture `aspect` (height over width) as wide as the column, or narrower to end above
+/// `fit`, in a bezel of the panels' metal (left as it was laid out: a picture is not centred).
+fn picture_rect(ui: &mut Ui, aspect: f32, fit: Option<f32>) -> Rect {
+    const BEZEL: f32 = 4.0;
+    ui.add_space(space::XS);
+    let mut width = ui.available_width() - 2.0 * BEZEL;
+    if let Some(foot) = fit {
+        let room = (foot - ui.cursor().min.y - 2.0 * BEZEL).max(PICTURE_LEAST);
+        width = width.min(room / aspect.max(0.01));
+    }
+    let (frame, _) = ui.allocate_exact_size(vec2(width + 2.0 * BEZEL, width * aspect + 2.0 * BEZEL), Sense::hover());
+    ui.painter().add(crate::metal::well(frame, BG_DEEP));
+    frame.shrink(BEZEL)
 }
 
 fn quiet(ui: &mut Ui, text: &str) {

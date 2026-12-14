@@ -421,6 +421,20 @@ pub fn keep_facts_whole(line: &str, free: &str) -> String {
     line.split(" · ").map(|fact| if fact.contains(free) && !free.is_empty() { fact.to_owned() } else { fact.replace(' ', &NO_BREAK.to_string()) }).collect::<Vec<_>>().join(" · ")
 }
 
+/// A line that wraps with its last word kept off a row of its own ("... 1600 × 900" over "drawn"):
+/// its last two words held together, and a size ("1600 × 900") never broken at its sign. Lines of
+/// three words or fewer, and those written without spaces (Chinese, Japanese), are left as they are.
+pub fn no_widow(line: &str) -> String {
+    const NO_BREAK: &str = "\u{a0}";
+    let mut line = line.replace(" × ", &format!("{NO_BREAK}×{NO_BREAK}"));
+    if line.split(' ').filter(|word| !word.is_empty()).count() >= 4
+        && let Some(at) = line.trim_end().rfind(' ')
+    {
+        line.replace_range(at..at + 1, NO_BREAK);
+    }
+    line
+}
+
 /// [`card_title`] painted where it is wanted (`at` its top left) rather than laid out: for a
 /// heading over something placed by hand. Returns the rect it covers.
 pub fn card_title_at(ui: &Ui, painter: &Painter, at: Pos2, title: &str) -> Rect {
@@ -1730,6 +1744,17 @@ mod tests {
         assert_eq!(line, format!("Your Commander and a first factory. · 7{nb}steps · about{nb}7{nb}min"));
         assert_eq!(keep_facts_whole("one sentence alone", "one sentence alone"), "one sentence alone");
         assert_eq!(keep_facts_whole("a b · c d", ""), format!("a{nb}b · c{nb}d"));
+    }
+
+    /// A wrapped line's last word is never left alone, nor a size broken at its sign; short lines
+    /// are left as they are.
+    #[test]
+    fn a_line_keeps_its_last_word_company() {
+        let nb = '\u{a0}';
+        assert_eq!(no_widow("5.98 ms a frame at High, 1600 × 900 drawn"), format!("5.98 ms a frame at High, 1600{nb}×{nb}900{nb}drawn"));
+        assert_eq!(no_widow("Reads at random in 131 ns"), format!("Reads at random in 131{nb}ns"));
+        assert_eq!(no_widow("Copies at 34.7"), "Copies at 34.7");
+        assert_eq!(no_widow("毎秒60フレーム"), "毎秒60フレーム");
     }
 
     /// A row of choices that moves on the screen (a panel sliding in, or laid out in the screen's

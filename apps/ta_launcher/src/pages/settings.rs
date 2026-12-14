@@ -42,9 +42,12 @@ fn page_words(page: Page) -> &'static str {
     }
 }
 
+/// The room the shell leaves under a page, after it (its column's margin there): the settings'
+/// card ends that far above the window's foot.
+const PAGE_FOOT: f32 = 30.0;
+
 impl LauncherApp {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui) {
-        let top = ui.cursor().min.y;
         let compact = ta_ui::settings::compact(ui.available_width() - 32.0);
         let heading = |ui: &mut Ui| {
             metal::embossed_label(ui, RichText::new(ta_ui::i18n::t("SETTINGS")).font(display(32.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.8)), TEXT_BRIGHT);
@@ -70,13 +73,18 @@ impl LauncherApp {
         if !compact {
             ui.add_space(space::L);
         }
-        // The list scrolls beside the categories, in what the window leaves: the page ends
-        // above the window's foot by the column's margin there (30, after a gap), by how tall
-        // the page is besides the list, as laid out last frame (no scroll bar of the window's
-        // for a few points more).
+        // The list scrolls beside the categories, in what the window leaves: the card ends
+        // above the window's foot by the column's margin there (30, after a gap), from where it
+        // starts in this frame (under the page's head, and a notice if there is one), by how
+        // much taller than the list it is (its margins and the list's head, one height in every
+        // category and the search), as laid out last frame. A point to spare: the categories
+        // beside the list come out a fraction taller or shorter than asked (their heights are
+        // rounded), and a page a sixteenth of a point too tall brought the window's scroll bar,
+        // narrowing the page.
+        let card_top = ui.cursor().min.y;
         let chrome_id = egui::Id::new("launcher_settings_chrome");
-        let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(330.0);
-        let height = (ui.clip_rect().bottom() - 30.0 - ui.spacing().item_spacing.y - top - chrome).max(280.0);
+        let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(200.0);
+        let height = (ui.clip_rect().bottom() - PAGE_FOOT - ui.spacing().item_spacing.y - card_top - chrome - 1.0).max(280.0);
         // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
         let optimise = self.optimise_state();
         // (SOUNDTRACK's choices: the soundtracks the mods on bring, Forged Alliance's among them.)
@@ -117,7 +125,7 @@ impl LauncherApp {
             ui.add_space(space::L);
             ui.horizontal_wrapped(|ui| self.reset_settings_controls(ui));
         }
-        let measured = ui.min_rect().bottom() - top - height;
+        let measured = ui.min_rect().bottom() - card_top - height;
         if !compact && (measured - chrome).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(chrome_id, measured));
             ui.ctx().request_repaint();
@@ -384,6 +392,58 @@ mod tests {
             ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(20.0 + frame as f64 * 0.05), events, ..Default::default() }, |ui| app.settings_page(ui)).drop_without_applying_deltas();
         }
         assert_eq!(app.page, Page::Benchmark, "the click goes to the page");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The page is as wide whichever category is shown, or the search: it fits its window, with no
+    /// scroll bar of the window's to come and go and move RESET ALL SETTINGS and the card's edge.
+    #[test]
+    fn the_settings_page_keeps_its_width_whatever_is_shown() {
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ta_settings_width_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ta_ui::motion::set_reduced(&ctx, true);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
+            crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]));
+        app.skins.shutdown();
+        app.open_page(Page::Settings);
+        let mut frame = eframe::Frame::_new_kittest();
+        for (size, sizes) in [(egui::vec2(1120.0, 720.0), "1120x720"), (egui::vec2(1920.0, 1080.0), "1920x1080"), (egui::vec2(1280.0, 800.0), "1280x800")] {
+            let mut edges = Vec::new();
+            for shown in ["gameplay", "controls", "graphics", "sound", "launcher", "search"] {
+                match shown {
+                    "search" => app.settings_view.set_search("volume"),
+                    category => {
+                        app.settings_view.set_search("");
+                        app.settings_view.open(ta_ui::settings::Category::ALL.iter().copied().find(|c| c.label().eq_ignore_ascii_case(category)).unwrap());
+                    }
+                }
+                let mut right = None;
+                for _ in 0..8 {
+                    let output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() }, |ui| {
+                        eframe::App::logic(&mut app, ui.ctx(), &mut frame);
+                        eframe::App::ui(&mut app, ui, &mut frame);
+                    });
+                    fn find(shape: &egui::Shape, out: &mut Option<f32>) {
+                        match shape {
+                            egui::Shape::Text(text) if text.galley.text() == "RESET ALL SETTINGS" => *out = Some(text.galley.rect.translate(text.pos.to_vec2()).max.x),
+                            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, out)),
+                            _ => {}
+                        }
+                    }
+                    right = None;
+                    output.shapes.iter().for_each(|clipped| find(&clipped.shape, &mut right));
+                    output.drop_without_applying_deltas();
+                }
+                edges.push((shown, right.map(|x| x.round())));
+            }
+            let first = edges[0].1;
+            assert!(first.is_some(), "{sizes}: RESET ALL SETTINGS shown: {edges:?}");
+            assert!(edges.iter().all(|(_, x)| *x == first), "{sizes}: the same width for every category and the search: {edges:?}");
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
