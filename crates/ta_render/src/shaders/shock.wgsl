@@ -160,11 +160,14 @@ fn fs_shock(in: VOut) -> @location(0) vec4<f32> {
     let sun = frame.sun_dir.xyz;
     let relit = clamp(1.0 + 1.2 * (dot(n, sun) - sun.y), 0.45, 1.6);
     // The dust: the ground's colour greyer and pulled towards a mid tone (as the dust particles
-    // take it), tinted, lit as they are but for the slopes, then under the fog of war and the haze.
+    // take it), tinted, lit as they are but for the slopes, then under the fog of war and the haze
+    // (`apply_fog`'s, split: the haze goes over its shadow and its light too, below).
     let painted = painted_ground(in.world.xz, in.world.y - LIFT);
     let grey = mix(painted, vec3<f32>(dot(painted, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.35);
     let albedo = in.dust.rgb * mix(grey, vec3<f32>(0.42), 0.4);
-    let color = apply_fog(albedo * dust_light(in.world, relit), in.world);
+    let hazed = fog_factor(in.world);
+    let haze = fog_color_at(in.world);
+    let color = mix(fog_of_war(albedo * dust_light(in.world, relit), in.world), haze, hazed);
     // (No dust off the water or a lava sea, nor the light it would catch; but light alone runs on
     // over it, an EMP's pulse, and a blast's that went off over it.)
     let dry = saturate((ground_height(in.world.xz) - in.centre.y + 3.0) / 6.0);
@@ -179,13 +182,16 @@ fn fs_shock(in: VOut) -> @location(0) vec4<f32> {
     let shadow = SHADOW * in.dust.a * dry * exp(-(uc * kc) * (uc * kc)) * patches * saturate(frame.sun_dir.w);
     // The light along the front (only where the dust is: a broken front catches it broken).
     let caught = select(1.0, dry, in.dust.a > 0.0 && in.at_sea < 0.5);
-    let glow = in.glow.rgb * cover * caught * exp(min(u, 0.0) * 3.0) * (1.0 - fog_factor(in.world));
+    let glow = in.glow.rgb * cover * caught * exp(min(u, 0.0) * 3.0) * (1.0 - hazed);
     if (alpha < 0.002 && shadow < 0.002 && all(glow < vec3<f32>(0.002))) {
         discard;
     }
     // Over the picture (premultiplied), the light added; the shadow darkens what is under the dust
-    // (as a black layer under it would).
-    return vec4<f32>(color * alpha + glow, alpha + shadow * (1.0 - alpha));
+    // (as a black layer under it would), the haze in front of it as it is in front of the ground:
+    // the ground under it is hazed already, so as the shadow takes the ground's light away the
+    // haze's goes back in (far off, all haze, it leaves no mark).
+    let shaded = shadow * (1.0 - alpha);
+    return vec4<f32>(color * alpha + haze * (hazed * shaded) + glow, alpha + shaded);
 }
 
 // The air a front pushes out (drawn with the heat haze, with the hot air of the blasts, see
