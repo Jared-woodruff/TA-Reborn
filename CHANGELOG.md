@@ -13,6 +13,14 @@
   it.
 
 ### Changed
+- A big blast's shockwave, as when a tank, a building or a Commander is destroyed, is a ring of
+  dust thrown up off the ground in place of a thin bright line. It rolls out fast from the blast
+  in the ground's own colour, lit by the sun and casting a soft shadow, thins behind its front
+  into rays and breaks up as it settles, and a skirt of dust billows rides out behind it. With
+  the perspective camera and the heat haze on, the air it pushes out shimmers along its front.
+  It lies on the ground over hills and stops at the water's edge, where the line floated level
+  with the blast over lower ground and ran on over the sea. A nuclear blast's shockwaves are
+  made the same way, and an EMP's pulse runs out as a band of blue light.
 - Conquest: the aircraft going into a battle, the airfield's gunship and veterans that fly, no
   longer take off with the Commander. They fly in five minutes into the battle, over the edge of
   the map nearest the Commander's start, and the enemy hears of them two minutes before and puts

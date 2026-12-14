@@ -43,6 +43,7 @@
 
 pub mod beams;
 pub mod rings;
+pub mod shocks;
 pub mod shields;
 pub mod camera;
 pub mod clouds;
@@ -221,6 +222,7 @@ pub use lights::{MAX_LIGHTS, PointLight};
 pub use model::{DrawInstance, ModelId, ModelRenderer, TextureLibrary};
 pub use beams::{BeamInstance, BeamRenderer};
 pub use rings::RingInstance;
+pub use shocks::ShockInstance;
 pub use shields::ShieldInstance;
 pub use world_text::{GlyphInstance, WorldTextRenderer};
 pub use reflection::WaterReflections;
@@ -767,6 +769,8 @@ pub struct Renderer {
     pub beams: BeamRenderer,
     /// Rings on the ground round selected units (see [`rings`]).
     rings: rings::RingRenderer,
+    /// Big blasts' shock fronts running out over the ground (see [`shocks`]).
+    shocks: shocks::ShockRenderer,
     /// Shields' domes and shells, over the scene after the water (see [`shields`]).
     shields: shields::ShieldRenderer,
     /// Text and signs in the world, drawn over the ground under the decals (see [`world_text`]).
@@ -1069,6 +1073,7 @@ impl Renderer {
         let foliage = building.step("the trees' and rocks' pipelines", || foliage::FoliageRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples).map_err(|e| log::error!("foliage: {e:#}")).ok());
         let beams = building.step("the beams' pipelines", || BeamRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let rings = building.step("the rings' pipelines", || rings::RingRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
+        let shocks = building.step("the shock fronts' pipelines", || shocks::ShockRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples));
         let shields = building.step("the shields' pipelines", || shields::ShieldRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let world_text = building.step("the world text's pipelines", || WorldTextRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples));
         let wakes = building.step("the wakes' pipelines", || wakes::WakeRenderer::new(device, &frame_layout));
@@ -1127,6 +1132,7 @@ impl Renderer {
             sprites,
             beams,
             rings,
+            shocks,
             shields,
             world_text,
             wakes,
@@ -1371,6 +1377,7 @@ impl Renderer {
         let seed = map.heights.iter().step_by(97).fold(0xcbf2_9ce4_8422_2325u64 ^ ((map.width as u64) << 32 | map.height as u64), |h, &v| (h ^ v as u64).wrapping_mul(0x0100_0000_01b3));
         self.cloud_offset = Vec2::new((seed % 100_003) as f32, ((seed >> 24) % 100_019) as f32);
         self.particles.set_ground(&self.gpu.device, &terrain.height_view, Some(&terrain.tile_colors));
+        self.shocks.set_ground(&self.gpu.device, &terrain.tile_colors);
         let highest = terrain.field.highest();
         self.terrain_shadow.set_map(&self.gpu.device, &terrain.height_view, (terrain.field.width, terrain.field.height), highest);
         // How much sea lies around each cell: on lava worlds the melt's glow (`lava_light`).
@@ -1635,6 +1642,11 @@ impl Renderer {
     /// Submits this frame's beams (lasers, lightning).
     pub fn prepare_beams(&mut self, beams: &[BeamInstance]) {
         self.beams.prepare(&self.gpu.device, &self.gpu.queue, beams);
+    }
+
+    /// This frame's shock fronts on the ground (see [`shocks`]).
+    pub fn prepare_shocks(&mut self, shocks: &[ShockInstance]) {
+        self.shocks.prepare(&self.gpu.device, &self.gpu.queue, shocks);
     }
 
     /// This frame's rings on the ground round selected units (see [`rings`]).
@@ -2783,7 +2795,9 @@ impl Renderer {
             self.world_text.draw(&mut pass);
             self.sprites.draw(&mut pass, SpriteLayer::Decal);
             self.sprites.draw(&mut pass, SpriteLayer::Lying);
-            // Selected units' rings on the ground (and on the water), under what stands on them.
+            // Big blasts' shock fronts running out over the ground, and the selected units' rings
+            // over them (and on the water), under what stands on them.
+            self.shocks.draw(&mut pass);
             self.rings.draw(&mut pass);
             if ground_first {
                 self.draw_standing(&mut pass);
@@ -2906,9 +2920,11 @@ impl Renderer {
         self.sprites.draw(pass, SpriteLayer::Effect);
         self.particles.draw(pass, ParticleLayer::Additive);
         self.beams.draw(pass);
-        // Hot air, last: it only adds to the target's alpha (see heat.rs).
+        // Hot air, last: it only adds to the target's alpha (see heat.rs); the air the shock
+        // fronts push out among it.
         if fx.heat {
             self.heat.draw(pass);
+            self.shocks.draw_air(pass);
             if fx.lava_heat {
                 water(pass, &self.water_pipeline.heat, &self.water_pipeline.heat_outer);
             }
@@ -3404,6 +3420,7 @@ mod tests {
         validated("foliage", include_str!("shaders/foliage.wgsl"));
         validated("beams", include_str!("shaders/beam.wgsl"));
         validated("rings", include_str!("shaders/ring.wgsl"));
+        validated("shock fronts", &shocks::shader_source());
         validated("shields", include_str!("shaders/shield.wgsl"));
         validated("world text", include_str!("shaders/world_text.wgsl"));
         validated("world text (no antialiasing)", &world_text::scene_source(1));

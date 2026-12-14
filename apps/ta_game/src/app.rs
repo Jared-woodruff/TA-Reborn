@@ -7154,10 +7154,12 @@ impl State {
         all_decals.extend_from_slice(&self.game.effects.decals);
         renderer.prepare_sprites(&all_decals, billboards, &self.game.effects.additive, &self.game.effects.smoke_sprites, lying);
         renderer.prepare_beams(&self.game.effects.beams);
-        // (The selection's rings, and the effects': shockwaves, ripples.)
+        // (The selection's rings, and the effects': ripples on the water; under them the big
+        // blasts' shock fronts.)
         let mut rings = self.hud.rings().to_vec();
         rings.extend_from_slice(&self.game.effects.rings);
         renderer.prepare_rings(&rings);
+        renderer.prepare_shocks(&self.game.effects.shock_fronts);
         // (The shields' domes and shells: `shields.rs`.)
         let mut shields = Vec::new();
         self.game.effects.shields.instances(&self.game, alpha, time, (view_min, view_max), &mut shields);

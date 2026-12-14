@@ -427,10 +427,14 @@ pub struct Effects {
     tree_fires: rustc_hash::FxHashMap<usize, f32>,
     /// Burning trees drawn in 3D (feature index, the middle of the crown): their flames go there.
     pub tree_flames: Vec<(usize, Vec3)>,
-    /// Rings running out over the ground and the water (shockwaves, ripples, an EMP's pulse),
-    /// and this frame's of them for the renderer (with the selection's, see `rings.rs`).
+    /// Ripples running out over the water where shots splash down, and this frame's rings of
+    /// them for the renderer (with the selection's, see `rings.rs`).
     ripples: Vec<impacts::Ripple>,
     pub rings: Vec<ta_render::RingInstance>,
+    /// Shock fronts running out over the ground from big blasts (dust thrown up, an EMP's
+    /// light), and this frame's of them for the renderer (`ta_render::shocks`).
+    shocks: Vec<impacts::Shock>,
+    pub shock_fronts: Vec<ta_render::ShockInstance>,
     /// Camera shake to apply this frame (world units) and its decay.
     pub shake: f32,
     /// Ground decals (scorch marks) for this frame.
@@ -515,6 +519,8 @@ impl Effects {
         self.tree_fires.clear();
         self.ripples.clear();
         self.rings.clear();
+        self.shocks.clear();
+        self.shock_fronts.clear();
         self.shake = 0.0;
         self.decals.clear();
         self.nano.clear();
@@ -738,6 +744,8 @@ impl Effects {
             tree_flames: Vec::new(),
             ripples: Vec::new(),
             rings: Vec::new(),
+            shocks: Vec::new(),
+            shock_fronts: Vec::new(),
             shake: 0.0,
             reduced_flashes: false,
             decals: Vec::new(),
@@ -1062,7 +1070,7 @@ impl Effects {
 
     /// A nuclear detonation: blinding flash, ground shockwave, rising fireball and a
     /// mushroom cloud of smoke, plus camera shake.
-    fn nuclear_blast(&mut self, p: Vec3, radius: f32, now: f32) {
+    fn nuclear_blast(&mut self, p: Vec3, radius: f32, sea: f32, now: f32) {
         // Light: a hard pulse over the whole area, then a long orange afterglow. (Bright, but
         // short of white: the fireball and the shockwave have to read through it.)
         self.light(p + Vec3::Y * 120.0, now, 1.0, (radius * 3.5).min(1800.0), [7.0, 5.2, 3.6]);
@@ -1070,10 +1078,13 @@ impl Effects {
         self.heat(p, now, 9.0, (radius * 1.4).min(700.0), 1.0);
         // A white-hot core, brief.
         self.flash(p + Vec3::Y * 30.0, now, 0.3, radius * 0.8, [1.0, 0.9, 0.75], 3.0);
-        // Its shockwaves, running out over the ground.
-        self.ripple(p, now, 1.8, radius * 2.8, [3.0, 2.0, 1.1], 0.25, 34.0);
-        self.ripple(p, now, 1.8, radius * 2.8, [4.0, 3.2, 2.4], 0.7, 10.0);
-        self.ripple(p, now + 0.2, 2.6, radius * 1.7, [3.0, 2.2, 1.5], 0.55, 6.0);
+        // Its shockwaves, running out over the ground: the blast's, its light caught along it,
+        // and the slower one of what it threw up behind it.
+        let at = Vec3::new(p.x, sea, p.z);
+        let seed = self.rand();
+        self.shocks.push(impacts::Shock { pos: at, start: now, life: 1.8, reach: radius * 2.8, dust: 0.7, glow: [3.2, 2.3, 1.5], glow_fade: 3.0, air: 1.6, wander: 1.0, seed });
+        let seed = self.rand();
+        self.shocks.push(impacts::Shock { pos: at, start: now + 0.2, life: 2.6, reach: radius * 1.7, dust: 0.45, glow: [1.2, 0.8, 0.45], glow_fade: 4.0, air: 0.8, wander: 1.0, seed });
         let rotation = self.rand() * std::f32::consts::TAU;
         self.scorches.push(Scorch { pos: p, size: radius * 2.2, rotation, start: now });
         // Fireball: saturated orange-red billows rising into the stem.
@@ -1149,6 +1160,7 @@ impl Effects {
     fn update_aftermath(&mut self, sim: &Sim, now: f32) {
         self.decals.clear();
         self.update_ripples(now);
+        self.update_shocks(now);
         self.scorches.retain(|s| now - s.start < SCORCH_LIFE);
         for s in &self.scorches {
             let fade = (1.0 - (now - s.start) / SCORCH_LIFE).clamp(0.0, 1.0).powf(0.6);
@@ -1437,8 +1449,8 @@ impl Effects {
                         self.scorches.remove(0);
                     }
                 }
-                if on_ground && !emp && radius >= 40.0 {
-                    self.shockwave(Vec3::new(p.x, ground, p.z), radius, now);
+                if on_ground && !emp {
+                    self.shockwave(Vec3::new(p.x, ground, p.z), radius, sim.world.sea_level.to_f32(), now);
                 }
                 if *water && !lava {
                     self.splash_ripples(p, sim.world.sea_level.to_f32(), radius, now);
@@ -1447,15 +1459,15 @@ impl Effects {
                 // blowing itself up, 200 across, is only a very big blast), and a mod's smaller
                 // nuclear weapons (see `nuclear`); an EMP missile pulses instead.
                 if w.def.paralyzer && radius >= 60.0 {
-                    self.emp_pulse(p, radius, now);
+                    self.emp_pulse(p, radius, sim.world.sea_level.to_f32(), now);
                 } else if nuclear(w) {
-                    self.nuclear_blast(p, radius, now);
+                    self.nuclear_blast(p, radius, sim.world.sea_level.to_f32(), now);
                     self.nuke_particles(p, radius, ground);
                 }
                 // TA Reborn's stun where its shot goes off (`paralyzetime`): a pulse as wide as it
                 // reaches.
                 if let Some(stun) = w.stun.filter(|s| !s.on_fire) {
-                    self.emp_pulse(p, stun.radius.map_or(radius, |r| r.to_f32()).max(24.0), now);
+                    self.emp_pulse(p, stun.radius.map_or(radius, |r| r.to_f32()).max(24.0), sim.world.sea_level.to_f32(), now);
                 }
                 self.weapon_shake(w, p);
                 let (light_radius, light_life) = ((radius * 3.0).clamp(50.0, 240.0), if big { 0.5 } else { 0.25 });
@@ -1528,7 +1540,7 @@ impl Effects {
                 }
                 // A stun round its unit as it fires (`paralyzeonfire`: the Chrono Dampener's pulse).
                 if let Some(stun) = w.stun.filter(|s| s.on_fire) {
-                    self.emp_pulse(p, stun.radius.unwrap_or(w.aoe_radius).to_f32().max(24.0), now);
+                    self.emp_pulse(p, stun.radius.unwrap_or(w.aoe_radius).to_f32().max(24.0), sim.world.sea_level.to_f32(), now);
                 }
                 // (A mod's own flash and effect at the muzzle, in place of Reborn's flash, sparks
                 // and smoke for the weapon's kind: its light stays.)
