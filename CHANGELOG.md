@@ -8,6 +8,9 @@
   through, and its wide shower of sparks thins to half, so a burst points the way the shot went
   rather than spraying like fireworks. A unit's death and its falling wreckage still spray every
   way. DIRECTIONAL IMPACTS on the GRAPHICS page, on by default, turns it off.
+- The faster and slower keys gained a 1.25 step between TA's own 1× and 1.5×: from normal speed
+  the faster key now runs the battle at 1.25× before 1.5×, and the slower key steps back through
+  it.
 
 ### Changed
 - Conquest: the aircraft going into a battle, the airfield's gunship and veterans that fly, no

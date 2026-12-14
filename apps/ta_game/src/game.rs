@@ -4715,7 +4715,7 @@ const ATTACK_QUIET: f32 = 30.0;
 const ATTACK_FAR: f32 = 700.0;
 
 /// The speeds the faster and slower keys step through (1.0 is TA's 30 ticks a second).
-const SPEED_STEPS: [f32; 11] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0];
+const SPEED_STEPS: [f32; 12] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0];
 
 /// What the pace keys asked for ([`Game::pace_keys`]): paused or not, or a speed (in multiplayer
 /// it comes once the host has it).
@@ -5294,14 +5294,14 @@ mod tests {
         assert_eq!(press(1.0, false, 9), 0.25);
         assert_eq!(press(press(1.0, false, 9), true, 3), 1.0);
         assert_eq!(press(1.0, true, 12), 10.0);
-        assert_eq!(press(press(1.0, true, 12), false, 7), 1.0);
+        assert_eq!(press(press(1.0, true, 12), false, 8), 1.0);
         // Every step is reached from its neighbours both ways, and each press changes the speed.
         for w in SPEED_STEPS.windows(2) {
             assert_eq!(step_speed(w[0], true), w[1]);
             assert_eq!(step_speed(w[1], false), w[0]);
         }
-        // Between steps (the old keys' 0.84 and 1.27, the settings' 1.25 and 1.75, a host's 0.3).
-        for (between, up, down) in [(0.84375, 1.0, 0.75), (1.265625, 1.5, 1.0), (1.25, 1.5, 1.0), (1.75, 2.0, 1.5), (0.3, 0.5, 0.25), (0.1, 0.25, 0.25), (12.0, 10.0, 10.0)] {
+        // Between steps (the old keys' 0.84 and 1.27, the settings' 1.75, a host's 0.3).
+        for (between, up, down) in [(0.84375, 1.0, 0.75), (1.265625, 1.5, 1.25), (1.25, 1.5, 1.0), (1.75, 2.0, 1.5), (0.3, 0.5, 0.25), (0.1, 0.25, 0.25), (12.0, 10.0, 10.0)] {
             assert_eq!((step_speed(between, true), step_speed(between, false)), (up, down), "from {between}");
         }
         // A speed that crossed the network as hundredths steps as it did before it went.
