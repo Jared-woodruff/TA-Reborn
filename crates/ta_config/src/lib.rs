@@ -36,9 +36,10 @@ pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 /// to get or turn on; 47, each computer player's persona beside its difficulty (how it plays:
 /// Balanced, Rush, Turtle...; 36 to 46 are read as Balanced); 48, each computer player's bonus
 /// after its persona (its income and build power so much more: off, +25%, +50% or +100%; 36 to 47
-/// are read as off). Simulation changes no longer imply an unreadable file; update
-/// [`SIMULATION_VERSION`] for those instead.
-pub const RECORD_VERSION: u32 = 48;
+/// are read as off); 49, the second a Conquest battle's aircraft fly in, after its perks (36 to 48
+/// are read as 0: with the rest, as they came then). Simulation changes no longer imply an
+/// unreadable file; update [`SIMULATION_VERSION`] for those instead.
+pub const RECORD_VERSION: u32 = 49;
 /// Deterministic simulation revision, separate from the record's file layout. Saved
 /// games resume only on a matching revision; older replays can be watched with a warning.
 /// Revision 40 includes factory ownership, transport recovery and AI cancelled-job fixes; 41,

@@ -104,7 +104,7 @@ fn a_waves_bombers_bomb_what_they_see() {
     sim.los_enabled = true;
     let (shadow, solar) = (sim.types.id("CORSHAD").unwrap(), sim.types.id("ARMSOLAR").unwrap());
     let base: Vec<_> = (0..4).map(|k| sim.spawn_unit(solar, 0, FxVec3::from_ints(1500 + k * 120, 0, 1500), 0, true).unwrap()).collect();
-    let wave = Wave { tick: 1, owner: 1, units: vec![(shadow, 3)], from: FxVec3::from_ints(3600, 0, 1500), target: None, hunt: true, friendly: false };
+    let wave = Wave { tick: 1, owner: 1, units: vec![(shadow, 3)], from: FxVec3::from_ints(3600, 0, 1500), target: None, hunt: true, friendly: false, xp: Vec::new() };
     sim.mission = Some(MissionRules { waves: vec![wave], ..Default::default() });
     let bombs = blasts(&mut sim, "CORBOMB", 30 * 60);
     assert!(bombs > 0, "the wave's Shadows should bomb the base they see");

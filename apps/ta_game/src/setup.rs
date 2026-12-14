@@ -383,6 +383,54 @@ pub struct ConquestStart {
     /// passed over).
     #[serde(default, deserialize_with = "ta_sim::serde_limits::command_list")]
     pub perks: Vec<String>,
+    /// The second the aircraft among the veterans and reinforcements fly in: none take off with the
+    /// Commander (a gunship sent straight at the enemy's had won battles before anything could
+    /// answer it). 0, with the rest: records before version 49.
+    #[serde(default)]
+    pub aircraft_at: u32,
+}
+
+/// [`ConquestStart`] as record versions 42 to 48 laid it out: its aircraft came with the rest.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ConquestStartV48 {
+    pub seed: u64,
+    pub battle: u32,
+    pub system: usize,
+    pub metal: u64,
+    pub energy: u64,
+    pub commander_xp: ta_sim::Fx,
+    #[serde(deserialize_with = "ta_sim::serde_limits::command_list")]
+    pub veterans: Vec<(String, ta_sim::Fx)>,
+    #[serde(default, deserialize_with = "ta_sim::serde_limits::command_list")]
+    pub reinforcements: Vec<String>,
+    #[serde(default)]
+    pub defence: bool,
+    #[serde(default, deserialize_with = "ta_sim::serde_limits::command_list")]
+    pub perks: Vec<String>,
+}
+
+impl From<ConquestStartV48> for ConquestStart {
+    fn from(old: ConquestStartV48) -> ConquestStart {
+        let ConquestStartV48 { seed, battle, system, metal, energy, commander_xp, veterans, reinforcements, defence, perks } = old;
+        ConquestStart { seed, battle, system, metal, energy, commander_xp, veterans, reinforcements, defence, perks, aircraft_at: 0 }
+    }
+}
+
+impl From<&ConquestStart> for ConquestStartV48 {
+    fn from(c: &ConquestStart) -> ConquestStartV48 {
+        ConquestStartV48 {
+            seed: c.seed,
+            battle: c.battle,
+            system: c.system,
+            metal: c.metal,
+            energy: c.energy,
+            commander_xp: c.commander_xp,
+            veterans: c.veterans.clone(),
+            reinforcements: c.reinforcements.clone(),
+            defence: c.defence,
+            perks: c.perks.clone(),
+        }
+    }
 }
 
 /// [`GameSetup`] as saved games and replays before record version 42 laid it out, its
@@ -413,7 +461,7 @@ pub struct SetupV42 {
     pub seed: u64,
     pub mission: Option<MissionStart>,
     pub rules: LegacyRules,
-    pub conquest: Option<ConquestStart>,
+    pub conquest: Option<ConquestStartV48>,
     pub scenario: Option<ScenarioStart>,
 }
 
@@ -468,7 +516,7 @@ impl From<&ta_sim::GameRules> for LegacyRules {
 
 impl From<SetupV42> for GameSetup {
     fn from(old: SetupV42) -> GameSetup {
-        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules.into(), conquest: old.conquest, scenario: old.scenario }
+        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules.into(), conquest: old.conquest.map(ConquestStart::from), scenario: old.scenario }
     }
 }
 
@@ -481,7 +529,7 @@ impl From<&GameSetup> for SetupV42 {
             seed: setup.seed,
             mission: setup.mission.clone(),
             rules: LegacyRules::from(&setup.rules),
-            conquest: setup.conquest.clone(),
+            conquest: setup.conquest.as_ref().map(ConquestStartV48::from),
             scenario: setup.scenario.clone(),
         }
     }
@@ -513,6 +561,7 @@ impl From<LegacySetup> for GameSetup {
             reinforcements: Vec::new(),
             defence: false,
             perks: Vec::new(),
+            aircraft_at: 0,
         });
         GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules.into(), conquest, scenario: old.scenario }
     }
@@ -528,13 +577,13 @@ pub struct SetupV46 {
     pub seed: u64,
     pub mission: Option<MissionStart>,
     pub rules: ta_sim::GameRules,
-    pub conquest: Option<ConquestStart>,
+    pub conquest: Option<ConquestStartV48>,
     pub scenario: Option<ScenarioStart>,
 }
 
 impl From<SetupV46> for GameSetup {
     fn from(old: SetupV46) -> GameSetup {
-        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules, conquest: old.conquest, scenario: old.scenario }
+        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules, conquest: old.conquest.map(ConquestStart::from), scenario: old.scenario }
     }
 }
 
@@ -547,7 +596,7 @@ impl From<&GameSetup> for SetupV46 {
             seed: setup.seed,
             mission: setup.mission.clone(),
             rules: setup.rules.clone(),
-            conquest: setup.conquest.clone(),
+            conquest: setup.conquest.as_ref().map(ConquestStartV48::from),
             scenario: setup.scenario.clone(),
         }
     }
@@ -563,13 +612,13 @@ pub struct SetupV47 {
     pub seed: u64,
     pub mission: Option<MissionStart>,
     pub rules: ta_sim::GameRules,
-    pub conquest: Option<ConquestStart>,
+    pub conquest: Option<ConquestStartV48>,
     pub scenario: Option<ScenarioStart>,
 }
 
 impl From<SetupV47> for GameSetup {
     fn from(old: SetupV47) -> GameSetup {
-        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules, conquest: old.conquest, scenario: old.scenario }
+        GameSetup { map: old.map, players: old.players.into_iter().map(SlotSetup::from).collect(), local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules, conquest: old.conquest.map(ConquestStart::from), scenario: old.scenario }
     }
 }
 
@@ -582,7 +631,42 @@ impl From<&GameSetup> for SetupV47 {
             seed: setup.seed,
             mission: setup.mission.clone(),
             rules: setup.rules.clone(),
-            conquest: setup.conquest.clone(),
+            conquest: setup.conquest.as_ref().map(ConquestStartV48::from),
+            scenario: setup.scenario.clone(),
+        }
+    }
+}
+
+/// [`GameSetup`] as record version 48 laid it out: its Conquest battle's aircraft with the rest.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SetupV48 {
+    pub map: String,
+    #[serde(deserialize_with = "ta_sim::serde_limits::vector::<_, _, 64>")]
+    pub players: Vec<SlotSetup>,
+    pub local_player: Option<u8>,
+    pub seed: u64,
+    pub mission: Option<MissionStart>,
+    pub rules: ta_sim::GameRules,
+    pub conquest: Option<ConquestStartV48>,
+    pub scenario: Option<ScenarioStart>,
+}
+
+impl From<SetupV48> for GameSetup {
+    fn from(old: SetupV48) -> GameSetup {
+        GameSetup { map: old.map, players: old.players, local_player: old.local_player, seed: old.seed, mission: old.mission, rules: old.rules, conquest: old.conquest.map(ConquestStart::from), scenario: old.scenario }
+    }
+}
+
+impl From<&GameSetup> for SetupV48 {
+    fn from(setup: &GameSetup) -> SetupV48 {
+        SetupV48 {
+            map: setup.map.clone(),
+            players: setup.players.clone(),
+            local_player: setup.local_player,
+            seed: setup.seed,
+            mission: setup.mission.clone(),
+            rules: setup.rules.clone(),
+            conquest: setup.conquest.as_ref().map(ConquestStartV48::from),
             scenario: setup.scenario.clone(),
         }
     }
@@ -991,7 +1075,7 @@ mod tests {
         assert_eq!(Controller::ai(ta_ai::Difficulty::Hard).bonus(), ta_sim::AiBonus::Off, "missions, scenarios and Conquest set theirs up without");
         let mission = GameSetup { mission: Some(MissionStart { campaign: "arm campaign".into(), index: 0, file: "x.ota".into(), difficulty: "Hard".into() }), ..setup.clone() };
         let scenario = GameSetup { scenario: Some(ScenarioStart { id: "last-stand".into(), difficulty: ta_ai::Difficulty::Hard, source: String::new() }), ..setup.clone() };
-        let conquest = ConquestStart { seed: 1, battle: 0, system: 0, metal: 0, energy: 0, commander_xp: ta_sim::Fx::ZERO, veterans: Vec::new(), reinforcements: Vec::new(), defence: false, perks: Vec::new() };
+        let conquest = ConquestStart { seed: 1, battle: 0, system: 0, metal: 0, energy: 0, commander_xp: ta_sim::Fx::ZERO, veterans: Vec::new(), reinforcements: Vec::new(), defence: false, perks: Vec::new(), aircraft_at: 0 };
         let conquest = GameSetup { conquest: Some(conquest), ..setup.clone() };
         for other in [mission, scenario, conquest] {
             assert!(!other.is_skirmish());

@@ -622,6 +622,8 @@ pub struct SkirmishAi {
     /// aircraft is known (seen, and not seen gone).
     enemy_air_tick: Option<u64>,
     enemy_air_plant: bool,
+    /// The tick from which enemy aircraft are known to be coming (`expect_aircraft`).
+    air_expected: Option<u64>,
     /// The most armed enemy aircraft seen at once lately, and when (`air_pressure`: it fades); where
     /// our units were hurt or our buildings lost with armed enemy aircraft over them lately, and when
     /// last.
@@ -1039,6 +1041,13 @@ fn energy_per_metal(sim: &Sim, info: &[TypeInfo], reachable: &[bool]) -> [i64; 4
 }
 
 impl SkirmishAi {
+    /// Enemy aircraft known to be coming from `tick` on (a Conquest battle's: the enemy knows the
+    /// systems the player holds, an airfield among them): from then they are a threat, as if
+    /// seen (`air_threat`), and anti-aircraft goes up.
+    pub fn expect_aircraft(&mut self, tick: u64) {
+        self.air_expected = Some(tick);
+    }
+
     /// Changes one of the level's parameters (for experiments such as the ladder's
     /// `TA_LADDER_A_TWEAKS`): `micro`, `efficient`, `towers`, `choose_best` (0 or 1),
     /// `army_cap`, `max_makers`, `max_factories`, `silos`, `anti_nukes`, `strike_group`,
@@ -1243,6 +1252,7 @@ impl SkirmishAi {
             cleared: Vec::new(),
             enemy_air_tick: None,
             enemy_air_plant: false,
+            air_expected: None,
             air_peak: (0, 0),
             air_raids: Vec::new(),
             own_aa: Grid::new(sim),
@@ -1921,10 +1931,11 @@ impl SkirmishAi {
         }
     }
 
-    /// Enemy aircraft threaten us: armed ones seen in the last four minutes, or a plant of the
-    /// enemy's that makes them known (`enemy_air_plant`).
+    /// Enemy aircraft threaten us: armed ones seen in the last four minutes, a plant of the
+    /// enemy's that makes them known (`enemy_air_plant`), or aircraft we were told are coming,
+    /// from when they are (`expect_aircraft`).
     fn air_threat(&self, now: u64) -> bool {
-        self.enemy_air_tick.is_some_and(|t| now < t + 4 * MINUTE) || self.enemy_air_plant
+        self.enemy_air_tick.is_some_and(|t| now < t + 4 * MINUTE) || self.enemy_air_plant || self.air_expected.is_some_and(|t| now >= t)
     }
 
     /// Players out of the game (as every player is told) take what we remember of them along:

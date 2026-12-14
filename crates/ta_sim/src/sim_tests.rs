@@ -2458,7 +2458,7 @@ fn reinforcements_and_the_waves_still_to_come() {
     let (tank, giant) = (sim.types.id("TANK").unwrap(), sim.types.id("GIANT").unwrap());
     let at = |x, z| FxVec3::from_ints(x, 60, z);
     sim.spawn_unit(tank, 0, at(100, 100), 0, true).unwrap();
-    let wave = |tick: u64, owner: u8, units: Vec<(usize, u16)>, from: FxVec3, friendly: bool| Wave { tick, owner, units, from, target: None, hunt: !friendly, friendly };
+    let wave = |tick: u64, owner: u8, units: Vec<(usize, u16)>, from: FxVec3, friendly: bool| Wave { tick, owner, units, from, target: None, hunt: !friendly, friendly, xp: Vec::new() };
     sim.mission = Some(MissionRules {
         human: 0,
         victory: vec![Objective::KillAllOfTypeToCome(giant)],

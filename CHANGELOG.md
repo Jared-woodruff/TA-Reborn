@@ -7,6 +7,23 @@
   the faster key now runs the battle at 1.25× before 1.5×, and the slower key steps back through
   it.
 
+### Changed
+- Conquest: the aircraft going into a battle, the airfield's gunship and veterans that fly, no
+  longer take off with the Commander. They fly in five minutes into the battle, over the edge of
+  the map nearest the Commander's start, and the enemy hears of them two minutes before and puts
+  up anti-aircraft. A gunship flown straight at the enemy's Commander had won battles before the
+  enemy could answer it (issue #213). The airfield's reward and the force going into a battle say
+  when the aircraft come, and the battle says when they have. Veteran aircraft still on their way
+  when a battle ends go back to the reserve, and games saved before this version keep their
+  aircraft with the Commander.
+
+### Fixed
+- The launcher's card for a new version shows the release's summary as words: it began with
+  the release's name between asterisks, as its notes mark it bold. Its progress rail runs the
+  width of the card, with the cross that cancels the download level with the rail rather than
+  above it, and keeps its length as the download is checked. The mods' download rails have
+  their cross level with them too.
+
 ## 1.1.4 — 2026-12-14
 
 Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and

@@ -254,6 +254,11 @@ impl ConquestPage {
         if !fresh.is_empty() {
             w::pretty_label(ui, RichText::new(tf("Reinforcements from your systems: {n}", &[("n", &fresh.len())])).color(Color32::from_rgb(140, 186, 242)));
         }
+        // (None of the aircraft take off with the Commander: they come later.)
+        let flies = |unit: &str| assets.types.id(unit).is_some_and(|t| assets.types.get(t).locomotion == ta_sim::Locomotion::Air);
+        if veterans.iter().any(|v| flies(&v.unit)) || fresh.iter().any(|u| flies(u)) {
+            w::pretty_label(ui, RichText::new(tf("Aircraft fly in after {minutes} minutes", &[("minutes", &(crate::conquest::AIRCRAFT_AT / 60))])).color(TEXT));
+        }
     }
 
     fn empire_panel(&mut self, ui: &mut egui::Ui, assets: &Assets, c: &Conquest, portraits: &mut crate::encyclopaedia::Portraits) {
@@ -524,7 +529,8 @@ pub(super) fn reward_effect(assets: &Assets, c: &Conquest, reward: Reward) -> St
         Reward::None => String::new(),
         Reward::Mines => tf("+{metal} metal at the start of each battle", &[("metal", &crate::conquest::MINES_METAL)]),
         Reward::Reactors => tf("+{energy} energy at the start of each battle", &[("energy", &crate::conquest::REACTORS_ENERGY)]),
-        Reward::Foundry | Reward::Airfield => tf("A {unit} joins each battle", &[("unit", &unit())]),
+        Reward::Foundry => tf("A {unit} joins each battle", &[("unit", &unit())]),
+        Reward::Airfield => tf("A {unit} flies in to each battle after {minutes} minutes", &[("unit", &unit()), ("minutes", &(crate::conquest::AIRCRAFT_AT / 60))]),
         Reward::Academy => t("The Commander gains experience after each victory").to_string(),
         Reward::Sensors => t("Charts systems two jumps beyond yours").to_string(),
         Reward::Depot => t("One more veteran berth").to_string(),

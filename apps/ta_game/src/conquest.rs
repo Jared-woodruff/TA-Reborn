@@ -28,6 +28,17 @@ const MAX_ROSTER: usize = 24;
 const MAX_BERTHS: usize = 12;
 /// Units the systems' foundries and airfields send to a battle, at most.
 const MAX_REINFORCEMENTS: usize = 4;
+/// The second a battle's aircraft (an airfield's gunship, veterans that fly) come in: none take
+/// off with the Commander. A gunship sent straight at the enemy's Commander killed it before its
+/// base could answer (issue 213); by now the enemy has anti-air to meet it.
+pub const AIRCRAFT_AT: u32 = 300;
+/// How long before they come the enemy hears of them (as of an airfield's flight seen taking off):
+/// time to put anti-aircraft up, which it otherwise does only once it has seen aircraft or the
+/// plant that makes them, and the airfield's gunship comes from neither. (Arriving at five
+/// minutes, a gunship flown straight at the enemy's Commander killed it in 6 battles of 24 with
+/// the Arm's Brawler, 19 of 24 with the Core's Rapier; told two minutes before, in 0 and 1:
+/// `ta_ai`'s gunship_raid report.)
+pub const AIRCRAFT_WARNING: u32 = 120;
 /// What each mine and reactor adds to the supply at the start of a battle.
 pub const MINES_METAL: u64 = 300;
 pub const REACTORS_ENERGY: u64 = 600;
@@ -120,7 +131,7 @@ pub enum Reward {
     Reactors,
     /// A tank plant: a tank joins each battle.
     Foundry,
-    /// An airfield: a gunship joins each battle.
+    /// An airfield: a gunship flies in to each battle (`AIRCRAFT_AT`).
     Airfield,
     /// A war college: the Commander gains experience after each victory.
     Academy,
@@ -711,7 +722,7 @@ impl Conquest {
             seed: self.seed ^ ((self.battles as u64 + 1) * 0x9E37_79B9),
             mission: None,
             rules: Default::default(),
-            conquest: Some(ConquestStart { seed: self.seed, battle: self.battles, system: i, metal, energy, commander_xp: self.commander_xp, veterans, reinforcements: self.reinforcements(), defence, perks: self.perks.iter().map(|p| p.id().to_string()).collect() }),
+            conquest: Some(ConquestStart { seed: self.seed, battle: self.battles, system: i, metal, energy, commander_xp: self.commander_xp, veterans, reinforcements: self.reinforcements(), defence, perks: self.perks.iter().map(|p| p.id().to_string()).collect(), aircraft_at: AIRCRAFT_AT }),
             scenario: None,
         })
     }
@@ -1249,9 +1260,14 @@ pub fn result_of(game: &Game, won: bool) -> Option<BattleResult> {
             survivors.push(Veteran { unit: t.name.clone(), xp: u.xp });
         }
     }
+    // (Veteran aircraft still on their way when it ended never fought it: back to the reserve.)
+    let mut undeployed = game.undeployed_conquest_veterans.clone();
+    if sim.mission.as_ref().is_some_and(|m| m.waves.iter().any(|w| w.friendly && w.owner == me)) {
+        undeployed.extend(game.late_conquest_veterans.iter().cloned());
+    }
     Some(BattleResult { seed: cs.seed, battle: cs.battle, system: cs.system, won, survivors,
         selected: cs.veterans.iter().map(|(unit, xp)| Veteran { unit: unit.clone(), xp: *xp }).collect(),
-        undeployed: game.undeployed_conquest_veterans.clone(), commander_xp, duration_ticks: sim.tick })
+        undeployed, commander_xp, duration_ticks: sim.tick })
 }
 
 #[cfg(test)]

@@ -77,7 +77,7 @@ fn a_waves_units_break_up_the_wreckage_shutting_their_way() {
     let (kbot, depot) = (sim.types.id("KBOT").unwrap(), sim.types.id("DEPOT").unwrap());
     sim.spawn_unit(depot, 0, cell(8, 43), 0, true).unwrap();
     let wrecks: Vec<usize> = [5, 7, 9].iter().map(|&z| sim.place_feature("WRECK", FxVec3::from_ints(31 * 16, 0, z * 16), 0).unwrap()).collect();
-    sim.mission = Some(MissionRules { human: 0, waves: vec![Wave { tick: 1, owner: 1, units: vec![(kbot, 4)], from: cell(54, 20), target: None, hunt: true, friendly: false }], ..Default::default() });
+    sim.mission = Some(MissionRules { human: 0, waves: vec![Wave { tick: 1, owner: 1, units: vec![(kbot, 4)], from: cell(54, 20), target: None, hunt: true, friendly: false, xp: Vec::new() }], ..Default::default() });
     let mut through = false;
     for _ in 0..30 * 120 {
         sim.step(&[]);
