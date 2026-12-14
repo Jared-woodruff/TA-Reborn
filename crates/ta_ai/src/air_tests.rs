@@ -146,6 +146,24 @@ fn anti_aircraft_grows_with_the_bombers_seen_and_fades() {
     assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (1, 1));
 }
 
+/// Aircraft known to be coming (a Conquest battle's, `expect_aircraft`): a threat from the tick it
+/// was told of, as an air plant seen is (a tower and a vehicle), and nothing before it.
+#[test]
+fn aircraft_expected_are_a_threat_from_when_told() {
+    let mut sim = fixture();
+    let mut ai = at_home(&mut sim);
+    ai.expect_aircraft(sim.tick + MINUTE);
+    look(&mut ai, &sim);
+    let s = ai.survey(&sim);
+    assert!(!ai.air_threat(s.now), "not before");
+    assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (0, 0));
+    sim.tick += MINUTE;
+    look(&mut ai, &sim);
+    let s = ai.survey(&sim);
+    assert!(ai.air_threat(s.now) && !ai.air_heavy(s.now));
+    assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (1, 1));
+}
+
 /// An anti-aircraft tower seen once covers what stands round it out of sight too: the bombers'
 /// target is the one away from it, in sight or not (out of sight, they had flown into its fire).
 #[test]

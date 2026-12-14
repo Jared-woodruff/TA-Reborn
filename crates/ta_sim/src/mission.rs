@@ -287,7 +287,8 @@ const CLEARING_SHARE: i64 = 640;
 /// wait for the way to open.
 const CLEARING_REACH: i64 = 900;
 
-/// A group of units that arrives on schedule: a scenario's attack.
+/// A group of units that arrives on schedule: a scenario's attack, or a Conquest battle's aircraft
+/// flying in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wave {
     pub tick: u64,
@@ -304,6 +305,9 @@ pub struct Wave {
     /// On the human's side (reinforcements, an ally's): not one of the enemy's waves, nor
     /// counted with them; without a `target` its units wait where they appear.
     pub friendly: bool,
+    /// The experience the units of each of `units` arrive with, in its order: veterans flying in
+    /// (empty, or shorter than `units`: the rest arrive fresh).
+    pub xp: Vec<Fx>,
 }
 
 impl MissionRules {
@@ -377,6 +381,11 @@ impl MissionRules {
             if let Some(p) = wave.target { pos(mix, p); }
             mix(wave.hunt as i64); mix(wave.friendly as i64); mix(wave.units.len() as i64);
             for &(unit, count) in &wave.units { mix(unit as i64); mix(count as i64); }
+            // (Only veterans' waves have experience: every other's hashes as before it could.)
+            if !wave.xp.is_empty() {
+                mix(wave.xp.len() as i64);
+                for xp in &wave.xp { mix(xp.0); }
+            }
         }
         mix(self.hunters.len() as i64);
         for hunter in &self.hunters { id(mix, hunter.id); pos(mix, hunter.mark); mix(hunter.still as i64); mix(hunter.clearing.map_or(-1, |f| f as i64)); }
@@ -540,9 +549,16 @@ impl Sim {
             let target = wave.target.or_else(|| if wave.friendly { None } else { self.nearest_forces(human, wave.from) }).unwrap_or(wave.from);
             let heading = heading_of(target - wave.from);
             let mut arrived = Vec::new();
-            for &(type_id, count) in &wave.units {
+            for (k, &(type_id, count)) in wave.units.iter().enumerate() {
                 if type_id < self.types.types.len() {
-                    arrived.extend(self.place_units_bound(type_id, wave.owner, wave.from, count, heading, Some(target)));
+                    let placed = self.place_units_bound(type_id, wave.owner, wave.from, count, heading, Some(target));
+                    // (Veterans keep the experience they come with.)
+                    if let Some(&xp) = wave.xp.get(k).filter(|xp| **xp > Fx::ZERO) {
+                        for &id in &placed {
+                            self.set_experience(id, xp);
+                        }
+                    }
+                    arrived.extend(placed);
                 }
             }
             let types = self.types.clone();

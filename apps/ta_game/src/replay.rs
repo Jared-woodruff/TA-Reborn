@@ -116,8 +116,8 @@ impl<'de> Visitor<'de> for RecordSeed {
         let kind = field!();
         let data_hash = field!();
         // (Before version 42 a Conquest battle's setup had no reinforcements, before 43 the
-        // rules no mutators, before 47 the computer players no personas, before 48 no bonuses:
-        // read as it was.)
+        // rules no mutators, before 47 the computer players no personas, before 48 no bonuses,
+        // before 49 a Conquest battle's aircraft came with the rest: read as it was.)
         let setup: GameSetup = if version < 42 {
             let legacy: crate::setup::LegacySetup = field!();
             legacy.into()
@@ -129,6 +129,9 @@ impl<'de> Visitor<'de> for RecordSeed {
             legacy.into()
         } else if version < 48 {
             let legacy: crate::setup::SetupV47 = field!();
+            legacy.into()
+        } else if version < 49 {
+            let legacy: crate::setup::SetupV48 = field!();
             legacy.into()
         } else {
             field!()
@@ -297,7 +300,8 @@ fn inputs_before_course(metadata: Option<&ta_config::records::RecordMetadata>) -
 
 /// Fields in order, the setup as the record's version lays it out: a record opened and written
 /// again keeps its bytes (before version 42 a Conquest battle had no reinforcements, before 43
-/// the rules no mutators, before 47 the computer players no personas, before 48 no bonuses; and
+/// the rules no mutators, before 47 the computer players no personas, before 48 no bonuses,
+/// before 49 a Conquest battle's aircraft came with the rest; and
 /// before simulation 113 a driven unit's input no course,
 /// `ta_config::records::inputs_before_course`).
 impl Serialize for Record {
@@ -315,6 +319,8 @@ impl Serialize for Record {
             fields.serialize_field("setup", &crate::setup::SetupV46::from(&self.setup))?;
         } else if self.version < 48 {
             fields.serialize_field("setup", &crate::setup::SetupV47::from(&self.setup))?;
+        } else if self.version < 49 {
+            fields.serialize_field("setup", &crate::setup::SetupV48::from(&self.setup))?;
         } else {
             fields.serialize_field("setup", &self.setup)?;
         }
@@ -808,9 +814,10 @@ mod tests {
         let mut bytes = bincode::serialize(&GameSetup::duel("")).unwrap();
         bytes[8..16].copy_from_slice(&65u64.to_le_bytes());
         assert!(bincode::deserialize::<GameSetup>(&bytes).unwrap_err().to_string().contains("item limit"));
-        let conquest = crate::setup::ConquestStart { seed: 1, battle: 0, system: 0, metal: 0, energy: 0, commander_xp: ta_sim::Fx::ZERO, veterans: vec![], reinforcements: vec![], defence: false, perks: vec![] };
-        // (Its veterans' and reinforcements' lengths, round the defence flag, and its perks'.)
-        for from_end in [25, 17, 8] {
+        let conquest = crate::setup::ConquestStart { seed: 1, battle: 0, system: 0, metal: 0, energy: 0, commander_xp: ta_sim::Fx::ZERO, veterans: vec![], reinforcements: vec![], defence: false, perks: vec![], aircraft_at: 0 };
+        // (Its veterans' and reinforcements' lengths, round the defence flag, and its perks',
+        // before the second its aircraft fly in.)
+        for from_end in [29, 21, 12] {
             let mut bytes = bincode::serialize(&conquest).unwrap();
             let at = bytes.len() - from_end;
             bytes[at..at + 8].copy_from_slice(&too_many);
@@ -1098,6 +1105,39 @@ mod tests {
         let mut odd = half.clone();
         odd[at[0]] = 30;
         assert!(Record::decode(&odd).is_err(), "no bonus of 30%");
+    }
+
+    /// A Conquest battle saved before version 49 brought its aircraft with the rest, and goes on
+    /// so (`aircraft_at` 0), written again as it was laid out; today's keep the second they fly
+    /// in.
+    #[test]
+    fn records_before_version_49_bring_conquests_aircraft_with_the_rest() {
+        let ticks: Vec<(u64, Vec<Command>)> = Vec::new();
+        let mut setup = GameSetup::duel("before the late aircraft");
+        setup.conquest = Some(crate::setup::ConquestStart {
+            seed: 3, battle: 2, system: 4, metal: 150, energy: 300, commander_xp: ta_sim::Fx::from_int(5),
+            veterans: vec![("ARMBRAWL".into(), ta_sim::Fx::from_int(4))], reinforcements: vec!["ARMBRAWL".into()],
+            defence: false, perks: vec!["engineer".into()], aircraft_at: 0,
+        });
+        let old = crate::setup::SetupV48::from(&setup);
+        let body = codec().serialize(&(48u32, RecordKind::Save, 123u64, &old, Vec::<u8>::new(), &ticks, 0u64, 1_761_000_000u64, "an older conquest")).unwrap();
+        let mut bytes = body.clone();
+        ta_config::records::append_mods(&mut bytes, &[]).unwrap();
+        let metadata = ta_config::records::RecordMetadata { simulation_version: ta_config::SIMULATION_VERSION, match_data_hash: 123, engine_build: "fixture".into(), full_commands: true };
+        ta_config::records::append_metadata(&mut bytes, &metadata).unwrap();
+        let record = Record::decode(&bytes).unwrap();
+        assert_eq!(record.version, 48);
+        let conquest = record.setup.conquest.clone().unwrap();
+        assert_eq!(conquest.aircraft_at, 0, "its aircraft came with the rest");
+        assert_eq!((conquest.veterans.len(), conquest.reinforcements.len(), conquest.perks.len()), (1, 1, 1));
+        assert_eq!(bincode::serialize(&record).unwrap(), body, "written again as it was laid out");
+        // Today's keep the second they fly in.
+        let mut setup = record.setup.clone();
+        setup.conquest.as_mut().unwrap().aircraft_at = 300;
+        let current = Record::new(RecordKind::Save, 123, Vec::new(), setup, Vec::new(), 0, "late aircraft".into());
+        let read = Record::decode(&current.encode().unwrap()).unwrap();
+        assert_eq!(read.version, VERSION);
+        assert_eq!(read.setup.conquest.unwrap().aircraft_at, 300);
     }
 
     #[test]

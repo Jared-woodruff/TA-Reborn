@@ -428,6 +428,9 @@ pub struct Game {
     /// Selected veterans that could not deploy on this map. Recreated deterministically
     /// with the setup when a save/replay loads; they stay in the Conquest reserve.
     pub undeployed_conquest_veterans: Vec<crate::conquest::Veteran>,
+    /// Selected veterans that fly in later (aircraft, `ConquestStart::aircraft_at`): back to the
+    /// reserve if the battle ends before they come.
+    pub late_conquest_veterans: Vec<crate::conquest::Veteran>,
     pub profile_progress: crate::profile_progress::MatchProgress,
     pub profile_allegiance: Option<ta_config::profiles::Allegiance>,
     /// The map's world (its OTA's `planet`), for the career's record of where battles were won.
@@ -862,6 +865,9 @@ impl Game {
         let mut start_focus = None;
         let mut scenario_run = None;
         let mut undeployed_conquest_veterans = Vec::new();
+        let mut late_conquest_veterans = Vec::new();
+        // (Whose aircraft are coming, and the tick the enemy hears of them.)
+        let mut aircraft_warning = None;
         let mut groups: [Vec<UnitId>; 10] = Default::default();
         if let (Some(s), Some(sc)) = (&scenario, &setup.scenario) {
             scenario_run = Some(s.apply(&mut sim, sc.difficulty, &ground).with_context(|| format!("scenario {}", sc.id))?);
@@ -911,12 +917,10 @@ impl Game {
                 }
             }
             if let (Some(cs), Some(me)) = (&setup.conquest, setup.local_player) {
-                undeployed_conquest_veterans = deploy_veterans(&mut sim, me, players[me as usize].start, &cs.veterans);
-                sim.set_perks(me, crate::conquest::battle_perks(&cs.perks));
-                // The systems' reinforcements, fresh, round them (any the map has no room for
-                // stay away: they are no veterans to keep).
-                let fresh: Vec<(String, Fx)> = cs.reinforcements.iter().map(|unit| (unit.clone(), Fx::ZERO)).collect();
-                deploy_veterans(&mut sim, me, players[me as usize].start, &fresh);
+                let force = deploy_conquest(&mut sim, cs, me, players[me as usize].start);
+                undeployed_conquest_veterans = force.undeployed;
+                late_conquest_veterans = force.late;
+                aircraft_warning = force.warning.map(|tick| (me, tick));
             }
             // TA's default "mapped" option: terrain known, enemy units hidden outside sight.
             if rules.mapped {
@@ -982,13 +986,21 @@ impl Game {
                 Controller::Ai(..) if scenario.as_ref().is_some_and(|s| s.passive(i as u8)) => None,
                 // (A persona drawn at random is drawn from the game's seed: the same on every
                 // machine, and again when the game is loaded.)
-                Controller::Ai(d, persona, _) => Some(ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona)),
+                Controller::Ai(d, persona, _) => {
+                    let mut ai = ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona);
+                    // (A Conquest battle's enemies hear of our aircraft a little before they come.)
+                    if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me)) {
+                        ai.expect_aircraft(tick);
+                    }
+                    Some(ai)
+                }
                 Controller::Human => None,
             })
             .collect();
         log::info!("game on '{}' ready in {:.0} ms", map_name, t0.elapsed().as_secs_f64() * 1000.0);
         Ok(Game {
             undeployed_conquest_veterans,
+            late_conquest_veterans,
             profile_progress: Default::default(),
             profile_allegiance: None,
             world: info.planet.clone(),
@@ -1940,7 +1952,13 @@ impl Game {
                     && self.sim.allied(*owner, self.local_player)
                 {
                     let at = Vec3::from_array(pos.to_f32());
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Reinforcements: {units} units have arrived ({key} to look)", &[("units", units), ("key", &self.keys.text("last_alert"))]), 5.0, Tone::Note, Some(Link::Place(at)));
+                    let key = self.keys.text("last_alert");
+                    let words = if *units == 1 {
+                        ta_ui::i18n::tf("Reinforcements: a unit has arrived ({key} to look)", &[("key", &key)])
+                    } else {
+                        ta_ui::i18n::tf("Reinforcements: {units} units have arrived ({key} to look)", &[("units", units), ("key", &key)])
+                    };
+                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, words, 5.0, Tone::Note, Some(Link::Place(at)));
                     self.attacked(at, now, Some(*owner));
                     self.push_alert(at, now);
                 }
@@ -2112,7 +2130,8 @@ impl Game {
             self.outcome = Some(if lost { Outcome::Defeat } else { Outcome::Victory });
         }
         if self.outcome.is_none() && !self.spectator && !self.tutorial && !self.staged {
-            if let Some(rules) = &self.sim.mission {
+            // (A Conquest battle's rules only fly its aircraft in: it ends as a skirmish does.)
+            if let Some(rules) = self.sim.mission.as_ref().filter(|_| self.setup.conquest.is_none()) {
                 // Campaign missions end on their objectives only.
                 self.outcome = rules.outcome.map(|won| if won { Outcome::Victory } else { Outcome::Defeat });
                 // (What decided it, in the log: a mission decided at once points at data it is
@@ -4873,6 +4892,69 @@ pub fn spread_along(path: &[Vec3], n: usize) -> Vec<Vec3> {
     (0..n).map(|i| at(total * i as f32 / (n - 1) as f32)).collect()
 }
 
+/// A Conquest battle's force as it starts (`deploy_conquest`).
+struct ConquestForce {
+    /// Veterans that could not deploy (back to the reserve).
+    undeployed: Vec<crate::conquest::Veteran>,
+    /// Veterans flying in later (back to the reserve if the battle ends before they come).
+    late: Vec<crate::conquest::Veteran>,
+    /// The tick the enemy hears of the aircraft coming, if any are.
+    warning: Option<u64>,
+}
+
+/// A Conquest battle's force round the Commander at `start`: the veterans with their experience
+/// and the systems' fresh reinforcements, and the perks. From version 49 (`aircraft_at`) the
+/// aircraft among them fly in later (`fly_in`) and none take off with the Commander; before it,
+/// they stood round it with the rest, as they still do then.
+fn deploy_conquest(sim: &mut Sim, cs: &crate::setup::ConquestStart, me: u8, start: FxVec3) -> ConquestForce {
+    let late = |sim: &Sim, (name, _): &(String, Fx)| {
+        cs.aircraft_at > 0 && sim.types.id(name).is_some_and(|t| sim.types.get(t).locomotion == ta_sim::Locomotion::Air)
+    };
+    let (flying, veterans): (Vec<(String, Fx)>, Vec<(String, Fx)>) = cs.veterans.iter().cloned().partition(|v| late(sim, v));
+    let undeployed = deploy_veterans(sim, me, start, &veterans);
+    sim.set_perks(me, crate::conquest::battle_perks(&cs.perks));
+    // The systems' reinforcements, fresh, round them (any the map has no room for stay away:
+    // they are no veterans to keep).
+    let fresh: Vec<(String, Fx)> = cs.reinforcements.iter().map(|unit| (unit.clone(), Fx::ZERO)).collect();
+    let (fresh_flying, fresh): (Vec<(String, Fx)>, Vec<(String, Fx)>) = fresh.into_iter().partition(|v| late(sim, v));
+    deploy_veterans(sim, me, start, &fresh);
+    let warning = fly_in(sim, me, start, cs.aircraft_at, flying.iter().chain(&fresh_flying))
+        .then(|| u64::from(cs.aircraft_at.saturating_sub(crate::conquest::AIRCRAFT_WARNING)) * 30);
+    let late = flying.into_iter().map(|(unit, xp)| crate::conquest::Veteran { unit, xp }).collect();
+    ConquestForce { undeployed, late, warning }
+}
+
+/// A Conquest battle's aircraft flying in `seconds` into it (`ConquestStart::aircraft_at`), each
+/// with its experience: from over the edge of the map nearest `start`, the Commander's, to it,
+/// where they wait (a wave of the battle's rules on our side: the game says they have come).
+/// Whether any are coming.
+fn fly_in<'a>(sim: &mut Sim, owner: u8, start: FxVec3, seconds: u32, aircraft: impl Iterator<Item = &'a (String, Fx)>) -> bool {
+    let (mut units, mut xp) = (Vec::new(), Vec::new());
+    for (name, x) in aircraft {
+        if let Some(t) = sim.types.id(name) {
+            units.push((t, 1));
+            xp.push(*x);
+        }
+    }
+    if units.is_empty() {
+        return false;
+    }
+    let (w, h) = sim.world.size_px();
+    let inset = Fx::from_int(48);
+    let edges = [
+        (start.x, FxVec3::new(inset, start.y, start.z)),
+        (w - start.x, FxVec3::new(w - inset, start.y, start.z)),
+        (start.z, FxVec3::new(start.x, start.y, inset)),
+        (h - start.z, FxVec3::new(start.x, start.y, h - inset)),
+    ];
+    let from = edges.iter().min_by_key(|(d, _)| *d).map_or(start, |&(_, p)| p);
+    let wave = ta_sim::mission::Wave { tick: u64::from(seconds) * 30, owner, units, from, target: Some(start), hunt: false, friendly: true, xp };
+    let rules = sim.mission.get_or_insert_with(|| ta_sim::mission::MissionRules { human: owner, ..Default::default() });
+    let at = rules.waves.iter().position(|w| w.tick > wave.tick).unwrap_or(rules.waves.len());
+    rules.waves.insert(at, wave);
+    true
+}
+
 /// Points from `a` to `b` one footprint apart along the drag's main axis (none when the drag
 /// is shorter than a footprint), at most [`ROW_MAX`].
 /// Sites filling the rectangle between corners `a` and `b`, one footprint apart (at most
@@ -5275,6 +5357,73 @@ mod tests {
         let mut second = make();
         assert_eq!(deploy_veterans(&mut second, 0, start, &veterans), left);
         assert_eq!(second.units().map(|u| (u.pos, u.xp)).collect::<Vec<_>>(), standing, "save/replay reconstruction is deterministic");
+    }
+
+    /// A Conquest battle's aircraft fly in later (from version 49): none stand round the
+    /// Commander, the rest as before; they come at `aircraft_at`, the veterans with their
+    /// experience, over the edge of the map nearest the Commander's start, and the enemy hears of
+    /// them two minutes before. A record from before (`aircraft_at` 0) has them all at the start.
+    #[test]
+    fn conquests_aircraft_fly_in_later_and_older_records_keep_them_at_the_start() {
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        for (name, fly) in [("TANK", false), ("GUNSHIP", true)] {
+            data.units.push(ta_data::unit::UnitDef {
+                name: name.into(), max_damage: 100.0, can_move: true, can_fly: fly, cruise_alt: if fly { 100.0 } else { 0.0 },
+                max_velocity: 4.0, footprint_x: 2, footprint_z: 2, max_slope: 90.0, ..Default::default()
+            });
+        }
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let data = std::sync::Arc::new(data);
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0,
+            heights: vec![60; 64 * 64], features: vec![ta_formats::tnt::FEATURE_NONE; 64 * 64],
+            tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+        let start = FxVec3::from_ints(256, 60, 512);
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start, metal: Fx::ZERO, energy: Fx::ZERO, ai: false };
+        let make = || Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, std::slice::from_ref(&player), 7);
+        let conquest = |aircraft_at| crate::setup::ConquestStart {
+            seed: 1, battle: 0, system: 0, metal: 0, energy: 0, commander_xp: Fx::ZERO,
+            veterans: vec![("GUNSHIP".into(), Fx::from_int(6)), ("TANK".into(), Fx::from_int(4))],
+            reinforcements: vec!["GUNSHIP".into(), "TANK".into()], defence: false, perks: vec![], aircraft_at,
+        };
+        let standing = |sim: &Sim| sim.units().map(|u| (sim.unit_type(u).name.clone(), u.xp, u.pos)).collect::<Vec<_>>();
+        // Before version 49: all of them round the Commander, as they were.
+        let mut old = make();
+        let force = deploy_conquest(&mut old, &conquest(0), 0, start);
+        assert!(force.undeployed.is_empty() && force.late.is_empty() && force.warning.is_none());
+        assert!(old.mission.is_none(), "no rules of a mission");
+        let before = standing(&old);
+        assert_eq!(before.iter().map(|(name, xp, _)| (name.as_str(), *xp)).collect::<Vec<_>>(),
+            [("GUNSHIP", Fx::from_int(6)), ("TANK", Fx::from_int(4)), ("GUNSHIP", Fx::ZERO), ("TANK", Fx::ZERO)]);
+        // From it: the tanks where they stood, the gunships to come.
+        let mut sim = make();
+        let force = deploy_conquest(&mut sim, &conquest(300), 0, start);
+        assert!(force.undeployed.is_empty());
+        assert_eq!(force.late, [crate::conquest::Veteran { unit: "GUNSHIP".into(), xp: Fx::from_int(6) }]);
+        assert_eq!(force.warning, Some(180 * 30), "the enemy hears of them two minutes before");
+        let tanks: Vec<_> = before.iter().filter(|(name, ..)| name == "TANK").cloned().collect();
+        assert_eq!(standing(&sim), tanks, "the tanks stand where they did");
+        let coming = |sim: &Sim| sim.mission.as_ref().is_some_and(|m| m.waves.iter().any(|w| w.friendly && w.owner == 0));
+        assert!(coming(&sim));
+        let mut arrived = None;
+        while sim.tick < 301 * 30 && arrived.is_none() {
+            sim.step(&[]);
+            for e in sim.take_events() {
+                if let SimEvent::WaveArrived { owner, units, .. } = e {
+                    arrived = Some((sim.tick, owner, units));
+                }
+            }
+        }
+        let (tick, owner, units) = arrived.expect("they came");
+        assert!((300 * 30..300 * 30 + 2).contains(&tick) && (owner, units) == (0, 2), "at five minutes: {tick}");
+        assert!(!coming(&sim), "none still to come: none back to the reserve");
+        let gunships: Vec<_> = standing(&sim).into_iter().filter(|(name, ..)| name == "GUNSHIP").collect();
+        assert_eq!(gunships.iter().map(|g| g.1).collect::<Vec<_>>(), [Fx::from_int(6), Fx::ZERO], "the veteran with its experience");
+        assert!(gunships.iter().all(|g| g.2.x < Fx::from_int(200)), "over the west edge, the nearest: {gunships:?}");
+        // (The same again: a saved battle loads the same.)
+        let mut again = make();
+        let force = deploy_conquest(&mut again, &conquest(300), 0, start);
+        assert_eq!((force.late.len(), force.warning), (1, Some(180 * 30)));
+        assert_eq!(standing(&again), tanks);
     }
 
     #[test]
