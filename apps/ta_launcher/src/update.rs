@@ -82,7 +82,8 @@ impl Release {
         }))
     }
 
-    /// The first paragraph of its notes (what it is about), its lines joined.
+    /// The first paragraph of its notes (what it is about), its lines joined, as its words read:
+    /// the release's notes begin with its name in bold, which the card showed as asterisks.
     pub fn summary(&self) -> String {
         let mut summary = String::new();
         for line in self.notes.lines().map(str::trim) {
@@ -96,7 +97,7 @@ impl Release {
                 summary.push_str(line);
             }
         }
-        summary
+        crate::news::plain(&summary)
     }
 }
 
@@ -830,6 +831,9 @@ mod tests {
         let r = parse(gh).unwrap();
         assert_eq!((r.version.as_str(), r.number(), r.url.as_str(), r.title.as_str()), ("v0.5.0", "0.5.0", "https://github.com/o/r/releases/tag/v0.5.0", "Big one"));
         assert_eq!(r.summary(), "A big one. Two lines.");
+        // (The notes begin with the release's name in bold, as 1.1.4's did: its words, not its marks.)
+        let marked = Release { notes: "**TA Reborn 1.1.4** lets mods bring their own `scenarios`,\nand [more](https://example.org).\n\n### Highlights\n- More.".into(), ..Default::default() };
+        assert_eq!(marked.summary(), "TA Reborn 1.1.4 lets mods bring their own scenarios, and more.");
         assert_eq!(r.setup.as_ref().map(|a| (a.name.as_str(), a.size)), Some(("TA-Reborn-0.5.0-setup.exe", 47033289)));
         assert_eq!(r.sums.as_ref().map(|a| a.name.as_str()), Some("TA-Reborn-0.5.0-SHA256SUMS.txt"));
         assert!(parse(r#"{"message":"Not Found"}"#).is_err());

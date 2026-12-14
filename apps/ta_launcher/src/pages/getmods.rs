@@ -72,10 +72,8 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
     let active = stage.filter(|s| s.active());
     if let Some(stage) = active {
         let (fraction, label) = stage_progress(stage);
-        ui.horizontal(|ui| {
-            progress(ui, (ui.available_width() - 44.0).max(1.0), fraction, &label);
-            if widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(t("Cancel")).clicked() { action = Some(CardAction::Cancel); }
-        });
+        let (_, cancel) = progress_with_cross(ui, None, fraction, &label);
+        if cancel.hover_tip(t("Cancel")).clicked() { action = Some(CardAction::Cancel); }
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -287,20 +285,56 @@ pub(super) fn badge(ui: &Ui, painter: &egui::Painter, at: Pos2, text: &str, colo
     painter.galley(pos2(rect.min.x + 18.0, rect.center().y - galley.size().y / 2.0), galley, color);
 }
 
+/// The height [`progress`] takes: its label, then its rail.
+const PROGRESS_HEIGHT: f32 = 42.0;
+/// Where its rail starts, under the label.
+const RAIL_TOP: f32 = 20.0;
+/// A cross's width (`widgets::icon_button`'s).
+const CROSS: f32 = 26.0;
+
 /// A progress rail: filled to `fraction`, or with stripes marching along it when there is
 /// nothing to count; `label` over it.
-pub(super) fn progress(ui: &mut Ui, width: f32, fraction: Option<f32>, label: &str) {
+pub(super) fn progress(ui: &mut Ui, width: f32, fraction: Option<f32>, label: &str) -> egui::Response {
     let width = width.min(ui.available_width()).max(1.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, PROGRESS_HEIGHT), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), label));
-    response.hover_tip(label);
-    let rail = Rect::from_min_max(pos2(rect.left(), rect.top() + 20.0), rect.max);
+    let response = response.hover_tip(label);
+    let rail = Rect::from_min_max(pos2(rect.left(), rect.top() + RAIL_TOP), rect.max);
     ta_ui::progress::paint(ui, rail, fraction, true);
     let text = egui::WidgetText::from(RichText::new(label).font(strong(12.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)))
         .into_galley(ui, Some(egui::TextWrapMode::Truncate), (width - 12.0).max(1.0), egui::TextStyle::Body);
     // Keep the readable value clear of the moving construction head at every
     // fraction, especially the middle of a download.
     ui.painter().galley(pos2(rect.center().x - text.size().x / 2.0, rect.top()), text, TEXT_BRIGHT);
+    response
+}
+
+/// How wide a rail with a cross beside it is: the rest of the row (the same with the cross or
+/// without it, so that a rail keeps its length as the cross comes and goes).
+pub(super) fn rail_width(ui: &Ui) -> f32 {
+    (ui.available_width() - CROSS - ui.spacing().item_spacing.x).max(1.0)
+}
+
+/// A progress rail `width` across (`None`: the rest of the row, [`rail_width`]) with a cross
+/// beside it, level with the rail rather than with its label: the rail's response, and the cross's.
+pub(super) fn progress_with_cross(ui: &mut Ui, width: Option<f32>, fraction: Option<f32>, label: &str) -> (egui::Response, egui::Response) {
+    let width = width.unwrap_or_else(|| rail_width(ui));
+    ui.horizontal_top(|ui| {
+        let rail = progress(ui, width, fraction, label);
+        let cross = level_with_rail(ui, CROSS, |ui| widgets::icon_button(ui, widgets::Glyph::Close, true));
+        (rail, cross)
+    })
+    .inner
+}
+
+/// `add`'s widget, `height` tall, set down far enough to sit level with the rail of a [`progress`]
+/// beside it in a row laid out from the top (`Ui::horizontal_top`), under the rail's label.
+pub(super) fn level_with_rail<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.vertical(|ui| {
+        ui.add_space((RAIL_TOP + (PROGRESS_HEIGHT - RAIL_TOP - height) / 2.0).max(0.0));
+        add(ui)
+    })
+    .inner
 }
 
 /// Bits of colour bursting up from `origin` and falling, `age` seconds in.
@@ -571,6 +605,30 @@ mod tests {
                 assert!(text.contains(&wanted), "{id}: missing {wanted}");
             }
             assert!(bounds.max.x <= 281.0, "metadata fits compact cards: {bounds:?}");
+        }
+    }
+
+    /// A rail with a cross beside it runs the rest of the row, the cross level with the rail (not
+    /// with the label over it), and the rail as long with the cross as without it.
+    #[test]
+    fn a_rails_cross_sits_level_with_it_at_the_rows_end() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        for width in [420.0, 900.0, 1800.0] {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 300.0))), ..Default::default() };
+            let (mut rail, mut cross, mut alone, mut row) = (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING, 0.0);
+            let mut output = ctx.run_ui(input, |ui| {
+                row = ui.available_width();
+                let (a, b) = progress_with_cross(ui, None, Some(0.88), "202 MB / 228 MB  ·  2 s left");
+                (rail, cross) = (a.rect, b.rect);
+                alone = progress(ui, rail_width(ui), None, "CHECKING THE DOWNLOAD…").rect;
+            });
+            output.textures_delta.clear();
+            assert!((cross.right() - (rail.left() + row)).abs() < 0.5, "the cross ends the row at {width}: {rail:?} {cross:?} in {row}");
+            assert!(cross.left() > rail.right(), "beside the rail, not over it: {rail:?} {cross:?}");
+            let level = rail.top() + RAIL_TOP + (PROGRESS_HEIGHT - RAIL_TOP) / 2.0;
+            assert!((cross.center().y - level).abs() < 0.5, "level with the rail at {width}: {} against {level}", cross.center().y);
+            assert!((alone.width() - rail.width()).abs() < 0.5, "as long without the cross: {alone:?} {rail:?}");
         }
     }
 }

@@ -204,19 +204,28 @@ impl LauncherApp {
             widgets::card_title(ui, "INSTALLING");
             for (id, name, stage) in &rows {
                 ui.push_id(("package_install", id), |ui| {
-                    ui.horizontal(|ui| {
-                        if matches!(stage, Stage::Failed(_)) { widgets::status_mark(ui, Mark::Error); }
-                        let room = (ui.available_width() - if stage.active() { 260.0 } else { 40.0 }).max(80.0);
-                        ui.add_sized(vec2(room, 22.0), egui::Label::new(RichText::new(name).font(strong(14.0)).color(TEXT_BRIGHT)).truncate());
-                        if stage.active() {
+                    let title = || egui::Label::new(RichText::new(name).font(strong(14.0)).color(TEXT_BRIGHT)).truncate();
+                    if stage.active() {
+                        // (Its name and its cross level with the rail, under the rail's label.)
+                        ui.horizontal_top(|ui| {
+                            let room = (ui.available_width() - 260.0).max(80.0);
+                            getmods::level_with_rail(ui, 22.0, |ui| ui.add_sized(vec2(room, 22.0), title()));
                             let (fraction, label) = getmods::stage_progress(stage);
-                            getmods::progress(ui, 210.0, fraction, &label);
-                        }
-                        let label = t(if stage.active() { "Cancel" } else { "Dismiss" });
-                        if widgets::icon_button(ui, Glyph::Close, true).hover_tip(label).clicked() {
-                            self.push(if stage.active() { Action::CancelInstall(id.clone()) } else { Action::DismissInstall(id.clone()) });
-                        }
-                    });
+                            let (_, cancel) = getmods::progress_with_cross(ui, Some(210.0), fraction, &label);
+                            if cancel.hover_tip(t("Cancel")).clicked() {
+                                self.push(Action::CancelInstall(id.clone()));
+                            }
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            if matches!(stage, Stage::Failed(_)) { widgets::status_mark(ui, Mark::Error); }
+                            let room = (ui.available_width() - 40.0).max(80.0);
+                            ui.add_sized(vec2(room, 22.0), title());
+                            if widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked() {
+                                self.push(Action::DismissInstall(id.clone()));
+                            }
+                        });
+                    }
                     if let Stage::Failed(why) = stage {
                         ui.add(egui::Label::new(RichText::new(sentence(why)).color(RED)).wrap());
                     }
