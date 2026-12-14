@@ -41,9 +41,11 @@ const MAX_BLUR: f32 = 0.024;
 const NOTICE_TIME: f64 = 8.0;
 /// The panel's width (its content's).
 const WIDTH: f32 = 320.0;
-/// The last photos kept under the button, and their thumbnails' width (pixels).
+/// The last photos kept under the button, and their thumbnails' width (pixels) and the gap
+/// between two in their row (points).
 const SHOTS: usize = 4;
 const THUMB: u32 = 192;
+const THUMB_GAP: f32 = 6.0;
 /// The panel's keys, under its button.
 const KEYS: &str = n("F12 takes a photo · H hides this panel · Esc returns");
 /// The battle in slow motion: its speed.
@@ -296,11 +298,15 @@ pub struct PhotoMode {
 impl PhotoMode {
     /// Enters photo mode: a single-player battle (or a replay) pauses.
     pub fn enter(game: &mut Game, post: PostSettings, camera: &Camera) -> Self {
-        let was_paused = game.paused;
-        let speed_before = game.speed;
+        let photo = PhotoMode::new(game.paused, game.speed, post, camera);
         if game.net.is_none() {
             game.set_pace(Some(true), None);
         }
+        photo
+    }
+
+    /// Photo mode as it opens over a battle that `was_paused` at `speed_before`.
+    fn new(was_paused: bool, speed_before: f32, post: PostSettings, camera: &Camera) -> Self {
         PhotoMode {
             was_paused,
             speed_before,
@@ -596,10 +602,23 @@ impl PhotoMode {
             // (Its body scrolls on a short screen; the button and the shots stay in sight.)
             let room = ctx.content_rect().height() - 28.0;
             let page = Panel::new("PHOTO MODE").subtitle(subtitle).width(WIDTH).exit(Exit::Close).max_height(room);
+            // The footer as tall as it came out last time (as photo mode opens, its button and
+            // keys): the body has the rest of the panel. A pass whose footer comes out another
+            // height (a photo's row, its notice come and go) is laid out again, so the panel
+            // never runs past the screen's foot and the body takes no more room than it has.
+            let footer_id = Id::new("photo_footer_height");
+            let height = ctx.data(|d| d.get_temp::<f32>(footer_id)).unwrap_or_else(|| footer_height(ctx));
             // (The footer has the shots and the notice to itself meanwhile.)
-            let height = self.footer_height(ctx);
             let (shots, notice) = (std::mem::take(&mut self.shots), self.notice.take());
-            let response = page.show_with_footer(ui, height, |ui| self.controls(ui, camera, window, battle_hours, multiplayer, now), |ui| footer(ui, &shots, notice.as_ref()));
+            let response = page.show_with_footer(ui, height, |ui| self.controls(ui, camera, window, battle_hours, multiplayer, now), |ui| {
+                let laid = ui.scope(|ui| footer(ui, &shots, notice.as_ref()));
+                let laid_height = laid.response.rect.height();
+                if (laid_height - height).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(footer_id, laid_height));
+                    ui.ctx().request_discard("photo mode's footer changed its height");
+                }
+                laid.inner
+            });
             (self.shots, self.notice) = (shots, notice);
             self.take |= response.inner.1;
             if response.exit {
@@ -699,9 +718,11 @@ impl PhotoMode {
     }
 
     fn look_tab(&mut self, ui: &mut egui::Ui) {
-        // The looks, three by three, each its own picture of the colours it makes.
+        // The looks, three by three, each its own picture of the colours it makes, across the
+        // body's width (beside the scroll bar's lane when it shows: across the panel's, the last
+        // ran under the lane, and past the body's foot where that cut its row).
         let gap = 6.0;
-        let tile = vec2((WIDTH - 2.0 * gap) / 3.0, 50.0);
+        let tile = vec2((ui.available_width() - 2.0 * gap) / 3.0, 50.0);
         for row in Preset::ALL.chunks(3) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -770,15 +791,6 @@ impl PhotoMode {
         panel::setting(ui, "CAPTION", Some("TA Reborn, the map and the date, in the photo's corner."), |ui| {
             w::segmented_fill(ui, &mut self.caption, &[(false, "OFF"), (true, "ON")]);
         });
-    }
-
-    /// The footer's height: the button, its keys (on as many lines as their translation takes),
-    /// the shots and the notice.
-    fn footer_height(&self, ctx: &egui::Context) -> f32 {
-        let keys = ctx.fonts_mut(|f| f.layout(t(KEYS).to_string(), body(12.0), STEEL_DIM, WIDTH).size().y);
-        let shots = if self.shots.is_empty() { 0.0 } else { 70.0 };
-        let notice = if self.notice.is_some() { 64.0 } else { 0.0 };
-        44.0 + 10.0 + keys + shots + notice
     }
 
     /// The frame's shade and its guides, the focus marker, the tilt-shift band's edges and the
@@ -861,8 +873,17 @@ impl PhotoMode {
     }
 }
 
+/// The footer's height as photo mode opens: the button and its keys (on as many lines as their
+/// translation takes), no photos yet. (Its first pass's: after that it is measured.)
+fn footer_height(ctx: &egui::Context) -> f32 {
+    let keys = ctx.fonts_mut(|f| f.layout(t(KEYS).to_string(), body(12.0), STEEL_DIM, WIDTH).size().y);
+    // (The panel's item spacing, `ta_ui::theme::roomy`'s, between the two.)
+    44.0 + 7.0 + space::XS + keys
+}
+
 /// The panel's footer: TAKE PHOTO (true when clicked), its keys, the last photos taken (newest
-/// first, a click away from their folder) and the notice of the last one saved.
+/// first, a click away from their folder) and the notice of the last one saved beside OPEN
+/// FOLDER. Kept low: what it takes on a short screen, the body above it loses (the looks).
 fn footer(ui: &mut egui::Ui, shots: &[Shot], notice: Option<&(String, Option<PathBuf>, f64)>) -> bool {
     let busy = shots.iter().any(|s| s.saving.is_some());
     let take = panel::hero_button(ui, "TAKE PHOTO", vec2(ui.available_width(), 44.0), !busy).clicked();
@@ -871,8 +892,8 @@ fn footer(ui: &mut egui::Ui, shots: &[Shot], notice: Option<&(String, Option<Pat
     if !shots.is_empty() {
         ui.add_space(space::S);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let size = vec2((WIDTH - 3.0 * 6.0) / SHOTS as f32, 56.0);
+            ui.spacing_mut().item_spacing.x = THUMB_GAP;
+            let size = thumb_size(ui.available_width());
             for shot in shots.iter().rev() {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                 let painter = ui.painter();
@@ -910,16 +931,39 @@ fn footer(ui: &mut egui::Ui, shots: &[Shot], notice: Option<&(String, Option<Pat
     }
     if let Some((text, folder, _)) = notice {
         ui.add_space(space::S);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(text.as_str()).font(strong(12.5)).color(if folder.is_some() { GREEN } else { RED }));
+        notice_row(ui, text, folder.as_deref());
+    }
+    take
+}
+
+/// The thumbnails' size in a row `width` across: [`SHOTS`] side by side, each the shape of a
+/// photo at the window's 16:9 (so it shows nearly whole, and the row stays low).
+fn thumb_size(width: f32) -> egui::Vec2 {
+    let across = (width - (SHOTS - 1) as f32 * THUMB_GAP) / SHOTS as f32;
+    vec2(across, (across * 9.0 / 16.0).round())
+}
+
+/// The notice of the last photo (`folder`: where it was saved, none when it failed), and OPEN
+/// FOLDER on its right: one row, the notice wrapping beside the button when it is long.
+fn notice_row(ui: &mut egui::Ui, text: &str, folder: Option<&Path>) {
+    let words = RichText::new(text).font(strong(12.5)).color(if folder.is_some() { GREEN } else { RED });
+    let open = ActionButton::secondary("OPEN FOLDER").height(26.0);
+    let beside = folder.map_or(0.0, |_| open.width_in(ui) + ui.spacing().item_spacing.x);
+    let room = (ui.available_width() - beside).max(1.0);
+    let lines = w::wrapped_galley(ui, words.clone(), room).size().y;
+    let height = lines.max(if folder.is_some() { 26.0 } else { 0.0 });
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(vec2(room, lines), egui::Layout::top_down(egui::Align::Min), |ui| {
+            // (Its whole room taken, a short notice too: the button on the row's right edge.)
+            ui.set_min_width(room);
+            ui.add(egui::Label::new(words).wrap());
         });
         if let Some(folder) = folder
-            && ui.add(ActionButton::secondary("OPEN FOLDER").size(140.0, 26.0)).clicked()
+            && ui.add(open).clicked()
         {
             open_folder(folder);
         }
-    }
-    take
+    });
 }
 
 /// A look's tile: a strip of a battlefield's colours (grass, earth, sand, sky, a fire, the
@@ -933,7 +977,9 @@ fn look_tile(ui: &mut egui::Ui, preset: Preset, selected: bool, base: &PostSetti
     let each = strip.width() / FIELD.len() as f32;
     for (i, c) in FIELD.iter().enumerate() {
         let [r, g, b] = graded(*c, &grade);
-        let band = Rect::from_min_size(pos2(strip.min.x + i as f32 * each, strip.min.y), vec2(each + 0.5, strip.height()));
+        // (A little over its share, so no seam shows between two; the last ends with the tile.)
+        let x = strip.min.x + i as f32 * each;
+        let band = Rect::from_min_max(pos2(x, strip.min.y), pos2((x + each + 0.5).min(strip.max.x), strip.max.y));
         painter.rect_filled(band, 0.0, Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8));
     }
     let label = Rect::from_min_max(pos2(rect.min.x, strip.max.y), rect.max);
@@ -1366,5 +1412,74 @@ mod tests {
         let corner: Vec<&[u8]> = (h - 40..h - 8).flat_map(|y| (10..200).map(move |x| (x, y))).map(|(x, y)| px(x, y)).collect();
         assert!(corner.iter().any(|p| p[0] > 150), "lettering written in the corner");
         assert!(corner.iter().any(|p| p[0] < 110), "the corner darkened behind it");
+    }
+
+    /// The panel on the shortest screen the game lays out for (1,024 x 600 points), its STYLE
+    /// tab, a photo just saved (its thumbnail, the notice and OPEN FOLDER under TAKE PHOTO): every
+    /// look is whole in sight. The saved photo's row and its notice took the room of the third
+    /// row of looks (and that row's last band of colour, reaching past the body's side, showed
+    /// under the cut: `the_looks_keep_to_the_width_they_are_given`).
+    #[test]
+    fn every_look_stays_in_sight_after_a_photo() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let size = vec2(1024.0, 600.0);
+        let camera = Camera::new(Vec2::new(size.x, size.y));
+        let mut photo = PhotoMode::new(true, 1.0, PostSettings::default(), &camera);
+        assert!(photo.choose("look") && photo.choose("golden"));
+        let picture = egui::ColorImage::filled([THUMB as usize, 108], Color32::GRAY);
+        let thumb = ctx.load_texture("test_photo", picture, egui::TextureOptions::LINEAR);
+        // (Not interface text: a file's name.)
+        let name = String::from("Mirage Basin 001.png");
+        photo.shots.push(Shot { saving: None, thumb: Some(thumb), path: Some(PathBuf::from(&name)) });
+        photo.notice = Some((tf("Saved {name}", &[("name", &name)]), Some(std::env::temp_dir()), 0.0));
+        let mut shapes = Vec::new();
+        for frame in 0..6 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(f64::from(frame) / 30.0), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| photo.draw(ui.ctx(), &camera, (1024, 600), None, false));
+            shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+        }
+        assert!(photo.notice.is_some() && photo.shots.len() == 1, "the photo and its notice still shown");
+        // Each look's name, where it is drawn and what of that shows.
+        let label = |preset: Preset| {
+            let words = t(preset.label());
+            shapes
+                .iter()
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(text) if text.galley.text() == words => Some((text.visual_bounding_rect(), c.clip_rect)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{words} is not drawn"))
+        };
+        for preset in Preset::ALL {
+            let (rect, clip) = label(preset);
+            assert!(clip.contains_rect(rect), "{} cut off: {rect:?}, shown in {clip:?}", t(preset.label()));
+        }
+    }
+
+    /// The STYLE tab keeps to the width its body gives it: beside the scroll bar's lane, less
+    /// than the panel's (the looks were laid out across the panel's whole width, the last of
+    /// each row under the lane).
+    #[test]
+    fn the_looks_keep_to_the_width_they_are_given() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let camera = Camera::new(Vec2::new(1024.0, 600.0));
+        let mut photo = PhotoMode::new(true, 1.0, PostSettings::default(), &camera);
+        assert!(photo.choose("look"));
+        let given = WIDTH - ta_ui::scroll::LANE;
+        let mut laid = Rect::NOTHING;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1024.0, 1200.0))), ..Default::default() };
+        ctx.run_ui(raw, |ui| {
+            ui.allocate_ui(vec2(given, 1200.0), |ui| {
+                // (In the panel's spacing, as its body is.)
+                roomy(ui.style_mut());
+                photo.controls(ui, &camera, (1024, 600), None, false, 0.0);
+                laid = ui.min_rect();
+            });
+        })
+        .drop_without_applying_deltas();
+        assert!(laid.width() <= given + 0.01, "the tab took {} of {given}", laid.width());
     }
 }

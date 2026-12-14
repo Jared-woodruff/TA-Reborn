@@ -531,14 +531,29 @@ impl<'a> ActionButton<'a> {
         self.min_width = width;
         self
     }
+
+    /// How wide it is laid out in `ui` (its own width, else its label's): for a row that sets
+    /// something beside it.
+    pub fn width_in(&self, ui: &Ui) -> f32 {
+        self.width_for(&self.label_galley(ui))
+    }
+
+    /// Its label, laid out in its lettering.
+    fn label_galley(&self, ui: &Ui) -> Arc<Galley> {
+        galley(ui, RichText::new(t(self.label)).font(strong(if self.height >= 36.0 { 15.0 } else { 13.5 })).extra_letter_spacing(crate::i18n::tracking(0.8)))
+    }
+
+    fn width_for(&self, text: &Galley) -> f32 {
+        self.width.unwrap_or((text.size().x + 30.0).max(self.min_width))
+    }
 }
 
 impl Widget for ActionButton<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let enabled = ui.is_enabled();
         let label = t(self.label);
-        let text = galley(ui, RichText::new(label).font(strong(if self.height >= 36.0 { 15.0 } else { 13.5 })).extra_letter_spacing(crate::i18n::tracking(0.8)));
-        let size = vec2(self.width.unwrap_or((text.size().x + 30.0).max(self.min_width)), self.height);
+        let text = self.label_galley(ui);
+        let size = vec2(self.width_for(&text), self.height);
         let (rect, response) = ui.allocate_exact_size(size, crate::tooltip::off_sense(ui, enabled).unwrap_or_else(Sense::click));
         // (Off, it takes the keyboard's focus all the same where hints follow it: its stand-in is
         // what has the focus, and is named.)
