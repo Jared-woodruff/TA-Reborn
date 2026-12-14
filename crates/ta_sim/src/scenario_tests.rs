@@ -98,7 +98,7 @@ fn scenario_checksums_cover_objectives_progress_and_future_waves() {
     sim.mission.as_mut().unwrap().victory.push(Objective::Timer(600));
     assert_ne!(sim.checksum(), before);
     let before = sim.checksum();
-    sim.mission.as_mut().unwrap().waves.push(Wave { tick: 300, owner: 1, units: vec![(tank, 2)], from: pos, target: None, hunt: true, friendly: false });
+    sim.mission.as_mut().unwrap().waves.push(Wave { tick: 300, owner: 1, units: vec![(tank, 2)], from: pos, target: None, hunt: true, friendly: false, xp: Vec::new() });
     assert_ne!(sim.checksum(), before, "scheduled units must be covered before spawning");
     let before = sim.checksum();
     sim.unit_mut(id).unwrap().last_attacker = Some(id);
@@ -133,7 +133,7 @@ fn a_waves_units_come_in_apart_with_their_aircraft_flying() {
     let from = FxVec3::from_ints(700, 60, 700);
     sim.spawn_unit(kbot, 0, from, 0, true).unwrap();
     sim.mission = Some(MissionRules {
-        waves: vec![Wave { tick: 1, owner: 1, units: vec![(tank, 6), (kbot, 8), (plane, 3)], from, target: Some(target), hunt: true, friendly: false }],
+        waves: vec![Wave { tick: 1, owner: 1, units: vec![(tank, 6), (kbot, 8), (plane, 3)], from, target: Some(target), hunt: true, friendly: false, xp: Vec::new() }],
         ..Default::default()
     });
     sim.tick = 1;
@@ -222,7 +222,7 @@ fn destroying_commanders_waits_for_commanders_in_future_enemy_waves() {
     sim.unit_mut(id).unwrap().dead = true;
     sim.mission = Some(MissionRules {
         victory: vec![Objective::KillEnemyCommander],
-        waves: vec![Wave { tick: 300, owner: 1, units: vec![(commander, 1)], from: pos, target: None, hunt: true, friendly: false }],
+        waves: vec![Wave { tick: 300, owner: 1, units: vec![(commander, 1)], from: pos, target: None, hunt: true, friendly: false, xp: Vec::new() }],
         ..Default::default()
     });
     sim.tick = 15; sim.check_mission();

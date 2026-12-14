@@ -319,7 +319,7 @@ impl Scenario {
                     })
                     .collect();
                 if !units.is_empty() {
-                    waves.push(Wave { tick: w.tick(k), owner, units, from: fx(froms[k as usize % froms.len()]), target: to.map(fx), hunt: !w.stay && !friendly, friendly });
+                    waves.push(Wave { tick: w.tick(k), owner, units, from: fx(froms[k as usize % froms.len()]), target: to.map(fx), hunt: !w.stay && !friendly, friendly, xp: Vec::new() });
                 }
                 scale *= w.grow.max(0.0);
             }
