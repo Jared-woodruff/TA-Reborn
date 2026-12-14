@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- The faster and slower keys gained a 1.25 step between TA's own 1× and 1.5×: from normal speed
+  the faster key now runs the battle at 1.25× before 1.5×, and the slower key steps back through
+  it.
+
 ### Changed
 - Conquest: the aircraft going into a battle, the airfield's gunship and veterans that fly, no
   longer take off with the Commander. They fly in five minutes into the battle, over the edge of
