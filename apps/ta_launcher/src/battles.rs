@@ -46,6 +46,8 @@ pub struct Battles {
     picture: Option<Receiver<Option<(PathBuf, egui::ColorImage)>>>,
     /// The newest picture, and its texture.
     pub backdrop: Option<(PathBuf, egui::TextureHandle)>,
+    /// How bright that picture is where the banner's words go over it ([`light`]).
+    pub backdrop_light: f32,
     /// The folders being looked at again ([`Battles::refresh`]).
     refreshing: Option<Receiver<Refreshed>>,
     /// The skirmish last set up, to play again (REMATCH).
@@ -121,6 +123,7 @@ impl Battles {
             pictures_dir: pictures,
             picture,
             backdrop: None,
+            backdrop_light: 0.0,
             refreshing: None,
             rematch: read_rematch(settings_dir),
             next_mission: None,
@@ -165,7 +168,7 @@ impl Battles {
             Ok(picture) => {
                 self.picture = None;
                 if let Some((path, image)) = picture {
-                    self.backdrop = Some((path, ctx.load_texture("launcher-backdrop", image, egui::TextureOptions::LINEAR)));
+                    self.show_picture(ctx, path, image);
                 }
                 true
             }
@@ -182,6 +185,12 @@ impl Battles {
         }
     }
 
+    /// `image` (the picture at `path`) behind the banner from now on, and how bright it is.
+    fn show_picture(&mut self, ctx: &egui::Context, path: PathBuf, image: egui::ColorImage) {
+        self.backdrop_light = light(&image);
+        self.backdrop = Some((path, ctx.load_texture("launcher-backdrop", image, egui::TextureOptions::LINEAR)));
+    }
+
     /// What [`Battles::refresh`] found, taken in once it is there; true when it was.
     fn take_refresh(&mut self, ctx: &egui::Context) -> bool {
         let Some(rx) = &self.refreshing else { return false };
@@ -191,8 +200,10 @@ impl Battles {
                 (self.save, self.older_saves) = found.saves;
                 (self.replay, self.older_replays) = found.replays;
                 self.rematch = found.rematch;
-                if let Some(picture) = found.picture {
-                    self.backdrop = picture.map(|(path, image)| (path, ctx.load_texture("launcher-backdrop", image, egui::TextureOptions::LINEAR)));
+                match found.picture {
+                    Some(Some((path, image))) => self.show_picture(ctx, path, image),
+                    Some(None) => self.backdrop = None,
+                    None => {}
                 }
                 true
             }
@@ -462,6 +473,26 @@ fn load_picture(path: &Path) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
 }
 
+/// How bright a picture is where the Play banner's words go over it (its left three fifths,
+/// across the middle half of its height: the banner shows a wide band of it), from 0 (black) to 1
+/// (white): the mean of its lightness there, a texel in every few looked at.
+pub fn light(image: &egui::ColorImage) -> f32 {
+    let [w, h] = image.size;
+    if w == 0 || h == 0 {
+        return 0.0;
+    }
+    let step = (w.max(h) / 400).max(1);
+    let (mut sum, mut count) = (0.0f64, 0u32);
+    for y in (h / 4..(h * 3 / 4).max(h / 4 + 1)).step_by(step) {
+        for x in (0..(w * 3 / 5).max(1)).step_by(step) {
+            let c = image.pixels[y * w + x];
+            sum += 0.2126 * c.r() as f64 + 0.7152 * c.g() as f64 + 0.0722 * c.b() as f64;
+            count += 1;
+        }
+    }
+    (sum / count.max(1) as f64 / 255.0) as f32
+}
+
 /// How long ago, in words ("just now", "5 min ago", "3 h ago", "2 days ago"), translated.
 pub fn age(when: SystemTime) -> String {
     use ta_ui::i18n::{t, tf};
@@ -483,6 +514,23 @@ pub fn length(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture's brightness is read where the banner's words go: its left three fifths, the
+    /// middle of its height.
+    #[test]
+    fn a_pictures_light_is_read_where_the_words_go() {
+        let filled = |w: usize, h: usize, colour: &dyn Fn(usize, usize) -> egui::Color32| {
+            egui::ColorImage::new([w, h], (0..w * h).map(|i| colour(i % w, i / w)).collect())
+        };
+        assert!(light(&filled(64, 36, &|_, _| egui::Color32::BLACK)) < 0.001);
+        assert!(light(&filled(64, 36, &|_, _| egui::Color32::WHITE)) > 0.999);
+        let grey = light(&filled(64, 36, &|_, _| egui::Color32::from_gray(128)));
+        assert!((grey - 128.0 / 255.0).abs() < 0.01, "{grey}");
+        // (Bright only where the Play button stands, or along the top and the foot: dark.)
+        assert!(light(&filled(2000, 1000, &|x, _| if x >= 1250 { egui::Color32::WHITE } else { egui::Color32::BLACK })) < 0.001);
+        assert!(light(&filled(400, 200, &|_, y| if !(50..150).contains(&y) { egui::Color32::WHITE } else { egui::Color32::BLACK })) < 0.001);
+        assert_eq!(light(&egui::ColorImage::new([0, 0], Vec::new())), 0.0);
+    }
 
     #[test]
     fn pending_photo_load_repaints_without_animation_and_stops_after_completion() {

@@ -100,14 +100,37 @@ pub(super) fn paint_scan(painter: &Painter, rect: Rect, time: f64, moving: bool)
     moving
 }
 
-/// The banner's words read over any map: shaded behind them on the left, and along the top and
-/// the foot.
-pub(super) fn paint_shade(painter: &Painter, rect: Rect) {
-    let words = Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * 0.72, rect.max.y));
-    widgets::gradient_h(painter, words, Color32::from_black_alpha(236), Color32::from_black_alpha(20));
-    widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.4), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(130));
-    widgets::gradient_v(painter, Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 28.0)), Color32::from_black_alpha(110), Color32::TRANSPARENT);
+/// The banner's picture shaded so its words read over any of it, and nothing more: dark behind
+/// the words (`strength` black at the banner's left edge, a little less where the longest line
+/// ends, at `words_right`), then thinning to nothing over the next stretch along an eased curve,
+/// so no edge shows however bright the picture; and a little darker along the top (the picture's
+/// tag) and the foot. `rect` is the picture's.
+pub(super) fn scrim(rect: Rect, words_right: f32, strength: f32) -> Shape {
+    let black = |share: f32| Color32::from_black_alpha((strength * share).round().clamp(0.0, 255.0) as u8);
+    let end = words_right.clamp(rect.min.x + 1.0, rect.max.x);
+    let feather = (rect.width() * 0.2).clamp(100.0, 240.0);
+    let mut shapes = vec![metal::hgrad(Rect::from_x_y_ranges(rect.min.x..=end, rect.y_range()), black(1.0), black(SCRIM_AT_WORDS))];
+    // (Eased out in steps: a straight ramp to nothing leaves a crease where it stops.)
+    const STEPS: usize = 6;
+    let eased = |k: usize| {
+        let x = k as f32 / STEPS as f32;
+        SCRIM_AT_WORDS * (1.0 - x * x * (3.0 - 2.0 * x))
+    };
+    for k in 0..STEPS {
+        let (x0, x1) = (end + feather * k as f32 / STEPS as f32, end + feather * (k + 1) as f32 / STEPS as f32);
+        if x0 >= rect.max.x {
+            break;
+        }
+        shapes.push(metal::hgrad(Rect::from_x_y_ranges(x0..=x1.min(rect.max.x), rect.y_range()), black(eased(k)), black(eased(k + 1))));
+    }
+    shapes.push(metal::vgrad(Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.4), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(110)));
+    shapes.push(metal::vgrad(Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 32.0)), Color32::from_black_alpha(90), Color32::TRANSPARENT));
+    Shape::Vec(shapes)
 }
+
+/// How dark the [`scrim`] still is where the longest of the banner's lines ends, as a share of
+/// its strength at the left (the lines are outlined as well, so they read on there).
+const SCRIM_AT_WORDS: f32 = 0.74;
 
 // ---- The ways into the game -------------------------------------------------------------------
 
@@ -324,6 +347,37 @@ pub(super) fn paint_mode_glyph(painter: &Painter, mode: Mode, c: Pos2, scale: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The banner's shade has no edge however bright the picture: darkest at its left, never
+    /// darker further right, each step of it starting where the one before ended, and gone
+    /// before the picture's right edge when the words leave room.
+    #[test]
+    fn the_banners_shade_fades_out_without_an_edge() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(1200.0, 260.0));
+        for (words_right, strength) in [(500.0, 230.0), (800.0, 196.0), (1150.0, 226.0), (40.0, 236.0)] {
+            let Shape::Vec(shapes) = scrim(rect, words_right, strength) else { panic!("a shade of shapes") };
+            // (Across, then the foot and the top.)
+            let bands: Vec<(f32, u8, f32, u8)> = shapes[..shapes.len() - 2].iter().map(|shape| {
+                let Shape::Mesh(mesh) = shape else { panic!("a gradient") };
+                let (left, right) = (mesh.vertices[0], mesh.vertices[1]);
+                assert_eq!((left.pos.y, mesh.vertices[2].pos.y), (rect.min.y, rect.max.y), "each band runs the picture's height");
+                (left.pos.x, left.color.a(), right.pos.x, right.color.a())
+            }).collect();
+            assert_eq!(bands[0].0, rect.min.x);
+            assert_eq!(bands[0].1, strength as u8, "as dark as asked at the left");
+            for pair in bands.windows(2) {
+                let ((_, _, end, alpha), (start, next, _, _)) = (pair[0], pair[1]);
+                assert!((end - start).abs() < 0.01 && alpha == next, "the steps meet: {pair:?}");
+            }
+            for (x0, a0, x1, a1) in &bands {
+                assert!(a1 <= a0 && x1 > x0 && *x1 <= rect.max.x, "darker further right, or outside: {bands:?}");
+            }
+            let last = bands.last().unwrap();
+            if words_right + 240.0 < rect.max.x {
+                assert_eq!(last.3, 0, "gone before the right edge: {bands:?}");
+            }
+        }
+    }
 
     /// A tile says what it is in up to three lines: tiles side by side are as tall as the longest
     /// one's words need (in a narrow window, in a longer language), as tall as they ever were

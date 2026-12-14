@@ -6,18 +6,17 @@ use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 use ta_ui::i18n::{t, tf};
 
 use super::getmods::{megabytes, progress, progress_with_cross, rail_width};
+use super::play::{closable_card, gap, measured};
 use super::{paragraph, wrapped};
 use crate::app::{Action, LauncherApp, UpdateWait};
 use crate::theme::*;
 use crate::update::{Release, Step, UpdateState};
 use crate::widgets::{self, ActionButton, Glyph};
 
-/// Room kept at the right of a flagged card's top row for the lamp in its corner.
-const CORNER_LAMP: f32 = 18.0;
-
 impl LauncherApp {
     /// A new version is out: what it is, and the way to it (put away until the next start with
-    /// its cross, unless it is on its way).
+    /// its cross, unless it is on its way). Red while its last try failed, as the status bar's
+    /// word of it is.
     pub(super) fn update_card(&mut self, ui: &mut Ui) {
         let UpdateState::Available(release) = &self.update else { return };
         let coming = self.download.as_ref().is_some_and(|d| !matches!(d.step, Step::Failed(_)));
@@ -25,15 +24,16 @@ impl LauncherApp {
             return;
         }
         let release = release.clone();
+        let failed = self.update_failed();
+        let accent = if failed { RED } else { SKY };
         let mut hide = false;
-        let card = widgets::card_accent(ui, Some(SKY), |ui| {
+        let card = closable_card(ui, accent, |ui| {
             ui.horizontal(|ui| {
                 let (lamp, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                ui.painter().add(ta_ui::metal::lamp(lamp.center(), 4.5, SKY, 1.0));
+                ui.painter().add(ta_ui::metal::lamp(lamp.center(), 4.5, accent, 1.0));
                 ui.label(RichText::new(tf("TA REBORN v{version} IS OUT", &[("version", &release.number())])).font(strong(13.0)).color(SKY).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
                 if !coming {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(CORNER_LAMP);
                         hide = widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Later")).clicked();
                     });
                 }
@@ -41,30 +41,58 @@ impl LauncherApp {
             // (A release's notes are in English: their first lines shown in English, a word of
             // the new version in other languages.)
             let summary = release.summary();
-            if ta_ui::i18n::language().is_empty() && !summary.is_empty() {
-                wrapped(ui, &crate::news::brief(&summary, 2), TEXT);
-            } else {
-                paragraph(ui, "A new version of TA Reborn is out. WHAT'S NEW tells what it brings.");
-            }
-            ui.add_space(4.0);
+            measured(ui, |ui| {
+                if ta_ui::i18n::language().is_empty() && !summary.is_empty() {
+                    wrapped(ui, &crate::news::brief(&summary, 2), TEXT);
+                } else {
+                    paragraph(ui, "A new version of TA Reborn is out. WHAT'S NEW tells what it brings.");
+                }
+            });
+            ui.add_space(space::XS);
             self.update_controls(ui, &release);
         });
         if std::mem::take(&mut self.focus_update) {
             ui.scroll_to_rect(card.response.rect, Some(Align::Min));
         }
-        ui.add_space(14.0);
+        gap(ui, space::XL);
         if hide {
             self.update_hidden = true;
         }
     }
 
+    /// The last try at the update failed, or it did not start: said in red until the next.
+    fn update_failed(&self) -> bool {
+        self.update_error.is_some() || self.download.as_ref().is_some_and(|d| matches!(d.step, Step::Failed(_)))
+    }
+
     /// UPDATE NOW (the release's page instead, for a copy Setup did not install), the update's
-    /// progress once it is on its way, and WHAT'S NEW.
+    /// progress once it is on its way, and WHAT'S NEW; above them, why the last try failed and
+    /// what the update leaves behind, read before the button is.
     pub(super) fn update_controls(&mut self, ui: &mut Ui, release: &Release) {
         let step = self.download.as_ref().map(|d| d.step.clone());
         let size = release.setup.as_ref().map_or(0, |a| a.size);
         // (What holds the update back: `update_blocked`.)
         let wait = self.update_blocked().map(UpdateWait::why);
+        let mut said = false;
+        measured(ui, |ui| {
+            if let Some(Step::Failed(e)) = &step {
+                wrapped(ui, &tf("The update failed: {error}", &[("error", e)]), RED);
+                said = true;
+            }
+            if let Some(e) = &self.update_error {
+                wrapped(ui, &tf("The update did not start: {error}", &[("error", e)]), RED);
+                said = true;
+            }
+            // (Said before it is too late: what the release cannot say is whether its simulation
+            // is another, but every new version so far has had one.)
+            if matches!(step, None | Some(Step::Failed(_) | Step::Ready(_))) && self.saves_left_behind() {
+                wrapped(ui, t("Your saved games will most likely not continue after the update: a saved battle continues only on the version of TA Reborn that made it. Finish the ones you want to first (replays can still be watched)."), AMBER);
+                said = true;
+            }
+        });
+        if said {
+            ui.add_space(space::XS);
+        }
         // (Its rails run across the card, a cross beside them level with the rail, and keep their
         // length whether the cross shows or not.)
         match &step {
@@ -134,17 +162,6 @@ impl LauncherApp {
                     }
                 });
             }
-        }
-        // (Said before it is too late: what the release cannot say is whether its simulation is
-        // another, but every new version so far has had one.)
-        if matches!(step, None | Some(Step::Failed(_) | Step::Ready(_))) && self.saves_left_behind() {
-            wrapped(ui, t("Your saved games will most likely not continue after the update: a saved battle continues only on the version of TA Reborn that made it. Finish the ones you want to first (replays can still be watched)."), AMBER);
-        }
-        if let Some(Step::Failed(e)) = &step {
-            wrapped(ui, &tf("The update failed: {error}", &[("error", e)]), RED);
-        }
-        if let Some(e) = &self.update_error {
-            wrapped(ui, &tf("The update did not start: {error}", &[("error", e)]), RED);
         }
     }
 
