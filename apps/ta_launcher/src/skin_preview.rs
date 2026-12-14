@@ -15,11 +15,19 @@ use super::Reference;
 #[path = "preview_pose.rs"]
 mod pose;
 
-/// The angle thumbnails are seen from (radians round from the front).
-const THUMB_YAW: f32 = 0.6;
-/// A thumbnail: two units side by side, each cut to this share of its square picture.
-const THUMB_SIDE: u32 = 256;
-const THUMB_KEEP: u32 = 192;
+/// A thumbnail's picture (pixels): as a card's well, three by two.
+const THUMB_SIZE: [usize; 2] = [384, 256];
+/// How large the units are drawn for a thumbnail (pixels), before they are brought down to it.
+const THUMB_SIDE: u32 = 384;
+/// The turns a thumbnail's units are seen at (radians, as the preview's): yours three quarters
+/// on, facing right; theirs the same from its other side, facing left: face to face.
+const THUMB_YAWS: [f32; 2] = [0.35, -1.68];
+/// Where a thumbnail's units stand: the middle of each one's outline, and the most it may span,
+/// as shares of the picture's width and height. Yours in front, lower at the left; theirs behind
+/// it, higher at the right.
+const THUMB_PLACES: [([f32; 2], [f32; 2]); 2] = [([0.33, 0.6], [0.56, 0.58]), ([0.68, 0.41], [0.52, 0.52])];
+/// The most a unit's picture is enlarged to fill its place (beyond, it blurs).
+const THUMB_GROW: f32 = 1.4;
 /// Under a thumbnail (its picture has no alpha on disk): the card's well.
 const WELL: [u8; 3] = [9, 10, 8];
 /// How long a thumbnail no card has shown is kept: off the page, or scrolled out of sight, its
@@ -256,34 +264,47 @@ impl Preview {
         if !self.textures.is_empty() && let Some(error) = &self.error {
             ui.add(egui::Label::new(egui::RichText::new(error).small().color(STEEL)).wrap());
         }
-        // One row of controls: turning on or off, the view angle's slider and its figure, a link
-        // to reset it; in a narrow panel the slider takes a row of its own.
-        ui.add_space(4.0);
-        let figure = widgets::value_box_width(ui, &["360°"]);
-        let reset = widgets::galley(ui, egui::RichText::new(t("Reset view")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).size().x + 8.0;
-        let words = widgets::galley(ui, egui::RichText::new(t("View angle"))).size().x;
-        let one_row = ui.available_width() - (26.0 + words + reset + 3.0 * 10.0) >= figure + 140.0;
-        let mut degrees = self.yaw.to_degrees().rem_euclid(360.0);
-        let mut angle = |ui: &mut Ui, room: f32| ui.allocate_ui(egui::vec2(room.max(1.0), widgets::CONTROL_HEIGHT), |ui| {
-            // (Clamped as edited only: always, egui rounds the value to its whole degrees every
-            // frame and calls that a change, which paused the turning preview on its second.)
-            widgets::value_slider(ui, egui::Slider::new(&mut degrees, 0.0..=360.0).clamping(egui::SliderClamping::Edits).suffix("°").fixed_decimals(0), figure)
-        }).inner;
-        let mut slider = None;
-        let label = ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            let (glyph, hint) = if self.paused { (widgets::Glyph::Play, t("Rotate preview")) } else { (widgets::Glyph::Stop, t("Pause preview")) };
-            if widgets::icon_button(ui, glyph, true).hover_tip(hint).clicked() { self.paused = !self.paused; }
-            let label = ui.label(egui::RichText::new(t("View angle")).color(STEEL)).id;
-            if one_row {
-                let room = (ui.available_width() - reset - 10.0).min(360.0);
-                slider = Some(angle(ui, room));
-            }
-            if widgets::text_link(ui, "Reset view").clicked() { self.yaw = 0.0; self.redraw = true; }
-            label
-        }).inner;
-        let slider = match slider { Some(slider) => slider, None => { let room = ui.available_width(); angle(ui, room) } }.labelled_by(label);
-        if slider.changed() { self.yaw = degrees.to_radians(); self.redraw = true; self.paused = true; }
+        // (Without the game there are no units to turn: the controls are there, held back.)
+        ui.scope(|ui| {
+            if !installed { ui.disable(); }
+            // One row of controls: turning on or off, the view angle's slider and its figure, a link
+            // to reset it. In a narrow pane the words "View angle" make way for the slider (it keeps
+            // them as its name and its tip); in a narrower one still, the slider takes a row of its own.
+            ui.add_space(4.0);
+            let figure = widgets::value_box_width(ui, &["360°"]);
+            let reset = widgets::galley(ui, egui::RichText::new(t("Reset view")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).size().x + 8.0;
+            let words = widgets::galley(ui, egui::RichText::new(t("View angle"))).size().x;
+            let room = ui.available_width() - (26.0 + reset + 2.0 * 10.0);
+            let (worded, one_row) = (room - words - 10.0 >= figure + 140.0, room >= figure + 96.0);
+            let mut degrees = self.yaw.to_degrees().rem_euclid(360.0);
+            let mut angle = |ui: &mut Ui, room: f32| ui.allocate_ui(egui::vec2(room.max(1.0), widgets::CONTROL_HEIGHT), |ui| {
+                // (Clamped as edited only: always, egui rounds the value to its whole degrees every
+                // frame and calls that a change, which paused the turning preview on its second.)
+                widgets::value_slider(ui, egui::Slider::new(&mut degrees, 0.0..=360.0).clamping(egui::SliderClamping::Edits).suffix("°").fixed_decimals(0), figure)
+            }).inner;
+            let mut slider = None;
+            let label = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (glyph, hint) = if self.paused { (widgets::Glyph::Play, t("Rotate preview")) } else { (widgets::Glyph::Stop, t("Pause preview")) };
+                if widgets::icon_button(ui, glyph, true).hover_tip(hint).clicked() { self.paused = !self.paused; }
+                let label = (worded || !one_row).then(|| ui.label(egui::RichText::new(t("View angle")).color(STEEL)).id);
+                if one_row {
+                    let room = (ui.available_width() - reset - 10.0).min(360.0);
+                    slider = Some(angle(ui, room));
+                }
+                if widgets::text_link(ui, "Reset view").clicked() { self.yaw = 0.0; self.redraw = true; }
+                label
+            }).inner;
+            let slider = match slider { Some(slider) => slider, None => { let room = ui.available_width(); angle(ui, room) } };
+            let slider = match label {
+                Some(label) => slider.labelled_by(label),
+                None => {
+                    ui.ctx().accesskit_node_builder(slider.id, |node| node.set_label(t("View angle")));
+                    slider.hover_tip(t("View angle"))
+                }
+            };
+            if slider.changed() { self.yaw = degrees.to_radians(); self.redraw = true; self.paused = true; }
+        });
         // (Without the game there is nothing to try again: the message says where to choose it.)
         if self.error.is_some() && installed && widgets::text_link(ui, "Retry preview").clicked() { self.retry(); }
         if visible && !still && self.error.is_none() { ta_ui::motion::next_frame(ui.ctx(), Duration::from_millis(67)); }
@@ -664,7 +685,10 @@ impl State {
             on_device(|| studio.set_skin(&source.gafs, &source.palette, &pack, &models))?;
             self.loaded = Some(Loaded::Thumb(content));
         }
-        let picture = compose(&on_device(|| studio.render(THUMB_YAW, THUMB_SIDE))?);
+        // (Each turned its own way: one picture of each unit at each turn, the one wanted kept.)
+        let yours = on_device(|| studio.render(THUMB_YAWS[0], THUMB_SIDE))?;
+        let theirs = on_device(|| studio.render(THUMB_YAWS[1], THUMB_SIDE))?;
+        let picture = compose(&[yours.first(), theirs.get(1)].into_iter().flatten().collect::<Vec<_>>());
         crate::library::write_cached(&file, &picture);
         Ok(picture)
     }
@@ -742,44 +766,94 @@ fn thumb_key(source: &str, pack: &ta_skins::Pack) -> String {
         images.update(image.width().to_le_bytes());
         images.update(image.as_raw());
     }
-    format!("{source}|skin thumbnail 2|{}|{:x}", toml::to_string(&pack.manifest).unwrap_or_default(), images.finalize())
+    format!("{source}|skin thumbnail 3|{}|{:x}", toml::to_string(&pack.manifest).unwrap_or_default(), images.finalize())
 }
 
-/// Under each unit of a thumbnail: a pool of warm light on the well, brightest just above its
+/// Under each unit of a thumbnail: a pool of warm light on the well, brightest just under its
 /// middle, gone to the well's own colour before the corners.
 const SPOT: [f32; 3] = [62.0, 58.0, 49.0];
 
-/// The light under a thumbnail's unit at (`x`, `y`) of its `keep` × `side` cut: the well's
-/// colour, lit towards [`SPOT`] in a soft pool round the unit.
-fn backdrop(x: usize, y: usize, keep: usize, side: usize) -> [u8; 3] {
-    let (dx, dy) = (x as f32 + 0.5 - keep as f32 * 0.5, y as f32 + 0.5 - side as f32 * 0.46);
-    let s = ((dx * dx + dy * dy * 1.3).sqrt() / (keep as f32 * 0.62)).min(1.0);
-    let light = (1.0 - s * s).powi(2);
-    std::array::from_fn(|k| (WELL[k] as f32 + (SPOT[k] - WELL[k] as f32) * light).round() as u8)
-}
-
-/// The two units' pictures side by side, each cut to its middle, over the card's well lit
-/// under each.
-fn compose(images: &[ta_render::preview::PreviewImage]) -> ColorImage {
-    let (side, keep) = (THUMB_SIDE as usize, THUMB_KEEP as usize);
-    let width = keep * images.len().max(1);
-    let mut picture = ColorImage::filled([width, side], egui::Color32::from_rgb(WELL[0], WELL[1], WELL[2]));
-    for (i, image) in images.iter().enumerate() {
-        let size = image.size as usize;
-        if size != side { continue; }
-        let left = (side - keep) / 2;
-        for y in 0..side {
-            for x in 0..keep {
-                let at = (y * size + left + x) * 4;
-                let [r, g, b, a] = [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2], image.rgba[at + 3]];
-                let well = backdrop(x, y, keep, side);
-                // (Premultiplied: the light shows through as much as the unit lets it.)
-                let under = |c: u8, w: u8| (u16::from(c) + u16::from(w) * (255 - u16::from(a)) / 255).min(255) as u8;
-                picture.pixels[y * width + i * keep + x] = egui::Color32::from_rgb(under(r, well[0]), under(g, well[1]), under(b, well[2]));
+/// What of a unit's picture is the unit: its outline's box, in the picture's pixels (`None`
+/// when the picture is empty).
+fn outline(image: &ta_render::preview::PreviewImage) -> Option<egui::Rect> {
+    let side = image.size as usize;
+    let (mut min, mut max) = ([usize::MAX; 2], [0usize; 2]);
+    for y in 0..side {
+        for x in 0..side {
+            if image.rgba.get((y * side + x) * 4 + 3).copied().unwrap_or(0) > 6 {
+                (min, max) = ([min[0].min(x), min[1].min(y)], [max[0].max(x), max[1].max(y)]);
             }
         }
     }
-    picture
+    (min[0] <= max[0]).then(|| egui::Rect::from_min_max(egui::pos2(min[0] as f32, min[1] as f32), egui::pos2(max[0] as f32 + 1.0, max[1] as f32 + 1.0)))
+}
+
+/// Where a unit's outline `shape` (pixels) goes in a thumbnail, as large as `place` lets it be
+/// (no more than [`THUMB_GROW`] times), kept inside the picture: clear of its top and bottom
+/// by what a card's wider well cuts off them.
+fn placed(shape: egui::Vec2, (middle, most): ([f32; 2], [f32; 2])) -> egui::Rect {
+    let [width, height] = THUMB_SIZE.map(|side| side as f32);
+    let scale = (most[0] * width / shape.x.max(1.0)).min(most[1] * height / shape.y.max(1.0)).min(THUMB_GROW);
+    let size = shape * scale;
+    let (across, down) = (8.0, 16.0);
+    let left = (middle[0] * width - size.x * 0.5).clamp(across, (width - across - size.x).max(across));
+    let top = (middle[1] * height - size.y * 0.5).clamp(down, (height - down - size.y).max(down));
+    egui::Rect::from_min_size(egui::pos2(left, top), size)
+}
+
+/// The light on a thumbnail's well at (`x`, `y`), its units standing at `places`: the well's
+/// colour, lit towards [`SPOT`] in a soft pool round each unit, darker just under its foot.
+fn backdrop(x: f32, y: f32, places: &[egui::Rect]) -> [f32; 3] {
+    let (mut light, mut shade) = (0.0_f32, 0.0_f32);
+    for place in places {
+        let (dx, dy) = (x - place.center().x, y - (place.center().y + place.height() * 0.1));
+        let s = ((dx * dx + dy * dy * 1.3).sqrt() / (place.width() * 0.62).max(1.0)).min(1.0);
+        light = light.max((1.0 - s * s).powi(2));
+        let (fx, fy) = ((x - place.center().x) / (place.width() * 0.46).max(1.0), (y - (place.bottom() - place.height() * 0.08)) / (place.height() * 0.14).max(1.0));
+        shade = shade.max((1.0 - (fx * fx + fy * fy)).max(0.0) * 0.55);
+    }
+    std::array::from_fn(|k| (f32::from(WELL[k]) + (SPOT[k] - f32::from(WELL[k])) * light) * (1.0 - shade))
+}
+
+/// The two units' pictures (yours, then theirs) set face to face over the card's well, lit
+/// under each: each cut to its outline and brought down (or up) to its place, the one behind
+/// drawn first.
+fn compose(images: &[&ta_render::preview::PreviewImage]) -> ColorImage {
+    let [width, height] = THUMB_SIZE;
+    let units: Vec<_> = images.iter().zip(THUMB_PLACES).filter_map(|(image, place)| outline(image).map(|shape| (*image, shape, placed(shape.size(), place)))).collect();
+    let places: Vec<_> = units.iter().map(|(_, _, place)| *place).collect();
+    let mut picture: Vec<[f32; 3]> = (0..width * height).map(|at| backdrop((at % width) as f32 + 0.5, (at / width) as f32 + 0.5, &places)).collect();
+    for (image, shape, place) in units.iter().rev() {
+        let side = image.size as usize;
+        let scale = place.width() / shape.width();
+        let (x0, x1) = (place.left().floor().max(0.0) as usize, (place.right().ceil() as usize).min(width));
+        let (y0, y1) = (place.top().floor().max(0.0) as usize, (place.bottom().ceil() as usize).min(height));
+        for y in y0..y1 {
+            // (The rows of the unit's picture under this one, and how much of each.)
+            let (from, to) = (shape.top() + (y as f32 - place.top()) / scale, shape.top() + (y as f32 + 1.0 - place.top()) / scale);
+            for x in x0..x1 {
+                let (left, right) = (shape.left() + (x as f32 - place.left()) / scale, shape.left() + (x as f32 + 1.0 - place.left()) / scale);
+                // (Premultiplied: each pixel under it in the share of it that is under it.)
+                let (mut sum, mut weight) = ([0.0_f32; 4], 0.0_f32);
+                for sy in (from.floor().max(0.0) as usize)..(to.ceil().max(0.0) as usize).min(side) {
+                    let wy = (to.min(sy as f32 + 1.0) - from.max(sy as f32)).max(0.0);
+                    for sx in (left.floor().max(0.0) as usize)..(right.ceil().max(0.0) as usize).min(side) {
+                        let w = wy * (right.min(sx as f32 + 1.0) - left.max(sx as f32)).max(0.0);
+                        let at = (sy * side + sx) * 4;
+                        for (k, total) in sum.iter_mut().enumerate() { *total += f32::from(image.rgba[at + k]) * w; }
+                        weight += w;
+                    }
+                }
+                if weight <= 0.0 { continue; }
+                let [r, g, b, a] = sum.map(|total| total / weight);
+                let under = &mut picture[y * width + x];
+                let keep = 1.0 - a / 255.0;
+                *under = [r + under[0] * keep, g + under[1] * keep, b + under[2] * keep];
+            }
+        }
+    }
+    let pixels = picture.into_iter().map(|[r, g, b]| egui::Color32::from_rgb(r.round().clamp(0.0, 255.0) as u8, g.round().clamp(0.0, 255.0) as u8, b.round().clamp(0.0, 255.0) as u8)).collect();
+    ColorImage::new(THUMB_SIZE, pixels)
 }
 
 fn worker(shared: Arc<Shared>) {
@@ -1127,23 +1201,45 @@ mod tests {
         }
         assert_eq!(shared.request.lock().unwrap().as_ref().unwrap().key.skin, "999");
     }
+    /// A thumbnail sets the two units face to face over the well: each cut to its outline and
+    /// brought to its place, yours in front where they meet, a pool of light round each.
     #[test]
-    fn a_thumbnail_is_two_units_cut_to_their_middles_over_the_well() {
+    fn a_thumbnail_sets_the_two_units_face_to_face_over_the_well() {
         let side = THUMB_SIDE as usize;
-        let mut unit = vec![0u8; side * side * 4];
-        // (A white pixel in the middle of each picture, the rest transparent.)
-        let middle = (side / 2 * side + side / 2) * 4;
-        unit[middle..middle + 4].copy_from_slice(&[255, 255, 255, 255]);
-        let images: Vec<_> = (0..2).map(|_| ta_render::preview::PreviewImage { size: THUMB_SIDE, rgba: unit.clone() }).collect();
-        let picture = compose(&images);
-        assert_eq!(picture.size, [THUMB_KEEP as usize * 2, side]);
+        // (Each unit a wide block in the middle of its picture, the rest transparent.)
+        let unit = |colour: [u8; 4]| {
+            let mut rgba = vec![0u8; side * side * 4];
+            for y in side / 2 - 50..side / 2 + 50 {
+                for x in side / 2 - 150..side / 2 + 150 { rgba[(y * side + x) * 4..][..4].copy_from_slice(&colour); }
+            }
+            ta_render::preview::PreviewImage { size: THUMB_SIDE, rgba }
+        };
+        let (yours, theirs) = (unit([200, 0, 0, 255]), unit([0, 0, 200, 255]));
+        let picture = compose(&[&yours, &theirs]);
+        let [width, height] = THUMB_SIZE;
+        assert_eq!(picture.size, THUMB_SIZE);
+        let at = |x: f32, y: f32| picture.pixels[(y * height as f32) as usize * width + (x * width as f32) as usize];
         let well = egui::Color32::from_rgb(WELL[0], WELL[1], WELL[2]);
         assert_eq!(picture.pixels[0], well, "the corners are the well's own colour");
-        let keep = THUMB_KEEP as usize;
-        for i in 0..2 { assert_eq!(picture.pixels[side / 2 * keep * 2 + i * keep + keep / 2], egui::Color32::WHITE); }
-        // (Round each unit, where it is transparent, a pool of warm light.)
-        let near = picture.pixels[side / 2 * keep * 2 + keep / 2 + 12];
-        assert!(near.r() > WELL[0] + 30 && near.r() > near.b(), "lit warm beside the unit: {near:?}");
+        assert_eq!(picture.pixels[width - 1], well);
+        let [(mine, _), (other, _)] = THUMB_PLACES;
+        assert_eq!(at(mine[0], mine[1]), egui::Color32::from_rgb(200, 0, 0), "yours where it stands");
+        assert_eq!(at(other[0], other[1]), egui::Color32::from_rgb(0, 0, 200), "theirs where it stands");
+        // (Where the two meet, yours is in front.)
+        let (front, behind) = (placed(egui::vec2(300.0, 100.0), THUMB_PLACES[0]), placed(egui::vec2(300.0, 100.0), THUMB_PLACES[1]));
+        let meet = front.intersect(behind);
+        assert!(meet.is_positive(), "{front:?} {behind:?}");
+        assert_eq!(picture.pixels[meet.center().y as usize * width + meet.center().x as usize], egui::Color32::from_rgb(200, 0, 0));
+        // (Each fills its place across, and keeps inside the picture.)
+        for (place, (_, most)) in [front, behind].into_iter().zip(THUMB_PLACES) {
+            assert!((place.width() - most[0] * width as f32).abs() < 0.5 && place.min.x >= 0.0 && place.max.x <= width as f32 && place.min.y >= 0.0 && place.max.y <= height as f32, "{place:?}");
+        }
+        // (Under each, where it is transparent, a pool of warm light.)
+        let near = picture.pixels[(front.bottom() + 14.0) as usize * width + front.center().x as usize + 40];
+        assert!(near.r() > WELL[0] + 25 && near.r() > near.b(), "lit warm under the unit: {near:?}");
+        // (A small unit is enlarged, but only so far.)
+        assert!((placed(egui::vec2(20.0, 10.0), THUMB_PLACES[0]).width() - 20.0 * THUMB_GROW).abs() < 0.01);
+        assert!(outline(&ta_render::preview::PreviewImage { size: THUMB_SIDE, rgba: vec![0; side * side * 4] }).is_none(), "an empty picture has no outline");
         let pack = ta_skins::load("builtin:navy", std::path::Path::new("unused")).unwrap();
         let other = ta_skins::load("builtin:urban", std::path::Path::new("unused")).unwrap();
         assert_ne!(thumb_key("game", &pack), thumb_key("game", &other));

@@ -102,11 +102,11 @@ publish it:
 - **GET · size** downloads the tested release (from ModDB for most), checks it against the size
   and digest the catalogue pins, unpacks it and installs it.
 - A mod its creators give out only from their own website (TA: Escalation, The Final Frontier)
-  has **WEBSITE ↗** instead: download the file there in your browser, then choose **Have the
-  file?** in the mod's details and pick it. The launcher installs it only if it is the tested
+  has **WEBSITE ↗** instead: download the file there in your browser, then choose **INSTALL FROM
+  FILE…** in the mod's details and pick it. The launcher installs it only if it is the tested
   release (its exact size and digest); any other file is refused, and a copy installed before
   stays as it was.
-- **Have the file?** works for the downloadable ones too, when you have the archive already.
+- **INSTALL FROM FILE…** works for the downloadable ones too, when you have the archive already.
 
 These controls are in a mod's details, and in the menu a right-click on its card opens. A
 catalogue mod installed this way for the first time is turned on, and the other catalogue mods are
@@ -162,7 +162,7 @@ What the installer does with a package or a folder:
 A TA archive is a mod by itself: its id is its file name without the extension, in lower case.
 
 A mod installed from a file is off: turn it on to play with it. A package that is exactly a
-catalogue mod's tested release installs as that catalogue mod, as **Have the file?** does. One
+catalogue mod's tested release installs as that catalogue mod, as **INSTALL FROM FILE…** does. One
 named as a catalogue mod's releases are, but not the release tested here (`TotalM1140.zip` beside
 the tested `TotalM1130.zip`, or `Total Mayhem 11.4.zip`), is asked about first: **UPDATE name?**
 where the mod is installed (**INSTALL name?** where it is not), or **AS A MOD OF ITS OWN**
@@ -301,7 +301,7 @@ folder has no known version, so it waits for no update, though its details and i
 UPDATE where the catalogue can download the release.
 
 When ModDB lists a release newer than the tested one, the mod's details say so (**Newer on
-ModDB: … (not tried here yet)**). **Have the file?** takes it too: a file that is not the tested
+ModDB: … (not tried here yet)**). **INSTALL FROM FILE…** takes it too: a file that is not the tested
 release (by its size) is asked about first (**UPDATE name?**), then installed as the mod, unchecked,
 its version its own `mod.toml`'s, else unknown (so no update waits over it). A file dropped on the
 window or installed with **INSTALL FROM FILE…** that is named as the mod's releases are is asked

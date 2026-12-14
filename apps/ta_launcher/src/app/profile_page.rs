@@ -125,6 +125,8 @@ impl LauncherApp {
             _ => CareerTab::Overview,
         };
         self.profiles.view.natural = natural;
+        // (Its cards lie on the page's backdrop: cut at the scroll's edges as a page's are.)
+        self.profiles.view.backdrop = Some(BG);
         let Some(details) = &self.profiles.details else { return };
         match self.profiles.view.body(ui, &profile, &details.record) {
             Some(CareerAction::Showcase(list)) => self.set_showcase(&list),
@@ -182,6 +184,9 @@ impl LauncherApp {
     /// No profile chosen: an invitation to make one, and what a commander's record holds (the
     /// ranks to rise through, the achievements to earn, a place of one's own on the device).
     fn no_profile(&mut self, ui: &mut Ui) {
+        // (Headed as the page is with a commander: what the page is, before what it asks for.)
+        let short = self.profiles.natural || ui.available_height() < 600.0;
+        crate::pages::library_header(ui, n("PROFILE"), n("Your service record, your achievements and the commanders who play on this device."), short, &[], |_, _| {});
         widgets::card(ui, |ui| {
             ui.add(egui::Label::new(RichText::new(t("Create your commander profile")).font(strong(20.0)).color(TEXT_BRIGHT)).wrap());
             ui.add(egui::Label::new(RichText::new(t("Your profile keeps your settings, saves and career separate from other players on this device."))

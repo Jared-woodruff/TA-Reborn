@@ -190,7 +190,7 @@ pub(super) fn validation_badge(status: &ValidationStatus) -> (&'static str, Colo
 
 /// Both visual and screen-reader users get a labelled button; no font-dependent ⓘ.
 pub(super) fn info_button(ui: &mut Ui) -> egui::Response {
-    let response = ui.add(ActionButton::secondary("MOD INFO").height(28.0).min_width(92.0));
+    let response = ui.add(ActionButton::secondary("MOD INFO").height(super::getmods::BUTTON_HEIGHT).min_width(92.0));
     response.hover_tip(t("View validation results and known compatibility issues"))
 }
 
@@ -288,28 +288,59 @@ fn report_dialog(ctx: &egui::Context, id: &str, name: &str, installed: bool, sta
         .max_height((ctx.content_rect().height() - 30.0).clamp(120.0, 760.0)).exit(Exit::Close);
     let response = ta_ui::panel::modal(ctx, ("mod_compatibility", id), panel, true, |ui| {
         ui.set_min_height(ui.available_height());
-        ui.add(egui::Label::new(RichText::new(name).font(strong(18.0)).color(TEXT_BRIGHT)).truncate()).hover_tip(name);
-        ui.horizontal_wrapped(|ui| {
+        // The mod's name and where its check stands, its buttons at the right of the same row
+        // where they all fit; else the name on a row of its own, over the tags and the buttons
+        // (the buttons still at the right where those fit). Rows less over the report.
+        let copied = ctx.input(|i| i.time) < view.copied_until;
+        let title = |ui: &mut Ui| {
+            ui.add(egui::Label::new(RichText::new(name).font(strong(18.0)).color(TEXT_BRIGHT)).truncate()).hover_tip(name);
+        };
+        let tags = |ui: &mut Ui| {
             if installed {
                 let (label, color) = validation_badge(status);
                 widgets::tag(ui, label, color);
             }
             if reviewed.is_some_and(|e| e.fit == Fit::Partly) { widgets::tag(ui, "KNOWN GAPS", AMBER); }
             if !installed { widgets::tag(ui, "NOT INSTALLED", STEEL); }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if copy_report_button(ui, ctx.input(|i| i.time) < view.copied_until).clicked() {
-                action.copy = true;
-                view.copied_until = ctx.input(|i| i.time) + 3.0;
-                ctx.request_repaint_after(std::time::Duration::from_secs(3));
-            }
+        };
+        let buttons = |ui: &mut Ui| -> (bool, bool) {
+            let copy = copy_report_button(ui, copied).clicked();
+            let mut validate = false;
             if installed {
                 let label = if report.is_some() { n("CHECK AGAIN") } else { n("VALIDATE MOD") };
                 let button = ui.add_enabled(blocked.is_none(), ActionButton::primary(label).height(30.0));
                 let button = match blocked { Some(why) => button.on_disabled_hover_text(why), None => button };
-                if button.clicked() { action.validate = true; }
+                validate = button.clicked();
             }
-        });
+            (copy, validate)
+        };
+        let width = ui.available_width();
+        let named = super::getmods::row_width(ui, ("mod_report_name", id), title);
+        let tagged = super::getmods::row_width(ui, ("mod_report_tags", id), tags);
+        let pressed = super::getmods::row_width(ui, ("mod_report_buttons", id), |ui| { buttons(ui); });
+        let gap = ui.spacing().item_spacing.x;
+        // (The buttons at the row's right, after what is before them.)
+        let at_right = |ui: &mut Ui| {
+            ui.add_space((ui.available_width() - pressed).max(0.0));
+            buttons(ui)
+        };
+        let (copy, validate) = if named + gap + tagged + space::XL + pressed <= width {
+            ui.horizontal(|ui| { title(ui); tags(ui); at_right(ui) }).inner
+        } else {
+            title(ui);
+            if tagged + space::XL + pressed <= width {
+                ui.horizontal(|ui| { tags(ui); at_right(ui) }).inner
+            } else {
+                ui.horizontal_wrapped(|ui| tags(ui));
+                ui.horizontal_wrapped(|ui| buttons(ui)).inner
+            }
+        };
+        if copy {
+            action.copy = true;
+            view.copied_until = ctx.input(|i| i.time) + 3.0;
+            ctx.request_repaint_after(std::time::Duration::from_secs(3));
+        }
+        if validate { action.validate = true; }
         let before = view.tab;
         let mut tabs = vec![(ReportTab::Overview, n("OVERVIEW")), (ReportTab::Findings, n("FINDINGS"))];
         if reviewed.is_some() { tabs.push((ReportTab::Review, n("PROJECT REVIEW"))); }
@@ -350,8 +381,10 @@ fn copy_report_button(ui: &mut Ui, copied: bool) -> egui::Response {
     ui.add(ActionButton::secondary(if copied { "COPIED" } else { "COPY FULL REPORT" }).height(30.0).min_width(width))
 }
 
+/// A sentence of the report, with no word alone on its last line ("sounds." was, in the
+/// overview of a mod with nothing to check, at the smallest window).
 fn wrapped(ui: &mut Ui, text: impl Into<String>, color: Color32) {
-    ui.add(egui::Label::new(RichText::new(text.into()).color(color)).wrap());
+    widgets::pretty_label(ui, RichText::new(text.into()).color(color));
 }
 
 /// The filters (each a lamp, its name and how many) and the search.
@@ -481,10 +514,7 @@ fn verdict(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
         Status::Empty => (n("Nothing for the data checks"), n("The mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds."), STEEL),
         Status::Incomplete => (n("The check did not finish"), n("It stopped before it covered every file: FINDINGS says why. What it found so far is listed."), AMBER),
     };
-    ui.add_space(4.0);
-    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 }).corner_radius(3).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 6.0;
+    verdict_frame(ui, colour, |ui| {
         ui.add(egui::Label::new(RichText::new(t(title)).font(strong(17.0)).color(TEXT_BRIGHT)).wrap());
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -498,8 +528,27 @@ fn verdict(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
         });
         wrapped(ui, t(words), TEXT);
     });
+}
+
+/// A verdict's plate: sunk, `colour`'s bar down its left, `add`'s words in it.
+fn verdict_frame(ui: &mut Ui, colour: Color32, add: impl FnOnce(&mut Ui)) {
+    ui.add_space(4.0);
+    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 }).corner_radius(3).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 6.0;
+        add(ui);
+    });
     let rect = frame.response.rect;
     ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, colour);
+}
+
+/// What the project saw of a reviewed release in play, in a sentence, and its colour.
+fn seen_in_play(entry: &Entry) -> (&'static str, Color32) {
+    match entry.fit {
+        Fit::Plays => (n("Seen in play: it installs and loads, and the computer players build and fight with it."), GREEN),
+        Fit::Partly => (n("Seen in play: it plays, with the gaps the review lists."), AMBER),
+        Fit::Unverified | Fit::NoFile => (n("Gameplay compatibility has not been verified for this release."), STEEL),
+    }
 }
 
 /// What the mod holds of its own: a figure for each kind it has.
@@ -585,7 +634,8 @@ fn fix_first(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
     }
     let counted = saved.report.issues.iter().filter(|i| i.affects_status).count();
     ui.add_space(6.0);
-    if ui.add(ActionButton::secondary(&tf("SEE ALL {n} FINDINGS", &[("n", &grouped(counted as u64))])).height(28.0)).clicked() {
+    let label = if counted == 1 { t("SEE IT IN FINDINGS").to_string() } else { tf("SEE ALL {n} FINDINGS", &[("n", &grouped(counted as u64))]) };
+    if ui.add(ActionButton::secondary(&label).height(28.0)).clicked() {
         view.go_to_findings(Shown { errors: true, warnings: true, notes: true, inherited: false });
     }
 }
@@ -595,11 +645,7 @@ fn review_summary(ui: &mut Ui, entry: &Entry, view: &mut ReportView) {
     section(ui, "PROJECT REVIEW");
     let version = entry.release().version;
     let version = if version.is_empty() { t("Unknown").to_string() } else { version.to_string() };
-    let (words, colour) = match entry.fit {
-        Fit::Plays => (n("Seen in play: it installs and loads, and the computer players build and fight with it."), GREEN),
-        Fit::Partly => (n("Seen in play: it plays, with the gaps the review lists."), AMBER),
-        Fit::Unverified | Fit::NoFile => (n("Gameplay compatibility has not been verified for this release."), STEEL),
-    };
+    let (words, colour) = seen_in_play(entry);
     wrapped(ui, t(words), colour);
     let gaps = entry.review_issues().len();
     let line = if gaps > 0 { tf("Reviewed release: {version} · known gaps: {n}", &[("version", &version), ("n", &gaps)]) } else { tf("Reviewed release: {version}", &[("version", &version)]) };
@@ -843,17 +889,25 @@ fn family_card(ui: &mut Ui, family: &[(usize, &Issue)], open: bool, all: bool) -
 
 fn project_review(ui: &mut Ui, entry: &Entry) {
     let version = entry.release().version;
-    wrapped(ui, tf("Reviewed release: {version}", &[("version", &if version.is_empty() { t("Unknown") } else { version })]), TEXT_BRIGHT);
+    let version = if version.is_empty() { t("Unknown").to_string() } else { version.to_string() };
+    let (words, colour) = seen_in_play(entry);
+    let verified = !matches!(entry.fit, Fit::Unverified | Fit::NoFile);
+    verdict_frame(ui, colour, |ui| {
+        ui.add(egui::Label::new(RichText::new(tf("Reviewed release: {version}", &[("version", &version)])).font(strong(17.0)).color(TEXT_BRIGHT)).wrap());
+        wrapped(ui, t(words), if verified { colour } else { AMBER });
+        if !entry.note.is_empty() {
+            wrapped(ui, t(entry.note), TEXT);
+        } else if verified && entry.review_issues().is_empty() {
+            wrapped(ui, t("No compatibility gaps are recorded in this project review. This is not a guarantee that every feature has been tested."), TEXT);
+        }
+    });
+    ui.add_space(6.0);
     wrapped(ui, t("These observations come from project testing of the listed release. They are separate from checks of your installed files and may differ for other versions."), STEEL);
-    if !entry.note.is_empty() { ui.add_space(8.0); wrapped(ui, t(entry.note), TEXT); }
-    if entry.fit == Fit::Unverified || entry.fit == Fit::NoFile {
-        wrapped(ui, t("Gameplay compatibility has not been verified for this release."), AMBER);
-    } else if entry.review_issues().is_empty() && entry.note.is_empty() {
-        wrapped(ui, t("No compatibility gaps are recorded in this project review. This is not a guarantee that every feature has been tested."), TEXT);
-    }
+    if !entry.review_issues().is_empty() { section(ui, "KNOWN GAPS"); }
     for issue in entry.review_issues() {
-        ui.add_space(10.0);
+        ui.add_space(6.0);
         egui::Frame::new().fill(INSET).inner_margin(Margin::same(10)).corner_radius(3).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             if issue.inherited { widgets::tag(ui, "INHERITED", STEEL); }
             ui.add(egui::Label::new(RichText::new(t(issue.title)).font(strong(14.0)).color(if issue.inherited { STEEL } else { AMBER })).wrap());
             ui.add(egui::Label::new(RichText::new(issue.code).font(mono(12.0)).color(STEEL)).wrap());

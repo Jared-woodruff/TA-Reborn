@@ -398,10 +398,14 @@ impl LauncherApp {
                     self.updates_settings(ui);
                     ui.add_space(space::L);
                     self.this_computer(ui);
+                    stretch(ui, top, least - margin) + margin
                 } else {
-                    self.files_and_folders(ui);
+                    // (Beside a taller card its rows spread down to its foot, a seam between
+                    // each two, rather than leaving the card's lower part empty.)
+                    let own = self.files_and_folders(ui, top + least - margin);
+                    stretch(ui, top, least - margin);
+                    own + margin
                 }
-                stretch(ui, top, least - margin) + margin
             })
             .inner
         });
@@ -426,8 +430,9 @@ impl LauncherApp {
     }
 
     /// The launcher's files and folders, each with its way to the folder (the path kept to one
-    /// line, its end in sight).
-    fn files_and_folders(&mut self, ui: &mut Ui) {
+    /// line, its end in sight): a row each, spread down to `foot` where the card stands beside a
+    /// taller one. How tall its contents are without the spreading.
+    fn files_and_folders(&mut self, ui: &mut Ui, foot: f32) -> f32 {
         // (label, shown path, folder opened by the button)
         let rows = [
             (n("SETTINGS"), self.store.path.clone(), self.store.path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()),
@@ -435,23 +440,41 @@ impl LauncherApp {
             (n("GAME LOG"), self.log_dir().join("game.log"), self.log_dir()),
             (n("PROGRAM"), launch::app_dir().unwrap_or_default(), launch::app_dir().unwrap_or_default()),
         ];
+        let top = ui.cursor().min.y;
         widgets::card_title(ui, "FILES & FOLDERS");
-        let labels: Vec<&str> = rows.iter().map(|r| r.0).collect();
-        let width = super::caption_width(ui, &labels);
-        for (label, path, folder) in rows {
-            super::field_with(ui, label, width, |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    if ui.add(ActionButton::secondary("OPEN").height(26.0)).hover_tip(folder.display().to_string()).clicked() {
-                        self.push(Action::OpenFolder(folder.clone()));
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                        let full = path.display().to_string();
-                        let shown = path_tail(ui, &full, ui.available_width());
-                        ui.add(egui::Label::new(RichText::new(shown).font(mono(12.5)).color(TEXT)).truncate()).hover_tip(&full);
-                    });
+        let rows_top = ui.cursor().min.y;
+        // A row: its caption over its path, OPEN beside them, space above and below.
+        const OPEN_HEIGHT: f32 = 26.0;
+        const GAP: f32 = 3.0;
+        let lines = ui.fonts_mut(|f| f.row_height(&strong(11.5)) + f.row_height(&mono(12.5))) + GAP;
+        let block = lines.max(OPEN_HEIGHT);
+        let least = block + 2.0 * space::S;
+        let count = rows.len() as f32;
+        let slot = ((foot - rows_top) / count).max(least);
+        let width = ui.available_width();
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (k, (label, path, folder)) in rows.into_iter().enumerate() {
+                let (rect, _) = ui.allocate_exact_size(vec2(width, slot), Sense::hover());
+                if k > 0 {
+                    ui.painter().add(metal::seam(rect.x_range(), rect.top()));
+                }
+                let mut row = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), vec2(width, block)))
+                    .layout(Layout::right_to_left(Align::Center)));
+                if row.add(ActionButton::secondary("OPEN").height(OPEN_HEIGHT)).hover_tip(folder.display().to_string()).clicked() {
+                    self.push(Action::OpenFolder(folder.clone()));
+                }
+                row.add_space(space::M);
+                row.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = GAP;
+                    ui.add(egui::Label::new(widgets::caption(label)).truncate());
+                    let full = path.display().to_string();
+                    let shown = path_tail(ui, &full, ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(shown).font(mono(12.5)).color(TEXT)).truncate()).hover_tip(&full);
                 });
-            });
-        }
+            }
+        });
+        rows_top - top + least * count
     }
 
     /// This computer as the launcher found it, and what a bug report wants to know copied in a
@@ -604,11 +627,11 @@ fn certificate(ui: &mut Ui, mark: Mark, title: &str, text: &str, least: f32, mor
 }
 
 /// Room added under what was drawn since `top` to make it `least` tall; how tall it was itself.
+/// (Its foot set at `least` exactly: space added after the last widget would come after the gap
+/// under it, and a stretched part would end that gap lower than the tallest one beside it.)
 fn stretch(ui: &mut Ui, top: f32, least: f32) -> f32 {
     let own = ui.min_rect().max.y - top;
-    if least > own {
-        ui.add_space(least - own);
-    }
+    ui.expand_to_include_y(top + least);
     own
 }
 

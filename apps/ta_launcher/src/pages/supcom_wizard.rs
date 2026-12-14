@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use egui::{Color32, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use egui::{Color32, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::tooltip::TooltipExt as _;
@@ -128,7 +128,6 @@ impl LauncherApp {
         self.supcom_source_of(ui, actions, Tab::Maps, false);
         // (What it makes of the copy found, a picture of each part.)
         if self.supcom.game_at(Tab::Maps).is_some_and(|game| game.is_some()) {
-            ui.add_space(space::L);
             let left = room - (ui.cursor().min.y - top) - space::S;
             self.part_tiles(ui, left);
         }
@@ -136,25 +135,35 @@ impl LauncherApp {
 
     /// The four parts side by side, each a picture of what it makes over its name and what it
     /// makes of this copy: the factions' commanders on their colours, the music's sound, one of
-    /// the menus' pictures, a map. The pictures fill the `room` there is, from 4:3 to 3:4.
+    /// the menus' pictures, a map. The pictures fill the `room` there is under what is above
+    /// them, from 4:3 to 3:4. Where even 4:3 would not fit but the words would (a large
+    /// interface in a small window), the words alone, closer under what is above them: drawn
+    /// anyway, the pictures were held out of sight under the view's foot, as a row it would
+    /// cut is, a blank under the folder until scrolled to.
     fn part_tiles(&mut self, ui: &mut Ui, room: f32) {
         let gap = 12.0;
         let width = ((ui.available_width() - gap * 3.0) / 4.0).floor().max(40.0);
         let words: Vec<String> = ORDER.iter().map(|&tab| self.tile_words(tab)).collect();
         let name = widgets::galley(ui, RichText::new("FACTIONS").font(strong(12.5))).size().y;
         let below = words.iter().map(|w| widgets::wrapped_galley(ui, RichText::new(w).font(body(12.0)), width).size().y).fold(0.0, f32::max) + name + 2.0 * 6.0;
-        let height = (room - below).clamp((width * 0.75).round(), (width * 4.0 / 3.0).round()).round();
+        let least = (width * 0.75).round();
+        let pictures = room - space::L - below >= least || room - space::S < below;
+        ui.add_space(if pictures { space::L } else { space::S });
+        let height = (room - space::L - below).clamp(least, (width * 4.0 / 3.0).round()).round();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for (tab, words) in ORDER.into_iter().zip(words) {
                 ui.vertical(|ui| {
                     ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                    self.paint_tile(ui, rect, tab);
+                    if pictures {
+                        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                        self.paint_tile(ui, rect, tab);
+                    }
                     ui.label(RichText::new(t(tab.label())).font(strong(12.5)).color(TEXT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                    // (No word alone on its last line: "sounds" was, under MENUS.)
                     if !words.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(words).font(body(12.0)).color(STEEL)).wrap());
+                        widgets::pretty_label(ui, RichText::new(words).font(body(12.0)).color(STEEL));
                     }
                 });
             }
@@ -1148,34 +1157,37 @@ impl LauncherApp {
 }
 
 /// A slim bar over the Mods library: a lamp, its words, and its buttons after them (`buttons`:
-/// what they asked for). A sunk strip with a rule round it, not a card, one line high: its words
-/// cut short where they and the buttons do not fit (whole under the pointer), on a line of their
-/// own over the buttons in a narrow window. The library under it keeps the room.
+/// what they asked for). A sunk strip with a rule round it, not a card: its words beside the
+/// buttons on a line, or on two as even as they go where one is too short (cut short past the
+/// second, whole under the pointer), and on lines of their own over the buttons in a narrow
+/// window. The library under it keeps the room.
 pub(super) fn offer_bar(ui: &mut Ui, lamp: Color32, words: &str, buttons: impl Fn(&mut Ui) -> Option<Action>) -> Option<Action> {
     let asked = egui::Frame::new().fill(INSET).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(3).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing = vec2(10.0, 4.0);
         // (The buttons measured first, unseen, to leave the words what they do not take.)
-        let mut sizer = ui.new_child(egui::UiBuilder::new().id_salt("offer_bar_measure").sizing_pass().invisible().layout(egui::Layout::left_to_right(egui::Align::Center)));
-        buttons(&mut sizer);
-        let taken = sizer.min_rect().width();
+        let taken = super::getmods::row_width(ui, "offer_bar_measure", |ui| { buttons(ui); });
         let room = ui.available_width() - taken - 10.0 - 10.0 - 2.0 * 10.0;
-        let lamp_at = |ui: &mut Ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
-            ui.painter().add(ta_ui::metal::lamp(rect.center(), 3.5, lamp, 1.0));
-        };
         if room >= 240.0 {
+            let galley = offer_words(ui, words, room);
+            let height = galley.size().y.max(28.0);
             ui.horizontal(|ui| {
-                lamp_at(ui);
-                ui.allocate_ui_with_layout(vec2(room, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_width(room);
-                    ui.add(egui::Label::new(RichText::new(words).color(TEXT)).truncate());
-                });
+                ui.set_min_height(height);
+                // (The lamp by the first line.)
+                let (rect, _) = ui.allocate_exact_size(vec2(10.0, height), Sense::hover());
+                let line = galley.size().y / galley.rows.len().max(1) as f32;
+                ui.painter().add(ta_ui::metal::lamp(pos2(rect.center().x, rect.center().y - galley.size().y / 2.0 + line / 2.0), 3.5, lamp, 1.0));
+                let (rect, response) = ui.allocate_exact_size(vec2(room, height), Sense::hover());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words));
+                let cut = galley.elided;
+                ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, TEXT);
+                if cut { response.hover_tip(words); }
                 buttons(ui)
             }).inner
         } else {
             ui.horizontal(|ui| {
-                lamp_at(ui);
+                let (rect, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
+                ui.painter().add(ta_ui::metal::lamp(rect.center(), 3.5, lamp, 1.0));
                 ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
             });
             ui.horizontal_wrapped(|ui| buttons(ui)).inner
@@ -1184,6 +1196,23 @@ pub(super) fn offer_bar(ui: &mut Ui, lamp: Color32, words: &str, buttons: impl F
     .inner;
     ui.add_space(space::S);
     asked
+}
+
+/// An offer's words laid out across `room` beside its buttons: on one line, or up to three as
+/// even as they go, or cut short at the end of the third. (Cut at two, a long language or a
+/// large interface lost the end of the sentence, what the offer is for.)
+fn offer_words(ui: &Ui, words: &str, room: f32) -> std::sync::Arc<egui::Galley> {
+    let text = RichText::new(words).color(TEXT);
+    let whole = widgets::wrapped_galley(ui, text.clone(), room);
+    match whole.rows.len() {
+        0 | 1 => whole,
+        2 | 3 => widgets::wrapped_galley(ui, text.clone(), widgets::balanced_width(ui, &text, room)),
+        _ => {
+            let mut job = std::sync::Arc::unwrap_or_clone(egui::WidgetText::from(text).into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::Min));
+            job.wrap = egui::text::TextWrapping { max_width: room, max_rows: 3, break_anywhere: false, overflow_character: Some('…') };
+            ui.painter().layout_job(job)
+        }
+    }
 }
 
 /// The part of `texture` that covers `rect` (cut to its shape, not squeezed into it), as texture
@@ -1544,6 +1573,24 @@ mod tests {
         });
         output.textures_delta.clear();
         texts_of(&output.shapes)
+    }
+
+    #[test]
+    fn an_offer_takes_up_to_three_lines_before_it_is_cut() {
+        // (Its room a share of the sentence's width on one line: whole on one line, on two, on
+        // three, and only then cut short at the end of the third, the whole sentence on hover.)
+        let ctx = egui::Context::default();
+        let words = "Supreme Commander: Forged Alliance is installed on this computer: its factions, maps, soundtrack and look for the menus can be made into TA Reborn's from it.";
+        let mut laid = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let wide = widgets::galley(ui, RichText::new(words).color(TEXT)).size().x;
+            for share in [1.1, 0.6, 0.42, 0.2] {
+                let galley = offer_words(ui, words, wide * share);
+                laid.push((galley.rows.len(), galley.elided));
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!(laid, [(1, false), (2, false), (3, false), (3, true)]);
     }
 
     /// A few frames (a dialog lays itself out over its first), the last one's words.
@@ -2171,6 +2218,27 @@ version = \"2\"
 
     /// In a small window (723 × 461 points, as 940 × 600 at 1.3 times) the wizard's buttons stay
     /// in sight on every step, and its steps above.
+    /// With a large interface in a small window (1120×720 at 1.6 is about 700×450), the parts'
+    /// pictures cannot fit under the folder: their words show there alone, wholly in sight (the
+    /// pictures were drawn under the view's foot and held out of sight, a blank under the
+    /// folder). At the default window's size the pictures show over them.
+    #[test]
+    fn the_parts_words_show_where_their_pictures_cannot_fit() {
+        let (root, ctx, mut app) = launcher("tiles_small");
+        fake_ta(&mut app, &root);
+        with_the_game(&mut app, maps_found([State::New; 6]), factions_found([State::New; 4]), music_found(State::New), menus_found(State::New));
+        app.apply(Action::SupcomOpen(Tab::Factions), &eframe::Frame::_new_kittest());
+        for size in [vec2(700.0, 450.0), vec2(1120.0, 720.0)] {
+            let texts = settled(&ctx, &mut app, size);
+            for words in ["FACTIONS", "MUSIC", "MENUS", "MAPS"] {
+                let (_, rect, clip) = texts.iter().find(|(text, _, _)| text == words).unwrap_or_else(|| panic!("{words} at {size:?}: {:?}", self::words(&texts)));
+                assert!(clip.contains_rect(*rect), "{words} in sight at {size:?}: {rect:?}, clipped to {clip:?}");
+            }
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn the_wizards_buttons_stay_in_sight_in_a_small_window() {
         let (root, ctx, mut app) = launcher("small");

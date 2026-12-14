@@ -70,6 +70,13 @@ impl Colours {
         Self { colours, count }
     }
 
+    /// One colour as three: itself, darker and lighter (its pattern's shapes in shades of it).
+    fn shades(livery: &Livery) -> Self {
+        let Self { colours: [(first, _), ..], .. } = Self::of(livery);
+        let light = (first * 1.7 + Vec3::splat(0.02)).min(Vec3::ONE);
+        Self { colours: [(first, 1.0), (first * 0.42, 1.0), (light, 1.0)], count: 3 }
+    }
+
     fn pick(&self, h: f32) -> Vec3 {
         match self.count {
             1 => self.colours[0].0,
@@ -354,9 +361,11 @@ fn draw_tiles(shared: &TileShared) {
 }
 
 /// A tile `width` × `height` pixels of `pattern` in `livery`'s colours (its own pattern aside),
-/// lit a little from the top left as a painted plate is.
+/// lit a little from the top left as a painted plate is. With one colour (as the units are then
+/// painted flat, whatever the pattern), each pattern is drawn in shades of it: its shapes show,
+/// to choose by.
 pub fn tile(livery: &Livery, pattern: Pattern, width: usize, height: usize) -> egui::ColorImage {
-    let colours = Colours::of(livery);
+    let colours = if livery.colours.len() == 1 { Colours::shades(livery) } else { Colours::of(livery) };
     let scale = livery.scale.clamp(*ta_skins::SCALE.start(), *ta_skins::SCALE.end());
     let step = SPAN / scale / width.max(1) as f32;
     // (The seed moves the pattern as the shader's offset does.)
@@ -394,6 +403,24 @@ mod tests {
                 assert!(image.pixels.iter().all(|p| (i32::from(p.r()) - 0xc4).abs() < 24), "solid shows the first colour, lit");
             } else {
                 assert!(distinct.len() > 40, "{pattern:?} draws a pattern");
+            }
+        }
+    }
+
+    /// With one colour (the units painted flat), each pattern's tile still shows its shapes, in
+    /// shades of that colour; Solid stays the colour.
+    #[test]
+    fn one_colour_shows_each_patterns_shapes_in_its_shades() {
+        let livery = Livery::new(Pattern::Blotch, &[ta_skins::Colour::rgb(0x6f7a5a)]);
+        for pattern in Pattern::ALL {
+            let image = tile(&livery, pattern, 48, 32);
+            let distinct: std::collections::BTreeSet<[u8; 4]> = image.pixels.iter().map(|p| p.to_array()).collect();
+            if pattern == Pattern::Solid {
+                assert!(image.pixels.iter().all(|p| (i32::from(p.g()) - 0x7a).abs() < 24), "solid shows the colour, lit");
+            } else {
+                assert!(distinct.len() > 40, "{pattern:?} shows its shapes");
+                // (Shades of it: green over red and blue, as the colour is.)
+                assert!(image.pixels.iter().all(|p| p.g() >= p.b() && p.g() + 8 >= p.r()), "{pattern:?} in shades of the colour");
             }
         }
     }

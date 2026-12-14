@@ -731,15 +731,37 @@ impl LauncherApp {
             .order(Order::Foreground).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 Panel::new(t("DROP TO INSTALL"))
-                    .width((screen.width() - 96.0).clamp(1.0, 780.0))
+                    .width((screen.width() - 96.0).clamp(1.0, 600.0))
                     .max_height((screen.height() - 40.0).max(1.0))
                     .show(ui, |ui| {
-                        for line in lines {
-                            ui.add(egui::Label::new(RichText::new(line).font(body(14.0)).color(TEXT)).wrap());
-                            ui.add_space(6.0);
+                        // Each kind of file in the lettering of a name, what becomes of it under it,
+                        // a seam between them. (A line translated without its colon shows whole.)
+                        for (i, line) in lines.iter().enumerate() {
+                            if i > 0 {
+                                let (seam, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), space::M), egui::Sense::hover());
+                                ui.painter().add(ta_ui::metal::seam(seam.x_range(), seam.center().y));
+                            }
+                            let (what, then) = drop_line(line);
+                            ui.spacing_mut().item_spacing.y = space::XS;
+                            ui.add(egui::Label::new(RichText::new(what).font(strong(14.0)).color(CREAM)).wrap());
+                            if let Some(then) = then {
+                                ui.add(egui::Label::new(RichText::new(then).font(body(13.5)).color(TEXT)).wrap());
+                            }
                         }
                     });
             });
+    }
+}
+
+/// A line of the drop's plate split at its first colon (a full-width one too) into the kind of
+/// file and what becomes of it; whole when it has none.
+fn drop_line(line: &str) -> (String, Option<String>) {
+    match line.char_indices().find(|&(_, c)| c == ':' || c == '：') {
+        Some((at, c)) => {
+            let (what, then) = (line[..at].trim(), line[at + c.len_utf8()..].trim());
+            if what.is_empty() || then.is_empty() { (line.to_string(), None) } else { (what.to_string(), Some(then.to_string())) }
+        }
+        None => (line.to_string(), None),
     }
 }
 
@@ -853,6 +875,16 @@ fn dropped_kind(path: &std::path::Path, cache: &std::path::Path) -> Dropped {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The drop's plate shows each kind of file over what becomes of it: split at the first colon,
+    /// a full-width one too; a line without one, or with nothing on a side of it, whole.
+    #[test]
+    fn a_drop_line_is_split_into_the_kind_and_what_becomes_of_it() {
+        assert_eq!(drop_line("A saved game or a replay: the game opens it"), ("A saved game or a replay".into(), Some("the game opens it".into())));
+        assert_eq!(drop_line("セーブ：ゲームが開きます"), ("セーブ".into(), Some("ゲームが開きます".into())));
+        assert_eq!(drop_line("Ein Ordner"), ("Ein Ordner".into(), None));
+        assert_eq!(drop_line("Nothing after:"), ("Nothing after:".into(), None));
+    }
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|path| path.to_string()).collect()

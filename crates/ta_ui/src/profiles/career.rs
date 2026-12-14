@@ -122,6 +122,13 @@ pub struct CareerView {
     /// The tabs laid out at their own height, for a page that scrolls whole (the launcher's
     /// Profile page in a short window or at a large interface scale): no scroll of their own.
     pub natural: bool,
+    /// The tabs lie straight on a screen's backdrop of this colour (the launcher's Profile page),
+    /// not on a panel's plate (the game's dossier): their cards come into sight as they are at
+    /// the scroll's edges, cut or not, as a page's do, rather than a card short enough to count
+    /// as a row being left out (a blank band that looked like the record's end).
+    pub backdrop: Option<egui::Color32>,
+    /// The dialog is short (its head compact): the overview's tallies are too.
+    pub(super) short: bool,
 }
 
 /// The game's dossier controller. The launcher supplies its own loading controller
@@ -191,7 +198,8 @@ impl CareerView {
 
     /// The whole record in a dialog: its head, its tabs and the tab chosen.
     pub fn show(&mut self, ui: &mut Ui, profile: &Profile, data: &CareerData) -> Option<CareerAction> {
-        ui.spacing_mut().item_spacing.y = if ui.available_height() < 480.0 { 6.0 } else { 10.0 };
+        self.short = ui.available_height() < 480.0;
+        ui.spacing_mut().item_spacing.y = if self.short { 6.0 } else { 10.0 };
         // Reserve the panel body before laying out a tab. Empty records and filtered
         // lists occupy the same window as a full service record; only its contents scroll.
         ui.set_min_height(ui.available_height());
@@ -211,10 +219,11 @@ impl CareerView {
             if self.tab == CareerTab::Achievements {
                 let record = super::achievements::Record { career: &data.career, pictures: &data.pictures, folder: data.picture_folder.as_deref(), showcase: &profile.showcase };
                 self.achievements.natural = self.natural;
+                self.achievements.backdrop = self.backdrop;
                 self.achievements.show(ui, &record)
             } else if self.natural {
                 match self.tab {
-                    CareerTab::Overview => { super::overview::overview(ui, data); None }
+                    CareerTab::Overview => { super::overview::overview(ui, data, self.short); None }
                     CareerTab::Campaign => { self.campaign(ui, data); None }
                     CareerTab::History => self.history(ui, data),
                     CareerTab::Achievements => unreachable!(),
@@ -223,8 +232,9 @@ impl CareerView {
                 // Each tab remembers its own position, while identity and navigation
                 // remain visible. On very short screens the outer panel can also scroll.
                 let area = content_scroll(ui, ("dossier_tab", self.tab as u8));
-                crate::scroll::show(ui, area, crate::scroll::Behind::Plate, |ui| match self.tab {
-                    CareerTab::Overview => { super::overview::overview(ui, data); None }
+                let behind = self.backdrop.map_or(crate::scroll::Behind::Plate, crate::scroll::Behind::Backdrop);
+                crate::scroll::show(ui, area, behind, |ui| match self.tab {
+                    CareerTab::Overview => { super::overview::overview(ui, data, self.short); None }
                     CareerTab::Campaign => { self.campaign(ui, data); None }
                     CareerTab::History => self.history(ui, data),
                     CareerTab::Achievements => unreachable!(),
@@ -250,20 +260,46 @@ impl CareerView {
             let legacy = data.progress.unlocked(&campaign.id);
             let verified = data.career.campaign_completed.get(&campaign.id).map_or(0, Vec::len);
             let hard = data.career.hard_completed.get(&campaign.id).map_or(0, Vec::len);
-            widgets::card(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&campaign.title).font(strong(17.0)).color(TEXT_BRIGHT)).wrap());
-                if campaign.missions.is_empty() {
-                    ui.label(tf("Campaign progress: {count} missions", &[("count", &legacy)]));
-                } else {
-                    let count = legacy.min(campaign.missions.len());
-                    ui.label(tf("{done} / {total} missions complete", &[("done", &count), ("total", &campaign.missions.len())]));
+            ui.add_space(space::XS);
+            super::card(ui, None, |ui| {
+                let count = legacy.min(campaign.missions.len());
+                let progress = if campaign.missions.is_empty() { tf("Campaign progress: {count} missions", &[("count", &legacy)]) }
+                    else { tf("{done} / {total} missions complete", &[("done", &count), ("total", &campaign.missions.len())]) };
+                // Its head: the side's seal (TA's own two), its name, and how far it has gone.
+                let wide = ui.available_width() >= 520.0;
+                ui.horizontal(|ui| {
+                    if let Some(side) = campaign_side(&campaign.id) {
+                        let (seal, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+                        super::seal(ui.painter(), seal, side);
+                        ui.add_space(space::XS);
+                    }
+                    if wide {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(&progress).font(strong(13.5)).color(if count == campaign.missions.len() && count > 0 { GREEN } else { TEXT }));
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(egui::Label::new(RichText::new(&campaign.title).font(display(21.0)).color(TEXT_BRIGHT)).truncate());
+                            });
+                        });
+                    } else {
+                        ui.add(egui::Label::new(RichText::new(&campaign.title).font(display(19.0)).color(TEXT_BRIGHT)).wrap());
+                    }
+                });
+                if !wide { ui.label(RichText::new(&progress).font(strong(13.0)).color(TEXT)); }
+                if !campaign.missions.is_empty() {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 13.0), egui::Sense::hover());
                     super::paint_xp_track(ui, rect, count as f32 / campaign.missions.len() as f32);
-                    if let Some(next) = campaign.missions.get(count) {
-                        ui.add(egui::Label::new(RichText::new(tf("Next mission: {name}", &[("name", next)])).color(STEEL)).wrap());
-                    } else { ui.colored_label(GREEN, t("Campaign complete")); }
                 }
-                ui.label(RichText::new(tf("{wins} verified victories · {hard} on Hard", &[("wins", &verified), ("hard", &hard)])).color(AMBER).size(12.0));
+                let record = tf("{wins} verified victories · {hard} on Hard", &[("wins", &verified), ("hard", &hard)]);
+                let next = campaign.missions.get(count).map(|next| tf("Next mission: {name}", &[("name", next)]));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::L;
+                    match &next {
+                        Some(next) => { ui.label(RichText::new(next).font(body(13.0)).color(STEEL)); }
+                        None if !campaign.missions.is_empty() => { ui.label(RichText::new(t("Campaign complete")).font(strong(13.0)).color(GREEN)); }
+                        None => {}
+                    }
+                    ui.label(RichText::new(&record).font(body(12.5)).color(AMBER));
+                });
             });
         }
     }
@@ -277,43 +313,64 @@ impl CareerView {
         const PER_PAGE: usize = 25;
         let pages = data.history.len().div_ceil(PER_PAGE).max(1);
         self.history_page = self.history_page.min(pages - 1);
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(self.history_page > 0, widgets::ActionButton::secondary("PREVIOUS").height(28.0)).clicked() { self.history_page -= 1; }
-            ui.label(tf("Page {page} of {pages}", &[("page", &(self.history_page + 1)), ("pages", &pages)]));
-            if ui.add_enabled(self.history_page + 1 < pages, widgets::ActionButton::secondary("NEXT").height(28.0)).clicked() { self.history_page += 1; }
-        });
+        // (One page: nothing to page through.)
+        if pages > 1 {
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(self.history_page > 0, widgets::ActionButton::secondary("PREVIOUS").height(28.0)).clicked() { self.history_page -= 1; }
+                ui.label(tf("Page {page} of {pages}", &[("page", &(self.history_page + 1)), ("pages", &pages)]));
+                if ui.add_enabled(self.history_page + 1 < pages, widgets::ActionButton::secondary("NEXT").height(28.0)).clicked() { self.history_page += 1; }
+            });
+        }
         let mut action = None;
         for record in data.history.iter().skip(self.history_page * PER_PAGE).take(PER_PAGE) {
             let c = &record.counters;
             let label = if c.won { n("VICTORY") } else if c.finished { n("DEFEAT") } else { n("UNFINISHED") };
             let color = if c.won { GREEN } else if c.finished { RED } else { STEEL };
             let replay = data.replays.get(&record.id);
-            widgets::card_accent(ui, Some(color), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    widgets::tag(ui, label, color);
-                    ui.label(RichText::new(t(mode_label(record.context.mode))).font(strong(13.0)).color(TEXT_BRIGHT));
-                    ui.label(RichText::new(tf("+{xp} XP", &[("xp", &grouped(record.earned_xp))])).color(AMBER));
-                    // Its replay, while it is still in the profile's folder.
-                    if let Some(path) = replay {
-                        let watch = ui.add(widgets::ActionButton::secondary("WATCH").height(26.0))
-                            .hover_tip(t("Watch this battle's replay"));
-                        if watch.clicked() {
-                            action = Some(CareerAction::Watch(path.clone()));
-                        }
-                    }
-                });
-                if !record.context.map.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&record.context.map).font(strong(15.0))).wrap());
+            ui.add_space(space::XS);
+            super::card(ui, Some(color), |ui| {
+                // Its head: how it ended and where (the mode where the map is not known), then
+                // what it earned and its replay, while that is still in the profile's folder.
+                let mode = t(mode_label(record.context.mode));
+                let title = if record.context.map.is_empty() { mode } else { record.context.map.as_str() };
+                let xp = tf("+{xp} XP", &[("xp", &grouped(record.earned_xp))]);
+                let mut watch = |ui: &mut Ui| if let Some(path) = replay
+                    && ui.add(widgets::ActionButton::secondary("WATCH").height(26.0)).hover_tip(t("Watch this battle's replay")).clicked()
+                {
+                    action = Some(CareerAction::Watch(path.clone()));
+                };
+                if ui.available_width() >= 420.0 {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // (Clear of the lamp in the card's corner.)
+                            ui.add_space(space::M);
+                            watch(ui);
+                            ui.label(RichText::new(&xp).font(strong(14.0)).color(AMBER));
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                widgets::tag(ui, label, color);
+                                ui.add(egui::Label::new(RichText::new(title).font(strong(15.5)).color(TEXT_BRIGHT)).truncate());
+                            });
+                        });
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        widgets::tag(ui, label, color);
+                        ui.label(RichText::new(&xp).font(strong(13.5)).color(AMBER));
+                        watch(ui);
+                    });
+                    ui.add(egui::Label::new(RichText::new(title).font(strong(15.0)).color(TEXT_BRIGHT)).wrap());
                 }
-                let mut context = vec![duration(c.played_seconds)];
+                let mut context = if record.context.map.is_empty() { vec![] } else { vec![mode.to_string()] };
+                context.push(duration(c.played_seconds));
                 if !record.context.faction.is_empty() { context.push(record.context.faction.clone()); }
                 if !record.context.difficulty.is_empty() { context.push(match record.context.difficulty.to_ascii_lowercase().as_str() {
                     "easy" => t("Easy").to_string(), "normal" | "medium" => t("Normal").to_string(),
                     "hard" => t("Hard").to_string(), _ => record.context.difficulty.clone(),
                 }); }
                 if record.started_at != 0 { context.push(utc_date(record.started_at)); }
-                ui.add(egui::Label::new(RichText::new(context.join(" · ")).color(STEEL).size(12.0)).wrap());
-                ui.label(tf("{kills} destroyed · {built} built · {captured} captured", &[("kills", &grouped(c.kills)), ("built", &grouped(c.units_built)), ("captured", &grouped(c.units_captured))]));
+                ui.add(egui::Label::new(RichText::new(context.join(" · ")).font(body(12.5)).color(STEEL)).wrap());
+                ui.label(RichText::new(tf("{kills} destroyed · {built} built · {captured} captured", &[("kills", &grouped(c.kills)), ("built", &grouped(c.units_built)), ("captured", &grouped(c.units_captured))]))
+                    .font(body(13.5)).color(TEXT));
             });
         }
         action
@@ -323,6 +380,16 @@ impl CareerView {
 fn content_scroll(ui: &Ui, id: impl egui::AsIdSalt) -> egui::ScrollArea {
     egui::ScrollArea::vertical().id_salt(id).max_height(ui.available_height().max(96.0))
         .min_scrolled_height(96.0).auto_shrink([false, false])
+}
+
+/// The side a campaign is fought for, where it is one of TA's own ("arm campaign", "core
+/// campaign", the first word saying which): its seal goes by its name.
+fn campaign_side(id: &str) -> Option<ta_config::profiles::Allegiance> {
+    match id.split_whitespace().next().map(str::to_ascii_lowercase).as_deref() {
+        Some("arm") => Some(ta_config::profiles::Allegiance::Arm),
+        Some("core") => Some(ta_config::profiles::Allegiance::Core),
+        _ => None,
+    }
 }
 
 pub(super) fn mode_label(mode: MatchMode) -> &'static str {
