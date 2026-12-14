@@ -524,9 +524,9 @@ pub(super) fn initials(name: &str) -> String {
 /// How wide `add`'s widgets come out side by side, laid out unseen and far from where the pointer
 /// can be (a measuring copy at the row's start would show a disabled control's reason over
 /// whatever the row holds there).
-pub(super) fn row_width(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) -> f32 {
+pub(super) fn row_width(ui: &mut Ui, key: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) -> f32 {
     let far = Rect::from_min_size(pos2(-1.0e5, -1.0e5), vec2(ui.available_width().max(1.0), ui.available_height().max(1.0)));
-    let mut sizer = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(far).sizing_pass().invisible().layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let mut sizer = ui.new_child(egui::UiBuilder::new().id_salt(key).max_rect(far).sizing_pass().invisible().layout(egui::Layout::left_to_right(egui::Align::Center)));
     add(&mut sizer);
     sizer.min_rect().width()
 }
