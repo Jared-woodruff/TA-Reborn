@@ -36,6 +36,13 @@
   width of the card, with the cross that cancels the download level with the rail rather than
   above it, and keeps its length as the download is checked. The mods' download rails have
   their cross level with them too.
+- Photo mode on a short screen (a large INTERFACE SCALE, or a small window): once a photo was
+  taken, the row of photos and the notice under TAKE PHOTO took so much of the panel that the
+  STYLE tab showed only two rows of looks, GOLDEN HOUR, THERMAL and NIGHT SIGHT out of sight,
+  and a band of NIGHT SIGHT's colours showed below them. The row of photos is lower, each photo
+  in it the shape of a 16:9 picture and shown nearly whole, and the notice of the last one
+  sits beside OPEN FOLDER, so all nine looks stay in sight. The looks keep to the panel's
+  width beside its scroll bar instead of running under it.
 
 ## 1.1.4 — 2026-12-14
 

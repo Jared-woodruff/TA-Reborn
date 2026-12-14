@@ -366,7 +366,12 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     let feet: Vec<(Rangef, Option<f32>)> = feet.into_iter().map(|(x, f)| (x, f.map(pixel))).collect();
     let foot = feet.iter().all(|(_, f)| f.is_some()).then(|| feet.iter().filter_map(|(_, f)| *f).fold(view.min.y, f32::max));
     if feet.iter().any(|(_, f)| f.is_some()) {
-        let at = |x: f32| feet.iter().find(|(column, _)| column.contains(x)).and_then(|(_, f)| *f).unwrap_or(view.max.y);
+        // (A shape reaching past the view's side, of contents wider than their area, is cut with
+        // the column it reaches out of: it showed on under the blank, down to the area's foot.)
+        let at = |x: f32| {
+            let x = x.clamp(view.min.x, view.max.x);
+            feet.iter().find(|(column, _)| column.contains(x)).and_then(|(_, f)| *f).unwrap_or(view.max.y)
+        };
         ctx.graphics_mut(|g| {
             if let Some(list) = g.get_mut(layer) {
                 for i in laid.shapes.clone() {
@@ -827,6 +832,49 @@ mod tests {
         assert_eq!(columns_of(&spans, view).len(), 1, "over the whole view the tiles join them");
         assert_eq!(columns_met(&spans, &blocks, 150.0, view).len(), 2, "the foot meets two columns");
         assert_eq!(columns_met(&spans, &blocks, 30.0, view).len(), 1, "and the tiles' row is one");
+    }
+
+    /// Rows wider than their area (laid out at its whole width, the bar's lane and all), a row
+    /// the foot cuts: the part of it past the view's side is cut with the rest of the row, not
+    /// left showing under the blank (photo mode's looks: the last look's last band of colour, a
+    /// green block below the cut).
+    #[test]
+    fn a_row_reaching_past_the_side_is_cut_with_the_rest() {
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        let mut view = Rect::NOTHING;
+        for _ in 0..4 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 600.0))), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                ui.allocate_ui(egui::vec2(320.0, 600.0), |ui| {
+                    let area = ScrollArea::vertical().id_salt("test_past_the_side").max_height(150.0).auto_shrink([false, true]);
+                    view = show(ui, area, Behind::Plate, |ui| {
+                        for _ in 0..4 {
+                            // A row 50 high and 320 wide, its last 12 a swatch of its own.
+                            let (row, _) = ui.allocate_exact_size(egui::vec2(320.0, 50.0), Sense::hover());
+                            let edge = row.max.x - 12.0;
+                            ui.painter().rect_filled(Rect::from_min_max(row.min, pos2(edge, row.max.y)), 0.0, Color32::GRAY);
+                            ui.painter().rect_filled(Rect::from_min_max(pos2(edge, row.min.y), row.max), 0.0, Color32::GREEN);
+                        }
+                    })
+                    .inner_rect;
+                });
+            });
+            shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+        }
+        // (The swatches as they show: where each is drawn, within its clip.)
+        let swatches: Vec<Rect> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::GREEN => Some(r.rect.intersect(c.clip_rect)),
+                _ => None,
+            })
+            .collect();
+        assert!(view.max.x < swatches[0].center().x, "the swatches past the view's side: {view:?}, {swatches:?}");
+        assert!(swatches[0].is_positive() && swatches[1].is_positive(), "the rows above the foot show: {swatches:?}");
+        // The third row crosses the view's foot: none of it shows (nor the fourth's, out of sight).
+        assert!(swatches[2..].iter().all(|s| !s.is_positive()), "a swatch shows under the blank: {swatches:?} in {view:?}");
     }
 
     #[test]
