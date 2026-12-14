@@ -79,44 +79,22 @@ pub(super) fn fireball_bursts(p: Vec3, radius: f32, life: f32) -> Vec<Burst> {
 }
 
 /// How a shot struck, for its blast's sparks (see [`blast_bursts`]): the way it was flying as it
-/// hit (its velocity's direction), zero where not known, and how far on along that way it leaves
-/// the unit it struck, zero where it struck none.
+/// hit (its velocity's direction), zero where not known.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Strike {
     pub along: Vec3,
-    pub through: f32,
 }
 
 /// A struck blast's jet of sparks: the cone they scatter in (radians, half-angle)...
 const JET_SPREAD: f32 = 0.6;
-/// ...the scale on how far they fly...
+/// ...and the scale on how far they fly.
 const JET_REACH: f32 = 0.7;
-/// ...and the farthest on from the blast it comes out (a big unit's sphere is wider than its body).
-const JET_THROUGH: f32 = 48.0;
-
-/// How far on along `along` (unit length) a shot that blew up at `p` leaves the sphere at
-/// `centre` of `radius`, what it struck (its blast is where it went in): where the jet of its
-/// sparks comes out, no farther than [`JET_THROUGH`]. Zero where `p` is not on the sphere (the
-/// shot blew up short of what it was sent at, or beside it).
-pub(super) fn through_sphere(p: Vec3, along: Vec3, centre: Vec3, radius: f32) -> f32 {
-    let to = centre - p;
-    if to.length() > radius * 1.1 + 2.0 {
-        return 0.0;
-    }
-    let ahead = to.dot(along);
-    let aside = (to.length_squared() - ahead * ahead).max(0.0);
-    if aside > radius * radius {
-        return 0.0;
-    }
-    (ahead + (radius * radius - aside).sqrt()).clamp(0.0, JET_THROUGH)
-}
 
 /// The bursts of a blast `radius` wide (the weapon's area of effect) at `p`, `ground` being the
 /// height of the ground under it. `fireball`: a fireball burns at its heart (the perspective
 /// camera's, see `fireball_bursts`), so fewer flames lick out of it. `strike`: how a shot struck
-/// (see [`Strike`]); a blast whose way is known throws a jet of its sparks on along that way, as
-/// if the shot passed through, out of the far side of what it struck, so a hit reads as struck
-/// from a direction.
+/// (see [`Strike`]); a blast whose way is known throws a jet of its sparks on along that way from
+/// where it struck, as if the shot passed through, so a hit reads as struck from a direction.
 pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, blast: Blast, fireball: bool, strike: Strike) -> Vec<Burst> {
     // (A mod's weapon may blast far wider than any of TA's: its smoke would hang for minutes.)
     let s = radius.clamp(4.0, 480.0);
@@ -158,9 +136,8 @@ pub(super) fn blast_bursts(p: Vec3, radius: f32, ground: f32, under: Ground, bla
     if under != Ground::Sea {
         out.push(if matches!(blast, Blast::Beam(_)) { shower.cold() } else { shower });
         if struck {
-            // (Out of the far side of what it struck: inside it, the jet would be hidden.)
-            let exit = p + fwd * strike.through;
-            let jet = Burst::new(Kind::Spark, [exit.x, exit.y.max(ground) + 3.0, exit.z], jet_n)
+            // (From where it struck, so the jet reads as the hit's own, streaming on fast.)
+            let jet = Burst::new(Kind::Spark, at(p.y + 3.0), jet_n)
                 .radius(s * 0.06)
                 .toward(fwd.to_array(), JET_SPREAD)
                 .velocity((fwd * (40.0 + s * 1.2) * JET_REACH).to_array())
@@ -461,8 +438,8 @@ mod tests {
             .collect()
     }
 
-    fn struck(along: Vec3, through: f32) -> Strike {
-        Strike { along, through }
+    fn struck(along: Vec3) -> Strike {
+        Strike { along }
     }
 
     /// The shower of sparks a blast throws round itself (not the jet: wider than its cone).
@@ -475,7 +452,7 @@ mod tests {
     #[test]
     fn a_hit_with_a_known_direction_throws_a_jet_along_the_shot() {
         let along = Vec3::new(1.0, 0.0, 0.25);
-        let bursts = blast_bursts(Vec3::ZERO, 20.0, 0.0, Ground::Land, Blast::Shell, false, struck(along, 0.0));
+        let bursts = blast_bursts(Vec3::ZERO, 20.0, 0.0, Ground::Land, Blast::Shell, false, struck(along));
         let jets = jets(&bursts, along.normalize());
         assert_eq!(jets.len(), 1, "exactly one jet, aimed along the shot");
         let jet = jets[0];
@@ -492,29 +469,14 @@ mod tests {
         assert!(jets(&bursts, Vec3::X).is_empty(), "no jet without a direction");
     }
 
-    /// A hit on a unit throws its jet out of the unit's far side, where it is seen (inside the
-    /// unit it would be hidden); the rest of the blast stays where the shot went in.
+    /// The jet streams from where the shot struck, with the rest of the blast, so the sparks read
+    /// as the hit's own.
     #[test]
-    fn a_hit_on_a_unit_throws_its_jet_out_of_its_far_side() {
+    fn a_hit_throws_its_jet_from_where_it_struck() {
         let p = Vec3::new(100.0, 10.0, 50.0);
-        let bursts = blast_bursts(p, 20.0, 0.0, Ground::Land, Blast::Shell, false, struck(Vec3::X, 30.0));
+        let bursts = blast_bursts(p, 20.0, 0.0, Ground::Land, Blast::Shell, false, struck(Vec3::X));
         let jet = jets(&bursts, Vec3::X)[0];
-        assert!((Vec3::from_array(jet.position) - (p + Vec3::new(30.0, 3.0, 0.0))).length() < 1e-3, "{:?}", jet.position);
-        let rest = bursts.iter().filter(|b| !std::ptr::eq(*b, jet));
-        assert!(rest.clone().count() > 3 && rest.clone().all(|b| (b.position[0] - p.x).abs() < 1e-3 && (b.position[2] - p.z).abs() < 1e-3), "the rest where it went in");
-    }
-
-    /// Where a shot leaves what it struck: through the middle, at the far side of its sphere; a
-    /// glancing blow, sooner; a giant, no farther than the jet goes; a blast beside it, nowhere.
-    #[test]
-    fn the_jet_comes_out_where_the_shot_leaves_what_it_struck() {
-        let centre = Vec3::new(0.0, 10.0, 0.0);
-        let middle = through_sphere(Vec3::new(-16.0, 10.0, 0.0), Vec3::X, centre, 16.0);
-        assert!((middle - 32.0).abs() < 1e-3, "{middle}");
-        let glancing = through_sphere(Vec3::new(-12.0, 10.0, 10.0), Vec3::X, centre, 16.0);
-        assert!(glancing > 0.0 && glancing < middle, "{glancing}");
-        assert_eq!(through_sphere(Vec3::new(-80.0, 10.0, 0.0), Vec3::X, centre, 80.0), JET_THROUGH);
-        assert_eq!(through_sphere(Vec3::new(-60.0, 0.0, 0.0), Vec3::X, centre, 16.0), 0.0, "short of it");
-        assert_eq!(through_sphere(Vec3::new(-16.0, 10.0, 0.0), Vec3::Z, centre, 16.0), 0.0, "going past it");
+        assert!((Vec3::from_array(jet.position) - (p + Vec3::new(0.0, 3.0, 0.0))).length() < 1e-3, "{:?}", jet.position);
+        assert!(bursts.iter().all(|b| (b.position[0] - p.x).abs() < 1e-3 && (b.position[2] - p.z).abs() < 1e-3), "all of it where it struck");
     }
 }

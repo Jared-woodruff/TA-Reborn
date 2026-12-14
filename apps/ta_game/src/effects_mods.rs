@@ -17,7 +17,7 @@
 use glam::Vec3;
 use ta_data::effect::{BurstDef, BurstDirection, BurstKind};
 use ta_render::{BeamInstance, ParticleBurst as Burst, ParticleKind as Kind};
-use ta_sim::{Sim, SimEvent, Target, UnitId};
+use ta_sim::{Sim, SimEvent};
 
 use super::{Anim, Effects};
 
@@ -303,17 +303,16 @@ impl Effects {
     }
 
     /// The direction a shot of `weapon` was flying as it hit at `pos` (one ended this tick: from
-    /// the simulation's spent shots, the nearest of that weapon), if known, and the unit it was
-    /// sent at, if one.
-    pub(super) fn hit_direction(&self, sim: &Sim, weapon: usize, pos: Vec3) -> Option<(Vec3, Option<UnitId>)> {
+    /// the simulation's spent shots, the nearest of that weapon), if known.
+    pub(super) fn hit_direction(&self, sim: &Sim, weapon: usize, pos: Vec3) -> Option<Vec3> {
         sim.spent
             .iter()
             .map(|(p, _)| p)
             .filter(|p| p.weapon == weapon)
-            .map(|p| (Vec3::from_array(p.pos.to_f32()).distance_squared(pos), Vec3::from_array(p.vel.to_f32()), p.target))
-            .filter(|(d, v, _)| *d < 64.0 * 64.0 && v.length_squared() > 1e-6)
+            .map(|p| (Vec3::from_array(p.pos.to_f32()).distance_squared(pos), Vec3::from_array(p.vel.to_f32())))
+            .filter(|(d, v)| *d < 64.0 * 64.0 && v.length_squared() > 1e-6)
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, v, target)| (v.normalize(), match target { Some(Target::Unit(id)) => Some(id), _ => None }))
+            .map(|(_, v)| v.normalize())
     }
 
     /// Where a shot of `weapon` hit at `p` (in the water or not, flying along `along` as it hit,

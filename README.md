@@ -123,7 +123,7 @@ its chapter, and [CHANGELOG.md](CHANGELOG.md) has the lot.
 <table>
   <tr>
     <td width="33%" align="center"><a href="#the-battlefield"><img src="docs/media/new-dust.webp" alt="Dust-front shockwaves: three solar collectors blow up one after another on a grassy river bank at dusk; each blast throws a lit ring of dust rolling out across the ground" width="100%"></a><br><sub>A big blast throws a ring of dust across the land</sub></td>
-    <td width="33%" align="center"><a href="#the-battlefield"><img src="docs/media/new-impacts.webp" alt="Directional impacts: a Core Goliath tank is shelled from the left; at each hit the sparks jet on out of its far side, the way the shell was flying" width="100%"></a><br><sub>A hit's sparks fly on out of the far side</sub></td>
+    <td width="33%" align="center"><a href="#the-battlefield"><img src="docs/media/new-impacts.webp" alt="Directional impacts: a Core Goliath tank is shelled from the left; at each hit the sparks jet on from where the shell struck, the way it was flying" width="100%"></a><br><sub>A hit's sparks fly on the way the shot was going</sub></td>
     <td width="33%" align="center"><a href="#command"><img src="docs/media/new-ranges.webp" alt="+showranges: with a Commander, two Hammers, a constructor and a missile silo selected and Shift held, every one of their ranges is drawn and labelled on the battlefield (the D-gun, lasers, the silo's missile, sight, build), with the range of the enemy kbot under the pointer" width="100%"></a><br><sub>Type <code>+showranges</code>, hold Shift: every range in play (1.1.2)</sub></td>
   </tr>
   <tr>
@@ -141,7 +141,7 @@ its chapter, and [CHANGELOG.md](CHANGELOG.md) has the lot.
 Every world has a sky and a light of its own. Hills throw long shadows, and steep faces stand as
 walls of rock. Surf breaks on the shores and ships leave wakes. Lava crusts over and glows through
 its cracks. Rain soaks the ground and stands in puddles that mirror the sky. A big blast throws a
-ring of dust across the land, and a shot that strikes home sprays its sparks out of the far side.
+ring of dust across the land, and a shot that strikes home throws its sparks on the way it went.
 And from TA's usual height, the art stays exactly as it was painted.
 
 <table>
@@ -200,7 +200,7 @@ And from TA's usual height, the art stays exactly as it was painted.
   they fire on; aircraft fall trailing smoke; ships list and go under.
 - **Blasts and hits**: a big blast's shockwave is a ring of dust off the ground, in its colour, lit
   by the sun and casting its shadow (a nuke's too); an EMP's pulse is a band of blue light. A hit's
-  sparks fly on out of the far side, the way the shot was going (DIRECTIONAL IMPACTS, on the
+  sparks fly on from where it struck, the way the shot was going (DIRECTIONAL IMPACTS, on the
   Graphics page, turns that off).
 - **3D close to the ground**: TA's painted trees, rocks, crystals, ruins, pipework and relays stand
   as models of TA Reborn's own when the camera comes down to them.
