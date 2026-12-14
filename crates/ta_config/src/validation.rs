@@ -1,5 +1,5 @@
 //! Settings validation shared by direct game launches and the launcher.
-use crate::{Audio, Config, Effects, Graphics, limits};
+use crate::{Audio, Config, Graphics, limits};
 
 impl Config {
     /// Clamp settings to supported ranges, replacing NaN and infinities with defaults.
@@ -31,11 +31,6 @@ impl Config {
             gd.terrain_relight,
         );
         g.render_scale = clamp(g.render_scale, &limits::RENDER_SCALE, gd.render_scale);
-
-        let e = &mut config.effects;
-        let ed = Effects::default();
-        e.impact_spread = clamp(e.impact_spread, &limits::IMPACT_SPREAD, ed.impact_spread);
-        e.impact_reach = clamp(e.impact_reach, &limits::IMPACT_REACH, ed.impact_reach);
 
         let a = &mut config.audio;
         let ad = Audio::default();

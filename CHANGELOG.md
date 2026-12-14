@@ -3,12 +3,11 @@
 ## Unreleased
 
 ### Added
-- Weapon hits read as pierced from a direction: a hit that knows the way its shot was flying
-  throws a narrow jet of sparks on along that path, as if the shot passed through, while its wide
-  shower of sparks thins to strays around it, so a burst points rather than fireworks. Hits whose
-  way is not known — a shell landing, a unit's death — spray every way as before. Two new settings
-  on the GRAPHICS page tune the jet: IMPACT SPREAD, the fan its sparks scatter in, and IMPACT
-  REACH, how far they fly.
+- Weapon hits read as pierced from a direction: a hit throws a narrow jet of sparks on along the
+  way its shot was flying, out of the far side of the unit it struck, as if the shot passed
+  through, and its wide shower of sparks thins to half, so a burst points the way the shot went
+  rather than spraying like fireworks. A unit's death and its falling wreckage still spray every
+  way. DIRECTIONAL IMPACTS on the GRAPHICS page, on by default, turns it off.
 
 ### Changed
 - Conquest: the aircraft going into a battle, the airfield's gunship and veterans that fly, no

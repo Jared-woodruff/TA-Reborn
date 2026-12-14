@@ -13,7 +13,7 @@ use egui::{
     Slider, Stroke, TextEdit, Ui, vec2,
 };
 use ta_config::{
-    ArtStyle, Audio, CameraStyle, Config, Driving, Effects, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, OnPlay, OrderButton, Preset, Quality, RadialOpens,
+    ArtStyle, Audio, CameraStyle, Config, Driving, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, OnPlay, OrderButton, Preset, Quality, RadialOpens,
     RangeOverlays, Reflections, SeasonalTheme, Soundtrack, TimeOfDay, UserMusic, WindowMode, limits,
 };
 
@@ -285,7 +285,7 @@ impl SettingsView {
         let (g0, g1) = (&before.graphics, &config.graphics);
         Changes {
             audio: before.audio != config.audio,
-            graphics: g0 != g1 || before.effects != config.effects,
+            graphics: g0 != g1,
             display: (g0.width, g0.height, g0.window_mode, g0.vsync, g0.fps_limit) != (g1.width, g1.height, g1.window_mode, g1.vsync, g1.fps_limit),
             camera: g0.camera != g1.camera,
             optimise: self.optimised.take(),
@@ -511,7 +511,7 @@ impl SettingsView {
                         self.optimised = crate::benchmark::optimise_card(ui, optimise, &config.graphics, config.gameplay.unit_limit).or(self.optimised);
                         ui.add_space(space::M);
                     }
-                    level_picked = graphics(ui, &mut rows, &mut config.graphics, &mut config.effects, host);
+                    level_picked = graphics(ui, &mut rows, &mut config.graphics, host);
                 }
                 Category::Display => self.display(ui, &mut rows, &mut config.graphics, host),
                 Category::Sound => sound(ui, &mut rows, &mut config.audio, host.soundtracks),
@@ -1124,7 +1124,7 @@ fn accessibility(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay) {
 }
 
 /// Returns whether a graphics level was picked (it sets the options together).
-fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, e: &mut Effects, host: &Host) -> bool {
+fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool {
     const QUALITY: [(Quality, &str); 4] = [(Quality::Low, n("LOW")), (Quality::Medium, n("MEDIUM")), (Quality::High, n("HIGH")), (Quality::Ultra, n("ULTRA"))];
     let mut picked = false;
     // How the battle is seen, first: it changes how the whole game looks and plays.
@@ -1184,17 +1184,12 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, e: &mut Effects, hos
     setting_row(ui, rows, "EFFECTS", "Explosions, smoke, debris and particles in big battles, tread marks", "particles explosions debris smoke quality", |ui| {
         widgets::segmented_fill(ui, &mut g.effects, &QUALITY);
     });
+    toggle_row(ui, rows, "DIRECTIONAL IMPACTS", "A hit's sparks fly on the way the shot was going, so you can see where it came from; off, they spray every way", "impacts hits sparks shots direction explosions pierce combat", &mut g.directional_impacts);
     setting_row(ui, rows, "WATER REFLECTIONS", "Shores, units, ships and explosions mirrored in the sea; Full is sharper and costs more", "sea mirror reflection", |ui| {
         widgets::segmented_fill(ui, &mut g.water_reflections, &[(Reflections::Off, "OFF"), (Reflections::Half, "HALF"), (Reflections::Full, "FULL")]);
     });
     setting_row(ui, rows, "TERRAIN RELIGHTING", "0 keeps the 1997 map artwork as painted; more adds light and shade on slopes", "lighting ground relight original art", |ui| {
         widgets::value_slider(ui, Slider::new(&mut g.terrain_relight, limits::TERRAIN_RELIGHT).step_by(0.05).fixed_decimals(2), value_box);
-    });
-    setting_row(ui, rows, "IMPACT SPREAD", "How wide a fan a hit's sparks scatter in, around the way the shot flew", "impacts sparks pierce spread scatter fan combat effects explosions", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut e.impact_spread, limits::IMPACT_SPREAD).step_by(0.05).fixed_decimals(2), value_box);
-    });
-    setting_row(ui, rows, "IMPACT REACH", "How far a hit's sparks fly along the way the shot flew; less for a shorter burst", "impacts sparks pierce reach distance length combat effects explosions", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut e.impact_reach, limits::IMPACT_REACH).step_by(0.05).fixed_decimals(2), value_box);
     });
     toggle_row(ui, rows, "HD SURFACES", "Up close: smooth ground with fine grain and relief; units with worn edges, battle damage, shining metal and glowing lights", "texture detail high definition damage wear", &mut g.hd_surfaces);
     // (It is drawn only with HD surfaces and High or Ultra effects: the row is dimmed without.)
@@ -1450,8 +1445,6 @@ fn restore(category: Category, config: &mut Config) {
                 show_frame_rate: g.show_frame_rate,
                 ..d.graphics
             };
-            // (The combat effects' tuning is drawn on the graphics page, so it comes back with it.)
-            config.effects = d.effects;
         }
         Category::Display => {
             let g = &mut config.graphics;
