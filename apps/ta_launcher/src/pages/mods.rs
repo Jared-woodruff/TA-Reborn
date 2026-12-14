@@ -268,11 +268,13 @@ impl LauncherApp {
         self.mod_toolbar(ui);
         let visible = self.visible_mods();
         self.mod_library.reconcile(&visible);
-        let height = ui.available_height().max(80.0);
+        // (Wide enough at the default window's size for a row of three of a mod's buttons, its
+        // pages and MOD INFO: at two fifths of the width, MOD INFO wrapped below the fold.)
+        let details = (ui.available_width() * 0.43).clamp(320.0, 460.0);
+        let gap = space::L;
+        let library = if wide { (ui.available_width() - details - gap).max(1.0) } else { ui.available_width() };
+        let height = grid_height(ui, mod_layout(self.mod_library.view, library::grid_width(library)));
         if wide {
-            let details = (ui.available_width() * 0.4).clamp(320.0, 460.0);
-            let gap = space::L;
-            let library = (ui.available_width() - details - gap).max(1.0);
             let top = ui.cursor().min;
             let left = Rect::from_min_size(top, vec2(library, height));
             let right = Rect::from_min_size(pos2(top.x + library + gap, top.y), vec2(details, height));
@@ -426,7 +428,8 @@ impl LauncherApp {
             room(ui, widgets::galley(ui, count.clone()).size().x + 8.0);
             ui.add_space(4.0);
             ui.add(egui::Label::new(count).extend());
-            if self.mod_library.filters_set() {
+            // (With nothing shown, the library's own CLEAR FILTERS says it, under its words.)
+            if self.mod_library.filters_set() && shown > 0 {
                 room(ui, 110.0);
                 if widgets::text_link(ui, "CLEAR FILTERS").clicked() {
                     self.mod_library.query.clear();
@@ -487,15 +490,16 @@ impl LauncherApp {
             if show_hidden { self.mod_library.show_hidden(true); }
             return;
         }
-        let reveal = self.mod_library.take_reveal().and_then(|id| visible.iter().position(|item| item.id == id));
         let width = library::grid_width(ui.available_width());
         let view = self.mod_library.view;
-        let layout = match view {
-            View::Grid => library::layout(width, 200.0, WELL, 50.0, 12.0),
-            View::List => library::rows(width, 64.0, 0.0),
-        };
+        let layout = mod_layout(view, width);
         let well = ((layout.card.x - 12.0) * WELL).round();
         let now = ui.input(|i| i.time);
+        // (Brought into view again while the page settles round it: whole points, so that only
+        // a grid laid out otherwise counts.)
+        let pitch = layout.card.y + layout.gap;
+        let laid = |at: usize| [at as u32, layout.columns as u32, height.round() as u32, pitch.round() as u32];
+        let reveal = self.mod_library.reveal_in(visible, laid, now);
         let this = &*self;
         let hidden_view = this.mod_library.hidden_view;
         let hidden_word = hidden_label();
@@ -511,7 +515,9 @@ impl LauncherApp {
         let mut asked = None;
         let mut unhide = None;
         let mut toggled = None;
-        library::grid(ui, Id::new("mod_library_grid"), visible.len(), layout, height, reveal, |ui, at, rect| {
+        let mut brought = None;
+        library::grid(ui, Id::new("mod_library_grid"), visible.len(), layout, height, reveal.map(|reveal| reveal.at), |ui, at, rect| {
+            if reveal.is_some_and(|reveal| reveal.follow && reveal.at == at) { brought = Some(rect); }
             let item = &visible[at];
             let (detail, mut lamps, check) = this.mod_card_words(item);
             // (To screen readers, whether it is on, as its lamp and its switch show.)
@@ -556,13 +562,25 @@ impl LauncherApp {
             if response.clicked() { chosen = Some(item.id.clone()); opened = true; }
             if response.has_focus() {
                 // (egui moves the keys between cards at the end of a frame and reports no
-                // gained focus for it: the card that has them is followed instead.)
-                if this.mod_library.focused.as_ref() != Some(&item.id) { response.scroll_to_me(None); }
+                // gained focus for it: the card that has them is followed instead, by the page
+                // too where it scrolls.)
+                if this.mod_library.focused.as_ref() != Some(&item.id) {
+                    response.scroll_to_me(None);
+                    brought = Some(rect);
+                }
                 focused = Some(item.id.clone());
                 if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) { opened = true; }
             }
             response
         });
+        // (The grid brings a card into view within itself. In a window too short for the page,
+        // the page scrolls as well, the grid running on below the window's edge: the page then
+        // follows a mod chosen other than by clicking it and the card the keys move to, or the
+        // card was left half under the edge (at 940×600, or with a large interface in a small
+        // window). A page that does not scroll leaves this to nothing.)
+        if let Some(rect) = brought {
+            ui.scroll_to_rect_animation(rect.expand(7.0), None, egui::style::ScrollAnimation::none());
+        }
         if focused != self.mod_library.focused {
             if let Some(id) = &focused { self.mod_library.selected = id.clone(); }
             self.mod_library.focused = focused;
@@ -739,8 +757,12 @@ impl LauncherApp {
         let remake = self.supcom_update(&item.id);
         let on = self.config.mods.enabled.contains(&item.id);
         let stage = self.installer.stages.get(&item.id).filter(|stage| stage.active());
+        // (Its last install failed: said on its card too, its reason on the details.)
+        let failed = matches!(self.installer.stages.get(&item.id), Some(Stage::Failed(_)));
         let detail = if let Some(stage) = stage {
             getmods::stage_progress(stage).1
+        } else if failed {
+            t("INSTALL FAILED").to_string()
         } else if let Some(newer) = update {
             tf("Update: {version}", &[("version", &newer)])
         } else if remake.is_some() {
@@ -754,7 +776,7 @@ impl LauncherApp {
                 None => kind,
             }
         };
-        let lamp = if stage.is_some() { Some(SKY) } else if on { Some(GREEN) } else if update.is_some() || remake.is_some() { Some(AMBER) } else if item.installed { Some(STEEL) } else { None };
+        let lamp = if stage.is_some() { Some(SKY) } else if failed { Some(RED) } else if on { Some(GREEN) } else if update.is_some() || remake.is_some() { Some(AMBER) } else if item.installed { Some(STEEL) } else { None };
         // (A mod that needs a newer TA Reborn than this is not mounted: as grave as errors.)
         let newer = installed.is_some_and(|entry| ta_vfs::mods::version_older(ta_vfs::mods::REBORN_VERSION, &entry.info.manifest.requires_reborn) == Some(true));
         let check = if !item.installed { None } else if newer { Some((RED, n("NEEDS A NEWER TA REBORN"))) } else {
@@ -768,7 +790,7 @@ impl LauncherApp {
     }
 
     /// A mod's banner: its own picture (its manifest's), else the catalogue's, else a plate of its
-    /// own with its name (and its icon); its gameplay preview playing in it, on the details as
+    /// own with its initials (or its icon); its gameplay preview playing in it, on the details as
     /// they show and on a card once the pointer has rested on it (`over`: the pointer is on the
     /// card), never while motion is held (the window in the background, or idle); and on the
     /// details' larger one (`badge`), how it fared (its review, or this copy's check), and a
@@ -802,14 +824,15 @@ impl LauncherApp {
         // (On the details the mod's own pictures show whole, in bars where the frame is wider than
         // they are: its 2:1 banner's lettering is never cut. A card's fill it.)
         let whole = badge && own.is_some();
+        let plate = getmods::Plate { id: &item.id, name: &item.name, kind: item.kind(&self.mods), icon: icon.as_ref() };
         match shown {
             Some((frame_texture, next)) => {
-                getmods::paint_picture(&painter, frame, Some(&frame_texture), &item.id, &item.name, whole, 0.0, None);
+                getmods::paint_picture(&painter, frame, Some(&frame_texture), whole, 0.0, &plate);
                 let next = std::time::Duration::from_secs_f32(next.max(0.01));
                 // (Asked for with motion reduced, it plays though idle animations hold still.)
                 if reduced { ctx.request_repaint_after(next); } else { ta_ui::motion::next_frame(&ctx, next); }
             }
-            None => getmods::paint_picture(&painter, frame, texture.as_ref(), &item.id, &item.name, bundled || whole && own_banner, 0.0, icon.as_ref()),
+            None => getmods::paint_picture(&painter, frame, texture.as_ref(), bundled || whole && own_banner, 0.0, &plate),
         }
         painter.add(ta_ui::metal::well(frame, Color32::TRANSPARENT));
         // (A Supreme Commander import's kind on its card, the word its name is cut before there:
@@ -905,16 +928,18 @@ impl LauncherApp {
     /// columns where there is room (the banner and its words at the left).
     fn mod_details(&mut self, ui: &mut Ui, height: f32) {
         let Some(item) = mod_library::items(&self.mods).into_iter().find(|item| item.id == self.mod_library.selected) else {
-            if !self.mods.mods.is_empty() || !crate::catalogue::MODS.is_empty() { super::wrapped(ui, t("Choose a mod to see it here."), STEEL); }
+            // (Nothing chosen: nothing in the library matches. The pane stays, empty, as the
+            // library says why beside it.)
+            empty_details_pane(ui, height);
             return;
         };
         // (What the player asked of another mod's preview is forgotten as this one is shown.)
         if self.preview_choice.as_ref().is_some_and(|(id, _)| *id != item.id) { self.preview_choice = None; }
         let mut actions: Vec<Action> = Vec::new();
         let mut play = None;
-        let mut area = egui::ScrollArea::vertical().id_salt(("mod_details", &item.id)).max_height(height).min_scrolled_height(0.0).auto_shrink([false, false]);
+        let mut area = egui::ScrollArea::vertical().id_salt(("mod_details", &item.id)).min_scrolled_height(0.0).auto_shrink([false, false]);
         if let Some(offset) = self.capture_scroll { area = area.vertical_scroll_offset(offset); }
-        ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| widgets::card(ui, |ui| {
+        details_pane(ui, area, height, |ui| {
             ui.spacing_mut().item_spacing.y = 7.0;
             let width = ui.available_width();
             if width >= 620.0 {
@@ -949,7 +974,7 @@ impl LauncherApp {
                 self.mod_about(ui, &item, &mut actions);
                 self.mod_files(ui, &item, &mut actions);
             }
-        }));
+        });
         // (Played where it waits to be asked, motion reduced; stopped where it plays of itself.
         // Otherwise, as it was.)
         if let Some(play) = play {
@@ -988,7 +1013,7 @@ impl LauncherApp {
                 let blocked = self.removal_blocked_for(&item.id);
                 let held = self.game_running().then(|| t("Close the game first: it may be using this mod."))
                     .or_else(|| self.mods.in_game_folder(&item.id).then(|| t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")));
-                if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, self.downloads_wait().is_none(), self.game_running(), blocked, held) {
+                if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, self.downloads_wait(), self.game_running(), blocked, held) {
                     actions.push(match action {
                         CardAction::Get => Action::GetMod(entry.id),
                         CardAction::Cancel => Action::CancelInstall(entry.id.into()),
@@ -1012,22 +1037,23 @@ impl LauncherApp {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     // (Made by an older converter: made again from the player's copy of the game.)
                     if let Some(tab) = remake
-                        && ui.add(ActionButton::primary("UPDATE…").height(28.0)).hover_tip(t("Made by an older TA Reborn: import it again from your copy of the game to bring it up to date.")).clicked()
+                        && ui.add(ActionButton::primary("UPDATE…").height(getmods::BUTTON_HEIGHT)).hover_tip(t("Made by an older TA Reborn: import it again from your copy of the game to bring it up to date.")).clicked()
                     {
                         actions.push(Action::SupcomOpen(tab));
                     }
                     let mut toggled = on;
                     // (Off where it cannot come on: a newer TA Reborn wanted, said on its switch.)
                     let why = self.switch_blocked(&item.id);
-                    let switch = ui.add_enabled_ui(why.is_none(), |ui| widgets::toggle_named(ui, &mut toggled, crate::supcom::mod_name(manifest))).inner;
-                    let switch = match &why { Some(why) => switch.disabled_tip(why.as_str()), None => switch.hover_tip(t("Turn the mod on or off for the next game")) };
+                    let switch = getmods::switch_and_word(ui, on, getmods::BUTTON_HEIGHT, |ui| {
+                        let switch = ui.add_enabled_ui(why.is_none(), |ui| widgets::toggle_named(ui, &mut toggled, crate::supcom::mod_name(manifest))).inner;
+                        match &why { Some(why) => switch.disabled_tip(why.as_str()), None => switch.hover_tip(t("Turn the mod on or off for the next game")) }
+                    });
                     if switch.changed() {
                         actions.push(if toggled { Action::EnableMod(item.id.clone()) } else { Action::DisableMod(item.id.clone()) });
                     }
-                    ui.label(RichText::new(t(if on { "ON" } else { "OFF" })).font(strong(12.0)).color(if on { GREEN } else { STEEL }));
                     if super::mod_report::info_button(ui).clicked() { actions.push(Action::ShowModReport(item.id.clone())); }
                     let blocked = self.removal_blocked_for(&item.id);
-                    let remove = ui.add_enabled(blocked.is_none(), ActionButton::secondary("REMOVE").height(28.0));
+                    let remove = ui.add_enabled(blocked.is_none(), ActionButton::secondary("REMOVE").height(getmods::BUTTON_HEIGHT));
                     let remove = match blocked { Some(why) => remove.disabled_tip(why), None => remove.hover_tip(t("Remove this mod (to the Recycle Bin)")) };
                     if remove.clicked() { actions.push(Action::Uninstall(item.id.clone())); }
                 });
@@ -1105,13 +1131,15 @@ impl LauncherApp {
                 }
                 let shown = if manifest.version.is_empty() { t("Unknown") } else { &manifest.version };
                 tags(ui, &|ui: &mut Ui| {
-                    widgets::tag(ui, &tf("Version: {version}", &[("version", &shown)]), STEEL);
                     widgets::tag(ui, if entry.is_archive() { "ARCHIVE" } else { "FOLDER" }, STEEL);
                     // (Its own words for what it is: as written.)
                     for tag in manifest.tags.iter().filter(|tag| !tag.trim().is_empty()).take(12) {
                         widgets::tag(ui, &tag.trim().to_uppercase(), STEEL);
                     }
                 });
+                // (Its version on a row of its own, as a catalogue mod's release is: a value among
+                // the words in capitals read as one of them.)
+                ui.horizontal_wrapped(|ui| { widgets::tag(ui, &tf("Version: {version}", &[("version", &shown)]), STEEL); });
                 if !manifest.description.is_empty() {
                     ui.add(egui::Label::new(RichText::new(crate::supcom::mod_description(manifest)).font(body(13.5)).color(TEXT)).wrap());
                 }
@@ -1759,6 +1787,29 @@ fn unhide_width(ui: &Ui) -> f32 {
     unhide_text(ui).size().x + 34.0
 }
 
+/// How the library lays its mods out `width` wide: as cards (a banner half as tall as the card is
+/// wide, and room for its words), or as the list's rows.
+fn mod_layout(view: View, width: f32) -> library::Layout {
+    match view {
+        View::Grid => library::layout(width, 200.0, WELL, 50.0, 12.0),
+        View::List => library::rows(width, 64.0, 0.0),
+    }
+}
+
+/// How tall the library's grid stands (and the details beside it): the room the page has left.
+/// In a window too short for the page, the page scrolls (it is laid out taller than the window
+/// shows it): there the grid keeps room for a whole card at least, the page running on below the
+/// window for it. (With a large interface in a small window, the toolbar wrapped and Supreme
+/// Commander's offer over the library, or the problems unfolded, the grid was left shorter than a
+/// card: every card's name under its edge, whichever was scrolled to.) A page that does not
+/// scroll keeps to its room: a grid taller than that would hide its last row for good.
+fn grid_height(ui: &Ui, layout: library::Layout) -> f32 {
+    let room = ui.available_height().max(80.0);
+    let scrolls = ui.max_rect().height() > ui.clip_rect().height() + 0.5;
+    // (`library::grid` keeps 4 points round its cards, for a chosen one's frame.)
+    if scrolls { room.max(layout.card.y + 8.0) } else { room }
+}
+
 /// Where the page keeps whether its problems are unfolded.
 fn problems_id() -> Id {
     Id::new("mod_problems_open")
@@ -1790,6 +1841,56 @@ fn problems_switch(ui: &mut Ui, count: usize, open: bool) -> egui::Response {
         .hover_tip(t(if open { "Fold the problems away" } else { "What the last look through the mod folders found wrong" }));
     if response.clicked() { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
     response
+}
+
+/// The pipe of the details' frame, as thick as a card's.
+const DETAILS_PIPE: f32 = 3.0;
+
+/// The details' pane: a card's plate in its pipe frame, `height` tall whatever it holds (it keeps
+/// its size as one mod and another are chosen), `add`'s contents scrolling inside the frame and
+/// the scroll bar's lane inside it too, at its right, where the frame's margin is (outside the
+/// frame it read as a second rail beside the frame's own). The contents keep their width with
+/// the bar and without it.
+fn details_pane<R>(ui: &mut Ui, area: egui::ScrollArea, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height.max(1.0)));
+    let (margin, pipe) = details_margins();
+    ui.painter().add(ta_ui::metal::plate(ui.ctx(), rect, PANEL));
+    ui.painter().add(ta_ui::metal::pipe_frame(rect, DETAILS_PIPE));
+    let inner = Rect::from_min_max(rect.min + vec2(margin, margin), rect.max - vec2(pipe, margin));
+    let inner = Rect::from_min_size(inner.min, inner.size().max(vec2(1.0, 1.0)));
+    let out = ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
+        let outer = ui.available_width();
+        ta_ui::scroll::show(ui, area.max_height(inner.height()), ta_ui::scroll::Behind::Plate, |ui| {
+            // (Right of the contents: the frame's margin, less the lane while the bar shows.)
+            let lane = outer - ui.available_width();
+            let right = (margin - pipe - lane).max(0.0).round() as i8;
+            egui::Frame::new().inner_margin(egui::Margin { right, ..egui::Margin::ZERO }).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui)
+            }).inner
+        }).inner
+    }).inner;
+    ui.allocate_rect(rect, Sense::hover());
+    out
+}
+
+/// The details' pane's margin inside its frame (a card's), and how far in its pipe reaches at the
+/// right, where the scroll bar's lane takes the rest of the margin.
+fn details_margins() -> (f32, f32) {
+    (widgets::card_margin(), ta_ui::metal::pipe_inset(DETAILS_PIPE).ceil())
+}
+
+/// The details' pane with no mod in it (none matches the search or the filter: the library says
+/// so beside it): the frame as it stands with a mod in it, the emblem faint in its middle.
+fn empty_details_pane(ui: &mut Ui, height: f32) {
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height.max(1.0)));
+    ui.painter().add(ta_ui::metal::plate(ui.ctx(), rect, PANEL));
+    ui.painter().add(ta_ui::metal::pipe_frame(rect, DETAILS_PIPE));
+    let side = (rect.width().min(rect.height()) * 0.42).clamp(48.0, 180.0);
+    let mut faint = ui.painter().clone();
+    faint.multiply_opacity(0.09);
+    widgets::paint_emblem(&faint, Rect::from_center_size(rect.center(), vec2(side, side)));
+    ui.allocate_rect(rect, Sense::hover());
 }
 
 /// A tab over a page: its label in large letters, underlined in brass when it is the one shown.
@@ -2097,6 +2198,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A catalogue mod whose install failed says so on its card, its lamp red, as long as the
+    /// failure stands (its reason is on the details); the next try shows its progress again.
+    #[test]
+    fn a_failed_install_is_said_on_its_card() {
+        let (_ctx, mut app, dir) = launcher("failed_card", &[]);
+        let item = mod_library::items(&app.mods).into_iter().find(|item| item.id == "totalmayhem").expect("Total Mayhem in the catalogue");
+        let (detail, lamps, _) = app.mod_card_words(&item);
+        assert!(!lamps.contains(&RED) && detail != "INSTALL FAILED", "{detail}");
+        app.installer.stages.insert("totalmayhem".into(), Stage::Failed("Connection interrupted".into()));
+        let (detail, lamps, _) = app.mod_card_words(&item);
+        assert_eq!(detail, "INSTALL FAILED");
+        assert_eq!(lamps, vec![RED]);
+        app.installer.stages.insert("totalmayhem".into(), Stage::Connecting);
+        let (detail, lamps, _) = app.mod_card_words(&item);
+        assert_eq!((detail.as_str(), lamps), ("CONNECTING…", vec![SKY]));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// One whole frame of the launcher (as eframe runs it) in a window 1280 × 900: what is shown,
     /// and the name screen readers are given of the widget with the keys.
     fn whole_frame(ctx: &egui::Context, app: &mut LauncherApp, events: Vec<egui::Event>) -> (Vec<(String, Rect)>, Option<String>) {
@@ -2390,6 +2510,89 @@ preview = \"media/moving.gif\"
         assert!(rect.min.y >= 0.0 && rect.max.y <= 900.0, "in view: {rect:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Four frames of the whole launcher in a window of 940×600, too short for the Mods page: the
+    /// page scrolls as well as its grid, the grid running on below the window's edge.
+    fn short_frames(ctx: &egui::Context, app: &mut LauncherApp) {
+        use eframe::App as _;
+        let mut frame = eframe::Frame::_new_kittest();
+        for _ in 0..4 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(940.0, 600.0))), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                app.logic(ui.ctx(), &mut frame);
+                app.ui(ui, &mut frame);
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    /// Whether all of a card shows: its rectangle as the grid and the page clip it.
+    fn wholly_shown(card: &egui::Response) -> bool {
+        card.interact_rect.height() >= card.rect.height() - 0.5
+    }
+
+    /// In a window too short for the page, a mod brought into view at the grid's foot comes
+    /// wholly into the window, the page following the grid (it was left half under the edge at
+    /// 940×600).
+    #[test]
+    fn a_mod_brought_into_view_in_a_short_window_is_wholly_in_it() {
+        let names: Vec<String> = (0..30).map(|i| format!("filler{i:02}")).collect();
+        let mut mods: Vec<(&str, &str, &[&str])> = names.iter().map(|id| (id.as_str(), "", &[][..])).collect();
+        mods.push(("zulu", "", &[]));
+        let (ctx, mut app, dir) = launcher("reveal_short", &mods);
+        short_frames(&ctx, &mut app);
+        app.reveal_mod("zulu");
+        short_frames(&ctx, &mut app);
+        let card = ctx.read_response(Id::new(("mod_card", "zulu"))).expect("its card drawn");
+        assert!(wholly_shown(&card), "wholly in view: {:?} of {:?}", card.interact_rect, card.rect);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// In a window too short for the page, the keys moving onto a card cut by the window's edge
+    /// bring the page along to it, as they bring its grid.
+    #[test]
+    fn the_card_the_keys_move_to_comes_wholly_into_a_short_window() {
+        let names: Vec<String> = (0..30).map(|i| format!("filler{i:02}")).collect();
+        let mods: Vec<(&str, &str, &[&str])> = names.iter().map(|id| (id.as_str(), "", &[][..])).collect();
+        let (ctx, mut app, dir) = launcher("keys_short", &mods);
+        short_frames(&ctx, &mut app);
+        let card = |id: &str| ctx.read_response(Id::new(("mod_card", id)));
+        // (The catalogue's mods come first in the library, then these.)
+        let shown: Vec<String> = app.visible_mods().into_iter().map(|item| item.id).collect();
+        let cut = shown.iter().find(|id| card(id).is_some_and(|card| card.interact_rect.height() > 1.0 && !wholly_shown(&card)))
+            .expect("a card cut by the window's edge").clone();
+        // (The keys put on it, as the arrows would move them there.)
+        ctx.memory_mut(|memory| memory.request_focus(Id::new(("mod_card", cut.as_str()))));
+        short_frames(&ctx, &mut app);
+        let card = card(&cut).expect("its card drawn");
+        assert!(ctx.memory(|memory| memory.has_focus(card.id)), "the keys on {cut}");
+        assert!(wholly_shown(&card), "{cut} wholly in view: {:?} of {:?}", card.interact_rect, card.rect);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The problems unfolded over the library in a window too short for the page (as Supreme
+    /// Commander's offer does with a large interface): the grid keeps room for a whole card, the
+    /// page running on below the window for it, and a mod brought into view shows whole.
+    #[test]
+    fn the_grid_keeps_room_for_a_whole_card_where_the_page_scrolls() {
+        let names: Vec<String> = (0..12).map(|at| format!("filler{at:02}")).collect();
+        let broken: Vec<String> = (0..4).map(|at| format!("broken{at}")).collect();
+        let mut mods: Vec<(&str, &str, &[&str])> = names.iter().map(|id| (id.as_str(), "", &[][..])).collect();
+        // (Their problems unfolded take the most room they may: TOML's errors run to a few lines.)
+        mods.extend(broken.iter().map(|id| (id.as_str(), "version = [", &[][..])));
+        let (ctx, mut app, dir) = launcher("roomy", &mods);
+        assert_eq!(app.mods.problems.len(), broken.len(), "the broken mods are problems");
+        short_frames(&ctx, &mut app);
+        ctx.data_mut(|data| data.insert_temp(problems_id(), true));
+        short_frames(&ctx, &mut app);
+        app.reveal_mod("filler07");
+        short_frames(&ctx, &mut app);
+        let card = ctx.read_response(Id::new(("mod_card", "filler07"))).expect("the card drawn");
+        assert!(wholly_shown(&card), "wholly in view: {:?} of {:?}", card.interact_rect, card.rect);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Where the Supreme Commander imports an older TA Reborn made offer their UPDATE ALL over the

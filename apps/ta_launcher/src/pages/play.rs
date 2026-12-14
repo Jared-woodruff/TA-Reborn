@@ -23,8 +23,12 @@ use ta_ui::metal;
 
 /// Thickness of the hero's pipe frame.
 const HERO_PIPE: f32 = 4.0;
-/// Room kept at the right of a flagged card's top row for the lamp in its corner.
-const CORNER_LAMP: f32 = 18.0;
+/// Thickness of a card's pipe frame, as `ta_ui`'s cards have it (a card's accent joints sit at
+/// its corners: [`closable_card`]).
+const CARD_PIPE: f32 = 3.0;
+/// The widest the page's paragraphs run however wide the window: a reading measure (about 75
+/// letters a line of body text, as the launcher's prose keeps everywhere).
+pub(super) const MEASURE: f32 = 760.0;
 /// A game that stops sooner than this did not get going: it failed to launch.
 const FAILED_START: f32 = 10.0;
 
@@ -36,7 +40,9 @@ impl LauncherApp {
         match self.detection.install().cloned() {
             Some(install) => {
                 self.ready_hero(ui);
-                ui.add_space(space::L);
+                // (The parts of the page spaced as the launcher's pages are, as seen: [`space::XXL`]
+                // after the banner, [`space::XL`] between cards.)
+                gap(ui, space::XXL);
                 self.launch_feedback(ui);
                 // (What is said once, where it is seen: a new version, what this one brought, how
                 // the first start set the game up.)
@@ -44,12 +50,12 @@ impl LauncherApp {
                 self.news_card(ui);
                 self.first_run_card(ui);
                 part(ui, 0, &mut |ui| self.quick_start(ui));
-                ui.add_space(space::XL);
+                gap(ui, space::XL);
                 part(ui, 1, &mut |ui| self.battles_card(ui));
-                ui.add_space(14.0);
+                gap(ui, space::XL);
                 if ui.available_width() < 720.0 {
                     self.install_card(ui, &install, 0.0);
-                    ui.add_space(space::L);
+                    gap(ui, space::XL);
                     content_card(ui, &install.content, 0.0);
                 } else {
                     // The two cards line up: each is as tall as the taller one's contents (as
@@ -68,7 +74,7 @@ impl LauncherApp {
             }
             None => {
                 self.setup_page(ui);
-                ui.add_space(space::L);
+                gap(ui, space::XL);
                 self.update_card(ui);
             },
         }
@@ -105,14 +111,22 @@ impl LauncherApp {
         // are laid out, into this slot under the frame.
         let scope = painter.add(egui::Shape::Noop);
         let mut backdrop = painter.with_clip_rect(inside);
-        if let Some((_, texture)) = &photo {
-            paint_photo(&backdrop, inside, texture, time);
+        // (How dark the picture is shaded behind the words: a bright photo more than a dark one,
+        // which is left as bright as it is.)
+        let light = self.battles.backdrop_light;
+        let strength = if let Some((_, texture)) = &photo {
+            paint_photo(&backdrop, inside, texture, light, time);
+            Some(196.0 + 40.0 * photo_brightness(light))
         } else if let Some((_, _, texture, level)) = &map {
             backdrop.multiply_opacity(egui::emath::easing::cubic_in_out(appear));
             deck::paint_map(&backdrop, inside, texture, *level, time);
             deck::paint_scan(&backdrop, inside, time, !still);
-            deck::paint_shade(&backdrop, inside);
-        }
+            Some(226.0)
+        } else {
+            None
+        };
+        // (The shade behind the words, once they are laid out: over the picture, under the frame.)
+        let shade = backdrop.add(egui::Shape::Noop);
         ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
         painter.add(metal::pipe_frame(rect, HERO_PIPE));
 
@@ -123,8 +137,8 @@ impl LauncherApp {
         // A child that lays out inside the already-allocated hero without moving our cursor.
         let compact = rect.width() < 720.0;
         let inset = metal::pipe_inset(HERO_PIPE) + space::XL;
-        // Where the picture came from, small in the corner, a link: the photo's name (to the
-        // pictures), or the map's (to it on the Maps page).
+        // Where the picture came from, small, a link: the photo's name (to the pictures), or the
+        // map's (to it on the Maps page). (Placed once the Play button is: [`hero_tag`].)
         let caption = match (&photo, &map) {
             (Some((path, _)), _) => Some((tf("YOUR PHOTO · {name}", &[("name", &ta_ui::i18n::upper(&path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string())))]), None)),
             (None, Some((name, source, _, _))) => Some((match source {
@@ -133,25 +147,6 @@ impl LauncherApp {
             }, Some(name.clone()))),
             _ => None,
         };
-        if let Some((label, map_name)) = caption && !stacked {
-            let caption_rect = Rect::from_min_max(pos2(inside.max.x - inside.width() * 0.42, inside.min.y + 6.0), pos2(inside.max.x - 10.0, inside.min.y + 28.0));
-            let mut caption = ui.new_child(UiBuilder::new().max_rect(caption_rect).layout(Layout::right_to_left(Align::Center)));
-            caption.set_clip_rect(caption.clip_rect().intersect(caption_rect));
-            // (A map's name comes with its picture.)
-            if map_name.is_some() {
-                caption.multiply_opacity(appear);
-            }
-            let colour = if map_name.is_none() { STEEL } else { GREEN.gamma_multiply(0.85) };
-            let response = egui::Frame::new().fill(Color32::from_black_alpha(150)).corner_radius(2.0).inner_margin(egui::Margin::symmetric(5, 2))
-                .show(&mut caption, |ui| ui.add(egui::Label::new(RichText::new(label).font(strong(10.5)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(1.2))).truncate().sense(Sense::click())))
-                .inner;
-            widgets::focus_ring(&caption, &response, response.rect.expand(3.0));
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            match map_name {
-                None => if response.hover_tip(t("Open your pictures")).clicked() { self.push(Action::OpenFolder(self.battles.pictures_dir.clone())); },
-                Some(name) => if response.hover_tip(t("Show this map on the Maps page")).clicked() { self.push(Action::ShowMap(name)); },
-            }
-        }
         let mut content = ui.new_child(
             UiBuilder::new().max_rect(rect.shrink2(vec2(inset, inset - space::S))).layout(if stacked { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) }),
         );
@@ -195,7 +190,7 @@ impl LauncherApp {
                     // (The time ticks over each second.)
                     ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                 }
-                ui.label(RichText::new(status).font(strong(12.5)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(2.2)));
+                banner_line(ui, RichText::new(status).font(strong(12.5)).extra_letter_spacing(ta_ui::i18n::tracking(2.2)), colour);
                 // The way on, a button of its own apart from the words: a game that stopped
                 // responding ended from here (asked first), the service record or the load order
                 // put right.
@@ -231,16 +226,21 @@ impl LauncherApp {
                 Standing::Ready => t("READY FOR DEPLOYMENT"),
             };
             widgets::fitted_title(ui, title, size, TEXT_BRIGHT);
-            ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(&summary).color(TEXT)).truncate()).hover_tip(&summary);
+            ui.add_space(space::XS);
+            banner_line(ui, RichText::new(&summary), TEXT).hover_tip(&summary);
             self.mod_set_chooser(ui, true);
-            let last = ui.add(egui::Label::new(RichText::new(&mods).color(TEXT)).truncate()).hover_tip(&mods);
+            let last = banner_line(ui, RichText::new(&mods), TEXT).hover_tip(&mods);
             let height = last.rect.bottom() - top;
             if (height - words_height).abs() > 0.5 {
                 ui.ctx().data_mut(|d| d.insert_temp(measured, height));
                 ui.ctx().request_repaint();
             }
         }).response.rect;
+        // The picture shaded behind the words, as far as they reach (all of it when they are
+        // stacked over the button).
+        if let Some(strength) = strength {
+            backdrop.set(shade, deck::scrim(inside, if stacked { inside.right() } else { words.right() }, strength));
+        }
         if stacked { ui.add_space(space::S); }
         let mut button = Rect::NOTHING;
         ui.with_layout(if stacked { Layout::left_to_right(Align::Center) } else { Layout::right_to_left(Align::Center) }, |ui| {
@@ -278,6 +278,52 @@ impl LauncherApp {
                 faded.set(scope, radar(room.center(), r, time));
             }
         }
+        // The picture's tag, in the frame's corner over the Play button.
+        if let Some((label, map_name)) = caption && !stacked && button.is_positive()
+            && let Some(room) = tag_room(rect, inside, words, button)
+        {
+            self.hero_tag(ui, inside, room, &label, map_name, appear);
+        }
+    }
+
+    /// The banner picture's tag in the top right corner of `room`: YOUR PHOTO · its name (a link
+    /// to the pictures), or the map's (a link to it on the Maps page), coming in with the map
+    /// (`appear`); lit, as the page's links are, under the pointer or the keyboard's focus.
+    fn hero_tag(&mut self, ui: &mut Ui, picture: Rect, room: Rect, label: &str, map_name: Option<String>, appear: f32) {
+        let mut tag = ui.new_child(UiBuilder::new().max_rect(room).layout(Layout::right_to_left(Align::Min)));
+        tag.set_clip_rect(tag.clip_rect().intersect(picture));
+        if map_name.is_some() {
+            tag.multiply_opacity(appear);
+        }
+        let pad = vec2(6.0, 3.0);
+        let galley = egui::WidgetText::from(RichText::new(label).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)))
+            .into_galley(&tag, Some(egui::TextWrapMode::Truncate), (room.width() - 2.0 * pad.x).max(1.0), egui::TextStyle::Body);
+        let (plate, response) = tag.allocate_exact_size(galley.size() + 2.0 * pad, Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, label));
+        widgets::reveal_focus(&tag, &response);
+        let hot = response.hovered() || response.has_focus();
+        let colour = match (map_name.is_some(), hot) {
+            (false, false) => STEEL,
+            (false, true) => TEXT_BRIGHT,
+            (true, false) => GREEN.gamma_multiply(0.85),
+            (true, true) => GREEN,
+        };
+        let rim = if hot { colour.gamma_multiply(0.45) } else { Color32::from_white_alpha(14) };
+        let elided = galley.elided;
+        tag.painter().rect(plate, 2.0, Color32::from_black_alpha(160), egui::Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+        tag.painter().galley(plate.min + pad, galley, colour);
+        widgets::focus_ring(&tag, &response, plate);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hint = if map_name.is_none() { t("Open your pictures") } else { t("Show this map on the Maps page") };
+        // (Its name whole as well when it is cut short.)
+        let response = if elided { response.hover_tip_ui(|ui| { ui.label(label); ui.label(hint); }) } else { response.hover_tip(hint) };
+        if response.clicked() {
+            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
+            match map_name {
+                None => self.push(Action::OpenFolder(self.battles.pictures_dir.clone())),
+                Some(name) => self.push(Action::ShowMap(name)),
+            }
+        }
     }
 
     /// The ways into the game as tiles (three across, each with a line or three on what it is,
@@ -291,7 +337,7 @@ impl LauncherApp {
         widgets::card_title(ui, "QUICK START");
         if newcomer {
             ui.label(RichText::new(t("New to Total Annihilation? Start with the tutorial: five short lessons.")).color(TEXT));
-            ui.add_space(2.0);
+            ui.add_space(space::XS);
         }
         let tutorial = (Mode::Tutorial, n("TUTORIAL"), n("Learn the controls and practise commanding your army"), &["--skip-intro", "--open", "tutorial"][..]);
         let modes: Vec<_> = newcomer.then_some(tutorial).into_iter().chain([
@@ -309,7 +355,8 @@ impl LauncherApp {
         // read whole, not cut short.)
         let tall = if full { modes.iter().map(|&(_, label, hint, _)| deck::mode_tile_height(ui, label, hint, across, 76.0)).fold(76.0, f32::max) } else { 56.0 };
         let size = vec2(across, tall);
-        for row in modes.chunks(columns) {
+        let rows = modes.len().div_ceil(columns);
+        for (index, row) in modes.chunks(columns).enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for &(mode, label, hint, args) in row {
@@ -321,7 +368,10 @@ impl LauncherApp {
                     }
                 }
             });
-            ui.add_space(gap - ui.spacing().item_spacing.y);
+            // (The rows as far apart as the tiles in them; the page spaces what comes after.)
+            if index + 1 < rows {
+                ui.add_space(gap - ui.spacing().item_spacing.y);
+            }
         }
     }
 
@@ -373,26 +423,27 @@ impl LauncherApp {
         let Some(release) = self.news.clone() else { return };
         let mut done = false;
         let mut open = false;
-        widgets::card_accent(ui, Some(SKY), |ui| {
+        closable_card(ui, SKY, |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Ok);
                 ui.label(RichText::new(tf("UPDATED TO v{version}", &[("version", &release.version)])).font(strong(13.0)).color(SKY).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(CORNER_LAMP);
                     done = widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked();
                 });
             });
             // The changelog is in English: its words shown as they are in English, and a word
             // of the update in other languages.
-            if ta_ui::i18n::language().is_empty() && !release.summary.is_empty() {
-                wrapped(ui, &crate::news::brief(&release.summary, 3), TEXT);
-            } else {
-                paragraph(ui, "TA Reborn has been updated. The changelog tells what is new in this version.");
-            }
-            ui.add_space(4.0);
+            measured(ui, |ui| {
+                if ta_ui::i18n::language().is_empty() && !release.summary.is_empty() {
+                    wrapped(ui, &crate::news::brief(&release.summary, 3), TEXT);
+                } else {
+                    paragraph(ui, "TA Reborn has been updated. The changelog tells what is new in this version.");
+                }
+            });
+            ui.add_space(space::XS);
             open = ui.add(ActionButton::secondary("WHAT'S NEW")).hover_tip(t("Everything this version brings")).clicked();
         });
-        ui.add_space(14.0);
+        gap(ui, space::XL);
         if open {
             self.open_whats_new();
         }
@@ -408,30 +459,30 @@ impl LauncherApp {
         let mut dismiss = false;
         let mut settings = false;
         let mut optimise = false;
-        widgets::card_accent(ui, Some(GREEN), |ui| {
+        closable_card(ui, GREEN, |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Ok);
                 ui.label(RichText::new(t("SET UP FOR THIS COMPUTER")).font(strong(13.0)).color(GREEN).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    // (Clear of the card's lamp in the corner.)
-                    ui.add_space(CORNER_LAMP);
                     dismiss = widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked();
                 });
             });
-            if !first.computer.is_empty() {
-                wrapped(ui, &first.computer, TEXT);
-            }
-            let (w, h) = first.size;
-            // ("HIGH" in a sentence: "High".)
-            let level: String = t(first.level.label()).chars().enumerate().map(|(i, c)| if i == 0 { c } else { c.to_lowercase().next().unwrap_or(c) }).collect();
-            wrapped(ui, &tf("{level} graphics, {width} × {height}, full screen. They are yours to change in Settings.", &[("level", &level), ("width", &w), ("height", &h)]), TEXT);
-            if let Some(language) = &first.language {
-                wrapped(ui, &tf("The menus are in {language}, as Windows is.", &[("language", language)]), TEXT);
-            }
-            ui.add_space(4.0);
+            measured(ui, |ui| {
+                if !first.computer.is_empty() {
+                    wrapped(ui, &first.computer, TEXT);
+                }
+                let (w, h) = first.size;
+                // ("HIGH" in a sentence: "High".)
+                let level: String = t(first.level.label()).chars().enumerate().map(|(i, c)| if i == 0 { c } else { c.to_lowercase().next().unwrap_or(c) }).collect();
+                wrapped(ui, &tf("{level} graphics, {width} × {height}, full screen. They are yours to change in Settings.", &[("level", &level), ("width", &w), ("height", &h)]), TEXT);
+                if let Some(language) = &first.language {
+                    wrapped(ui, &tf("The menus are in {language}, as Windows is.", &[("language", language)]), TEXT);
+                }
+            });
+            ui.add_space(space::XS);
             (settings, optimise) = super::benchmark::first_run_buttons(ui);
         });
-        ui.add_space(14.0);
+        gap(ui, space::XL);
         if settings {
             // (The graphics it set, which the card is about.)
             self.page = crate::app::Page::Settings;
@@ -527,28 +578,29 @@ impl LauncherApp {
         };
         let ways = self.ways_back_in();
         let ready = !self.game_running();
-        widgets::card_accent(ui, Some(RED), |ui| {
+        closable_card(ui, RED, |ui| {
             ui.horizontal(|ui| {
                 widgets::status_mark(ui, Mark::Error);
                 ui.label(RichText::new(title).font(strong(13.0)).color(RED).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(CORNER_LAMP);
                     if widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked() {
                         self.game = GameState::Idle;
                         ui.ctx().request_repaint();
                     }
                 });
             });
-            wrapped(ui, &text, TEXT);
-            if let Some(crash) = &crash {
-                ui.add(egui::Label::new(RichText::new(&crash.message).font(mono(12.0)).color(STEEL)).wrap());
-                wrapped(ui, t("Its crash report has what is needed to look into it: please include it if you report the problem."), STEEL);
-            } else if let Some(error) = &error {
-                // (What the game itself said of why, from its log.)
-                ui.add(egui::Label::new(RichText::new(error).font(mono(12.0)).color(STEEL)).wrap());
-            }
+            // What happened; the ways back in; then, apart, what to send with a report.
+            measured(ui, |ui| {
+                wrapped(ui, &text, TEXT);
+                if let Some(crash) = &crash {
+                    ui.add(egui::Label::new(RichText::new(&crash.message).font(mono(12.0)).color(STEEL)).wrap());
+                } else if let Some(error) = &error {
+                    // (What the game itself said of why, from its log.)
+                    ui.add(egui::Label::new(RichText::new(error).font(mono(12.0)).color(STEEL)).wrap());
+                }
+            });
             if !ways.is_empty() {
-                ui.add_space(4.0);
+                ui.add_space(space::XS);
                 ui.label(caption("WAYS BACK IN"));
                 let chosen = ui.add_enabled_ui(ready, |ui| ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -564,9 +616,15 @@ impl LauncherApp {
                 if let Some(way) = chosen {
                     self.take_way_back(way);
                 }
+                ui.add_space(space::M);
+            } else {
+                ui.add_space(space::XS);
             }
-            ui.add_space(4.0);
+            if crash.is_some() {
+                measured(ui, |ui| wrapped(ui, t("Its crash report has what is needed to look into it: please include it if you report the problem."), STEEL));
+            }
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 // (Mods that cannot be loaded together: where to put them right.)
                 if crash.is_none() && self.load_order_broken()
                     && ui.add(ActionButton::secondary("LOAD ORDER")).hover_tip(t("The mods that are on, in the order they load: what is wrong is shown there, with what puts it right")).clicked()
@@ -594,7 +652,7 @@ impl LauncherApp {
                 }
             });
         });
-        ui.add_space(14.0);
+        gap(ui, space::XL);
     }
 
     /// Recent saved games and replays, each a click away; the ways back into what the player was
@@ -613,7 +671,7 @@ impl LauncherApp {
             widgets::card_title(ui, "YOUR BATTLES");
             let mut chosen = None;
             if save.is_none() && replay.is_none() {
-                wrapped(ui, t("Your battles come here: single-player battles save themselves every five minutes, and every battle is recorded as a replay. Continue the last one, or watch it again, with one click."), STEEL);
+                measured(ui, |ui| wrapped(ui, t("Your battles come here: single-player battles save themselves every five minutes, and every battle is recorded as a replay. Continue the last one, or watch it again, with one click."), STEEL));
             } else {
                 let mods = &self.mods;
                 if ui.available_width() < 660.0 {
@@ -747,7 +805,7 @@ impl LauncherApp {
                 t("A replay is its battle played over from the orders given in it. With other mods they can lead elsewhere: it may not show the battle it recorded.")
             };
             ui.add(egui::Label::new(RichText::new(why).color(TEXT)).wrap());
-            ui.add_space(4.0);
+            ui.add_space(space::S);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 if switch {
@@ -884,7 +942,7 @@ impl LauncherApp {
             let stacked = ui.available_width() < 620.0;
             ui.with_layout(if stacked { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) }, |ui| {
                 ui.vertical(|ui| {
-                    if !stacked { ui.set_max_width((ui.available_width() - if compact { 240.0 } else { 300.0 }).max(280.0)); }
+                    if !stacked { ui.set_max_width((ui.available_width() - if compact { 240.0 } else { 300.0 }).clamp(280.0, MEASURE)); }
                     match &invalid {
                         None => not_found_text(ui),
                         Some((path, missing)) => invalid_folder_text(ui, path, missing, suggestion.as_ref()),
@@ -896,7 +954,7 @@ impl LauncherApp {
                     });
                 }
             });
-            ui.add_space(14.0);
+            ui.add_space(space::L);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 match (&invalid, &suggestion) {
@@ -931,7 +989,7 @@ impl LauncherApp {
                     self.push(Action::Rescan);
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             wrapped(ui, t("Or drop the game's folder on this window."), STEEL_DIM);
             self.browse_error_note(ui);
         });
@@ -939,7 +997,7 @@ impl LauncherApp {
         if invalid.is_some() && suggestion.is_some() {
             return;
         }
-        ui.add_space(14.0);
+        gap(ui, space::XXL);
         let steps = [
             ("01", n("GET THE GAME"), n("Total Annihilation: Commander Pack, from GOG.com or Steam: the base game plus The Core Contingency and Battle Tactics.")),
             ("02", n("INSTALL IT"), n("With GOG Galaxy, GOG's offline installer or Steam, into any folder. Already yours? Open it in your store's app:")),
@@ -988,7 +1046,7 @@ impl LauncherApp {
         }
 
         if let Err(InstallError::NotFound { searched }) = &self.detection.result {
-            ui.add_space(14.0);
+            gap(ui, space::XL);
             let searched = searched.clone();
             widgets::card(ui, |ui| {
                 egui::CollapsingHeader::new(RichText::new(tf("SEARCHED {n} LOCATIONS", &[("n", &searched.len())])).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.6)))
@@ -1349,9 +1407,10 @@ fn slot_warning(ui: &mut Ui, text: &str) {
 const OLDER_REPLAY: &str = n("Recorded with different game data or an older engine. AI, physics and outcomes may differ.");
 
 /// The player's photo behind the banner: filling it (cropped, drifting slowly closer and back
-/// on the idle animations' clock `time`), darkened under the words on the left and along the
-/// foot.
-fn paint_photo(painter: &egui::Painter, rect: Rect, texture: &egui::TextureHandle, time: f64) {
+/// on the idle animations' clock `time`), a bright one (`light`: [`crate::battles::light`]) a
+/// little dimmed, a dark one as it is. (Shaded behind the words once they are laid out:
+/// [`deck::scrim`].)
+fn paint_photo(painter: &egui::Painter, rect: Rect, texture: &egui::TextureHandle, light: f32, time: f64) {
     let size = texture.size_vec2();
     let (want, have) = (rect.width() / rect.height().max(1.0), size.x / size.y.max(1.0));
     let (mut u, mut v) = (1.0f32, 1.0f32);
@@ -1364,11 +1423,68 @@ fn paint_photo(painter: &egui::Painter, rect: Rect, texture: &egui::TextureHandl
     let zoom = 1.0 - 0.06 * drift;
     let (u, v) = (u * zoom, v * zoom);
     let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(u, v));
-    painter.image(texture.id(), rect, uv, Color32::from_gray(225));
-    let words = Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * 0.7, rect.max.y));
-    widgets::gradient_h(painter, words, Color32::from_black_alpha(230), Color32::from_black_alpha(25));
-    widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.45), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(120));
-    widgets::gradient_v(painter, Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 24.0)), Color32::from_black_alpha(90), Color32::TRANSPARENT);
+    painter.image(texture.id(), rect, uv, Color32::from_gray((252.0 - 26.0 * photo_brightness(light)).round() as u8));
+}
+
+/// A gap of `step` after a part of the page, as it is seen: `step` less the spacing egui keeps
+/// between any two widgets anyway.
+pub(super) fn gap(ui: &mut Ui, step: f32) {
+    ui.add_space((step - ui.spacing().item_spacing.y).max(0.0));
+}
+
+/// Where the banner picture's tag goes, if anywhere: in the top right corner of the banner `rect`'s
+/// frame, a step in from the joint there (below it and left of it alike), inside the picture
+/// `inside`, clear of the `words` and of the Play `button` under it (`None` where it would crowd
+/// either).
+fn tag_room(rect: Rect, inside: Rect, words: Rect, button: Rect) -> Option<Rect> {
+    let corner = metal::pipe_frame_path(rect, HERO_PIPE).right_top();
+    // (Half the joint, and the rim round it.)
+    let joint = metal::pipe_frame_joint(HERO_PIPE) / 2.0 + 1.0;
+    let (right, top) = (corner.x - joint - space::S, corner.y + joint + space::S);
+    let room = Rect::from_min_max(pos2((right - inside.width() * 0.42).max(words.right() + space::L), top), pos2(right, top + 22.0));
+    (room.width() > 60.0 && room.bottom() + space::XS <= button.top()).then_some(room)
+}
+
+/// How bright a photo of mean brightness `light` (0 to 1) is taken to be, from 0 (dark: shown as
+/// it is, shaded less) to 1 (bright: dimmed a little, shaded more behind the words).
+fn photo_brightness(light: f32) -> f32 {
+    let x = ((light - 0.2) / 0.4).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// One of the banner's lines over its picture: outlined in black, as TA letters what stands on
+/// the battlefield, so it reads over any of it; cut short with "…" where its room ends (its words
+/// whole to a screen reader).
+fn banner_line(ui: &mut Ui, text: RichText, colour: Color32) -> egui::Response {
+    let words = text.text().to_owned();
+    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.available_width() - 2.0).max(1.0), egui::TextStyle::Body);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &words));
+    if ui.is_rect_visible(rect) {
+        metal::outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, colour);
+    }
+    response
+}
+
+/// A card flagged in `accent` that the player can put away with the cross in its heading: its
+/// top joints plated in the colour as [`widgets::card_accent`] plates them, but no lamp in its
+/// corner, where the cross stands (its heading's own mark or lamp says what it is).
+pub(super) fn closable_card<R>(ui: &mut Ui, accent: Color32, add_contents: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let card = widgets::card(ui, add_contents);
+    let path = metal::pipe_frame_path(card.response.rect, CARD_PIPE);
+    for corner in [path.left_top(), path.right_top()] {
+        ui.painter().add(metal::accent_joint(corner, metal::pipe_frame_joint(CARD_PIPE), accent));
+    }
+    card
+}
+
+/// `add_contents` no wider than a reading measure ([`MEASURE`]), however wide the card.
+pub(super) fn measured<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(MEASURE));
+        add_contents(ui)
+    })
+    .inner
 }
 
 /// A radar scope set into the hero: dark glass in a steel bezel, three rings, the beam turning
@@ -1790,6 +1906,90 @@ mod tests {
         // Exercise the bundled Linux/macOS faces even on Windows, where the
         // narrower system display font would otherwise hide layout regressions.
         compact_play_layout(true);
+    }
+
+    /// A bright photo is dimmed a little and shaded more behind the banner's words; a dark one is
+    /// shown as it is and shaded less: by steps, never the other way about.
+    #[test]
+    fn a_bright_photo_is_shaded_more_than_a_dark_one() {
+        assert_eq!(photo_brightness(0.0), 0.0);
+        assert_eq!(photo_brightness(0.15), 0.0);
+        assert_eq!(photo_brightness(0.7), 1.0);
+        let steps: Vec<f32> = (0..=20).map(|i| photo_brightness(i as f32 / 20.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0]), "{steps:?}");
+    }
+
+    /// A gap between two parts of the page is its step as seen, whatever spacing egui keeps
+    /// between widgets.
+    #[test]
+    fn a_gap_is_its_step_as_seen() {
+        let ctx = egui::Context::default();
+        for (spacing, step) in [(7.0, space::XL), (7.0, space::XXL), (0.0, space::XL)] {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                ui.spacing_mut().item_spacing.y = spacing;
+                let (above, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                gap(ui, step);
+                let (below, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                assert!((below.top() - above.bottom() - step).abs() < 0.01, "{step} with {spacing}: {above:?} {below:?}");
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    /// The banner picture's tag sits in the frame's top right corner a step in from the joint,
+    /// below it and left of it alike, inside the picture and clear of the words and the Play
+    /// button, however wide the banner; where the button reaches up into its place, it is left out.
+    #[test]
+    fn the_picture_tag_sits_a_step_in_from_the_frames_corner() {
+        for (width, height) in [(700.0, 200.0), (1100.0, 260.0), (1600.0, 300.0)] {
+            let rect = Rect::from_min_size(pos2(40.0, 30.0), vec2(width, height));
+            let inside = rect.shrink(HERO_PIPE + 2.0);
+            let size = metal::pipe_frame_joint(HERO_PIPE) + 2.0;
+            let joint = Rect::from_center_size(metal::pipe_frame_path(rect, HERO_PIPE).right_top(), vec2(size, size));
+            let words = Rect::from_min_size(rect.min + vec2(33.0, 25.0), vec2(width * 0.45, height - 50.0));
+            let button = Rect::from_min_max(pos2(rect.right() - 313.0, rect.top() + 55.0), pos2(rect.right() - 33.0, rect.top() + 150.0));
+            let room = tag_room(rect, inside, words, button).expect("room for the tag");
+            assert!((joint.left() - room.right() - space::S).abs() < 0.01 && (room.top() - joint.bottom() - space::S).abs() < 0.01, "{room:?} against the joint {joint:?}");
+            assert!(inside.contains_rect(room), "{room:?} in {inside:?}");
+            assert!(room.left() >= words.right() + space::L - 0.01 && room.bottom() + space::XS <= button.top(), "{room:?}");
+            assert_eq!(tag_room(rect, inside, words, button.translate(vec2(0.0, -30.0))), None);
+        }
+    }
+
+    /// However wide the window, the page's paragraphs keep to a reading measure: what an update
+    /// brought, the word of where battles come, the setup page's.
+    #[test]
+    fn wide_pages_keep_their_paragraphs_to_a_reading_measure() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_play_measure_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let config = root.join("config.toml");
+        ta_config::Config::default().save_to(&config).unwrap();
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]);
+        let ctx = egui::Context::default();
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        let summary = "Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and translations, and a map can set its own time of day and weather. ".repeat(3);
+        app.news = Some(crate::news::Release { version: "9.9.9".into(), date: String::new(), summary });
+        app.battles.save = None;
+        app.battles.replay = None;
+        for ready in [true, false] {
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1800.0, 2400.0))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| if ready { app.news_card(ui); app.battles_card(ui); } else { app.setup_page(ui); });
+                output.textures_delta.clear();
+                let paragraphs: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.rows.len() > 1 => Some(text.galley.clone()),
+                    _ => None,
+                }).collect();
+                assert!(!paragraphs.is_empty(), "paragraphs on the page (ready={ready})");
+                for galley in paragraphs {
+                    assert!(galley.rect.width() <= MEASURE + 1.0, "a paragraph ran {} wide (ready={ready}): {}", galley.rect.width(), galley.job.text);
+                }
+            }
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn compact_play_layout(fallback_fonts: bool) {

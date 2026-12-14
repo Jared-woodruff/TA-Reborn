@@ -140,8 +140,20 @@ pub struct Changes {
     pub optimise: Option<crate::benchmark::Optimised>,
 }
 
-/// Width of the categories' column.
+/// Width of the categories' column, at least; wider, up to SIDEBAR_MOST, for a name that would
+/// be shrunk to fit (a language's long word: BARRIEREFREIHEIT), where the list keeps LIST_LEAST
+/// beside it ([`SettingsView::sidebar_width`]).
 const SIDEBAR: f32 = 204.0;
+const SIDEBAR_MOST: f32 = 256.0;
+const LIST_LEAST: f32 = 560.0;
+/// How tall a list's head is taken to be beside the categories: a title and its line of text,
+/// and the room under them (the list's column is the list's height and this).
+const HEAD: f32 = 72.0;
+/// The categories' column for names the longest of which is `longest` wide at full size, beside a
+/// list in what is left of `room` ([`SettingsView::sidebar_width`]).
+fn sidebar_width(longest: f32, room: f32) -> f32 {
+    (longest.ceil() + 72.0).clamp(SIDEBAR, SIDEBAR_MOST).min(room - space::XXL - LIST_LEAST).max(SIDEBAR)
+}
 /// Below this width categories become a selector above the settings. Hosts then scroll the
 /// complete page, so increasing the UI scale never leaves a fixed sidebar over the controls.
 pub fn compact(width: f32) -> bool {
@@ -266,9 +278,10 @@ impl SettingsView {
                 self.restore_controls(ui, config, ui.available_width());
             }
         } else {
+            let side_width = self.sidebar_width(ui);
             let row = ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let side = self.sidebar(ui, config, host.height);
+                let side = self.sidebar(ui, config, host.height.map(|height| height + HEAD), side_width);
                 ui.add_space(space::XXL);
                 ui.vertical(|ui| {
                     // (The controls in a row keep their gaps.)
@@ -278,7 +291,7 @@ impl SettingsView {
             });
             // A seam between the categories and the list.
             let rect = row.response.rect;
-            let x = rect.min.x + SIDEBAR + space::XXL / 2.0;
+            let x = rect.min.x + side_width + space::XXL / 2.0;
             ui.painter().vline(x - 0.5, rect.y_range(), Stroke::new(1.0, Color32::from_black_alpha(150)));
             ui.painter().vline(x + 0.5, rect.y_range(), Stroke::new(1.0, Color32::from_white_alpha(14)));
         }
@@ -366,20 +379,24 @@ impl SettingsView {
     /// The search box, the categories, and restoring the shown category's defaults; the
     /// categories closer together when the list is short (a small window), so that the column
     /// is no taller than the list beside it.
-    /// The categories beside the list, and its RESTORE DEFAULTS: how tall they came out.
-    fn sidebar(&mut self, ui: &mut Ui, config: &mut Config, list_height: Option<f32>) -> f32 {
-        // (Beside the list: its title and line of text, about 64 points, and the list.)
+    /// The categories beside the list, and its RESTORE DEFAULTS, fitted to `column` (the list's
+    /// column, head and all): how tall they came out.
+    fn sidebar(&mut self, ui: &mut Ui, config: &mut Config, column: Option<f32>, width: f32) -> f32 {
         let count = Category::shown(self.in_launcher).count() as f32;
-        let item = list_height.map_or(widgets::NAV_ITEM_HEIGHT, |h| ((h + 64.0 - 34.0 - 10.0 - 18.0 - 30.0) / count - 4.0).clamp(30.0, widgets::NAV_ITEM_HEIGHT));
         ui.vertical(|ui| {
-            ui.set_width(SIDEBAR);
+            ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 4.0;
-            let search = widgets::search_field(ui, &mut self.search, t("Search settings  (Ctrl+F)"), SIDEBAR, Some(search_id()));
+            let top = ui.cursor().min.y;
+            let search = widgets::search_field(ui, &mut self.search, t("Search settings  (Ctrl+F)"), width, Some(search_id()));
             if search.changed() {
                 self.switched(ui.ctx());
             }
             self.search_focused = search.has_focus();
             ui.add_space(10.0);
+            // (The categories share what the search box and RESTORE DEFAULTS, 18 under them and
+            // 30 high, leave of the column.)
+            let above = ui.cursor().min.y - top;
+            let item = column.map_or(widgets::NAV_ITEM_HEIGHT, |c| ((c - above - 18.0 - 30.0) / count - 4.0).clamp(30.0, widgets::NAV_ITEM_HEIGHT));
             let mut chosen = None;
             for category in Category::shown(self.in_launcher) {
                 let selected = !self.searching() && self.category == category;
@@ -396,14 +413,27 @@ impl SettingsView {
                 widgets::nav_marker(ui, "categories", at);
             }
             if self.searching() {
+                // (RESTORE DEFAULTS' room kept, for no category's: the column as tall in the
+                // search as beside a category.)
+                ui.add_space(18.0 + 30.0);
                 return;
             }
             ui.add_space(18.0);
-            self.restore_controls(ui, config, SIDEBAR);
+            self.restore_controls(ui, config, width);
         })
         .response
         .rect
         .height()
+    }
+
+    /// How wide the categories' column is: [`SIDEBAR`], or as wide as the longest name needs at
+    /// its full size ([`widgets::nav_item`]'s: 15 points, its name 60 in and 12 from the edge) up
+    /// to [`SIDEBAR_MOST`], as long as the list keeps [`LIST_LEAST`] beside it.
+    fn sidebar_width(&self, ui: &Ui) -> f32 {
+        let longest = Category::shown(self.in_launcher)
+            .map(|category| widgets::galley(ui, RichText::new(t(category.label())).font(strong(15.0)).extra_letter_spacing(crate::i18n::tracking(1.8))).size().x)
+            .fold(0.0, f32::max);
+        sidebar_width(longest, ui.available_width())
     }
 
     fn restore_controls(&mut self, ui: &mut Ui, config: &mut Config, width: f32) {
@@ -468,9 +498,12 @@ impl SettingsView {
         };
         match host.height {
             Some(height) => {
-                // (Its foot level with the categories': a column too narrow for the title and its
-                // line of text, which the categories leave room for, gives the list their room.)
-                let height = side.map_or(height, |side| height.max(side - (ui.cursor().min.y - top)));
+                // Beside the categories, the list takes what its head leaves of the column (`height`
+                // under a head of HEAD), its foot level with theirs: the column one height whatever
+                // its head is (a category's title and line of text, the search's, none where the
+                // column is too narrow for them), as a view switches and as it is shown.
+                let head = ui.cursor().min.y - top;
+                let height = side.map_or(height, |side| (height + HEAD).max(side) - head);
                 let area = ScrollArea::vertical().id_salt(list_id).max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
                 crate::scroll::show(ui, area, crate::scroll::Behind::Plate, draw);
             }
@@ -483,14 +516,13 @@ impl SettingsView {
         let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
         // Every slider's value in a box of one width, wide enough for the widest value.
         let value_box = widgets::value_box_width(ui, &[t("Unlimited"), "480 fps", "20000", "100%", "0.00×"]).min(control_width(ui.available_width() - 24.0) * 0.4);
-        let mut rows = Rows { words, pending: None, shown: 0, jump: None, value_box };
+        let mut rows = Rows { words, pending: None, shown: 0, jump: None, value_box, lead: false };
         // What the host found elsewhere first: a page, a mod, a map is what a name is looked for as.
-        if rows.searching() && !self.found.is_empty() {
-            if let Some(clicked) = found_links(ui, &self.found) {
-                self.found_clicked = Some(clicked);
-            }
-            rows.shown += self.found.len();
+        let elsewhere = rows.searching() && !self.found.is_empty();
+        if elsewhere && let Some(clicked) = found_links(ui, &self.found) {
+            self.found_clicked = Some(clicked);
         }
+        rows.lead = elsewhere;
         let categories: Vec<Category> = if rows.searching() { Category::shown(!host.in_game).collect() } else { vec![self.category] };
         let graphics_before = config.graphics.clone();
         let mut level_picked = false;
@@ -518,9 +550,12 @@ impl SettingsView {
                 Category::Launcher => launcher(ui, &mut rows, &mut config.launcher, &mut config.audio, &mut config.updates, host.experimental),
             }
         }
+        // No setting found: said so, under what was found elsewhere if anything was (a look among
+        // the maps, offered for any word, is not a match).
         if rows.searching() && rows.shown == 0 {
-            ui.add_space(24.0);
-            ui.label(RichText::new(t("Nothing matches. Try another word, or pick a category.")).font(body(13.5)).color(STEEL));
+            ui.add_space(if elsewhere { space::S } else { space::XL });
+            let words = if elsewhere { t("No setting matches. Try another word, or pick a category.") } else { t("Nothing matches. Try another word, or pick a category.") };
+            ui.add(Label::new(RichText::new(words).font(body(13.5)).color(STEEL)).wrap());
         }
         if let Some(category) = rows.jump {
             self.open(category);
@@ -665,10 +700,13 @@ struct Rows {
     value_box: f32,
     /// Searching: the category whose heading is due before its first row that matches.
     pending: Option<Category>,
-    /// Rows shown.
+    /// Rows shown (settings: not what was found elsewhere).
     shown: usize,
     /// A category heading clicked: open that category.
     jump: Option<Category>,
+    /// Something is listed over the first category's heading (what was found elsewhere): that
+    /// heading is set apart from it as the others are from the rows over them.
+    lead: bool,
 }
 
 impl Rows {
@@ -691,7 +729,7 @@ impl Rows {
                 return false;
             }
             if let Some(category) = self.pending.take()
-                && search_heading(ui, category, self.shown == 0)
+                && search_heading(ui, category, self.shown == 0 && !self.lead)
             {
                 self.jump = Some(category);
             }
@@ -982,7 +1020,9 @@ fn gameplay(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, taken: &[String]) {
             if ui.add_enabled(hidden > 0, widgets::ActionButton::secondary("SHOW AGAIN")).clicked() {
                 p.coach_muted.clear();
             }
-            ui.label(RichText::new(hidden.to_string()).font(strong(12.0)).color(if hidden > 0 { TEXT_BRIGHT } else { STEEL }));
+            // (How many pieces of advice are hidden, in words: a bare figure read as a value.)
+            let (words, colour) = if hidden > 0 { (tf("{count} hidden", &[("count", &hidden)]), TEXT_BRIGHT) } else { (t("None hidden").to_string(), STEEL) };
+            ui.label(RichText::new(words).font(strong(12.0)).color(colour));
         });
     });
 }
@@ -1269,10 +1309,11 @@ fn sound(ui: &mut Ui, rows: &mut Rows, a: &mut Audio, soundtracks: &[String]) {
     });
     setting_row(ui, rows, "MUSIC FOLDER", "MP3, Ogg, FLAC, WAV and M4A files in this folder (and in the settings folder's music folder)", "jukebox own music directory songs", |ui| {
         // The folder from the column's left edge, its buttons at its right.
-        let shown = a.music_folder.as_ref().map_or_else(|| t("Not set").to_string(), |p| p.display().to_string());
+        // (A folder in the text's colour; none in a quieter one.)
+        let (shown, colour) = a.music_folder.as_ref().map_or_else(|| (t("Not set").to_string(), STEEL), |p| (p.display().to_string(), TEXT));
         egui::Sides::new().height(32.0).shrink_left().truncate().show(
             ui,
-            |ui| ui.add(Label::new(RichText::new(shown).color(Color32::from_gray(200))).truncate()),
+            |ui| ui.add(Label::new(RichText::new(shown).color(colour)).truncate()),
             |ui| {
                 if a.music_folder.is_some() && ui.add(ActionButton::secondary("CLEAR")).clicked() {
                     a.music_folder = None;
@@ -1652,8 +1693,9 @@ mod tests {
     }
 
     /// What a host finds elsewhere for a search (the launcher's pages, mods, maps and skins) is
-    /// listed over the settings that match it, and a search that finds only that does not say
-    /// nothing matches. The game gives nothing: its search is as it was.
+    /// listed over the settings that match it, and a search that finds only that says no setting
+    /// matches, not that nothing does (a look among the maps is offered for any word). The game
+    /// gives nothing: its search is as it was.
     #[test]
     fn a_search_lists_what_the_host_found_elsewhere() {
         let mut config = Config::default();
@@ -1667,11 +1709,72 @@ mod tests {
         assert!(texts.iter().any(|t| t == "BENCHMARK  ›") && texts.iter().any(|t| t == "Benchmark Ridge  ›"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "MAP · TA Reborn"), "what each is: {texts:?}");
         assert!(!texts.iter().any(|t| t.starts_with("Nothing matches")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("No setting matches")), "no setting is about it, said under them: {texts:?}");
+        // (A setting that matches: nothing said of none.)
+        view.search = "vsync".into();
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t == "VERTICAL SYNC") && !texts.iter().any(|t| t.starts_with("No setting matches")), "{texts:?}");
+        view.search = "benchmark".into();
         assert_eq!(view.take_found(), None, "nothing clicked");
         // (No search, nothing of it shows.)
         view.search.clear();
         let (_, texts) = frame(&mut view, &mut config, &host());
         assert!(!texts.iter().any(|t| t == "ELSEWHERE IN THE LAUNCHER"));
+    }
+
+    /// The categories' column widens for a long name (German's BARRIEREFREIHEIT would be shrunk
+    /// to fit) where the list keeps its room beside it, and no further than its most.
+    #[test]
+    fn the_categories_widen_for_a_long_name_where_there_is_room() {
+        assert_eq!(sidebar_width(120.0, 1000.0), SIDEBAR, "English fits as it was");
+        assert_eq!(sidebar_width(178.4, 1000.0), 251.0, "as wide as the name needs");
+        assert_eq!(sidebar_width(400.0, 1200.0), SIDEBAR_MOST, "never wider than its most");
+        assert_eq!(sidebar_width(178.4, 820.0), 820.0 - space::XXL - LIST_LEAST, "the list keeps its least");
+        assert_eq!(sidebar_width(178.4, 780.0), SIDEBAR, "nor narrower than it was");
+    }
+
+    /// The list's column is one height in a category and in the search, the categories beside it
+    /// fitted to it: a page sized to it last frame keeps fitting whichever is shown.
+    #[test]
+    fn the_column_is_one_height_in_every_view() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::motion::set_reduced(&ctx, true);
+        let mut config = Config::default();
+        let mut heights = Vec::new();
+        for (category, search) in [(Category::Gameplay, ""), (Category::Graphics, ""), (Category::Sound, ""), (Category::Gameplay, "volume")] {
+            let mut view = SettingsView::default();
+            view.open(category);
+            view.search = search.into();
+            let mut host = host();
+            host.height = Some(420.0);
+            for width in [900.0, 1240.0] {
+                let mut height = 0.0;
+                for _ in 0..2 {
+                    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.0))), time: Some(10.0), ..Default::default() };
+                    ctx.run_ui(raw, |ui| {
+                        height = ui.scope(|ui| view.show(ui, &mut config, &host)).response.rect.height();
+                    }).drop_without_applying_deltas();
+                }
+                heights.push((category, search, width, height));
+            }
+        }
+        for width in [900.0, 1240.0] {
+            let at: Vec<_> = heights.iter().filter(|h| h.2 == width).collect();
+            assert!(at.iter().all(|h| (h.3 - at[0].3).abs() < 1.0), "at {width}: {at:?}");
+        }
+    }
+
+    /// HIDDEN ADVICE says how many pieces of advice are hidden in words, not as a bare figure.
+    #[test]
+    fn hidden_advice_is_counted_in_words() {
+        let mut config = Config::default();
+        let mut view = SettingsView { search: "hidden advice".into(), ..Default::default() };
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t == "None hidden") && !texts.iter().any(|t| t == "0"), "{texts:?}");
+        config.gameplay.coach_muted = vec!["metal_full".into(), "builders_idle".into()];
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t == "2 hidden") && !texts.iter().any(|t| t == "2"), "{texts:?}");
     }
 
     #[test]

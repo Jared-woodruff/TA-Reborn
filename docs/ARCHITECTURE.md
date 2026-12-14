@@ -4914,7 +4914,7 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   links [its project site](https://mayhem.tauniverse.com/totalm.htm) while keeping the
   verified 11.3.0 ModDB download and a separate ModDB reference link.
   GET resolves the provider's file, downloads on demand, checks pinned size and digest,
-  and safely unpacks/plans/installs it (`ta_vfs::package`). "Have the file?" applies the
+  and safely unpacks/plans/installs it (`ta_vfs::package`). "INSTALL FROM FILE…" applies the
   same verification to local copies of pinned releases. Final Frontier remains a
   verified manual-only import. Each install has a private workspace; publication follows
   successful validation, with the previous install retained on failure.

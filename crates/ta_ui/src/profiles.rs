@@ -339,10 +339,33 @@ pub fn avatar_picture(ui: &mut Ui, texture: Option<&TextureHandle>, side: Option
 pub fn badge(painter: &egui::Painter, rect: Rect, side: Allegiance) {
     let size = rect.width().min(rect.height());
     let diameter = (size * 0.39).max(15.0).min(size * 0.6);
-    let badge = Rect::from_min_size(rect.right_bottom() - vec2(diameter, diameter), vec2(diameter, diameter));
-    painter.circle_filled(badge.center(), diameter * 0.52, BG_DEEP);
-    painter.circle_filled(badge.center(), diameter * 0.44, if side == Allegiance::Arm { Color32::from_rgb(31, 95, 165) } else { Color32::from_rgb(158, 39, 48) });
-    crate::faction::paint(painter, badge.shrink(diameter * 0.10), side);
+    seal(painter, Rect::from_min_size(rect.right_bottom() - vec2(diameter, diameter), vec2(diameter, diameter)), side);
+}
+
+/// A faction's seal, centred in `rect`: its mark on a disc of its colour, rimmed in black (the
+/// stamp on a portrait, [`badge`]; a faction's row in a service record).
+pub fn seal(painter: &egui::Painter, rect: Rect, side: Allegiance) {
+    let diameter = rect.width().min(rect.height());
+    let square = Rect::from_center_size(rect.center(), vec2(diameter, diameter));
+    painter.circle_filled(square.center(), diameter * 0.52, BG_DEEP);
+    painter.circle_filled(square.center(), diameter * 0.44, if side == Allegiance::Arm { Color32::from_rgb(31, 95, 165) } else { Color32::from_rgb(158, 39, 48) });
+    crate::faction::paint(painter, square.shrink(diameter * 0.10), side);
+}
+
+/// A card of a service record ([`widgets::card_accent`]), the top of its frame kept with its
+/// first line at a scroll area's edges: where a view ends above a row it would cut (the game's
+/// dossier), the card goes out of sight with that line, never the edge of its frame left alone
+/// over a blank.
+fn card<R>(ui: &mut Ui, accent: Option<Color32>, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let mut start = 0.0;
+    let inner = widgets::card_accent(ui, accent, |ui| {
+        start = ui.cursor().min.y;
+        add(ui)
+    });
+    let rect = inner.response.rect;
+    // (Down into its first line, whatever that keeps with it: a heading, what follows it.)
+    crate::scroll::keep_together(ui, Rect::from_x_y_ranges(rect.x_range(), rect.min.y..=(start + space::XL).min(rect.max.y)));
+    inner
 }
 
 pub fn rank_text(career: &Career) -> String { rank_line(&career.rank()) }
@@ -392,7 +415,7 @@ pub fn xp_progress(ui: &mut Ui, career: &Career) -> Response {
     let rank = career.rank();
     let value = progress_text(&rank);
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(t(if rank.xp_for_next_level.is_some() { "RANK PROGRESS" } else { "SERVICE STARS" })).font(strong(11.0)).color(STEEL));
+        ui.label(widgets::caption(if rank.xp_for_next_level.is_some() { n("RANK PROGRESS") } else { n("SERVICE STARS") }));
         ui.label(RichText::new(&value).font(strong(13.0)).color(TEXT_BRIGHT));
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 15.0), Sense::hover());

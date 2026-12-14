@@ -100,9 +100,13 @@ impl LauncherApp {
 
     pub(super) fn shortcuts_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_shortcuts { return; }
+        // (Two columns where the window has the room, the keyboard's keys and the controller's
+        // side by side: the list then fits a window of the launcher's first size unscrolled.)
+        let room = ctx.content_rect().width() - 64.0;
+        let two = room >= SHORTCUTS_TWO_COLUMNS;
         let response = ta_ui::panel::modal(ctx, "launcher_shortcuts",
             Panel::new("KEYBOARD SHORTCUTS").exit(Exit::Close)
-                .width((ctx.content_rect().width() - 64.0).clamp(1.0, 460.0))
+                .width(room.clamp(1.0, if two { SHORTCUTS_TWO_COLUMNS } else { 460.0 }))
                 .max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             let ctx = ui.ctx().clone();
             // The keys in groups (a caption over some), in one column as wide as the widest of them.
@@ -122,17 +126,20 @@ impl LauncherApp {
             if !here.is_empty() {
                 groups.push((Some(n("ON THIS PAGE")), here));
             }
-            let column = key_column(ui, groups.iter().flat_map(|(_, rows)| rows.iter().map(|(key, _)| key.as_str())));
-            for (i, (caption, rows)) in groups.iter().enumerate() {
-                if i > 0 {
-                    ui.separator();
-                }
-                if let Some(caption) = caption {
-                    ui.label(widgets::caption(caption));
-                }
-                for (key, what) in rows {
-                    shortcut_row(ui, key, what, column);
-                }
+            if two {
+                // The keyboard's at the left, the controller's and the page's at the right, a gutter
+                // between them.
+                let (left, right) = groups.split_at(2);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::XL;
+                    ui.columns(2, |columns| {
+                        for (ui, groups) in columns.iter_mut().zip([left, right]) {
+                            shortcut_groups(ui, groups);
+                        }
+                    });
+                });
+            } else {
+                shortcut_groups(ui, &groups);
             }
         });
         if response.exit { self.show_shortcuts = false; }
@@ -392,6 +399,27 @@ fn controller_rows() -> [(String, &'static str); 9] {
     ]
 }
 
+/// How wide the shortcuts' list is when it shows in two columns (a window this much wider than
+/// the room round a dialog shows it so).
+const SHORTCUTS_TWO_COLUMNS: f32 = 860.0;
+
+/// Groups of the shortcuts' list down a column, a caption over some and a seam between them, the
+/// keys in a column as wide as the widest of them.
+fn shortcut_groups(ui: &mut Ui, groups: &[(Option<&str>, KeyRows)]) {
+    let column = key_column(ui, groups.iter().flat_map(|(_, rows)| rows.iter().map(|(key, _)| key.as_str())));
+    for (i, (caption, rows)) in groups.iter().enumerate() {
+        if i > 0 {
+            ui.separator();
+        }
+        if let Some(caption) = caption {
+            ui.label(widgets::caption(caption));
+        }
+        for (key, what) in rows {
+            shortcut_row(ui, key, what, column);
+        }
+    }
+}
+
 /// The keys' column of the shortcuts' list: as wide as the widest of `keys` and a gap (each on one
 /// line: "D-pad / Left stick" whole), 112 points at least and at most 45% of the room.
 fn key_column<'a>(ui: &Ui, keys: impl Iterator<Item = &'a str>) -> f32 {
@@ -405,9 +433,16 @@ type KeyRows = Vec<(String, &'static str)>;
 /// A key (as shown: [`keys`]) in a column `column` wide, and what it does (`label`, translated
 /// here).
 fn shortcut_row(ui: &mut Ui, key: &str, label: &str, column: f32) {
+    // (The key's smaller lettering centred on the first line of what it does.)
+    let line = |font: Option<egui::FontId>| {
+        let text = RichText::new("Ag");
+        widgets::galley(ui, match font { Some(font) => text.font(font), None => text }).size().y
+    };
+    let drop = ((line(None) - line(Some(mono(11.5)))) / 2.0).max(0.0).round();
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(vec2(column, 18.0), egui::Layout::top_down(Align::Min), |ui| {
             ui.set_width(column);
+            ui.add_space(drop);
             ui.add(egui::Label::new(RichText::new(key).font(mono(11.5)).color(AMBER)).wrap());
         });
         ui.add(egui::Label::new(RichText::new(t(label)).color(TEXT)).wrap());
@@ -652,19 +687,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The shortcuts' keys have a column as wide as the widest: "D-pad / Left stick" on one line.
+    /// The shortcuts' keys have a column as wide as the widest of them: "D-pad / Left stick" on
+    /// one line, what each does after it. A window of the launcher's first size shows the keyboard's
+    /// keys and the controller's side by side, each list with its own column of keys; a narrow one
+    /// a single list, one column of keys for all.
     #[test]
     fn the_shortcuts_keys_each_keep_to_one_line() {
         let (ctx, mut app, root) = scratch("shortcuts_column");
         app.show_shortcuts = true;
-        painted(&ctx, &mut app, Vec::new());
-        let texts = painted(&ctx, &mut app, Vec::new());
-        let pad = texts.iter().find(|(text, _)| text == "D-pad / Left stick").expect("the controller's first row");
-        let page = texts.iter().find(|(text, _)| text == "Ctrl+1").expect("the first page's key");
-        assert!(pad.1.height() < 20.0, "on one line: {pad:?}");
-        assert!((pad.1.left() - page.1.left()).abs() < 0.5, "in the keys' column: {pad:?} {page:?}");
-        let play = text_row(&texts, "PLAY", page.1);
-        assert!(play.is_some_and(|(_, rect)| rect.left() > pad.1.right()), "what they do after the widest key: {play:?}");
+        for (size, two) in [(vec2(1120.0, 720.0), true), (vec2(880.0, 720.0), false)] {
+            painted_at(&ctx, &mut app, size, Vec::new());
+            let texts = painted_at(&ctx, &mut app, size, Vec::new());
+            let find = |wanted: &str| texts.iter().find(|(text, _)| text == wanted).unwrap_or_else(|| panic!("{size:?}: {wanted:?} shown"));
+            let (pad, page, start) = (find("D-pad / Left stick"), find("Ctrl+1"), find("B / Start"));
+            assert!(pad.1.height() < 20.0, "{size:?}: on one line: {pad:?}");
+            assert!((pad.1.left() - start.1.left()).abs() < 0.5, "{size:?}: the controller's keys in one column: {pad:?} {start:?}");
+            assert_eq!((pad.1.left() - page.1.left()).abs() < 0.5, !two, "{size:?}: the keyboard's keys in the same column, or one of their own: {pad:?} {page:?}");
+            if two {
+                assert!(pad.1.left() > page.1.right() + 200.0 && (pad.1.top() - page.1.top()).abs() < 40.0, "{size:?}: side by side: {pad:?} {page:?}");
+            }
+            // What each does starts after the widest key of its column (the lines from that key
+            // down which start where it does: not the dialog's title over them).
+            let column = |key: &(String, Rect)| -> f32 {
+                texts.iter().filter(|(_, rect)| (rect.left() - key.1.left()).abs() < 0.5 && rect.top() >= key.1.top() - 0.5 && rect.height() < 20.0)
+                    .map(|(_, rect)| rect.right()).fold(0.0, f32::max)
+            };
+            let play = text_row(&texts, "PLAY", page.1);
+            assert!(play.is_some_and(|(_, rect)| rect.left() > column(page)), "{size:?}: what the keyboard's keys do after the widest: {play:?}");
+            let moves = text_row(&texts, "Move between controls", pad.1);
+            assert!(moves.is_some_and(|(_, rect)| rect.left() > column(pad)), "{size:?}: what the controller's do after the widest: {moves:?}");
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

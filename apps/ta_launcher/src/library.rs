@@ -43,15 +43,186 @@ pub fn search(ui: &mut Ui, query: &mut String, id: Id, hint: &str, width: f32, s
 /// set (`filters`) and the page's own buttons after it (`more`). Whether CLEAR FILTERS was
 /// pressed. (Every library says it so: its own words, its buttons in the same place.)
 pub fn no_results(ui: &mut Ui, words: &str, filters: bool, more: impl FnOnce(&mut Ui)) -> bool {
-    ui.add_space(space::L);
-    ui.add(egui::Label::new(RichText::new(words).color(STEEL)).wrap());
-    ui.add_space(space::S);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let clear = filters && ui.add(widgets::ActionButton::secondary("CLEAR FILTERS").height(widgets::CONTROL_HEIGHT)).clicked();
-        more(ui);
-        clear
-    }).inner
+    no_results_with(ui, Empty::Search, words, filters, more)
+}
+
+/// What an empty library's plate shows beside its words: a search that found nothing, a list
+/// of favourites still to make, a collection still to start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Empty {
+    Search,
+    Favourites,
+    Collection,
+}
+
+/// [`no_results`] with its own mark: a plate set into the page, the mark in a dark socket at
+/// its left, the words and the buttons beside it.
+pub fn no_results_with(ui: &mut Ui, mark: Empty, words: &str, filters: bool, more: impl FnOnce(&mut Ui)) -> bool {
+    ui.add_space(space::M);
+    // (No wider than its words want on a wide page: its words and button stay together.)
+    let width = ui.available_width().min(760.0);
+    const SOCKET: f32 = 46.0;
+    egui::Frame::new()
+        .fill(PANEL.gamma_multiply(0.85))
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(3)
+        .inner_margin(egui::Margin::symmetric(space::L as i8, space::M as i8))
+        .show(ui, |ui| {
+            ui.set_width((width - 2.0 * space::L - 2.0).max(1.0));
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = space::L;
+                let (socket, _) = ui.allocate_exact_size(vec2(SOCKET, SOCKET), Sense::hover());
+                paint_empty_mark(ui, socket, mark);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S;
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(words).font(body(14.5)).color(TEXT)).wrap());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        let clear = filters && ui.add(widgets::ActionButton::secondary("CLEAR FILTERS").height(widgets::CONTROL_HEIGHT)).clicked();
+                        more(ui);
+                        clear
+                    }).inner
+                }).inner
+            }).inner
+        }).inner
+}
+
+/// An empty library's mark in its dark round socket: a magnifier, a star, or a card with a plus.
+fn paint_empty_mark(ui: &Ui, socket: Rect, mark: Empty) {
+    if !ui.is_rect_visible(socket) { return; }
+    let painter = ui.painter();
+    let c = socket.center();
+    let r = socket.width() * 0.5;
+    painter.circle_filled(c, r, Color32::from_rgb(14, 14, 12));
+    painter.circle_stroke(c, r - 0.5, Stroke::new(1.0, LINE_HI));
+    painter.circle_stroke(c, r - 3.5, Stroke::new(1.0, Color32::from_black_alpha(140)));
+    let ink = Stroke::new(2.2, STEEL);
+    match mark {
+        Empty::Search => {
+            let lens = c + vec2(-3.0, -3.0);
+            painter.circle_stroke(lens, 8.5, ink);
+            painter.line_segment([lens + vec2(6.2, 6.2), lens + vec2(12.5, 12.5)], Stroke::new(3.2, STEEL));
+        }
+        Empty::Favourites => star(painter, c, 11.5, AMBER_DIM),
+        Empty::Collection => {
+            let card = Rect::from_center_size(c + vec2(-2.0, 1.0), vec2(20.0, 16.0));
+            painter.rect_stroke(card, 2.0, ink, StrokeKind::Middle);
+            let plus = c + vec2(8.0, -7.0);
+            painter.circle_filled(plus, 6.5, Color32::from_rgb(14, 14, 12));
+            painter.line_segment([plus + vec2(-4.0, 0.0), plus + vec2(4.0, 0.0)], Stroke::new(2.0, AMBER));
+            painter.line_segment([plus + vec2(0.0, -4.0), plus + vec2(0.0, 4.0)], Stroke::new(2.0, AMBER));
+        }
+    }
+}
+
+// ---- Toolbars ------------------------------------------------------------------------------------
+
+/// How a control of a library's toolbar takes up room its row has spare ([`flow`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grow {
+    /// It keeps its width.
+    No,
+    /// It grows on any row, up to this wide (a search field).
+    Up(f32),
+    /// It grows on a full row only (one the next control did not fit on): the filters' boxes,
+    /// widened so the row reaches the page's edge.
+    Full,
+}
+
+/// A control of a library's toolbar as [`flow`] lays it out: the width it needs, how it grows,
+/// whether it stands at its row's right end, whether it starts a row of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tool {
+    pub width: f32,
+    pub grow: Grow,
+    pub right: bool,
+    pub row: bool,
+}
+
+impl Tool {
+    pub fn new(width: f32) -> Self { Tool { width, grow: Grow::No, right: false, row: false } }
+    pub fn grow(mut self, grow: Grow) -> Self { self.grow = grow; self }
+    /// At its row's right end (the controls so marked together, in their order).
+    pub fn right(mut self) -> Self { self.right = true; self }
+    /// At the start of a row of its own.
+    pub fn row(mut self) -> Self { self.row = true; self }
+}
+
+/// A toolbar's rows `room` wide, `gap` between controls: as many controls on each as fit, in
+/// order (one wider than the room alone on its row, as wide as the room); the room a row has
+/// spare goes to its growing controls ([`Grow`]), shared evenly, each up to its most. Each row
+/// lists its controls (their places in `tools`) and the widths they take.
+pub fn flow(tools: &[Tool], room: f32, gap: f32) -> Vec<Vec<(usize, f32)>> {
+    let room = room.max(1.0);
+    let mut rows: Vec<(Vec<usize>, bool)> = Vec::new();
+    let (mut current, mut used) = (Vec::new(), 0.0);
+    for (at, tool) in tools.iter().enumerate() {
+        let width = tool.width.min(room);
+        if !current.is_empty() && (tool.row || used + gap + width > room) {
+            // (Full where it is the room that ended it.)
+            rows.push((std::mem::take(&mut current), !tool.row));
+            used = 0.0;
+        }
+        used += if current.is_empty() { width } else { gap + width };
+        current.push(at);
+    }
+    if !current.is_empty() { rows.push((current, false)); }
+    rows.into_iter().map(|(row, full)| {
+        let mut widths: Vec<f32> = row.iter().map(|&at| tools[at].width.min(room)).collect();
+        let most = |at: usize| match tools[at].grow {
+            Grow::No => 0.0,
+            Grow::Up(most) => most,
+            Grow::Full => if full { f32::INFINITY } else { 0.0 },
+        };
+        let mut spare = room - widths.iter().sum::<f32>() - gap * (row.len() - 1) as f32;
+        // (Shared evenly; what one cannot take, past its most, goes round the others again.)
+        for _ in 0..row.len() {
+            let open: Vec<usize> = (0..row.len()).filter(|&k| widths[k] < most(row[k]) - 0.01).collect();
+            if spare < 0.5 || open.is_empty() { break; }
+            let share = spare / open.len() as f32;
+            for k in open {
+                let take = share.min(most(row[k]) - widths[k]);
+                widths[k] += take;
+                spare -= take;
+            }
+        }
+        row.into_iter().zip(widths).collect()
+    }).collect()
+}
+
+/// How wide `ta_ui`'s segmented choice of `labels` (translated) can stand: the least it keeps its
+/// lettering's size in (each segment its own lettering's width, 14 points each side, 58 at
+/// least), and as wide as it is where it has the room (each as wide as the widest). Drawn filling
+/// what it is given ([`widgets::segmented_fill`]), it reaches the end of its room.
+pub fn segmented_width(ui: &Ui, labels: &[&str]) -> (f32, f32) {
+    let widths: Vec<f32> = labels.iter()
+        .map(|label| widgets::galley(ui, RichText::new(ta_ui::i18n::t(label)).font(strong(12.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.9))).size().x)
+        .collect();
+    let least = widths.iter().map(|width| (width + 28.0).max(58.0)).sum::<f32>();
+    let widest = widths.iter().copied().fold(0.0, f32::max);
+    (least.ceil(), ((widest + 28.0).max(58.0) * labels.len() as f32).ceil())
+}
+
+/// Draws a toolbar's rows ([`flow`]'s) `gap` apart: `tool(ui, at, width)` draws the control at
+/// `at` in `tools`, `width` wide; the controls marked [`Tool::right`] at their row's right end.
+pub fn toolbar(ui: &mut Ui, tools: &[Tool], gap: f32, mut tool: impl FnMut(&mut Ui, usize, f32)) {
+    let room = ui.available_width();
+    for row in flow(tools, room, gap) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let used: f32 = row.iter().map(|(_, width)| width).sum::<f32>() + gap * (row.len() - 1) as f32;
+            let mut pushed = false;
+            for (at, width) in row {
+                if tools[at].right && !pushed {
+                    pushed = true;
+                    // (The gap before it is the row's own, counted in `used`.)
+                    ui.add_space((room - used).max(0.0));
+                }
+                tool(ui, at, width);
+            }
+        });
+    }
 }
 
 // ---- Pictures -----------------------------------------------------------------------------------
@@ -386,6 +557,11 @@ pub fn layout(width: f32, least: f32, ratio: f32, extra: f32, gap: f32) -> Layou
     Layout { columns, card: vec2(card_width, (card_width * ratio + extra).round()), gap }
 }
 
+/// How narrow a grid's cards may be, `width` across, for cards at least `least` wide: on a very
+/// wide page (a large screen, the libraries taking all of it) a little wider, so that a row holds
+/// about seven and their pictures are seen at a size, not shrunk among many.
+pub fn card_least(width: f32, least: f32) -> f32 { (width / 7.0).clamp(least, least * 1.3) }
+
 /// A list's layout: one column of rows `height` tall.
 pub fn rows(width: f32, height: f32, gap: f32) -> Layout {
     Layout { columns: 1, card: vec2(width.max(1.0), height), gap }
@@ -422,6 +598,11 @@ pub fn skeleton(ui: &mut Ui, layout: Layout, height: f32, well: f32) {
         ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
     }
 }
+
+/// How wide a library's details stand beside its cards on a page `page` wide: about a third of
+/// it, so a large window shows a large picture, never so narrow that their buttons crowd (nor so
+/// wide that the cards are left a column or two).
+pub fn details_width(page: f32) -> f32 { (page * 0.36).clamp(360.0, 600.0).min(page * 0.5).round() }
 
 /// The width a grid's cards share in `width` (the scroll lane kept beside them).
 pub fn grid_width(width: f32) -> f32 { (width - ta_ui::scroll::LANE - 2.0).max(1.0) }
@@ -760,15 +941,53 @@ pub fn picture(ui: &Ui, frame: Rect, texture: Option<&TextureHandle>, failed: bo
             // (The picture sits under the well's rim.)
             painter.rect_stroke(inner, 1.0, Stroke::new(1.0, Color32::from_black_alpha(110)), StrokeKind::Inside);
         }
-        None if failed => {
-            let stroke = Stroke::new(1.4, STEEL_DIM);
-            painter.line_segment([inner.center() + vec2(-6.0, -6.0), inner.center() + vec2(6.0, 6.0)], stroke);
-            painter.line_segment([inner.center() + vec2(6.0, -6.0), inner.center() + vec2(-6.0, 6.0)], stroke);
-        }
+        None if failed => no_picture(ui, inner),
         None => {
             let rail = Rect::from_center_size(inner.center(), vec2((inner.width() * 0.45).clamp(24.0, 96.0), 6.0));
             ta_ui::progress::paint(ui, rail, None, true);
         }
+    }
+}
+
+/// Where a picture could not be made: the well hatched faintly, a picture's mark struck through
+/// in its middle (smaller in a small well).
+pub fn no_picture(ui: &Ui, inner: Rect) {
+    let painter = ui.painter().with_clip_rect(inner);
+    let hatch = Stroke::new(1.0, Color32::from_white_alpha(7));
+    let mut x = inner.left() - inner.height();
+    while x < inner.right() {
+        painter.line_segment([pos2(x, inner.bottom()), pos2(x + inner.height(), inner.top())], hatch);
+        x += 9.0;
+    }
+    let scale = (inner.height() / 90.0).clamp(0.5, 1.0);
+    let c = inner.center();
+    let frame = Rect::from_center_size(c, vec2(30.0, 22.0) * scale);
+    painter.rect_filled(frame.expand(5.0 * scale), 3.0, Color32::from_rgb(9, 10, 8));
+    let ink = Stroke::new(1.6, STEEL_DIM);
+    painter.rect_stroke(frame, 2.0, ink, StrokeKind::Middle);
+    // (Hills and a sun in it, as a picture's mark is drawn.)
+    let at = |x: f32, y: f32| pos2(frame.left() + frame.width() * x, frame.top() + frame.height() * y);
+    painter.add(egui::Shape::line(vec![at(0.1, 0.85), at(0.38, 0.45), at(0.58, 0.7), at(0.72, 0.55), at(0.9, 0.85)], ink));
+    painter.circle_stroke(at(0.72, 0.28), 2.4 * scale, ink);
+    painter.line_segment([frame.left_bottom() + vec2(-4.0, 4.0) * scale, frame.right_top() + vec2(4.0, -4.0) * scale], Stroke::new(2.0, STEEL_DIM));
+}
+
+/// A skin's colours where its picture could not be made: a chip of each, side by side in the
+/// well's middle, so its card still shows what it paints.
+pub fn colour_chips(ui: &Ui, inner: Rect, colours: &[Color32]) {
+    if colours.is_empty() { return no_picture(ui, inner); }
+    let painter = ui.painter().with_clip_rect(inner);
+    let side = (inner.height() * 0.34).clamp(10.0, 30.0);
+    let gap = (side * 0.25).round();
+    let width = side * colours.len() as f32 + gap * (colours.len() as f32 - 1.0);
+    let mut left = inner.center().x - width * 0.5;
+    for colour in colours {
+        let chip = Rect::from_min_size(pos2(left, inner.center().y - side * 0.5), vec2(side, side));
+        painter.rect_filled(chip.expand(2.0), 3.0, Color32::from_black_alpha(160));
+        painter.rect_filled(chip, 2.0, *colour);
+        // (Lit from the top as a painted plate is.)
+        painter.rect_filled(Rect::from_min_max(chip.min, pos2(chip.right(), chip.top() + side * 0.3)), 2.0, Color32::from_white_alpha(14));
+        left += side + gap;
     }
 }
 
@@ -795,7 +1014,50 @@ pub fn picture_row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>,
 /// [`picture_row`] keeping `room` points at the row's right, past its lamps, for a control the
 /// caller puts there (a mod's switch).
 pub fn picture_row_keeping(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, room: f32, picture: impl FnOnce(&Ui, Rect)) -> Response {
-    let kept = room;
+    row(ui, id, rect, aspect, card, Beside::Room(room), picture)
+}
+
+/// A fact a wide list row shows in a column of its own: its words, and the column's width.
+#[derive(Clone, Copy, Debug)]
+pub struct Column<'a> {
+    pub text: &'a str,
+    pub width: f32,
+}
+
+/// How far from a row's right end its [`Column`]s end: the room its lamps and star take, the
+/// same on every row so that the columns of a list line up.
+const COLUMNS_END: f32 = 58.0;
+
+/// [`picture_row`] with `columns` of facts between its name and its marks, where the row is
+/// wide enough to keep its name clear of them; else as [`picture_row`].
+pub fn picture_row_columns(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, columns: &[Column<'_>], picture: impl FnOnce(&Ui, Rect)) -> Response {
+    row(ui, id, rect, aspect, card, Beside::Columns(columns), picture)
+}
+
+/// How much wider than they ask a row's columns are drawn, `asked` wide in all, in `free` across
+/// for the name and the columns: only into what the name leaves past three fifths of the row, a
+/// third more at most, and never past the name's least.
+fn column_stretch(free: f32, asked: f32) -> f32 {
+    if asked <= 0.0 { return 1.0; }
+    ((free * 0.4) / asked).min((free - 240.0) / asked).clamp(1.0, 4.0 / 3.0)
+}
+
+/// Whether a row `width` wide shows `columns` (its name keeping 240 points clear of them).
+pub fn shows_columns(width: f32, aspect: f32, columns: &[Column<'_>]) -> bool {
+    let picture = (58.0 - 10.0) * aspect;
+    !columns.is_empty() && width - 8.0 - picture - 12.0 - COLUMNS_END - 16.0 - columns.iter().map(|column| column.width).sum::<f32>() >= 240.0
+}
+
+/// What a row keeps between its name and its right end: room for a control of the caller's, or
+/// columns of facts.
+#[derive(Clone, Copy)]
+enum Beside<'a> {
+    Room(f32),
+    Columns(&'a [Column<'a>]),
+}
+
+fn row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, beside: Beside<'_>, picture: impl FnOnce(&Ui, Rect)) -> Response {
+    let (kept, columns) = match beside { Beside::Room(room) => (room, &[][..]), Beside::Columns(columns) => (0.0, columns) };
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), card.selected, card.spoken));
     widgets::reveal_focus(ui, &response);
@@ -810,7 +1072,16 @@ pub fn picture_row_keeping(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: C
     picture(ui, frame);
     let left = frame.right() + 12.0;
     let marks = card.lamps.len() as f32 * 14.0 + if card.star { 16.0 } else { 0.0 } + kept;
-    let room = (rect.right() - left - 12.0 - marks).max(1.0);
+    // (Its columns, where it shows them, at the same places on every row of the list: as wide as
+    // they ask, up to a third more on a long row, so that its short words stay near one another;
+    // the name and its line take the rest.)
+    let columns = if shows_columns(rect.width(), aspect, columns) { columns } else { &[] };
+    let asked = columns.iter().map(|column| column.width).sum::<f32>();
+    let free = rect.right() - COLUMNS_END - left - 16.0;
+    let stretch = column_stretch(free, asked);
+    let name_room = free - asked * stretch;
+    let start = left + name_room + 16.0;
+    let room = if columns.is_empty() { rect.right() - left - 12.0 - marks } else { name_room }.max(1.0);
     let colour = if card.selected { AMBER_BRIGHT } else if hot { TEXT_BRIGHT } else { TEXT };
     let line = |text: &str, font: egui::FontId, colour: Color32| egui::WidgetText::from(RichText::new(text).font(font).color(colour))
         .into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
@@ -823,9 +1094,17 @@ pub fn picture_row_keeping(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: C
     painter.galley(pos2(left, top), name, colour);
     painter.galley(pos2(left, below), under, STEEL);
     if let Some(text) = card.ribbon
-        && after.x + 60.0 < rect.right() - 12.0 - marks
+        && after.x + 60.0 < left + room
     {
         tag(ui, after, text);
+    }
+    let mut x = start;
+    for column in columns {
+        let width = column.width * stretch;
+        let text = egui::WidgetText::from(RichText::new(column.text).font(body(13.0)).color(TEXT))
+            .into_galley(ui, Some(egui::TextWrapMode::Truncate), (width - 14.0).max(1.0), egui::TextStyle::Body);
+        painter.galley(pos2(x, rect.center().y - text.size().y * 0.5), text, TEXT);
+        x += width;
     }
     let mut x = rect.right() - 14.0 - kept;
     if card.star { star(painter, pos2(x, rect.center().y), 5.5, AMBER_BRIGHT); x -= 16.0; }
@@ -938,6 +1217,64 @@ mod tests {
         std::fs::File::create(&path).unwrap().set_len((16 << 20) + 1).unwrap();
         assert!(read_cached(&path).is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A toolbar's rows reach the page's edge: the search grows on its own row, the filters'
+    /// boxes on a row they fill; the last row keeps its widths, its count at its right end.
+    /// A list row shows its columns only where its name keeps its room beside them.
+    #[test]
+    fn a_rows_columns_show_where_its_name_keeps_room() {
+        let columns = [Column { text: "8 players", width: 100.0 }, Column { text: "32 × 32", width: 80.0 }, Column { text: "Archipelago", width: 150.0 }];
+        assert!(shows_columns(1000.0, 1.3, &columns));
+        assert!(!shows_columns(700.0, 1.3, &columns), "a narrow row keeps its name whole");
+        assert!(!shows_columns(2000.0, 1.3, &[]));
+    }
+
+    /// A long row's columns widen by a third at most, so its short words stay near one another,
+    /// and not at all while the name has little room.
+    #[test]
+    fn a_long_rows_columns_widen_a_little() {
+        assert_eq!(column_stretch(844.0, 526.0), 1.0);
+        // (The name keeps three fifths of a long row; the columns widen into the rest...)
+        let stretch = column_stretch(1524.0, 526.0);
+        assert!((1524.0 - 526.0 * stretch - 1524.0 * 0.6).abs() < 0.01, "{stretch}");
+        // (...by a third at most.)
+        assert!((column_stretch(2400.0, 526.0) - 4.0 / 3.0).abs() < 0.001);
+        let stretch = column_stretch(1200.0, 400.0);
+        assert!(stretch > 1.0 && stretch <= 4.0 / 3.0, "{stretch}");
+        assert!(1200.0 - 400.0 * stretch >= 240.0);
+        assert_eq!(column_stretch(900.0, 0.0), 1.0);
+    }
+
+    /// A grid's cards keep their least width on an ordinary page, and widen a little on a very
+    /// wide one (about seven to a row), never past a third more.
+    #[test]
+    fn cards_widen_a_little_on_a_very_wide_page() {
+        assert_eq!(card_least(900.0, 170.0), 170.0);
+        assert_eq!(card_least(1190.0, 170.0), 170.0);
+        let wide = card_least(1680.0, 170.0);
+        assert!(wide > 170.0 && wide <= 170.0 * 1.3 + 0.01, "{wide}");
+        assert_eq!(layout(1680.0, wide, 0.66, 50.0, 12.0).columns, 7);
+        assert!((card_least(4000.0, 150.0) - 195.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_toolbars_rows_reach_the_edge_and_keep_their_controls_whole() {
+        let gap = 8.0;
+        let filter = |width: f32| Tool::new(width).grow(Grow::Full);
+        let tools = [Tool::new(220.0).grow(Grow::Up(f32::INFINITY)), Tool::new(470.0), filter(137.0).row(), filter(133.0), filter(183.0), filter(210.0),
+            Tool::new(30.0), filter(171.0), Tool::new(87.0), Tool::new(140.0), Tool::new(100.0).right()];
+        let rows = flow(&tools, 823.0, gap);
+        let places: Vec<Vec<usize>> = rows.iter().map(|row| row.iter().map(|(at, _)| *at).collect()).collect();
+        assert_eq!(places, [vec![0, 1], vec![2, 3, 4, 5, 6], vec![7, 8, 9, 10]]);
+        let end = |row: &Vec<(usize, f32)>| row.iter().map(|(_, width)| width).sum::<f32>() + gap * (row.len() - 1) as f32;
+        assert!((end(&rows[0]) - 823.0).abs() < 0.01, "the search fills its row");
+        assert!((end(&rows[1]) - 823.0).abs() < 0.01, "the filters fill theirs");
+        assert_eq!(rows[1][4].1, 30.0, "the star keeps its width");
+        assert_eq!(rows[2].iter().map(|(_, width)| *width).collect::<Vec<_>>(), [171.0, 87.0, 140.0, 100.0], "the last row keeps its widths");
+        // A search grows up to its most; a control wider than the room has a row, and the room.
+        assert_eq!(flow(&[Tool::new(220.0).grow(Grow::Up(360.0)), Tool::new(300.0)], 1600.0, gap)[0][0].1, 360.0);
+        assert_eq!(flow(&[Tool::new(900.0), Tool::new(50.0)], 600.0, gap), [vec![(0, 600.0)], vec![(1, 50.0)]]);
     }
 
     #[test]
