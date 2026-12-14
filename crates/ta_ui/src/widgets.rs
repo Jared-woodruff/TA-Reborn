@@ -914,8 +914,12 @@ pub fn toggle_named(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, t(label)));
     reveal_focus(ui, &response);
     if ui.is_rect_visible(rect) {
-        let t = ui.ctx().animate_bool_responsive(response.id, *on);
-        let hot = if response.hovered() { 1.0 } else { 0.0 };
+        // (The knob slides, and the switch warms under the pointer, as the buttons do; at once
+        // with reduced motion.)
+        let reduced = crate::motion::reduced(ui.ctx());
+        let t = if reduced { if *on { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_responsive(response.id, *on) };
+        let hovered = ui.is_enabled() && response.hovered();
+        let hot = if reduced { if hovered { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(response.id.with("hot"), hovered, 0.1) };
         let painter = ui.painter();
         painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, hot, false));
         painter.add(metal::lamp(pos2(rect.min.x + 11.0, rect.center().y), 4.0, GREEN, t));
@@ -1418,8 +1422,9 @@ pub enum NavIcon {
     Profile,
 }
 
-/// One entry of the navigation rail: a lamp, lit green on the page shown, an icon and the
-/// name. `badge` shows a small count on the right.
+/// One entry of the navigation rail: an icon and the name; on the page shown a raised plate and a
+/// green lamp that lights as it is chosen (no dark lamps on the others: a column of them read as
+/// stray dots). `badge` shows a small count on the right.
 pub fn nav_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool) -> Response {
     nav_item_sized(ui, icon, label, badge, selected, NAV_ITEM_HEIGHT)
 }
@@ -1464,7 +1469,9 @@ pub fn nav_item_hinted(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(S
     } else {
         STEEL
     };
-    painter.add(metal::lamp(pos2(rect.min.x + 14.0, rect.center().y), 3.5, GREEN, on));
+    if on > 0.0 {
+        painter.add(metal::faded_lamp(pos2(rect.min.x + 14.0, rect.center().y), 3.5, GREEN, on, on));
+    }
     paint_nav_icon(painter, icon, Rect::from_center_size(pos2(rect.min.x + 38.0, rect.center().y), vec2(18.0, 18.0)), color);
     let badge_text = badge.map(|(text, color)| (galley(ui, RichText::new(text).font(strong(11.0)).color(color)), color));
     let room = (rect.width() - 60.0 - badge_text.as_ref().map_or(12.0, |(text, _)| 36.0 + text.size().x)).max(1.0);
@@ -1499,8 +1506,9 @@ pub fn nav_item_hinted(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(S
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A [`nav_item`] of a narrow rail: the icon alone (the name and `hint` in its tooltip), the
-/// lamp beside it and `badge` over its corner; `size` square.
+/// A [`nav_item`] of a narrow rail: the icon alone (the name and `hint` in its tooltip), `badge`
+/// over its corner; `size` tall. The page shown has the raised plate and the brass marker (no
+/// lamp: there is no room for one beside the icon).
 pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool, size: f32, hint: Option<&str>) -> Response {
     let label = t(label);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::click());
@@ -1512,7 +1520,6 @@ pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(Str
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
         let painter = ui.painter();
-        let on = if crate::motion::reduced(ui.ctx()) { if selected { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(response.id.with("on"), selected, 0.15) };
         if selected {
             painter.add(metal::vgrad(rect, Color32::from_rgb(50, 48, 42), Color32::from_rgb(34, 33, 28)));
             painter.hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(22)));
@@ -1521,8 +1528,8 @@ pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(Str
             painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(8));
         }
         let color = if selected { CREAM } else if hovered { TEXT_BRIGHT } else { STEEL };
-        painter.add(metal::lamp(pos2(rect.min.x + 10.0, rect.center().y), 3.0, GREEN, on));
-        let icon_at = pos2(rect.center().x + 4.0, rect.center().y);
+        // (Centred in what the marker at the left edge leaves.)
+        let icon_at = pos2(rect.center().x + 3.0, rect.center().y);
         paint_nav_icon(painter, icon, Rect::from_center_size(icon_at, vec2(20.0, 20.0)), color);
         focus_ring(ui, &response, rect.shrink(5.0));
         if let Some((text, badge_color)) = badge {
@@ -1683,6 +1690,36 @@ pub fn paint_emblem(painter: &Painter, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rail's items light a lamp on the page shown only: the others carry none (a column of
+    /// dark lamps read as stray dots); the narrow rail's, with no room for one, none at all.
+    #[test]
+    fn only_the_page_shown_has_a_lamp() {
+        fn circles(shape: &Shape) -> usize {
+            match shape {
+                Shape::Vec(shapes) => shapes.iter().map(circles).sum(),
+                Shape::Circle(_) => 1,
+                _ => 0,
+            }
+        }
+        for narrow in [false, true] {
+            for selected in [false, true] {
+                let ctx = egui::Context::default();
+                crate::theme::install(&ctx);
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() }, |ui| {
+                    ui.set_width(200.0);
+                    if narrow {
+                        nav_icon_item(ui, NavIcon::Play, "PLAY", None, selected, 44.0, None);
+                    } else {
+                        nav_item(ui, NavIcon::Play, "PLAY", None, selected);
+                    }
+                });
+                out.textures_delta.clear();
+                let lamps: usize = out.shapes.iter().map(|c| circles(&c.shape)).sum();
+                assert_eq!(lamps > 0, selected && !narrow, "narrow {narrow}, selected {selected}: {lamps} circles");
+            }
+        }
+    }
 
     /// Each fact of a line keeps its words together; the sentence among them wraps as it will;
     /// a line with no facts is left as it is.

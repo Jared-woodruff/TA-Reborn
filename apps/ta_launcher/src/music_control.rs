@@ -1,11 +1,14 @@
 //! The header's music control, a recessed readout: the note and its level meter turn the
-//! launcher's music on and off at a click (lit, the meter's bars dancing while a track plays;
-//! dim, struck through and flat when off), and the arrow past its seam opens a small panel: the
-//! track playing, the music's volume, the next track.
+//! launcher's music on and off at a click (on, the note lit in brass and the meter's bars dancing
+//! while a track plays, at rest between tracks; off, the note alone in steel, struck through, in
+//! the middle of the readout; with no music in the install, the note faint and nothing to click),
+//! and the arrow past its seam opens a small panel: the switch, the track playing, the music's
+//! volume, the next track.
 
 use egui::{Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal::{self, Slab};
+use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::widgets::{self, ActionButton};
 
 use crate::theme::*;
@@ -54,32 +57,40 @@ impl MusicControl {
         painter.vline(arrow.min.x, seam, Stroke::new(1.0, Color32::from_black_alpha(160)));
         painter.vline(arrow.min.x + 1.0, seam, Stroke::new(1.0, Color32::from_white_alpha(14)));
         let lit = on && available;
-        let colour = if lit { AMBER_BRIGHT } else { STEEL_DIM };
+        // (On, the note stands at the left with its meter; off, alone in the middle: it glides
+        // between the two as the music is turned on or off, at once with reduced motion.)
+        let lit_t = if ta_ui::motion::reduced(&ctx) { if lit { 1.0 } else { 0.0 } } else { ctx.animate_bool_with_time(id.with("lit"), lit, 0.18) };
         let size = (note.height() * 0.44).clamp(12.0, 18.0);
-        let glyph = Rect::from_center_size(pos2(note.min.x + 7.0 + size / 2.0, note.center().y + if down { 1.0 } else { 0.0 }), vec2(size, size));
-        paint_note(painter, glyph, colour);
-        if !lit {
-            painter.line_segment([glyph.left_bottom() + vec2(-1.0, 1.0), glyph.right_top() + vec2(1.0, -1.0)], Stroke::new(2.0, STEEL_DIM));
+        let (left_x, middle_x) = (note.min.x + 7.0 + size / 2.0, note.center().x);
+        let x = middle_x + (left_x - middle_x) * lit_t;
+        let glyph = Rect::from_center_size(pos2(x, note.center().y + if down { 1.0 } else { 0.0 }), vec2(size, size));
+        let rest = if available { STEEL } else { STEEL_DIM.gamma_multiply(0.55) };
+        paint_note(painter, glyph, rest.lerp_to_gamma(AMBER_BRIGHT, lit_t));
+        if available && lit_t < 1.0 {
+            // Off: struck through, as a muted sound is.
+            let cut = [glyph.left_bottom() + vec2(-1.0, 1.0), glyph.right_top() + vec2(1.0, -1.0)];
+            painter.line_segment([cut[0] + vec2(0.0, 1.0), cut[1] + vec2(0.0, 1.0)], Stroke::new(2.0, Color32::from_black_alpha((170.0 * (1.0 - lit_t)) as u8)));
+            painter.line_segment(cut, Stroke::new(2.0, STEEL.gamma_multiply(1.0 - lit_t)));
         }
-        // The level meter: four bars beside the note, dancing while a track plays (held at a
-        // level with reduced motion, or with the window in the background), flat when it is off.
+        // The level meter, on: four bars beside the note, dancing while a track plays (held at a
+        // level with reduced motion, or with the window in the background), at rest in a darker
+        // brass between tracks. Off, there is none.
         let sounding = lit && playing.is_some();
         let time = if sounding && !ta_ui::motion::still(&ctx) { ui.input(|i| i.time) } else { 0.0 };
-        let (left, right) = (glyph.max.x + 6.0, note.max.x - 7.0);
+        let (left, right) = (note.min.x + 7.0 + size + 6.0, note.max.x - 7.0);
         let (gap, bars) = (2.0, 4);
         let bar = ((right - left - gap * (bars - 1) as f32) / bars as f32).clamp(2.0, 4.0);
         let foot = glyph.max.y;
-        for k in 0..bars {
-            let level = if !sounding {
-                0.12
-            } else if time > 0.0 {
+        for k in 0..if lit_t > 0.0 { bars } else { 0 } {
+            let level = if time > 0.0 {
                 0.25 + 0.75 * (0.5 + 0.5 * (time * (4.3 + k as f64 * 1.9) + k as f64 * 1.7).sin() as f32)
             } else {
                 [0.55, 0.85, 0.45, 0.7][k]
             };
             let x = left + k as f32 * (bar + gap);
-            let top = foot - (size * level).max(2.0);
-            painter.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + bar, foot)), CornerRadius::same(1), if sounding { AMBER } else { STEEL_DIM.gamma_multiply(0.6) });
+            let top = foot - (size * level * lit_t).max(2.0);
+            let colour = if sounding { AMBER } else { AMBER_DIM };
+            painter.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + bar, foot)), CornerRadius::same(1), colour.gamma_multiply(lit_t));
         }
         // (The bars dance while they are in sight, and the idle animations may move.)
         if time > 0.0 && ui.is_rect_visible(rect) {
@@ -95,7 +106,7 @@ impl MusicControl {
         } else {
             t("The music is off · click to turn it on").to_string()
         };
-        let response = response.on_hover_text(tip);
+        let response = response.hover_tip(tip);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, available, on, t("LAUNCHER MUSIC")));
         widgets::focus_ring(ui, &response, note.shrink(2.0));
         if response.clicked() {
@@ -109,7 +120,7 @@ impl MusicControl {
         painter.add(Shape::convex_polygon(points, if self.open || opener.hovered() || opener.has_focus() { AMBER_BRIGHT } else { STEEL }, Stroke::NONE));
         opener.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("MUSIC OPTIONS")));
         widgets::focus_ring(ui, &opener, arrow.shrink(2.0));
-        let opener = opener.on_hover_text(t("The music: what plays, its volume, the next track"));
+        let opener = opener.hover_tip(t("The music: what plays, its volume, the next track"));
         if opener.clicked() {
             self.open = !self.open;
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
@@ -127,14 +138,26 @@ impl MusicControl {
     fn panel(&mut self, ui: &mut Ui, control: Rect, arrow: Rect, on: bool, playing: Option<&str>, volume: &mut f32, available: bool) -> Option<MusicAction> {
         let mut action = None;
         let width = 280.0;
-        let at = Pos2::new(control.max.x - width, control.max.y + 8.0);
+        let at = Pos2::new(control.max.x - width, control.max.y + space::S);
         let area = egui::Area::new(Id::new("launcher_music_panel")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
-            let frame = egui::Frame::new().inner_margin(egui::Margin::same(14));
+            let frame = egui::Frame::new().inner_margin(egui::Margin::same(space::L as i8));
             let background = ui.painter().add(Shape::Noop);
             let inner = frame.show(ui, |ui| {
-                ui.set_width(width - 28.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(widgets::caption(n("LAUNCHER MUSIC")).color(AMBER));
+                ui.set_width(width - 2.0 * space::L);
+                ui.spacing_mut().item_spacing.y = space::S;
+                // The caption, the music's switch at its right (as the Settings' switches are: the
+                // brass buttons stay for what starts something).
+                ui.horizontal(|ui| {
+                    ui.label(widgets::caption(n("LAUNCHER MUSIC")).color(AMBER));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_enabled_ui(available, |ui| {
+                            let mut switch = on;
+                            if widgets::toggle_named(ui, &mut switch, n("LAUNCHER MUSIC")).changed() {
+                                action = Some(MusicAction::Toggle);
+                            }
+                        });
+                    });
+                });
                 let what = if !available {
                     t("No music in your install").to_string()
                 } else if !on {
@@ -142,7 +165,7 @@ impl MusicControl {
                 } else {
                     playing.map_or_else(|| t("Starting…").to_string(), track_name)
                 };
-                ui.label(egui::RichText::new(what).font(strong(14.0)).color(if on && available { TEXT_BRIGHT } else { STEEL }));
+                ui.add(egui::Label::new(egui::RichText::new(what).font(strong(14.0)).color(if on && available { TEXT_BRIGHT } else { STEEL })).truncate());
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(t("Volume")).font(body(13.0)).color(TEXT));
                     let mut percent = (*volume * 100.0).round();
@@ -151,15 +174,9 @@ impl MusicControl {
                         *volume = percent / 100.0;
                     }
                 });
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(available && on && playing.is_some(), ActionButton::secondary(n("NEXT TRACK")).height(28.0)).clicked() {
-                        action = Some(MusicAction::Skip);
-                    }
-                    let label = if on { n("TURN OFF") } else { n("TURN ON") };
-                    if ui.add_enabled(available, ActionButton::primary(label).height(28.0)).clicked() {
-                        action = Some(MusicAction::Toggle);
-                    }
-                });
+                if ui.add_enabled(available && on && playing.is_some(), ActionButton::secondary(n("NEXT TRACK")).height(widgets::CONTROL_HEIGHT)).clicked() {
+                    action = Some(MusicAction::Skip);
+                }
             });
             let rect = inner.response.rect;
             ui.painter().set(
@@ -282,6 +299,35 @@ mod tests {
         let (output, _) = run(&mut control, None);
         assert!(control.open);
         assert_eq!(node(&output, arrow_id).and_then(|n| n.is_expanded()), Some(true));
+    }
+
+    /// Off, the readout is the note alone (four flat dashes beside it read as a meter gone wrong);
+    /// on, its meter stands beside it: in brass while a track plays, darker between tracks. With no
+    /// music in the install, there is none either.
+    #[test]
+    fn the_meter_shows_only_while_the_music_is_on() {
+        fn bars(shape: &Shape, colour: Color32) -> usize {
+            match shape {
+                Shape::Vec(shapes) => shapes.iter().map(|s| bars(s, colour)).sum(),
+                Shape::Rect(r) if r.fill == colour => 1,
+                _ => 0,
+            }
+        }
+        let rect = Rect::from_min_size(pos2(300.0, 20.0), vec2(84.0, 40.0));
+        for (on, playing, available, brass, dark) in [(true, Some("music/14.mp3"), true, 4, 0), (true, None, true, 0, 4), (false, None, true, 0, 0), (true, None, false, 0, 0)] {
+            // (A context of its own each: the note glides from its last place, else.)
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut volume = 0.45;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                ta_ui::motion::set_reduced(ui.ctx(), true);
+                MusicControl::default().show(ui, rect, on, playing, &mut volume, available);
+            });
+            output.textures_delta.clear();
+            let count = |colour| output.shapes.iter().map(|s| bars(&s.shape, colour)).sum::<usize>();
+            assert_eq!((count(AMBER), count(AMBER_DIM)), (brass, dark), "on {on}, playing {playing:?}, available {available}");
+        }
     }
 
     #[test]

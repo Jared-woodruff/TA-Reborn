@@ -42,19 +42,38 @@ const WEBSITE_LABEL: &str = "TA-REBORN.COM";
 const SAVED_SHOWN: Duration = Duration::from_secs(4);
 /// Width of the narrow rail of icons in a small window.
 const COMPACT_NAV_WIDTH: f32 = 58.0;
+/// Height of a small window's header (its pipe at the foot, the profile control's 52 points over
+/// it), and its emblem.
+const COMPACT_HEADER: f32 = 72.0;
+const COMPACT_EMBLEM: f32 = 34.0;
 /// The steel pipes between the header, the navigation rail, the status bar and the page:
 /// their thickness, and how far their centre lines are from the panels' edges.
 const FRAME_PIPE: f32 = 5.0;
 const FRAME_PIPE_AT: f32 = 6.0;
-/// How wide a page's column grows in a big window (wider, it is centred): the libraries' grids
-/// take what room there is, the Play page and the benchmark's charts a good deal, pages of words
-/// stay a reading width.
+/// How wide a page grows in a big window (wider, it is centred in the room the frame leaves): the
+/// libraries' grids and lists take all of it, the pages of cards (Play, the benchmark, the profile,
+/// About) one column that fills a 1920-point window, and the settings' form a narrower one, so its
+/// rows' names and controls stay within a glance of each other.
 fn content_width(page: Page) -> f32 {
     match page {
-        Page::Mods | Page::Maps | Page::Skins | Page::Profile => 1600.0,
-        Page::Play | Page::Benchmark => 1400.0,
-        Page::Settings | Page::About => 1180.0,
+        Page::Mods | Page::Maps | Page::Skins => f32::INFINITY,
+        Page::Play | Page::Benchmark | Page::Profile | Page::About => 1600.0,
+        Page::Settings => 1280.0,
     }
+}
+
+/// The room round a page, between it and the frame's pipes (and the window's edge): the same on
+/// every side, [`space::XL`], or [`space::M`] in a small window.
+fn page_margin(compact: bool) -> f32 {
+    if compact { space::M } else { space::XL }
+}
+
+/// Where a page goes in the central area `room` (inside the frame): the margin all round, at most
+/// its width wide and centred.
+fn page_bounds(page: Page, room: Rect, compact: bool) -> Rect {
+    let inner = room.shrink(page_margin(compact));
+    let width = inner.width().max(1.0).min(content_width(page));
+    Rect::from_min_size(pos2(inner.center().x - width / 2.0, inner.min.y), vec2(width, inner.height().max(1.0)))
 }
 /// A page comes in over this long, rising this far (from below when it is further down the rail
 /// than the page before, from above when further up).
@@ -2279,55 +2298,78 @@ impl LauncherApp {
     // ---- Frame layout ----------------------------------------------------------------------
 
     fn compact_header(&mut self, ui: &mut Ui) {
-        egui::Panel::top("compact_header").exact_size(64.0).resizable(false)
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6))).show(ui, |ui| {
-                let rect = ui.max_rect();
-                ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                // The profile control as wide as its name and rank want (a share of the window at
-                // least), in the room the name, the music's control and PLAY leave it.
-                let play = if self.page != Page::Play && self.detection.install().is_some() { 92.0 + 12.0 } else { 0.0 };
+        egui::Panel::top("compact_header").exact_size(COMPACT_HEADER).resizable(false).show_separator_line(false)
+            .frame(Frame::NONE).show(ui, |ui| {
+                let full = ui.max_rect();
+                ui.painter().add(metal::backdrop(ui.ctx(), full, BG_DEEP));
+                // The pipe along its foot meets the narrow rail's at a joint, as the full header's does.
+                let y = full.max.y - FRAME_PIPE_AT;
+                ui.painter().add(metal::pipe(pos2(full.min.x, y), pos2(full.max.x, y), FRAME_PIPE));
+                ui.painter().add(metal::joint(pos2(full.min.x + COMPACT_NAV_WIDTH - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0));
+                ta_ui::seasonal::trim(ui.painter(), full.min.x, full.max.x, y - FRAME_PIPE * 0.5, FRAME_PIPE, 3.0);
+                let band = Rect::from_min_max(full.min, pos2(full.max.x, y - FRAME_PIPE)).shrink2(vec2(space::M, 0.0));
+                let cy = band.center().y;
+                // Right to left, as in the full header: the profile control (as wide as its name and
+                // rank want, a share of the window at least), PLAY on every page but Play's own (whose
+                // banner has it), the music's control. The name at the left has what they leave.
+                let play = self.page != Page::Play && self.detection.install().is_some();
+                let (music_size, play_width) = (vec2(70.0, 30.0), 92.0);
                 let name = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0))).size().x;
-                let least = (rect.width() * 0.46).clamp(180.0, 250.0);
-                let room = rect.width() - (name + 70.0 + ui.spacing().item_spacing.x + 12.0) - play;
+                let least = (band.width() * 0.46).clamp(180.0, 250.0);
+                let room = band.width() - (COMPACT_EMBLEM + space::S + name + space::L) - (music_size.x + space::M) - if play { play_width + space::M } else { 0.0 };
                 let profile_width = self.profile_widget_width(ui).clamp(least, room.max(least));
-                let profile_rect = Rect::from_min_max(pos2(rect.max.x - profile_width, rect.min.y), rect.max);
+                let profile_rect = Rect::from_min_max(pos2(band.max.x - profile_width, cy - 26.0), pos2(band.max.x, cy + 26.0));
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
                 self.profile_widget(&mut profile);
-                // PLAY on every page but Play's own (whose banner has it), beside the profile.
-                let mut right = profile_rect.min.x - 12.0;
-                if self.page != Page::Play && self.detection.install().is_some() {
-                    let play = Rect::from_min_max(pos2(right - 92.0, rect.center().y - 17.0), pos2(right, rect.center().y + 17.0));
-                    let mut slot = ui.new_child(UiBuilder::new().max_rect(play).layout(Layout::left_to_right(Align::Center)));
+                let mut right = profile_rect.min.x - space::M;
+                if play {
+                    let at = Rect::from_min_max(pos2(right - play_width, cy - 17.0), pos2(right, cy + 17.0));
+                    let mut slot = ui.new_child(UiBuilder::new().max_rect(at).layout(Layout::left_to_right(Align::Center)));
                     let running = self.game_running();
-                    let button = slot.add_enabled(!running, widgets::ActionButton::primary("PLAY").size(play.width(), play.height()));
+                    let button = slot.add_enabled(!running, widgets::ActionButton::primary("PLAY").size(at.width(), at.height()));
                     if button.hover_tip(ta_ui::i18n::t("Start the game")).disabled_tip(ta_ui::i18n::t("The game is running")).clicked() {
                         self.actions.push(Action::Play);
                     }
-                    right = play.min.x - 12.0;
+                    right = at.min.x - space::M;
                 }
-                let left = Rect::from_min_max(rect.min, pos2(right, rect.max.y));
-                let ui = &mut ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::top_down(Align::Min)));
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.horizontal(|ui| {
-                    let title = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0)));
-                    let fits = title.size().x + 70.0 + ui.spacing().item_spacing.x <= ui.available_width();
-                    let title = if fits { title } else { widgets::galley(ui, RichText::new("TA").font(strong(16.0))) };
-                    // The website's link, as the full header's logo is: brass and underlined under
-                    // the pointer.
-                    let (rect, response) = ui.allocate_exact_size(title.size() + vec2(0.0, 4.0), egui::Sense::click());
-                    let hot = link_heat(ui, &response);
-                    let colour = TEXT_BRIGHT.lerp_to_gamma(AMBER_BRIGHT, hot);
-                    ui.painter().galley_with_override_text_color(rect.min, title.clone(), colour);
+                let music = Rect::from_min_max(pos2(right - music_size.x, cy - music_size.y / 2.0), pos2(right, cy + music_size.y / 2.0));
+                self.music_switch(ui, music);
+                // The emblem and the name, the website's link (brass under the pointer, as the full
+                // header's logo is), the page shown under the name (the rail of icons chooses). Short
+                // of room, the name shortens to TA, then the emblem goes.
+                let left = Rect::from_min_max(band.min, pos2(music.min.x - space::L, band.max.y));
+                let title = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0)));
+                let emblem_room = COMPACT_EMBLEM + space::S;
+                let (title, emblem) = if emblem_room + title.size().x <= left.width() {
+                    (title, true)
+                } else {
+                    let short = widgets::galley(ui, RichText::new("TA").font(strong(16.0)));
+                    let emblem = emblem_room + short.size().x <= left.width();
+                    (short, emblem)
+                };
+                let x = left.min.x + if emblem { emblem_room } else { 0.0 };
+                let page = widgets::wrapped_galley(ui, RichText::new(ta_ui::i18n::t(page_label(self.page))).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.6)), (left.max.x - x).max(1.0));
+                let top = cy - (title.size().y + 2.0 + page.size().y) / 2.0;
+                let emblem_rect = Rect::from_center_size(pos2(left.min.x + COMPACT_EMBLEM / 2.0, cy), vec2(COMPACT_EMBLEM, COMPACT_EMBLEM));
+                let words = Rect::from_min_size(pos2(x, top), title.size());
+                let logo_bounds = if emblem { emblem_rect.union(words) } else { words };
+                let logo = ui.interact(logo_bounds, ui.id().with("compact_logo"), egui::Sense::click());
+                let hot = link_heat(ui, &logo);
+                let painter = ui.painter();
+                if emblem {
                     if hot > 0.0 {
-                        ui.painter().hline(rect.min.x..=rect.min.x + title.size().x, rect.min.y + title.size().y + 1.0, egui::Stroke::new(1.0, AMBER.gamma_multiply(hot)));
+                        widgets::soft_glow(painter, emblem_rect.center(), 12.0, 24.0, AMBER.gamma_multiply(0.22 * hot));
                     }
-                    widgets::focus_ring(ui, &response, rect.expand(2.0));
-                    self.website_link(response);
-                    let (music, _) = ui.allocate_exact_size(vec2(70.0, 30.0), egui::Sense::hover());
-                    self.music_switch(ui, music);
-                });
-                // (The page shown: the rail of icons chooses.)
-                ui.add(egui::Label::new(RichText::new(ta_ui::i18n::t(page_label(self.page))).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.6))).truncate());
+                    widgets::paint_emblem(painter, emblem_rect);
+                    ta_ui::seasonal::logo(painter, emblem_rect);
+                }
+                painter.galley_with_override_text_color(words.min, title.clone(), TEXT_BRIGHT.lerp_to_gamma(AMBER_BRIGHT, hot));
+                if hot > 0.0 {
+                    painter.hline(words.x_range(), words.max.y + 1.0, egui::Stroke::new(1.0, AMBER.gamma_multiply(hot)));
+                }
+                painter.galley(pos2(x, words.max.y + 2.0), page, AMBER);
+                widgets::focus_ring(ui, &logo, logo_bounds.expand(2.0));
+                self.website_link(logo);
             });
     }
 
@@ -2342,9 +2384,10 @@ impl LauncherApp {
             .show(ui, |ui| {
                 let rect = ui.max_rect();
                 ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                let x = rect.max.x - 2.0;
-                ui.painter().vline(x, rect.y_range(), egui::Stroke::new(1.0, LINE));
-                let inside = Rect::from_min_max(rect.min, pos2(rect.max.x - 4.0, rect.max.y));
+                // The steel pipe down its edge, as the full rail's (the header and the footer joint it).
+                let x = rect.max.x - FRAME_PIPE_AT;
+                ui.painter().add(metal::pipe(pos2(x, rect.min.y), pos2(x, rect.max.y), FRAME_PIPE));
+                let inside = Rect::from_min_max(rect.min, pos2(rect.max.x - 2.0 * FRAME_PIPE_AT - 2.0, rect.max.y));
                 // Items as tall as the window leaves room for, 44 points at most: every page in
                 // reach, whatever the interface's scale. Short of 30, the gaps between the groups and
                 // over them go first, and the items shrink to 20 (twice that in pixels at 200%);
@@ -2755,7 +2798,7 @@ impl LauncherApp {
                 SaveStatus::Failed(_) => '×', SaveStatus::Saved(_) if self.store.load_error.is_none() => '✓',
                 SaveStatus::Unchanged | SaveStatus::Saved(_) if self.store.load_error.is_some() => '!', _ => '●',
             };
-            let response = widgets::status_label(ui, &t(label), color, mark);
+            let response = widgets::status_label(ui, t(label), color, mark);
             if let SaveStatus::Failed(error) = &self.store.status {
                 response.hover_tip(error);
                 if ui.link(t("Retry")).clicked() { self.push(Action::RetrySave); }
@@ -2783,7 +2826,8 @@ impl LauncherApp {
                 ui.painter().add(metal::pipe(pos2(rect.min.x, y), pos2(rect.max.x, y), FRAME_PIPE));
                 // (The footer's words sit just under its pipe: nothing may hang down to them.)
                 ta_ui::seasonal::trim(ui.painter(), rect.min.x, rect.max.x, y - FRAME_PIPE * 0.5, FRAME_PIPE, 2.0);
-                if !compact { ui.painter().add(metal::joint(pos2(rect.min.x + NAV_WIDTH - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0)); }
+                let rail = if compact { COMPACT_NAV_WIDTH } else { NAV_WIDTH };
+                ui.painter().add(metal::joint(pos2(rect.min.x + rail - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0));
                 if narrow {
                     self.save_status_ui(ui);
                     if chips { ui.horizontal(|ui| self.activity_chips(ui)); }
@@ -3008,9 +3052,7 @@ impl LauncherApp {
             // (Faint at once, never a blank frame between two pages.)
             let eased = 0.2 + 0.8 * eased;
             if matches!(self.page, Page::Skins | Page::Maps | Page::Mods | Page::Profile) {
-                let margin = if compact { 12.0 } else { 28.0 };
-                let width = (rect.width() - 2.0 * margin).max(1.0).min(content_width(self.page));
-                let bounds = Rect::from_min_size(pos2(rect.center().x - width / 2.0, rect.min.y + margin), vec2(width, (rect.height() - 2.0 * margin).max(1.0)));
+                let bounds = page_bounds(self.page, rect, compact);
                 let mut page = ui.new_child(UiBuilder::new().max_rect(bounds).layout(Layout::top_down(Align::Min)));
                 page.set_clip_rect(page.clip_rect().intersect(bounds));
                 page.multiply_opacity(eased);
@@ -3019,7 +3061,9 @@ impl LauncherApp {
                 // let the whole page scroll instead of clipping them out forever.
                 let page_id = self.page;
                 let offset = self.capture_scroll;
-                const MIN_LIBRARY_HEIGHT: f32 = 520.0;
+                // (528: a window under 704 points tall at the default scale, the page's margins
+                // counted.)
+                const MIN_LIBRARY_HEIGHT: f32 = 528.0;
                 // (The Profile page then runs on at its own height, its tabs' lists in the page's
                 // scroll rather than in short scrolls of their own.)
                 let natural = page_id == Page::Profile && bounds.height() < MIN_LIBRARY_HEIGHT;
@@ -3044,7 +3088,7 @@ impl LauncherApp {
                 } else {
                     page.with_visual_transform(entrance, |ui| draw(ui));
                 }
-                self.paint_notice(ui, rect);
+                self.paint_notice(ui);
                 self.paint_launch(ui, rect);
                 return;
             }
@@ -3055,11 +3099,11 @@ impl LauncherApp {
                 scroll_area = scroll_area.vertical_scroll_offset(offset);
             }
             ta_ui::scroll::show(ui, scroll_area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
-                // A centred column, 28 pt from the edges, at most the page's width wide.
+                // A centred column, the page's margin from the frame, at most the page's width wide.
                 let width = ui.available_width();
-                let margin = if compact { 12.0 } else { 28.0 };
+                let margin = page_margin(compact);
                 let column = (width - 2.0 * margin).clamp(200.0, content_width(self.page));
-                ui.add_space(if compact { 12.0 } else { 26.0 });
+                ui.add_space(margin);
                 ui.horizontal(|ui| {
                     ui.add_space(((width - column) / 2.0).max(0.0));
                     ui.vertical(|ui| {
@@ -3077,9 +3121,9 @@ impl LauncherApp {
                         });
                     });
                 });
-                ui.add_space(if compact { 12.0 } else { 30.0 });
+                ui.add_space(margin);
             });
-            self.paint_notice(ui, rect);
+            self.paint_notice(ui);
             self.paint_launch(ui, rect);
         });
     }
@@ -3125,8 +3169,8 @@ impl LauncherApp {
             // (The scan: across the band in a second, its afterglow behind it.)
             let x = band.min.x + band.width() * ((t - 0.15) / 1.1).clamp(0.0, 1.0);
             let trail = Rect::from_min_max(pos2(x - 180.0, band.min.y), pos2(x, band.max.y));
-            painter.add(metal::hgrad(trail, Color32::from_rgba_unmultiplied(120, 214, 92, 0), Color32::from_rgba_unmultiplied(120, 214, 92, (30.0 * fade) as u8)));
-            painter.vline(x, band.y_range(), egui::Stroke::new(1.5, Color32::from_rgba_unmultiplied(120, 214, 92, (110.0 * fade) as u8)));
+            painter.add(metal::hgrad(trail, Color32::TRANSPARENT, GREEN.gamma_multiply(0.12 * fade)));
+            painter.vline(x, band.y_range(), egui::Stroke::new(1.5, GREEN.gamma_multiply(0.43 * fade)));
         }
         let emblem = 64.0;
         let left = c.x - (emblem + 22.0 + words.x) / 2.0;
@@ -3147,11 +3191,14 @@ impl LauncherApp {
         ta_ui::progress::paint(&progress_ui, bar, None, true);
     }
 
-    /// The notices at the foot of the page: the first given, and while those shown are errors
+    /// The notices at the foot of the window: the first given, and while those shown are errors
     /// (which stay until they are dismissed) the next as well, over them: a notice given after an
-    /// error is not held back behind it. Each is told to screen readers as it comes (a live
+    /// error is not held back behind it. They stand over the footer's right end, where the status
+    /// line says less than they do, rather than over the page: one line of notice covers the page
+    /// by a few points, where it hid its last row before (each in a layer of its own, above the
+    /// page and the frame, under the dialogs). Each is told to screen readers as it comes (a live
     /// region; an error, an alert).
-    fn paint_notice(&mut self, ui: &mut Ui, area: Rect) {
+    fn paint_notice(&mut self, ui: &mut Ui) {
         if self.notice.is_none() && self.notices.is_empty() {
             return;
         }
@@ -3182,11 +3229,11 @@ impl LauncherApp {
         }
         let shown = notices_shown(&list);
         let waiting = list.len() - shown;
-        let width = (area.width() - 2.0 * space::L).min(600.0);
-        // (Each over the one before it.)
-        let mut room = area.shrink(space::L);
+        let screen = ui.ctx().content_rect();
+        let (width, mut room) = notice_room(screen);
         let mut dismissed = None;
         let mut asked = Vec::new();
+        let ctx = ui.ctx().clone();
         for (index, notice) in list.iter_mut().enumerate().take(shown) {
             let age = now - notice.since.unwrap_or(now);
             // (It slides in from the right.)
@@ -3207,45 +3254,56 @@ impl LauncherApp {
             let rect = Align2::RIGHT_BOTTOM.align_size_within_rect(size, room).translate(vec2(slide.powi(2) * (size.x + 40.0), 0.0));
             room.max.y = rect.min.y - space::S;
             let colour = notice.color;
-            let painter = ui.painter().clone();
-            painter.add(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(rect, CornerRadius::same(3)));
-            painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL_HI, 0.0));
-            painter.add(metal::lamp(pos2(rect.min.x + 24.0, rect.center().y), 4.5, colour, 1.0));
-            painter.galley(pos2(rect.min.x + 40.0, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
-            if let Some(more) = &more {
-                painter.text(pos2(rect.max.x - 44.0, rect.center().y), Align2::RIGHT_CENTER, more, strong(10.5), STEEL);
-            }
-            // Its button (SHOW, ROLL BACK...): what it asks for is done, and the notice goes.
-            if let (Some(width), Some((label, action))) = (button, &notice.action) {
-                let x = rect.max.x - 44.0 - if more.is_some() { 64.0 } else { 0.0 };
-                let at = Rect::from_min_max(pos2(x - width, rect.center().y - 14.0), pos2(x, rect.center().y + 14.0));
-                let pressed = ui.scope_builder(egui::UiBuilder::new().max_rect(at).id_salt(("launcher_notice_action", notice.text.as_str())), |ui| {
-                    ui.add(widgets::ActionButton::secondary(label).height(28.0)).clicked()
-                }).inner;
-                if pressed {
-                    asked.push(action.clone());
-                    dismissed = Some(index);
-                }
-            }
-            // Painted words are nothing to a screen reader: each notice is a node of its own, by
-            // its words (moving up or down the pile, it is not told again), a live region.
-            ui.ctx().accesskit_node_builder(egui::Id::new(("launcher_notice", notice.text.as_str())), |node| {
-                node.set_role(if error { egui::accesskit::Role::Alert } else { egui::accesskit::Role::Status });
-                node.set_label(notice.text.as_str());
-                node.set_live(if error { egui::accesskit::Live::Assertive } else { egui::accesskit::Live::Polite });
-                node.set_live_atomic();
-                node.set_bounds(egui::accesskit::Rect { x0: rect.min.x as f64, y0: rect.min.y as f64, x1: rect.max.x as f64, y1: rect.max.y as f64 });
-            });
-            // Its close button; the pointer over it holds it (an error stays anyway).
-            let close = Rect::from_center_size(pos2(rect.max.x - 22.0, rect.center().y), vec2(26.0, 26.0));
-            let closed = ui.scope_builder(egui::UiBuilder::new().max_rect(close).id_salt(("launcher_notice_close", notice.text.as_str())), |ui| {
-                widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(ta_ui::i18n::t("Dismiss")).clicked()
-            }).inner;
-            if closed {
+            // (Its own layer, as big as it is: what is beside it on the page stays in reach.)
+            let mut gone = false;
+            egui::Area::new(egui::Id::new(("launcher_notice_layer", notice.text.as_str())))
+                .order(egui::Order::Middle).fixed_pos(rect.min).constrain(false)
+                .show(&ctx, |ui| {
+                    ui.set_clip_rect(screen);
+                    ui.allocate_space(rect.size());
+                    let painter = ui.painter().clone();
+                    painter.add(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(rect, CornerRadius::same(3)));
+                    painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL_HI, 0.0));
+                    painter.add(metal::lamp(pos2(rect.min.x + 24.0, rect.center().y), 4.5, colour, 1.0));
+                    painter.galley(pos2(rect.min.x + 40.0, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
+                    if let Some(more) = &more {
+                        painter.text(pos2(rect.max.x - 44.0, rect.center().y), Align2::RIGHT_CENTER, more, strong(10.5), STEEL);
+                    }
+                    // Its button (SHOW, ROLL BACK...): what it asks for is done, and the notice goes.
+                    if let (Some(width), Some((label, action))) = (button, &notice.action) {
+                        let x = rect.max.x - 44.0 - if more.is_some() { 64.0 } else { 0.0 };
+                        let at = Rect::from_min_max(pos2(x - width, rect.center().y - 14.0), pos2(x, rect.center().y + 14.0));
+                        let pressed = ui.scope_builder(egui::UiBuilder::new().max_rect(at).id_salt(("launcher_notice_action", notice.text.as_str())), |ui| {
+                            ui.add(widgets::ActionButton::secondary(label).height(28.0)).clicked()
+                        }).inner;
+                        if pressed {
+                            asked.push(action.clone());
+                            gone = true;
+                        }
+                    }
+                    // Painted words are nothing to a screen reader: each notice is a node of its own,
+                    // by its words (moving up or down the pile, it is not told again), a live region.
+                    ui.ctx().accesskit_node_builder(egui::Id::new(("launcher_notice", notice.text.as_str())), |node| {
+                        node.set_role(if error { egui::accesskit::Role::Alert } else { egui::accesskit::Role::Status });
+                        node.set_label(notice.text.as_str());
+                        node.set_live(if error { egui::accesskit::Live::Assertive } else { egui::accesskit::Live::Polite });
+                        node.set_live_atomic();
+                        node.set_bounds(egui::accesskit::Rect { x0: rect.min.x as f64, y0: rect.min.y as f64, x1: rect.max.x as f64, y1: rect.max.y as f64 });
+                    });
+                    // Its close button; the pointer over it holds it (an error stays anyway).
+                    let close = Rect::from_center_size(pos2(rect.max.x - 22.0, rect.center().y), vec2(26.0, 26.0));
+                    let closed = ui.scope_builder(egui::UiBuilder::new().max_rect(close).id_salt(("launcher_notice_close", notice.text.as_str())), |ui| {
+                        widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(ta_ui::i18n::t("Dismiss")).clicked()
+                    }).inner;
+                    if closed {
+                        gone = true;
+                    } else if !gone && !error && ui.rect_contains_pointer(rect) {
+                        notice.since = Some(now - age.min(NOTICE_TIME * 0.5));
+                        ui.ctx().request_repaint_after(Duration::from_millis(250));
+                    }
+                });
+            if gone {
                 dismissed = Some(index);
-            } else if dismissed != Some(index) && !error && ui.rect_contains_pointer(rect) {
-                notice.since = Some(now - age.min(NOTICE_TIME * 0.5));
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
             }
         }
         if let Some(index) = dismissed {
@@ -3257,6 +3315,15 @@ impl LauncherApp {
         self.notices = list.collect();
         self.actions.extend(asked);
     }
+}
+
+/// The notices' width at most and the room they stack up in (from its foot) in a window `screen`:
+/// over the footer's right end, a little in from the window's edge and above its foot, so the
+/// footer's status and chips at its left stay in sight in a small window.
+fn notice_room(screen: Rect) -> (f32, Rect) {
+    let width = (screen.width() * 0.55).clamp(1.0, 560.0);
+    let room = Rect::from_min_max(pos2(screen.min.x + space::L, screen.min.y + space::L), pos2(screen.max.x - space::L, screen.max.y - space::S));
+    (width, room)
 }
 
 /// How many notices show at once, at most: the errors held (until dismissed) and the notice
@@ -5254,6 +5321,48 @@ name = \"{}\"
         assert_eq!(told("Later"), Some((Role::Status, Some(Live::Polite), true)), "the notice over it, as a status");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Every page has the same room round it on every side (XL; M in a small window); the
+    /// libraries take all the width there is, the pages of cards a column that fills a 1920-point
+    /// window, the settings' form a narrower one, each centred.
+    #[test]
+    fn pages_sit_in_the_frame_by_one_rule() {
+        for (size, compact) in [(vec2(940.0, 600.0), true), (vec2(1120.0, 720.0), false), (vec2(1920.0, 1080.0), false), (vec2(2560.0, 1440.0), false)] {
+            assert_eq!(compact_layout(size), compact, "{size:?}");
+            // The room inside the frame: the rail at the left, the header over it, the footer under.
+            let (rail, header) = if compact { (COMPACT_NAV_WIDTH, COMPACT_HEADER) } else { (NAV_WIDTH, 84.0) };
+            let room = Rect::from_min_max(pos2(rail, header), pos2(size.x, size.y - 44.0));
+            let margin = page_margin(compact);
+            for page in PAGES {
+                let bounds = page_bounds(page, room, compact);
+                assert_eq!((bounds.min.y - room.min.y, room.max.y - bounds.max.y), (margin, margin), "{page:?} at {size:?}: above and below");
+                let (left, right) = (bounds.min.x - room.min.x, room.max.x - bounds.max.x);
+                assert!((left - right).abs() < 0.01 && left >= margin - 0.01, "{page:?} at {size:?}: centred, {left} and {right}");
+                if matches!(page, Page::Mods | Page::Maps | Page::Skins) {
+                    assert!((left - margin).abs() < 0.01, "{page:?} at {size:?}: a library takes all the width");
+                }
+            }
+        }
+        // In a 1920-point window the pages of cards leave no bands to speak of; the form keeps its
+        // measure.
+        let room = Rect::from_min_max(pos2(NAV_WIDTH, 84.0), pos2(1920.0, 1036.0));
+        assert!(page_bounds(Page::Play, room, false).width() >= room.width() - 2.0 * space::XL - 80.0);
+        assert_eq!(page_bounds(Page::Settings, room, false).width(), 1280.0);
+    }
+
+    /// The notices keep to the footer's right end, inside the window and just over its foot, never
+    /// wider than a little over half of it: the footer's F1, status and chips stay in sight.
+    #[test]
+    fn notices_stand_over_the_footers_right_end() {
+        for size in [vec2(940.0, 600.0), vec2(1120.0, 720.0), vec2(2560.0, 1440.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let (width, room) = notice_room(screen);
+            assert!(screen.contains_rect(room), "{size:?}");
+            assert!(width <= size.x * 0.55 + 0.01 && width <= 560.0, "{size:?}: {width}");
+            assert_eq!(screen.max.y - room.max.y, space::S, "{size:?}: their foot just over the window's");
+            assert!(room.max.x - width >= size.x * 0.4, "{size:?}: the footer's left end in sight");
+        }
     }
 
     #[test]
