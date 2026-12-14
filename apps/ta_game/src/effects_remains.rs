@@ -24,7 +24,7 @@ use ta_formats::anims::Clip;
 use ta_render::{DrawInstance, ModelId, ParticleBurst as Burst, ParticleKind as Kind};
 use ta_sim::{Locomotion, Sim};
 
-use super::particles::Blast;
+use super::particles::{Blast, Strike};
 use super::{Burning, EffectSound, Effects, Particle, Scorch};
 use crate::scene::Remnant;
 
@@ -469,7 +469,7 @@ impl Effects {
         if let Some(&a) = self.generic_blasts.get(key) {
             self.blast_anim(a, p + Vec3::Y * 6.0, 20.0, if big { 1.6 } else { 1.0 }, 1.1, now);
         }
-        self.blast_particles(p, if big { 70.0 } else { 40.0 }, p.y, water, Blast::Death);
+        self.blast_particles(p, if big { 70.0 } else { 40.0 }, p.y, water, Blast::Death, Strike::default());
         self.light(p + Vec3::Y * 20.0, now, 0.6, if big { 240.0 } else { 150.0 }, [2.0, 0.85, 0.22]);
         self.heat(p, now, 1.6, if big { 110.0 } else { 60.0 }, 0.7);
         if !water {
@@ -533,7 +533,7 @@ impl Effects {
             self.blast_anim(a, p.pos, 24.0, p.size / 45.0 + 0.2, 0.85, now);
         }
         let ground = height_at(sim, p.pos);
-        self.blast_particles(p.pos, p.size, ground, false, Blast::Shell);
+        self.blast_particles(p.pos, p.size, ground, false, Blast::Shell, Strike::default());
         self.light(p.pos + Vec3::Y * 10.0, now, 0.3, p.size * 5.0, [1.6, 0.7, 0.2]);
         self.dark_puff(p.pos, Vec3::new(0.0, 14.0, 0.0), now, 2.6, p.size, p.size * 2.5, 0.5);
         if self.rand() < 0.5 {

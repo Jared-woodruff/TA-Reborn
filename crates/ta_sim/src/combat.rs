@@ -194,8 +194,9 @@ impl UnitGrid {
     }
 }
 
-/// Collision sphere of a unit: centre and radius.
-fn hit_sphere(u: &Unit, sim: &Sim) -> (FxVec3, Fx) {
+/// Collision sphere of a unit: centre and radius. (Public for the client's effects: a hit's
+/// sparks stream out of the far side of what it struck. Read only, as every caller does.)
+pub fn hit_sphere(u: &Unit, sim: &Sim) -> (FxVec3, Fx) {
     let t = sim.types.get(u.type_id);
     let h = t.model.height.max(Fx::from_int(8));
     let r = t.collision_radius();

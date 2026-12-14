@@ -1122,6 +1122,10 @@ pub struct Graphics {
     /// not part of the graphics levels (a matter of taste: those levels have it as their effects
     /// allow).
     pub ground_life: bool,
+    /// A hit throws its sparks on along the way its shot was flying, out of the far side of what
+    /// it struck, so a burst shows where it came from (off: every blast sprays its sparks every
+    /// way, as before). Not part of the graphics levels: a matter of taste.
+    pub directional_impacts: bool,
     /// The frame rate, and a frame's milliseconds, in a corner of the battlefield.
     pub show_frame_rate: bool,
     /// The game has fitted the level's render scale to its screen and graphics once
@@ -1240,6 +1244,7 @@ impl Default for Graphics {
             gpu_ray_tracing: false,
             intro_room: true,
             ground_life: true,
+            directional_impacts: true,
             show_frame_rate: false,
             scale_fitted: false,
             set_up: false,
@@ -2752,29 +2757,30 @@ mod tests {
     }
 
     /// The switches added for what used to be fixed keep it as it was in files from before them
-    /// (icons, shake, the ground in the wind and units' replies on; no frame rate in the corner),
-    /// and the player's choices round-trip.
+    /// (icons, shake, the ground in the wind, directional impacts and units' replies on; no frame
+    /// rate in the corner), and the player's choices round-trip.
     #[test]
     fn new_switches_keep_what_older_files_had() {
         for older in ["", "[gameplay]\nreduced_motion = true\n", "[graphics]\npreset = \"Low\"\n[audio]\nvoice = 0.5\n"] {
             let config: Config = toml::from_str(older).unwrap();
             assert!(config.gameplay.strategic_icons && config.gameplay.screen_shake, "{older:?}");
-            assert!(config.graphics.ground_life && !config.graphics.show_frame_rate, "{older:?}");
+            assert!(config.graphics.ground_life && config.graphics.directional_impacts && !config.graphics.show_frame_rate, "{older:?}");
             assert!(config.audio.unit_replies, "{older:?}");
         }
         let mut config = Config::default();
         config.gameplay.strategic_icons = false;
         config.gameplay.screen_shake = false;
         config.graphics.ground_life = false;
+        config.graphics.directional_impacts = false;
         config.graphics.show_frame_rate = true;
         config.audio.unit_replies = false;
         let back: Config = toml::from_str(&toml::to_string_pretty(&config).unwrap()).unwrap();
         assert_eq!(back, config);
-        // The graphics levels leave the two of them alone (a matter of taste, not of the card).
+        // The graphics levels leave them alone (a matter of taste, not of the card).
         for level in Preset::LEVELS {
             let mut g = config.graphics.clone();
             level.apply(&mut g);
-            assert!(!g.ground_life && g.show_frame_rate);
+            assert!(!g.ground_life && !g.directional_impacts && g.show_frame_rate);
             assert_eq!(g.matching_preset(), level);
         }
     }

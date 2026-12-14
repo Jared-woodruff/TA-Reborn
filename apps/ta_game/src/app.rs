@@ -7107,6 +7107,9 @@ impl State {
         self.game.effects.eye = self.game.effects.modern.then(|| self.camera.eye());
         self.game.effects.focus = self.game.effects.modern.then(|| Vec2::new(self.camera.focus.x, self.camera.focus.z));
         self.game.effects.reduced_flashes = self.settings.gameplay.reduced_flashes;
+        // (A matter of taste, outside the graphics levels: the benchmark has it, so that a player
+        // who turned it off scores as everyone does.)
+        self.game.effects.directional_impacts = self.settings.graphics.directional_impacts || crate::benchmark::running();
         self.game.scene.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // Burning 3D trees burn in their crowns (last frame's, see `FeatureView::flames`).
         self.game.effects.tree_flames.clone_from(self.game.features.flames());

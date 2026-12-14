@@ -1184,6 +1184,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     setting_row(ui, rows, "EFFECTS", "Explosions, smoke, debris and particles in big battles, tread marks", "particles explosions debris smoke quality", |ui| {
         widgets::segmented_fill(ui, &mut g.effects, &QUALITY);
     });
+    toggle_row(ui, rows, "DIRECTIONAL IMPACTS", "A hit's sparks fly on the way the shot was going, so you can see where it came from; off, they spray every way", "impacts hits sparks shots direction explosions pierce combat", &mut g.directional_impacts);
     setting_row(ui, rows, "WATER REFLECTIONS", "Shores, units, ships and explosions mirrored in the sea; Full is sharper and costs more", "sea mirror reflection", |ui| {
         widgets::segmented_fill(ui, &mut g.water_reflections, &[(Reflections::Off, "OFF"), (Reflections::Half, "HALF"), (Reflections::Full, "FULL")]);
     });

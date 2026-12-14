@@ -4,7 +4,7 @@
 //! Everything here is client-side eye candy driven by simulation events and projectile
 //! state; it never feeds back into the deterministic simulation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use glam::{Mat4, Quat, Vec3};
 use ta_data::RenderType;
@@ -319,7 +319,7 @@ mod remains;
 mod teleport;
 pub use remains::Death;
 
-use particles::Blast;
+use particles::{Blast, Strike};
 
 /// A sound an effect wants played: TA's `name` where it is, at `volume`; or, of a unit (`unit`:
 /// its type and the key: a wreck crashing, sinking, a building coming down), that unit's own
@@ -370,12 +370,16 @@ pub struct Effects {
     /// The perspective camera draws the battle (its effects in 3D: fireballs and spray in place
     /// of TA's painted blasts and splashes); the classic camera keeps TA's.
     pub modern: bool,
+    /// Hits throw their sparks on along the way the shot flew, out of the far side of what they
+    /// struck (`effects_particles.rs`, `Strike`): the GRAPHICS page's DIRECTIONAL IMPACTS. Off,
+    /// every blast sprays its sparks every way, as before.
+    pub directional_impacts: bool,
     active: Vec<Anim>,
     particles: Vec<Particle>,
     /// Blasts of projectiles that met what they hit partway through a tick, each with the
-    /// moment (game seconds) the projectile drawn gets there: they go off then (with the way the
-    /// shot was flying, where known: a mod's hit effect plays back along it).
-    due_blasts: Vec<(f32, SimEvent, Vec3)>,
+    /// moment (game seconds) the projectile drawn gets there: they go off then (with how the shot
+    /// struck, where known: a mod's hit effect plays back along its way, the sparks on along it).
+    due_blasts: Vec<(f32, SimEvent, Strike)>,
     trail_timer: HashMap<u32, f32>,
     rng: u32,
     pub additive: Vec<SpriteInstance>,
@@ -466,6 +470,10 @@ pub struct Effects {
     volley: Option<(Vec3, f32, f32)>,
     /// The shields' looks (`shields.rs`): their hits' ripples, their collapses and comings up.
     pub shields: crate::shields::ShieldFx,
+    /// Recent shots and the way they fly (when, weapon, direction, target), the last 96 kept a
+    /// moment with directional impacts on: a hit's blast whose spent shot is not found throws its
+    /// sparks on along the way the firing nearest it flew.
+    recent_shots: VecDeque<(f32, usize, Vec3, Vec3)>,
 }
 
 impl Effects {
@@ -698,6 +706,7 @@ impl Effects {
             flake,
             smoke,
             modern: false,
+            directional_impacts: true,
             active: Vec::new(),
             particles: Vec::new(),
             due_blasts: Vec::new(),
@@ -743,6 +752,7 @@ impl Effects {
             lava_world: false,
             remains: Vec::new(),
             shields: Default::default(),
+            recent_shots: VecDeque::new(),
             posed: Default::default(),
             clip_scratch: Default::default(),
             pops: Vec::new(),
@@ -1248,7 +1258,7 @@ impl Effects {
                         if let Some(&a) = self.generic_blasts.get("fx/explode2") {
                             self.blast_anim(a, contact, 22.0, 0.7, 2.2, now);
                         }
-                        self.blast_particles(contact, 14.0, contact.y, false, Blast::Shell);
+                        self.blast_particles(contact, 14.0, contact.y, false, Blast::Shell, Strike::default());
                         d.landed = Some(now - 2.0);
                     } else if d.vel.y > -90.0 {
                         d.landed = Some(now);
@@ -1317,6 +1327,23 @@ impl Effects {
         self.debris = debris;
     }
 
+    /// The way a recent shot of `weapon` was flying where it hit `pos`, for a hit whose spent shot
+    /// is not found: the firing whose target was nearest it. None where no recent firing of that
+    /// weapon reached near `pos`.
+    fn shot_direction(&self, weapon: usize, pos: Vec3, now: f32) -> Option<Vec3> {
+        let mut best: Option<(f32, Vec3)> = None;
+        for &(t, w, dir, target) in self.recent_shots.iter().rev() {
+            if w != weapon || now - t > 1.5 {
+                continue;
+            }
+            let d = target.distance(pos);
+            if d < 300.0 && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, dir));
+            }
+        }
+        best.map(|(_, dir)| dir)
+    }
+
     /// Reacts to simulation events.
     pub fn on_event(&mut self, e: &SimEvent, sim: &Sim, now: f32) {
         // (The shields' hits, collapses and comings up: `shields.rs`.)
@@ -1324,27 +1351,45 @@ impl Effects {
         // A projectile's blast goes off as the projectile drawn gets to where it hit: the world
         // is drawn a tick behind the game (between the last tick and this one), and the
         // projectile `when` of the way through this tick's flight.
-        // (The way a shot was flying as it hit, for a mod's hit effect: known now, from the
-        // simulation's shots spent this tick.)
-        let along = match e {
-            SimEvent::Explosion { weapon, pos, .. } if self.mods.weapon(*weapon).hit.is_some() => self.hit_direction(sim, *weapon, Vec3::from_array(pos.to_f32())).unwrap_or(Vec3::ZERO),
-            _ => Vec3::ZERO,
+        // (How a shot struck, for its blast: with directional impacts, or for a mod's own hit
+        // effect, which plays back along its way.)
+        let strike = match e {
+            SimEvent::Explosion { weapon, pos, .. } if self.directional_impacts || self.mods.weapon(*weapon).hit.is_some() => self.strike(sim, *weapon, Vec3::from_array(pos.to_f32()), now),
+            _ => Strike::default(),
         };
         if let SimEvent::Explosion { when, .. } = e
             && *when > ta_sim::Fx::ZERO
         {
-            self.due_blasts.push((now + when.to_f32() / 30.0, e.clone(), along));
+            self.due_blasts.push((now + when.to_f32() / 30.0, e.clone(), strike));
             return;
         }
         if let SimEvent::FeatureDestroyed { index, .. } = e {
             self.forget_posed_wreck(*index);
         }
-        self.happened(e, sim, now, along);
+        self.happened(e, sim, now, strike);
     }
 
-    /// An event's effects, `now` its moment; `along`, for a shot's blast, the way it was flying
-    /// (zero where not known).
-    fn happened(&mut self, e: &SimEvent, sim: &Sim, now: f32, along: Vec3) {
+    /// How a shot of `weapon` that blew up at `p` struck: the way its spent shot was flying, and
+    /// where it left the unit it was sent at if it struck it there (its sparks come out on that
+    /// side); else, with directional impacts, the way a recent firing of that weapon flew at what
+    /// is nearest it.
+    fn strike(&self, sim: &Sim, weapon: usize, p: Vec3, now: f32) -> Strike {
+        match self.hit_direction(sim, weapon, p) {
+            Some((along, unit)) => {
+                let through = unit.and_then(|id| sim.unit(id)).map_or(0.0, |u| {
+                    let (centre, radius) = ta_sim::combat::hit_sphere(u, sim);
+                    particles::through_sphere(p, along, Vec3::from_array(centre.to_f32()), radius.to_f32())
+                });
+                Strike { along, through }
+            }
+            None if self.directional_impacts => Strike { along: self.shot_direction(weapon, p, now).unwrap_or(Vec3::ZERO), through: 0.0 },
+            None => Strike::default(),
+        }
+    }
+
+    /// An event's effects, `now` its moment; `strike`, for a shot's blast, how it struck (none
+    /// where not known).
+    fn happened(&mut self, e: &SimEvent, sim: &Sim, now: f32, strike: Strike) {
         if let (Some(player), Some(pos)) = (self.viewer, event_position(e, sim)) && !sim.in_sight(player, pos) && !ours(e, sim, player) {
             return;
         }
@@ -1367,7 +1412,7 @@ impl Effects {
                 // (A mod's own effect for the hit, in place of Reborn's sparks, flames, grit, smoke
                 // and flash for the weapon's kind: the light, the scorch, a big blast's shockwave
                 // and the shake stay.)
-                let own_hit = self.mod_hit(sim, *weapon, p, *water, along, now);
+                let own_hit = self.mod_hit(sim, *weapon, p, *water, strike.along, now);
                 // Light flash, sparks and lingering smoke scale with the blast.
                 // (A battle sets off a dozen at once, over pale sand as often as not: kept small,
                 // brief and below white, the flashes and the light they cast mark each blast
@@ -1429,7 +1474,7 @@ impl Effects {
                     _ => Blast::Shell,
                 };
                 if !own_hit {
-                    self.blast_particles(p, radius, ground, *water, blast);
+                    self.blast_particles(p, radius, ground, *water, blast, if self.directional_impacts { strike } else { Strike::default() });
                 }
                 if !water && !emp && !own_hit {
                     let n = if big { 8 } else { 2 };
@@ -1445,7 +1490,7 @@ impl Effects {
                 let p = Vec3::from_array(pos.to_f32());
                 let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
                 let sea = sim.world.sea_level.to_f32();
-                self.blast_particles(p, if *big { 90.0 } else { 40.0 }, ground, ground < sea - 2.0 && p.y < sea + 6.0, Blast::Death);
+                self.blast_particles(p, if *big { 90.0 } else { 40.0 }, ground, ground < sea - 2.0 && p.y < sea + 6.0, Blast::Death, Strike::default());
                 // (Its wreck's fire, if `unit_died` lit one already, burns as long as this.)
                 match self.burning.iter_mut().find(|b| b.pos.distance(p) < 8.0 && (now - b.start).abs() < 1.0) {
                     Some(b) => {
@@ -1471,6 +1516,16 @@ impl Effects {
             SimEvent::WeaponFired { weapon, pos, target, .. } => {
                 let w = &sim.weapon_types.types[*weapon];
                 let p = Vec3::from_array(pos.to_f32());
+                // (The way it flies, for a hit's blast to throw its sparks on along, as if it
+                // passed through: kept a moment, matched by weapon and by target nearest the hit.)
+                if self.directional_impacts {
+                    let tgt = Vec3::from_array(target.to_f32());
+                    let dir = (tgt - p).normalize_or(Vec3::Z);
+                    if self.recent_shots.len() == 96 {
+                        self.recent_shots.pop_front();
+                    }
+                    self.recent_shots.push_back((now, *weapon, dir, tgt));
+                }
                 // A stun round its unit as it fires (`paralyzeonfire`: the Chrono Dampener's pulse).
                 if let Some(stun) = w.stun.filter(|s| s.on_fire) {
                     self.emp_pulse(p, stun.radius.unwrap_or(w.aoe_radius).to_f32().max(24.0), now);
@@ -1558,8 +1613,8 @@ impl Effects {
         if self.due_blasts.iter().any(|(at, _, _)| *at <= now) {
             let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due_blasts).into_iter().partition(|(at, _, _)| *at <= now);
             self.due_blasts = later;
-            for (at, e, along) in due {
-                self.happened(&e, sim, at, along);
+            for (at, e, strike) in due {
+                self.happened(&e, sim, at, strike);
             }
         }
         self.additive.clear();
