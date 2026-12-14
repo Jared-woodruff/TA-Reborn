@@ -59,7 +59,8 @@ pub fn newest(text: &str) -> Option<Release> {
             }
             summary.push_str(line);
         }
-        return Some(Release { version: version.to_string(), date: date.to_string(), summary });
+        // (Its words as they read: a bold title, code or a link in it not shown as marks.)
+        return Some(Release { version: version.to_string(), date: date.to_string(), summary: plain(&summary) });
     }
     None
 }
@@ -162,7 +163,7 @@ pub fn show(ui: &mut egui::Ui, text: &str) {
 
 /// Markdown's marks taken out of a line: bold and code marks, a link as its words, a picture
 /// as nothing.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find('[') {
@@ -227,6 +228,9 @@ mod tests {
         assert_eq!(section(text, "2.1.0").as_deref(), Some("A closer look at\neverything.\n\n### Part\n\n- A fix."));
         assert_eq!(section(text, "9.9.9"), None);
         assert_eq!(brief("One. Two. Three. Four.", 2), "One. Two.");
+        // (A summary reads as words, not marks.)
+        let marked = "## 2.2.0 — 2026-12-20\n\n**TA Reborn 2.2.0** brings `ta-tools` and [the kit](https://example.com/kit).\n";
+        assert_eq!(newest(marked).map(|r| r.summary).as_deref(), Some("TA Reborn 2.2.0 brings ta-tools and the kit."));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use ta_ui::tooltip::TooltipExt as _;
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 use ta_ui::i18n::{t, tf};
 
-use super::getmods::{megabytes, progress};
+use super::getmods::{megabytes, progress, progress_with_cross, rail_width};
 use super::{paragraph, wrapped};
 use crate::app::{Action, LauncherApp, UpdateWait};
 use crate::theme::*;
@@ -65,28 +65,31 @@ impl LauncherApp {
         let size = release.setup.as_ref().map_or(0, |a| a.size);
         // (What holds the update back: `update_blocked`.)
         let wait = self.update_blocked().map(UpdateWait::why);
-        let width = (ui.available_width() - 44.0).clamp(1.0, 560.0);
-        ui.horizontal_wrapped(|ui| match &step {
+        // (Its rails run across the card, a cross beside them level with the rail, and keep their
+        // length whether the cross shows or not.)
+        match &step {
             None | Some(Step::Failed(_)) => {
-                if self.can_install(release) {
-                    let label = if size > 0 { tf("UPDATE NOW · {size}", &[("size", &megabytes(size))]) } else { t("UPDATE NOW").to_string() };
-                    let button = ui.add_enabled(wait.is_none(), ActionButton::primary(&label).min_width(170.0).height(34.0));
-                    let button = match wait {
-                        Some(why) => button.disabled_tip(why),
-                        None => button.hover_tip(t("Downloads it, checks it and installs it: the launcher closes and comes back on the new version")),
-                    };
-                    // (A picture of an update, `--show update`, downloads nothing.)
-                    if button.clicked() && !self.pretend_installed {
-                        self.push(Action::Update);
+                ui.horizontal_wrapped(|ui| {
+                    if self.can_install(release) {
+                        let label = if size > 0 { tf("UPDATE NOW · {size}", &[("size", &megabytes(size))]) } else { t("UPDATE NOW").to_string() };
+                        let button = ui.add_enabled(wait.is_none(), ActionButton::primary(&label).min_width(170.0).height(34.0));
+                        let button = match wait {
+                            Some(why) => button.disabled_tip(why),
+                            None => button.hover_tip(t("Downloads it, checks it and installs it: the launcher closes and comes back on the new version")),
+                        };
+                        // (A picture of an update, `--show update`, downloads nothing.)
+                        if button.clicked() && !self.pretend_installed {
+                            self.push(Action::Update);
+                        }
+                    } else if !release.url.is_empty()
+                        && ui.add(ActionButton::primary("GET THE UPDATE").height(34.0)).hover_tip(t("Opens its page: this copy was not installed with Setup, so it cannot update itself")).clicked()
+                    {
+                        self.push(Action::OpenUrl(release.url.clone()));
                     }
-                } else if !release.url.is_empty()
-                    && ui.add(ActionButton::primary("GET THE UPDATE").height(34.0)).hover_tip(t("Opens its page: this copy was not installed with Setup, so it cannot update itself")).clicked()
-                {
-                    self.push(Action::OpenUrl(release.url.clone()));
-                }
-                if ui.add(ActionButton::secondary("WHAT'S NEW").height(34.0)).hover_tip(t("What the new version brings")).clicked() {
-                    self.push(Action::ReleaseNotes);
-                }
+                    if ui.add(ActionButton::secondary("WHAT'S NEW").height(34.0)).hover_tip(t("What the new version brings")).clicked() {
+                        self.push(Action::ReleaseNotes);
+                    }
+                });
             }
             Some(Step::Downloading { got, total, since }) => {
                 let secs = since.elapsed().as_secs_f32();
@@ -95,37 +98,43 @@ impl LauncherApp {
                     let left = ((*total - (*got).min(*total)) as f32 * secs / *got as f32).round();
                     label.push_str(&format!("  ·  {}", tf("{s} s left", &[("s", &left)])));
                 }
-                progress(ui, width, (*total > 0).then(|| *got as f32 / *total as f32), &label);
-                if widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Cancel")).clicked() {
+                let (_, cancel) = progress_with_cross(ui, None, (*total > 0).then(|| *got as f32 / *total as f32), &label);
+                if cancel.hover_tip(t("Cancel")).clicked() {
                     self.push(Action::CancelUpdate);
                 }
             }
-            Some(Step::Checking) => progress(ui, width, None, t("CHECKING THE DOWNLOAD…")),
+            Some(Step::Checking) => {
+                progress(ui, rail_width(ui), None, t("CHECKING THE DOWNLOAD…"));
+            }
             // (Asked for, it starts by itself once nothing holds it back. While something does,
             // it can be put off: the checked download is kept, and INSTALL NOW installs it later.)
             Some(Step::Ready(_)) if self.update_go => {
                 let waits_for = self.update_waits_for();
-                progress(ui, width, Some(1.0), waits_for.map_or(t("STARTING THE UPDATE…"), UpdateWait::queued));
+                let label = waits_for.map_or(t("STARTING THE UPDATE…"), UpdateWait::queued);
                 if waits_for.is_some() {
                     let later = t("Not now: the download is kept, and INSTALL NOW installs it later");
-                    let button = widgets::icon_button(ui, Glyph::Close, true);
+                    let (_, button) = progress_with_cross(ui, None, Some(1.0), label);
                     ui.ctx().accesskit_node_builder(button.id, |node| node.set_label(later));
                     if button.hover_tip(later).clicked() {
                         self.update_go = false;
                     }
+                } else {
+                    progress(ui, rail_width(ui), Some(1.0), label);
                 }
             }
             Some(Step::Ready(_)) => {
-                let button = ui.add_enabled(wait.is_none(), ActionButton::primary("INSTALL NOW").min_width(170.0).height(34.0));
-                let button = match wait {
-                    Some(why) => button.disabled_tip(why),
-                    None => button.hover_tip(t("The new version is downloaded and checked: the launcher closes and comes back on it")),
-                };
-                if button.clicked() {
-                    self.push(Action::Update);
-                }
+                ui.horizontal_wrapped(|ui| {
+                    let button = ui.add_enabled(wait.is_none(), ActionButton::primary("INSTALL NOW").min_width(170.0).height(34.0));
+                    let button = match wait {
+                        Some(why) => button.disabled_tip(why),
+                        None => button.hover_tip(t("The new version is downloaded and checked: the launcher closes and comes back on it")),
+                    };
+                    if button.clicked() {
+                        self.push(Action::Update);
+                    }
+                });
             }
-        });
+        }
         // (Said before it is too late: what the release cannot say is whether its simulation is
         // another, but every new version so far has had one.)
         if matches!(step, None | Some(Step::Failed(_) | Step::Ready(_))) && self.saves_left_behind() {
