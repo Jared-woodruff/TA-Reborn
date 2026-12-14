@@ -16,6 +16,8 @@ use crate::widgets::{self, ActionButton};
 
 /// From this width the preview stands beside the controls.
 const SPLIT: f32 = 760.0;
+/// From how wide the controls stand in two columns.
+const TWO_COLUMNS: f32 = 1400.0;
 /// A pattern tile, in points.
 const TILE: egui::Vec2 = vec2(88.0, 56.0);
 
@@ -213,13 +215,25 @@ impl LauncherApp {
         });
     }
 
-    /// The controls: the skin's name, its paint, its finish, its wear, its texture slots.
+    /// The controls: the skin's name, its paint, its finish, its wear, its texture slots; where
+    /// they have a very wide page, in two columns (the paint and its finish beside the texture
+    /// slots and the skin's words), so that no slider runs across the whole screen.
     fn skin_editor_controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = space::M;
-        self.skin_editor_paint(ui);
-        if self.skins.editor.as_ref().is_some_and(|editor| editor.manifest.livery.is_some()) {
-            self.skin_editor_finish(ui);
+        let livery = |app: &Self| app.skins.editor.as_ref().is_some_and(|editor| editor.manifest.livery.is_some());
+        if ui.available_width() >= TWO_COLUMNS {
+            ui.spacing_mut().item_spacing.x = space::XL;
+            ui.columns(2, |columns| {
+                let [left, right] = columns else { return };
+                self.skin_editor_paint(left);
+                if livery(self) { self.skin_editor_finish(left); }
+                self.skin_editor_slots(right);
+                self.skin_editor_about(right);
+            });
+            return;
         }
+        self.skin_editor_paint(ui);
+        if livery(self) { self.skin_editor_finish(ui); }
         self.skin_editor_slots(ui);
         self.skin_editor_about(ui);
     }
@@ -288,6 +302,11 @@ impl LauncherApp {
                     }
                 }
             });
+            // (One colour paints the units flat, whatever the pattern: the tiles show its shapes
+            // in shades of it, and this says why the units do not.)
+            if livery.colours.len() == 1 && livery.pattern != Pattern::Solid {
+                ui.add(egui::Label::new(RichText::new(t("Add a second colour to see the pattern on the units.")).color(AMBER).size(12.5)).wrap());
+            }
             ui.add_space(space::XS);
             // The colours: a swatch each (and one to add), the trim.
             ui.label(widgets::caption("COLOURS"));

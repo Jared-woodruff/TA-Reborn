@@ -72,6 +72,9 @@ fn difficulty_name(level: &str) -> &'static str {
     match level { "easy" => n("Easy"), "hard" => n("Hard"), _ => n("Normal") }
 }
 
+/// How wide QUICK BATTLE's ▾ is.
+const MORE: f32 = 30.0;
+
 /// A computer player's bonus as the game's skirmish page names it (through `t`): OFF, or how
 /// much more, from its percent.
 fn bonus_name(percent: u8) -> &'static str {
@@ -112,7 +115,7 @@ impl LauncherApp {
         self.maps.reconcile_selection(&self.config.maps);
         let height = ui.available_height().max(80.0);
         if wide {
-            let details = (ui.available_width() * 0.38).clamp(300.0, 430.0);
+            let details = library::details_width(ui.available_width());
             let gap = space::L;
             let library = (ui.available_width() - details - gap).max(1.0);
             let top = ui.cursor().min;
@@ -305,23 +308,17 @@ impl LauncherApp {
         }
     }
 
-    /// The search, the filters, the order and the view, and how many maps they leave.
+    /// The search, the filters, the order and the view, and how many maps they leave. Their rows
+    /// reach both edges of the page: on a wide page the search and the states, RANDOM and the
+    /// view at its right; under them the filters and the order, the count at its right. Where
+    /// there is less room the filters fill a row of their own, the order, RANDOM and the view
+    /// after them.
     fn maps_toolbar(&mut self, ui: &mut Ui) {
         let shortcuts = self.search_shortcuts_allowed(ui);
         let width = ui.available_width();
         let filters = [(Filter::All, n("ALL")), (Filter::Available, n("AVAILABLE")), (Filter::Unavailable, n("UNAVAILABLE")), (Filter::Campaign, n("CAMPAIGN"))];
+        let views = [(View::Grid, n("CARDS")), (View::List, n("LIST"))];
         let hint = t("Search maps, worlds or sources…");
-        if width >= 720.0 {
-            ui.horizontal(|ui| {
-                let search = (width * 0.4).clamp(220.0, 400.0);
-                library::search(ui, &mut self.maps.query, Id::new("map_library_search"), hint, search, shortcuts);
-                ui.add_space(space::S);
-                widgets::segmented(ui, &mut self.maps.filter, &filters);
-            });
-        } else {
-            library::search(ui, &mut self.maps.query, Id::new("map_library_search"), hint, width, shortcuts);
-            widgets::segmented_fill(ui, &mut self.maps.filter, &filters);
-        }
         let mut worlds: Vec<String> = self.maps.catalogue.entries.iter().map(|entry| entry.planet.clone()).filter(|planet| !planet.is_empty()).collect();
         worlds.sort_by_key(|world| world.to_lowercase());
         worlds.dedup();
@@ -330,67 +327,107 @@ impl LauncherApp {
         let sources: Vec<String> = self.maps.catalogue.entries.iter().map(|entry| entry.source.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         let shown = self.maps.visible(&self.config.maps).len();
         let total = self.maps.catalogue.entries.len();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            // (A control goes to the next row where the rest of this one is too short for it.)
-            let room = |ui: &mut Ui, width: f32| if ui.available_size_before_wrap().x < width { ui.end_row(); };
-            let any = t("Any").to_string();
-            let players = [(Players::Any, any.clone()), (Players::Two, "2".into()), (Players::Four, "3–4".into()), (Players::Many, "5+".into())];
-            let wide = |ui: &Ui, label: &str, names: &[String]| widgets::combo_width(ui, names.iter().map(|name| format!("{label}  {name}")), 90.0);
-            let label = t("PLAYERS");
-            let names: Vec<String> = players.iter().map(|(_, name)| name.clone()).collect();
-            let width = wide(ui, label, &names);
-            room(ui, width);
-            library::choice(ui, "map_players", width, label, &mut self.maps.players, &players);
-            let sizes = [(Size::Any, any.clone()), (Size::Small, t("Small").into()), (Size::Medium, t("Medium").into()), (Size::Large, t("Large").into()), (Size::Huge, t("Huge").into())];
-            let label = t("SIZE");
-            let names: Vec<String> = sizes.iter().map(|(_, name)| name.clone()).collect();
-            let width = wide(ui, label, &names);
-            room(ui, width);
-            library::choice(ui, "map_size", width, label, &mut self.maps.size, &sizes)
-                .hover_tip(t("By the longer side: small up to 8, medium up to 12, large up to 20, huge beyond."));
-            // (Worlds and sources by their place in the list, the first being all of them.)
-            let mut world = worlds.iter().position(|world| *world == self.maps.world).map_or(0, |at| at + 1);
-            let choices: Vec<(usize, String)> = std::iter::once((0, t("All").to_string())).chain(worlds.iter().cloned().enumerate().map(|(at, world)| (at + 1, world))).collect();
-            let label = t("WORLD");
-            let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
-            let width = wide(ui, label, &names).min(190.0);
-            room(ui, width);
-            if library::choice(ui, "map_world", width, label, &mut world, &choices).changed() {
-                self.maps.world = world.checked_sub(1).and_then(|at| worlds.get(at)).cloned().unwrap_or_default();
-            }
-            let mut source = sources.iter().position(|name| *name == self.maps.source).map_or(0, |at| at + 1);
-            let choices: Vec<(usize, String)> = std::iter::once((0, t("All").to_string())).chain(sources.iter().cloned().enumerate().map(|(at, name)| (at + 1, name))).collect();
-            let label = t("SOURCE");
-            let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
-            let width = wide(ui, label, &names).min(210.0);
-            room(ui, width);
-            if library::choice(ui, "map_source", width, label, &mut source, &choices).changed() {
-                self.maps.source = source.checked_sub(1).and_then(|at| sources.get(at)).cloned().unwrap_or_default();
-            }
-            let sorts = [(Sort::Name, t("Name").to_string()), (Sort::Players, t("Players").into()), (Sort::Size, t("Size").into()), (Sort::Recent, t("Last played").into()), (Sort::Source, t("Source").into())];
-            let label = t("ORDER");
-            let names: Vec<String> = sorts.iter().map(|(_, name)| name.clone()).collect();
-            let width = wide(ui, label, &names);
-            room(ui, width);
-            library::choice(ui, "map_sort", width, label, &mut self.maps.sort, &sorts);
-            let random = widgets::galley(ui, RichText::new(t("RANDOM")).font(strong(13.5))).size().x + 34.0;
-            room(ui, widgets::CONTROL_HEIGHT + 2.0 + 8.0 + random);
-            library::star_button(ui, &mut self.maps.favourites, t("Favourites only")).hover_tip(t("Show only your favourite maps"));
-            if ui.add(ActionButton::secondary("RANDOM").height(widgets::CONTROL_HEIGHT)).hover_tip(t("Choose one of these maps at random")).clicked() {
-                self.push(Action::Maps(maps::Action::Random));
-            }
-            room(ui, 150.0);
-            widgets::segmented(ui, &mut self.maps.view, &[(View::Grid, n("CARDS")), (View::List, n("LIST"))]);
-            let count = RichText::new(tf("{n} of {total} maps", &[("n", &shown), ("total", &total)])).color(STEEL).size(12.0);
-            room(ui, widgets::galley(ui, count.clone()).size().x + 8.0);
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(count).extend());
-            // (Not while the library itself says nothing matches: its CLEAR FILTERS is under that.)
-            if self.maps.filtered() && shown > 0 {
-                room(ui, 110.0);
-                if widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.maps.clear_filters(); }
-            }
+        let any = t("Any").to_string();
+        let players = [(Players::Any, any.clone()), (Players::Two, "2".into()), (Players::Four, "3–4".into()), (Players::Many, "5+".into())];
+        let sizes = [(Size::Any, any.clone()), (Size::Small, t("Small").into()), (Size::Medium, t("Medium").into()), (Size::Large, t("Large").into()), (Size::Huge, t("Huge").into())];
+        // (Worlds and sources by their place in the list, the first being all of them.)
+        let world_choices: Vec<(usize, String)> = std::iter::once((0, t("All").to_string())).chain(worlds.iter().cloned().enumerate().map(|(at, world)| (at + 1, world))).collect();
+        let source_choices: Vec<(usize, String)> = std::iter::once((0, t("All").to_string())).chain(sources.iter().cloned().enumerate().map(|(at, name)| (at + 1, name))).collect();
+        let sorts = [(Sort::Name, t("Name").to_string()), (Sort::Players, t("Players").into()), (Sort::Size, t("Size").into()), (Sort::Recent, t("Last played").into()), (Sort::Source, t("Source").into())];
+        let wide = |ui: &Ui, label: &str, names: Vec<&String>| widgets::combo_width(ui, names.into_iter().map(|name| format!("{label}  {name}")), 90.0);
+        let combo = |width: f32| library::Tool::new(width).grow(library::Grow::Full);
+        let count = RichText::new(tf("{n} of {total} maps", &[("n", &shown), ("total", &total)])).color(STEEL).size(12.0);
+        // (As wide as it is with every map shown: the count changing never moves the row.)
+        let count_room = widgets::galley(ui, RichText::new(tf("{n} of {total} maps", &[("n", &total), ("total", &total)])).size(12.0)).size().x + 4.0;
+        let clear_room = widgets::galley(ui, RichText::new(t("CLEAR FILTERS")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).size().x + 4.0;
+        let random_room = widgets::galley(ui, RichText::new(t("RANDOM")).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0;
+        let star_room = widgets::CONTROL_HEIGHT + 2.0;
+        let ((tabs_least, tabs_room), (views_least, views_room)) = (library::segmented_width(ui, &filters.map(|(_, label)| label)), library::segmented_width(ui, &views.map(|(_, label)| label)));
+        const GAP: f32 = 8.0;
+        const SEARCH: f32 = 220.0;
+        // Wide: the search, the states, RANDOM and the view on one row.
+        let one_row = width >= SEARCH + 80.0 + tabs_room + random_room + views_room + 4.0 * GAP;
+        let mut tools = Vec::new();
+        let narrow = width < 720.0;
+        let search_tool = if narrow { library::Tool::new(width) } else { library::Tool::new(SEARCH).grow(library::Grow::Up(if one_row { 460.0 } else { f32::INFINITY })) };
+        tools.push(search_tool); // 0
+        tools.push(if narrow { library::Tool::new(width).row() } else { library::Tool::new(tabs_least).grow(library::Grow::Up(tabs_room)) }); // 1
+        let first_filter = tools.len();
+        tools.push(combo(wide(ui, t("PLAYERS"), players.iter().map(|(_, name)| name).collect())).row()); // 2
+        tools.push(combo(wide(ui, t("SIZE"), sizes.iter().map(|(_, name)| name).collect()))); // 3
+        tools.push(combo(wide(ui, t("WORLD"), world_choices.iter().map(|(_, name)| name).collect()).min(190.0))); // 4
+        tools.push(combo(wide(ui, t("SOURCE"), source_choices.iter().map(|(_, name)| name).collect()).min(210.0))); // 5
+        tools.push(library::Tool::new(star_room)); // 6
+        tools.push(combo(wide(ui, t("ORDER"), sorts.iter().map(|(_, name)| name).collect()))); // 7
+        let (random_at, views_at) = if one_row {
+            // (After the states, at the first row's right end.)
+            tools.insert(first_filter, library::Tool::new(random_room).right());
+            tools.insert(first_filter + 1, library::Tool::new(views_room).right());
+            (first_filter, first_filter + 1)
+        } else {
+            tools.push(library::Tool::new(random_room));
+            tools.push(library::Tool::new(views_least).grow(library::Grow::Up(views_room)));
+            (tools.len() - 2, tools.len() - 1)
+        };
+        tools.push(library::Tool::new(clear_room).right());
+        tools.push(library::Tool::new(count_room).right());
+        let (clear_at, count_at) = (tools.len() - 2, tools.len() - 1);
+        // (A filter's place among the tools, from 2 on: shifted where RANDOM and the view went first.)
+        let filter = |at: usize| if one_row && at >= first_filter + 2 { at - 2 } else { at };
+        let filtered = self.maps.filtered() && shown > 0;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            library::toolbar(ui, &tools, GAP, |ui, at, room| {
+                let height = widgets::CONTROL_HEIGHT;
+                if at == random_at {
+                    if ui.add(ActionButton::secondary("RANDOM").size(room, height)).hover_tip(t("Choose one of these maps at random")).clicked() {
+                        self.push(Action::Maps(maps::Action::Random));
+                    }
+                    return;
+                }
+                if at == views_at {
+                    ui.allocate_ui(vec2(room, height), |ui| widgets::segmented_fill(ui, &mut self.maps.view, &views));
+                    return;
+                }
+                if at == clear_at {
+                    ui.allocate_ui_with_layout(vec2(room, height), Layout::right_to_left(Align::Center), |ui| {
+                        // (Not while the library itself says nothing matches: its CLEAR FILTERS is there.)
+                        if filtered && widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.maps.clear_filters(); }
+                    });
+                    return;
+                }
+                if at == count_at {
+                    ui.allocate_ui_with_layout(vec2(room, height), Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(egui::Label::new(count.clone()).extend());
+                    });
+                    return;
+                }
+                match filter(at) {
+                    0 => { library::search(ui, &mut self.maps.query, Id::new("map_library_search"), hint, room, shortcuts); }
+                    1 => {
+                        ui.allocate_ui(vec2(room, height), |ui| widgets::segmented_fill(ui, &mut self.maps.filter, &filters));
+                    }
+                    2 => { library::choice(ui, "map_players", room, t("PLAYERS"), &mut self.maps.players, &players); }
+                    3 => {
+                        library::choice(ui, "map_size", room, t("SIZE"), &mut self.maps.size, &sizes)
+                            .hover_tip(t("By the longer side: small up to 8, medium up to 12, large up to 20, huge beyond."));
+                    }
+                    4 => {
+                        let mut world = worlds.iter().position(|world| *world == self.maps.world).map_or(0, |at| at + 1);
+                        if library::choice(ui, "map_world", room, t("WORLD"), &mut world, &world_choices).changed() {
+                            self.maps.world = world.checked_sub(1).and_then(|at| worlds.get(at)).cloned().unwrap_or_default();
+                        }
+                    }
+                    5 => {
+                        let mut source = sources.iter().position(|name| *name == self.maps.source).map_or(0, |at| at + 1);
+                        if library::choice(ui, "map_source", room, t("SOURCE"), &mut source, &source_choices).changed() {
+                            self.maps.source = source.checked_sub(1).and_then(|at| sources.get(at)).cloned().unwrap_or_default();
+                        }
+                    }
+                    6 => { library::star_button(ui, &mut self.maps.favourites, t("Favourites only")).hover_tip(t("Show only your favourite maps")); }
+                    _ => { library::choice(ui, "map_sort", room, t("ORDER"), &mut self.maps.sort, &sorts); }
+                }
+            });
         });
         ui.add_space(space::S);
     }
@@ -404,25 +441,32 @@ impl LauncherApp {
             return;
         }
         if visible.is_empty() {
-            ui.add_space(space::L);
             // (As the other libraries say it: what was asked for, then CLEAR FILTERS under it.)
-            let query = self.maps.query.trim();
-            let words = if self.maps.catalogue.entries.is_empty() { t("Install your Total Annihilation data or import a map archive to begin.").to_string() }
-                else if self.maps.favourites && query.is_empty() && self.config.maps.favourites.is_empty() { t("You have no favourite maps yet: star one (or press F on it) to keep it here, at the top of the library.").to_string() }
-                else if query.is_empty() { t("Nothing matches these filters.").to_string() }
-                else { tf("Nothing matches “{search}”.", &[("search", &query)]) };
-            super::wrapped(ui, &words, STEEL);
-            if self.maps.filtered() {
-                ui.add_space(space::XS);
-                if widgets::text_link(ui, "CLEAR FILTERS").clicked() { self.maps.clear_filters(); }
-            }
+            let query = self.maps.query.trim().to_string();
+            let none = self.maps.catalogue.entries.is_empty();
+            let no_favourites = self.maps.favourites && query.is_empty() && self.config.maps.favourites.is_empty();
+            let (mark, words) = if none { (library::Empty::Collection, t("Install your Total Annihilation data or import a map archive to begin.").to_string()) }
+                else if no_favourites { (library::Empty::Favourites, t("You have no favourite maps yet: star one (or press F on it) to keep it here, at the top of the library.").to_string()) }
+                else if query.is_empty() { (library::Empty::Search, t("Nothing matches these filters.").to_string()) }
+                else { (library::Empty::Search, tf("Nothing matches “{search}”.", &[("search", &query)])) };
+            let idle = !self.maps.busy() && !self.installer.busy() && !self.game_running();
+            let (filtered, busy) = (self.maps.filtered(), self.maps_busy_reason());
+            let clear = library::no_results_with(ui, mark, &words, filtered, |ui| {
+                // (With no maps at all, what brings some: the header's IMPORT MAPS… again.)
+                if none && ui.add_enabled(idle, ActionButton::primary("IMPORT MAPS…").height(widgets::CONTROL_HEIGHT))
+                    .hover_tip(t("Add maps from map archives (UFO, HPI, ZIP, 7z or RAR), one or several. You can also drop them on this page."))
+                    .disabled_tip(busy.unwrap_or_default()).clicked() {
+                    self.push(Action::Maps(maps::Action::Browse));
+                }
+            });
+            if clear { self.maps.clear_filters(); }
             return;
         }
         let reveal = self.maps.take_selection_to_reveal().and_then(|key| visible.iter().position(|index| self.maps.catalogue.entries[*index].key == key));
         let width = library::grid_width(ui.available_width());
         let view = self.maps.view;
         let layout = match view {
-            View::Grid => library::layout(width, 170.0, WELL, 50.0, 12.0),
+            View::Grid => library::layout(width, library::card_least(width, 170.0), WELL, 50.0, 12.0),
             View::List => library::rows(width, 58.0, 0.0),
         };
         let well = ((layout.card.x - 12.0) * WELL).round();
@@ -446,10 +490,22 @@ impl LauncherApp {
             let entry = &self.maps.catalogue.entries[index];
             let preferences = &self.config.maps;
             let size = self.maps.size_of(entry);
-            let detail = map_detail(entry, size);
+            let facts = map_detail(entry, size);
             let status = t(entry.status(preferences));
             let favourite = preferences.is_favourite(&entry.stem);
-            let spoken = format!("{}, {detail}, {status}", entry.title);
+            let spoken = format!("{}, {facts}, {status}", entry.title);
+            // (A wide list's rows: the facts in columns lined up down the list, the map's own
+            // words under its name.)
+            let players = if entry.players >= 2 { tf("{n} players", &[("n", &entry.players)]) } else { t(if entry.campaign { "Campaign" } else { "Editor only" }).to_string() };
+            let cells = size.map(|(w, h)| format!("{w} × {h}")).unwrap_or_default();
+            let columns = [
+                library::Column { text: &players, width: 104.0 },
+                library::Column { text: &cells, width: 82.0 },
+                library::Column { text: &entry.planet, width: 150.0 },
+                library::Column { text: &entry.source, width: 190.0 },
+            ];
+            let wide = view == View::List && library::shows_columns(rect.width(), 1.3, &columns);
+            let detail = if wide && !entry.blurb.is_empty() { entry.blurb.clone() } else { facts.clone() };
             // (On a card the star is its own button, over the picture.)
             let card = Card { title: &entry.title, detail: &detail, lamps: &[lamp(entry, preferences)],
                 star: favourite && view == View::List, selected: entry.key == self.maps.selected, spoken: &spoken,
@@ -458,7 +514,7 @@ impl LauncherApp {
             let paint = |ui: &Ui, frame: Rect| library::picture(ui, frame, picture.as_ref(), failed);
             let response = match view {
                 View::Grid => library::card(ui, id, rect, well, card, paint),
-                View::List => library::picture_row(ui, id, rect, 1.3, card, paint),
+                View::List => library::picture_row_columns(ui, id, rect, 1.3, card, &columns, paint),
             };
             if view == View::Grid && favourite_star(ui, id, rect, favourite, response.hovered()) {
                 starred = Some(entry.key.clone());
@@ -490,7 +546,9 @@ impl LauncherApp {
         }
     }
 
-    /// The chosen map: its picture with the start positions, what can be done with it, its facts.
+    /// The chosen map: its picture with the start positions first, as large as the pane lets it
+    /// be, then its name, state and what can be done with it, its facts and words. Taking the
+    /// page on a wide narrow window, the picture stands at the left of the rest.
     fn map_details(&mut self, ui: &mut Ui, height: f32, idle: bool) {
         let Some(entry) = self.maps.catalogue.entries.iter().find(|entry| entry.key == self.maps.selected).cloned() else {
             // (Nothing said beside a library that shows none: it says why.)
@@ -504,10 +562,10 @@ impl LauncherApp {
         ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| widgets::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let width = ui.available_width();
-            if width >= 620.0 {
+            if width >= 680.0 {
                 // (Room for two columns: the picture at the left, the rest beside it.)
                 let gap = space::XL;
-                let left = ((width - gap) * 0.48).floor();
+                let left = ((width - gap) * 0.5).floor();
                 let right = (width - gap - left).max(1.0);
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
@@ -519,15 +577,16 @@ impl LauncherApp {
                         ui.set_width(right);
                         ui.spacing_mut().item_spacing.y = 6.0;
                         self.map_heading(ui, &entry, idle);
-                        ui.add_space(space::S);
+                        ui.add_space(space::M);
                         self.map_about(ui, &entry, cells);
                     });
                 });
             } else {
+                // (The picture as tall as leaves the name and the buttons in view under it.)
+                map_picture(ui, &entry, picture.as_ref(), failed, cells, (height - 230.0).min(height * 0.55 - 20.0).clamp(140.0, 560.0));
+                ui.add_space(space::S);
                 self.map_heading(ui, &entry, idle);
-                ui.add_space(space::S);
-                map_picture(ui, &entry, picture.as_ref(), failed, cells, (height * 0.5).clamp(150.0, 420.0));
-                ui.add_space(space::S);
+                ui.add_space(space::M);
                 self.map_about(ui, &entry, cells);
             }
         }));
@@ -556,17 +615,20 @@ impl LauncherApp {
         if let Some(why) = &entry.unreadable {
             super::wrapped(ui, &tf("This map's terrain could not be read: {why}", &[("why", why)]), RED);
         }
-        if entry.reborn() {
-            reborn_banner(ui);
-        } else if entry.origin == ta_data::map::Origin::SupremeCommander {
-            supcom_banner(ui);
-        }
-        ui.add_space(space::XS);
+        ui.add_space(space::S);
         self.map_actions(ui, entry, idle);
     }
 
-    /// The details' facts, the map's own words and where it comes from.
+    /// The details' facts, the map's own words and where it comes from; first, on TA Reborn's
+    /// own maps and those made from Supreme Commander's, what they are.
     fn map_about(&mut self, ui: &mut Ui, entry: &Entry, cells: Option<(u32, u32)>) {
+        if entry.reborn() {
+            reborn_banner(ui);
+            ui.add_space(space::XS);
+        } else if entry.origin == ta_data::map::Origin::SupremeCommander {
+            supcom_banner(ui);
+            ui.add_space(space::XS);
+        }
         self.map_facts(ui, entry, cells);
         if !entry.blurb.is_empty() {
             ui.add_space(space::XS);
@@ -578,59 +640,104 @@ impl LauncherApp {
 
     /// What the details offer: QUICK BATTLE (its ▾ beside it) and SET UP SKIRMISH, or in their
     /// place what puts right why the map cannot be played; the editor; hiding it from battles.
+    /// Each row's buttons share it where they fit on it, QUICK BATTLE taking what is spare;
+    /// where they do not, each has a row of its own, as wide as the pane. Why battles cannot
+    /// start (no game found, a battle under way) is said under them, not only in their tips.
     fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, idle: bool) {
+        const GAP: f32 = 8.0;
+        const TALL: f32 = 34.0;
         let mounted = entry.active && !entry.shadowed;
         let why = self.map_blocked(entry, idle);
         let fix = self.map_fix(entry);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            match &fix {
-                Some(fix) => {
-                    let blocked = self.fix_blocked(fix, idle);
-                    let button = ui.add_enabled(blocked.is_none(), ActionButton::primary(&fix.label).min_width(110.0));
-                    if button.hover_tip(&fix.tip).disabled_tip(blocked.unwrap_or_default()).clicked() { self.push(fix.action.clone()); }
-                }
-                None => {
-                    self.quick_battle_button(ui, entry, why, idle);
-                    let setup = ui.add_enabled(why.is_none(), ActionButton::secondary("SET UP SKIRMISH"));
+        let width = ui.available_width();
+        let natural = |ui: &Ui, label: &str| widgets::galley(ui, RichText::new(t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0;
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        match &fix {
+            Some(fix) => {
+                let blocked = self.fix_blocked(fix, idle);
+                let button = ui.add_enabled(blocked.is_none(), ActionButton::primary(&fix.label).size(width, TALL));
+                if button.hover_tip(&fix.tip).disabled_tip(blocked.unwrap_or_default()).clicked() { self.push(fix.action.clone()); }
+            }
+            None => {
+                // (Side by side where both keep their lettering clear of their ends; SET UP
+                // SKIRMISH as wide as it would be alone where there is the room, QUICK BATTLE
+                // taking the rest.)
+                let (setup_least, battle_least) = (natural(ui, "SET UP SKIRMISH") - 10.0, natural(ui, "QUICK BATTLE") - 10.0 + 2.0 + MORE);
+                let paired = battle_least + GAP + setup_least <= width;
+                let setup_width = natural(ui, "SET UP SKIRMISH").max(110.0).min(width - GAP - battle_least).max(setup_least);
+                let setup = |this: &mut Self, ui: &mut Ui, room: f32| {
+                    let setup = ui.add_enabled(why.is_none(), ActionButton::secondary("SET UP SKIRMISH").size(room, TALL));
                     let setup = match why { Some(why) => setup.disabled_tip(why), None => setup.hover_tip(t("Choose the players, teams and rules on the game's skirmish page, with this map chosen")) };
-                    if setup.clicked() { self.push(Action::Maps(maps::Action::Skirmish(entry.key.clone()))); }
+                    if setup.clicked() { this.push(Action::Maps(maps::Action::Skirmish(entry.key.clone()))); }
+                };
+                if paired {
+                    ui.horizontal(|ui| {
+                        self.quick_battle_button(ui, entry, why, idle, width - GAP - setup_width, TALL);
+                        setup(self, ui, setup_width);
+                    });
+                } else {
+                    self.quick_battle_button(ui, entry, why, idle, width, TALL);
+                    setup(self, ui, width);
                 }
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            let edit_why = self.edit_blocked(entry, idle);
+        }
+        // The editor and hiding it from battles, lower: housekeeping, not the battle.
+        let edit_why = self.edit_blocked(entry, idle);
+        let hide = mounted && !entry.campaign && entry.players >= 2 && self.config.maps.is_enabled(&entry.layer, &entry.stem);
+        let (edit_width, hide_width) = (natural(ui, edit_label(entry)), if hide { natural(ui, "HIDE FROM BATTLES") } else { 0.0 });
+        let squeezed = edit_width + GAP + hide_width > width;
+        let paired = !hide || edit_width + GAP + hide_width - 20.0 <= width;
+        let (edit_width, hide_width) = if hide && paired && squeezed { (edit_width - 10.0, hide_width - 10.0) } else { (edit_width, hide_width) };
+        let spare = if hide && paired { (width - edit_width - GAP - hide_width) * 0.5 } else { 0.0 };
+        let edit = |this: &mut Self, ui: &mut Ui, room: f32| {
             let tip = if entry.own { t("Open this map of yours in the map editor: saving it saves over it") }
                 else { t("Open a copy of this map in the map editor: saving it makes a map pack of your own") };
-            let edit = ui.add_enabled(edit_why.is_none(), ActionButton::secondary(edit_label(entry)).height(28.0));
+            let edit = ui.add_enabled(edit_why.is_none(), ActionButton::secondary(edit_label(entry)).size(room, widgets::CONTROL_HEIGHT));
             if edit.hover_tip(tip).disabled_tip(edit_why.unwrap_or_default()).clicked() {
-                self.push(Action::Maps(maps::Action::Edit(entry.key.clone())));
+                this.push(Action::Maps(maps::Action::Edit(entry.key.clone())));
             }
-            // (Hidden, it is offered again where its battles would be: above.)
-            if mounted && !entry.campaign && entry.players >= 2 && self.config.maps.is_enabled(&entry.layer, &entry.stem) {
-                let toggle = ui.add_enabled(idle, ActionButton::secondary("HIDE FROM BATTLES").height(28.0));
-                if toggle.hover_tip(t("Hidden, this map is not offered when you choose one for a battle (this commander only). Campaigns, saved games and its files are kept."))
-                    .disabled_tip(self.maps_busy_reason().unwrap_or_default()).clicked() {
-                    self.push(Action::Maps(maps::Action::Toggle(entry.key.clone())));
-                }
+        };
+        // (Hidden, it is offered again where its battles would be: above.)
+        let hide_button = |this: &mut Self, ui: &mut Ui, room: f32| {
+            let toggle = ui.add_enabled(idle, ActionButton::secondary("HIDE FROM BATTLES").size(room, widgets::CONTROL_HEIGHT));
+            if toggle.hover_tip(t("Hidden, this map is not offered when you choose one for a battle (this commander only). Campaigns, saved games and its files are kept."))
+                .disabled_tip(this.maps_busy_reason().unwrap_or_default()).clicked() {
+                this.push(Action::Maps(maps::Action::Toggle(entry.key.clone())));
             }
-        });
+        };
+        match (hide, paired) {
+            (false, _) => edit(self, ui, edit_width.max(if fix.is_some() { 0.0 } else { 110.0 })),
+            (true, true) => {
+                ui.horizontal(|ui| {
+                    edit(self, ui, edit_width + spare);
+                    hide_button(self, ui, hide_width + spare);
+                });
+            }
+            (true, false) => {
+                edit(self, ui, width);
+                hide_button(self, ui, width);
+            }
+        }
+        // (A button held back says why in its tip; why battles cannot start at all is said here.)
+        if fix.is_none() && let Some(why) = self.battle_blocked(idle) {
+            ui.add(egui::Label::new(RichText::new(why).color(STEEL).size(12.5)).wrap());
+        }
     }
 
     /// QUICK BATTLE and its ▾ (the opponents, their difficulty and bonus, SURPRISE ME), side by
-    /// side.
-    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, idle: bool) {
-        ui.scope(|ui| {
+    /// side, `width` wide together and `height` tall.
+    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, idle: bool, width: f32, height: f32) {
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").min_width(110.0));
+            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").size((width - 2.0 - MORE).max(110.0), height));
             let play = match why { Some(why) => play.disabled_tip(why), None => play.hover_tip(self.quick_battle_tip(entry.players)) };
             if play.clicked() { self.push(Action::Maps(maps::Action::Play(entry.key.clone()))); }
-            let more = widgets::glyph_button(ui, widgets::Glyph::Down, vec2(28.0, play.rect.height()), widgets::Tone::Primary, true);
+            // (Held back with QUICK BATTLE: its options are that battle's.)
+            let more = widgets::glyph_button(ui, widgets::Glyph::Down, vec2(MORE, play.rect.height()), widgets::Tone::Primary, why.is_none());
             ui.ctx().accesskit_node_builder(more.id, |node| node.set_label(t("Quick battle options")));
-            let more = more.hover_tip(t("Opponents, difficulty and bonus, and SURPRISE ME"));
+            let more = match why { Some(why) => more.disabled_tip(why), None => more.hover_tip(t("Opponents, difficulty and bonus, and SURPRISE ME")) };
             if std::mem::take(&mut self.maps.open_quick_battle) { egui::Popup::open_id(ui.ctx(), quick_battle_menu_id()); }
-            egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_START)
+            egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_END)
                 .width(300.0_f32.min(ui.ctx().content_rect().width() - 24.0))
                 .show(|ui| self.quick_battle_options(ui, entry.players, idle));
         });
@@ -872,9 +979,10 @@ fn map_picture(ui: &mut Ui, entry: &Entry, picture: Option<&TextureHandle>, fail
         .or(window.map(|(w, h)| w / h.max(1.0))).filter(|aspect| aspect.is_finite() && *aspect > 0.0).unwrap_or(1.3);
     let height = (width / aspect).min(width * 0.85).min(tallest).max(80.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height + 4.0), Sense::hover());
-    let frame = Rect::from_center_size(rect.center(), vec2((height * aspect).min(width), height) + vec2(4.0, 4.0));
+    // (One well across the pane, the picture in its middle: a tall map's sides stay dark.)
     let painter = ui.painter();
-    painter.add(ta_ui::metal::well(frame, Color32::from_rgb(9, 10, 8)));
+    painter.add(ta_ui::metal::well(rect, Color32::from_rgb(9, 10, 8)));
+    let frame = Rect::from_center_size(rect.center(), vec2((height * aspect).min(width - 4.0) + 4.0, height + 4.0));
     let inner = frame.shrink(2.0);
     match picture {
         Some(texture) => {
@@ -1070,7 +1178,7 @@ mod tests {
         assert!(app.mods.get("map-pack-test").is_some());
         app.maps.catalogue = crate::maps::scan(crate::maps::Request { game_dir: None, builtin: None, mods: app.mods.mods.iter().map(|m| m.info.clone()).collect(), enabled: vec!["map-pack-test".into()], user_mods: None }).unwrap();
         app.maps.selected = app.maps.catalogue.entries.iter().find(|entry| entry.stem == "moon").unwrap().key.clone();
-        // (The details beside the library, 304 points across: the two links do not fit one line.)
+        // (The details beside the library, 360 points across: the two links do not fit one line.)
         let size = egui::vec2(800.0, 1400.0);
         for _ in 0..3 { page(&ctx, &mut app, size, Vec::new()); }
         let shown = page(&ctx, &mut app, size, Vec::new());
@@ -1205,9 +1313,16 @@ mod tests {
         app.maps.selected = key_of(&app, "map-pack-a", "coast");
         let size = egui::vec2(1280.0, 1100.0);
         for _ in 0..3 { page(&ctx, &mut app, size, Vec::new()); }
-        let shown = page(&ctx, &mut app, size, Vec::new());
-        let battle = rect_of(&shown, "QUICK BATTLE");
-        let opened = click(&ctx, &mut app, size, egui::pos2(battle.right() + 32.0, battle.center().y));
+        // (The ▾ found by its name, as a screen reader finds it: QUICK BATTLE takes what its row
+        // has spare, so the ▾ is wherever the row ends.)
+        ctx.enable_accesskit();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.maps_page(ui));
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.expect("accesskit is on");
+        let bounds = update.nodes.iter().find(|(_, node)| node.label() == Some("Quick battle options")).and_then(|(_, node)| node.bounds()).expect("the ▾");
+        let more = egui::pos2(((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+        let opened = click(&ctx, &mut app, size, more);
         let (opponents, difficulty) = (rect_of(&opened, "OPPONENTS"), rect_of(&opened, "DIFFICULTY"));
         rect_of(&opened, "You play ARM, your commander's side.");
         // (The map's four starts: three opponents at most.)
@@ -1234,7 +1349,11 @@ mod tests {
         for _ in 0..2 { page(&ctx, &mut app, size, Vec::new()); }
         let shown = page(&ctx, &mut app, size, Vec::new());
         let said = rect_of(&shown, "Nothing matches “zzqx”.");
-        let links: Vec<Rect> = shown.iter().filter(|(text, _, _)| text == "CLEAR FILTERS").map(|(_, rect, _)| *rect).collect();
+        // (A button's lettering is drawn over its shadow, a point off: one button, one place.)
+        let mut links: Vec<Rect> = Vec::new();
+        for (_, rect, _) in shown.iter().filter(|(text, _, _)| text == "CLEAR FILTERS") {
+            if !links.iter().any(|seen| seen.intersects(*rect)) { links.push(*rect); }
+        }
         assert_eq!(links.len(), 1, "one CLEAR FILTERS");
         assert!(links[0].top() > said.top(), "under the words");
         assert!(!shown.iter().any(|(text, _, _)| text == "Choose a map to see it here."));
