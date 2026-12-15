@@ -1078,9 +1078,9 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   arc reaches so near: facing its target so, its other weapons facing ahead bear as well. A unit
   on its way keeps to its way, and its weapons fire as their arcs meet their targets. The Supreme
   Commander factions' Fatboy fires each of its four guns over its own side (`FiringArc1=70 102`,
-  `FiringArc3=-70 102`...), not across its own hull; their Riptide turns to face what it fights
-  (`FiringArc1=0 12`, `SlavedToBody1=1`, `SlavedToBodyArcRange1=5`), and their ships keep their
-  targets off their sterns.
+  `FiringArc3=-70 102`...), never across the middle of its hull; their Riptide turns to face what
+  it fights (`FiringArc1=0 12`, `SlavedToBody1=1`, `SlavedToBodyArcRange1=5`), and their ships
+  keep their targets off their sterns.
 - **Whom a weapon's shots spare.** `noselfdamage=1` keeps a weapon's blasts off its own unit
   (others near by still take them), as no weapon of Supreme Commander's hurts its own unit;
   `collidefriendly=0` lets its shots pass through the units of its side and its allies, meeting

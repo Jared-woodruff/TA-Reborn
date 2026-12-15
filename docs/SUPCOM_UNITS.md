@@ -426,8 +426,10 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   rest (FA's `weapon.lua` `SetupTurret` gives its aim that arc, `GetTurretYawMinMax`), a positive
   yaw towards +x as TA Reborn counts headings. The Fatboy's front guns rest pointed out over their
   own sides and lean 20° forward of them, its rear guns 30° back (`FiringArc1=70 102`,
-  `FiringArc2=120 112`, `FiringArc3=-70 102`, `FiringArc4=-120 112`): two of them fire at any one
-  target, not all four across the hull, and no shell of theirs bursts on the unit on its bay. A ship's rear
+  `FiringArc2=120 112`, `FiringArc3=-70 102`, `FiringArc4=-120 112`): at a target off one side the
+  two on that side fire and the far pair holds, ahead or astern the pair at that end, and at the
+  quarters a third reaches round the bow or the stern, as Forged Alliance's ranges let it; none fires
+  across the middle of the hull, and no shell of theirs bursts on the unit on its bay. A ship's rear
   turrets, resting astern, cover what is astern; the Monkeylord's laser turrets, resting forward,
   lean out over their own sides. A weapon slaved to its unit's body (`SlavedToBody`: the ships'
   turrets; the Riptide's guns; the Aurora's, the Blaze's, the Fervor's and the Galactic Colossus's;
