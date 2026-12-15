@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="docs/media/btn-download.png" alt="Download TA Reborn: free, for Windows, macOS and Linux" height="48"></a>
   &nbsp;
-  <a href="#trailer"><img src="docs/media/btn-trailer.png" alt="Watch the trailer: two minutes, filmed in the game" height="48"></a>
+  <a href="#trailer"><img src="docs/media/btn-trailer.png" alt="Watch the trailer: 3½ minutes, filmed in the game" height="48"></a>
   &nbsp;
   <a href="https://ta-reborn.com/"><img src="docs/media/btn-website.png" alt="ta-reborn.com, the project's home" height="48"></a>
 </p>
@@ -29,9 +29,9 @@
 
 <a id="trailer"></a>
 
-https://github.com/user-attachments/assets/231fbe92-a6bd-4ff5-bea5-b6174d606288
+https://github.com/user-attachments/assets/f542f141-9ce3-4ba4-aaf9-663affe59809
 
-<p align="center"><sub>The 1.0 launch trailer, filmed in the game. Its music, “The War Reborn” by Hadal Static, is an original track made for TA Reborn.</sub></p>
+<p align="center"><sub>The trailer, filmed in the game: the same war in TA's 1997 look, then reborn. Music: “Road to War” by Hadal Static.</sub></p>
 
 > [!IMPORTANT]
 > **Bring your own copy.** TA Reborn contains no original game data: no units, maps, art, sound,
@@ -619,9 +619,9 @@ mod's own data ([the keys, at a glance](docs/MODDING.md#ta-reborns-own-keys-at-a
 can bring its own scenarios, soundtracks, mutator presets, strategic icons and translations too,
 and a map its own time of day and weather.
 
-https://github.com/user-attachments/assets/0c29747c-1139-4f19-877a-3661836a55c5
+https://github.com/user-attachments/assets/b44fe6a3-aee2-45a2-9089-c0c89a3972f6
 
-<p align="center"><sub>Mod support, filmed in the game: TA: Escalation, Total Mayhem and TA: Enhanced, each installed by the launcher. The mods are their teams' work: the TA: Escalation Mod Group, Mayhem Inc and Firmament.</sub></p>
+<p align="center"><sub>Mod support, filmed in the game: TA: Escalation and Total Mayhem installed by the launcher, Supreme Commander: Forged Alliance made into mods from your own copy, the modder's kit, the map editor and the new powers. The mods are their teams' work: the TA: Escalation Mod Group and Mayhem Inc. Music: “The War Reborn” by Hadal Static.</sub></p>
 
 <table>
   <tr>
@@ -1073,8 +1073,8 @@ flowchart LR
   other libraries listed in `THIRD-PARTY-NOTICES.txt`; the original art made with Blender and Python
   (NumPy, Pillow), its models packed with gltfpack; the installer built with NSIS
 - **Map data:** coastlines and lakes from [Natural Earth](https://www.naturalearthdata.com)
-- **Music:** "The War Reborn" by Hadal Static, the credits' song (and the launch trailer's), used
-  with permission
+- **Music:** by Hadal Static, used with permission: "The War Reborn", the credits' song and the
+  modding trailer's, and "Road to War", the trailer's
 - **Thanks:** the Total Annihilation community, whose decades of file-format research made this
   possible, and everyone who has kept Total Annihilation alive since 1997
 - **Total Annihilation:** Cavedog Entertainment, 1997. The game's credits name its teams, read from
