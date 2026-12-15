@@ -921,10 +921,14 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   camera in a battle (`State::players_view`: not a staged scene's, a film's, the highlights' or
   photo mode's) zooms out only until the whole map is in view (`zoom_out_limit`; on the largest
   maps 0.08 pixels a unit on a window 1,080 high, scaled with the window's height, so every
-  screen takes in as much), and zoomed out over more than half the map in a direction its focus
-  keeps away from that direction's edges, at the middle once the view takes in all of it
+  screen takes in as much). Zooming out over more than half the map in a direction draws its
+  focus away from that direction's edges, to the middle once the view takes in all of it
   (`view_margins`: the view's extent at the focus turned with the yaw, not foreshortened by the
-  pitch), so the map fills the view rather than the dark beyond it.
+  pitch), so the map fills the view rather than the dark beyond it. Where the player puts the
+  view (`Game::view_placed`: scrolled, looked at on the minimap, zoomed in on, a bookmark) it
+  stays, the edges and corners included, until the next zoom out glides it back in
+  (`hold_view`); the game's own moves (a jump to a unit or an alert, a unit followed, the action
+  camera, the result's glide) keep to those margins.
 * **Pass order**: (ray tracing: acceleration structures) →
   (the relief's shadows, when the light moved or heights changed) → (ray tracing: depth prepass, trace and blur) → shadow map → (ray tracing) the 3D features' shadow map → (perspective) cloud shadow map and contact occlusion map
   around the view → particle simulation (compute) → (perspective, water in view) the

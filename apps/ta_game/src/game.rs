@@ -499,6 +499,10 @@ pub struct Game {
     ally_hint_at: Option<f32>,
     /// The camera follows this unit (T) until the view is scrolled.
     pub follow: Option<UnitId>,
+    /// The player put the view where it is (scrolled it, zoomed in on something, looked on the
+    /// minimap, recalled a bookmark): it stays there, anywhere on the map, until zooming out or a
+    /// move of the game's own (a jump, a unit followed) draws it in over the map (`app::hold_view`).
+    pub view_placed: bool,
     /// Units upgraded in place lately (the unit, the one it became), newest last: a staged
     /// scene's labels follow them.
     pub replaced: Vec<(UnitId, UnitId)>,
@@ -1039,6 +1043,7 @@ impl Game {
             allies_greeted: false,
             ally_hint_at: None,
             follow: None,
+            view_placed: false,
             replaced: Vec::new(),
             pings: Vec::new(),
             signal_wheel: None,
