@@ -18,12 +18,15 @@
 //!   Commander's does, and its restore leaves them to the build.
 //! - A unit leaves a wreck (`Killed`); a fresh one hides the pieces its enhancements show, and all
 //!   under them (as Forged Alliance hides a bone with its children).
-//! - **Moving parts** (a building's, from its Forged Alliance script: [`super::work`]): what spins
-//!   or slides from the unit's making does so from `Create`; what does as it works, once it is
-//!   built (`StartWorking`, from `Activate` where the unit has a switch, else once its build is
-//!   done) and until it stops (`StopWorking`, from `Deactivate`): spins speeding up and slowing
-//!   down at their acceleration, swings to and fro, slides out (all of them before the spins
-//!   start) and back; a factory's arms as it builds (`StartBuilding`, `StopBuilding`).
+//! - **Moving parts** (from its Forged Alliance script: [`super::work`]): what spins or slides
+//!   from the unit's making does so from `Create`; what does as it works, once it is built
+//!   (`StartWorking`, from `Activate` where the unit has a switch, else once its build is done)
+//!   and until it stops (`StopWorking`, from `Deactivate`): spins speeding up and slowing down at
+//!   their acceleration, swings to and fro, slides out (all of them before the spins start) and
+//!   back; a factory's arms as it builds (`StartBuilding`, `StopBuilding`).
+//! - **States** of a unit that moves ([`super::states`]): its take-off and landing (`Activate`,
+//!   `Deactivate`, and its height watched), its arms or bay opening to build, its shield's
+//!   opening, and what opens once it is built, played as keys of its pieces.
 
 use ta_formats::cob::{Assembler, CobScript, Function, X_AXIS, Y_AXIS, Z_AXIS, op};
 
@@ -95,6 +98,9 @@ pub struct Plan<'a> {
     /// What each of its weapons (by slot, as `weapons`) plays to unpack before it fires, where it
     /// unpacks ([`Unpacking`]).
     pub unpacks: Vec<Option<Unpacking>>,
+    /// What it plays as it takes off and lands, builds, raises its shield and once it is built,
+    /// where it moves ([`super::states`]).
+    pub states: super::states::States,
 }
 
 /// A weapon that unpacks before it fires (Forged Alliance's `WeaponUnpacks`), as its script plays
@@ -179,8 +185,8 @@ fn unpacked_first(aim: &mut Function, p: &Packing, moving: Option<u32>) {
 
 /// How far (in a script's units) a key between two kept ones may lie from the straight line
 /// between them to be left out: a quarter of a pixel, half a degree.
-const KEPT_MOVE: f64 = 16384.0;
-const KEPT_TURN: f64 = 91.0;
+pub(super) const KEPT_MOVE: f64 = 16384.0;
+pub(super) const KEPT_TURN: f64 = 91.0;
 
 /// The frames of `clip` its script plays (its first and last always): those a straight line
 /// between the frames kept either side of them passes further from than [`KEPT_MOVE`] or
@@ -239,7 +245,7 @@ pub fn kept_frames(clip: &ta_formats::anims::Clip) -> Vec<usize> {
 /// its keys). Moved from anywhere else at those speeds, a piece would come to its key long after
 /// its step (the Suthanus's torso half a minute after its second's unpacking), the unit unpacking,
 /// and held still, all that while.
-fn unpack_functions(asm: &mut Assembler, plan: &Plan, packs: &[Option<Packing>], rests: &[Vec<(u32, u32, i32)>], moving: Option<u32>) {
+fn unpack_functions(asm: &mut Assembler, plan: &Plan, packs: &[Option<Packing>], rests: &[Vec<(u32, u32, i32)>]) {
     let mut pose = Function::new(0);
     for (slot, p) in packs.iter().enumerate() {
         let (Some(p), Some(u)) = (p, plan.unpacks.get(slot).and_then(Option::as_ref)) else { continue };
@@ -384,25 +390,55 @@ fn unpack_functions(asm: &mut Assembler, plan: &Plan, packs: &[Option<Packing>],
     }
     cleared.ret(0);
     asm.define("TargetCleared", cleared);
-    // The unit on its way: a weapon holding it still packs up and lets it go, and aims no more
-    // until it stops.
-    if let Some(m) = moving {
-        let mut start = Function::new(0);
-        start.push(1).pop_static(m);
-        for p in packs.iter().flatten().filter(|p| p.locks) {
-            let next = start.label();
-            start.push_static(p.state).jump_if_false(next);
-            start.start_script(p.pack, 0);
-            start.mark(next);
-        }
-        start.ret(0);
-        asm.define("StartMoving", start);
-        let mut stop = Function::new(0);
-        stop.push(0).pop_static(m).ret(0);
-        asm.define("StopMoving", stop);
-    }
     pose.ret(0);
     asm.define("PackedPose", pose);
+}
+
+/// `StartMoving` and `StopMoving`, where the unit answers them: whether it is on its way
+/// (`moving`); a weapon holding it still packs up and lets it go, and aims no more until it stops
+/// ([`Unpacking`]); and its states' parts ([`super::states`]: an aircraft told to go takes off, a
+/// factory that moves closes as it goes and opens again as it stops).
+fn moving_functions(asm: &mut Assembler, packs: &[Option<Packing>], moving: Option<u32>, states: &super::states::Scripted) {
+    if moving.is_none() && !states.moves() {
+        return;
+    }
+    let mut start = Function::new(0);
+    if let Some(m) = moving {
+        start.push(1).pop_static(m);
+    }
+    for p in packs.iter().flatten().filter(|p| p.locks) {
+        let next = start.label();
+        start.push_static(p.state).jump_if_false(next);
+        start.start_script(p.pack, 0);
+        start.mark(next);
+    }
+    states.start_moving(&mut start);
+    start.ret(0);
+    asm.define("StartMoving", start);
+    let mut stop = Function::new(0);
+    if let Some(m) = moving {
+        stop.push(0).pop_static(m);
+    }
+    states.stop_moving(&mut stop);
+    stop.ret(0);
+    asm.define("StopMoving", stop);
+}
+
+/// The channels its weapons' aims turn (a piece and 3..6, its turn about x, y and z): their
+/// turrets' yaws, about y, and their pitches, about x and z.
+fn aimed_channels(plan: &Plan) -> Vec<(u32, usize)> {
+    let piece = |name: &str| -> Option<u32> { plan.pieces.iter().position(|p| p.eq_ignore_ascii_case(name)).map(|i| i as u32) };
+    let mut out = Vec::new();
+    for w in plan.weapons.iter().take(super::units::MAX_WEAPONS).filter(|w| w.turreted) {
+        if let Some(p) = w.yaw_bone.as_deref().and_then(piece) {
+            out.push((p, 3 + Y_AXIS as usize));
+        }
+        if let Some(p) = w.pitch_bone.as_deref().and_then(piece) {
+            out.push((p, 3 + X_AXIS as usize));
+            out.push((p, 3 + Z_AXIS as usize));
+        }
+    }
+    out
 }
 
 /// Where a bone points at rest: its heading (TA angle units, +16,384 towards +x, as the engine's
@@ -460,6 +496,8 @@ pub fn script(plan: &Plan) -> CobScript {
         Vec::new()
     };
     let building = (!build_pieces.is_empty()).then(|| asm.static_var());
+    // Its states, where it moves (`super::states`).
+    let states = super::states::Scripted::new(&mut asm, plan, &aimed_channels(plan));
 
     // Create: hidden what the enhancements show, and all under it; a reload of a second until told;
     // its weapons that unpack packed (`PackedPose`: `unpack_functions`); its moving parts where it
@@ -489,10 +527,27 @@ pub fn script(plan: &Plan) -> CobScript {
         let built = asm.declare("WorkWhenBuilt");
         create.start_script(built, 0);
     }
+    states.create(&mut create);
     create.ret(0);
     asm.define("Create", create);
-    if motions.any(When::Working) {
-        work_functions(&mut asm, motions, activated);
+    let work = motions.any(When::Working).then(|| work_functions(&mut asm, motions, activated)).filter(|_| activated);
+    // Switched on and off (a unit with a switch: once built, and by its player; an aircraft as it
+    // takes off and sets down): its work, and its states.
+    if work.is_some() || states.activates() {
+        let mut on = Function::new(0);
+        if let Some((start, _)) = work {
+            on.start_script(start, 0);
+        }
+        states.activate(&mut on);
+        on.ret(0);
+        asm.define("Activate", on);
+        let mut off = Function::new(0);
+        if let Some((_, stop)) = work {
+            off.call_script(stop, 0);
+        }
+        states.deactivate(&mut off);
+        off.ret(0);
+        asm.define("Deactivate", off);
     }
     let mut set_reload = Function::new(1);
     set_reload.push_local(0).pop_static(reload).ret(0);
@@ -501,7 +556,7 @@ pub fn script(plan: &Plan) -> CobScript {
     // Weapons that unpack before they fire ([`Unpacking`]): their states, and whether the unit is
     // on its way (told `StartMoving`), where one holds it still meanwhile.
     let unpacking = |slot: usize| plan.unpacks.get(slot).and_then(Option::as_ref);
-    let moving = (0..super::units::MAX_WEAPONS).any(|k| unpacking(k).is_some_and(|u| u.locks_motion)).then(|| asm.static_var());
+    let moving = ((0..super::units::MAX_WEAPONS).any(|k| unpacking(k).is_some_and(|u| u.locks_motion)) || states.flies()).then(|| asm.static_var());
     let mut packs: [Option<Packing>; super::units::MAX_WEAPONS] = Default::default();
 
     let mut shares_build = [false; super::units::MAX_WEAPONS];
@@ -729,12 +784,14 @@ pub fn script(plan: &Plan) -> CobScript {
         asm.define(&restore_function(slot), back);
     }
     if packs.iter().any(Option::is_some) {
-        unpack_functions(&mut asm, plan, &packs, &rests, moving);
+        unpack_functions(&mut asm, plan, &packs, &rests);
     }
+    moving_functions(&mut asm, &packs, moving, &states);
 
     if plan.builder {
-        build_functions(&mut asm, plan, building);
+        build_functions(&mut asm, plan, building, &states);
     }
+    states.functions(&mut asm, moving);
 
     // SetEnhancement(index, on): an enhancement installed shows its parts and all under them, one
     // taken out hides them (TA Reborn's engine calls it).
@@ -768,9 +825,10 @@ pub fn script(plan: &Plan) -> CobScript {
     asm.finish()
 }
 
-/// The build functions: the stance, the spray's pieces, a factory's opening and pad. `building`:
-/// the static that says it is building, for the weapons sharing its pieces.
-fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>) {
+/// The build functions: the stance, the spray's pieces, a factory's opening and pad, and a unit
+/// that moves' opening to build (`states`). `building`: the static that says it is building, for
+/// the weapons sharing its pieces.
+fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>, states: &super::states::Scripted) {
     let piece = |name: &str| -> Option<u32> { plan.pieces.iter().position(|p| p.eq_ignore_ascii_case(name)).map(|i| i as u32) };
     let (yaw_bone, pitch_bone, effects) = plan.unit.build_bones.clone().unwrap_or((None, None, Vec::new()));
     let mut sprays: Vec<u32> = effects.iter().filter_map(|b| piece(b)).collect();
@@ -810,6 +868,8 @@ fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>) {
         let yaw = yaw_bone.as_deref().and_then(|b| piece(b).zip(plan.mesh.bone(b)));
         let pitch = pitch_bone.as_deref().and_then(|b| piece(b).zip(plan.mesh.bone(b)));
         let mut start = Function::new(2);
+        // (Opening as it turns to the work, where it opens: the stance once open.)
+        states.start_building(&mut start);
         if let Some(b) = building {
             start.push(1).pop_static(b);
         }
@@ -817,7 +877,8 @@ fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>) {
             let rest = rest_aim(plan.mesh, b);
             start.push(angle_speed(180.0)).push_local(0).push(rest.heading).op(op::SUB).turn(y, Y_AXIS).wait_turn(y, Y_AXIS);
         }
-        if let Some((p, _)) = pitch {
+        states.wait_open(&mut start, false);
+        if let Some((p, _)) = pitch.filter(|&(p, _)| !states.build_turns(p)) {
             start.push(angle_speed(180.0)).push(0).turn(p, X_AXIS);
         }
         set(&mut start, IN_BUILD_STANCE, 1);
@@ -825,6 +886,7 @@ fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>) {
         start.ret(0);
         asm.define("StartBuilding", start);
         let mut stop = Function::new(0);
+        states.stop_building_first(&mut stop);
         if plan.motions.any(When::Building) {
             stop_motions(&mut stop, &plan.motions, When::Building, SIG_BUILD);
         }
@@ -835,6 +897,7 @@ fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>) {
         if let Some((y, _)) = yaw {
             stop.push(angle_speed(90.0)).push(0).turn(y, Y_AXIS);
         }
+        states.stop_building(&mut stop);
         stop.ret(0);
         asm.define("StopBuilding", stop);
     }
@@ -871,9 +934,10 @@ fn start_building(asm: &mut Assembler, f: &mut Function, motions: &Motions) {
     }
 }
 
-/// `StartWorking` and `StopWorking` (see the module's notes), and what calls them: `Activate` and
-/// `Deactivate` where the unit is `switched`, else `WorkWhenBuilt`, which `Create` starts.
-fn work_functions(asm: &mut Assembler, motions: &Motions, switched: bool) {
+/// `StartWorking` and `StopWorking` (see the module's notes), their numbers, and where the unit is
+/// not `switched` what calls them, `WorkWhenBuilt`, which `Create` starts (else `Activate` and
+/// `Deactivate`: [`script`]).
+fn work_functions(asm: &mut Assembler, motions: &Motions, switched: bool) -> (u32, u32) {
     let mut start = Function::new(0);
     // (Started again before it was done: the one before ends.)
     start.push(SIG_WORK).op(op::SIGNAL).push(SIG_WORK).op(op::SET_SIGNAL_MASK);
@@ -884,14 +948,7 @@ fn work_functions(asm: &mut Assembler, motions: &Motions, switched: bool) {
     stop_motions(&mut stop, motions, When::Working, SIG_WORK);
     stop.ret(0);
     let stop_id = asm.define("StopWorking", stop);
-    if switched {
-        let mut on = Function::new(0);
-        on.start_script(start_id, 0).ret(0);
-        asm.define("Activate", on);
-        let mut off = Function::new(0);
-        off.call_script(stop_id, 0).ret(0);
-        asm.define("Deactivate", off);
-    } else {
+    if !switched {
         // (Waiting for its build to be done.)
         let mut built = Function::new(0);
         let (look, done) = (built.label(), built.label());
@@ -900,6 +957,7 @@ fn work_functions(asm: &mut Assembler, motions: &Motions, switched: bool) {
         built.mark(done).call_script(start_id, 0).ret(0);
         asm.define("WorkWhenBuilt", built);
     }
+    (start_id, stop_id)
 }
 
 /// The axes a slide moves its piece along: those it is made or goes off its rest along.
@@ -1093,7 +1151,7 @@ mod tests {
         let mesh = scm::parse(&scm::tests::tank()).unwrap();
         let unit = UnitBlueprint { id: "TANK".into(), ..Default::default() };
         let w = gun();
-        let plan = Plan { unit: &unit, mesh: &mesh, pieces: mesh.bones.iter().map(|b| b.name.clone()).collect(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() };
+        let plan = Plan { unit: &unit, mesh: &mesh, pieces: mesh.bones.iter().map(|b| b.name.clone()).collect(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() };
         let s = script(&plan);
         for name in ["Create", "AimPrimary", "AimFromPrimary", "QueryPrimary", "FirePrimary", "RestoreAfterDelay", "Killed", "SetMaxReloadTime"] {
             assert!(s.function(name).is_some(), "{name}");
@@ -1124,7 +1182,7 @@ mod tests {
         assert_eq!((side_aim.heading, side_aim.cos, side_aim.sin), (16384, 0, 1024));
         let unit = UnitBlueprint { id: "SHIP".into(), ..Default::default() };
         let w = WeaponBlueprint { yaw_bone: Some("Side".into()), pitch_bone: Some("Side".into()), muzzle_bone: Some("Side".into()), racks: vec![], ..gun() };
-        let plan = Plan { unit: &unit, mesh: &mesh, pieces: vec!["Hull".into(), "Rear".into(), "Side".into()], weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() };
+        let plan = Plan { unit: &unit, mesh: &mesh, pieces: vec!["Hull".into(), "Rear".into(), "Side".into()], weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() };
         let listing = ta_formats::cob::disassemble(&script(&plan));
         assert!(listing.contains("push-const       16384"), "{listing}");
         assert!(listing.contains("turn             2 2"), "the side gun pitches about z: {listing}");
@@ -1144,13 +1202,13 @@ mod tests {
         let pieces: Vec<String> = vec!["Hull".into(), "Front".into(), "Back".into()];
         let body = |listing: &str, name: &str| -> String { listing.split(&format!("\n{name}:\n")).nth(1).map(|rest| rest.split("\n\n").next().unwrap_or("").to_string()).unwrap_or_default() };
         let mask = |body: &str| -> i32 { body.lines().next().and_then(|l| l.split_whitespace().last()).and_then(|v| v.parse().ok()).unwrap_or(-1) };
-        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&front, &back], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() }));
+        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&front, &back], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
         let (first, second) = (body(&listing, "RestoreAfterDelay"), body(&listing, "RestoreAfterDelay2"));
         assert!(first.contains("turn             1 1") && !first.contains("turn             2 1"), "{listing}");
         assert!(second.contains("turn             2 1") && !second.contains("turn             1 1"), "{listing}");
         assert_eq!((mask(&first), mask(&second)), (2, 4), "{listing}");
         // Sharing the front turret: either's aim stops both restores.
-        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![&front, &on("Front")], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() }));
+        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![&front, &on("Front")], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
         assert_eq!((mask(&body(&listing, "RestoreAfterDelay")), mask(&body(&listing, "RestoreAfterDelay2"))), (6, 6), "{listing}");
     }
 
@@ -1163,7 +1221,7 @@ mod tests {
         let mesh = scm::parse(&file).unwrap();
         let mut unit = UnitBlueprint { id: "ACU".into(), ..Default::default() };
         unit.table = crate::lua::parse("t = { Enhancements = { Shield = { ShowBones = { 'Back_Upgrade' } } } }").unwrap()[0].1.table().cloned().unwrap();
-        let plan = Plan { unit: &unit, mesh: &mesh, pieces: mesh.bones.iter().map(|b| b.name.clone()).collect(), weapons: vec![], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() };
+        let plan = Plan { unit: &unit, mesh: &mesh, pieces: mesh.bones.iter().map(|b| b.name.clone()).collect(), weapons: vec![], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() };
         assert_eq!(hidden_pieces(&plan), [1, 2]);
         let listing = ta_formats::cob::disassemble(&script(&plan));
         assert!(listing.contains("hide             1") && listing.contains("hide             2") && !listing.contains("hide             3"), "{listing}");
@@ -1188,7 +1246,7 @@ mod tests {
             ..gun()
         };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() }));
+        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
         let fire = listing.split("\nFirePrimary:\n").nth(1).unwrap().split("\n\n").next().unwrap();
         // Muzzles 0 and 1 on rack A (piece 2), muzzle 2 on rack B (piece 5).
         let moves: Vec<&str> = fire.lines().filter(|l| l.contains("move-now")).map(|l| l.split_whitespace().nth(2).unwrap_or("")).collect();
@@ -1204,7 +1262,7 @@ mod tests {
         unit.build_bones = Some((Some("Turret".into()), None, vec!["Turret_Barrel".into()]));
         let w = gun();
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: true, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() }));
+        let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: true, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
         let body = |name: &str| listing.split(&format!("\n{name}:\n")).nth(1).unwrap().split("\n\n").next().unwrap().to_string();
         let (aim, restore, start, stop) = (body("AimPrimary"), body("RestoreAfterDelay"), body("StartBuilding"), body("StopBuilding"));
         // Aim: its first test the building flag, declining (0) while it is set.
@@ -1212,7 +1270,7 @@ mod tests {
         assert!(restore.contains("push-static") && restore.contains("jump-if-false"), "{restore}");
         assert!(start.contains("pop-static") && stop.contains("pop-static"), "{start}\n{stop}");
         // A plain tank's aim has no such test.
-        let plain = ta_formats::cob::disassemble(&script(&Plan { unit: &UnitBlueprint { id: "TANK".into(), ..Default::default() }, mesh: &mesh, pieces, weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() }));
+        let plain = ta_formats::cob::disassemble(&script(&Plan { unit: &UnitBlueprint { id: "TANK".into(), ..Default::default() }, mesh: &mesh, pieces, weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
         let aim = plain.split("\nAimPrimary:\n").nth(1).unwrap().split("\n\n").next().unwrap();
         assert!(!aim.contains("jump-if-false 0") && !aim.lines().take(4).any(|l| l.contains("push-static")), "{aim}");
     }
@@ -1236,7 +1294,7 @@ mod tests {
         };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
         let query = |w: &WeaponBlueprint| {
-            let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![w], factory: false, builder: false, pixels: 1.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() }));
+            let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![w], factory: false, builder: false, pixels: 1.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
             listing.split("
 QueryPrimary:
 ").nth(1).unwrap().lines().find(|l| l.contains("push-const")).unwrap().split_whitespace().last().unwrap().to_string()
@@ -1272,7 +1330,7 @@ QueryPrimary:
         let mut unit = UnitBlueprint { id: "WORKS".into(), ..Default::default() };
         unit.display.build_attach_bone = Some("Turret".into());
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![], factory, builder: factory, pixels: 2.0, enhancements: Vec::new(), motions, switched, unpacks: Vec::new() });
+        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![], factory, builder: factory, pixels: 2.0, enhancements: Vec::new(), motions, switched, unpacks: Vec::new(), states: Default::default() });
         let program = std::sync::Arc::new(CobProgram::new(CobScript::parse(&s.to_bytes()).unwrap(), &pieces));
         let mut cob = CobInstance::new(program);
         let mut host = Host { now: 0, built: false };
@@ -1416,7 +1474,7 @@ QueryPrimary:
         assert_eq!(kept_frames(&clip), [0, 2], "the middle key on the line between the others");
         let unpacking = Unpacking { clip, repack_ms: 500, locks_motion: true, after_launch: false, sounds: (Some("FA_OPEN".into()), Some("FA_CLOSE".into())) };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: vec![Some(unpacking)] });
+        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: vec![Some(unpacking)], states: Default::default() });
         for name in ["AimPrimary", "UnpackWeapon1", "PackWeapon1", "TargetCleared", "RestoreAfterDelay", "StartMoving", "StopMoving"] {
             assert!(s.function(name).is_some(), "{name}");
         }
@@ -1540,7 +1598,7 @@ QueryPrimary:
         let clip = Clip { name: "unpack".into(), seconds: 1.0, pieces: vec![1, 3], times: vec![0.0, 1.0], keys: vec![key(0, 0), key(10 * px, 0), key(2 * px, 8192), key(20 * px, 0)] };
         let unpacking = Unpacking { clip, repack_ms: 0, locks_motion: false, after_launch: false, sounds: (None, None) };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: vec![Some(unpacking)] });
+        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: vec![Some(unpacking)], states: Default::default() });
         let listing = ta_formats::cob::disassemble(&s);
         let unpack = listing.split("\nUnpackWeapon1:\n").nth(1).unwrap().split("\n\n").next().unwrap();
         assert!(unpack.contains("move             1 1") && unpack.contains("move             3 1") && !unpack.contains("turn             1 1"), "the turret's turn about y left to the aim: {unpack}");
@@ -1599,12 +1657,12 @@ QueryPrimary:
         let mut unit = UnitBlueprint { id: "ENGINEER".into(), ..Default::default() };
         unit.build_bones = Some((Some("Turret".into()), None, vec!["Turret_Barrel".into(), "Exhaust".into()]));
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![], factory: false, builder: true, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() });
+        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![], factory: false, builder: true, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() });
         assert!(s.function("StartBuilding").is_some() && s.function("QueryNanoPiece").is_some() && s.function("Activate").is_none());
         let listing = ta_formats::cob::disassemble(&s);
         assert!(listing.lines().any(|l| l.trim_end().ends_with(" set")), "the stance set: {listing}");
         unit.display.build_attach_bone = Some("Turret".into());
-        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![], factory: true, builder: true, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new() });
+        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![], factory: true, builder: true, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() });
         assert!(s.function("Activate").is_some() && s.function("QueryBuildInfo").is_some());
     }
 }

@@ -23,7 +23,14 @@
 //! bone's turns about (a piece's axes are the model's: [`super::model`]). Turned by a clip as well
 //! as its script, a part takes both. A clip that would turn a part a weapon aims (or anything that
 //! carries one) is not made: the turret unfolding before it aims (the Aeon's point defences) would
-//! aim from where it was. Mobile units are left as they were.
+//! aim from where it was.
+//!
+//! A unit that moves spins and slides what its script does too (the ships' radars, the
+//! Parashield's spinner), but for a part a weapon aims or one carrying it. Its clips are none:
+//! what its classes and its script play as it takes off and lands, builds, raises its shield and
+//! once it is built is played by its TA script ([`super::states`]), the pieces where the
+//! simulation has them; the rest is played for another layer (the Salem's legs on land, the
+//! engineers' on water), as it is carried, or by nothing in Forged Alliance either.
 
 use crate::motions::{Spin, When};
 use crate::scm::{self, Mesh};
@@ -41,7 +48,8 @@ pub struct Source {
 
 /// The clips a unit's model plays as it works (see the module's notes): the first its script
 /// plays round and round (`active`) and once (`open`), else its classes'; its upgrade's, where it
-/// `upgrades` in place. A structure's only.
+/// `upgrades` in place. A structure's only (a unit that moves plays its own in its script:
+/// [`super::states`]).
 pub fn clips(u: &UnitBlueprint, upgrades: bool) -> Vec<Source> {
     let mut out: Vec<Source> = Vec::new();
     if u.motion != Motion::None {
@@ -154,11 +162,21 @@ const SHARE: f64 = 0.05;
 
 /// The unit's spins and slides (its script's: [`crate::motions`]) as its TA script makes them, for
 /// its model of `pieces` (each piece's name, in the model's order) of `mesh`, its mesh units
-/// `pixels` pixels. A structure's only.
+/// `pixels` pixels. A unit that moves keeps those of what no weapon aims (nor carries what one
+/// aims).
 pub fn motions(u: &UnitBlueprint, mesh: &Mesh, pieces: &[String], pixels: f64) -> Motions {
     let mut out = Motions::default();
-    if u.motion != Motion::None {
-        return out;
+    let moves = u.motion != Motion::None;
+    // (The bones a weapon aims, and those carrying them.)
+    let mut aims = vec![false; mesh.bones.len()];
+    for w in u.weapons.iter().filter(|w| w.turreted) {
+        for bone in [&w.yaw_bone, &w.pitch_bone].into_iter().flatten() {
+            let mut b = mesh.bone(bone);
+            while let Some(k) = b {
+                aims[k] = true;
+                b = mesh.bones[k].parent;
+            }
+        }
     }
     let rest = mesh.rest_poses();
     let found = |bone: &str| -> Option<(u32, usize)> {
@@ -170,6 +188,10 @@ pub fn motions(u: &UnitBlueprint, mesh: &Mesh, pieces: &[String], pixels: f64) -
             out.left_out.push(format!("a spin of {}, not its mesh's", s.bone));
             continue;
         };
+        if moves && aims[b] {
+            out.left_out.push(format!("a spin of {}, which a weapon aims or carries what one aims", s.bone));
+            continue;
+        }
         match spinning(s, piece, model_axis(&rest[b].1, s.axis)) {
             Some(spin) => out.spins.push(spin),
             None => out.left_out.push(format!("{}'s spin about its {} axis, along none of the model's", s.bone, ["x", "y", "z"][s.axis])),
@@ -185,6 +207,10 @@ pub fn motions(u: &UnitBlueprint, mesh: &Mesh, pieces: &[String], pixels: f64) -
             out.left_out.push(format!("a slide of {}, not its mesh's", s.bone));
             continue;
         };
+        if moves && aims[b] {
+            out.left_out.push(format!("a slide of {}, which a weapon aims or carries what one aims", s.bone));
+            continue;
+        }
         let turn = rest[b].1;
         let place = |v: [f64; 3]| -> [i32; 3] {
             let m = scm::rotate(turn, [v[0] as f32, v[1] as f32, v[2] as f32]);
@@ -348,5 +374,21 @@ mod tests {
         // The dish's z is the model's up: 2 up.
         assert_eq!(made.slides[1].goals, [[0, 262144, 0]]);
         assert_eq!(made.slides.len(), 2);
+    }
+
+    /// A unit that moves keeps its spins (a ship's radar), but for a part its weapon aims and what
+    /// carries that: the dish aimed, its mast carrying it, the flap spins on.
+    #[test]
+    fn a_unit_that_moves_spins_what_no_weapon_aims() {
+        let spin = |bone: &str| Spin { bone: bone.into(), axis: 1, speed: 90.0, accel: 30.0, when: When::Working, sway: None };
+        let read = Read { spins: vec![spin("Mast"), spin("Dish"), spin("Flap")], ..Read::default() };
+        let mut ship = UnitBlueprint { motion: Motion::Water, ..building(read, &[]) };
+        let m = mesh();
+        let pieces: Vec<String> = m.bones.iter().map(|b| b.name.clone()).collect();
+        assert_eq!(motions(&ship, &m, &pieces, 1.0).spins.len(), 3, "nothing aimed");
+        ship.weapons.push(crate::unit::WeaponBlueprint { turreted: true, yaw_bone: Some("Dish".into()), ..Default::default() });
+        let made = motions(&ship, &m, &pieces, 1.0);
+        assert_eq!(made.spins.iter().map(|s| s.piece).collect::<Vec<_>>(), [3], "{:?}", made.left_out);
+        assert_eq!(made.left_out.len(), 2);
     }
 }

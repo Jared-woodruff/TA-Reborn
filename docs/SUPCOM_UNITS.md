@@ -710,8 +710,11 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   `AnimationWalk` as its `walk` clip and its `AnimationDeath` ones as `death`, `death2`... A frame's
   bones are composed down the skeleton (a bone the animation leaves alone keeps its rest under its
   parent), each piece drawn where its bone has gone, turned by its bone's turn less its turn at rest,
-  and kept as a script's move and turn under its parent piece. A walk's root keeps to where it
-  stands (the unit's own movement carries it; its rise and fall kept), a death's goes with it.
+  and kept as a script's move and turn under its parent piece (of the two sets of turns that make
+  each, the one nearer the frame before's: a turn past upright about x runs on about x, rather than
+  reading as a half turn about y and z, the Soul Ripper's legs folding through 95°). A walk's root
+  keeps to where it stands (the unit's own movement carries it; its rise and fall kept), a death's
+  goes with it.
   A walk is a cycle, its last frame its first: five of FA's end out of step with their start
   (UEL0106's knees 36° out, URL0107's leg 38°, UAL0106 14°, UEL0303 9°, URL0301 6°), eased back
   over the cycle's last quarter rather than jumping there each step. 102 of the 357 units walk or
@@ -756,10 +759,24 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   where the simulation builds their units. Of the 186 structures a player can make, 66 play clips
   (19 `active`, 13 `open`, 44 `upgrade`) and 46 move parts in their scripts, every part but those
   build points made so (`cargo test --release -p ta_supcom --test installed_units
-  buildings_at_work -- --ignored --nocapture` lists them). Mobile units' (an engineer's arms, an
-  aircraft's hatches) are not yet, nor what a weapon moves as it fires but its unpacking (above:
-  a silo's doors open before its missile goes): not the UEF tactical defence's spinning barrels,
-  nor reload animations (the Spearhead's).
+  buildings_at_work -- --ignored --nocapture` lists them). Units that move play theirs in their
+  scripts, as keys of their pieces, so that what they move is where the simulation has it too
+  (`factions::states`; the channels a weapon aims left to it): an aircraft's take-off and landing
+  (`OnMotionVertEventChange`: the Cybran gunship's and transports' two animations, each from its
+  start, a landing interrupted played back from where it is; the UEF transports' one, forward as
+  they rise and back as they come down), TA Reborn's `Activate` as it takes off and `Deactivate`
+  once it has set down, its height watched between (coming down where it hovers, it lands); a
+  constructor's `AnimationBuild` as it builds (at its `AnimationBuildRate`, held at its first
+  frame from its making: the UEF engineers' arms folded until then, the stance taken once they are
+  open) and the Fatboy's bay and arms (at its `PrepareToBuildAnimRate`, shut on its way, the nano
+  emitters on the open arms); a mobile shield's `AnimationOpen` with its shield; and what opens once
+  built (`AnimationPermOpen`, and what a script holds from the making or the build's start and
+  plays once built: the Continental unfolding, the Dragon Fly's cargo arms, the Monkeylord and the
+  Megalith standing up). Their spins too (the ships' radars, the Parashield's spinner), but for
+  what a weapon aims. Not yet what they play for another layer (the Salem's legs on land, the
+  engineers' on water) or as they are carried, nor what a weapon moves as it fires but its
+  unpacking (above: a silo's doors open before its missile goes): not the UEF tactical defence's
+  spinning barrels, nor reload animations (the Spearhead's).
 
 The computer players play them (`cargo test --release -p ta_ai --test skirmish` with
 `TA_TEST_MOD` and `TA_TEST_SIDES=UEF,CYBRAN`): each builds an economy, land, air and naval

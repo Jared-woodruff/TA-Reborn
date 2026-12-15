@@ -5,7 +5,7 @@
 use ta_formats::image::Palette;
 use ta_formats::surface::Material;
 
-use super::{abilities, anims, effects, emblem, enhance, faction, model, pictures, script, sounds, textures, units, work, UNIT_SCALE};
+use super::{abilities, anims, effects, emblem, enhance, faction, model, pictures, script, sounds, states, textures, units, work, UNIT_SCALE};
 use crate::files::Files;
 use crate::scm::{self, Mesh};
 use crate::sca;
@@ -58,8 +58,14 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// fly in an arc onto their targets (TA Reborn's `trajectoryheight`, `units::lofted`); and every
 /// projectile is drawn with the mesh and paint its blueprint names (`effects::projectile_lod`):
 /// the Flapjack's missile was the larger mesh left in its folder; and the commanders warp in with
-/// their own `CommanderArrival` (the sound key `arrive`), not TA's commander's words.
-pub const VERSION: u32 = 21;
+/// their own `CommanderArrival` (the sound key `arrive`), not TA's commander's words; 22: the units
+/// that move play their states in their scripts (`states`): the aircraft fold their legs as they
+/// take off and unfold them as they land (the Soul Ripper, the transports), an interrupted landing
+/// played back; the engineers' arms and the Fatboy's bay open as they build and close after; the
+/// mobile shields open with their shields, and what opens once built does (the Continental, the
+/// Aluminar); a turn past upright about x read on about x, not as half turns about y and z (the
+/// Soul Ripper's legs swung round in their fold).
+pub const VERSION: u32 = 22;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -262,6 +268,9 @@ struct Read {
     /// What its weapons that unpack play (`WeaponUnpackAnimation`), by the game's path: those the
     /// game has.
     unpacks: Vec<(String, sca::Animation)>,
+    /// What it plays as it takes off and lands, builds, raises its shield and once it is built,
+    /// where it moves ([`states::wanted`]), by the game's path: those the game has.
+    states: Vec<(String, sca::Animation)>,
     icon: Option<Vec<u8>>,
     frame: Option<Vec<u8>>,
 }
@@ -304,12 +313,18 @@ fn read(files: &Files, u: &UnitBlueprint, upgrades: bool) -> std::result::Result
             unpacks.push((path, a));
         }
     }
+    let mut states = Vec::new();
+    for path in states::wanted(u).paths() {
+        if let Some(a) = animation(&path)? {
+            states.push((path, a));
+        }
+    }
     let icon = get(&pictures::icon_path(u))?;
     let frame = match pictures::frame_path(u) {
         Some(p) => get(&p)?,
         None => None,
     };
-    Ok(Read { mesh, paint, far, walk, deaths, work, unpacks, icon, frame })
+    Ok(Read { mesh, paint, far, walk, deaths, work, unpacks, states, icon, frame })
 }
 
 /// One unit's files: its model with its surface and its model for far off, its paint, its build
@@ -397,15 +412,24 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
     put(&format!("units/{name}.fbi"), units::unit_file(u, &weapons, units::transport(mesh), &extra).as_bytes())?;
     let builds = units::builds(u);
     let pieces: Vec<String> = near.model.pieces.iter().map(|p| p.name.clone()).collect();
-    let motions = work::motions(u, mesh, &pieces, u.display.uniform_scale * UNIT_SCALE);
+    let mut motions = work::motions(u, mesh, &pieces, u.display.uniform_scale * UNIT_SCALE);
     // (Its own weapons, then those its enhancements switch on, in the slots after them, then its
     // weapon toggle's.)
     let slots: Vec<&crate::unit::WeaponBlueprint> =
         weapons.slots.iter().copied().chain(extra_weapons.iter().copied()).chain(abilities::toggle_weapons(toggle.as_ref())).take(units::MAX_WEAPONS).collect();
+    // What it plays as it takes off and lands, builds, raises its shield and once it is built,
+    // where it moves (`states`: played by its script).
+    let states = states::states(&states::wanted(u), mesh, &near.bones, u.display.uniform_scale * UNIT_SCALE, &read.states);
+    // (A part they move is theirs, not spun or slid as well.)
+    let stated = states.pieces();
+    motions.spins.retain(|s| !stated.contains(&s.piece));
+    motions.slides.retain(|s| !stated.contains(&s.piece));
     // What those that unpack before they fire play: their animations as keys of the model's
     // pieces (`script::Unpacking`), but for the parts its own clips move as it works (they would
-    // be moved twice: the Aeon silo's arm, held open by its opening and in its launch sequence).
-    let worked: Vec<u32> = clips.clips.iter().filter(|c| matches!(c.name.as_str(), ta_formats::anims::ACTIVE | ta_formats::anims::OPEN)).flat_map(|c| c.pieces.iter().copied()).collect();
+    // be moved twice: the Aeon silo's arm, held open by its opening and in its launch sequence),
+    // and those its states move.
+    let worked: Vec<u32> =
+        clips.clips.iter().filter(|c| matches!(c.name.as_str(), ta_formats::anims::ACTIVE | ta_formats::anims::OPEN)).flat_map(|c| c.pieces.iter().copied()).chain(states.pieces()).collect();
     let unpacks = slots
         .iter()
         .map(|w| {
@@ -427,6 +451,7 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
         motions,
         switched: units::activated_when_built(u),
         unpacks,
+        states,
     };
     put(&format!("scripts/{name}.cob"), &script::script(&plan).to_bytes())?;
     Ok(Ok(footprint))
@@ -975,7 +1000,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "45712b2d6d49ac4a933cf3e7b9e570b397d56bd153770fc9fafec345550a6196";
+    const EXPECTED: &str = "dbbc00783eb3a75c19746dc359496d4665bafa2e12f23ee36a03e8109537ddb7";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]
