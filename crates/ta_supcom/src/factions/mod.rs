@@ -31,6 +31,7 @@ pub mod pictures;
 pub mod script;
 pub mod shields;
 pub mod sounds;
+pub mod states;
 pub mod textures;
 pub mod units;
 pub mod work;

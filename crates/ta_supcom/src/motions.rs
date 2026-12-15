@@ -25,10 +25,13 @@
 //! (`self.Spinners = { Spinner1 = CreateRotator(...) }`, gone through with `for k, v in
 //! self.Spinners do`), a local, or none (`self.Trash:Add(CreateRotator(...))`: what its own call
 //! says alone); calls chained on one (`CreateRotator(...):SetTargetSpeed(0)`) are its own.
+//!
+//! What the units that move play as they take off and land, raise their shields and once they are
+//! built is read apart ([`States`]): their scripts play it (`factions::states`).
 
 use std::collections::BTreeMap;
 
-use crate::behaviour::{Token, block_end, is_name, table_end, tokens};
+use crate::behaviour::{Token, block_end, functions, is_name, table_end, tokens};
 
 /// When a part moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +99,37 @@ pub struct Motions {
     pub spins: Vec<Spin>,
     pub slides: Vec<Slide>,
     pub plays: Vec<Play>,
+    /// What it plays as it takes off and lands, raises its shield and once it is built.
+    pub states: States,
+}
+
+/// How a unit's script plays its take-off and landing: its `OnMotionVertEventChange`, which
+/// Forged Alliance's engine calls as an aircraft starts to rise (`Up`) and to come down (`Down`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Flight {
+    /// Two animations, each played from its start at its rate: the blueprint's `AnimationTakeOff`
+    /// as it rises, its `AnimationLand` as it comes down; the one playing is run back should it
+    /// rise again while coming down (`SetRate(-1)`): the Cybran gunship and transports.
+    Two { take_off: f64, land: f64 },
+    /// One animation (a `Display` key, or a path) played forward as it rises and back as it comes
+    /// down (`SetRate(-1)`), at its rate: the UEF transports'.
+    One { animation: String, rate: f64 },
+}
+
+/// What a unit's script plays as the unit takes off and lands, as its shield comes up, and once it
+/// is built (read from its script with the rest), with what it plays them at.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct States {
+    pub flight: Option<Flight>,
+    /// Played forward as its shield comes up (`OnShieldEnabled`), and back as it goes down: each
+    /// animation (a `Display` key, or a path) and its rate.
+    pub shield: Vec<(String, f64)>,
+    /// Held at their first frame from the unit's making (`OnCreate`'s `PlayAnim` and `SetRate(0)`)
+    /// and played on once it is built (`OnStopBeingBuilt`'s `SetRate`): each and its rate.
+    pub built: Vec<(String, f64)>,
+    /// How fast a factory that moves opens to build (its class's `PrepareToBuildAnimRate`: the
+    /// Fatboy plays its `AnimationBuild` at 5).
+    pub prepare_rate: Option<f64>,
 }
 
 /// Where a statement runs: as the unit is made, as it works, as it builds, or as it stops (in
@@ -318,7 +352,7 @@ pub fn motions(text: &str) -> Motions {
         let function = function_at(k);
         calls.push(Call { manips: manips_of, method: method.clone(), args: arguments(&t, k + 1), context: function.and_then(|f| contexts[f]), in_loop: loop_at(k, function), function, at: k });
     }
-    let mut out = Motions { base, ..Motions::default() };
+    let mut out = Motions { base, states: states_of(&t, &outside), ..Motions::default() };
     for (i, m) in manips.iter().enumerate() {
         let (Some(bone), Some(made_in)) = (m.bone.clone(), context_at(m.at)) else {
             if m.kind == Kind::Animator {
@@ -825,6 +859,104 @@ fn plays(t: &[Token], calls: &[Call], i: usize, number: &dyn Fn(usize, usize) ->
     }
 }
 
+/// What the script `t` plays as its unit takes off and lands, raises its shield and once it is
+/// built ([`States`]), its weapons' classes left out (`outside` them).
+fn states_of(t: &[Token], outside: &dyn Fn(usize) -> bool) -> States {
+    let mut out = States::default();
+    let bodies = |name: &str| -> Vec<(usize, usize)> { functions(t, name, 0, t.len()).into_iter().filter(|&(from, _)| outside(from)).collect() };
+    // The calls of `method` in `t[from..to]`: where each stands, and what it is called on (a kept
+    // manipulator's path, or where one is made: `@<token>`).
+    let calls = |method: &str, from: usize, to: usize| -> Vec<(usize, String)> {
+        (from..to)
+            .filter(|&k| k >= 2 && is_name(&t[k], method) && t[k - 1] == Token::Mark(':') && t.get(k + 1) == Some(&Token::Mark('(')))
+            .filter_map(|k| match receiver(t, k - 2) {
+                Receiver::Path(path) => Some((k, path)),
+                Receiver::Made(at) => Some((k, format!("@{at}"))),
+                Receiver::Unknown => None,
+            })
+            .collect()
+    };
+    let first = |k: usize| arguments(t, k + 1).first().copied();
+    let number = |k: usize| first(k).and_then(|(a, b)| literal(t, a, b));
+    let animation = |k: usize| first(k).and_then(|(a, b)| played(t, a, b));
+    // The first rate set on `on` after `k` in `t[..to]`.
+    let rate_after = |k: usize, on: &str, to: usize| calls("SetRate", k, to).into_iter().find(|(_, r)| r == on).and_then(|(j, _)| number(j));
+    // (Its class's own field: `PrepareToBuildAnimRate = 5,`.)
+    out.prepare_rate = (0..t.len().saturating_sub(2)).find(|&k| is_name(&t[k], "PrepareToBuildAnimRate") && t[k + 1] == Token::Mark('=') && outside(k)).and_then(|k| {
+        let end = (k + 2..t.len()).find(|&j| matches!(t[j], Token::Mark(',') | Token::Mark('}'))).unwrap_or(t.len());
+        literal(t, k + 2, end)
+    });
+    for (from, to) in bodies("OnMotionVertEventChange") {
+        let named = |key: &str| (from..to).find(|&k| is_name(&t[k], key));
+        if let (Some(up), Some(down)) = (named("AnimationTakeOff"), named("AnimationLand")) {
+            // (Each at the rate set on its play, the first after its name.)
+            let rate = |at: usize| calls("SetRate", at, to).first().and_then(|&(j, _)| number(j)).filter(|r| *r > 0.0).unwrap_or(1.0);
+            out.flight = Some(Flight::Two { take_off: rate(up), land: rate(down) });
+        } else if let Some((_, on)) = calls("SetRate", from, to).into_iter().find(|&(j, _)| number(j).is_some_and(|r| r < 0.0)) {
+            // Run back as it comes down: what that animator plays, where the script plays it.
+            let Some(animation) = calls("PlayAnim", 0, t.len()).into_iter().filter(|&(k, _)| outside(k)).find(|(_, r)| *r == on).and_then(|(k, _)| animation(k)) else { continue };
+            let rate = calls("SetRate", from, to).into_iter().filter(|(_, r)| *r == on).filter_map(|(j, _)| number(j)).find(|r| *r > 0.0).unwrap_or(1.0);
+            out.flight = Some(Flight::One { animation, rate });
+        }
+    }
+    for (from, to) in bodies("OnShieldEnabled") {
+        for (k, on) in calls("PlayAnim", from, to) {
+            let Some(animation) = animation(k) else { continue };
+            let rate = rate_after(k, &on, to).filter(|r| *r > 0.0).unwrap_or(1.0);
+            if !out.shield.iter().any(|(a, _)| *a == animation) {
+                out.shield.push((animation, rate));
+            }
+        }
+    }
+    let finished = bodies("OnStopBeingBuilt");
+    for (from, to) in bodies("OnCreate").into_iter().chain(bodies("OnStartBeingBuilt")) {
+        for (k, on) in calls("PlayAnim", from, to) {
+            let Some(animation) = animation(k) else { continue };
+            let rate = match rate_after(k, &on, to) {
+                // Held where it is made (or as its build starts: the Monkeylord crouched), kept to
+                // be played on once built.
+                Some(0.0) if !on.starts_with('@') => finished.iter().find_map(|&(a, b)| calls("SetRate", a, b).into_iter().filter(|(_, r)| *r == on).filter_map(|(j, _)| number(j)).find(|r| *r > 0.0)),
+                // Played from its making (the Omen's guns' covers).
+                None => Some(1.0),
+                Some(r) => Some(r).filter(|r| *r > 0.0),
+            };
+            if let Some(rate) = rate
+                && !out.built.iter().any(|(a, _)| *a == animation)
+            {
+                out.built.push((animation, rate));
+            }
+        }
+    }
+    out
+}
+
+/// A number written out in `t[a..b]` (`1.5`, `-1`).
+fn literal(t: &[Token], a: usize, b: usize) -> Option<f64> {
+    match &t[a..b.min(t.len())] {
+        [Token::Num(n)] => n.parse().ok(),
+        [Token::Mark('-'), Token::Num(n)] => n.parse::<f64>().ok().map(|v| -v),
+        _ => None,
+    }
+}
+
+/// The animation `PlayAnim`'s first argument `t[a..b]` names: its path (lower case, without its
+/// leading `/`), or the blueprint's key it reads (`...Display.AnimationLand`; a weapon's, each
+/// weapon's: `Weapon.AnimationOpen`).
+fn played(t: &[Token], a: usize, b: usize) -> Option<String> {
+    let weapon = (a..b).any(|j| is_name(&t[j], "Weapon"));
+    match &t[a] {
+        Token::Str(path) if b == a + 1 => Some(path.trim().trim_start_matches('/').to_ascii_lowercase()),
+        _ if weapon => (a..b).rev().find_map(|j| match &t[j] {
+            Token::Name(n) => Some(format!("Weapon.{n}")),
+            _ => None,
+        }),
+        _ => (a..b).rev().find_map(|j| match &t[j] {
+            Token::Name(n) => Some(n.clone()),
+            _ => None,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,5 +1162,96 @@ Pump = Class(import('/lua/somewhere.lua').PumpBase) {
         assert_eq!(n.range(at("x"), end(at("x"))), Some(-147.0));
         assert_eq!(n.range(at("y"), end(at("y"))), Some(2.0));
         assert_eq!(n.range(at("z"), t.len()), None, "a speed it does not know");
+    }
+
+    /// A Cybran gunship's take-off and landing (`PlayAnim` from the start of each, run back where
+    /// it rises again while coming down), a UEF transport's (one animation forward and back), an
+    /// opening held from the making and played once built, a shield's, and a factory's rate.
+    #[test]
+    fn the_states_of_units_that_move_are_read() {
+        let gunship = r#"
+G = Class(CAirUnit) {
+    Weapons = { Gun = Class(W) { OnCreate = function(self) self.A:PlayAnim('/x/gun.sca'):SetRate(0) end, }, },
+    OnCreate = function(self)
+        CAirUnit.OnCreate(self)
+        self.OpenAnim = CreateAnimator(self)
+        self.OpenAnim:PlayAnim(self:GetBlueprint().Display.AnimationOpen, false):SetRate(0)
+        self.Trash:Add(CreateAnimator(self):PlayAnim('/x/idle.sca'):SetRate(0))
+    end,
+    OnStopBeingBuilt = function(self,builder,layer)
+        self.OpenAnim:PlayAnim(self:GetBlueprint().Display.AnimationOpen, false):SetRate(1)
+    end,
+    OnMotionVertEventChange = function(self, new, old)
+        if ((new == 'Top' or new == 'Up') and old == 'Down') then
+            self.AnimManip:SetRate(-1)
+        elseif (new == 'Down') then
+            self.AnimManip:PlayAnim(self:GetBlueprint().Display.AnimationLand, false):SetRate(1.5)
+        elseif (new == 'Up') then
+            self.AnimManip:PlayAnim(self:GetBlueprint().Display.AnimationTakeOff, false):SetRate(1)
+        end
+    end,
+}"#;
+        let s = motions(gunship).states;
+        assert_eq!(s.flight, Some(Flight::Two { take_off: 1.0, land: 1.5 }));
+        assert_eq!(s.built, [("AnimationOpen".to_string(), 1.0)], "the weapon's own and one nothing keeps are not the unit's");
+        let transport = r#"
+T = Class(TAirUnit) {
+    PrepareToBuildAnimRate = 5,
+    OnCreate = function(self)
+        self.UnfoldAnim = CreateAnimator(self)
+        self.UnfoldAnim:PlayAnim('/units/x/x_aunfold.sca')
+        self.UnfoldAnim:SetRate(0)
+    end,
+    OnStopBeingBuilt = function(self,builder,layer)
+        self.UnfoldAnim:SetRate(2)
+        self.LandingAnimManip = CreateAnimator(self)
+        self.LandingAnimManip:PlayAnim(self:GetBlueprint().Display.AnimationLand):SetRate(1)
+    end,
+    OnShieldEnabled = function(self)
+        if not self.OpenAnim then
+            self.OpenAnim = CreateAnimator(self)
+            self.OpenAnim:PlayAnim(self:GetBlueprint().Display.AnimationOpen)
+        end
+        self.OpenAnim:SetRate(0.5)
+    end,
+    OnMotionVertEventChange = function(self, new, old)
+        if (new == 'Down') then
+            self.LandingAnimManip:SetRate(-1)
+        elseif (new == 'Up') then
+            self.LandingAnimManip:SetRate(1)
+        end
+    end,
+}"#;
+        let s = motions(transport).states;
+        assert_eq!(s.flight, Some(Flight::One { animation: "AnimationLand".into(), rate: 1.0 }));
+        assert_eq!(s.built, [("units/x/x_aunfold.sca".to_string(), 2.0)]);
+        assert_eq!(s.shield, [("AnimationOpen".to_string(), 0.5)]);
+        assert_eq!(s.prepare_rate, Some(5.0));
+        assert_eq!(motions(PLANT).states, States::default());
+        // Crouched as its build starts, standing up once built; covers opened from its making,
+        // each weapon's.
+        let walker = r#"
+M = Class(CWalkingLandUnit) {
+    OnCreate = function(self)
+        CWalkingLandUnit.OnCreate(self)
+        for i = 1, 3 do
+            self.Trash:Add(CreateAnimator(self):PlayAnim(self:GetBlueprint().Weapon[i].AnimationOpen))
+        end
+    end,
+    OnStartBeingBuilt = function(self, builder, layer)
+        if not self.AnimationManipulator then
+            self.AnimationManipulator = CreateAnimator(self)
+            self.Trash:Add(self.AnimationManipulator)
+        end
+        self.AnimationManipulator:PlayAnim(self:GetBlueprint().Display.AnimationActivate, false):SetRate(0)
+    end,
+    OnStopBeingBuilt = function(self,builder,layer)
+        if self.AnimationManipulator then
+            self:SetUnSelectable(true)
+            self.AnimationManipulator:SetRate(1)
+        end
+    end,
+}"#;
+        assert_eq!(motions(walker).states.built, [("Weapon.AnimationOpen".to_string(), 1.0), ("AnimationActivate".to_string(), 1.0)]);
     }
 }

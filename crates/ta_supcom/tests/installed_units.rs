@@ -743,6 +743,180 @@ fn buildings_at_work() {
     assert!(left_out.iter().all(|w| w.contains("BuildAttachBone")), "{left_out:?}");
 }
 
+/// The units that move, their states as the conversion plays them in their scripts
+/// (`factions::states`), listed: what each plays as it takes off and lands, builds, raises its
+/// shield and once built. Then held: those Forged Alliance's scripts play are found; and the
+/// scripts made of them, played in the game's own script engine, fold the Soul Ripper's legs as it
+/// takes off and unfold them as it comes down where it hovers, and open the Fatboy's bay and the
+/// UEF engineer's arm to build, the stance taken once open.
+#[test]
+#[ignore]
+fn the_units_that_move_play_their_states() {
+    use ta_formats::cob::CobScript;
+    use ta_sim::cob::{CobHost, CobInstance, CobProgram, ThreadTag};
+    use ta_supcom::factions::states::{self, Takes};
+    let Some(game) = the_game() else {
+        eprintln!("no copy of Forged Alliance found: nothing to read");
+        return;
+    };
+    let files = Files::own(&game).unwrap();
+    let all = unit::catalogue(&files).unwrap();
+    let playable: Vec<&unit::UnitBlueprint> = all.iter().filter(|u| u.playable() && !u.display.lods.is_empty() && u.motion != unit::Motion::None).collect();
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    for u in &playable {
+        let wanted = states::wanted(u);
+        if wanted == states::Wanted::default() {
+            continue;
+        }
+        let mesh = scm::parse(&files.read(&u.display.lods[0].mesh).unwrap().unwrap()).unwrap();
+        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3] };
+        let near = model::convert(&mesh, u.display.uniform_scale, material).unwrap();
+        let animations: Vec<(String, sca::Animation)> = wanted.paths().into_iter().filter_map(|p| Some((p.clone(), sca::parse(&files.read(&p).ok()??).ok()?))).collect();
+        let made = states::states(&wanted, &mesh, &near.bones, u.display.uniform_scale * 32.0, &animations);
+        let mut said = Vec::new();
+        match &made.flight {
+            Some(Takes::Two(a, b)) => said.push(format!("flight: take-off {:.2} s and landing {:.2} s", a.seconds, b.seconds)),
+            Some(Takes::One(a)) => said.push(format!("flight: one {:.2} s", a.seconds)),
+            None => {}
+        }
+        if let Some(c) = &made.build {
+            said.push(format!("build {:.2} s, {} pieces", c.seconds, c.pieces.len()));
+        }
+        if let Some(c) = &made.shield {
+            said.push(format!("shield {:.2} s, {} pieces", c.seconds, c.pieces.len()));
+        }
+        for c in &made.built {
+            said.push(format!("once built {:.2} s, {} pieces", c.seconds, c.pieces.len()));
+        }
+        let said = if said.is_empty() { "nothing moves".to_string() } else { said.join("; ") };
+        eprintln!("{} ({}): {said}", u.id, u.description);
+        found.insert(u.id.clone(), said);
+    }
+    let says = |id: &str, what: &str| found.get(id).is_some_and(|s| s.contains(what));
+    for id in ["URA0401", "URA0104", "URA0107"] {
+        assert!(says(id, "take-off"), "{id}: {:?}", found.get(id));
+    }
+    for id in ["UEA0104", "UEA0107"] {
+        assert!(says(id, "flight: one"), "{id}: {:?}", found.get(id));
+    }
+    for id in ["UEL0401", "UEL0105", "UEL0208", "UEL0309", "UAL0105", "UAL0208", "UAL0309"] {
+        assert!(says(id, "build"), "{id}: {:?}", found.get(id));
+    }
+    for id in ["UAL0307", "UEL0307"] {
+        assert!(says(id, "shield"), "{id}: {:?}", found.get(id));
+    }
+    for id in ["UAA0104", "XEA0306", "URA0104", "URL0402", "XRL0403"] {
+        assert!(says(id, "once built"), "{id}: {:?}", found.get(id));
+    }
+    // Their scripts, as the mod has them, played.
+    let only: Vec<unit::UnitBlueprint> = all.iter().filter(|u| u.playable() && ["URA0401", "UEL0401", "UEL0105"].contains(&u.id.as_str())).cloned().collect();
+    let mut scripts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    make::make(&files, &only, None, None, "test", &mut |path, bytes| {
+        if let Some(id) = path.strip_prefix("scripts/").and_then(|p| p.strip_suffix(".cob")) {
+            scripts.insert(id.to_string(), bytes.to_vec());
+        }
+        Ok(())
+    }, &mut |_, _| true)
+    .unwrap();
+    struct Host {
+        now: i64,
+        y: i32,
+        stance: i32,
+    }
+    impl CobHost for Host {
+        fn now_ms(&self) -> i64 {
+            self.now
+        }
+        fn random(&mut self, lo: i32, hi: i32) -> i32 {
+            (lo + hi) / 2
+        }
+        fn get_value(&mut self, _: &CobInstance, id: i32, _: [i32; 4]) -> i32 {
+            if id == 10 { self.y } else { 0 }
+        }
+        fn set_value(&mut self, id: i32, v: i32) {
+            if id == 5 {
+                self.stance = v;
+            }
+        }
+        fn explode(&mut self, _: &CobInstance, _: usize, _: i32) {}
+        fn emit_sfx(&mut self, _: &CobInstance, _: usize, _: i32) {}
+    }
+    // (Each script run a tick at a time: `at` sets the height and says what the engine calls; the
+    // pieces after each tick, and the stances taken.)
+    let play = |id: &str, ticks: i64, at: &dyn Fn(i64) -> (i32, Vec<&'static str>)| -> (Vec<String>, Vec<Vec<ta_sim::cob::PieceAnim>>, Vec<(i64, i32)>) {
+        let script = CobScript::parse(&scripts[id]).unwrap();
+        let pieces = script.pieces.clone();
+        let mut cob = CobInstance::new(std::sync::Arc::new(CobProgram::new(script, &pieces)));
+        let mut host = Host { now: 0, y: 0, stance: 0 };
+        let (mut seen, mut stances) = (Vec::new(), Vec::new());
+        cob.start("Create", &[], ThreadTag::None);
+        for tick in 0..ticks {
+            host.now = tick * 1000 / 30;
+            let (y, calls) = at(tick);
+            host.y = y * 65536;
+            for f in calls {
+                let args: &[i32] = if f == "StartBuilding" { &[0, 0] } else { &[] };
+                cob.start(f, args, ThreadTag::None);
+            }
+            let before = host.stance;
+            cob.run(&mut host);
+            cob.animate();
+            if host.stance != before {
+                stances.push((tick, host.stance));
+            }
+            seen.push(cob.pieces.clone());
+        }
+        (pieces, seen, stances)
+    };
+    let turned = |a: &ta_sim::cob::PieceAnim, b: &ta_sim::cob::PieceAnim| -> f64 { (0..3).map(|c| ((a.rotation[c] - b.rotation[c]) as i16 as f64).abs()).fold(0.0, f64::max) * 360.0 / 65536.0 };
+    // The Soul Ripper: on its legs once made; up from the ground at 1 s (Activate), folded in the
+    // air; still where it hovers from 7 s, coming down from 9 s (2 px a tick) to the ground at
+    // 10.6 s (Deactivate): unfolded once down.
+    let (pieces, seen, _) = play("ura0401", 30 * 16, &|tick| {
+        let y = match tick {
+            0..30 => 0,
+            30..300 => (2 * (tick as i32 - 30)).min(96),
+            300..348 => 96 - 2 * (tick as i32 - 300),
+            _ => 0,
+        };
+        (y, match tick {
+            30 => vec!["Activate", "StartMoving"],
+            210 => vec!["StopMoving"],
+            348 => vec!["Deactivate"],
+            _ => vec![],
+        })
+    });
+    let legs: Vec<usize> = pieces.iter().enumerate().filter(|(_, n)| n.contains("_Leg_") || n.contains("_Toe_")).map(|(k, _)| k).collect();
+    assert_eq!(legs.len(), 12, "{pieces:?}");
+    let most = |a: usize, b: usize| legs.iter().map(|&k| turned(&seen[a][k], &seen[b][k])).fold(0.0, f64::max);
+    eprintln!("the Soul Ripper's legs: folded {:.0}° from standing, back within {:.1}° once landed", most(0, 290), most(0, 470));
+    assert!(most(0, 29) < 0.01, "still on its legs before it takes off");
+    assert!(most(0, 290) > 90.0, "folded in the air: {:.0}°", most(0, 290));
+    assert!(most(0, 470) < 5.0, "unfolded once landed: {:.1}°", most(0, 470));
+    // The Fatboy opening as it starts a unit, its stance taken once open (its build waits for
+    // that), shut again once it is released.
+    let away = |a: &ta_sim::cob::PieceAnim, b: &ta_sim::cob::PieceAnim| -> f64 { (0..3).map(|c| (a.offset[c] - b.offset[c]).abs()).max().unwrap_or(0) as f64 / 65536.0 };
+    let (pieces, seen, stances) = play("uel0401", 30 * 20, &|tick| (0, match tick {
+        30 => vec!["StartBuilding"],
+        420 => vec!["StopBuilding"],
+        _ => vec![],
+    }));
+    let cover = pieces.iter().position(|n| n == "Bay_Cover").unwrap();
+    let [(open, 1), (420, 0)] = stances.as_slice() else { panic!("the Fatboy's stances: {stances:?}") };
+    let open = *open as usize;
+    eprintln!("the Fatboy's bay cover: {:.1} px open at {:.1} s; stances {stances:?}", away(&seen[0][cover], &seen[open][cover]), (open - 30) as f64 / 30.0);
+    assert!(open > 30 + 15, "its stance waits for its bay");
+    assert!(away(&seen[0][cover], &seen[open][cover]) > 20.0 && away(&seen[open][cover], &seen[419][cover]) == 0.0, "open as it takes its stance, open while it builds");
+    assert!(away(&seen[0][cover], &seen[599][cover]) == 0.0, "shut again");
+    // The UEF engineer's arm folded from its making, out as it builds, its stance taken once out.
+    let (pieces, seen, stances) = play("uel0105", 30 * 4, &|tick| (0, if tick == 30 { vec!["StartBuilding"] } else { vec![] }));
+    let barrel = pieces.iter().position(|n| n == "Turret_Barrel").unwrap();
+    let [(out, 1)] = stances.as_slice() else { panic!("the engineer's stances: {stances:?}") };
+    let out = *out as usize;
+    eprintln!("the engineer's arm: {:.0}° folded, out at {:.1} s", turned(&seen[0][barrel], &seen[out][barrel]), (out - 30) as f64 / 30.0);
+    assert!(out > 30 && turned(&seen[0][barrel], &seen[out][barrel]) > 60.0 && turned(&seen[out][barrel], &seen[119][barrel]) < 0.01, "out from folded as it takes its stance");
+}
+
 /// Every factory, every weapon that unpacks and every anti-air weapon, as the mod has them (made
 /// whole once): each factory's ways out (`[EXITS]`) one for each of its roll-off points, each past
 /// its footprint, its ramp within its way, the units built facing them (`UnitSpin` and the build

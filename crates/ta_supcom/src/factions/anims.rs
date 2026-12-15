@@ -21,6 +21,13 @@
 //! building's `active` loop is closed so too. A clip played at another rate than its animation's
 //! (`SetRate(0.5)`: a Seraphim hydrocarbon plant's) has its times stretched by it.
 //!
+//! A turn has two sets of turns about y, x and z: past a quarter turn about x, the one with x
+//! within a quarter turn has y and z half a turn off. Each frame's are those nearer the frame
+//! before's (the first's those nearer none at all), so that a piece folding past upright (the
+//! Soul Ripper's legs, 95° about x) turns on as it does rather than half a turn about y and z
+//! between two keys, as anything going from key to key along each axis (a script's turns, the
+//! game's clips) would show it ([`continuous`]).
+//!
 //! In plain arithmetic, with our own arctangent ([`crate::convert::trig`]): the same bytes on every
 //! computer.
 
@@ -142,6 +149,7 @@ fn clip(name: &str, mesh: &Mesh, pieces: &[usize], pixels: f64, anim: &Animation
             .collect();
         frames.push(keys);
     }
+    continuous(&mut frames);
     // The pieces it moves.
     let moved: Vec<usize> = (0..pieces.len())
         .filter(|&k| frames.iter().any(|keys| keys[k].moved.iter().chain(&keys[k].turned).any(|v| v.abs() >= STILL)))
@@ -164,6 +172,36 @@ fn clip(name: &str, mesh: &Mesh, pieces: &[usize], pixels: f64, anim: &Animation
         times,
         keys: frames.iter().flat_map(|keys| moved.iter().map(|&k| keys[k])).collect(),
     })
+}
+
+/// A turn's other turns about x, y and z (a script's, `[x, y, z]` in angle units, z negated as a
+/// script turns): the same turn (`R = Ry Rx Rz` with y and z half a turn on, x the other side of
+/// a quarter turn: `Ry(y + pi) Rx(pi - x) Rz(z + pi)`).
+fn other_turns(t: [i32; 3]) -> [i32; 3] {
+    let wrap = |a: i64| -> i32 { (a.rem_euclid(65536) as i32 + 32768) % 65536 - 32768 };
+    [wrap(32768 - t[0] as i64), wrap(t[1] as i64 + 32768), wrap(t[2] as i64 + 32768)]
+}
+
+/// How far apart two sets of turns are: about each axis the short way round, added up.
+fn apart(a: [i32; 3], b: [i32; 3]) -> i64 {
+    (0..3).map(|c| ((a[c] as i64 - b[c] as i64).rem_euclid(65536) as i32 as i16 as i64).abs()).sum()
+}
+
+/// Each piece's turns in each frame those of its two sets (see the module's notes) nearer the
+/// frame before's; in the first, those nearer no turn at all (a tie: as `key` has them).
+pub fn continuous(frames: &mut [Vec<Key>]) {
+    let Some(pieces) = frames.first().map(Vec::len) else { return };
+    for k in 0..pieces {
+        let mut before = [0i32; 3];
+        for keys in frames.iter_mut() {
+            let Some(key) = keys.get_mut(k) else { break };
+            let other = other_turns(key.turned);
+            if apart(other, before) < apart(key.turned, before) {
+                key.turned = other;
+            }
+            before = key.turned;
+        }
+    }
 }
 
 /// The share of a walk's cycle over which a last frame out of step with its first is eased back.
@@ -402,6 +440,36 @@ mod tests {
         assert_eq!(pump.frame(1)[1].turned, [16384, 0, 0]);
         let upgrade = clips.clip("upgrade").unwrap();
         assert_eq!((upgrade.seconds, upgrade.times.as_slice()), (1.0, &[0.0, 0.5][..]));
+    }
+
+    /// A piece folding about x past a quarter turn (85°, then 95°: read back as 85° with half
+    /// a turn about y and z) turns on about x alone; one that starts past it keeps there.
+    #[test]
+    fn a_turn_past_upright_runs_on_about_x() {
+        let degrees = |d: f64| (d * 65536.0 / 360.0).round() as i32;
+        let about_x = |d: f64| {
+            let h = d.to_radians() / 2.0;
+            key([0.0; 3], [h.cos(), h.sin(), 0.0, 0.0], [0.0; 3], 1.0)
+        };
+        assert_eq!(about_x(95.0).turned, [degrees(85.0), -32768, -32768], "as read, with x within a quarter turn");
+        let mut frames: Vec<Vec<Key>> = [0.0, 85.0, 95.0, 120.0].iter().map(|&d| vec![about_x(d)]).collect();
+        continuous(&mut frames);
+        let turns: Vec<[i32; 3]> = frames.iter().map(|f| f[0].turned).collect();
+        assert_eq!(turns, [[0, 0, 0], [degrees(85.0), 0, 0], [degrees(95.0), 0, 0], [degrees(120.0), 0, 0]]);
+        // The same turns either way round.
+        let t = [degrees(30.0), degrees(-40.0), degrees(70.0)];
+        let (a, b) = (t.map(|v| v as f64 * std::f64::consts::TAU / 65536.0), other_turns(t).map(|v| v as f64 * std::f64::consts::TAU / 65536.0));
+        let x_axis = |r: [f64; 3]| {
+            let (y, x, z) = (r[1], r[0], -r[2]);
+            [y.cos() * z.cos() + y.sin() * x.sin() * z.sin(), x.cos() * z.sin(), -y.sin() * z.cos() + y.cos() * x.sin() * z.sin()]
+        };
+        let (p, q) = (x_axis(a), x_axis(b));
+        assert!((0..3).all(|c| (p[c] - q[c]).abs() < 1e-3), "{p:?} {q:?}");
+        // Folded from the first frame on: the nearer none at all.
+        let mut frames: Vec<Vec<Key>> = [95.0, 60.0].iter().map(|&d| vec![about_x(d)]).collect();
+        continuous(&mut frames);
+        assert_eq!(frames[0][0].turned, [degrees(95.0), 0, 0]);
+        assert_eq!(frames[1][0].turned, [degrees(60.0), 0, 0]);
     }
 
     #[test]

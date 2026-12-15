@@ -43,6 +43,17 @@
   in it the shape of a 16:9 picture and shown nearly whole, and the notice of the last one
   sits beside OPEN FOLDER, so all nine looks stay in sight. The looks keep to the panel's
   width beside its scroll bar instead of running under it.
+- Supreme Commander: Forged Alliance's units that move play their animations as they do in
+  Forged Alliance (converter version 22: UPDATE on the Mods page). The Soul Ripper, the Dragon
+  Fly, the Skyhook and the UEF transports fold their legs and landing gear as they take off and
+  put them down as they come in to land, and a landing broken off folds back from where it was;
+  the Soul Ripper flew with its legs hanging. The Fatboy opens its bay and swings out its arms
+  to build, its build spray leaving from them, shuts them as it drives off and opens again when
+  it stops; it built with its bay shut. The UEF engineers raise their arm to build and fold it
+  away after, the Aeon engineers play their build animation, the mobile shields open as their
+  shields come up and close as they go down, the Continental and the Aluminar open once built,
+  and the Monkeylord and the Megalith crouch while they are built and stand up once done. Parts
+  that spin on units that move, such as the ships' radars, turn as they do in Forged Alliance.
 
 ## 1.1.4 — 2026-12-14
 
