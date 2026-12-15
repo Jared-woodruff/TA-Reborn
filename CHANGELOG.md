@@ -111,6 +111,9 @@
 - In the game's own reckoning aircraft banked out of their turns, while they are drawn banking
   into them: in a turn, the guns, bays and slots the game fires from and carries cargo on were
   tipped the other way from those drawn. They bank into their turns there too now.
+- Rain and snow no longer fall through the void beyond the map's edges: the band they fall in is
+  kept to the map on every camera, and the drops fade out past an edge, so a shower stays over the
+  map it belongs to and the sea of clouds or space beyond it stays dry.
 
 ## 1.1.4 — 2026-12-14
 
