@@ -122,6 +122,11 @@ fn beyond_void(dir: vec3<f32>, sky: vec3<f32>, under: vec3<f32>, footprint: f32)
     var c = dark + (sun * (0.003 + 0.014 * lit) + skylight * 0.011) * tops;
     // The map overhead shades them along its edges.
     c *= mix(0.35, 1.0, smoothstep(0.0, 900.0, void_outside(p)));
+    // A pool of the map's own colour under it: the world below bounces a little of itself back
+    // into the clouds, strongest under the map and fading out past its edges, so the sea of
+    // clouds belongs to the world it lies under rather than to the sky alone.
+    let near = 1.0 - smoothstep(0.0, 4000.0, void_outside(p));
+    c += frame.map_hue.rgb * frame.map_hue.w * (0.002 + 0.006 * lit) * tops * near;
     // On a lava world, a dull glow from below between the billows.
     if (frame.water_extra.y > 0.5) {
         c += vec3<f32>(0.02, 0.005, 0.0012) * (1.0 - smoothstep(0.2, 0.7, density));
