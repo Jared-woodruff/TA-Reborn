@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use glam::{Mat4, Quat, Vec3};
 use ta_data::RenderType;
 use ta_render::{BeamInstance, DrawInstance, ModelId, ParticleBurst, Renderer, SpriteId, SpriteInstance};
-use ta_sim::{Sim, SimEvent};
+use ta_sim::{Sim, SimEvent, UnitId};
 use ta_vfs::Vfs;
 
 /// A playing sprite animation (explosions).
@@ -298,6 +298,8 @@ const SPARK_FALL: f32 = 180.0;
 
 #[path = "effects_ambient.rs"]
 mod ambient;
+#[path = "effects_anchor.rs"]
+pub(crate) mod anchor;
 #[path = "effects_anims.rs"]
 mod anims;
 pub use ambient::{Weather, WeatherState};
@@ -478,6 +480,11 @@ pub struct Effects {
     /// moment with directional impacts on: a hit's blast whose spent shot is not found throws its
     /// sparks on along the way the firing nearest it flew.
     recent_shots: VecDeque<(f32, usize, Vec3, Vec3)>,
+    /// Shots fired at the last tick, to set off from their muzzles as drawn by the frame that
+    /// first shows them ([`Effects::set_off_shots`], `effects_anchor.rs`).
+    fired: Vec<anchor::Fired>,
+    /// Shots drawn from their muzzles as drawn, by projectile, until they are on their way.
+    anchors: rustc_hash::FxHashMap<u32, anchor::Anchor>,
 }
 
 impl Effects {
@@ -535,6 +542,8 @@ impl Effects {
         self.due_blasts.clear();
         self.mods.clear();
         self.shields.clear();
+        self.fired.clear();
+        self.anchors.clear();
     }
 }
 
@@ -761,6 +770,8 @@ impl Effects {
             remains: Vec::new(),
             shields: Default::default(),
             recent_shots: VecDeque::new(),
+            fired: Vec::new(),
+            anchors: Default::default(),
             posed: Default::default(),
             clip_scratch: Default::default(),
             pops: Vec::new(),
@@ -897,11 +908,18 @@ impl Effects {
     }
 
     fn flash(&mut self, pos: Vec3, now: f32, life: f32, size: f32, tint: [f32; 3], brightness: f32) {
+        self.flash_moving(pos, Vec3::ZERO, now, life, size, tint, brightness);
+    }
+
+    /// [`Effects::flash`], going at `vel` (world units a second): a muzzle's, riding along with its
+    /// unit.
+    #[allow(clippy::too_many_arguments)]
+    fn flash_moving(&mut self, pos: Vec3, vel: Vec3, now: f32, life: f32, size: f32, tint: [f32; 3], brightness: f32) {
         if self.reduced_flashes { return; }
         self.particles.push(Particle {
             sprite: self.glow,
             pos,
-            vel: Vec3::ZERO,
+            vel,
             start: now,
             life,
             size0: size,
@@ -993,7 +1011,7 @@ impl Effects {
                 continue;
             }
             let w = &sim.weapon_types.types[p.weapon];
-            let pos = Vec3::from_array(p.prev_pos.to_f32()).lerp(Vec3::from_array(p.pos.to_f32()), alpha);
+            let pos = Vec3::from_array(p.prev_pos.to_f32()).lerp(Vec3::from_array(p.pos.to_f32()), alpha) + self.shift(p.id, now);
             // (The air shimmers over the hottest of them.)
             match w.def.render_type {
                 RenderType::Disintegrator => self.heat.push((pos, 60.0, 0.5)),
@@ -1517,13 +1535,13 @@ impl Effects {
                     self.dark_puff(p + off, Vec3::new(0.0, 18.0, 0.0), now + 0.15, life, 30.0, 80.0, 0.6);
                 }
             }
-            SimEvent::WeaponFired { weapon, pos, target, .. } => {
+            SimEvent::WeaponFired { unit, weapon, pos, target, piece, projectile, .. } => {
                 let w = &sim.weapon_types.types[*weapon];
                 let p = Vec3::from_array(pos.to_f32());
+                let tgt = Vec3::from_array(target.to_f32());
                 // (The way it flies, for a hit's blast to throw its sparks on along, as if it
                 // passed through: kept a moment, matched by weapon and by target nearest the hit.)
                 if self.directional_impacts {
-                    let tgt = Vec3::from_array(target.to_f32());
                     let dir = (tgt - p).normalize_or(Vec3::Z);
                     if self.recent_shots.len() == 96 {
                         self.recent_shots.pop_front();
@@ -1534,44 +1552,11 @@ impl Effects {
                 if let Some(stun) = w.stun.filter(|s| s.on_fire) {
                     self.emp_pulse(p, stun.radius.unwrap_or(w.aoe_radius).to_f32().max(24.0), sim.world.sea_level.to_f32(), now);
                 }
-                // (A mod's own flash and effect at the muzzle, in place of Reborn's flash, sparks
-                // and smoke for the weapon's kind: its light stays.)
-                let own_fire = self.mods.weapon(*weapon).own_fire();
-                if own_fire {
-                    self.mod_fire(sim, *weapon, p, Vec3::from_array(target.to_f32()), now);
-                } else if matches!(w.def.render_type, RenderType::Shell | RenderType::Point | RenderType::Disintegrator) {
-                    let big = matches!(w.def.render_type, RenderType::Disintegrator) || w.aoe_radius.to_f32() >= 30.0;
-                    self.muzzle_particles(p, Vec3::from_array(target.to_f32()), big);
-                }
-                if !own_fire && matches!(w.def.render_type, RenderType::Shell | RenderType::Point) {
-                    let dir = (Vec3::from_array(target.to_f32()) - p).normalize_or(Vec3::Z);
-                    self.muzzle_blast(p, dir, shell_size(w), now);
-                }
-                let tint = weapon_color(w, sim);
-                let (size, light_radius) = match w.def.render_type {
-                    RenderType::Disintegrator => (34.0, 150.0),
-                    RenderType::Laser | RenderType::Lightning => (9.0, 55.0),
-                    RenderType::Bomb => (0.0, 0.0),
-                    _ => (14.0, 80.0),
-                };
-                if w.def.stockpile && !w.def.interceptor {
-                    // A missile leaving its silo: a column of exhaust and a glare.
-                    for i in 0..14 {
-                        let v = Vec3::new(self.rand() * 30.0 - 15.0, 30.0 + self.rand() * 40.0, self.rand() * 30.0 - 15.0);
-                        self.puff(p + Vec3::Y * (i as f32 * 3.0), v, now + i as f32 * 0.03, 4.0, 30.0, 110.0, 0.5);
-                    }
-                    self.light(p + Vec3::Y * 20.0, now, 1.2, 260.0, [7.0, 4.5, 2.0]);
-                }
-                if size > 0.0 {
-                    if !own_fire {
-                        self.flash(p, now, 0.07, size, tint, 2.5);
-                    }
-                    let c = if matches!(w.def.render_type, RenderType::Laser | RenderType::Lightning) || w.def.look.rgb_color.is_some() { tint } else { [1.0, 0.7, 0.3] };
-                    self.light(p, now, 0.09, light_radius, [c[0] * 5.0, c[1] * 5.0, c[2] * 5.0]);
-                }
-                if w.def.start_smoke {
-                    self.puff(p, Vec3::new(0.0, 10.0, 0.0), now, 1.2, 8.0, 26.0, 0.45);
-                }
+                // Its flash, light, sparks and smoke from its muzzle where the frame that first
+                // shows it draws it (`set_off_shots`); those of shots of the ticks before, never shown
+                // as they were fired, where the game fired them.
+                self.flush_fired(sim, sim.tick);
+                self.fired.push(anchor::Fired { unit: *unit, piece: *piece, weapon: *weapon, pos: p, target: tgt, projectile: *projectile, tick: sim.tick, now });
             }
             SimEvent::Intercepted { pos, .. } => self.interception(Vec3::from_array(pos.to_f32()), now),
             // A unit's own effect (`emit-sfx 1024 + n`: its `SfxEffects`' nth).
@@ -1612,8 +1597,101 @@ impl Effects {
         }
     }
 
+    /// Sets off the shots fired at the last tick (`effects_anchor.rs`), this frame (at `now`, game
+    /// seconds) the first to show them: from their muzzles where `muzzle` says the frame draws
+    /// them (given a unit and the model piece a shot left from: the place, and how fast the unit
+    /// is drawn going, world units a second), the shots drawn from there onto their ways; where
+    /// the game fired them for a unit not drawn. (Before [`Effects::update`], which steps the
+    /// frame's effects `dt` seconds on; shots it finds still waiting set off where the game fired
+    /// them.)
+    pub fn set_off_shots(&mut self, sim: &Sim, now: f32, dt: f32, muzzle: &mut dyn FnMut(UnitId, usize) -> Option<(Vec3, Vec3)>) {
+        for f in std::mem::take(&mut self.fired) {
+            let drawn = if f.tick == sim.tick { f.piece.and_then(|piece| muzzle(f.unit, piece)) } else { None };
+            let (at, carry) = drawn.unwrap_or((f.pos, Vec3::ZERO));
+            if drawn.is_some() {
+                let w = &sim.weapon_types.types[f.weapon];
+                if let Some(a) = anchor::Anchor::new(at, f.pos, now, anchor::launch_speed(w), f.pos.distance(f.target)) {
+                    self.anchors.insert(f.projectile, a);
+                }
+            }
+            self.fire_effects(sim, &f, at, carry, dt);
+        }
+    }
+
+    /// Sets off the shots waiting that were fired before tick `before`, where the game fired them.
+    fn flush_fired(&mut self, sim: &Sim, before: u64) {
+        // (Waiting in the order they were fired: the first the oldest.)
+        if self.fired.first().is_none_or(|f| f.tick >= before) {
+            return;
+        }
+        let (old, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fired).into_iter().partition(|f| f.tick < before);
+        self.fired = waiting;
+        for f in old {
+            self.fire_effects(sim, &f, f.pos, Vec3::ZERO, 0.0);
+        }
+    }
+
+    /// A shot's flash, light, sparks and smoke, its muzzle at `p` and going at `carry` (world
+    /// units a second: its flash and glows ride along with it, made `step` seconds behind it, the
+    /// step [`Effects::update`] gives them before they are first drawn, so as to be drawn on it).
+    fn fire_effects(&mut self, sim: &Sim, f: &anchor::Fired, p: Vec3, carry: Vec3, step: f32) {
+        let (weapon, target, now) = (f.weapon, f.target, f.now);
+        let w = &sim.weapon_types.types[weapon];
+        // (A mod's own flash and effect at the muzzle, in place of Reborn's flash, sparks
+        // and smoke for the weapon's kind: its light stays.)
+        let own_fire = self.mods.weapon(weapon).own_fire();
+        if own_fire {
+            self.mod_fire(sim, weapon, p, target, carry, now);
+        } else if matches!(w.def.render_type, RenderType::Shell | RenderType::Point | RenderType::Disintegrator) {
+            let big = matches!(w.def.render_type, RenderType::Disintegrator) || w.aoe_radius.to_f32() >= 30.0;
+            self.muzzle_particles(p, target, big, carry);
+        }
+        if !own_fire && matches!(w.def.render_type, RenderType::Shell | RenderType::Point) {
+            let dir = (target - p).normalize_or(Vec3::Z);
+            self.muzzle_blast(p, dir, shell_size(w), carry, step, now);
+        }
+        let tint = weapon_color(w, sim);
+        let (size, light_radius) = match w.def.render_type {
+            RenderType::Disintegrator => (34.0, 150.0),
+            RenderType::Laser | RenderType::Lightning => (9.0, 55.0),
+            RenderType::Bomb => (0.0, 0.0),
+            _ => (14.0, 80.0),
+        };
+        if w.def.stockpile && !w.def.interceptor {
+            // A missile leaving its silo: a column of exhaust and a glare.
+            for i in 0..14 {
+                let v = Vec3::new(self.rand() * 30.0 - 15.0, 30.0 + self.rand() * 40.0, self.rand() * 30.0 - 15.0);
+                self.puff(p + Vec3::Y * (i as f32 * 3.0), v, now + i as f32 * 0.03, 4.0, 30.0, 110.0, 0.5);
+            }
+            self.light(p + Vec3::Y * 20.0, now, 1.2, 260.0, [7.0, 4.5, 2.0]);
+        }
+        if size > 0.0 {
+            if !own_fire {
+                self.flash_moving(p - carry * step, carry, now, 0.07, size, tint, 2.5);
+            }
+            let c = if matches!(w.def.render_type, RenderType::Laser | RenderType::Lightning) || w.def.look.rgb_color.is_some() { tint } else { [1.0, 0.7, 0.3] };
+            self.light(p, now, 0.09, light_radius, [c[0] * 5.0, c[1] * 5.0, c[2] * 5.0]);
+        }
+        if w.def.start_smoke {
+            self.puff(p, Vec3::new(0.0, 10.0, 0.0), now, 1.2, 8.0, 26.0, 0.45);
+        }
+    }
+
+    /// How far from its way projectile `id` is drawn at `now`: towards the muzzle drawn it left
+    /// (see [`Effects::set_off_shots`]).
+    fn shift(&self, id: u32, now: f32) -> Vec3 {
+        if self.anchors.is_empty() {
+            return Vec3::ZERO;
+        }
+        self.anchors.get(&id).map_or(Vec3::ZERO, |a| a.shift(now))
+    }
+
     /// Builds this frame's effect sprites, beams and projectile models.
     pub fn update(&mut self, sim: &Sim, now: f32, dt: f32, alpha: f32) {
+        // (Shots not set off by `set_off_shots`, where the game fired them.)
+        if !self.fired.is_empty() {
+            self.flush_fired(sim, u64::MAX);
+        }
         if self.due_blasts.iter().any(|(at, _, _)| *at <= now) {
             let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due_blasts).into_iter().partition(|(at, _, _)| *at <= now);
             self.due_blasts = later;
@@ -1692,7 +1770,9 @@ impl Effects {
             }
             let prev = Vec3::from_array(p.prev_pos.to_f32());
             let cur = Vec3::from_array(p.pos.to_f32());
-            let pos = prev.lerp(cur, alpha);
+            // (Drawn from the muzzle drawn at first: `set_off_shots`.)
+            let shift = self.shift(p.id, now);
+            let pos = prev.lerp(cur, alpha) + shift;
             let dir = turning.normalize_or(vel).lerp(vel.normalize_or(Vec3::Z), alpha).normalize_or(Vec3::Z);
             let tint = weapon_color(w, sim);
             let look = &w.def.look;
@@ -1739,7 +1819,7 @@ impl Effects {
                     let bolt_width = look.thickness.unwrap_or(8.0);
                     let bolt_glow = look.rgb_color.map_or([0.55, 0.65, 1.2], |c| c.map(|v| v * 1.2));
                     let bolt_core = look.rgb_color2.or(look.rgb_color).map_or([2.5, 3.0, 6.0], |c| c.map(|v| v * 3.0 + 1.0));
-                    let start = bolt_start(p);
+                    let start = bolt_start(p) + shift;
                     let stroke = p.age / 2;
                     let mut a = start;
                     let segments = 6;
@@ -1820,6 +1900,7 @@ impl Effects {
             }
         }
         self.mod_landed(sim, &flying, now);
+        self.anchors.retain(|id, a| !a.done(now) && flying.contains(id));
         self.adjacency_beams(sim, now);
         self.update_debris(sim, now, dt);
         self.update_remains(sim, now, dt);

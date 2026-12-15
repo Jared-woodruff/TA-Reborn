@@ -292,13 +292,14 @@ impl Effects {
 
     /// A shot leaving its weapon's muzzle at `p` towards `target`: its animation and its effect,
     /// where the weapon has them of its own.
-    pub(super) fn mod_fire(&mut self, sim: &Sim, weapon: usize, p: Vec3, target: Vec3, now: f32) {
+    pub(super) fn mod_fire(&mut self, sim: &Sim, weapon: usize, p: Vec3, target: Vec3, carry: Vec3, now: f32) {
         let fx = self.mods.weapon(weapon);
         if let Some(anim) = fx.fire_anim {
             self.active.push(Anim { frames: anim, start: now, pos: p, fps: ANIM_FPS, scale: 1.0, brightness: 1.0 });
         }
+        // (Its bursts take on what share of the gun's way they inherit.)
         if let Some(effect) = fx.fire {
-            self.play_effect(sim, effect, p, target - p, Vec3::ZERO, now);
+            self.play_effect(sim, effect, p, target - p, carry, now);
         }
     }
 

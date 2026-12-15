@@ -176,8 +176,11 @@ impl Effects {
     }
 
     /// A gun's muzzle: a flash thrown forward along the shot (a few glows, smaller the further
-    /// out), and a puff of smoke drifting off it; `size` as the gun's shells are big.
-    pub(super) fn muzzle_blast(&mut self, p: Vec3, dir: Vec3, size: f32, now: f32) {
+    /// out), and a puff of smoke drifting off it; `size` as the gun's shells are big. The glows
+    /// ride along at `carry` (world units a second) with a gun on the move, made `step` seconds
+    /// behind the muzzle at `p` (the step `update` gives them before they are first drawn).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn muzzle_blast(&mut self, p: Vec3, dir: Vec3, size: f32, carry: Vec3, step: f32, now: f32) {
         // (Not out of view: a battle of thousands fires a thousand times a second.)
         if let Some((lo, hi)) = self.view
             && (p.x < lo.x - 60.0 || p.x > hi.x + 60.0 || p.z < lo.y - 60.0 || p.z > hi.y + 60.0)
@@ -189,8 +192,9 @@ impl Effects {
             let rotation = self.rand() * std::f32::consts::TAU;
             self.emit(Particle {
                 sprite: self.glow,
-                pos: p + dir * (4.0 + f * 7.0) * size,
-                vel: dir * 20.0,
+                // (Riding along with a gun on the move.)
+                pos: p - carry * step + dir * (4.0 + f * 7.0) * size,
+                vel: dir * 20.0 + carry,
                 start: now,
                 life: 0.07 + 0.02 * f,
                 size0: (16.0 - f * 4.0) * size,

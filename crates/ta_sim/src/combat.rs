@@ -1641,6 +1641,8 @@ impl Sim {
         let Some(u) = self.unit(id) else { return false };
         let t = self.types.get(u.type_id);
         let cob = fired.as_ref().or(u.cob.as_ref());
+        // (The model piece goes out with the shot's event too, for display only: see
+        // `SimEvent::WeaponFired`.)
         let muzzle_model_piece = muzzle_piece.and_then(|p| cob?.program.piece_map.get(usize::try_from(p).ok()?).copied().flatten());
         let muzzle = muzzle_model_piece.map(|mp| piece_world_position(u, t, cob, mp)).unwrap_or(u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO));
         // A piece its unit gives a way out of (`[LAUNCHDIRECTIONS]`: Supreme Commander's missiles
@@ -1724,7 +1726,7 @@ impl Sim {
         // (Whether it is its burst's first shot: for the sound a burst plays once. Read, never
         // changed: display only.)
         let burst_start = self.unit(id).is_none_or(|u| u.weapons[slot].burst_left == 0);
-        self.events.push(SimEvent::WeaponFired { unit: id, weapon: w.id, pos: muzzle, target: tp, burst_start });
+        self.events.push(SimEvent::WeaponFired { unit: id, weapon: w.id, pos: muzzle, target: tp, burst_start, piece: muzzle_model_piece, projectile: pid });
         // A stun that goes off round its unit as it fires (`paralyzeonfire`: the Chrono Dampener).
         if w.stun.is_some_and(|s| s.on_fire)
             && let Some(at) = self.unit(id).map(|u| u.pos)

@@ -7120,6 +7120,10 @@ impl State {
         self.game.scene.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // Burning 3D trees burn in their crowns (last frame's, see `FeatureView::flames`).
         self.game.effects.tree_flames.clone_from(self.game.features.flames());
+        // (The camera the units are posed for: walkers too small on it keep their scripts' walk.)
+        self.game.scene.camera = Some(self.camera.clone());
+        // The shots fired at the last tick set off from their muzzles as this frame draws them.
+        self.game.launch_shots(time, alpha, effect_dt);
         self.game.effects.update(&self.game.sim, time, effect_dt, alpha);
         // At night bases, factories, units and aircraft light up.
         let lamps = self.renderer.daylight(&self.camera).map_or(0.0, |d| d.lamps);
@@ -7141,7 +7145,6 @@ impl State {
         }
         self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         let foliage = self.foliage_view();
-        self.game.scene.camera = Some(self.camera.clone());
         // Reflections and long shadows need objects beyond the visible ground. Keep this
         // expansion out of the HUD/effect bounds above, which describe the picture itself.
         let top = self.game.features.source_height();

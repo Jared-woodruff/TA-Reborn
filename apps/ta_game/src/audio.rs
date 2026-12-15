@@ -1608,7 +1608,7 @@ number = 1
         let radar = sim.spawn_unit(1, 0, FxVec3::from_ints(200, 0, 100), 0, true).unwrap();
         step(&mut sim, &mut audio, 2, &[]);
         started(&mut audio);
-        let fired = |weapon, y, burst_start| SimEvent::WeaponFired { unit: tank, weapon, pos: FxVec3::from_ints(100, y, 100), target: FxVec3::from_ints(400, 0, 100), burst_start };
+        let fired = |weapon, y, burst_start| SimEvent::WeaponFired { unit: tank, weapon, pos: FxVec3::from_ints(100, y, 100), target: FxVec3::from_ints(400, 0, 100), burst_start, piece: None, projectile: 0 };
         audio.on_event(&fired(0, 10, true), &sim, 0, None);
         assert_eq!(started(&mut audio), ["fire", "whirr"]);
         for _ in 0..4 {
