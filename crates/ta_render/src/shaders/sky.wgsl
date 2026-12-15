@@ -127,6 +127,9 @@ fn beyond_void(dir: vec3<f32>, sky: vec3<f32>, under: vec3<f32>, footprint: f32)
     // clouds belongs to the world it lies under rather than to the sky alone.
     let near = 1.0 - smoothstep(0.0, 4000.0, void_outside(p));
     c += frame.map_hue.rgb * frame.map_hue.w * (0.002 + 0.006 * lit) * tops * near;
+    // (A faint share across the whole sea and not just its tops: by night and under overcast
+    // the billows' lit faces are dim, and without it the pool read only where the sun was up.)
+    c += frame.map_hue.rgb * frame.map_hue.w * 0.0018 * near;
     // On a lava world, a dull glow from below between the billows.
     if (frame.water_extra.y > 0.5) {
         c += vec3<f32>(0.02, 0.005, 0.0012) * (1.0 - smoothstep(0.2, 0.7, density));
