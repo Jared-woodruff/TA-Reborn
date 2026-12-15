@@ -1512,6 +1512,7 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                     | WindowEvent::CursorLeft { .. }
                     | WindowEvent::MouseInput { .. }
                     | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::PinchGesture { .. }
                     | WindowEvent::KeyboardInput { .. }
                     | WindowEvent::ModifiersChanged(_)
                     | WindowEvent::Touch(_)
@@ -1541,6 +1542,17 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 state.window.set_cursor_visible(false);
             }
             _ => {}
+        }
+        // Only the free battle view takes trackpad gestures. Panels and the minimap
+        // still get their own scrolling, and riding in a unit keeps its sight controls.
+        #[cfg(target_os = "macos")]
+        if matches!(event, WindowEvent::MouseWheel { .. } | WindowEvent::PinchGesture { .. })
+            && state.players_view() && state.perspective.is_none() && state.game.radial.is_none()
+            && state.window.has_focus() && !state.battle_overlay_open()
+            && !state.egui.ctx.egui_wants_pointer_input() && !state.egui.ctx.is_pointer_over_egui()
+            && state.input.camera_gesture(&event)
+        {
+            return;
         }
         let response = state.egui.state.on_window_event(&state.window, &event);
         let wants_pointer = state.egui.ctx.egui_wants_pointer_input();
@@ -4702,6 +4714,11 @@ impl State {
         } else {
             cam.pan_pixels(pan * scroll);
         }
+        if input.trackpad_pan != Vec2::ZERO {
+            cam.pan_pixels(input.trackpad_pan);
+            self.game.follow = None;
+            self.game.action_camera = false;
+        }
         // The screen's edges: the cursor within a few pixels of one (inside the window, which
         // has the keyboard) scrolls that way, though not while the interface holds it (a slider
         // or a scroll bar dragged to the edge). (Not in captures: where the mouse happens to be
@@ -4762,7 +4779,7 @@ impl State {
             let mouse = self.input.mouse;
             let before = self.ground_under(mouse);
             let cam = &mut self.camera;
-            cam.zoom = (cam.zoom * 1.15f32.powf(self.input.wheel)).clamp(zooms.0, zooms.1);
+            cam.zoom = (cam.zoom * Input::WHEEL_ZOOM.powf(self.input.wheel)).clamp(zooms.0, zooms.1);
             if let (Some(b), Some(a)) = (before, self.ground_under(mouse)) {
                 let cam = &mut self.camera;
                 cam.focus.x += b.x - a.x;
