@@ -22,6 +22,12 @@
   that walks or drives builds nothing on the sea bed. A unit's speed may differ on land and in the
   water, `LandSpeedMultiplier` and `WaterSpeedMultiplier`, and a weapon toggle may change it,
   `SpeedMultiplier` in its `[TOGGLE]`.
+- Mods: a weapon may turn only so far, `FiringArc<n>` in its unit's file (docs/MODDING.md): it
+  takes on and fires at only what lies within its arc, the unit's other weapons taking what lies
+  outside it, and with `SlavedToBody<n>` its unit turns to bring the target round, as near its
+  front as `SlavedToBodyArcRange<n>` says. A weapon may spare its own unit its blasts,
+  `noselfdamage=1`, let its shots pass through friendly units, `collidefriendly=0`, and be fired
+  from the water alone, `firesfromland=0`. TA's units give none of them and play as before.
 
 ### Changed
 - A big blast's shockwave, as when a tank, a building or a Commander is destroyed, is a ring of
@@ -42,6 +48,17 @@
   aircraft with the Commander.
 
 ### Fixed
+- Supreme Commander: Forged Alliance's Fatboy fires only the guns that face its target (converter
+  version 26: UPDATE on the Mods page). All four of its guns fired at anything, the two on the far
+  side shooting across its own hull, and its shells burst on the unit on its bay; on dry land its
+  torpedoes went into the ground beside it and hurt it. Each turret of Forged Alliance's units now
+  turns as far as it does in Forged Alliance and fires within that arc alone: a ship's rear
+  turrets cover what is astern, the Monkeylord's lasers each their own side. The units whose guns
+  point the way their hull does, the Riptide, the Aurora, the Blaze, the Ythotha, the Megalith and
+  the warships among them, turn to face what they fight. No weapon of Forged Alliance's hurts its
+  own unit any more and their shots pass through friendly units, as in Forged Alliance: the
+  bombers of every faction took the blast of their own bombs, and shells burst on the tank beside
+  the gun. The amphibious units fire their torpedoes only in the water.
 - The launcher's card for a new version shows the release's summary as words: it began with
   the release's name between asterisks, as its notes mark it bold. Its progress rail runs the
   width of the card, with the cross that cancels the download level with the rail rather than

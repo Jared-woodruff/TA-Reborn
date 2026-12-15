@@ -67,6 +67,9 @@ const FAR_DRIFT: i32 = 4096;
 const RETRY_TICKS: u64 = 6;
 /// An aim unanswered this long is given up on and asked for again.
 const AIM_PATIENCE: u64 = 90;
+/// A turret whose unit turns to fire (`Sim::face_to_fire`) and has carried it this far (about
+/// 5.6°) off the way it last aimed aims afresh before it fires again.
+const TURN_DRIFT: i32 = 1024;
 const GRID_CELL: i64 = 128;
 
 /// Most missiles a silo holds.
@@ -323,9 +326,11 @@ impl Sim {
     }
 
     /// Surface guns cannot operate while their unit is fully submerged. Amphibious
-    /// movement does not make a weapon capable of firing underwater.
+    /// movement does not make a weapon capable of firing underwater. A weapon fired from the
+    /// water alone (`firesfromland=0`: Supreme Commander's amphibious units' torpedoes) waits
+    /// for its unit to be in it ([`Sim::in_water`]).
     fn weapon_can_fire_from(&self, u: &Unit, w: &WeaponType) -> bool {
-        w.def.fire_submersed || !self.submerged(u)
+        (w.def.fire_submersed || !self.submerged(u)) && (!w.def.water_launch_only || self.in_water(u))
     }
 
     /// A body actually in the water, including surface ships and wading units
@@ -599,7 +604,11 @@ impl Sim {
             })
         });
         let aircraft = t.locomotion == Locomotion::Air;
-
+        // The way it turns to, standing, to bring a weapon slaved to its body round
+        // (`Sim::face_to_fire`). As it turns, a turret the turn has carried off the way it last
+        // aimed (`TURN_DRIFT`) holds its fire and aims afresh: aimed before the turn, it would
+        // fire wide of where it then points.
+        let face = self.face_to_fire(id, t, &slots, weapons);
         // (Slots index the type's weapons, the unit's weapon states and the aim functions.)
         #[allow(clippy::needless_range_loop)]
         for slot in 0..MAX_WEAPONS {
@@ -640,7 +649,9 @@ impl Sim {
             // and for a weapon past the first none of its own bad targets. A weapon that doesn't
             // goes on choosing its own targets, as with no order. (One a manual-fire order fires
             // takes it whatever its own bad targets: `Sim::takes_manual_fire`.)
-            let forced = forced.filter(|&tg| if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) });
+            // (Nor one out of the weapon's arc, `Sim::arc_allows`: the Fatboy's guns on the far side
+            // from it choose their own.)
+            let forced = forced.filter(|&tg| (if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) }) && self.arc_allows(id, t, slot, w, tg));
             // Choose a target: forced (attack order) or automatic when allowed.
             let current = self.unit(id).and_then(|u| u.weapons[slot].target);
             // Hold fire: only what an attack order names (a target kept from before is dropped).
@@ -664,11 +675,12 @@ impl Sim {
             // one in reach, which it turns to, bad or not. With none it is kept, and fired on the
             // moment it comes back into reach. (An ordered target is the order's; a roving
             // bomber's runs keep theirs.)
+            // (Gone out of the weapon's arc, the same: `Sim::arc_allows`.)
             let past_reach = match target {
                 Some(tg) if forced != Some(tg) && !roving_bombs => self.weapon_target_point(w, tg).is_none_or(|tp| {
                     let from = self.aim_from_point(id, slot);
                     from.distance_xz(tp) > w.range + self.target_radius(tg) || self.launch_pitch(w, tp - from).is_none()
-                }),
+                }) || !self.arc_allows(id, t, slot, w, tg),
                 _ => false,
             };
             if available[slot] && (target.is_none() || on_bad || past_reach) && (!w.command_fire || roving_bombs) && fire_state >= 2 && (self.tick + id.slot as u64).is_multiple_of(RETARGET_TICKS) {
@@ -718,6 +730,21 @@ impl Sim {
             // Heading relative to the body; pitch from a ballistic solution when needed.
             let to = tp - from;
             let heading = wrap_angle(heading_of(to) - self.unit(id).unwrap().heading);
+            // Out of the weapon's arc (`FiringArc<n>`: a turret that turns so far and no further,
+            // the Fatboy's guns each over its own side) it neither aims nor fires; nor does a turret
+            // its unit's turn to fire has carried off its aim (above), until it has aimed afresh.
+            if face.is_some()
+                && w.def.turret
+                && self.unit(id).is_some_and(|u| u.weapons[slot].aim_asked && wrap_angle(heading - u.weapons[slot].aim_heading).abs() > TURN_DRIFT)
+            {
+                if let Some(u) = self.unit_mut(id) {
+                    u.forget_aim(slot);
+                }
+                continue;
+            }
+            if t.weapon_arcs[slot].is_some_and(|arc| !arc.holds(heading)) {
+                continue;
+            }
             // Under the water only torpedoes and depth charges reach (an ordered target is
             // left to the order: the unit has nothing to hit it with).
             let under = matches!(target, Target::Unit(tid) if !w.water && self.unit(tid).is_some_and(|tu| self.submerged(tu)));
@@ -802,6 +829,69 @@ impl Sim {
                 if completed_order { self.halt(id); }
             }
         }
+        if let Some(face) = face {
+            self.turn_to_fire(id, t, face);
+        }
+    }
+
+    /// Whether the weapon in `slot` of unit `id` (of type `t`) may bear on `target` where it is:
+    /// one with no arc anywhere, and one slaved to its unit's body (its unit turns to it,
+    /// [`Sim::turn_to_fire`]); another only within its arc (`FiringArc<n>`), as seen from where it
+    /// aims from. Such a weapon neither chooses a target out of it nor takes an attack order's: the
+    /// Fatboy's guns on the far side from a target choose their own, as in Supreme Commander.
+    fn arc_allows(&mut self, id: UnitId, t: &crate::defs::UnitType, slot: usize, w: &WeaponType, target: Target) -> bool {
+        let Some(arc) = t.weapon_arcs[slot].filter(|a| !a.slaved) else { return true };
+        let (Some(heading), Some(tp)) = (self.unit(id).map(|u| u.heading), self.weapon_target_point(w, target)) else { return true };
+        arc.holds(wrap_angle(heading_of(tp - self.aim_from_point(id, slot)) - heading))
+    }
+
+    /// The way unit `id` (of type `t`, its weapons by slot `slots`) turns to, standing, to bring
+    /// round the first of its weapons slaved to its body (`SlavedToBody<n>`) that holds a target in
+    /// its reach, until it has come round to that target ([`crate::defs::WeaponArc::turn_for`]: the
+    /// target in the weapon's arc and as near its front as `SlavedToBodyArcRange<n>` says): Supreme
+    /// Commander's units whose guns point the way their hull does (the Riptide's riot guns, the
+    /// Ythotha's arms) turn to face what they fight. None once it has, nor for a unit that cannot
+    /// turn standing ([`Sim::stands_to_turn`]): one on its way fires as its arcs meet its targets.
+    #[allow(clippy::needless_range_loop)]
+    fn face_to_fire(&mut self, id: UnitId, t: &crate::defs::UnitType, slots: &[Option<usize>; MAX_WEAPONS], weapons: &crate::defs::WeaponTypes) -> Option<i32> {
+        // (Most units have no weapon slaved to their body.)
+        if !t.weapon_arcs.iter().any(|a| a.is_some_and(|a| a.slaved)) || !self.stands_to_turn(self.unit(id)?, t) {
+            return None;
+        }
+        for slot in 0..MAX_WEAPONS {
+            let Some(arc) = t.weapon_arcs[slot].filter(|a| a.slaved) else { continue };
+            let (Some(target), Some(w)) = (self.unit(id)?.weapons[slot].target, slots[slot].map(|w| weapons.get(w))) else { continue };
+            let Some(tp) = self.weapon_target_point(w, target) else { continue };
+            let from = self.aim_from_point(id, slot);
+            if from.distance_xz(tp) > w.range + self.target_radius(target) + Fx::from_int(16) || self.unit(id).is_some_and(|u| self.too_near(u, w, target)) {
+                continue;
+            }
+            let way = heading_of(tp - from);
+            return arc.turn_for(wrap_angle(way - self.unit(id)?.heading)).map(|g| wrap_angle(way - g));
+        }
+        None
+    }
+
+    /// Whether unit `u`, of type `t`, may turn standing to bring a weapon slaved to its body round
+    /// ([`Sim::face_to_fire`]): on the ground or the water, with nowhere to go, not held still by its
+    /// script, not driven, carried or stunned.
+    fn stands_to_turn(&self, u: &Unit, t: &crate::defs::UnitType) -> bool {
+        matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval)
+            && u.path_goal.is_none()
+            && u.speed.is_zero()
+            && !u.immobile
+            && u.direct_control.is_none()
+            && u.carried_by.is_none()
+            && self.tick >= u.paralyzed_until
+    }
+
+    /// Unit `id`, of type `t`, turns on the spot towards `face` at its turn rate
+    /// ([`Sim::face_to_fire`]). The way its formation faced is given up.
+    fn turn_to_fire(&mut self, id: UnitId, t: &crate::defs::UnitType, face: i32) {
+        let Some(u) = self.unit_mut(id) else { return };
+        let left = wrap_angle(face - u.heading);
+        u.heading = wrap_angle(u.heading + left.clamp(-t.turn_rate, t.turn_rate));
+        u.face = None;
     }
 
     /// Weapon update for a unit its owner drives (`update_weapons` hands it over): every weapon
@@ -868,6 +958,10 @@ impl Sim {
                 if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) { control.aim_piece = piece; }
             }
             if let Some(unit) = self.unit_mut(id) { unit.weapons[slot].target = Some(target); }
+            // (Out of its arc, `FiringArc<n>`, it neither aims nor fires: the hull turned brings it round.)
+            if ty.weapon_arcs[slot].is_some_and(|arc| !arc.holds(heading)) {
+                continue;
+            }
             let traversing = self.unit(id).and_then(|unit| unit.cob.as_ref()).is_some_and(|script| script.waiting_for_turn(ThreadTag::Aim(slot as u16)));
             let aimed = self.aim_weapon(id, slot, heading, pitch);
             let Some(unit) = self.unit(id) else { return };
@@ -1291,6 +1385,12 @@ impl Sim {
         if self.ceasefire_left().is_some() {
             return None;
         }
+        // (Within its arc, where it has one its unit does not turn for, `Sim::arc_allows`: seen from
+        // where it aims from.)
+        let arc = match self.unit(id).and_then(|u| self.types.get(u.type_id).weapon_arcs[weapon_slot]).filter(|a| !a.slaved) {
+            Some(a) => Some((a, self.aim_from_point(id, weapon_slot), self.unit(id)?.heading)),
+            None => None,
+        };
         let u = self.unit(id)?;
         let (pos, radar_guided) = (u.pos, self.fires_on_radar(u));
         let bad_mask = self.types.get(u.type_id).weapon_bad_masks[weapon_slot];
@@ -1327,6 +1427,7 @@ impl Sim {
             // Eligibility is read-only: a candidate that cannot beat the current winner
             // needs no visibility, submersion or ballistic checks.
             if best.is_some_and(|b| key >= b) { continue; }
+            if arc.is_some_and(|(a, from, heading)| !a.holds(wrap_angle(heading_of(o.pos - from) - heading))) { continue; }
             let seen = self.seen_by(o, owner);
             if seen == crate::vision::Seen::Hidden || seen == crate::vision::Seen::Radar && !radar_guided { continue; }
             // (What it hits, only torpedoes and depth charges under the water.)
@@ -1435,7 +1536,8 @@ impl Sim {
         let blast = (w.aoe_radius >= Fx::from_int(FRIEND_BLAST)).then(|| w.aoe_radius / 2);
         let to = tp - from;
         let dist = to.length_xz();
-        let path = w.trajectory != Trajectory::Dropped && dist > Fx::from_int(16);
+        // (A shot that passes through friends, `collidefriendly=0`, hurts them only by its blast.)
+        let path = w.trajectory != Trajectory::Dropped && dist > Fx::from_int(16) && !w.def.passes_friends;
         let (sn, cs) = (crate::fixed::sin(pitch), crate::fixed::cos(pitch));
         let ballistic = w.trajectory == Trajectory::Ballistic && cs > Fx::from_ratio(1, 20) && w.velocity > Fx::ZERO;
         // A shell's height once it has gone `s` across.
@@ -1803,8 +1905,9 @@ impl Sim {
         let mut victims: Vec<(UnitId, Fx)> = Vec::new();
         for &slot in &near {
             let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
+            // (Its own unit, of a weapon that spares it: `noselfdamage`.)
             if u.dead || u.carried_by.is_some()
-                || (skip_owner && u.id == source)
+                || ((skip_owner || w.def.no_self_damage) && u.id == source)
                 || skip.contains(&u.id)
                 || !w.water && self.submerged(u)
                 || spare_flyers && !u.landed && self.types.get(u.type_id).locomotion == Locomotion::Air
@@ -1962,6 +2065,9 @@ impl Sim {
                 })
             })
             .collect();
+        // (Those that can bear on it: `Sim::arc_allows`.)
+        let weapons = self.weapon_types.clone();
+        let slots: Vec<usize> = slots.into_iter().filter(|&s| own[s].is_some_and(|w| self.arc_allows(id, t, s, weapons.get(w), Target::Unit(source)))).collect();
         if let Some(u) = self.unit_mut(id) && u.fire_state >= 1 && source != id && u.is_complete() {
             for s in slots {
                 u.retarget(s, Some(Target::Unit(source)));

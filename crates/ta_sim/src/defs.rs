@@ -279,6 +279,8 @@ pub struct UnitType {
     /// them, nor on one where it cannot hit it (an anti-air gun on an aircraft landed):
     /// [`crate::Sim::only_allows`].
     pub weapon_only_masks: [Option<CategorySet>; MAX_WEAPONS],
+    /// Each weapon's arc (`FiringArc<n>`, and `SlavedToBody<n>`): none, all round (TA's own).
+    pub weapon_arcs: [Option<WeaponArc>; MAX_WEAPONS],
     /// What it never goes after (`NoChaseCategory`: TA's ground units list VTOL).
     pub no_chase_mask: CategorySet,
     /// Gunships: aircraft that hover at range while attacking.
@@ -530,6 +532,61 @@ impl Exit {
     fn of(e: &ta_data::ExitDef) -> Exit {
         let px = |v: f64| Fx::from_f64(v.clamp(-1.0e6, 1.0e6));
         Exit { to: FxVec3::new(px(e.x), Fx::ZERO, px(e.z)), heading: heading_of_degrees(e.heading), ramp: (px(e.ramp.0.max(0.0)), px(e.ramp.1.max(e.ramp.0).max(0.0))) }
+    }
+}
+
+/// A weapon's arc (`UnitDef::weapon_arcs`, `UnitDef::weapon_slaved`), in angle units: it fires
+/// at what lies within `spread` either side of `centre` (from the unit's front, towards +x), as
+/// seen from where it aims from: the heading its aim script is given. One slaved to the body turns
+/// its unit, standing, to bring its target round (`Sim::face_to_fire`, [`WeaponArc::turn_for`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeaponArc {
+    pub centre: i32,
+    pub spread: i32,
+    pub slaved: bool,
+    /// How near its front a unit slaved to it turns to bring its target, either side
+    /// (`UnitDef::weapon_slaved_range`); none given, into the arc.
+    pub turn_within: Option<i32>,
+}
+
+/// How far inside its weapon's arc (and the range it keeps to) a unit turning to fire brings its
+/// target (angle units, 2°), where they leave room for it: the target drifting a little does not
+/// turn it again at once, nor stand it on the arc's very end.
+const TURN_MARGIN: i32 = 364;
+
+impl WeaponArc {
+    /// The arc of a unit file's `FiringArc<n>=<heading> <spread>` (degrees), its unit turning for
+    /// it if `slaved`, to bring its target as near its front as `turn_within` (degrees) where given.
+    fn of(heading: f64, spread: f64, slaved: bool, turn_within: Option<f64>) -> WeaponArc {
+        let units = |degrees: f64| ((degrees.clamp(0.0, 180.0) * 65536.0 / 360.0).round() as i32).min(i16::MAX as i32);
+        WeaponArc { centre: heading_of_degrees(heading), spread: units(spread), slaved, turn_within: turn_within.map(units) }
+    }
+
+    /// Whether a target at `heading` from the unit's front (angle units) lies within it.
+    pub fn holds(&self, heading: i32) -> bool {
+        crate::fixed::wrap_angle(heading - self.centre).abs() <= self.spread
+    }
+
+    /// How a unit slaved to it turns for a target at `heading` from its front: not at all once it
+    /// has come round, the target in the arc and as near its front as `turn_within` says (where
+    /// the arc reaches so near), `TURN_MARGIN` inside both where they leave room; else to bring the
+    /// target to the heading from its front given, the nearest that is so.
+    pub fn turn_for(&self, heading: i32) -> Option<i32> {
+        let wrap = crate::fixed::wrap_angle;
+        // (How near its front it turns to bring its target, where the arc reaches so near.)
+        let within = self.turn_within.filter(|&r| wrap(self.centre).abs() - self.spread <= r);
+        let fits = |h: i32, margin: i32| wrap(h - self.centre).abs() <= self.spread - margin && within.is_none_or(|r| wrap(h).abs() <= r - margin);
+        // The nearest of those that fit is an end of the arc or of the range, if not its middle or
+        // the front.
+        let ends = |margin: i32| {
+            let (arc, front) = (self.spread - margin, within.map(|r| r - margin));
+            [self.centre - arc, self.centre + arc, self.centre].into_iter().chain(front.into_iter().flat_map(|r| [-r, r, 0])).map(wrap).filter(move |&g| fits(g, margin))
+        };
+        let margin = if ends(TURN_MARGIN).next().is_some() { TURN_MARGIN } else { 0 };
+        if fits(heading, margin) {
+            return None;
+        }
+        ends(margin).min_by_key(|&g| wrap(heading - g).abs()).or(Some(self.centre))
     }
 }
 
@@ -919,6 +976,7 @@ impl UnitTypes {
                 }),
                 own_bad_targets: std::array::from_fn(|k| !u.weapon_bad_target_category[k].trim().is_empty()),
                 weapon_only_masks: std::array::from_fn(|k| u.weapon_only_target_category[k].as_deref().map(|list| token_set(&categories, list))),
+                weapon_arcs: std::array::from_fn(|k| u.weapon_arcs[k].map(|(heading, spread)| WeaponArc::of(heading, spread, u.weapon_slaved[k], u.weapon_slaved_range[k]))),
                 no_chase_mask: token_set(&categories, target_tags(u, &u.no_chase_category)),
                 hover_attack: u.hover_attack,
                 transport_capacity: if !transport_slots.is_empty() {
@@ -1485,5 +1543,46 @@ mod script_lookup_tests {
         assert_eq!(stray.script_paths(), ["scripts/stray.cob", "scripts/nobody.cob"]);
         assert_eq!(stray.script_path(|_| false), "scripts/stray.cob", "a missing script is its own");
         assert_eq!(data.units[0].script_paths(), ["scripts/lender.cob"], "one name for both: one path");
+    }
+}
+
+#[cfg(test)]
+mod arc_tests {
+    use super::WeaponArc;
+
+    /// Degrees in angle units, as the arcs count them.
+    fn units(degrees: f64) -> i32 {
+        crate::fixed::wrap_angle((degrees * 65536.0 / 360.0).round() as i32)
+    }
+
+    /// How a unit slaved to a weapon turns for a target (`WeaponArc::turn_for`), in degrees: the
+    /// heading from its front it brings the target to, the nearest within the arc and as near its
+    /// front as its range says; none once it is so.
+    fn turn(arc: &WeaponArc, degrees: f64) -> Option<f64> {
+        arc.turn_for(units(degrees)).map(|g| (g as f64 * 360.0 / 65536.0 * 10.0).round() / 10.0)
+    }
+
+    /// Two degrees inside the arc and the range, where they leave room.
+    #[test]
+    fn a_slaved_unit_turns_to_bring_its_target_round() {
+        // No range given: into the arc, by its nearer end.
+        let riot = WeaponArc::of(0.0, 40.0, true, None);
+        assert_eq!((turn(&riot, 37.0), turn(&riot, 39.0), turn(&riot, 90.0), turn(&riot, -90.0)), (None, Some(38.0), Some(38.0), Some(-38.0)));
+        // A range within the arc (the Ythotha's left arm): within both, its arc's end nearer the
+        // front on one side, the range's on the other.
+        let arm = WeaponArc::of(5.8, 35.1, true, Some(30.0));
+        assert_eq!((turn(&arm, 20.0), turn(&arm, -29.5), turn(&arm, 29.0)), (None, Some(-27.3), Some(28.0)));
+        // A rear turret (a ship's, the range the front's): its target kept off the stern, turned
+        // the nearer way.
+        let rear = WeaponArc::of(180.0, 155.0, true, Some(140.0));
+        assert_eq!((turn(&rear, 120.0), turn(&rear, 170.0), turn(&rear, -160.0)), (None, Some(138.0), Some(-138.0)));
+        // An arc the range does not reach: the range is not kept.
+        let side = WeaponArc::of(90.0, 20.0, true, Some(30.0));
+        assert_eq!((turn(&side, 100.0), turn(&side, 0.0)), (None, Some(72.0)));
+        // Arcs too narrow for the margin: just within them.
+        let narrow = WeaponArc::of(10.0, 1.0, true, Some(30.0));
+        assert_eq!((turn(&narrow, 10.5), turn(&narrow, 0.0)), (None, Some(9.0)));
+        let unmet = WeaponArc::of(40.0, 15.0, true, Some(26.0));
+        assert_eq!((turn(&unmet, 25.5), turn(&unmet, 0.0)), (None, Some(25.0)));
     }
 }

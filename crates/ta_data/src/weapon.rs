@@ -94,9 +94,23 @@ pub struct WeaponDef {
     pub water_weapon: bool,
     /// Underwater launch permission; defaults to water_weapon when omitted.
     pub fire_submersed: bool,
+    /// It fires only while its unit is in the water, afloat, wading or on the sea bed
+    /// (`firesfromland=0`, TA Reborn's; TA's fire from anywhere): Supreme Commander's amphibious
+    /// units' torpedoes, fired from under the water alone in its game, which from dry land went
+    /// into the ground beside their unit.
+    pub water_launch_only: bool,
     pub to_air_weapon: bool,
     pub no_auto_range: bool,
     pub no_explode: bool,
+    /// Its blasts spare the unit that fired it (`noselfdamage=1`, Spring's `noSelfDamage`; TA's
+    /// hurt their own unit as any other): Supreme Commander's weapons, none of which hurts its own
+    /// unit in its game (`DamageSelf`).
+    pub no_self_damage: bool,
+    /// Its shots pass through the units of its side and its allies, and it fires over them
+    /// (`collidefriendly=0`, Spring's `collideFriendly`; TA's shells and missiles burst on a friend in
+    /// their way, and hold fire for one): Supreme Commander's weapons that say so
+    /// (`CollideFriendly = false`, most of them).
+    pub passes_friends: bool,
     pub paralyzer: bool,
     pub command_fire: bool,
     pub stockpile: bool,
@@ -320,9 +334,12 @@ impl WeaponDef {
             fire_starter: f("firestarter", 0.0),
             water_weapon: b("waterweapon"),
             fire_submersed: s.get_bool_or("firesubmersed", b("waterweapon")),
+            water_launch_only: !s.get_bool_or("firesfromland", true),
             to_air_weapon: b("toairweapon"),
             no_auto_range: b("noautorange"),
             no_explode: b("noexplode"),
+            no_self_damage: b("noselfdamage"),
+            passes_friends: !s.get_bool_or("collidefriendly", true),
             paralyzer: b("paralyzer"),
             command_fire: b("commandfire"),
             stockpile: b("stockpile"),
@@ -492,6 +509,19 @@ mod tests {
         assert!(!read("interceptor=3;").range_ring() && read("interceptor=3;").intercepts(&nuke), "one of both classes, at its reload");
         assert!(read("interceptor=2;").intercepts(&tactical) && read("interceptor=-1;").intercepts(&nuke));
         assert!(!WeaponDef { interceptor: true, ..Default::default() }.intercepts(&nuke), "built by hand without a stock");
+    }
+
+    /// Whom a weapon's shots spare and where it fires from (TA Reborn's `noselfdamage`,
+    /// `collidefriendly` and `firesfromland`): TA's own give none, their blasts hurting their own
+    /// unit, their shells meeting friends, fired from anywhere; a weapon built by hand is TA's.
+    #[test]
+    fn whom_a_weapons_shots_spare_is_read() {
+        let read = |keys: &str| WeaponDef::from_tdf(&tdf::parse(&format!("[W] {{ {keys} }}")).sections[0]);
+        let w = read("noselfdamage=1; collidefriendly=0; firesfromland=0;");
+        assert!(w.no_self_damage && w.passes_friends && w.water_launch_only);
+        for ta in [read("range=300;"), read("noselfdamage=0; collidefriendly=1; firesfromland=1;"), WeaponDef::default()] {
+            assert!(!ta.no_self_damage && !ta.passes_friends && !ta.water_launch_only);
+        }
     }
 
     /// TA Reborn's own keys: a minimum range and a stun beside the damage, its reach, when it goes

@@ -70,7 +70,10 @@ impl Sim {
         }
         let flame = w.def.render_type == RenderType::Flame;
         let friendly = self.allied(u.owner, p.owner_player);
-        if friendly && (w.trajectory == Trajectory::Straight && !w.no_explode || flame) {
+        // (A shot that passes through friends, `collidefriendly=0`: Supreme Commander's, but for
+        // a friend it was fired at.)
+        let passes = w.def.passes_friends && p.target != Some(Target::Unit(u.id));
+        if friendly && (w.trajectory == Trajectory::Straight && !w.no_explode || flame || passes) {
             return false;
         }
         let flying = !u.landed && self.types.get(u.type_id).locomotion == Locomotion::Air;
