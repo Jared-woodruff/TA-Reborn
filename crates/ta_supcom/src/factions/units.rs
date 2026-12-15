@@ -576,6 +576,19 @@ pub fn weapon_section_sounding(u: &UnitBlueprint, w: &WeaponBlueprint, name: &st
     if w.turreted {
         put("turret", "1".into());
     }
+    // Its blasts spare its own unit (`DamageSelf`, which none of Forged Alliance's gives: no weapon
+    // of its hurts its own unit), and its shots pass through its side's units where it says so
+    // (`CollideFriendly = false`, nearly all), as in its game; one fired from the water alone waits
+    // to be in it ([`water_launched`]).
+    if !w.damage_self {
+        put("noselfdamage", "1".into());
+    }
+    if w.collide_friendly == Some(false) {
+        put("collidefriendly", "0".into());
+    }
+    if water_launched(u, w) {
+        put("firesfromland", "0".into());
+    }
     let homing_aa = k == Kind::AntiAir && !beam(w);
     let (render, model, start, hit) = match k {
         Kind::Laser => (0, "", "lasrfir1", "lasrhit1"),
@@ -1011,6 +1024,63 @@ pub struct Extra<'a> {
     /// Which way its muzzles send their shots off (`factions::launch::directions`: they need its
     /// mesh), each a piece and the way it points at rest in the unit's frame.
     pub launch_directions: Vec<(String, [f64; 3])>,
+    /// Each slot's arc ([`arcs`]: they need its mesh), by slot.
+    pub arcs: Vec<Option<FiringArc>>,
+}
+
+/// A weapon's arc in its unit's frame, degrees as TA Reborn's `FiringArc<n>` gives it: its middle
+/// (0 the unit's front, 90 towards +x, as the engine counts headings) and how far either side it
+/// reaches; whether the unit's body turns to bring it to bear (`SlavedToBody<n>`), and how near its
+/// front it brings the target (`SlavedToBodyArcRange<n>`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FiringArc {
+    pub centre: f64,
+    pub spread: f64,
+    pub slaved: bool,
+    pub slaved_range: Option<f64>,
+}
+
+/// Each weapon's arc ([`FiringArc`]), by slot: a turret's `TurretYaw` either side of `TurretYawRange`
+/// (widened by its `FiringTolerance`), counted from the way its yaw bone points at rest, a positive
+/// yaw towards +x as the engine counts headings: the Fatboy's front guns, resting pointed out over
+/// their own sides (`TurretYaw` -20 and 20), lean 20° forward of them, its rear guns (30 and -30)
+/// 30° back; the Monkeylord's laser turrets, resting forward (-45 and 45), lean out over their own
+/// sides; a ship's rear turret, resting astern, covers what is astern. Forged Alliance's
+/// `weapon.lua` `SetupTurret` sets its aim's firing arc so (`GetTurretYawMinMax`), and its turret
+/// turns no further. None for a weapon that turns all round, nor for one without a turret or
+/// whose yaw bone the model lacks, nor for an aircraft's (TA Reborn's aircraft fly as TA's: their
+/// guns go on firing all round).
+pub fn arcs(u: &UnitBlueprint, mesh: &crate::scm::Mesh, pieces: &[String], slots: &[&WeaponBlueprint]) -> Vec<Option<FiringArc>> {
+    slots
+        .iter()
+        .map(|w| {
+            let spread = w.yaw.1 + w.firing_tolerance.max(0.0);
+            if u.motion == Motion::Air || !w.turreted || !(0.0..180.0).contains(&spread) {
+                return None;
+            }
+            let bone = w.yaw_bone.as_deref().filter(|b| pieces.iter().any(|p| p.eq_ignore_ascii_case(b))).and_then(|b| mesh.bone(b))?;
+            let rest = super::script::rest_aim(mesh, bone).heading as f64 * 360.0 / 65536.0;
+            let centre = (rest + w.yaw.0 + 180.0).rem_euclid(360.0) - 180.0;
+            // (How near its front its unit turns to bring its target.)
+            let slaved_range = w.slaved_to_body.then_some(w.slaved_arc_range).flatten().map(|r| r.clamp(0.0, 180.0));
+            Some(FiringArc { centre, spread, slaved: w.slaved_to_body, slaved_range })
+        })
+        .collect()
+}
+
+/// Degrees as a unit file gives them: to a tenth, whole where they are whole.
+fn degrees(v: f64) -> String {
+    let tenths = (v * 10.0).round() as i64;
+    if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{}{}.{}", if tenths < 0 { "-" } else { "" }, tenths.abs() / 10, tenths.abs() % 10) }
+}
+
+/// Whether it fires from the water alone, its unit going on land as well (an amphibious unit or a
+/// hovercraft whose weapon's `FireTargetLayerCapsTable` names nothing to shoot from the land: the
+/// Fatboy's torpedoes, fired from the sea bed alone, which from dry land went into the ground
+/// beside it): TA Reborn's `firesfromland=0`.
+pub fn water_launched(u: &UnitBlueprint, w: &WeaponBlueprint) -> bool {
+    let fires_from_land = |(from, to): &(String, String)| from.eq_ignore_ascii_case("land") && to.split('|').any(|l| !l.trim().is_empty() && !l.trim().eq_ignore_ascii_case("none"));
+    matches!(u.motion, Motion::Amphibious | Motion::Hover) && !w.target_layers.is_empty() && !w.target_layers.iter().any(fires_from_land)
 }
 
 /// The name a unit is shown by: its own, else its description (the commanders' and most
@@ -1464,6 +1534,20 @@ pub fn unit_file(u: &UnitBlueprint, weapons: &Weapons, carries: Option<(u32, u32
     for (slot, w) in weapons.slots.iter().chain(&extra.weapons).take(MAX_WEAPONS).enumerate() {
         if aircraft_alone(w) {
             put(&format!("OnlyTargetCategory{}", slot + 1), "VTOL".into());
+        }
+    }
+    // A turret that turns so far and no further fires within its arc alone, its unit turning to
+    // bring one slaved to its body to bear ([`arcs`]: the Fatboy's guns each over its own side, not
+    // across its hull).
+    for (slot, arc) in extra.arcs.iter().enumerate().take(MAX_WEAPONS) {
+        if let Some(arc) = arc {
+            put(&format!("FiringArc{}", slot + 1), format!("{} {}", degrees(arc.centre), degrees(arc.spread)));
+            if arc.slaved {
+                put(&format!("SlavedToBody{}", slot + 1), "1".into());
+                if let Some(range) = arc.slaved_range {
+                    put(&format!("SlavedToBodyArcRange{}", slot + 1), degrees(range));
+                }
+            }
         }
     }
     // (Its weapon toggle's slots take theirs: `factions::abilities`.)
@@ -2350,6 +2434,70 @@ mod tests {
         let megalith = UnitBlueprint { id: "XRL0403".into(), faction: Faction::Cybran, motion: Motion::Amphibious, max_speed: 2.0, land_speed: Some(1.0), water_speed: Some(1.25), ..Default::default() };
         let file = unit_file(&megalith, &none, None, &Extra::default());
         assert!(file.contains("WaterSpeedMultiplier=1.25;") && !file.contains("LandSpeedMultiplier"), "{file}");
+    }
+
+    /// Each turret's arc in its unit's frame (`arcs`): its `TurretYaw` either side of its
+    /// `TurretYawRange` and `FiringTolerance`, counted from the way its yaw bone points at rest, a
+    /// positive yaw towards +x (the Fatboy's front guns, resting out over their sides, lean 20°
+    /// forward of them); none for a turret that turns all round, a weapon on none, a yaw bone the
+    /// model lacks, nor an aircraft's. The unit file gives them by slot, `FiringArc<n>`,
+    /// `SlavedToBody<n>` and `SlavedToBodyArcRange<n>`, in tenths of a degree at most.
+    #[test]
+    fn turrets_fire_within_their_arcs() {
+        let still = [1.0, 0.0, 0.0, 0.0];
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        // (Quarter turns about y, w x y z: resting towards +x and -x.)
+        let (plus_x, minus_x) = ([h, 0.0, h, 0.0], [h, 0.0, -h, 0.0]);
+        let file = crate::scm::tests::write(&[("Hull", -1, [0.0; 3], still), ("Right", 0, [1.0, 1.0, 1.0], plus_x), ("Left", 0, [-1.0, 1.0, 1.0], minus_x), ("Ahead", 0, [0.0, 1.0, 2.0], still)], &[([0.0; 3], [0.0; 2], 0)], &[[0, 0, 0]]);
+        let mesh = crate::scm::parse(&file).unwrap();
+        let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
+        let turret = |bone: &str, yaw: f64, range: f64| WeaponBlueprint { turreted: true, yaw_bone: Some(bone.into()), yaw: (yaw, range), firing_tolerance: 2.0, ..Default::default() };
+        let right = turret("Right", -20.0, 100.0);
+        let left = turret("Left", 20.0, 100.0);
+        let round = turret("Ahead", 0.0, 180.0);
+        let riot = WeaponBlueprint { slaved_to_body: true, slaved_arc_range: Some(5.0), ..turret("Ahead", 0.0, 10.0) };
+        let fixed = WeaponBlueprint { turreted: false, ..turret("Ahead", 0.0, 10.0) };
+        let lost = turret("Missing", 0.0, 10.0);
+        let slots = [&right, &left, &round, &riot, &fixed, &lost];
+        let fatboy = UnitBlueprint { id: "UEL0401".into(), faction: Faction::Uef, motion: Motion::Amphibious, ..Default::default() };
+        let got = arcs(&fatboy, &mesh, &pieces, &slots);
+        let arc = |centre: f64, spread: f64, slaved: bool, slaved_range: Option<f64>| Some(FiringArc { centre, spread, slaved, slaved_range });
+        assert_eq!(got, [arc(70.0, 102.0, false, None), arc(-70.0, 102.0, false, None), None, arc(0.0, 12.0, true, Some(5.0)), None, None]);
+        let plane = UnitBlueprint { motion: Motion::Air, ..fatboy.clone() };
+        assert!(arcs(&plane, &mesh, &pieces, &slots).iter().all(Option::is_none), "an aircraft's guns fire all round");
+        let none = Weapons { slots: Vec::new(), death: None, dgun: None, kamikaze: None };
+        let file = unit_file(&fatboy, &none, None, &Extra { arcs: got, ..Extra::default() });
+        for line in ["FiringArc1=70 102;", "FiringArc2=-70 102;", "FiringArc4=0 12;", "SlavedToBody4=1;", "SlavedToBodyArcRange4=5;"] {
+            assert!(file.contains(line), "{line} in {file}");
+        }
+        assert!(!file.contains("FiringArc3") && !file.contains("SlavedToBody1") && !file.contains("FiringArc5"), "{file}");
+        assert_eq!((degrees(-101.06), degrees(90.5), degrees(0.04), degrees(-0.04), degrees(179.96)), ("-101.1".into(), "90.5".into(), "0".into(), "0".into(), "180".into()));
+    }
+
+    /// Whom a weapon's shots spare and where it fires from: no weapon hurts its own unit
+    /// (`noselfdamage=1`, `DamageSelf` being off), those `CollideFriendly = false` says pass through
+    /// friends (`collidefriendly=0`), and an amphibious unit's or a hovercraft's weapon whose layers
+    /// name nothing to fire at from the land waits for the water (`firesfromland=0`: the Fatboy's
+    /// torpedoes, fired from the sea bed alone); a ship's, a tank's, one that fires from the land and
+    /// one whose layers are not given fire from anywhere.
+    #[test]
+    fn whom_shots_spare_and_where_they_are_fired_from() {
+        let torpedo = |layers: &[(&str, &str)]| WeaponBlueprint { label: "Torpedo".into(), category: "Anti Navy".into(), target_layers: layers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), ..Default::default() };
+        let of = |motion: Motion| UnitBlueprint { id: "UEL0401".into(), faction: Faction::Uef, motion, ..Default::default() };
+        let seabed = torpedo(&[("Seabed", "Seabed|Sub|Water")]);
+        assert!(water_launched(&of(Motion::Amphibious), &seabed));
+        assert!(water_launched(&of(Motion::Hover), &torpedo(&[("Water", "Seabed|Sub|Water"), ("Land", "")])), "nothing from the land");
+        assert!(!water_launched(&of(Motion::Amphibious), &torpedo(&[("Land", "Seabed|Sub|Water"), ("Seabed", "Seabed|Sub|Water")])));
+        assert!(!water_launched(&of(Motion::Water), &seabed) && !water_launched(&of(Motion::Land), &seabed));
+        assert!(!water_launched(&of(Motion::Amphibious), &torpedo(&[])), "no layers given: from anywhere");
+        let fatboy = of(Motion::Amphibious);
+        let section = weapon_section(&fatboy, &seabed);
+        assert!(section.contains("firesfromland=0;") && section.contains("noselfdamage=1;") && !section.contains("collidefriendly"), "{section}");
+        let passing = WeaponBlueprint { collide_friendly: Some(false), ..torpedo(&[]) };
+        let section = weapon_section(&fatboy, &passing);
+        assert!(section.contains("collidefriendly=0;") && !section.contains("firesfromland"), "{section}");
+        assert!(!weapon_section(&fatboy, &WeaponBlueprint { collide_friendly: Some(true), ..torpedo(&[]) }).contains("collidefriendly"));
+        assert!(!weapon_section(&fatboy, &WeaponBlueprint { damage_self: true, ..torpedo(&[]) }).contains("noselfdamage"));
     }
 
     /// A gun that shoots no aircraft in Forged Alliance takes them last (its slot's bad targets),

@@ -1021,6 +1021,8 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `MobileFactory`, `BuildPiece`, `BuildStanding` | A unit | [Logistics](#logistics) |
 | `LandSpeedMultiplier`, `WaterSpeedMultiplier` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
+| `FiringArc<n>`, `SlavedToBody<n>`, `SlavedToBodyArcRange<n>` | A unit | [Units, weapons and features](#units-weapons-and-features) |
+| `noselfdamage`, `collidefriendly`, `firesfromland` | A weapon | [Units, weapons and features](#units-weapons-and-features) |
 | `[LAUNCHDIRECTIONS]` (`<piece>=<x> <y> <z>`) | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `IconType` (Spring's name) | A unit | [Strategic icons](#strategic-icons) |
 | `gamedata/icontypes.tdf`: icon types (`shape`, `size`) | The mod's files | [Strategic icons](#strategic-icons) |
@@ -1064,6 +1066,29 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   `toairweapon=1` alone keeps a weapon's own choice of targets to aircraft, an attack order still
   firing it at anything, as TA Reborn plays TA's own units. The Supreme Commander factions'
   anti-air, which shoots aircraft alone in its game, says `OnlyTargetCategory<n>=VTOL` beside it.
+- **A turret's arc.** `FiringArc<n>=<heading> <spread>` (degrees; `n` the weapon's slot, from 1)
+  keeps the weapon in that slot to an arc: it takes on, aims at and fires at only what lies within
+  `<spread>` either side of `<heading>`, counted as a unit's heading is (0 its front, its +z; 90
+  towards its +x; -90 towards its -x), as seen from where the weapon aims from
+  (`AimFromWeapon<n>`). A target out of it, an attack order's too, is left to the unit's other
+  weapons, and the weapon takes on one within it meanwhile. With no arc, or a spread of 180 or
+  more, a weapon turns all round, as TA's do. `SlavedToBody<n>=1` beside it turns the unit itself,
+  standing, to bring its target into the arc (the first such weapon with a target says which
+  way), and `SlavedToBodyArcRange<n>=<degrees>` as near its front as that, either side, where the
+  arc reaches so near: facing its target so, its other weapons facing ahead bear as well. A unit
+  on its way keeps to its way, and its weapons fire as their arcs meet their targets. The Supreme
+  Commander factions' Fatboy fires each of its four guns over its own side (`FiringArc1=70 102`,
+  `FiringArc3=-70 102`...), never across the middle of its hull; their Riptide turns to face what
+  it fights (`FiringArc1=0 12`, `SlavedToBody1=1`, `SlavedToBodyArcRange1=5`), and their ships
+  keep their targets off their sterns.
+- **Whom a weapon's shots spare.** `noselfdamage=1` keeps a weapon's blasts off its own unit
+  (others near by still take them), as no weapon of Supreme Commander's hurts its own unit;
+  `collidefriendly=0` lets its shots pass through the units of its side and its allies, meeting
+  only enemies and what they were fired at (friends near where they burst still take their
+  blast), and its unit fires it with a friend in the way, minding only its blast; TA's own shells
+  burst on the first unit in their way. `firesfromland=0` keeps a weapon for its unit in the
+  water: an amphibious unit or a hovercraft fires it there, on the sea bed or afloat, and not on
+  dry land (the Supreme Commander factions' Fatboy keeps its torpedoes for the sea).
 - **Missile defences by class.** A weapon's `interceptor` and a missile's `targetable` are read
   as sets of classes, bits of a number, as the Spring engine reads them: an interceptor shoots
   down a missile whose `targetable` shares a bit with its `interceptor`. TA's own all say 1 (its

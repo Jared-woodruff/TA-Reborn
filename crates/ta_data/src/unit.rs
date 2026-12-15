@@ -146,6 +146,21 @@ pub struct UnitDef {
     /// A weapon that names some never fires on the ground, nor on a unit of no category named,
     /// whatever it is told: Supreme Commander's anti-air (`VTOL`).
     pub weapon_only_target_category: [Option<String>; MAX_WEAPONS],
+    /// Each weapon's arc (`FiringArc<n>=<heading> <spread>`, TA Reborn's, `n` from 1), degrees: it
+    /// fires only at what lies within `spread` either side of `heading` (counted as a unit's heading
+    /// is, 0 its front, its +z, 90 towards its +x), as seen from where it aims from. None given, or a
+    /// spread of 180 or more, all round: TA's own. Supreme Commander's turrets that turn so far and
+    /// no further (the Fatboy's guns, each covering its own side).
+    pub weapon_arcs: [Option<(f64, f64)>; MAX_WEAPONS],
+    /// The weapons slaved to its body (`SlavedToBody<n>=1`, Supreme Commander's name): such a weapon
+    /// chooses its targets all round, and the unit, standing, turns on the spot to bring its target
+    /// into the weapon's arc (its `FiringArc<n>`); moving, the weapon fires at what its arc meets.
+    pub weapon_slaved: [bool; MAX_WEAPONS],
+    /// How near its front a unit turns to bring the target of a weapon slaved to its body
+    /// (`SlavedToBodyArcRange<n>`, Supreme Commander's name), degrees either side: facing its
+    /// target so, the weapon's turret is clear of the end of its turn and the unit's other weapons
+    /// facing ahead bear as well. None given: until the target is in the weapon's arc.
+    pub weapon_slaved_range: [Option<f64>; MAX_WEAPONS],
     /// The categories of the units it never goes after (TA: `NoChaseCategory`).
     pub no_chase_category: String,
     pub category: String,
@@ -418,6 +433,15 @@ impl UnitDef {
                 if ta.is_empty() { st(&format!("BadTargetCategory{}", slot + 1)) } else { ta }
             }),
             weapon_only_target_category: std::array::from_fn(|slot| Some(st(&format!("OnlyTargetCategory{}", slot + 1))).filter(|v| !v.is_empty())),
+            weapon_arcs: std::array::from_fn(|slot| {
+                let numbers: Vec<f64> = st(&format!("FiringArc{}", slot + 1)).split([' ', ',', '\t']).filter_map(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).collect();
+                match numbers[..] {
+                    [heading, spread, ..] if spread < 180.0 => Some((heading, spread.max(0.0))),
+                    _ => None,
+                }
+            }),
+            weapon_slaved: std::array::from_fn(|slot| b(&format!("SlavedToBody{}", slot + 1), false)),
+            weapon_slaved_range: std::array::from_fn(|slot| st(&format!("SlavedToBodyArcRange{}", slot + 1)).trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.max(0.0))),
             no_chase_category: st("NoChaseCategory"),
             category: st("Category"),
             tedclass: st("TEDClass").to_ascii_uppercase(),
@@ -612,8 +636,9 @@ mod tests {
         assert!(!x.builder, "yes is no number: 0, as TA read it");
         assert!(u.upgrades_to.is_empty(), "TA's units upgrade into nothing");
         assert_eq!(read("[UNITINFO]{UnitName=UEB0101; UpgradesTo= ueb0201 ;}").unwrap().upgrades_to, "UEB0201", "the unit it upgrades into, in capitals");
-        // TA's units restrict no weapon's targets.
+        // TA's units restrict no weapon's targets, nor give any weapon an arc.
         assert!(u.weapon_only_target_category.iter().all(Option::is_none));
+        assert!(u.weapon_arcs.iter().all(Option::is_none) && !u.weapon_slaved.contains(&true) && u.weapon_slaved_range.iter().all(Option::is_none));
         // TA's factories name no ways out, nor its units a way to face while built.
         assert!(u.exits.is_empty() && u.build_heading.is_none());
     }
@@ -625,6 +650,23 @@ mod tests {
         assert_eq!(u.weapon_only_target_category[2].as_deref(), Some("VTOL"));
         assert!(u.weapon_only_target_category[0].is_none(), "an empty list is none");
         assert!(u.weapon_only_target_category[1].is_none(), "none given");
+    }
+
+    /// A weapon's arc (`FiringArc<n>`: its middle and how far either side it reaches, degrees),
+    /// whether its unit turns for it (`SlavedToBody<n>`) and how near the middle
+    /// (`SlavedToBodyArcRange<n>`), by slot from 1: none for one that turns all round, none given
+    /// or unreadable.
+    #[test]
+    fn firing_arcs_are_read() {
+        let u = read("[UNITINFO]{UnitName=FATBOY; Weapon1=A; Weapon2=B; Weapon3=C; Weapon4=D; Weapon5=E; FiringArc1=70 102; FiringArc2= -120, 112.5 ; FiringArc3=0 180; FiringArc4=ahead; FiringArc5=10 -4; SlavedToBody2=1; SlavedToBody3=0; SlavedToBodyArcRange2=50; SlavedToBodyArcRange3=-5; SlavedToBodyArcRange4=wide; }").unwrap();
+        assert_eq!(u.weapon_arcs[0], Some((70.0, 102.0)));
+        assert_eq!(u.weapon_arcs[1], Some((-120.0, 112.5)), "spaces and commas alike");
+        assert_eq!(u.weapon_arcs[2], None, "all round: none");
+        assert_eq!(u.weapon_arcs[3], None, "unreadable: none");
+        assert_eq!(u.weapon_arcs[4], Some((10.0, 0.0)), "no less than straight ahead of its middle");
+        assert!(u.weapon_arcs[5..].iter().all(Option::is_none), "none given");
+        assert!(u.weapon_slaved[1] && u.weapon_slaved.iter().filter(|&&s| s).count() == 1);
+        assert_eq!(u.weapon_slaved_range[..4], [None, Some(50.0), Some(0.0), None]);
     }
 
     /// A factory's ways out (`[EXITS]`, a section each, in the file's order; a ramp of one number

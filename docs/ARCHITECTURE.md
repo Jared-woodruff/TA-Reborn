@@ -343,13 +343,17 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `Sim::held_building`) and flies on along its way once the target is gone; a plain move
   bombs nothing. An attack order closes to the reach of the weapons it fires. Shells pick targets
   they carry to (v² / g on level ground, with the height between: `Sim::weapon_reach`).
-  Direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun
-  still cause friendly fire. Flames harm neither the unit that throws them nor its side:
-  they pass through friends, and their blasts spare them. Only weapons that can engage
-  aircraft hit them in flight: bombs fall past the other bombers of a strike (ten Thunders
-  over one target used to shoot each other down) and shells pass under planes overhead; no
-  shot strikes a friendly plane in flight, and a plane shot down in the air blows up without
-  touching the aircraft flying round it. Only `waterweapon`s reach what is wholly under the water
+  Direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
+  friendly fire. A weapon that says `collidefriendly=0` (`WeaponDef::passes_friends`: Supreme
+  Commander's, nearly all) sends its shells and missiles through friends too, meeting only what
+  they were fired at among them; one that says `noselfdamage=1` (`WeaponDef::no_self_damage`: all
+  of Supreme Commander's) spares its own unit its blasts, as its bombers flew into their own
+  bombs' and its tanks hit the friend beside them. Flames harm neither the unit that throws them
+  nor its side: they pass through friends, and their blasts spare them. Only weapons that can
+  engage aircraft hit them in flight: bombs fall past the other bombers of a strike (ten Thunders
+  over one target used to shoot each other down) and shells pass under planes overhead; no shot
+  strikes a friendly plane in flight, and a plane shot down in the air blows up without touching
+  the aircraft flying round it. Only `waterweapon`s reach what is wholly under the water
   (`Sim::submerged`, `Sim::submerged_at`: submarines, TA's underwater buildings standing on the sea
   bed whatever their height, other units on the sea bed covered by it), by shot or blast, of their
   own accord or by an order (an attack order none of a unit's weapons can reach ends at once; a
@@ -401,14 +405,31 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   in the way: on the line of a straight shot or missile, under the low part of a shell's
   arc (higher than 120 px over the ground it passes over everything), or within half the
   width of a blast of 48 px or more where it comes down (bombs only by their blast).
-  Planes in flight, the shooter and the target don't count. An automatic target is passed
-  over for two seconds, as one the ground hides; an attack order on an enemy waits for a
+  Planes in flight, the shooter and the target don't count, nor, for a weapon whose shots pass
+  through friends (`collidefriendly=0`), the line of its shot: only its blast. An automatic target
+  is passed over for two seconds, as one the ground hides; an attack order on an enemy waits for a
   clear shot. Deliberate fire goes as ordered: manual-fire weapons (the D-gun, missiles),
   shots at the ground, at one's own units or at missiles. Only the unit grid's cells with a
   friend in them are searched, and an answer holds for six ticks
   (`WeaponState::friend_check`); at 20,000 units the weapons take about 0.4 ms a tick more.
   In a siege of 600 Peewees against a Core line the line hit its own towers 39 times in 40
   s without it, never with it (`tests/friendly_fire.rs`).
+* **Firing arcs** (`FiringArc<n>`, `UnitType::weapon_arcs`, `defs::WeaponArc`): a weapon with an
+  arc takes on, aims at and fires at only what lies within it, its heading counted from the unit's
+  front and seen from where the weapon aims from (`Sim::arc_allows`; `Sim::find_target` passes
+  the rest over, and an attack order's target or an attacker out of it is left to the unit's other
+  weapons); the turret that cannot bear neither aims nor fires, so the Fatboy's guns on the far
+  side from a target no longer fire through its own hull. One slaved to its unit's body
+  (`SlavedToBody<n>`) turns its unit, standing, at its turn rate until the target is in its arc
+  and as near its front as `SlavedToBodyArcRange<n>` says, two degrees inside both where they
+  leave room (`Sim::face_to_fire`, `WeaponArc::turn_for`, `Sim::turn_to_fire`: the first such
+  weapon with a target in reach; not a unit on its way, driven, carried, stunned or held still by
+  its script, nor an aircraft). As it turns its turrets fire on, but one the turn has carried more
+  than `TURN_DRIFT` (about 5.6°) off the way it last aimed holds its fire and aims afresh: aimed
+  before the turn, its shot would leave wide of its barrel. TA's own weapons have no arcs: its
+  `turret=0` weapons are not these. A weapon fired from the water alone
+  (`firesfromland=0`, `WeaponDef::water_launch_only`) waits for its unit to be in the water
+  (`Sim::weapon_can_fire_from`).
 * **Paralyzers** (`paralyzer=1`): stun instead of damage; TA's damage number is the stun
   time at 60 per second, extended per hit up to a minute. Stunned units freeze entirely.
   Aircraft and `ImmuneToParalyzer` units are unaffected.

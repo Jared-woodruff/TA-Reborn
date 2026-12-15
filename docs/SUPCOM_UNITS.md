@@ -404,9 +404,13 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   sends every projectile off along its muzzle bone (`[LAUNCHDIRECTIONS]`, `factions::launch`: the
   Monkeylord's torpedo and anti-air tubes on its back, the Megalith's, the battleships',
   destroyers' and submarines' torpedo tubes: 106 muzzles of 31 units). A walker's torpedoes leave
-  their tubes so from the sea bed (FA fires them from there alone; TA Reborn's walkers fire them
-  from the shore too, at their target); the torpedo bombers drop theirs at their target as TA's
-  do; missile interceptors leave at their missiles, as ever. A missile drawn on its rail
+  their tubes so in the water (FA fires them from the sea bed alone, its `FireTargetLayerCapsTable`
+  naming nothing from the land; TA Reborn's walkers and amphibious tanks once in the water, wading
+  at the shore too: `firesfromland=0`, `units::water_launched`, the Cybran commander's, the
+  Wagner's, the Salem's, the Brick's, the Monkeylord's, the Megalith's, the Othuum's and the
+  Fatboy's, whose torpedoes on dry land went into the ground beside it and hurt it); the torpedo
+  bombers drop theirs at their target as TA's do; missile interceptors leave at their missiles, as
+  ever. A missile drawn on its rail
   (`HideMuzzle`: the Viper's, the Evensong's, the Flapjack's, the Ythisah's, the
   Spearhead's and the Torrent's) is hidden as it leaves and drawn again as the next is
   loaded (its reload less its `MuzzleChargeDelay` on). A turret aimed with two barrels
@@ -416,6 +420,35 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   installed_muzzles -- --ignored --nocapture` fires every weapon of every unit and sets each shot
   against FA's muzzle, posed from the `.scm` and the unpack (`TA_UNITS`, `TA_TEST_MOD`,
   `TA_MUZZLE_JSON`).
+- **Arcs:** a turret turns as far as FA's does and no further, and fires within that arc alone
+  (`FiringArc<n>`, docs/MODDING.md; `units::arcs`): its `TurretYaw` either side of its
+  `TurretYawRange`, widened by its `FiringTolerance`, counted from the way its yaw bone points at
+  rest (FA's `weapon.lua` `SetupTurret` gives its aim that arc, `GetTurretYawMinMax`), a positive
+  yaw towards +x as TA Reborn counts headings. The Fatboy's front guns rest pointed out over their
+  own sides and lean 20° forward of them, its rear guns 30° back (`FiringArc1=70 102`,
+  `FiringArc2=120 112`, `FiringArc3=-70 102`, `FiringArc4=-120 112`): at a target off one side the
+  two on that side fire and the far pair holds, ahead or astern the pair at that end, and at the
+  quarters a third reaches round the bow or the stern, as Forged Alliance's ranges let it; none fires
+  across the middle of the hull, and no shell of theirs bursts on the unit on its bay. A ship's rear
+  turrets, resting astern, cover what is astern; the Monkeylord's laser turrets, resting forward,
+  lean out over their own sides. A weapon slaved to its unit's body (`SlavedToBody`: the ships'
+  turrets; the Riptide's guns; the Aurora's, the Blaze's, the Fervor's and the Galactic Colossus's;
+  the Selen's, the Zthuee's, the Usha-Ah's and the Ythotha's; the Megalith's) turns its unit,
+  standing, to bring its target round (`SlavedToBody<n>`), as near its front as FA's
+  `SlavedToBodyArcRange` says (`SlavedToBodyArcRange<n>`: as a rule its `TurretYawRange` less 5;
+  the Riptide's 5, the Ythotha's 30, the Megalith's 50, the battleships' 140 to 160): the Ythotha
+  faces its target squarely enough for its eye and both arms to bear, not only the arm that turned
+  it, and a ship keeps its target off its stern. 61 weapons of 29 units have arcs (40 of
+  them slaved); those that turn all round (a `TurretYawRange` of 180) have none, and nor do the
+  aircraft's, which fly as TA's do, their guns firing all round. In every unit given arcs some
+  weapon reaches any way round from it, so an attack order never leaves one standing unable to fire
+  (the ships' and walkers' by turning).
+- **Whom shots spare:** no weapon hurts its own unit (`noselfdamage=1`: FA's `DamageSelf`, which
+  none of its blueprints gives, is off), and shots pass through friends where FA's
+  `CollideFriendly = false` says so, as nearly all do (`collidefriendly=0`: 366 of the 367 weapons
+  in slots); friends near where they burst still take their blast, as TA's do. Without them the
+  bombers of every faction took their own bombs' blasts, the Fatboy its torpedoes', shells burst
+  on the tank beside the gun, and in eight 40-minute battles units hurt themselves 1,755 times.
 - **Missile defences** take what FA's take (TA's `interceptor` and `targetable` as classes,
   docs/FORMATS.md): strategic missiles (`STRATEGIC MISSILE` projectiles) `targetable=1`, the
   anti-nukes (`TargetRestrictOnlyAllow = 'STRATEGIC MISSILE'`) `interceptor=1`; tactical missiles

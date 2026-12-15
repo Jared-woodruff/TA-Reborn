@@ -79,8 +79,16 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// the blueprints (the Salem's half on land, the Megalith's quarter more on the sea bed), a
 /// toggle's `SpeedMultiplier` from its script (the Usha-Ah's three quarters in its sniper
 /// mode); 25: the Fatboy keeps its bay open on its way while a unit waits on it (`StartMoving`
-/// no longer shuts it; the engine tells it `StopBuilding` as it sets off only with nothing on it).
-pub const VERSION: u32 = 25;
+/// no longer shuts it; the engine tells it `StopBuilding` as it sets off only with nothing on it);
+/// 26: each turret fires within its arc alone (`FiringArc<n>`, `units::arcs`: the Fatboy's guns
+/// each over their own side, a ship's rear turrets astern), those slaved to the body turning their
+/// unit as near its front as they say (`SlavedToBody<n>`, `SlavedToBodyArcRange<n>`: the Riptide,
+/// the Ythotha, the ships); no weapon hurts its own unit
+/// (`noselfdamage`: the bombers caught in their own bombs, the Fatboy in its torpedoes), shots
+/// pass through friends as the blueprints say (`collidefriendly=0`: shells no longer burst on the
+/// unit beside the gun), and the amphibious units' torpedoes wait for the water (`firesfromland=0`:
+/// the Fatboy's fired into the ground beside it on dry land).
+pub const VERSION: u32 = 26;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -201,8 +209,9 @@ pub fn make(files: &Files, units: &[UnitBlueprint], palette: Option<&Palette>, s
             sound_category,
             look: fx.unit_keys(u),
             transport_slots: Vec::new(),
-            // (Its muzzles' ways with its mesh too.)
+            // (Its muzzles' ways and its weapons' arcs with its mesh too.)
             launch_directions: Vec::new(),
+            arcs: Vec::new(),
         };
         let shown: Vec<Vec<String>> = list.iter().map(|e| enhance::shown_bones(u, e)).collect();
         match unit(files, u, &extra, &extra_weapons, shown, &unpack_sounds, &mut |path, bytes| put(path, bytes, &mut made))? {
@@ -460,6 +469,7 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
         toggle: toggle.clone(),
         transport_slots: units::transport_slots(mesh),
         launch_directions: launch::directions(mesh, &pieces, &slots, &posed, u.motion == crate::unit::Motion::Air),
+        arcs: units::arcs(u, mesh, &pieces, &slots),
         ..extra.clone()
     };
     put(&format!("units/{name}.fbi"), units::unit_file(u, &weapons, units::transport(mesh), &extra).as_bytes())?;
@@ -1026,7 +1036,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "92b210f8eba1372c34c3903f4e13958e9be722ef80dfb2595ef0af0ccdb42e93";
+    const EXPECTED: &str = "82665319602caaa53e078b73d1ae84fc3bf972001fe5e4515fb9fcb47553d32c";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

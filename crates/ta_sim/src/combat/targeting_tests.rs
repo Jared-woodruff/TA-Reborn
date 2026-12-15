@@ -149,6 +149,8 @@ fn game_of(units: &[(&str, &str)]) -> Sim {
          [MISSILE] { range=600; reloadtime=0.5; weaponvelocity=650; startvelocity=450; weaponacceleration=100; rendertype=1; guidance=1; tracks=1; selfprop=1; turnrate=33000; weapontimer=5; [DAMAGE] { default=1; } }
          [DGUN] { range=250; reloadtime=0.9; weaponvelocity=300; rendertype=3; commandfire=1; [DAMAGE] { default=1; } }
          [SLOWGUN] { range=400; reloadtime=3; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }
+         [TURRETLASER] { range=400; reloadtime=0.7; weaponvelocity=400; rendertype=0; turret=1; [DAMAGE] { default=1; } }
+         [RIOTLASER] { range=300; reloadtime=0.1; weaponvelocity=400; rendertype=0; turret=1; [DAMAGE] { default=1; } }
          [BURSTGUN] { range=400; reloadtime=0.1; burst=3; burstrate=0.1; weaponvelocity=400; rendertype=0; [DAMAGE] { default=1; } }
          [RING] { range=400; reloadtime=9; weaponvelocity=400; rendertype=4; ballistic=1; coverage=500; interceptor=1; [DAMAGE] { default=5; } }",
     )
@@ -539,6 +541,57 @@ fn a_weapon_naming_its_only_targets_takes_no_other_by_order_either() {
     assert!(!sim.takes_order(t, 0, w, Target::Unit(tank), 0) && !sim.takes_order(t, 0, w, Target::Ground(FxVec3::from_ints(380, 60, 330)), 0));
     sim.unit_mut(jet).unwrap().landed = true;
     assert!(!sim.takes_order(t, 0, w, Target::Unit(jet), 0), "a jet landed, which it cannot hit");
+}
+
+/// A unit turning on the spot to bring a weapon slaved to its body round (`SlavedToBody<n>`) fires
+/// its turrets on as it turns, but a turret the turn has carried off the way it last aimed
+/// (`TURN_DRIFT`) holds its fire until it has aimed afresh: its shots leave the way it points, not
+/// the way it pointed some ticks before (a turret's aim followed, as TA's, every half second).
+#[test]
+fn a_turret_aims_afresh_as_its_unit_turns_to_fire() {
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = game_of(&[
+        ("HOLDER", "Weapon1=RIOTLASER; Weapon2=TURRETLASER; FiringArc1=0 12; SlavedToBody1=1; CanMove=1; MaxVelocity=2; Acceleration=0.5; BrakeRate=1; TurnRate=300; FootprintX=2; FootprintZ=2;"),
+        ("TARGET", "Category=TARGET;"),
+    ]);
+    // Both weapons' aims answered at once.
+    let mut script = CobScript { pieces: vec!["base".into()], ..Default::default() };
+    let mut function = |name: &str, code: &[u32]| {
+        script.functions.push(CobFunction { name: name.into(), offset: script.code.len() as u32 });
+        script.code.extend_from_slice(code);
+    };
+    function("AimPrimary", &[op::PUSH_CONSTANT, 1, op::RETURN]);
+    function("AimSecondary", &[op::PUSH_CONSTANT, 1, op::RETURN]);
+    let holder_type = sim.types.id("HOLDER").unwrap();
+    Arc::get_mut(&mut sim.types).unwrap().types[holder_type].script = Some(Arc::new(crate::cob::CobProgram::new(script, &["base".to_string()])));
+    let me = spawn(&mut sim, "HOLDER", 0, 300, 400);
+    let target = spawn(&mut sim, "TARGET", 1, 300, 200);
+    sim.vision.set_all(0, crate::vision::LOS);
+    let turret = sim.types.by_name("HOLDER").unwrap().weapons[1].unwrap();
+    let (mut turned, mut turning_shots, mut worst) = (0, 0, 0);
+    for _ in 0..30 * 6 {
+        let before = sim.unit(me).unwrap().heading;
+        let way = heading_of(sim.unit(target).unwrap().pos - sim.aim_from_point(me, 1));
+        sim.step(&[]);
+        let (heading, aim) = sim.unit(me).map(|u| (u.heading, u.weapons[1].aim_heading)).unwrap();
+        turned += (heading != before) as u32;
+        for e in sim.take_events() {
+            if let SimEvent::WeaponFired { unit, weapon, .. } = e
+                && unit == me
+                && weapon == turret
+                && heading != before
+            {
+                // (Fired before this tick's turn: the target's heading from its front then, against
+                // the way it last aimed.)
+                turning_shots += 1;
+                worst = worst.max(wrap_angle(way - before - aim).abs());
+            }
+        }
+    }
+    let u = sim.unit(me).unwrap();
+    assert!(turned > 60 && wrap_angle(u.heading).abs() > 32768 - 2185, "it turned about: {turned} ticks, to {}", u.heading);
+    assert!(turning_shots >= 2, "its turret fired on as it turned: {turning_shots} shots");
+    assert!(worst <= TURN_DRIFT, "each shot within {TURN_DRIFT} of its aim, the worst {worst} off");
 }
 
 /// A unit its script holds still (`IMMOBILE`: a Supreme Commander weapon deployed) fires as it

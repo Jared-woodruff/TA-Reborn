@@ -179,6 +179,19 @@ pub struct WeaponBlueprint {
     /// (degrees a second), and the same up and down.
     pub yaw: (f64, f64),
     pub yaw_speed: f64,
+    /// It fires the way its unit's body faces, which turns to bring it to bear (`SlavedToBody`:
+    /// ships' turrets, the Riptide's riot guns, the Ythotha's arms, the fighters' guns).
+    pub slaved_to_body: bool,
+    /// How near its front such a weapon's unit turns to bring its target, degrees either side
+    /// (`SlavedToBodyArcRange`: as a rule its `TurretYawRange` less 5, its turret clear of the end
+    /// of its turn).
+    pub slaved_arc_range: Option<f64>,
+    /// Its shots meet the units of its side and its allies (`CollideFriendly`: `false` in nearly all
+    /// of Forged Alliance's weapons, which pass through them); none given, as written nowhere but
+    /// death explosions.
+    pub collide_friendly: Option<bool>,
+    /// Its blasts hurt its own unit (`DamageSelf`: never given in Forged Alliance's, off).
+    pub damage_self: bool,
     pub pitch: (f64, f64),
     pub pitch_speed: f64,
     pub firing_tolerance: f64,
@@ -683,6 +696,10 @@ fn weapon(t: &Table) -> WeaponBlueprint {
         rack_recoil: n("RackRecoilDistance"),
         yaw: (n("TurretYaw"), n("TurretYawRange")),
         yaw_speed: n("TurretYawSpeed"),
+        slaved_to_body: b("SlavedToBody"),
+        slaved_arc_range: t.get_ci("SlavedToBodyArcRange").and_then(Value::num),
+        collide_friendly: t.get_ci("CollideFriendly").and_then(Value::bool),
+        damage_self: b("DamageSelf"),
         pitch: (n("TurretPitch"), n("TurretPitchRange")),
         pitch_speed: n("TurretPitchSpeed"),
         firing_tolerance: n("FiringTolerance"),

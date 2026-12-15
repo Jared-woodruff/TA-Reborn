@@ -1000,12 +1000,19 @@ impl Unit {
     /// unpacked would otherwise fire it once let go, packed and on its way.
     pub(crate) fn forget_aims(&mut self) {
         for slot in 0..self.weapons.len() {
-            let ws = &mut self.weapons[slot];
-            ws.aimed = false;
-            ws.aim_asked = false;
-            if let Some(c) = &mut self.cob {
-                c.supersede_aims(slot as u16);
-            }
+            self.forget_aim(slot);
+        }
+    }
+
+    /// Weapon `slot`'s aims so far count no more ([`Unit::forget_aims`], for one): a turret while
+    /// its unit turns to bring a weapon slaved to its body round, aimed before the turn, would fire
+    /// wide of where it then points.
+    pub(crate) fn forget_aim(&mut self, slot: usize) {
+        let ws = &mut self.weapons[slot];
+        ws.aimed = false;
+        ws.aim_asked = false;
+        if let Some(c) = &mut self.cob {
+            c.supersede_aims(slot as u16);
         }
     }
 

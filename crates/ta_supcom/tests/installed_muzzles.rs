@@ -835,7 +835,14 @@ fn play(fa: &FaUnit, t: &UnitType, types: &Arc<UnitTypes>, data: &Arc<GameData>,
         let distance = (range * 0.55).min(1400.0).max(near);
         let reload = wt.reload_ticks.max(wt.burst_ticks * wt.burst.max(1));
         let mut tries = 0;
-        for bearing in [0, 16384, -16384, 32768, 8192, -8192, 24576, -24576] {
+        // (A turret that turns so far, `FiringArc<n>`, at targets within its arc, its middle first;
+        // one slaved to its unit's body at those its unit has come round to as well
+        // (`SlavedToBodyArcRange<n>`), so that it stands as it is.)
+        let bearings: Vec<i32> = match t.weapon_arcs.get(slot).copied().flatten() {
+            Some(arc) => [arc.centre, arc.centre + arc.spread / 2, arc.centre - arc.spread / 2, 0].into_iter().filter(|&b| arc.holds(b) && (!arc.slaved || arc.turn_for(b).is_none())).collect(),
+            None => vec![0, 16384, -16384, 32768, 8192, -8192, 24576, -24576],
+        };
+        for bearing in bearings {
             if tries == 2 {
                 break;
             }

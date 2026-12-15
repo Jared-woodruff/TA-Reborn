@@ -33,7 +33,7 @@ pub mod world;
 pub use bonus::AiBonus;
 pub use cheats::{Cheat, Cheats};
 pub use combat::Projectile;
-pub use defs::{Locomotion, Trajectory, UnitType, UnitTypes, WeaponType, WeaponTypes};
+pub use defs::{Locomotion, Trajectory, UnitType, UnitTypes, WeaponArc, WeaponType, WeaponTypes};
 pub use events::SimEvent;
 pub use fixed::{Fx, FxVec3};
 pub use mutators::Mutators;

@@ -332,7 +332,15 @@ pub const RECORD_VERSION: u32 = 49;
 /// 135: such a factory sent off (or come to stand on the sea bed) with a unit on it leaves its
 /// script at work, not told `StopBuilding`: the Fatboy's bay stays open, the unit waiting on it,
 /// and it builds on as soon as it stops.
-pub const SIMULATION_VERSION: u32 = 135;
+/// 136: weapons that turn so far and no further fire within their arcs alone (`FiringArc<n>`,
+/// TA Reborn's: the Fatboy's four guns each over its own side, never across the middle of its
+/// hull); a unit whose weapon is slaved to its body (`SlavedToBody<n>`, `SlavedToBodyArcRange<n>`)
+/// turns, standing, to bring its target round, a turret the turn carries off its aim aiming afresh
+/// before it fires (`TURN_DRIFT`); a weapon may spare its own unit (`noselfdamage`), let its shots
+/// pass through friends (`collidefriendly=0`) and fire from the water alone (`firesfromland=0`):
+/// Supreme Commander's units no longer shell themselves, nor fire their torpedoes into the ground
+/// from dry land.
+pub const SIMULATION_VERSION: u32 = 136;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
