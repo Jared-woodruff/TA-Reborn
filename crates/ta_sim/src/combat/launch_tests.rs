@@ -189,6 +189,55 @@ fn a_missile_launched_upright_at_a_negative_speed_drops_straight_down() {
     assert!(p.age < 30 && (p.pos.y - below.y).abs() <= Fx::from_int(1), "on the ground under it: {:?}", p.pos);
 }
 
+/// A way out straight down (`[LAUNCHDIRECTIONS]`: a tube under a hull) sends a missile launched
+/// upright straight down it, gathering speed down it as its weapon says for its climb
+/// (`weapontimer`). (Taken for one launched upright at a negative speed, which TA's gathering
+/// slows, it slowed down its tube and turned back up.)
+#[test]
+fn a_missile_sent_straight_down_its_way_gathers_speed_down_it() {
+    let mut sim = game_of(&[("DIVER", "Weapon1=GATHERING; Category=GROUND; [LAUNCHDIRECTIONS] { tube=0 -1 0; }")]);
+    // Its model: a base and the tube under it; its script fires from the tube at once.
+    let pieces = vec!["base".to_string(), "tube".to_string()];
+    let mut script = CobScript { pieces: pieces.clone(), ..Default::default() };
+    for (name, code) in [
+        ("Create", vec![op::PUSH_CONSTANT, 0, op::RETURN]),
+        ("AimPrimary", vec![op::PUSH_CONSTANT, 1, op::RETURN]),
+        ("FirePrimary", vec![op::PUSH_CONSTANT, 0, op::RETURN]),
+        ("QueryPrimary", vec![op::CREATE_LOCAL, op::PUSH_CONSTANT, 1, op::POP_LOCAL, 0, op::PUSH_CONSTANT, 0, op::RETURN]),
+    ] {
+        script.functions.push(CobFunction { name: name.into(), offset: script.code.len() as u32 });
+        script.code.extend_from_slice(&code);
+    }
+    let kind = sim.types.id("DIVER").unwrap();
+    let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+    t.model = Arc::new(ModelDef {
+        pieces: vec![
+            PieceDef { name: "base".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO },
+            PieceDef { name: "tube".into(), parent: Some(0), offset: FxVec3::from_ints(0, -4, 0), top: Fx::ZERO },
+        ],
+        height: Fx::from_int(24),
+        ..Default::default()
+    });
+    t.model_to_cob = vec![Some(0), Some(1)];
+    t.script = Some(Arc::new(CobProgram::new(script, &pieces)));
+    t.launch_directions = crate::defs::launch_directions(&t.def, &t.model);
+    assert_eq!(t.launch_directions.len(), 1, "the tube's way read");
+    let diver = spawn(&mut sim, "DIVER", 0, 400, 400);
+    // (Held 300 px over the ground, as an aircraft flies.)
+    sim.unit_mut(diver).unwrap().pos.y += Fx::from_int(300);
+    let w = sim.weapon_types.get(sim.unit_type(sim.unit(diver).unwrap()).weapons[0].unwrap()).clone();
+    assert!(w.vlaunch && w.acceleration > Fx::ZERO && w.launch_ticks > 10);
+    let aim = FxVec3::from_ints(700, 60, 400);
+    sim.fire(diver, 0, &w, Target::Ground(aim), aim, 0);
+    let mut fell = vec![sim.projectiles[0].vel];
+    for _ in 1..w.launch_ticks {
+        sim.step(&[]);
+        fell.push(sim.projectiles.iter().find(|p| p.owner == diver).expect("still climbing").vel);
+    }
+    assert!(fell.iter().all(|v| v.x.is_zero() && v.z.is_zero() && v.y < Fx::ZERO), "straight down: {fell:?}");
+    assert!(fell.windows(2).all(|v| v[1].y == v[0].y - w.acceleration), "gathering speed down it: {fell:?}");
+}
+
 /// A unit's script that moves its firing piece away as it aims and back as it fires (TA:
 /// Escalation's C.O.R.E. sends its launch points far off as it aims, and brings back the one firing):
 /// the shot leaves from where the fire function puts the piece. (Its position read before the fire
@@ -343,3 +392,87 @@ fn a_missile_that_flies_in_an_arc_leaves_its_launcher_climbing() {
     assert!(apex >= 120 && dive >= 45.0, "an arc: apex {apex} px, down at {dive:.0} degrees");
 }
 
+
+/// A unit whose file names its firing piece a way out (`[LAUNCHDIRECTIONS]`: here a rail on its
+/// back tilted 45 degrees up to its left, as the Supreme Commander factions' missile rails are
+/// written) sends its shots along it, turned as the unit stands (facing east: up and to the
+/// north): a missile launched upright climbs along the rail for its `weapontimer` instead of
+/// straight up, then comes round onto its target; a homing shot leaves along it and comes round
+/// from there. The same unit without the key launches as ever: straight up, and straight at its
+/// target.
+#[test]
+fn a_shot_leaves_along_the_way_its_unit_names_for_its_muzzle() {
+    let railed = "Category=GROUND; SightDistance=2500; [LAUNCHDIRECTIONS] { rail=1 1 0; }";
+    let mut sim = game_with(
+        &[
+            ("UPRIGHT", &format!("Weapon1=LEVEL; {railed}")),
+            ("HOMING", &format!("Weapon1=LOBBED; {railed}")),
+            ("PLAIN", "Weapon1=LEVEL; Category=GROUND; SightDistance=2500;"),
+            ("TARGET", "Category=GROUND;"),
+        ],
+        ARCS,
+        128,
+    );
+    sim.cheats_allowed = true;
+    sim.step(&[Command::Cheat { player: 1, cheat: crate::Cheat::Invulnerable(true) }]);
+    // Their model: a base and the rail on it, 20 px up; their script fires from the rail at once.
+    let pieces = vec!["base".to_string(), "rail".to_string()];
+    let mut script = CobScript { pieces: pieces.clone(), ..Default::default() };
+    for (name, code) in [
+        ("Create", vec![op::PUSH_CONSTANT, 0, op::RETURN]),
+        ("AimPrimary", vec![op::PUSH_CONSTANT, 1, op::RETURN]),
+        ("FirePrimary", vec![op::PUSH_CONSTANT, 0, op::RETURN]),
+        ("QueryPrimary", vec![op::CREATE_LOCAL, op::PUSH_CONSTANT, 1, op::POP_LOCAL, 0, op::PUSH_CONSTANT, 0, op::RETURN]),
+    ] {
+        script.functions.push(CobFunction { name: name.into(), offset: script.code.len() as u32 });
+        script.code.extend_from_slice(&code);
+    }
+    let program = Arc::new(CobProgram::new(script, &pieces));
+    for name in ["UPRIGHT", "HOMING", "PLAIN"] {
+        let id = sim.types.id(name).unwrap();
+        let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[id];
+        t.model = Arc::new(ModelDef {
+            pieces: vec![
+                PieceDef { name: "base".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO },
+                PieceDef { name: "rail".into(), parent: Some(0), offset: FxVec3::from_ints(0, 20, 0), top: Fx::ZERO },
+            ],
+            height: Fx::from_int(24),
+            ..Default::default()
+        });
+        t.model_to_cob = vec![Some(0), Some(1)];
+        t.script = Some(program.clone());
+        t.launch_directions = crate::defs::launch_directions(&t.def, &t.model);
+    }
+    assert_eq!(sim.types.get(sim.types.id("UPRIGHT").unwrap()).launch_directions.len(), 1, "the rail's way read");
+    assert!(sim.types.get(sim.types.id("PLAIN").unwrap()).launch_directions.is_empty());
+    // Facing east (+x), the target 900 px east: the rail's way, up and to its left, is up and north.
+    let launch = |sim: &mut Sim, name: &str, x: i64| {
+        let unit = sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::from_ints(x, 0, 1200), 16384, true).unwrap();
+        let target = spawn(sim, "TARGET", 1, x + 900, 1200);
+        let (flight, hit) = first_flight(sim, unit, target, 30 * 12);
+        sim.unit_mut(unit).unwrap().dead = true;
+        (flight, hit)
+    };
+    let degrees = |a: FxVec3, b: FxVec3| {
+        let (a, b) = ([a.x.to_f64(), a.y.to_f64(), a.z.to_f64()], [b.x.to_f64(), b.y.to_f64(), b.z.to_f64()]);
+        let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let len = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (dot / (len(a) * len(b))).clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    let rail = FxVec3::from_ints(0, 1, -1);
+
+    // Upright: along the rail for its half second's climb (15 ticks), then round onto its target.
+    let (flight, hit) = launch(&mut sim, "UPRIGHT", 300);
+    let (start, climbed) = (flight[0].0, flight[13].0);
+    assert!(degrees(climbed - start, rail) < 2.0, "climbing along the rail: {start:?} to {climbed:?}");
+    assert!(hit, "then round onto its target: last at {:?}", flight.last());
+    // Homing: leaving along the rail (its first tick's turn at most), then round onto its target.
+    let (flight, hit) = launch(&mut sim, "HOMING", 300);
+    assert!(degrees(flight[1].0 - flight[0].0, rail) < 6.0, "leaving along the rail: {:?}", &flight[..2]);
+    assert!(hit, "then round onto its target: last at {:?}", flight.last());
+    // Without the key: straight up as ever.
+    let (flight, hit) = launch(&mut sim, "PLAIN", 300);
+    let (start, climbed) = (flight[0].0, flight[13].0);
+    assert!(climbed.x == start.x && climbed.z == start.z && climbed.y > start.y, "straight up: {start:?} to {climbed:?}");
+    assert!(hit, "at its target");
+}

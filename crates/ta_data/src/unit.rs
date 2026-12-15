@@ -283,6 +283,11 @@ pub struct UnitDef {
     /// TA's, whose factories stand.
     pub mobile_factory: bool,
     pub build_piece: String,
+    /// The ways its shots leave the pieces they are fired from (`[LAUNCHDIRECTIONS]` within its
+    /// `[UNITINFO]`: [`crate::LaunchDirectionDef`]), turned with the pieces as its script turns
+    /// them: Supreme Commander's missiles off their rails and torpedoes out of their tubes. None
+    /// of TA's, whose shots leave at their targets (or straight up, `vlaunch`).
+    pub launch_directions: Vec<crate::LaunchDirectionDef>,
 }
 
 impl UnitDef {
@@ -473,6 +478,7 @@ impl UnitDef {
             drones: crate::DroneDef::of(s),
             mobile_factory: b("MobileFactory", false),
             build_piece: st("BuildPiece"),
+            launch_directions: crate::LaunchDirectionDef::of_unit(s),
             name,
         })
     }

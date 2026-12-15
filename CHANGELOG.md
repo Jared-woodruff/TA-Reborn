@@ -11,6 +11,11 @@
 - The faster and slower keys gained a 1.25 step between TA's own 1× and 1.5×: from normal speed
   the faster key now runs the battle at 1.25× before 1.5×, and the slower key steps back through
   it.
+- Mods: a unit may name the way the shots leave each of its pieces, `[LAUNCHDIRECTIONS]` in its
+  unit file (docs/MODDING.md): a missile off a tilted rail climbs out along the rail, a torpedo
+  out of a tube in the side leaves sideways, each turned as the unit's script turns the piece, and
+  a shot that steers comes round onto its target from there. TA's units name none and fire as
+  before.
 
 ### Changed
 - A big blast's shockwave, as when a tank, a building or a Commander is destroyed, is a ring of
@@ -44,7 +49,7 @@
   sits beside OPEN FOLDER, so all nine looks stay in sight. The looks keep to the panel's
   width beside its scroll bar instead of running under it.
 - Supreme Commander: Forged Alliance's units that move play their animations as they do in
-  Forged Alliance (converter version 22: UPDATE on the Mods page). The Soul Ripper, the Dragon
+  Forged Alliance (converter version 23: UPDATE on the Mods page). The Soul Ripper, the Dragon
   Fly, the Skyhook and the UEF transports fold their legs and landing gear as they take off and
   put them down as they come in to land, and a landing broken off folds back from where it was;
   the Soul Ripper flew with its legs hanging. The Fatboy opens its bay and swings out its arms
@@ -54,6 +59,17 @@
   shields come up and close as they go down, the Continental and the Aluminar open once built,
   and the Monkeylord and the Megalith crouch while they are built and stand up once done. Parts
   that spin on units that move, such as the ships' radars, turn as they do in Forged Alliance.
+- Supreme Commander: Forged Alliance's shots leave their weapons as they do in Forged Alliance
+  (converter version 23). The missiles of the Cybran Viper, the Aeon Evensong and the other
+  launchers on tilted rails, the Ythisah, the Flapjack, the Spearhead and the Torrent, leave along
+  their rails, where they climbed straight up out of the middle of the launcher, and the missile
+  drawn on a rail disappears as it fires and comes back with the reload. Torpedoes and
+  anti-aircraft missiles from tubes fixed to the hull leave the way the tube points before turning
+  onto their target: the Monkeylord's and the Megalith's tubes, and the torpedo tubes along the
+  warships' and submarines' sides, whose shots had left straight at the target, some of them
+  through the hull. The strategic missile submarine's cruise missiles leave from its hatches, not
+  the middle of its hull, a turret's second barrel and the racks slaved to it aim with it, and a
+  barrel recoils once its shot has left, where shots left from partway down the recoiling barrel.
 
 ## 1.1.4 — 2026-12-14
 

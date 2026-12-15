@@ -16,7 +16,7 @@ use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
-use crate::unit::{Order, Target, Unit, UnitId, piece_world_position, player_bit};
+use crate::unit::{Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
 use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
@@ -89,6 +89,10 @@ pub struct Projectile {
     /// Units already damaged by a pass-through weapon.
     pub hits: Vec<UnitId>,
     pub dead: bool,
+    /// Sent out along a way its unit names for its muzzle (`[LAUNCHDIRECTIONS]`): a vertical
+    /// launch climbs on along that way, gathering speed along it whichever way it points, where
+    /// one without climbs straight up (or straight down, launched at a negative speed).
+    pub own_way: bool,
 }
 
 /// Uniform grid of unit slots for proximity queries, rebuilt every tick.
@@ -1636,17 +1640,25 @@ impl Sim {
         }
         let Some(u) = self.unit(id) else { return false };
         let t = self.types.get(u.type_id);
-        let muzzle = muzzle_piece
-            .and_then(|p| {
-                let cob = fired.as_ref().or(u.cob.as_ref())?;
-                let mp = cob.program.piece_map.get(usize::try_from(p).ok()?).copied().flatten()?;
-                Some(piece_world_position(u, t, Some(cob), mp))
-            })
-            .unwrap_or(u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO));
+        let cob = fired.as_ref().or(u.cob.as_ref());
+        let muzzle_model_piece = muzzle_piece.and_then(|p| cob?.program.piece_map.get(usize::try_from(p).ok()?).copied().flatten());
+        let muzzle = muzzle_model_piece.map(|mp| piece_world_position(u, t, cob, mp)).unwrap_or(u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO));
+        // A piece its unit gives a way out of (`[LAUNCHDIRECTIONS]`: Supreme Commander's missiles
+        // off their tilted rails, torpedoes out of the tubes in a hull's side) sends the shot along
+        // that way, turned as the fire function left the piece and as the unit stands, not at its
+        // target: one that steers comes round onto its target from there (a bomb drops as ever). A
+        // torpedo takes it from a unit in the water alone: from one on land (a walker the Supreme
+        // Commander factions fire theirs from the sea bed alone) it sets off at its target, to
+        // fall into the water on its way, as ever.
+        let launch = muzzle_model_piece
+            .filter(|_| w.trajectory != Trajectory::Dropped && (!w.torpedo || self.in_water(u)))
+            .and_then(|mp| Some(piece_world_turn(u, t, cob, mp, t.launch_direction(mp)?)));
         let (unit_heading, unit_speed) = (u.heading, u.speed);
         // Re-solve the launch angle from the actual muzzle (the aim-from piece differs). A torpedo
         // fired under the water sets off for its target's depth (`projectiles::torpedo_aim`).
-        let pitch = if u.direct_control.is_some() && matches!(target, Target::Ground(_)) {
+        let pitch = if let Some(way) = launch {
+            atan2(way.y, way.length_xz())
+        } else if u.direct_control.is_some() && matches!(target, Target::Ground(_)) {
             pitch
         } else if w.torpedo && muzzle.y < self.world.sea_level {
             let to = projectiles::torpedo_aim(tp - muzzle);
@@ -1662,7 +1674,11 @@ impl Sim {
         let spread = ((Fx::from_int(w.spread as i64 / 4) * (Fx::ONE - vet * 6 / 10)).to_int()) as i32;
         let err_h = if spread > 0 { self.rng.range_i32(-spread, spread) } else { 0 };
         let err_p = if spread > 0 { self.rng.range_i32(-spread / 2, spread / 2) } else { 0 };
-        let heading = heading_of(tp - muzzle) + err_h;
+        // (A way out straight up has no heading of its own: it takes its target's.)
+        let heading = match launch {
+            Some(way) if !way.x.is_zero() || !way.z.is_zero() => heading_of(way),
+            _ => heading_of(tp - muzzle),
+        } + err_h;
         let dir = match w.trajectory {
             Trajectory::Dropped => FxVec3::ZERO,
             _ => rotate_y(rotate_x(FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE), -(pitch + err_p)), heading),
@@ -1676,7 +1692,12 @@ impl Sim {
             // ran out; a nuke climbed 1,750 px, an anti-nuke 3,200. A negative start sends it
             // straight down (TA: Escalation's bombers drop their pulse bombs so).
             let rise = if w.acceleration > Fx::ZERO || !w.start_velocity.is_zero() { w.start_velocity } else { speed };
-            vel = FxVec3::new(Fx::ZERO, rise, Fx::ZERO);
+            vel = match launch {
+                // Along its way out instead, as it climbs (`projectiles.rs`): leaving at rest it
+                // would have no way, so it leaves at its first tick's speed.
+                Some(_) => dir.scale(if rise.is_zero() { w.speed_after(Fx::ZERO) } else { rise }),
+                None => FxVec3::new(Fx::ZERO, rise, Fx::ZERO),
+            };
         }
         if w.trajectory == Trajectory::Dropped {
             // Bombs inherit the aircraft's horizontal velocity.
@@ -1698,6 +1719,7 @@ impl Sim {
             ttl: w.flight_ticks,
             hits: Vec::new(),
             dead: false,
+            own_way: launch.is_some(),
         });
         // (Whether it is its burst's first shot: for the sound a burst plays once. Read, never
         // changed: display only.)

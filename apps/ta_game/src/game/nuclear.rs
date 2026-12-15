@@ -106,7 +106,7 @@ mod tests {
         sim.set_team(1, 0);
         for owner in 0..3 {
             let at = FxVec3::from_ints(100 + owner as i64 * 100, 60, 300);
-            sim.projectiles.push(Projectile { id: owner as u32, weapon: 0, owner: UnitId { slot: owner as u32, generation: 1 }, owner_player: owner, pos: at, prev_pos: at, vel: FxVec3::ZERO, target: None, target_pos: at, age: 2700, ttl: 12000, hits: Vec::new(), dead: false });
+            sim.projectiles.push(Projectile { id: owner as u32, weapon: 0, owner: UnitId { slot: owner as u32, generation: 1 }, owner_player: owner, pos: at, prev_pos: at, vel: FxVec3::ZERO, target: None, target_pos: at, age: 2700, ttl: 12000, hits: Vec::new(), dead: false, own_way: false });
         }
         sim
     }
@@ -202,7 +202,7 @@ mod tests {
 
     fn launch(sim: &mut Sim, from: FxVec3, target: ta_sim::Target, target_pos: FxVec3) {
         let ttl = sim.weapon_types.get(0).flight_ticks;
-        sim.projectiles.push(Projectile { id: 1, weapon: 0, owner: UnitId { slot: 900, generation: 1 }, owner_player: 0, pos: from, prev_pos: from, vel: FxVec3::ZERO, target: Some(target), target_pos, age: 0, ttl, hits: Vec::new(), dead: false });
+        sim.projectiles.push(Projectile { id: 1, weapon: 0, owner: UnitId { slot: 900, generation: 1 }, owner_player: 0, pos: from, prev_pos: from, vel: FxVec3::ZERO, target: Some(target), target_pos, age: 0, ttl, hits: Vec::new(), dead: false, own_way: false });
     }
 
     /// The countdown at the launch is within a second of the flight the simulation flies, near

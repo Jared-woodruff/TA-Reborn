@@ -155,7 +155,7 @@ pub fn shoots_air(w: &WeaponBlueprint) -> bool {
 
 /// Whether it is a beam (Forged Alliance's beam weapons all give `BeamLifetime`, 0 for one kept on
 /// while it has a target).
-fn beam(w: &WeaponBlueprint) -> bool {
+pub fn beam(w: &WeaponBlueprint) -> bool {
     w.beam_lifetime > 0.0 || w.continuous_beam || w.table.get_ci("BeamLifetime").is_some()
 }
 
@@ -1008,6 +1008,9 @@ pub struct Extra<'a> {
     pub look: Vec<(&'static str, String)>,
     /// An air transport's slots ([`transport_slots`]: they need its mesh), each a bone and its class.
     pub transport_slots: Vec<(String, u32)>,
+    /// Which way its muzzles send their shots off (`factions::launch::directions`: they need its
+    /// mesh), each a piece and the way it points at rest in the unit's frame.
+    pub launch_directions: Vec<(String, [f64; 3])>,
 }
 
 /// The name a unit is shown by: its own, else its description (the commanders' and most
@@ -1128,6 +1131,25 @@ pub fn exits_section(exits: &[Exit]) -> String {
     let mut s = String::from("\t[EXITS]\n\t\t{\n");
     for (k, e) in exits.iter().enumerate() {
         let _ = write!(s, "\t\t[EXIT{}]\n\t\t\t{{\n\t\t\tX={};\n\t\t\tZ={};\n\t\t\tHeading={};\n\t\t\tRamp={} {};\n\t\t\t}}\n", k + 1, e.x, e.z, e.heading, e.ramp.0, e.ramp.1);
+    }
+    s.push_str("\t\t}\n");
+    s
+}
+
+/// The ways its muzzles send their shots off (TA Reborn's `[LAUNCHDIRECTIONS]`, docs/MODDING.md):
+/// a piece and the way it points at rest, in the unit's frame (x to its left, y up, z ahead),
+/// to four places.
+pub fn launch_section(ways: &[(String, [f64; 3])]) -> String {
+    if ways.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from("\t[LAUNCHDIRECTIONS]\n\t\t{\n");
+    for (piece, way) in ways {
+        let n = |v: f64| {
+            let r = (v * 10000.0).round() / 10000.0;
+            if r == 0.0 { "0".to_string() } else { format!("{r}") }
+        };
+        let _ = writeln!(s, "\t\t{piece}={} {} {};", n(way[0]), n(way[1]), n(way[2]));
     }
     s.push_str("\t\t}\n");
     s
@@ -1629,7 +1651,7 @@ pub fn unit_file(u: &UnitBlueprint, weapons: &Weapons, carries: Option<(u32, u32
     // (A station's drones, made with it: `[DRONES]`.)
     let adjacency = adjacency + &drones_section(&station_drones(u), 1);
     let toggle = toggle.map(|(section, _)| section).unwrap_or_default();
-    format!("[UNITINFO]\n\t{{\n{f}{}{}{adjacency}{toggle}\t}}\n", extra.enhancements, exits_section(&extra.exits))
+    format!("[UNITINFO]\n\t{{\n{f}{}{}{}{adjacency}{toggle}\t}}\n", extra.enhancements, exits_section(&extra.exits), launch_section(&extra.launch_directions))
 }
 
 /// TA's class for the unit's kind (`TEDClass`): a commander, a factory, a building of the economy,
@@ -2008,7 +2030,7 @@ mod tests {
     /// damage a second.
     #[test]
     fn damage_a_second_follows_forged_alliances_firing_rules() {
-        let rack = |muzzles: usize| Rack { rack: "R".into(), muzzles: (0..muzzles).map(|m| format!("M{m}")).collect() };
+        let rack = |muzzles: usize| Rack { rack: "R".into(), muzzles: (0..muzzles).map(|m| format!("M{m}")).collect(), hide_muzzle: false };
         let base = WeaponBlueprint { label: "Gun".into(), category: "Direct Fire".into(), damage: 10.0, rate_of_fire: 1.0, max_radius: 20.0, ..Default::default() };
         // Two muzzles fired at once (no delay), once a second.
         let both = WeaponBlueprint { racks: vec![rack(2)], salvo_size: 1, salvo_delay: 0.0, ..base.clone() };

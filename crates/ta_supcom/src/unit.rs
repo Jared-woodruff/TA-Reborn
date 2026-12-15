@@ -128,6 +128,11 @@ pub struct Intel {
 pub struct Rack {
     pub rack: String,
     pub muzzles: Vec<String>,
+    /// Its muzzles are the missiles drawn on it (`HideMuzzle`): each hidden as its shot leaves,
+    /// shown again as the next is loaded (Forged Alliance's `defaultweapons.lua`: hidden just
+    /// before the projectile is made, shown as the next muzzle charges and when the weapon is
+    /// idle).
+    pub hide_muzzle: bool,
 }
 
 /// A weapon (an entry of `Weapon`).
@@ -158,6 +163,16 @@ pub struct WeaponBlueprint {
     pub yaw_bone: Option<String>,
     pub pitch_bone: Option<String>,
     pub muzzle_bone: Option<String>,
+    /// A second barrel its aim pitches as it pitches the first (`TurretBoneDualPitch`), and the
+    /// muzzle at its end (`TurretBoneDualMuzzle`), where the blueprint names them (Forged
+    /// Alliance's `weapon.lua` `SetupTurret` aims each of the two with a manipulator of its own,
+    /// `TurretDualManipulators`).
+    pub dual_pitch_bone: Option<String>,
+    pub dual_muzzle_bone: Option<String>,
+    pub dual_manipulators: bool,
+    /// Its racks follow its pitch bone (`RackSlavedToTurret`: `SetupTurret` slaves each rack bone
+    /// that is not the pitch bone to it).
+    pub racks_slaved: bool,
     pub racks: Vec<Rack>,
     pub rack_recoil: f64,
     /// The turret's arc (`TurretYaw` either side of `TurretYawRange`, degrees) and speed
@@ -621,6 +636,7 @@ fn weapon(t: &Table) -> WeaponBlueprint {
                 .map(|rack| Rack {
                     rack: rack.get_ci("RackBone").and_then(Value::str).unwrap_or_default().to_string(),
                     muzzles: rack.get_ci("MuzzleBones").and_then(Value::table).map(|m| m.array.iter().filter_map(Value::str).map(str::to_string).collect()).unwrap_or_default(),
+                    hide_muzzle: rack.get_ci("HideMuzzle").and_then(Value::bool).unwrap_or(false),
                 })
                 .collect()
         })
@@ -652,6 +668,10 @@ fn weapon(t: &Table) -> WeaponBlueprint {
         yaw_bone: s("TurretBoneYaw"),
         pitch_bone: s("TurretBonePitch"),
         muzzle_bone: s("TurretBoneMuzzle"),
+        dual_pitch_bone: s("TurretBoneDualPitch"),
+        dual_muzzle_bone: s("TurretBoneDualMuzzle"),
+        dual_manipulators: b("TurretDualManipulators"),
+        racks_slaved: b("RackSlavedToTurret"),
         racks,
         rack_recoil: n("RackRecoilDistance"),
         yaw: (n("TurretYaw"), n("TurretYawRange")),
@@ -993,7 +1013,7 @@ UnitBlueprint {
         assert_eq!((gun.label.as_str(), gun.category.as_str()), ("MainGun", "Direct Fire"));
         assert_eq!((gun.damage, gun.max_radius, gun.rate_of_fire, gun.muzzle_velocity), (14.0, 18.0, 1.0, 30.0));
         assert_eq!((gun.yaw_bone.as_deref(), gun.pitch_bone.as_deref(), gun.muzzle_bone.as_deref()), (Some("Turret"), Some("Turret_Barrel"), Some("Turret_Muzzle")));
-        assert_eq!(gun.racks, vec![Rack { rack: "Turret_Barrel".into(), muzzles: vec!["Turret_Muzzle".into()] }]);
+        assert_eq!(gun.racks, vec![Rack { rack: "Turret_Barrel".into(), muzzles: vec!["Turret_Muzzle".into()], hide_muzzle: false }]);
         assert_eq!(gun.projectile.as_deref(), Some("/projectiles/tdfgauss01/tdfgauss01_proj.bp"));
         assert_eq!(gun.target_layers[0], ("Land".to_string(), "Land|Water|Seabed".to_string()));
         assert_eq!(bp.display.uniform_scale, 0.07);

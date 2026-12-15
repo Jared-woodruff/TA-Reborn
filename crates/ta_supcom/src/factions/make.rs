@@ -5,7 +5,7 @@
 use ta_formats::image::Palette;
 use ta_formats::surface::Material;
 
-use super::{abilities, anims, effects, emblem, enhance, faction, model, pictures, script, sounds, states, textures, units, work, UNIT_SCALE};
+use super::{abilities, anims, effects, emblem, enhance, faction, launch, model, pictures, script, sounds, states, textures, units, work, UNIT_SCALE};
 use crate::files::Files;
 use crate::scm::{self, Mesh};
 use crate::sca;
@@ -64,8 +64,17 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// played back; the engineers' arms and the Fatboy's bay open as they build and close after; the
 /// mobile shields open with their shields, and what opens once built does (the Continental, the
 /// Aluminar); a turn past upright about x read on about x, not as half turns about y and z (the
-/// Soul Ripper's legs swung round in their fold).
-pub const VERSION: u32 = 22;
+/// Soul Ripper's legs swung round in their fold); 23: every shot leaves its muzzle as Forged
+/// Alliance's does: the missiles off tilted rails and the homing shots out of tubes fixed to the
+/// hull the way they point (TA Reborn's `[LAUNCHDIRECTIONS]`, `launch::directions`: the Viper's and
+/// the Evensong's rails, the Monkeylord's and the Megalith's tubes, the ships' torpedo tubes), the
+/// missile drawn on its rail hidden as it leaves and shown again as the next is loaded
+/// (`HideMuzzle`), the recoil after the shot (not before: shots left from down the barrels; a
+/// rack's once its last muzzle has fired), a turret's second barrel and the racks slaved to it
+/// pitched with it, muzzles judged unpacked (a launcher's raised for its salvo), those still under
+/// the ground lifted out for their missiles to leave (a submarine's hatches kept), and the
+/// Torrent's tubes held at their pitch.
+pub const VERSION: u32 = 23;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -186,6 +195,8 @@ pub fn make(files: &Files, units: &[UnitBlueprint], palette: Option<&Palette>, s
             sound_category,
             look: fx.unit_keys(u),
             transport_slots: Vec::new(),
+            // (Its muzzles' ways with its mesh too.)
+            launch_directions: Vec::new(),
         };
         let shown: Vec<Vec<String>> = list.iter().map(|e| enhance::shown_bones(u, e)).collect();
         match unit(files, u, &extra, &extra_weapons, shown, &unpack_sounds, &mut |path, bytes| put(path, bytes, &mut made))? {
@@ -405,11 +416,10 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
         put(&format!("unitpics/{name}.pcx"), &picture)?;
     }
     // Its unit file and its script (a factory's ways out from its model: `units::exits`; its weapon
-    // toggle's slots after its own and its enhancements', `abilities::toggle`).
+    // toggle's slots after its own and its enhancements', `abilities::toggle`; which way its
+    // muzzles send their shots off, `launch::directions`, from its weapons as they fire).
     let weapons = units::weapons(u);
     let toggle = abilities::toggle(u, &weapons, extra_weapons);
-    let extra = units::Extra { exits: units::exits(u, mesh, &floats), toggle: toggle.clone(), transport_slots: units::transport_slots(mesh), ..extra.clone() };
-    put(&format!("units/{name}.fbi"), units::unit_file(u, &weapons, units::transport(mesh), &extra).as_bytes())?;
     let builds = units::builds(u);
     let pieces: Vec<String> = near.model.pieces.iter().map(|p| p.name.clone()).collect();
     let mut motions = work::motions(u, mesh, &pieces, u.display.uniform_scale * UNIT_SCALE);
@@ -430,7 +440,7 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
     // and those its states move.
     let worked: Vec<u32> =
         clips.clips.iter().filter(|c| matches!(c.name.as_str(), ta_formats::anims::ACTIVE | ta_formats::anims::OPEN)).flat_map(|c| c.pieces.iter().copied()).chain(states.pieces()).collect();
-    let unpacks = slots
+    let unpacks: Vec<Option<script::Unpacking>> = slots
         .iter()
         .map(|w| {
             let up = unpacking(w, &read.unpacks, mesh, &near.bones, u.display.uniform_scale * UNIT_SCALE).and_then(|up| up.leaving_out(&worked))?;
@@ -438,6 +448,15 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
             Some(script::Unpacking { sounds, ..up })
         })
         .collect();
+    let posed: Vec<Option<&[anims::Pose]>> = unpacks.iter().map(|up| up.as_ref().map(|up| up.posed.as_slice())).collect();
+    let extra = units::Extra {
+        exits: units::exits(u, mesh, &floats),
+        toggle: toggle.clone(),
+        transport_slots: units::transport_slots(mesh),
+        launch_directions: launch::directions(mesh, &pieces, &slots, &posed, u.motion == crate::unit::Motion::Air),
+        ..extra.clone()
+    };
+    put(&format!("units/{name}.fbi"), units::unit_file(u, &weapons, units::transport(mesh), &extra).as_bytes())?;
     let plan = script::Plan {
         unit: u,
         mesh,
@@ -466,7 +485,7 @@ pub fn unpacking(w: &crate::unit::WeaponBlueprint, animations: &[(String, sca::A
     let (_, animation) = animations.iter().find(|(p, _)| p == path)?;
     let clips = anims::anims(mesh, pieces, pixels, None, &[], &[anims::Work { name: "unpack", animation, rate: u.rate, cycle: false }]);
     let clip = clips.clips.into_iter().find(|c| c.name == "unpack")?;
-    Some(script::Unpacking { clip, repack_ms: (u.repack * 1000.0).round() as i32, locks_motion: u.locks_motion, after_launch: w.counted, sounds: (None, None) })
+    Some(script::Unpacking { clip, repack_ms: (u.repack * 1000.0).round() as i32, locks_motion: u.locks_motion, after_launch: w.counted, sounds: (None, None), posed: anims::posed(mesh, Some(animation)) })
 }
 
 #[cfg(test)]
@@ -1000,7 +1019,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "dbbc00783eb3a75c19746dc359496d4665bafa2e12f23ee36a03e8109537ddb7";
+    const EXPECTED: &str = "5cd54f1c57c977f71189628c69de0cb9645aae18588e54944b6bee11f1b5aaa7";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

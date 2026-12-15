@@ -1057,6 +1057,130 @@ fn factories_roll_off_weapons_unpack_and_anti_air_shoots_aircraft_alone() {
     eprintln!("{factories} factories with ways out, {unpacking} weapons unpacking, {air_only} weapons shooting aircraft alone");
 }
 
+/// Each weapon's muzzles as the mod is made from the player's copy, read off its script and its
+/// files without playing it (`installed_muzzles` plays them): each query names one of the muzzles
+/// Forged Alliance fires from (never the hull's middle); each missile drawn on its rail
+/// (`HideMuzzle`) is hidden by its fire function and shown again by its own; a second barrel and
+/// the racks slaved to a turret's pitch are pitched with it; and a missile is launched upright
+/// (`vlaunch`) only out of a muzzle within 20 degrees of straight up as it fires, else along its
+/// muzzle (`[LAUNCHDIRECTIONS]`).
+#[test]
+#[ignore]
+fn every_muzzle_is_fired_as_forged_alliance_fires_it() {
+    use ta_supcom::factions::{launch, script};
+    let Some(game) = the_game() else {
+        eprintln!("no copy of Forged Alliance found: nothing to read");
+        return;
+    };
+    let files = Files::own(&game).unwrap();
+    let units: Vec<_> = unit::catalogue(&files).unwrap().into_iter().filter(|u| u.playable()).collect();
+    let mut texts: BTreeMap<String, String> = BTreeMap::new();
+    let mut scripts: BTreeMap<String, ta_formats::cob::CobScript> = BTreeMap::new();
+    let mut weapon_files: Vec<String> = Vec::new();
+    make::make(&files, &units, None, None, "test", &mut |path, bytes| {
+        if let Some(id) = path.strip_prefix("units/").and_then(|p| p.strip_suffix(".fbi")) {
+            texts.insert(id.to_ascii_uppercase(), String::from_utf8_lossy(bytes).into_owned());
+        } else if let Some(id) = path.strip_prefix("scripts/").and_then(|p| p.strip_suffix(".cob")) {
+            scripts.insert(id.to_ascii_uppercase(), ta_formats::cob::CobScript::parse(bytes).unwrap());
+        } else if path.starts_with("weapons/") && path.ends_with(".tdf") {
+            weapon_files.push(String::from_utf8_lossy(bytes).into_owned());
+        }
+        Ok(())
+    }, &mut |_, _| true)
+    .unwrap();
+    let weapon_docs: Vec<ta_formats::tdf::TdfDocument> = weapon_files.iter().map(|t| ta_formats::tdf::parse(t)).collect();
+    let weapon_keys = |name: &str| weapon_docs.iter().find_map(|d| d.section(name).cloned());
+    let function = |slot: usize, kind: &str| match slot {
+        0 => format!("{kind}Primary"),
+        1 => format!("{kind}Secondary"),
+        2 => format!("{kind}Tertiary"),
+        _ => format!("{kind}Weapon{}", slot + 1),
+    };
+    let mut problems: Vec<String> = Vec::new();
+    let (mut queries, mut hiding, mut pitched, mut ways, mut upright) = (0, 0, 0, 0, 0);
+    for u in &units {
+        let id = u.id.to_ascii_uppercase();
+        let (Some(text), Some(cob)) = (texts.get(&id), scripts.get(&id)) else { continue };
+        let listing = ta_formats::cob::disassemble(cob);
+        let body = |name: &str| -> Option<Vec<Vec<String>>> {
+            let text = listing.split(&format!("\n{name}:\n")).nth(1)?.split("\n\n").next()?;
+            Some(text.lines().map(|l| l.split_whitespace().skip(1).map(str::to_string).collect()).collect())
+        };
+        let Ok(mesh) = files.read(&u.display.lods[0].mesh).map(|b| scm::parse(&b.unwrap()).unwrap()) else { continue };
+        let info = ta_formats::tdf::parse(text).section("UNITINFO").cloned().unwrap();
+        let keys: Vec<(String, [f64; 3])> = ta_data::LaunchDirectionDef::of_unit(&info).into_iter().map(|d| (d.piece, d.direction)).collect();
+        ways += keys.len();
+        for (slot, w) in units::weapons(u).slots.iter().enumerate() {
+            let muzzles = script::muzzles(&cob.pieces, w);
+            let named = |p: &str| cob.pieces.iter().position(|q| q.eq_ignore_ascii_case(p));
+            // The query: pieces it answers, each a muzzle.
+            if let Some(query) = body(&function(slot, "Query")) {
+                queries += 1;
+                for (k, line) in query.iter().enumerate() {
+                    if line.first().map(String::as_str) == Some("push-const") && query.get(k + 1).and_then(|l| l.first()).map(String::as_str) == Some("pop-local") {
+                        let piece: u32 = line[1].parse().unwrap();
+                        if !muzzles.iter().any(|m| m.piece == piece) {
+                            problems.push(format!("{id} {}: its query names {}, none of its muzzles", w.label, cob.pieces.get(piece as usize).map_or("?", |s| s.as_str())));
+                        }
+                    }
+                }
+            }
+            // HideMuzzle: hidden as it fires, shown by its own function.
+            let hides: Vec<u32> = muzzles.iter().filter(|m| m.hides).map(|m| m.piece).collect();
+            if !hides.is_empty() {
+                hiding += 1;
+                let fire = body(&function(slot, "Fire")).unwrap_or_default();
+                let show = body(&format!("ShowMuzzle{}", slot + 1)).unwrap_or_default();
+                for p in &hides {
+                    let p = p.to_string();
+                    if !fire.iter().any(|l| l.first().map(String::as_str) == Some("hide") && l.get(1) == Some(&p)) || !show.iter().any(|l| l.first().map(String::as_str) == Some("show") && l.get(1) == Some(&p)) {
+                        problems.push(format!("{id} {}: its missile on {} not hidden as it fires and shown again", w.label, cob.pieces[p.parse::<usize>().unwrap()]));
+                    }
+                }
+            }
+            // A second barrel, racks slaved to the pitch: turned by its aim.
+            let mut also: Vec<u32> = Vec::new();
+            if w.turreted && let Some(pitch) = w.pitch_bone.as_deref().and_then(|b| mesh.bone(b)) {
+                let apart = |b: usize| !launch::under(&mesh, b, pitch) && !launch::under(&mesh, pitch, b);
+                if w.dual_manipulators {
+                    also.extend(w.dual_pitch_bone.as_deref().filter(|b| mesh.bone(b).is_some_and(apart)).and_then(named).map(|p| p as u32));
+                } else if w.racks_slaved {
+                    also.extend(w.racks.iter().filter(|r| mesh.bone(&r.rack).is_some_and(apart)).filter_map(|r| named(&r.rack)).map(|p| p as u32));
+                }
+            }
+            if !also.is_empty() {
+                pitched += 1;
+                let aim = body(&function(slot, "Aim")).unwrap_or_default();
+                for p in also {
+                    let p = p.to_string();
+                    if !aim.iter().any(|l| l.first().map(String::as_str) == Some("turn") && l.get(1) == Some(&p)) {
+                        problems.push(format!("{id} {}: {} not pitched with its turret", w.label, cob.pieces[p.parse::<usize>().unwrap()]));
+                    }
+                }
+            }
+            // Upright only out of a muzzle pointing up as it fires; else along its muzzle.
+            let launched_upright = weapon_keys(&units::weapon_name(u, w)).and_then(|s| s.get("vlaunch").map(|v| v == "1")).unwrap_or(false);
+            if launched_upright {
+                upright += 1;
+                let animation = w.unpack.as_ref().and_then(|p| p.animation.as_ref()).and_then(|path| files.read(path).ok().flatten()).and_then(|b| sca::parse(&b).ok());
+                let firing = anims::posed(&mesh, animation.as_ref());
+                for m in &muzzles {
+                    let name = &cob.pieces[m.piece as usize];
+                    let Some(bone) = mesh.bone(name) else { continue };
+                    let up = anims::rotate(firing[bone].1, [0.0, 0.0, 1.0])[1];
+                    let keyed = keys.iter().any(|(p, _)| p.eq_ignore_ascii_case(name));
+                    if up < launch::UPRIGHT && !keyed {
+                        problems.push(format!("{id} {}: launched upright out of {name}, {:.0} degrees off straight up", w.label, up.clamp(-1.0, 1.0).acos().to_degrees()));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{queries} queries, {hiding} weapons hiding their missiles, {pitched} pitching a second barrel or slaved racks, {upright} launching upright, {ways} ways out");
+    assert!(problems.is_empty(), "{} problems: {problems:#?}", problems.len());
+    assert!(hiding >= 3 && pitched >= 5 && ways >= 20, "{hiding} hiding, {pitched} pitching, {ways} ways out");
+}
+
 /// The engineering stations, the units Forged Alliance makes only by upgrading, and the
 /// structures' adjacency, as the mod is made from the player's copy: every engineering station
 /// works round it by itself (`AssistPatrol`, with build power and a reach); the Kennel upgrades

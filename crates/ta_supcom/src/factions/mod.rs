@@ -25,6 +25,7 @@ pub mod effects;
 pub mod emblem;
 pub mod enhance;
 pub mod faction;
+pub mod launch;
 pub mod make;
 pub mod model;
 pub mod pictures;
