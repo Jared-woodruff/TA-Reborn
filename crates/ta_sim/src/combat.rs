@@ -89,6 +89,10 @@ pub struct Projectile {
     /// Units already damaged by a pass-through weapon.
     pub hits: Vec<UnitId>,
     pub dead: bool,
+    /// Sent out along a way its unit names for its muzzle (`[LAUNCHDIRECTIONS]`): a vertical
+    /// launch climbs on along that way, gathering speed along it whichever way it points, where
+    /// one without climbs straight up (or straight down, launched at a negative speed).
+    pub own_way: bool,
 }
 
 /// Uniform grid of unit slots for proximity queries, rebuilt every tick.
@@ -1717,6 +1721,7 @@ impl Sim {
             ttl: w.flight_ticks,
             hits: Vec::new(),
             dead: false,
+            own_way: launch.is_some(),
         });
         // (Whether it is its burst's first shot: for the sound a burst plays once. Read, never
         // changed: display only.)

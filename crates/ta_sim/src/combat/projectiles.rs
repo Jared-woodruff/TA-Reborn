@@ -183,10 +183,17 @@ impl Sim {
                 p.vel.y -= self.gravity;
             } else if w.trajectory == Trajectory::Guided || w.torpedo && (w.def.tracks || w.def.guidance) {
                 if w.vlaunch && p.age < w.launch_ticks {
-                    // Straight up as it climbs; one its unit sent out along a way of its own
-                    // (`[LAUNCHDIRECTIONS]`: off a tilted rail) climbs on along that way.
-                    p.vel = if p.vel.x.is_zero() && p.vel.z.is_zero() {
+                    // Straight up as it climbs (TA's speed after: down, launched at a negative
+                    // speed, it slows); one its unit sent out along a way of its own
+                    // (`[LAUNCHDIRECTIONS]`: off a tilted rail, down a tube under a hull) climbs on
+                    // along that way, gathering speed along it whichever way it points.
+                    p.vel = if !p.own_way {
                         FxVec3::new(Fx::ZERO, w.speed_after(p.vel.y), Fx::ZERO)
+                    } else if p.vel.x.is_zero() && p.vel.z.is_zero() {
+                        // (Straight up or down its way: its speed along it, as `scale` gives it
+                        // but exactly.)
+                        let speed = w.speed_after(p.vel.y.abs());
+                        FxVec3::new(Fx::ZERO, if p.vel.y < Fx::ZERO { -speed } else { speed }, Fx::ZERO)
                     } else {
                         let speed = p.vel.length();
                         p.vel.scale(w.speed_after(speed) / speed)
