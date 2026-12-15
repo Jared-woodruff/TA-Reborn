@@ -632,6 +632,97 @@ fn one_whose_script_readies_it_builds_only_with_its_stance_up() {
     assert!(next(&sim).is_some_and(|p| sim.unit(bayboy).unwrap().build.is_some_and(|j| j.target == p)), "the next started once its stance was up");
 }
 
+/// Stopped mid-build and readying (its bay opening again), its unit taken off its queue: taken
+/// apart, its script told to stop, it readies again for the next one queued (its script told to
+/// build again), not waiting for a stance its script will no longer raise.
+#[test]
+fn its_unit_taken_off_its_queue_as_it_readies_it_readies_for_the_next() {
+    let mut sim = field();
+    let bayboy = put(&mut sim, "BAYBOY", 300, 600);
+    produce(&mut sim, bayboy, "TANK");
+    produce(&mut sim, bayboy, "PLANE");
+    let tank = readying_after_a_move(&mut sim, bayboy, |_| None);
+    run(&mut sim, 5);
+    let f = sim.unit(bayboy).unwrap();
+    assert!(f.build_hold == Some(BuildHold::Readying) && !f.in_build_stance, "its bay still opening");
+    let tank_type = sim.types.id("TANK").unwrap();
+    sim.step(&[Command::Produce { player: 0, factory: bayboy, type_id: tank_type, count: -1 }]);
+    assert!(sim.unit(tank).is_none_or(|t| t.dead), "taken apart");
+    let started = next_started(&mut sim, bayboy, tank);
+    assert_eq!(sim.unit(started).unwrap().type_id, sim.types.id("PLANE").unwrap(), "the next queued");
+}
+
+/// The same with its unit gone another way as it readies (blown up by its player): it readies again
+/// and starts the next.
+#[test]
+fn its_unit_gone_as_it_readies_it_readies_for_the_next() {
+    // (Played twice the same: first to find the tick it starts readying once stopped, then with its
+    // unit's countdown to blowing up begun on the way, to end a few ticks after that.)
+    let play = |blow_up_at: Option<u64>| {
+        let mut sim = field();
+        let bayboy = put(&mut sim, "BAYBOY", 300, 600);
+        produce(&mut sim, bayboy, "TANK");
+        produce(&mut sim, bayboy, "PLANE");
+        let tank = readying_after_a_move(&mut sim, bayboy, |sim| (Some(sim.tick) == blow_up_at).then_some(Command::SelfDestruct { player: 0, units: vec![sim.unit(bayboy).unwrap().build.unwrap().target] }));
+        (sim, bayboy, tank)
+    };
+    let (sim, _, _) = play(None);
+    let readying = sim.tick;
+    // (Five seconds' countdown: `SELF_DESTRUCT_TICKS`.)
+    let (mut sim, bayboy, tank) = play(Some(readying - 150 + 8));
+    assert_eq!(sim.tick, readying, "played the same");
+    assert!(sim.unit(tank).unwrap().self_destruct_at.is_some(), "its countdown under way");
+    let mut ticks = 0;
+    while sim.unit(tank).is_some_and(|t| !t.dead) {
+        ticks += 1;
+        assert!(ticks < 20, "blown up as it readies");
+        assert_eq!(sim.unit(bayboy).unwrap().build_hold, Some(BuildHold::Readying), "readying still");
+        sim.step(&[]);
+    }
+    next_started(&mut sim, bayboy, tank);
+}
+
+/// A factory that builds standing, a unit queued: readied, its unit started and built a while, then
+/// sent off and stopped again, readying again (its bay opening), the unit on it waiting. `command`
+/// gives a command for the tick, if any, on the way. Its unit.
+fn readying_after_a_move(sim: &mut Sim, factory: UnitId, command: impl Fn(&Sim) -> Option<Command>) -> UnitId {
+    let mut ticks = 0;
+    while sim.unit(factory).unwrap().build.is_none() {
+        ticks += 1;
+        assert!(ticks < 90, "started");
+        sim.step(&[]);
+    }
+    let product = sim.unit(factory).unwrap().build.unwrap().target;
+    run(sim, 20);
+    go(sim, factory, 450, 600);
+    ticks = 0;
+    while !standing(sim, factory) || sim.unit(factory).unwrap().build_hold != Some(BuildHold::Readying) {
+        ticks += 1;
+        assert!(ticks < 30 * 30, "stopped and readying");
+        let commands: Vec<Command> = command(sim).into_iter().collect();
+        sim.step(&commands);
+    }
+    assert_eq!(sim.unit(factory).unwrap().build.map(|j| j.target), Some(product), "its unit on it, waiting");
+    product
+}
+
+/// The next unit a factory that builds standing starts (not `gone`), once it has readied again:
+/// within the three seconds that takes at the most, after the one its bay takes to open.
+fn next_started(sim: &mut Sim, factory: UnitId, gone: UnitId) -> UnitId {
+    let mut ticks = 0;
+    loop {
+        let f = sim.unit(factory).unwrap();
+        if let Some(job) = f.build.filter(|j| j.target != gone) {
+            assert!(ticks >= 28, "its bay opened again first: {ticks} ticks");
+            assert!(f.in_build_stance, "started with its stance up");
+            return job.target;
+        }
+        ticks += 1;
+        assert!(ticks < 90, "readied again and started the next: held {:?}, its stance {}", f.build_hold, if f.in_build_stance { "up" } else { "down" });
+        sim.step(&[]);
+    }
+}
+
 /// One that builds standing, its player at the unit limit: its script told nothing over and over,
 /// its bay left shut, nothing started; with room again, it readies and starts its unit.
 #[test]

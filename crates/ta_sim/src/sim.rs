@@ -4944,6 +4944,7 @@ impl Sim {
         }
         if u.build.take().is_some() {
             self.start_script(id, "StopBuilding", &[]);
+            self.told_to_stop_building(id);
         }
     }
 
@@ -5083,6 +5084,7 @@ impl Sim {
             f.build = None;
         }
         self.start_script(factory, "StopBuilding", &[]);
+        self.told_to_stop_building(factory);
     }
 
     fn update_factory(&mut self, id: UnitId, t: &UnitType) {
@@ -5590,7 +5592,9 @@ impl Sim {
             target_speed = round / (sin_off * 2);
         }
         if !pivots {
-            target_speed = target_speed.max(t.acceleration);
+            // (Keeping way on to come round, but never past its top speed where it is: a share of
+            // its speed under its acceleration holds it to that share, a toggle at no speed still.)
+            target_speed = target_speed.max(t.acceleration.min(top));
         }
         // Behind a slower unit with no room to pass: keep behind it.
         if let Some(cap) = steer.speed_cap {

@@ -142,7 +142,8 @@ impl Sim {
     /// on it and lets it go only with the stance up (the Fatboy's bay open), and waits whenever the
     /// script drops it. The script told to build is told `StopBuilding` as it sets off, comes to
     /// stand on the sea bed or has nothing left to build (and as it lets a unit go,
-    /// `release_product`); one with no `StartBuilding` builds as soon as it may.
+    /// `release_product`, or its unit is taken off its queue or gone, `told_to_stop_building`); one
+    /// with no `StartBuilding` builds as soon as it may.
     fn hold_build(&mut self, id: UnitId, t: &UnitType, work: bool) -> bool {
         let Some(f) = self.unit(id) else { return false };
         let was = f.build_hold;
@@ -203,6 +204,19 @@ impl Sim {
             self.events.push(SimEvent::OrderFailed { unit: id, reason: "cannot build on the sea bed" });
         }
         hold.is_some()
+    }
+
+    /// A factory's script told `StopBuilding` other than as it holds (`hold_build`): its unit taken
+    /// off its queue (`Sim::cancel_production`) or gone (`Sim::finish_build_job`). One that builds
+    /// standing, readying (its script told `StartBuilding`, its bay opening), readies again, its
+    /// script told `StartBuilding` once more as it next may build: not left waiting for a stance
+    /// its script will no longer raise, the rest of its queue with it.
+    pub(super) fn told_to_stop_building(&mut self, id: UnitId) {
+        if let Some(f) = self.unit_mut(id)
+            && f.build_hold == Some(BuildHold::Readying)
+        {
+            f.build_hold = None;
+        }
     }
 
     /// Where a factory that moves builds (its build piece, else its middle), now.

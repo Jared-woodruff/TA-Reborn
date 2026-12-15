@@ -1,8 +1,9 @@
 //! Speed by where a unit is and how it is switched (`LandSpeedMultiplier`, `WaterSpeedMultiplier`,
 //! a toggle's `SpeedMultiplier`: Supreme Commander's), played out with made-up units on a map of
 //! land and sea bed (no TA install needed): a walker at half speed on land and its whole in the
-//! water, and back; another faster on the sea bed; one slower with its toggle on; and one with none
-//! of them at its speed everywhere. With a Supreme Commander mod made by `ta-tools supcom-units`
+//! water, and back; another faster on the sea bed; one slower with its toggle on; one held to a
+//! share under its acceleration, and one held still by a toggle at no speed; and one with none of
+//! them at its speed everywhere. With a Supreme Commander mod made by `ta-tools supcom-units`
 //! (`TA_TEST_MOD=<absolute mod folder> cargo test --release -p ta_sim --test speed_shares --
 //! --ignored --nocapture`), its own Salem, Megalith and Usha-Ah on the same field, and its Fatboy
 //! on the sea bed and sent off mid-build.
@@ -41,6 +42,9 @@ fn field() -> Sim {
         unit("SALEM", &format!("{WALKER} LandSpeedMultiplier=0.5;")),
         unit("MEGALITH", &format!("{WALKER} WaterSpeedMultiplier=1.25;")),
         unit("SNIPER", &format!("{WALKER}\n[TOGGLE]\n{{\nName=Sniper;\nSpeedMultiplier=0.75;\n}}")),
+        // (A mod's: a share of its speed under its acceleration on land, and a toggle at no speed.)
+        unit("CRAWLER", &format!("{WALKER} LandSpeedMultiplier=0.0625;")),
+        unit("HALTED", &format!("{WALKER}\n[TOGGLE]\n{{\nName=Halt;\nSpeedMultiplier=0;\n}}")),
         unit("WALKER", WALKER),
     ]));
     let types = Arc::new(UnitTypes::compile(&data, &|_| None));
@@ -118,6 +122,27 @@ fn a_toggle_slows_its_unit_while_it_is_on() {
     sim.step(&[Command::SetToggle { player: 0, units: vec![sniper], on: false }]);
     let (_, fast) = walk(&mut sim, sniper, 1100);
     assert_eq!(fast, Fx::from_int(2), "its whole with it off");
+}
+
+/// One that must be moving to turn (`SteeringMode` 1, as these are) keeps way on as it comes round,
+/// at its acceleration at the least, but never past its top speed where it is: a share under its
+/// acceleration holds it to that share, and a toggle at no speed holds it where it stands.
+#[test]
+fn a_share_under_its_acceleration_holds_it_to_that_share() {
+    let mut sim = field();
+    let crawler = put(&mut sim, "CRAWLER", 200, 700);
+    let t = sim.unit_type(sim.unit(crawler).unwrap()).clone();
+    assert!(t.def.steering_mode < 2 && sim.top_speed(sim.unit(crawler).unwrap()) < t.acceleration, "turns only moving, its top speed on land under its acceleration");
+    let (_, dry) = walk(&mut sim, crawler, 600);
+    assert_eq!(dry, Fx::from_ratio(1, 8), "its sixteenth of its speed on land, coming round or not");
+    let mut sim = field();
+    let halted = put(&mut sim, "HALTED", 200, 600);
+    sim.step(&[Command::SetToggle { player: 0, units: vec![halted], on: true }]);
+    let from = sim.unit(halted).unwrap().pos;
+    let (_, dry) = walk(&mut sim, halted, 600);
+    let at = sim.unit(halted).unwrap().pos;
+    assert_eq!(dry, Fx::ZERO, "no speed at all with its toggle on");
+    assert_eq!((at.x, at.z), (from.x, from.z), "where it stood");
 }
 
 #[test]
