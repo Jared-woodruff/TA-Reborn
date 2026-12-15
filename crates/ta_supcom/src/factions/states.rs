@@ -471,11 +471,8 @@ impl Scripted {
         self.flight.is_some() || self.shield.is_some()
     }
 
-    /// Whether it takes off and lands (its script keeps whether it is on its way).
-    pub(super) fn flies(&self) -> bool {
-        self.flight.is_some()
-    }
-
+    /// Whether its states need to know when it is on its way (`StartMoving` to `StopMoving`): an
+    /// aircraft's, a factory's that moves.
     pub(super) fn moves(&self) -> bool {
         self.flight.is_some() || self.build.as_ref().is_some_and(|b| b.standing)
     }
@@ -567,11 +564,20 @@ impl Scripted {
     }
 
     /// `StartBuilding`'s start: answering the stance's signal (a `StopBuilding` meanwhile ends it,
-    /// so it never takes a stance after one), at a build, opening.
-    pub(super) fn start_building(&self, f: &mut Function) {
+    /// so it never takes a stance after one), at a build, opening. One that builds standing, told
+    /// to build on its way (`moving`: a unit queued at a factory that moves as it drives), opens
+    /// and takes its stance once it stops ([`Scripted::stop_moving`]): its `StartBuilding` ends
+    /// there.
+    pub(super) fn start_building(&self, f: &mut Function, moving: Option<u32>) {
         if let Some(b) = &self.build {
             f.push(SIG_STANCE).op(op::SIGNAL).push(SIG_STANCE).op(op::SET_SIGNAL_MASK);
             f.push(1).pop_static(b.at_work);
+            if let Some(m) = moving.filter(|_| b.standing) {
+                let still = f.label();
+                f.push_static(m).jump_if_false(still);
+                f.ret(0);
+                f.mark(still);
+            }
             f.start_script(b.open_fn, 0);
         }
     }
@@ -978,6 +984,44 @@ mod tests {
         let taken: Vec<i32> = stances.iter().map(|s| s.1).collect();
         assert_eq!(taken, [1, 0, 1, 0], "{stances:?}");
         assert!(stances[0].0 >= 60 && stances[2].0 >= 190, "each once open: {stances:?}");
+    }
+
+    /// A factory that moves, told to build on its way (a unit queued as it drives): shut until it
+    /// stops, then open, its stance taken once open; none taken on its way.
+    #[test]
+    fn a_factory_that_moves_told_to_build_on_its_way_opens_once_it_stops() {
+        let mut unit = UnitBlueprint {
+            id: "FATBOY".into(),
+            motion: Motion::Land,
+            categories: vec!["FACTORY".into()],
+            build_rate: 10.0,
+            buildable: vec!["BUILTBYTIER3FACTORY UEF MOBILE LAND".into()],
+            ..Default::default()
+        };
+        unit.build_bones = Some((None, None, vec!["Exhaust".into()]));
+        let states = States { build: Some(clip(3, true, &[(0.0, 0), (0.5, 8), (1.0, 10)])), ..States::default() };
+        let mut seen: Vec<i32> = Vec::new();
+        let stances = run(
+            &unit,
+            states,
+            false,
+            360,
+            &mut |tick, _| match tick {
+                10 => vec!["StartMoving"],
+                30 => vec!["StartBuilding"],
+                120 => vec!["StopMoving"],
+                300 => vec!["StopBuilding"],
+                _ => vec![],
+            },
+            &mut |_, p| seen.push(p[3].offset[2]),
+        );
+        let out = 10 * 65536;
+        assert!(seen[..120].iter().all(|&v| v == 0), "shut on its way, told to build");
+        assert_eq!(seen[200], out, "open once it stops");
+        assert_eq!(seen[359], 0, "shut once done");
+        let taken: Vec<i32> = stances.iter().map(|s| s.1).collect();
+        assert_eq!(taken, [1, 0], "{stances:?}");
+        assert!(stances[0].0 >= 150, "the stance once open, after it stops: {stances:?}");
     }
 
     /// A shield's opening plays with its switch; what opens once built waits for the build.

@@ -556,7 +556,7 @@ pub fn script(plan: &Plan) -> CobScript {
     // Weapons that unpack before they fire ([`Unpacking`]): their states, and whether the unit is
     // on its way (told `StartMoving`), where one holds it still meanwhile.
     let unpacking = |slot: usize| plan.unpacks.get(slot).and_then(Option::as_ref);
-    let moving = ((0..super::units::MAX_WEAPONS).any(|k| unpacking(k).is_some_and(|u| u.locks_motion)) || states.flies()).then(|| asm.static_var());
+    let moving = ((0..super::units::MAX_WEAPONS).any(|k| unpacking(k).is_some_and(|u| u.locks_motion)) || states.moves()).then(|| asm.static_var());
     let mut packs: [Option<Packing>; super::units::MAX_WEAPONS] = Default::default();
 
     let mut shares_build = [false; super::units::MAX_WEAPONS];
@@ -789,7 +789,7 @@ pub fn script(plan: &Plan) -> CobScript {
     moving_functions(&mut asm, &packs, moving, &states);
 
     if plan.builder {
-        build_functions(&mut asm, plan, building, &states);
+        build_functions(&mut asm, plan, building, moving, &states);
     }
     states.functions(&mut asm, moving);
 
@@ -828,7 +828,7 @@ pub fn script(plan: &Plan) -> CobScript {
 /// The build functions: the stance, the spray's pieces, a factory's opening and pad, and a unit
 /// that moves' opening to build (`states`). `building`: the static that says it is building, for
 /// the weapons sharing its pieces.
-fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>, states: &super::states::Scripted) {
+fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>, moving: Option<u32>, states: &super::states::Scripted) {
     let piece = |name: &str| -> Option<u32> { plan.pieces.iter().position(|p| p.eq_ignore_ascii_case(name)).map(|i| i as u32) };
     let (yaw_bone, pitch_bone, effects) = plan.unit.build_bones.clone().unwrap_or((None, None, Vec::new()));
     let mut sprays: Vec<u32> = effects.iter().filter_map(|b| piece(b)).collect();
@@ -869,7 +869,7 @@ fn build_functions(asm: &mut Assembler, plan: &Plan, building: Option<u32>, stat
         let pitch = pitch_bone.as_deref().and_then(|b| piece(b).zip(plan.mesh.bone(b)));
         let mut start = Function::new(2);
         // (Opening as it turns to the work, where it opens: the stance once open.)
-        states.start_building(&mut start);
+        states.start_building(&mut start, moving);
         if let Some(b) = building {
             start.push(1).pop_static(b);
         }
