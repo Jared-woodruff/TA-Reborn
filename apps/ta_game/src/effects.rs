@@ -402,6 +402,9 @@ pub struct Effects {
     pub eye: Option<Vec3>,
     /// Where the perspective camera looks, on the ground (the weather falls round it).
     pub focus: Option<glam::Vec2>,
+    /// The land goes on past the map's edges (the films: `Renderer::land_beyond`), and the weather
+    /// falls on it too; else nothing lies there, and it keeps to the map.
+    pub land_beyond: bool,
     /// Effects quality from the settings.
     pub detail: Detail,
     /// Presentation only: soften luminous combat effects without hiding projectiles.
@@ -739,6 +742,7 @@ impl Effects {
             view: None,
             eye: None,
             focus: None,
+            land_beyond: false,
             detail: Detail::default(),
             timed_lights: Vec::new(),
             timed_heat: Vec::new(),

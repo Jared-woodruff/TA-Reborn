@@ -317,11 +317,12 @@ fn weather_area(focus: Option<Vec2>, lo: Vec2, hi: Vec2) -> (Vec2, Vec2) {
     let (a, b) = (lo.max(near_lo), hi.min(near_hi));
     if a.x < b.x && a.y < b.y { (a, b) } else { (near_lo, near_hi) }
 }
-/// The weather band `lo..hi` kept to the map's rectangle: the void beyond its edges shows the sea
-/// of clouds or space, and nothing falls through it. None where the band lies wholly off the map,
-/// or has crossed to nothing inside it.
-fn band_on_map(lo: Vec2, hi: Vec2, map: Vec2) -> Option<(Vec2, Vec2)> {
-    let (lo, hi) = (lo.max(Vec2::ZERO), hi.min(map));
+/// The band `lo..hi` the weather falls in, kept to the map's rectangle: the void beyond its edges
+/// shows the sea of clouds or space, and nothing falls through it. (Where the land goes on past
+/// them, `land_beyond`, it rains and snows on that land too: the band as it is.) None where the
+/// band lies wholly off the map, or has crossed to nothing inside it.
+fn weather_band(lo: Vec2, hi: Vec2, map: Vec2, land_beyond: bool) -> Option<(Vec2, Vec2)> {
+    let (lo, hi) = if land_beyond { (lo, hi) } else { (lo.max(Vec2::ZERO), hi.min(map)) };
     if hi.x <= lo.x || hi.y <= lo.y { None } else { Some((lo, hi)) }
 }
 /// Seconds from one shower to the next, and how long each rains (ramping in and out).
@@ -893,7 +894,7 @@ impl Effects {
         // on either camera, as the rain's band is kept to the map. Wholly off it the band is a
         // point at the map's corner, so what little is near it still settles and expires.)
         let (w, h) = sim.world.size_px();
-        let (lo, hi) = band_on_map(lo, hi, Vec2::new(w.to_f32(), h.to_f32())).unwrap_or((Vec2::ZERO, Vec2::ZERO));
+        let (lo, hi) = weather_band(lo, hi, Vec2::new(w.to_f32(), h.to_f32()), self.land_beyond).unwrap_or((Vec2::ZERO, Vec2::ZERO));
         // Keep a steady density over what is on screen.
         let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(0.0) / 1.0e6;
         let want = ((area * weather.density() * self.detail.weather) as usize).min(MOTES_MAX);
@@ -969,8 +970,8 @@ impl Effects {
     }
 
     /// Rain over the view, `dt` seconds' worth of GPU particles: streaks falling on the wind,
-    /// splashes on the water, and while it pours, lightning. The band is the map's: nothing
-    /// rains, splashes or strikes over the void beyond its edges.
+    /// splashes on the water, and while it pours, lightning. The band is the map's (see
+    /// [`weather_band`]): nothing rains, splashes or strikes over the void beyond its edges.
     fn rain_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2) {
         self.draw_bolt(now);
         // The thunder that follows a strike.
@@ -997,7 +998,7 @@ impl Effects {
         }
         let (lo, hi) = (lo - Vec2::splat(100.0), hi + Vec2::splat(100.0));
         let map = Vec2::new(sim.world.width as f32 * 16.0, sim.world.height as f32 * 16.0);
-        let Some((lo, hi)) = band_on_map(lo, hi, map) else {
+        let Some((lo, hi)) = weather_band(lo, hi, map, self.land_beyond) else {
             return;
         };
         let (centre, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
@@ -1647,18 +1648,19 @@ mod visual_tests {
 
     /// The weather band keeps to the map: one inside it stays as it was, one straddling an edge is
     /// cut to it, and one wholly off it is None — the void beyond the edges shows the sea of
-    /// clouds or space, and nothing falls through it.
+    /// clouds or space, and nothing falls through it. Where the land goes on past them it is left
+    /// whole, so that a film's rain does not stop on a line across its land.
     #[test]
-    fn the_weather_band_keeps_to_the_map() {
+    fn the_weather_band_keeps_to_the_map_or_the_land_beyond_it() {
         let map = Vec2::new(100.0, 200.0);
-        assert_eq!(
-            band_on_map(Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0), map),
-            Some((Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0)))
-        );
-        assert_eq!(
-            band_on_map(Vec2::new(-50.0, 10.0), Vec2::new(50.0, 40.0), map),
-            Some((Vec2::new(0.0, 10.0), Vec2::new(50.0, 40.0)))
-        );
-        assert_eq!(band_on_map(Vec2::new(200.0, 10.0), Vec2::new(300.0, 40.0), map), None);
+        let inside = (Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0));
+        let straddling = (Vec2::new(-50.0, 10.0), Vec2::new(50.0, 40.0));
+        let outside = (Vec2::new(200.0, 10.0), Vec2::new(300.0, 40.0));
+        assert_eq!(weather_band(inside.0, inside.1, map, false), Some(inside));
+        assert_eq!(weather_band(straddling.0, straddling.1, map, false), Some((Vec2::new(0.0, 10.0), Vec2::new(50.0, 40.0))));
+        assert_eq!(weather_band(outside.0, outside.1, map, false), None);
+        for band in [inside, straddling, outside] {
+            assert_eq!(weather_band(band.0, band.1, map, true), Some(band));
+        }
     }
 }
