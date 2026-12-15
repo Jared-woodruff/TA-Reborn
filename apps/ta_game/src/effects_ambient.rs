@@ -882,12 +882,11 @@ impl Effects {
         }
         let margin = 200.0;
         let (mut lo, mut hi) = (lo - Vec2::splat(margin), hi + Vec2::splat(margin));
-        // (The classic camera shows the void beyond the map: nothing falls through it.)
-        if !self.modern {
-            let (w, h) = sim.world.size_px();
-            lo = lo.max(Vec2::ZERO);
-            hi = hi.min(Vec2::new(w.to_f32(), h.to_f32())).max(lo);
-        }
+        // (The void beyond the map shows the sea of clouds or space: nothing falls through it,
+        // on either camera, as the rain's band is kept to the map.)
+        let (w, h) = sim.world.size_px();
+        lo = lo.max(Vec2::ZERO);
+        hi = hi.min(Vec2::new(w.to_f32(), h.to_f32())).max(lo);
         // Keep a steady density over what is on screen.
         let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(0.0) / 1.0e6;
         let want = ((area * weather.density() * self.detail.weather) as usize).min(MOTES_MAX);
