@@ -291,7 +291,10 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   no deeper than 100): its own `MaxWaterDepth=255` and `MaxSlope`, to the deepest sea bed. Land
   units take square footprints, as TA's do; a ship or a submarine a square of its footprint's
   area (a frigate's 2 by 6 ogrids, 4 by 12 cells, 7 by 7; a battleship 18; TA's ships stand on
-  squares less than their length), its wreck blocking nothing, as TA's sea wrecks don't.
+  squares less than their length), its wreck blocking nothing, as TA's sea wrecks don't. A
+  unit's speed by layer (`Physics.LandSpeedMultiplier`, `WaterSpeedMultiplier`, which its script
+  sets as it changes layer) is TA Reborn's keys of those where not 1: the Salem at half speed on
+  land (URS0201), the Megalith a quarter faster on the sea bed (XRL0403).
   Structures stand where their build layers let them: on land, afloat (`Floater`), or on the
   sea bed (extractors and hydrocarbon plants on deposits under water as well as on land). A
   structure on land stands on a footprint as wide as what of its model stands on the ground
@@ -543,7 +546,12 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   `units::mobile_factory`) is one in TA Reborn too (`MobileFactory`, docs/MODDING.md): its menu its
   units, built from a factory's queue on itself, at the bone its script builds at (its
   `BuildAttachBone`: the Fatboy's `Build_Attachpoint`, the Cybran carrier's `Attachpoint`, the
-  others' their root or theirs) as it goes, set down behind it once done, or taking off from it and
+  others' their root or theirs), standing still (`BuildStanding`: FA's are busy from a unit's start
+  until it rolls off, and its AI parks its Fatboy to build; sent off mid-build, the unit waits on
+  it until it stops; it starts a unit and builds on it only with its script's build stance up,
+  the Fatboy's once its bay is open; the Fatboy builds nothing on the sea bed, where its script
+  restricts it), set
+  down behind it once done, or taking off from it and
   flying clear of it, behind it (made inside a carrier's hull, it does not stay there); those that
   are air staging platforms (the carriers, the Atlantis, the CZAR, the Fatboy) repair the aircraft
   landed on them as well (`IsAirBase`). A drone (`POD`) helps and mends with its build power, with
@@ -650,7 +658,10 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
     weapon toggle's bit, in slots of their own after its own and its enhancements', those it
     switches off emptied, each slot with its own targets: the Seraphim sniper bot's Sniper Gun
     (XSL0305), the Cybran Sky Slammer's and Siren's Ground Gun (URL0104, URS0202), named after
-    the weapon's label. FA's sniper walks slower in sniper mode; here it walks on as fast.
+    the weapon's label; and the share of its speed the script sets there (`SetSpeedMult`, its
+    numbers' product, the blueprint's share by layer counted as one: `abilities::WeaponToggle`'s
+    `speed`), the toggle's `SpeedMultiplier`: the sniper walks at three quarters of its speed in
+    sniper mode (`SpeedMultiplier=0.75`), as FA's does.
   - **Stealth fields and jamming**: `RadarStealthFieldRadius` and `SonarStealthFieldRadius` ×32
     (`RadarStealthField`, `SonarStealthField`: the four stealth field generators, the Deceiver, the
     Mermaid, the Cybran sonar platform), `JamRadius` (its table's `Max`) ×32 as TA's

@@ -273,7 +273,8 @@ impl GameAudio {
             let plane = t.is_plane();
             let airborne = plane && !u.landed && u.carried_by.is_none() && u.is_complete();
             let moving = if plane { airborne } else { u.moving && u.is_complete() };
-            let work = u.build.as_ref().filter(|j| j.started).map(|_| match u.orders.front() {
+            // (Not a factory's that holds its build: one that builds only standing, on the move.)
+            let work = u.build.as_ref().filter(|j| j.started && u.build_hold.is_none()).map(|_| match u.orders.front() {
                 Some(Order::Reclaim(_) | Order::ReclaimUnit(_)) => Work::Reclaim,
                 Some(Order::Capture(_)) => Work::Capture,
                 _ => Work::Build,

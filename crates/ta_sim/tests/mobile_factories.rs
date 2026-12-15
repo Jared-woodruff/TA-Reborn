@@ -2,7 +2,10 @@
 //! units on a flat map (no TA install needed): a unit built on the factory, at its build piece, while
 //! it goes; set down behind it once done, or taking off from it if it flies; a building left out of
 //! its queue, and no unit of its menu built in the field; helping what a commander it guards builds,
-//! its own unit waiting; and its unit dying with it.
+//! its own unit waiting; and its unit dying with it. One that builds standing (`BuildStanding`,
+//! Supreme Commander's): nothing started on the move, its unit waiting on it while it goes and let go
+//! only once it stands, nothing built standing on the sea bed, and one whose script readies it
+//! (its bay opening) building only with its build stance up.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ta_data::{GameData, MapInfo};
 use ta_formats::model3do::{Model3do, Piece};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
-use ta_sim::{Cheat, Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, UnitId, UnitTypes, piece_world_position};
+use ta_sim::{BuildHold, Cheat, Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, UnitId, UnitTypes, piece_world_position};
 
 fn data_of(files: &[(String, String)]) -> GameData {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -32,6 +35,34 @@ fn unit(name: &str, keys: &str) -> (String, String) {
     (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nObjectname={name};\nMaxDamage=1000;\nSightDistance=600;\n{keys}\n}}\n"))
 }
 
+/// The script of a factory that readies itself to build: told `StartBuilding`, it raises its build
+/// stance (`INBUILDSTANCE`) `open` milliseconds on (its bay opening), and with a `dip`, `(after,
+/// length)`, drops it again `after` milliseconds later for `length` (as though it were the
+/// script's own doing); told `StopBuilding`, it drops it at once (and calls off an opening under
+/// way).
+fn bay_script(open: i32, dip: Option<(i32, i32)>) -> Vec<u8> {
+    use ta_formats::cob::{Assembler, Function, op};
+    const IN_BUILD_STANCE: i32 = 5;
+    let mut script = Assembler::new(vec!["base".into(), "pad".into()]);
+    let mut ready = Function::new(0);
+    ready.push(1).op(op::SIGNAL).push(1).op(op::SET_SIGNAL_MASK);
+    if open > 0 {
+        ready.push(open).op(op::SLEEP);
+    }
+    ready.push(IN_BUILD_STANCE).push(1).op(op::SET_VALUE);
+    if let Some((after, length)) = dip {
+        ready.push(after).op(op::SLEEP).push(IN_BUILD_STANCE).push(0).op(op::SET_VALUE);
+        ready.push(length).op(op::SLEEP).push(IN_BUILD_STANCE).push(1).op(op::SET_VALUE);
+    }
+    ready.ret(0);
+    script.define("StartBuilding", ready);
+    let mut shut = Function::new(0);
+    shut.push(1).op(op::SIGNAL);
+    shut.push(IN_BUILD_STANCE).push(0).op(op::SET_VALUE).ret(0);
+    script.define("StopBuilding", shut);
+    script.finish().to_bytes()
+}
+
 /// A model of a root and a pad 20 px up its back.
 fn model() -> Vec<u8> {
     let piece = |name: &str, parent: Option<usize>, offset: [i32; 3], children: Vec<usize>| Piece { name: name.into(), parent, offset: offset.map(|v| v << 16), vertices: Vec::new(), primitives: Vec::new(), selection_primitive: None, children };
@@ -41,8 +72,29 @@ fn model() -> Vec<u8> {
 const MOVER: &str = "CanMove=1; BMcode=1; Acceleration=0.5; BrakeRate=1; TurnRate=2000; FootprintX=2; FootprintZ=2;";
 
 fn field() -> Sim {
+    let cells = 128;
+    field_on(vec![60; cells * cells], 0)
+}
+
+/// Land in the west, falling to a sea bed 30 px under the water in the east: land up to x = 1280,
+/// a slope to x = 1536, then the sea bed (128 cells square, 16 px each).
+fn field_with_sea() -> Sim {
+    let cells = 128;
+    let height = |x: usize| if x <= 80 { 60 } else if x >= 96 { 10 } else { 60 - (x - 80) * 50 / 16 } as u8;
+    field_on((0..cells * cells).map(|k| height(k % cells)).collect(), 40)
+}
+
+fn field_on(heights: Vec<u8>, sea_level: i32) -> Sim {
     let mut data = data_of(&[
         unit("FATBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; CanReclamate=1; MobileFactory=1; BuildPiece=pad;")),
+        // Builds standing, as Supreme Commander's mobile factories do; walks the sea bed too.
+        unit("SLOWBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
+        // The same, its script opening its bay before it builds (`bay_script`); and one whose
+        // script drops its stance a while as it builds.
+        unit("BAYBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
+        unit("DIPBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
+        // A ship that builds standing (aircraft, on the water).
+        unit("BARGE", "CanMove=1; BMcode=1; MaxVelocity=1; Acceleration=0.5; BrakeRate=1; TurnRate=2000; FootprintX=4; FootprintZ=4; MinWaterDepth=10; WaterLine=4; Floater=1; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1;"),
         unit("TANK", &format!("{MOVER} MaxVelocity=2; BuildTime=600; BuildCostMetal=60; BuildCostEnergy=600;")),
         unit("PLANE", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=1; FootprintZ=1; BuildTime=300;"),
         unit("TOWER", "FootprintX=2; FootprintZ=2; BuildTime=300;"),
@@ -51,15 +103,26 @@ fn field() -> Sim {
         unit("BUNKER", "FootprintX=2; FootprintZ=2; BuildTime=3000;"),
         ("features/all/rock.tdf".into(), "[ROCK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=10; damage=500; }".into()),
     ]);
-    let fatboy = data.unit_id("FATBOY").unwrap();
-    data.units[fatboy].build_options = vec!["TANK".into(), "PLANE".into(), "TOWER".into()];
+    for name in ["FATBOY", "SLOWBOY", "BAYBOY", "DIPBOY"] {
+        let fatboy = data.unit_id(name).unwrap();
+        data.units[fatboy].build_options = vec!["TANK".into(), "PLANE".into(), "TOWER".into()];
+    }
+    let barge = data.unit_id("BARGE").unwrap();
+    data.units[barge].build_options = vec!["PLANE".into()];
     let commander = data.unit_id("COMMANDER").unwrap();
     data.units[commander].build_options = vec!["BUNKER".into()];
     let data = Arc::new(data);
-    let models = HashMap::from([("objects3d/fatboy.3do".to_string(), model())]);
+    let models = HashMap::from([
+        ("objects3d/fatboy.3do".to_string(), model()),
+        ("objects3d/slowboy.3do".to_string(), model()),
+        ("objects3d/bayboy.3do".to_string(), model()),
+        ("scripts/bayboy.cob".to_string(), bay_script(1000, None)),
+        ("objects3d/dipboy.3do".to_string(), model()),
+        ("scripts/dipboy.cob".to_string(), bay_script(0, Some((500, 1000)))),
+    ]);
     let types = Arc::new(UnitTypes::compile(&data, &|p| models.get(p).cloned()));
     let cells = 128;
-    let map = TntMap { width: cells as u32, height: cells as u32, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; cells * cells], features: vec![FEATURE_NONE; cells * cells], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+    let map = TntMap { width: cells as u32, height: cells as u32, sea_level, tiles: Vec::new(), tile_map: Vec::new(), heights, features: vec![FEATURE_NONE; cells * cells], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
     let setups: Vec<PlayerSetup> = (0..2).map(|i| PlayerSetup { side: "ARM".into(), color: i as u8, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false }).collect();
     let mut sim = Sim::new(types, data, &map, &MapInfo::default(), 0, &setups, 7);
     for p in &mut sim.players {
@@ -71,6 +134,22 @@ fn field() -> Sim {
 
 fn put(sim: &mut Sim, name: &str, x: i64, z: i64) -> UnitId {
     sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::from_ints(x, 60, z), 0, true).unwrap()
+}
+
+/// A unit put on the ground (or the sea bed) where it is.
+fn put_down(sim: &mut Sim, name: &str, x: i64, z: i64) -> UnitId {
+    let y = sim.world.height_at(Fx::from_int(x), Fx::from_int(z));
+    sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::new(Fx::from_int(x), y, Fx::from_int(z)), 0, true).unwrap()
+}
+
+/// Whether a factory stands still: at rest, nowhere to go.
+fn standing(sim: &Sim, id: UnitId) -> bool {
+    let f = sim.unit(id).unwrap();
+    f.speed == Fx::ZERO && f.path_goal.is_none() && f.path.is_empty()
+}
+
+fn go(sim: &mut Sim, id: UnitId, x: i64, z: i64) {
+    sim.step(&[Command::Order { player: 0, units: vec![id], order: Order::Move(FxVec3::from_ints(x, 0, z)), queue: false }]);
 }
 
 fn run(sim: &mut Sim, ticks: u32) {
@@ -320,6 +399,309 @@ fn factories_that_move_play_the_same_on_every_computer() {
         produce(&mut sim, fatboy, "TANK");
         produce(&mut sim, fatboy, "PLANE");
         (0..30 * 8).map(|_| {
+            sim.step(&[]);
+            sim.checksum()
+        }).collect::<Vec<u64>>()
+    };
+    assert_eq!(play(), play());
+}
+
+/// One that builds standing starts nothing while it goes: sent off with a unit queued in the same
+/// tick, it goes, the unit still queued; once it stands it starts it, builds it and lets it go
+/// there, behind it.
+#[test]
+fn one_that_builds_standing_starts_nothing_on_the_move() {
+    let mut sim = field();
+    let slowboy = put(&mut sim, "SLOWBOY", 300, 600);
+    let t = sim.unit_type(sim.unit(slowboy).unwrap()).clone();
+    assert!(t.mobile_factory && t.build_standing, "a factory that moves and builds standing");
+    let tank_type = sim.types.id("TANK").unwrap();
+    sim.step(&[
+        Command::Order { player: 0, units: vec![slowboy], order: Order::Move(FxVec3::from_ints(700, 0, 600)), queue: false },
+        Command::Produce { player: 0, factory: slowboy, type_id: tank_type, count: 1 },
+    ]);
+    let start = sim.unit(slowboy).unwrap().pos;
+    let (mut moved, mut started) = (0, None);
+    for tick in 0..30 * 30 {
+        let f = sim.unit(slowboy).unwrap();
+        if !standing(&sim, slowboy) {
+            moved += 1;
+            assert!(f.build.is_none(), "nothing started on the move (tick {tick})");
+            assert_eq!(f.build_hold, Some(BuildHold::Moving));
+            assert_eq!(f.factory_queue.front(), Some(&tank_type), "still queued");
+        } else if f.build.is_some() && started.is_none() {
+            started = Some(f.pos);
+        }
+        if sim.units().any(|u| u.type_id == tank_type && u.is_complete() && u.carried_by.is_none()) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(moved > 300, "it went: {moved} ticks");
+    let at = started.expect("started once it stood");
+    assert!(at.within_xz(FxVec3::from_ints(700, 0, 600), Fx::from_int(24)) && !at.within_xz(start, Fx::from_int(300)), "started where it stopped: {at:?}");
+    let f = sim.unit(slowboy).unwrap();
+    let p = sim.units().find(|u| u.type_id == tank_type).unwrap();
+    assert!(p.is_complete() && p.carried_by.is_none() && p.factory.is_none(), "done and let go");
+    assert!(f.build.is_none() && f.factory_queue.is_empty() && f.build_hold.is_none());
+}
+
+/// Sent off with a unit on it half built, it goes at once: the unit waits on it, at its build piece,
+/// built no further, until it stops; then it is built on (its script told it goes on, its spray
+/// starting again) and let go there.
+#[test]
+fn sent_off_mid_build_its_unit_waits_on_it_until_it_stops() {
+    let mut sim = field();
+    let slowboy = put(&mut sim, "SLOWBOY", 300, 600);
+    let t = sim.unit_type(sim.unit(slowboy).unwrap()).clone();
+    produce(&mut sim, slowboy, "TANK");
+    let tank = sim.unit(slowboy).unwrap().build.expect("started, standing").target;
+    run(&mut sim, 20);
+    let done = sim.unit(tank).unwrap().build_progress;
+    assert!(done > Fx::ZERO && done < Fx::from_ratio(1, 2), "{done:?}");
+    go(&mut sim, slowboy, 700, 600);
+    assert_eq!(sim.unit(tank).unwrap().build_progress, done, "obeyed at once");
+    assert_eq!(sim.unit(slowboy).unwrap().build_hold, Some(BuildHold::Moving));
+    let start = sim.unit(slowboy).unwrap().pos;
+    let (mut moved, mut sprayed) = (0, false);
+    for _ in 0..30 * 30 {
+        sim.step(&[]);
+        let events = sim.take_events();
+        let (f, p) = (sim.unit(slowboy).unwrap(), sim.unit(tank).unwrap());
+        if p.carried_by.is_none() {
+            assert!(standing(&sim, slowboy), "let go standing");
+            break;
+        }
+        assert_eq!(p.pos, piece_world_position(f, &t, f.cob.as_ref(), t.build_piece.unwrap()), "on it, at its build piece");
+        if !standing(&sim, slowboy) {
+            moved += 1;
+            assert_eq!(p.build_progress, done, "built no further on the move");
+            assert_eq!(f.build.map(|j| j.target), Some(tank), "still its unit");
+        } else {
+            sprayed |= events.iter().any(|e| matches!(e, SimEvent::NanoSpray { builder, target } if *builder == slowboy && *target == tank));
+        }
+    }
+    assert!(moved > 300, "it went: {moved} ticks");
+    assert!(!sim.unit(slowboy).unwrap().pos.within_xz(start, Fx::from_int(300)), "on its way, and there");
+    assert!(sprayed, "taken up again once it stood");
+    let p = sim.unit(tank).unwrap();
+    assert!(p.is_complete() && p.carried_by.is_none() && p.factory.is_none(), "done and let go");
+}
+
+/// A unit finished on it as it is sent off is let go only once it stops, not on the way.
+#[test]
+fn a_unit_finished_as_it_is_sent_off_is_let_go_only_once_it_stops() {
+    let mut sim = field();
+    let slowboy = put(&mut sim, "SLOWBOY", 300, 600);
+    produce(&mut sim, slowboy, "TANK");
+    let tank = sim.unit(slowboy).unwrap().build.expect("started").target;
+    for _ in 0..30 * 4 {
+        if sim.unit(tank).unwrap().is_complete() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(tank).unwrap().is_complete() && sim.unit(tank).unwrap().carried_by == Some(slowboy), "finished, not let go yet");
+    go(&mut sim, slowboy, 700, 600);
+    let mut moved = 0;
+    for _ in 0..30 * 30 {
+        if sim.unit(tank).unwrap().carried_by.is_none() {
+            break;
+        }
+        moved += !standing(&sim, slowboy) as u32;
+        sim.step(&[]);
+    }
+    let (f, p) = (sim.unit(slowboy).unwrap(), sim.unit(tank).unwrap());
+    assert!(moved > 300, "carried along: {moved} ticks");
+    assert!(p.carried_by.is_none() && f.pos.within_xz(FxVec3::from_ints(700, 0, 600), Fx::from_int(24)), "let go where it stopped: {:?}", f.pos);
+    assert!(p.pos.x < f.pos.x - Fx::from_int(32), "behind it: {:?} {:?}", p.pos, f.pos);
+}
+
+/// One that walks builds nothing standing on the sea bed, and says so (once); walked out onto land,
+/// it builds there. A ship that builds standing builds on the water.
+#[test]
+fn one_that_walks_builds_nothing_on_the_sea_bed() {
+    let mut sim = field_with_sea();
+    let slowboy = put_down(&mut sim, "SLOWBOY", 1800, 600);
+    assert!(sim.in_water(sim.unit(slowboy).unwrap()), "on the sea bed");
+    let tank_type = sim.types.id("TANK").unwrap();
+    produce(&mut sim, slowboy, "TANK");
+    let mut said = sim.take_events().iter().filter(|e| matches!(e, SimEvent::OrderFailed { unit, reason } if *unit == slowboy && reason.contains("sea bed"))).count();
+    for _ in 0..60 {
+        sim.step(&[]);
+        said += sim.take_events().iter().filter(|e| matches!(e, SimEvent::OrderFailed { unit, .. } if *unit == slowboy)).count();
+    }
+    let f = sim.unit(slowboy).unwrap();
+    assert_eq!(said, 1, "said so once");
+    assert!(f.build.is_none() && f.factory_queue.front() == Some(&tank_type), "nothing started");
+    assert_eq!(f.build_hold, Some(BuildHold::SeaBed));
+    go(&mut sim, slowboy, 1000, 600);
+    let mut started = None;
+    for _ in 0..30 * 40 {
+        sim.step(&[]);
+        let f = sim.unit(slowboy).unwrap();
+        if f.build.is_some() && started.is_none() {
+            started = Some(f.pos);
+        }
+        if sim.units().any(|u| u.type_id == tank_type && u.is_complete() && u.carried_by.is_none()) {
+            break;
+        }
+    }
+    let at = started.expect("started on land");
+    assert!(!sim.in_water_at(sim.unit(slowboy).unwrap().type_id, at) && at.x < Fx::from_int(1100), "started on land: {at:?}");
+    assert!(sim.units().any(|u| u.type_id == tank_type && u.is_complete() && u.carried_by.is_none()), "built and let go there");
+    // A ship builds where it floats.
+    let barge = put_down(&mut sim, "BARGE", 1800, 1200);
+    produce(&mut sim, barge, "PLANE");
+    assert!(sim.unit(barge).unwrap().build.is_some(), "a ship builds on the water");
+    assert_eq!(sim.unit(barge).unwrap().build_hold, None);
+}
+
+/// One whose script readies it (`StartBuilding` raising its build stance once its bay is open, as
+/// Supreme Commander's Fatboy's does) starts a unit, and builds on it, only with the stance up:
+/// told to build, it waits the second its bay takes to open; sent off mid-build, its bay shut, it
+/// builds no further until it has stopped and opened it again; and it opens it again for the next
+/// unit.
+#[test]
+fn one_whose_script_readies_it_builds_only_with_its_stance_up() {
+    let mut sim = field();
+    let bayboy = put(&mut sim, "BAYBOY", 300, 600);
+    assert!(sim.unit(bayboy).unwrap().stance_is_scripted());
+    let tank_type = sim.types.id("TANK").unwrap();
+    sim.step(&[Command::Produce { player: 0, factory: bayboy, type_id: tank_type, count: 2 }]);
+    // (Ticks it waits readying, nothing started on it, nothing built: its stance raised by the
+    // script as the last of them ends, seen by its production the tick after, the scripts' turn
+    // coming after the factories'.)
+    let wait = |sim: &mut Sim, progress: Option<(UnitId, Fx)>| {
+        let mut ticks = 0;
+        while sim.unit(bayboy).unwrap().build_hold == Some(BuildHold::Readying) {
+            let f = sim.unit(bayboy).unwrap();
+            match progress {
+                Some((p, done)) => assert_eq!(sim.unit(p).unwrap().build_progress, done, "built no further readying"),
+                None => assert!(f.build.is_none(), "nothing started readying"),
+            }
+            ticks += 1;
+            assert!(ticks < 90, "ready in the end");
+            sim.step(&[]);
+        }
+        assert!(sim.unit(bayboy).unwrap().in_build_stance, "ready, its stance up");
+        ticks
+    };
+    let ready = wait(&mut sim, None);
+    assert!((28..=34).contains(&ready), "its bay a second opening: {ready} ticks");
+    sim.step(&[]);
+    let f = sim.unit(bayboy).unwrap();
+    assert!(f.in_build_stance && f.build_hold.is_none());
+    let tank = f.build.expect("started once its stance was up").target;
+    run(&mut sim, 20);
+    let done = sim.unit(tank).unwrap().build_progress;
+    assert!(done > Fx::ZERO && done < Fx::from_ratio(1, 2), "{done:?}");
+    // Sent off: its script told to stop, its stance dropped; built no further on the way.
+    go(&mut sim, bayboy, 500, 600);
+    let f = sim.unit(bayboy).unwrap();
+    assert!(f.build_hold == Some(BuildHold::Moving) && !f.in_build_stance, "its bay shut as it sets off");
+    let mut moved = 0;
+    while !standing(&sim, bayboy) || sim.unit(bayboy).unwrap().build_hold == Some(BuildHold::Moving) {
+        assert_eq!(sim.unit(tank).unwrap().build_progress, done, "built no further on the move");
+        moved += 1;
+        assert!(moved < 30 * 30, "there in the end");
+        sim.step(&[]);
+    }
+    assert!(moved > 150, "it went: {moved} ticks");
+    // Stopped: it opens its bay again first, the unit on it waiting; then built on, its spray on.
+    let ready = wait(&mut sim, Some((tank, done)));
+    assert!((28..=34).contains(&ready), "its bay opened again: {ready} ticks");
+    let sprayed = (0..5).any(|_| {
+        sim.step(&[]);
+        sim.take_events().iter().any(|e| matches!(e, SimEvent::NanoSpray { builder, target } if *builder == bayboy && *target == tank))
+    });
+    assert!(sprayed && sim.unit(tank).unwrap().build_progress > done, "taken up again, its stance up");
+    // Done and let go, its script told to stop; the next readies again before it starts.
+    let mut ticks = 0;
+    while sim.unit(tank).unwrap().carried_by.is_some() {
+        ticks += 1;
+        assert!(ticks < 30 * 5, "finished");
+        sim.step(&[]);
+    }
+    let next = |sim: &Sim| sim.units().find(|u| u.type_id == tank_type && u.id != tank).map(|u| u.id);
+    assert!(next(&sim).is_none() && !sim.unit(bayboy).unwrap().in_build_stance, "its stance dropped as it lets its unit go");
+    sim.step(&[]);
+    let ready = wait(&mut sim, None);
+    assert!((28..=34).contains(&ready), "its bay opened again for the next: {ready} ticks");
+    sim.step(&[]);
+    assert!(next(&sim).is_some_and(|p| sim.unit(bayboy).unwrap().build.is_some_and(|j| j.target == p)), "the next started once its stance was up");
+}
+
+/// One that builds standing, its player at the unit limit: its script told nothing over and over,
+/// its bay left shut, nothing started; with room again, it readies and starts its unit.
+#[test]
+fn one_that_builds_standing_waits_shut_at_the_unit_limit() {
+    let mut sim = field();
+    let bayboy = put(&mut sim, "BAYBOY", 300, 600);
+    let tank_type = sim.types.id("TANK").unwrap();
+    let have = sim.players[0].unit_count;
+    sim.unit_limit = have;
+    sim.step(&[Command::Produce { player: 0, factory: bayboy, type_id: tank_type, count: 1 }]);
+    for _ in 0..90 {
+        sim.step(&[]);
+        let f = sim.unit(bayboy).unwrap();
+        assert!(f.build.is_none() && f.build_hold.is_none() && !f.in_build_stance, "waits shut at the limit: {:?}", f.build_hold);
+    }
+    sim.unit_limit = have + 1;
+    let mut ticks = 0;
+    while sim.unit(bayboy).unwrap().build.is_none() {
+        ticks += 1;
+        assert!(ticks < 90, "started once there is room");
+        sim.step(&[]);
+    }
+    assert!(ticks >= 28, "readied first, its bay opened: {ticks} ticks");
+}
+
+/// One whose script drops its build stance by itself as it builds waits for the script to raise it
+/// again (not telling it `StartBuilding` again), its unit built no further meanwhile.
+#[test]
+fn one_whose_script_drops_its_stance_waits_for_it() {
+    let mut sim = field();
+    let dipboy = put(&mut sim, "DIPBOY", 300, 600);
+    produce(&mut sim, dipboy, "TANK");
+    let mut ticks = 0;
+    while sim.unit(dipboy).unwrap().build.is_none() {
+        ticks += 1;
+        assert!(ticks < 5, "started at once, its stance up as it is told");
+        sim.step(&[]);
+    }
+    let tank = sim.unit(dipboy).unwrap().build.unwrap().target;
+    // (Its progress tick by tick, and its hold, for two seconds.)
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        sim.step(&[]);
+        let f = sim.unit(dipboy).unwrap();
+        seen.push((sim.unit(tank).unwrap().build_progress, f.build_hold, f.in_build_stance));
+    }
+    let stalled: Vec<usize> = (1..seen.len()).filter(|&k| seen[k].0 == seen[k - 1].0 && seen[k].0 < Fx::ONE).collect();
+    assert!((28..=32).contains(&stalled.len()), "built no further for the second its stance was down: {} ticks", stalled.len());
+    assert!(stalled.windows(2).all(|w| w[1] == w[0] + 1), "in one stretch: {stalled:?}");
+    assert!(stalled.iter().all(|&k| seen[k].1 == Some(BuildHold::Readying)), "waiting for its stance meanwhile");
+    assert!(seen.last().unwrap().0 > seen[*stalled.last().unwrap()].0, "and built on once it was up again");
+}
+
+#[test]
+fn factories_that_build_standing_play_the_same_on_every_computer() {
+    let play = || {
+        let mut sim = field_with_sea();
+        let slowboy = put(&mut sim, "SLOWBOY", 400, 600);
+        let bayboy = put(&mut sim, "BAYBOY", 400, 1200);
+        for f in [slowboy, bayboy] {
+            produce(&mut sim, f, "TANK");
+            produce(&mut sim, f, "TANK");
+        }
+        run(&mut sim, 20);
+        go(&mut sim, slowboy, 1800, 900);
+        go(&mut sim, bayboy, 900, 1200);
+        (0..30 * 30).map(|k| {
+            if k == 30 * 20 {
+                go(&mut sim, slowboy, 600, 900);
+            }
             sim.step(&[]);
             sim.checksum()
         }).collect::<Vec<u64>>()

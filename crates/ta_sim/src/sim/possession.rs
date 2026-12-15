@@ -129,7 +129,8 @@ impl Sim {
                 0
             }
         };
-        let top = if input.throttle < 0 { ty.max_speed / 2 } else { ty.max_speed };
+        let full = super::speed::top_speed(unit, ty, world);
+        let top = if input.throttle < 0 { full / 2 } else { full };
         let target = top * input.throttle as i64 / DirectInput::FULL as i64 * cos(off).max(Fx::ZERO);
         unit.speed = Self::driven_speed(unit.speed, target, ty);
         // Straight on; else along what it met (the larger of its x and its z); else round it, the

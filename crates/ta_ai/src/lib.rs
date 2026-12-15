@@ -748,6 +748,8 @@ pub struct SkirmishAi {
     naval_tries: u8,
     /// Ships out on a strike, and when the last one set out.
     fleet: Vec<UnitId>,
+    /// Where each of our factories that build only standing is parked to build (`mobile.rs`).
+    factory_posts: Vec<mobile::FactoryPost>,
     last_fleet_attack: u64,
     /// What drove the fleet back last, and when (the next strike wants more than that).
     fleet_repelled: (i64, u64),
@@ -1315,6 +1317,7 @@ impl SkirmishAi {
             naval_checked: 0,
             naval_tries: 0,
             fleet: Vec::new(),
+            factory_posts: Vec::new(),
             last_fleet_attack: 0,
             fleet_repelled: (0, 0),
             fleet_anchor: None,
@@ -1523,17 +1526,18 @@ impl SkirmishAi {
                 s.yard_projects.push((u, f));
             }
             match i.role {
-                // (An experimental that builds, Forged Alliance's Fatboy: a factory on tracks,
-                // it fights with the army.)
+                // (An experimental that builds: a factory on tracks, it fights with the army. One
+                // that builds only standing, Forged Alliance's Fatboy, is parked to build instead:
+                // `mobile.rs`.)
                 Role::Builder if i.experimental => {
-                    if out_of_yard {
+                    if out_of_yard && !i.build_standing {
                         s.army.push(u);
                     }
                 }
-                // (A factory that moves fights with the army too, making units as it goes:
-                // `mobile.rs`.)
+                // (A factory that moves fights with the army too, making units as it goes; one that
+                // builds only standing is parked to build: `mobile.rs`.)
                 Role::Builder if i.mobile_factory => {
-                    if out_of_yard {
+                    if out_of_yard && !i.build_standing {
                         s.army.push(u);
                     }
                 }
@@ -2218,8 +2222,12 @@ impl SkirmishAi {
         }
         let points = [self.zone_point(sim, zone, radius), self.zone_point(sim, zone, radius + 90)];
         let r = fx(sim.types.get(type_id).radius.to_int() + 16);
+        // (A factory that walks and builds only standing is put up on dry land: in the sea it
+        // would build nothing.)
+        let dry = self.info[type_id].build_standing && self.info[type_id].kind == Locomotion::Ground;
         let ok = |site: FxVec3| {
-            plan.free(site, r)
+            (!dry || mobile::dry_round(sim, site, r))
+                && plan.free(site, r)
                 && !self.failed.iter().any(|(t, fp, _)| *t == type_id && fp.within_xz(site, fx(32)))
                 && self.threat.at(site) == 0
                 && !self.lost_spots.iter().any(|(p, t)| sim.tick < t + MINUTE && p.within_xz(site, fx(96)))

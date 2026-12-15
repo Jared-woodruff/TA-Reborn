@@ -304,6 +304,14 @@ pub struct UnitType {
     /// at heading 0 with its script's turns none, which `combat.rs`'s `fire` turns as the piece is
     /// turned. None for TA's units, whose shots leave at their targets.
     pub launch_directions: Vec<(usize, FxVec3)>,
+    /// A factory that moves that builds only standing (`BuildStanding=1`, Supreme Commander's):
+    /// its unit waits on it while it goes, and one that walks or drives builds nothing on the sea
+    /// bed (`sim/mobile_factory.rs`).
+    pub build_standing: bool,
+    /// Its speed's share on land and in the water (`LandSpeedMultiplier`, `WaterSpeedMultiplier`;
+    /// one, its whole speed, where none is given): `Sim::top_speed`.
+    pub land_speed: Fx,
+    pub water_speed: Fx,
     /// A big walker (see [`big_walker`]): it stands level whatever the ground under it, as
     /// TA's `Upright=1` units do ([`UnitType::level`]).
     pub big_walker: bool,
@@ -407,11 +415,13 @@ impl Shield {
 }
 
 /// A weapon toggle (`ta_data::ToggleDef`), compiled: each slot while it is on (none: the unit's
-/// own; `Some(None)`: empty; else that weapon), and whether one of those builds missiles.
+/// own; `Some(None)`: empty; else that weapon), whether one of those builds missiles, and its
+/// unit's speed's share while it is on (none: its whole speed; `Sim::top_speed`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Toggle {
     pub weapons: [Option<Option<usize>>; MAX_WEAPONS],
     pub stockpile: bool,
+    pub speed: Option<Fx>,
 }
 
 impl Toggle {
@@ -477,10 +487,10 @@ impl Abilities {
                 Some(name) => data.weapon_id(name).map(Some),
             });
             let stockpile = weapons.iter().flatten().flatten().any(|&w| data.weapons[w].stockpile);
-            Toggle { weapons, stockpile }
+            Toggle { weapons, stockpile, speed: t.speed.map(speed_share) }
         });
         Abilities {
-            toggle: toggle.filter(|t| t.weapons.iter().any(Option::is_some)),
+            toggle: toggle.filter(|t| t.weapons.iter().any(Option::is_some) || t.speed.is_some()),
             radar_jam: field_px(u.radar_jam),
             sonar_jam: field_px(u.sonar_jam),
             radar_field: field_px(u.radar_stealth_field),
@@ -490,6 +500,12 @@ impl Abilities {
             shield: Shield::of(u.shield.as_ref()),
         }
     }
+}
+
+/// A share of a unit's speed (`LandSpeedMultiplier`, `WaterSpeedMultiplier`, a toggle's
+/// `SpeedMultiplier`), held to 0..16 (a mod's outlandish number stays a speed).
+fn speed_share(share: f64) -> Fx {
+    Fx::from_f64(share.clamp(0.0, 16.0))
 }
 
 /// A jamming or stealth field's radius as the vision grid stamps it: whole pixels, as TA's jamming
@@ -922,6 +938,9 @@ impl UnitTypes {
                 mobile_factory,
                 build_piece,
                 launch_directions,
+                build_standing: mobile_factory && u.build_standing,
+                land_speed: u.land_speed.map_or(Fx::ONE, speed_share),
+                water_speed: u.water_speed.map_or(Fx::ONE, speed_share),
                 big_walker,
                 // (`HealTime` seconds, in ticks: at least one; none, or none given, no mending.)
                 heal_ticks: if u.heal_time > 0.0 { ((u.heal_time * TICKS_PER_SECOND as f64).round() as u64).max(1) } else { 0 },

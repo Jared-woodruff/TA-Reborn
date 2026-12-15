@@ -1012,13 +1012,14 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `effects/*.tdf`: effects of bursts (`kind`, `count`, `size`, `life`, `speed`, `direction`, `cone`, `color`, `endcolor` and the rest) | The mod's files | [How weapons look](#how-weapons-look-and-effects-of-a-mods-own) |
 | `SfxEffects`, `AdjacencyBeamColor`, `AdjacencyBeamThickness` | A unit | [How weapons look](#how-weapons-look-and-effects-of-a-mods-own) |
 | `minrange`, `paralyzetime`, `paralyzeradius`, `paralyzeonfire`, `paralyzeexempt` | A weapon | [Abilities](#abilities) |
-| `[TOGGLE]` | A unit | [Abilities](#abilities) |
+| `[TOGGLE]` (`Name`, `Weapon<n>`, `SpeedMultiplier`) | A unit | [Abilities](#abilities) |
 | `RadarStealthField`, `SonarStealthField`, `RemoteViewRadius`, `RemoteViewEnergy`, `RegenAuraRadius`, `RegenAuraRate`, `RegenAuraShare` | A unit, or an enhancement | [Abilities](#abilities) |
 | `ShieldHealth`, `ShieldRegen`, `ShieldRegenDelay`, `ShieldRechargeTime`, `ShieldRadius`, `ShieldHeight`, `ShieldEnergyUse` | A unit, or an enhancement | [Shields](#shields) |
 | `TransportSlots`; `TransportClass` | An aircraft; its passenger | [Logistics](#logistics) |
 | `CanTeleport`, `TeleportEnergy`, `TeleportTime` | A unit, or an enhancement | [Logistics](#logistics) |
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
-| `MobileFactory`, `BuildPiece` | A unit | [Logistics](#logistics) |
+| `MobileFactory`, `BuildPiece`, `BuildStanding` | A unit | [Logistics](#logistics) |
+| `LandSpeedMultiplier`, `WaterSpeedMultiplier` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
 | `[LAUNCHDIRECTIONS]` (`<piece>=<x> <y> <z>`) | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `IconType` (Spring's name) | A unit | [Strategic icons](#strategic-icons) |
@@ -1040,6 +1041,13 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   `FootprintX=0` or `FootprintZ=0`, or one that does not fly and gives a `MaxVelocity` with an
   explicit `Acceleration=0`, takes no ground: it stands where it was made ([upgrade
   modules](#buildings-that-build-their-own-upgrade-modules)).
+- **Speed by where it is.** `LandSpeedMultiplier=` and `WaterSpeedMultiplier=` (shares of its
+  `MaxVelocity`; none given, 1: its whole) set a unit's top speed on land and in the water: in the
+  water where there is water under it and its waterline is at or under the surface (a walker or a
+  vehicle on the sea bed, a hovercraft on the water, a ship always). The Supreme Commander
+  factions' Salem walks at half speed on land (`LandSpeedMultiplier=0.50`), their Megalith a
+  quarter faster on the sea bed (`WaterSpeedMultiplier=1.25`). A unit someone drives and a
+  formation's march go by it too. Aircraft fly at their own speed whatever these say.
 - A unit carries up to **eight weapons**, `Weapon1` to `Weapon8` (TA's own carry three at most).
   For each, the engine calls TA's script functions for the first three slots (`AimPrimary`,
   `AimFromPrimary`, `QueryPrimary`, `FirePrimary`, then `...Secondary` and `...Tertiary`), or the
@@ -2082,6 +2090,10 @@ unit's own there; an empty one (`Weapon1=;`, or `NONE`) fires nothing while it i
 - Its player switches it on and off: a button in both interfaces (named as `Name` says, in the
   modern interface's stance column, lit while it is on) and a key, Alt+T. The computer players
   switch it to whichever set does more to the enemies about.
+- `SpeedMultiplier=` (a share of its speed, 1 its whole) slows (or speeds) the unit while the
+  toggle is on, on top of its share on land or in the water: the Supreme Commander factions'
+  Usha-Ah goes at three quarters of its speed in its sniper mode (`SpeedMultiplier=0.75`). A
+  toggle may give a speed alone, with no weapons.
 - Give each slot the keys of the weapon that fires there (`BadTargetCategory<n>`,
   `OnlyTargetCategory<n>`): a slot's keys go with the slot, whatever fills it. Putting the toggle's
   weapons in slots of their own, the unit's emptied, keeps each weapon's keys its own.
@@ -2317,17 +2329,35 @@ paid as construction is paid, while it goes about its orders.
 - It makes units that move: a building in its queue is left out of it, and it is given no order to
   build one of its units in the field. It makes nothing while it upgrades or installs an
   enhancement.
+- **`BuildStanding=1`** (beside `MobileFactory=1`): it builds only standing still, as the Supreme
+  Commander factions' Fatboy, Atlantis, Tempest, CZAR and carriers do. It starts a unit, builds
+  on it and lets it go only while it stands; told to move mid-build, it goes at once, the unit
+  waiting on it, unfinished, until it stops again, and then it builds on. Its script is told
+  `StartBuilding` as it comes to stand with something to build, and `StopBuilding` as it sets off
+  or lets a unit go. A script with a `StartBuilding` readies it: the factory starts a unit, and
+  builds on it, only while the script holds `INBUILDSTANCE` up, as a TA factory waits for its
+  yard to open, so its bay can open before anything shows on it (set it once ready, drop it as
+  it shuts). One whose script has no `StartBuilding` builds as soon as it stands. One that walks
+  or drives builds nothing on the sea bed: there it tells its player it cannot build, as a
+  factory with no room does, and builds on once it is back on land. A ship builds on the water as
+  ever. Without the key it builds as it goes.
 - Its work in the field (helping what a unit it guards builds, mending, reclaiming, capturing) is
   done as any builder does it: the unit on it is built on as it goes there, waits while it works,
   and is built on again once the work is done.
 - Give it `IsAirBase=1` as well and it repairs the aircraft landed on it, as a carrier does.
 - The computer players make units with theirs, their best for the price that their stores and a
-  minute's income pay for, and it fights with their army.
+  minute's income pay for, and it fights with their army. One that builds standing is parked to
+  build instead, out of their army: one that walks or drives forward from their rally, towards the
+  enemy's base but out of the reach of the defences seen there, on dry land (as Supreme
+  Commander's own AI parks its Fatboy; they also put such a factory up on dry land only, and one
+  whose way is blocked builds where it stopped, out of the sea), a ship at their navy's post, an
+  aircraft at their rally.
 
 The information page (F1) shows each of them. The mod check tells slots on a unit that does not
 fly, a teleport's charge without `CanTeleport` and a teleport on a building, a `[DRONES]` giving none
-and a drone's unit nobody defines, a factory that moves standing or with no build power, and pieces
-these keys name that the model has not, and its report lists what the mod uses of them.
+and a drone's unit nobody defines, a factory that moves standing or with no build power,
+`BuildStanding` on a unit that is no factory that moves, and pieces these keys name that the model
+has not, and its report lists what the mod uses of them.
 
 #### What TA Reborn does not run
 
@@ -2547,7 +2577,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Weapons' looks and effects of a mod's own, adjacency beams | `crates/ta_data/src/weapon.rs` (`WeaponLook`), `crates/ta_data/src/effect.rs`, `apps/ta_game/src/effects_mods.rs`, `crates/ta_render/src/gpu_particles.rs` |
 | Strategic icons (`IconType`, icon types), a map's time of day, weather and world, their check | `crates/ta_data/src/icon.rs`, `crates/ta_data/src/map.rs` (`Atmosphere`), `crates/ta_data/src/validation/looks.rs`, `apps/ta_game/src/strategic.rs`, `crates/ta_render/src/shaders/icon.wgsl`, `apps/ta_game/src/minimap/marks.rs`, `apps/ta_game/src/effects_ambient.rs` (`map_weather`), `apps/ta_game/src/app.rs` (`time_of_day`) |
 | Shields | `crates/ta_data/src/shield.rs`, `crates/ta_sim/src/defs.rs` (`Shield`), `crates/ta_sim/src/sim/shield.rs`, `crates/ta_ai/src/shields.rs`, `crates/ta_render/src/shields.rs`, `apps/ta_game/src/shields.rs`, `apps/ta_game/src/hud/shield.rs` |
-| Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
+| Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `speed.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
 | Models' surfaces and clips (walks, deaths, buildings at work) | `crates/ta_formats/src/surface.rs`, `crates/ta_formats/src/anims.rs`, `apps/ta_game/src/scene/walk.rs`, `apps/ta_game/src/scene/work.rs`, `apps/ta_game/src/effects_remains.rs` |
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_report.rs` |

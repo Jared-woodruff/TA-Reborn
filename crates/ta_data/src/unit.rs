@@ -288,6 +288,15 @@ pub struct UnitDef {
     /// them: Supreme Commander's missiles off their rails and torpedoes out of their tubes. None
     /// of TA's, whose shots leave at their targets (or straight up, `vlaunch`).
     pub launch_directions: Vec<crate::LaunchDirectionDef>,
+    /// A factory that moves builds standing (`BuildStanding=1`, beside `MobileFactory`: Supreme
+    /// Commander's): it starts a unit, builds on it and lets it go only while it stands still, the
+    /// unit on it waiting while it goes; one that walks or drives builds nothing on the sea bed.
+    pub build_standing: bool,
+    /// Its speed's share on land and in the water (`LandSpeedMultiplier`, `WaterSpeedMultiplier`:
+    /// Supreme Commander's Salem at half speed on land, its Megalith a quarter faster on the sea
+    /// bed): none, its whole speed.
+    pub land_speed: Option<f64>,
+    pub water_speed: Option<f64>,
 }
 
 impl UnitDef {
@@ -479,6 +488,9 @@ impl UnitDef {
             mobile_factory: b("MobileFactory", false),
             build_piece: st("BuildPiece"),
             launch_directions: crate::LaunchDirectionDef::of_unit(s),
+            build_standing: b("BuildStanding", false),
+            land_speed: s.get_f64("LandSpeedMultiplier").filter(|v| v.is_finite()),
+            water_speed: s.get_f64("WaterSpeedMultiplier").filter(|v| v.is_finite()),
             name,
         })
     }
@@ -700,6 +712,10 @@ mod tests {
         let carrier = read("[UNITINFO]{UnitName=CARRIER; MobileFactory=1; BuildPiece=Deck; [DRONES]{ Unit=POD; Count=2; } }").unwrap();
         assert!(carrier.mobile_factory && carrier.build_piece == "Deck" && carrier.drones.len() == 1);
         assert!(!plain.mobile_factory && plain.build_piece.is_empty() && plain.drones.is_empty());
+        // One that builds standing; speed's shares on land and in the water; none on TA's.
+        let fatboy = read("[UNITINFO]{UnitName=FATBOY; MobileFactory=1; BuildStanding=1; LandSpeedMultiplier=0.5; WaterSpeedMultiplier=1.25;}").unwrap();
+        assert!(fatboy.build_standing && fatboy.land_speed == Some(0.5) && fatboy.water_speed == Some(1.25));
+        assert!(!plain.build_standing && plain.land_speed.is_none() && plain.water_speed.is_none());
     }
 
     /// TA's units spell the initial cloak `init_cloaked` (Core Contingency's mines).

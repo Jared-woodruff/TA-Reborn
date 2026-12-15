@@ -27,6 +27,7 @@ mod blockers;
 pub mod enhance;
 pub mod remote_view;
 mod repair_round;
+mod speed;
 pub mod shield;
 mod strafe;
 pub mod teleport;
@@ -5579,7 +5580,9 @@ impl Sim {
         // round). Behind it (Î¸ past a right angle), it comes round on a circle down to d / 4 at
         // the most (2 - sin Î¸ for sin Î¸). Units that turn standing also slow down by how far they
         // face from their way, and stop to turn round; the others keep way on.
-        let mut target_speed = if pivots { t.max_speed * cos(off).max(Fx::ZERO) } else { t.max_speed };
+        // (Its top speed where it is: on land or in the water, its toggle on or off, `sim/speed.rs`.)
+        let top = speed::top_speed(u, t, world);
+        let mut target_speed = if pivots { top * cos(off).max(Fx::ZERO) } else { top };
         let sin_off = if off.abs() >= QUARTER_TURN { Fx::from_int(2) - sin(off).abs() } else { sin(off).abs() };
         // (Ï‰Â·d over 2 sin Î¸ worked out only where it is the slower: no division going straight.)
         let round = omega * if target == waypoint { dist } else { to_target.length_xz() };
@@ -6573,6 +6576,11 @@ impl Sim {
                 mix(-35);
                 mix(kind as i64);
                 mix(work as i64);
+            }
+            // (A factory that builds standing holding its production, only where one does.)
+            if let Some(hold) = u.build_hold {
+                mix(-36);
+                mix(hold as i64);
             }
             mix(u.orders.len() as i64);
             for o in &u.orders { order(&mut mix, o); }

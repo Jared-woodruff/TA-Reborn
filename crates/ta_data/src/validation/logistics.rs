@@ -19,7 +19,8 @@ pub(super) struct LogisticsUses {
 impl Scan<'_> {
     /// A unit's logistics (`s`: its `[UNITINFO]`): slots on a unit that does not fly, a teleport's
     /// charge without `CanTeleport`, a teleport or a factory that moves on a building, a factory that
-    /// moves with no build power, a `[DRONES]` giving none; its drones' units (references).
+    /// moves with no build power, building standing (`BuildStanding`) on no factory that moves, a
+    /// `[DRONES]` giving none; its drones' units (references).
     pub(super) fn unit_logistics(&mut self, path: &str, s: &TdfSection, unit: &crate::UnitDef, refs: &mut Vec<Reference>) {
         let name = || Fill::name(&unit.name);
         let enhancements: Vec<&TdfSection> = s.sections.iter().find(|e| e.name.eq_ignore_ascii_case("ENHANCEMENTS")).map(|list| list.sections.iter().collect()).unwrap_or_default();
@@ -62,6 +63,9 @@ impl Scan<'_> {
         } else if unit.mobile_factory && unit.worker_time <= 0.0 {
             let words = enf("{unit} is a factory that moves (MobileFactory=1) but has no build power: it builds nothing.", [("unit", name())]);
             self.issue(Severity::Warning, "unit.mobile_factory", path, words, en("Give it a WorkerTime, and its units on its build menu."));
+        } else if unit.build_standing && !unit.mobile_factory {
+            let words = enf("{unit} builds only standing (BuildStanding=1) but is no factory that moves (MobileFactory=1): it changes nothing.", [("unit", name())]);
+            self.issue(Severity::Warning, "unit.mobile_factory", path, words, en("Leave BuildStanding out, or give it MobileFactory=1 beside it."));
         }
     }
 

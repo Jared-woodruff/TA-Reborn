@@ -325,7 +325,11 @@ pub const RECORD_VERSION: u32 = 49;
 /// Supreme Commander factions'); without the key, every shot leaves as before.
 /// 133: aircraft bank into their turns, as they are drawn: they banked out of them, their guns,
 /// bomb bays and slots (and so their shots, bombs and cargo) on the wrong side of a turn.
-pub const SIMULATION_VERSION: u32 = 133;
+/// 134: factories that move that build only standing (`BuildStanding`: Forged Alliance's) start,
+/// build on and let go of a unit only standing still, the unit on one waiting while it goes, and
+/// one that walks builds nothing on the sea bed; computer players park them to build; speed by
+/// layer and toggle (`LandSpeedMultiplier`, `WaterSpeedMultiplier`, a toggle's `SpeedMultiplier`).
+pub const SIMULATION_VERSION: u32 = 134;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

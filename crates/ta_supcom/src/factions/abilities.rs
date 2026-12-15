@@ -16,7 +16,8 @@
 //! - **Remote viewing** (`RemoteViewRadius`, `RemoteViewEnergy`): `Intel.RemoteViewingRadius` ×32, at
 //!   its upkeep (`MaintenanceConsumptionPerSecondEnergy`), where its script does not switch it off.
 //! - **Weapon toggles** (`[TOGGLE]`): the weapons its script's weapon toggle switches on, in slots
-//!   of their own after the unit's and its enhancements', those it switches off emptied.
+//!   of their own after the unit's and its enhancements', those it switches off emptied, and the
+//!   share of its speed it sets (`SpeedMultiplier`: the Usha-Ah's three quarters).
 //! - **What enhancements bring**: a jammer (`NewJammerRadius`, at the enhancement's upkeep), a
 //!   resource allocation system (`ProductionPerSecondMass`, `ProductionPerSecondEnergy`), a
 //!   regeneration aura (`Radius`, `RegenPerSecond` a share of each unit's most health a second,
@@ -194,12 +195,14 @@ pub fn categories(u: &UnitBlueprint) -> Vec<&'static str> {
 }
 
 /// A unit's weapon toggle as its file gives it: its name, the slots it empties (its own weapons its
-/// script switches off) and the weapons in slots of their own it fills.
+/// script switches off), the weapons in slots of their own it fills, and the share of its speed
+/// while it is on (none: its whole).
 #[derive(Clone, Debug)]
 pub struct Toggle<'a> {
     pub name: String,
     pub off: Vec<usize>,
     pub on: Vec<(usize, &'a WeaponBlueprint)>,
+    pub speed: Option<f64>,
 }
 
 /// A label's words: `SniperGun` "Sniper Gun", `AAGun` "AA Gun".
@@ -236,7 +239,7 @@ pub fn toggle<'a>(u: &'a UnitBlueprint, own: &Weapons<'a>, extra: &[&'a WeaponBl
         }
     }
     let first = on.first()?.1;
-    Some(Toggle { name: words_of(&first.label), off, on })
+    Some(Toggle { name: words_of(&first.label), off, on, speed: wt.speed.filter(|s| (s - 1.0).abs() > 1e-9) })
 }
 
 /// The weapons a toggle fills its slots with, in order.
@@ -253,6 +256,9 @@ pub fn toggle_section(u: &UnitBlueprint, toggle: &Toggle) -> (String, Vec<(Strin
     slots.sort();
     for (k, w) in slots {
         let _ = writeln!(s, "\t\tWeapon{}={w};", k + 1);
+    }
+    if let Some(speed) = toggle.speed {
+        let _ = writeln!(s, "\t\tSpeedMultiplier={};", number(speed));
     }
     s.push_str("\t\t}\n");
     let keys = toggle.on.iter().flat_map(|&(slot, w)| slot_keys(slot, w)).collect();
@@ -397,6 +403,19 @@ mod tests {
         let mut past = gun("");
         past.min_radius = 30.0;
         assert!(!weapon_keys(&u, &past, "X").contains("minrange"), "a minimum range past its range is none");
+    }
+
+    /// A toggle's section: the slots it empties and fills, and its unit's speed's share while it is
+    /// on (none where it keeps its whole).
+    #[test]
+    fn a_toggles_section() {
+        let u = UnitBlueprint { id: "TST0101".into(), weapons: vec![gun("")], ..Default::default() };
+        let toggle = Toggle { name: "Sniper Gun".into(), off: vec![0], on: vec![(1, &u.weapons[0])], speed: Some(0.75) };
+        let (section, _) = toggle_section(&u, &toggle);
+        for line in ["Name=Sniper Gun;", "Weapon1=;", "Weapon2=", "SpeedMultiplier=0.75;"] {
+            assert!(section.contains(line), "{line} in {section}");
+        }
+        assert!(!toggle_section(&u, &Toggle { speed: None, ..toggle.clone() }).0.contains("SpeedMultiplier"));
     }
 
     #[test]

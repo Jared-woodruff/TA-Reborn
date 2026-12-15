@@ -590,8 +590,7 @@ impl Sim {
                 let p = self.free_spot(u, want, &ours, &mut taken);
                 room_for += p.is_some() as usize;
                 let p = p.unwrap_or(u.pos);
-                let t = self.types.get(u.type_id);
-                walk = walk.max((u.pos.distance_xz(p) / t.max_speed.max(Fx::from_ratio(1, 8))).to_int());
+                walk = walk.max((u.pos.distance_xz(p) / self.top_speed(u).max(Fx::from_ratio(1, 8))).to_int());
                 p
             })
             .collect();
@@ -677,7 +676,7 @@ impl Sim {
                             m.still += 1;
                             m.out |= m.still >= STILL;
                         }
-                        let top = t.max_speed.max(Fx::from_ratio(1, 16));
+                        let top = self.top_speed(u).max(Fx::from_ratio(1, 16));
                         let start = top / (t.acceleration.max(Fx::from_ratio(1, 64)) * 2);
                         let need = (left / top + start).to_int() + 1;
                         if !m.out {

@@ -34,9 +34,17 @@
 //!
 //! The battle and its measures are `ta_ai::soak`'s (`ta-tools soak` plays the same for a mod's
 //! makers): this test sets it up from the variables above and prints what it says.
+//!
+//! Factories that build standing (`BuildStanding`: the Supreme Commander factions' Fatboy,
+//! Atlantis, Tempest, CZAR and carriers) are watched tick by tick ([`Standing`]): the units each
+//! kind made, and none started or built on while its factory moved, nor by one that walks on
+//! the sea bed.
+
+use std::collections::BTreeMap;
 
 use ta_ai::soak::{Battle, Setup};
 use ta_ai::{Difficulty, Persona};
+use ta_sim::{Fx, Locomotion, Sim, UnitId};
 
 /// Prints the AI's debug log.
 struct PrintLog;
@@ -105,6 +113,131 @@ fn setup() -> Setup {
     }
 }
 
+/// The factories that build standing in play, watched after every tick: the unit on each and how
+/// far built, whether it was moving as the tick began (its speed: one that moves holds its build,
+/// `Sim::stands_still`), and what they made.
+#[derive(Default)]
+struct Standing {
+    /// Each factory: moving as the tick ended, its build stance up, the unit on it and its progress
+    /// (what the factories' turn of the next tick goes by: the scripts run after it).
+    last: BTreeMap<UnitId, (bool, bool, Option<(UnitId, Fx)>)>,
+    /// Units made, by the factory's kind.
+    made: BTreeMap<String, u32>,
+    /// Factories seen, by kind.
+    seen: BTreeMap<String, u32>,
+    /// Units started, and built on, by a factory moving; built on by one that walks on the sea bed.
+    moving_starts: u32,
+    moving_work: u32,
+    seabed_work: u32,
+    /// Units started, and built on, by one whose script had its build stance down (its bay shut).
+    stanceless_starts: u32,
+    stanceless_work: u32,
+    /// Ticks a factory held a build on the move, on the sea bed, and readying (`Unit::build_hold`).
+    held_moving: u64,
+    held_seabed: u64,
+    held_readying: u64,
+}
+
+impl Standing {
+    fn watch(&mut self, sim: &Sim, tick: u64, out: &mut dyn FnMut(&str)) {
+        let mut now = BTreeMap::new();
+        for f in sim.units() {
+            let t = sim.unit_type(f);
+            if f.dead || !t.build_standing || !f.is_complete() {
+                continue;
+            }
+            if !self.last.contains_key(&f.id) {
+                *self.seen.entry(t.name.clone()).or_default() += 1;
+            }
+            let on = sim.units().find(|p| !p.dead && p.factory == Some(f.id) && p.carried_by == Some(f.id)).map(|p| (p.id, p.build_progress));
+            let (was_moving, was_stance, was_on) = self.last.get(&f.id).copied().unwrap_or((false, true, None));
+            // (One whose script raises its stance builds only with it up: `Unit::stance_is_scripted`.)
+            let stanceless = f.stance_is_scripted() && !was_stance;
+            let wet = t.locomotion == Locomotion::Ground && sim.in_water(f);
+            let at = |what: &str| format!("tick {tick} ({:.1} min): P{} {} {what} at {:?}", tick as f64 / 1800.0, f.owner, t.name, f.pos);
+            match (was_on, on) {
+                (_, Some((p, progress))) if was_on.is_none_or(|(q, _)| q != p) => {
+                    if was_moving {
+                        self.moving_starts += 1;
+                        out(&at(&format!("started {} on the move", sim.unit_type(sim.unit(p).unwrap()).name)));
+                    }
+                    if stanceless {
+                        self.stanceless_starts += 1;
+                        out(&at(&format!("started {} with its stance down", sim.unit_type(sim.unit(p).unwrap()).name)));
+                    }
+                    let _ = progress;
+                }
+                (Some((_, before)), Some((_, progress))) if progress > before => {
+                    if was_moving {
+                        self.moving_work += 1;
+                        if self.moving_work <= 5 {
+                            out(&at("built on the move"));
+                        }
+                    }
+                    if wet {
+                        self.seabed_work += 1;
+                        if self.seabed_work <= 5 {
+                            out(&at("built on the sea bed"));
+                        }
+                    }
+                    if stanceless {
+                        self.stanceless_work += 1;
+                        if self.stanceless_work <= 5 {
+                            out(&at("built on with its stance down"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some((p, _)) = was_on
+                && on.is_none_or(|(q, _)| q != p)
+                && sim.unit(p).is_some_and(|u| !u.dead && u.is_complete())
+            {
+                *self.made.entry(t.name.clone()).or_default() += 1;
+            }
+            // (With `TA_TEST_TRACE`, each one's state once a minute.)
+            if tick % 1800 == 0 && std::env::var("TA_TEST_TRACE").is_ok() {
+                out(&at(&format!("standing {}, told {:?}, queue {}, on it {:?}, hold {:?}", sim.stands_still(f), f.orders.front(), f.factory_queue.len(), on, f.build_hold)));
+            }
+            match f.build_hold {
+                Some(ta_sim::BuildHold::Moving) => self.held_moving += 1,
+                Some(ta_sim::BuildHold::SeaBed) => {
+                    // (Where, and what it is told, as it comes to stand on the sea bed, and each
+                    // minute it stays there.)
+                    if self.held_seabed % 1800 == 0 && std::env::var("TA_TEST_TRACE").is_ok() {
+                        let depth = sim.world.depth_at(f.pos.x, f.pos.z);
+                        out(&at(&format!("held on the sea bed ({:.0} px deep), told {:?}, queue {}, on it {:?}", depth.to_f32(), f.orders.front(), f.factory_queue.len(), on.map(|o| o.0))));
+                    }
+                    self.held_seabed += 1;
+                }
+                Some(ta_sim::BuildHold::Readying) => self.held_readying += 1,
+                None => {}
+            }
+            now.insert(f.id, (!f.speed.is_zero(), f.in_build_stance, on));
+        }
+        self.last = now;
+    }
+
+    fn report(&self, out: &mut dyn FnMut(&str)) {
+        if self.seen.is_empty() {
+            return;
+        }
+        let list = |m: &BTreeMap<String, u32>| m.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ");
+        out(&format!("Factories that build standing: {} seen; units made: {} ({} in all)", list(&self.seen), if self.made.is_empty() { "none".into() } else { list(&self.made) }, self.made.values().sum::<u32>()));
+        out(&format!(
+            "  started on the move {}, built on the move {}, built on the sea bed {}, started or built on with the stance down {}, {}; held moving {:.1} min, on the sea bed {:.1} min, readying {:.1} min (factory-minutes)",
+            self.moving_starts,
+            self.moving_work,
+            self.seabed_work,
+            self.stanceless_starts,
+            self.stanceless_work,
+            self.held_moving as f64 / 1800.0,
+            self.held_seabed as f64 / 1800.0,
+            self.held_readying as f64 / 1800.0
+        ));
+    }
+}
+
 #[test]
 fn ai_vs_ai_plays_a_game() {
     if std::env::var("TA_TEST_LOG").is_ok() && log::set_logger(&PrintLog).is_ok() {
@@ -135,8 +268,14 @@ fn ai_vs_ai_plays_a_game() {
     let players = setup.players;
     let mut print = |line: &str| println!("{line}");
     let mut battle = Battle::new(&mounted.vfs, setup, &mut print).unwrap_or_else(|e| panic!("{e}"));
-    while battle.tick(&mut print) {}
+    let mut standing = Standing::default();
+    while battle.tick(&mut print) {
+        standing.watch(battle.sim(), battle.now(), &mut print);
+    }
     let report = battle.finish(&mut print);
+    standing.report(&mut print);
+    assert_eq!((standing.moving_starts, standing.moving_work, standing.seabed_work), (0, 0, 0), "a factory that builds standing builds nothing on the move, nor on the sea bed walking");
+    assert_eq!((standing.stanceless_starts, standing.stanceless_work), (0, 0), "nor with its build stance down (its bay shut)");
     let built: Vec<u32> = report.players.iter().map(|p| p.finished).collect();
     assert_eq!(report.destroyed_twice, 0, "a unit must be destroyed once");
     assert_eq!(report.finished_twice, 0, "a unit must be finished once");

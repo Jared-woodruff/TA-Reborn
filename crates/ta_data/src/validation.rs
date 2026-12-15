@@ -2694,9 +2694,9 @@ mod tests {
 
     /// TA Reborn's logistics: slots on a unit that does not fly, a teleport's charge without
     /// `CanTeleport` (its own or an enhancement's), a teleport on a building, drones that are none,
-    /// a factory that moves standing or without build power, a drone's unit nobody defines and the
-    /// pieces its keys name that its model has not are told; what the mod uses of them is told with
-    /// how it plays.
+    /// a factory that moves standing or without build power, building standing on no factory that
+    /// moves, a drone's unit nobody defines and the pieces its keys name that its model has not are
+    /// told; what the mod uses of them is told with how it plays.
     #[test]
     fn logistics_that_do_nothing_are_told() {
         let f = Fixture::new(); f.valid("base");
@@ -2709,6 +2709,7 @@ mod tests {
         f.put("mod", "units/empty.fbi", b"[UNITINFO]{UnitName=EMPTY;ObjectName=example;Side=ARM;[DRONES]{Count=3;}}");
         f.put("mod", "units/carrier.fbi", b"[UNITINFO]{UnitName=CARRIER;ObjectName=example;Side=ARM;CanMove=1;MaxVelocity=1;MobileFactory=1;BuildPiece=Deck;}");
         f.put("mod", "units/yard.fbi", b"[UNITINFO]{UnitName=YARD;ObjectName=example;Side=ARM;Builder=1;WorkerTime=50;MobileFactory=1;}");
+        f.put("mod", "units/stander.fbi", b"[UNITINFO]{UnitName=STANDER;ObjectName=example;Side=ARM;CanMove=1;MaxVelocity=1;BuildStanding=1;}");
         let options = Options { target_layer: Some("mod".into()), ..Default::default() };
         let report = validate(&f.vfs(&["base", "mod"]), &options, |_| true);
         let text = report.to_text();
@@ -2723,7 +2724,8 @@ mod tests {
         assert!(report.issues.iter().any(|i| i.code == "reference.missing" && i.message.contains("NOSUCHDRONE") && i.message.contains("ACU drone")), "{text}");
         assert_eq!(codes("unit.drones").iter().map(|c| c.0).collect::<Vec<_>>(), ["units/empty.fbi"], "{text}");
         let mobile = codes("unit.mobile_factory");
-        assert!(mobile.len() == 2 && mobile.iter().any(|m| m.0 == "units/yard.fbi" && m.1.contains("never moves")) && mobile.iter().any(|m| m.0 == "units/carrier.fbi" && m.1.contains("no build power")), "{mobile:?}");
+        assert!(mobile.len() == 3 && mobile.iter().any(|m| m.0 == "units/yard.fbi" && m.1.contains("never moves")) && mobile.iter().any(|m| m.0 == "units/carrier.fbi" && m.1.contains("no build power")), "{mobile:?}");
+        assert!(mobile.iter().any(|m| m.0 == "units/stander.fbi" && m.1.contains("BuildStanding")), "{mobile:?}");
         let uses = report.engine.iter().find(|u| u.code == "engine.logistics").expect("told how it plays");
         assert!(uses.message.contains("Air transports with slots: 1; units that teleport: 2; units with drones: 2; factories that move: 1"), "{}", uses.message);
         assert_words(&report);

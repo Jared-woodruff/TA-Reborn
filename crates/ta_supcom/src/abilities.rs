@@ -3,7 +3,8 @@
 //!
 //! - **A weapon toggle** ([`WeaponToggle`]): the weapons its `OnScriptBitSet` switches on and off
 //!   for its weapon toggle's bit (`if bit == 1 then ... SetWeaponEnabledByLabel('<label>', true|false)`):
-//!   the sniper bot's long gun, the Cybran anti-air's and cruisers' ground guns.
+//!   the sniper bot's long gun, the Cybran anti-air's and cruisers' ground guns; and the share of its
+//!   speed it sets there (`SetSpeedMult(bp.Physics.LandSpeedMultiplier * 0.75)`: the sniper bot's).
 //! - **Stuns switched off at birth** ([`Scripted::stun_off`]): a weapon's class whose `OnCreate`
 //!   disables its stun buff (`self:DisableBuff('STUN')`), and the enhancements that switch it back on
 //!   ([`Scripted::stun_on`]: `GetWeaponByLabel('<label>')` and `ReEnableBuff('STUN')` in its branch of
@@ -15,15 +16,18 @@
 use crate::behaviour::{Token, block_end, calls, functions, is_name, table_end, tokens};
 
 /// A unit's weapon toggle as its script switches it: the weapons (labels as written) on and off
-/// while it is on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// while it is on, and the share of its speed it sets then (its numbers' product, the blueprint's
+/// own share by layer, `LandSpeedMultiplier` or `WaterSpeedMultiplier`, left to TA Reborn's keys of
+/// those; none where it sets none, or one of more than numbers and those).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeaponToggle {
     pub on: Vec<String>,
     pub off: Vec<String>,
+    pub speed: Option<f64>,
 }
 
 /// What a unit's script says of TA Reborn's abilities.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scripted {
     pub toggle: Option<WeaponToggle>,
     /// Weapons (labels) whose stun is off once the unit is made.
@@ -68,12 +72,44 @@ fn toggle(t: &[Token]) -> Option<WeaponToggle> {
                     None => {}
                 }
             }
+            out.speed = speed_share(t, k + 6, end).or(out.speed);
             k = end;
         } else {
             k += 1;
         }
     }
-    (!out.on.is_empty()).then_some(out)
+    (!out.on.is_empty() || out.speed.is_some()).then_some(out)
+}
+
+/// The share of its speed the last `SetSpeedMult(...)` in `t[from..to]` sets: the product of its
+/// numbers, a factor naming the blueprint's share by layer (`...LandSpeedMultiplier`,
+/// `...WaterSpeedMultiplier`) counted as one; none if there is none, or its argument is anything
+/// else.
+fn speed_share(t: &[Token], from: usize, to: usize) -> Option<f64> {
+    let at = (from..to.saturating_sub(1)).rev().find(|&k| is_name(&t[k], "SetSpeedMult") && t[k + 1] == Token::Mark('('))?;
+    let mut depth = 0;
+    let close = (at + 1..to).find(|&k| {
+        match t[k] {
+            Token::Mark('(') => depth += 1,
+            Token::Mark(')') => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    })?;
+    let mut share = 1.0;
+    for factor in t[at + 2..close].split(|tok| *tok == Token::Mark('*')) {
+        match factor {
+            [Token::Num(n)] => share *= n.parse::<f64>().ok()?,
+            [.., Token::Name(last)] if last == "LandSpeedMultiplier" || last == "WaterSpeedMultiplier" => {
+                // (A dotted path to the blueprint's own: `bp.Physics.LandSpeedMultiplier`.)
+                if !factor.iter().all(|tok| matches!(tok, Token::Name(_) | Token::Mark('.'))) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    (share.is_finite() && share > 0.0).then_some(share)
 }
 
 /// The weapons (labels) of the script's `Weapons` table whose class's `OnCreate` disables its stun.
@@ -178,11 +214,28 @@ Unit = Class(Base) {
 }
 "#;
         let s = scripted(script);
-        assert_eq!(s.toggle, Some(WeaponToggle { on: vec!["Long".into()], off: vec!["Gun".into()] }));
+        assert_eq!(s.toggle, Some(WeaponToggle { on: vec!["Long".into()], off: vec!["Gun".into()], speed: None }));
         assert!(s.stun_off("gun") && !s.stun_off("Long"));
         assert_eq!(s.stun_on("emp"), Some("Gun"));
         assert_eq!(s.stun_on("EmpRemove"), None);
         assert!(s.remote_view_off);
         assert_eq!(scripted("Unit = Class(Base) { OnCreate = function(self) end, }"), Scripted::default());
+    }
+
+    /// The share of its speed a toggle sets (the sniper bot's), the blueprint's own share by layer
+    /// left to TA Reborn's keys of it; none for an argument of anything else.
+    #[test]
+    fn the_speed_a_toggle_sets() {
+        let script = |call: &str| {
+            format!(
+                "Unit = Class(Base) {{ OnScriptBitSet = function(self, bit) if bit == 1 then local bp = self:GetBlueprint() {call} self:SetWeaponEnabledByLabel('Long', true) end end, }}"
+            )
+        };
+        let speed = |call: &str| scripted(&script(call)).toggle.and_then(|t| t.speed);
+        assert_eq!(speed("self:SetSpeedMult(bp.Physics.LandSpeedMultiplier * 0.75)"), Some(0.75));
+        assert_eq!(speed("self:SetSpeedMult(0.5 * 1.5)"), Some(0.75));
+        assert_eq!(speed(""), None, "none set");
+        assert_eq!(speed("self:SetSpeedMult(bp.Physics.LandSpeedMultiplier / 2)"), None, "not a product");
+        assert_eq!(speed("self:SetSpeedMult(self.Speed * 0.75)"), None, "something else");
     }
 }

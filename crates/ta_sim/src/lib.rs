@@ -46,5 +46,5 @@ pub use ta_data::AdjacencyAffect;
 pub use sim::enhance::Fit as EnhancementFit;
 pub use sim::{Command, Feature, Sim, SimStats};
 pub use unit::{DIRECT_CONTROL_TICKS, DirectInput, PULL_TICKS, with_inputs_before_course};
-pub use unit::{Adjacency, Boost, Drift, GameRules, Order, Player, PlayerSetup, PlayerStats, SelfJob, SelfWork, Sharing, StatSample, Strafe, Target, Unit, UnitId, WeaponState, piece_world_heading, piece_world_position, piece_world_turn};
+pub use unit::{Adjacency, Boost, BuildHold, Drift, GameRules, Order, Player, PlayerSetup, PlayerStats, SelfJob, SelfWork, Sharing, StatSample, Strafe, Target, Unit, UnitId, WeaponState, piece_world_heading, piece_world_position, piece_world_turn};
 pub use vision::{Seen, Vision};

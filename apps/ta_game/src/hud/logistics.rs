@@ -51,7 +51,9 @@ pub(crate) fn lines(sim: &Sim, ty: &UnitType, unit: Option<&Unit>) -> Vec<String
         None => ty.drones.clone(),
     };
     out.extend(drones.iter().map(|d| drone_line(sim, d)));
-    if ty.mobile_factory {
+    if ty.build_standing {
+        out.push(t("A factory that moves: builds its units on itself, standing still").to_string());
+    } else if ty.mobile_factory {
         out.push(t("A factory that moves: builds its units on itself as it goes").to_string());
     }
     out

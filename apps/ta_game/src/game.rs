@@ -5155,7 +5155,7 @@ pub(crate) fn enhancement_orders(sim: &Sim, units: &[UnitId], player: u8, type_i
 /// Why the simulation refused an order (`SimEvent::OrderFailed`), for the translations: shown
 /// through `t`.
 #[allow(dead_code)]
-const ORDER_FAILURES: [&str; 12] = [
+const ORDER_FAILURES: [&str; 13] = [
     ta_ui::i18n::n("cannot carry that"),
     ta_ui::i18n::n("out of reach"),
     ta_ui::i18n::n("no room to unload"),
@@ -5168,6 +5168,7 @@ const ORDER_FAILURES: [&str; 12] = [
     ta_ui::i18n::n("cannot upgrade into that"),
     ta_ui::i18n::n("no room to upgrade into that"),
     ta_ui::i18n::n("needs another enhancement first"),
+    ta_ui::i18n::n("cannot build on the sea bed"),
 ];
 
 /// TA's selections by category: the key's action and the category it selects.
