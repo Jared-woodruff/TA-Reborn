@@ -963,7 +963,8 @@ impl Effects {
     }
 
     /// Rain over the view, `dt` seconds' worth of GPU particles: streaks falling on the wind,
-    /// splashes on the water, and while it pours, lightning.
+    /// splashes on the water, and while it pours, lightning. The band is the map's: nothing
+    /// rains, splashes or strikes over the void beyond its edges.
     fn rain_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2) {
         self.draw_bolt(now);
         // The thunder that follows a strike.
@@ -989,6 +990,11 @@ impl Effects {
             return;
         }
         let (lo, hi) = (lo - Vec2::splat(100.0), hi + Vec2::splat(100.0));
+        let map = Vec2::new(sim.world.width as f32 * 16.0, sim.world.height as f32 * 16.0);
+        let (lo, hi) = (lo.max(Vec2::ZERO), hi.min(map));
+        if hi.x <= lo.x || hi.y <= lo.y {
+            return;
+        }
         let (centre, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
         let area = (half.x * half.y * 4.0).max(0.0) / 1.0e6;
         let sea = sim.world.sea_level.to_f32();
