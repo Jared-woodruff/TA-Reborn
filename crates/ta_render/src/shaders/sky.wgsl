@@ -115,7 +115,8 @@ fn beyond_void(dir: vec3<f32>, sky: vec3<f32>, under: vec3<f32>, footprint: f32)
     let sun_flat = frame.sun_dir.xz / max(length(frame.sun_dir.xz), 1e-3);
     let towards = void_fbm(q + sun_flat * (VOID_SCALE * 0.08), footprint);
     let lit = saturate(0.5 + (billows - towards) * 4.0);
-    let sun = frame.sun_color.rgb * frame.sun_dir.w * saturate(frame.sun_dir.y * 1.5 + 0.1);
+    let day = frame.sun_dir.w * saturate(frame.sun_dir.y * 1.5 + 0.1);
+    let sun = frame.sun_color.rgb * day;
     let skylight = mix(frame.fog.rgb, frame.sky_zenith.rgb, 0.5) + frame.night.rgb;
     let dark = frame.fog.rgb * 0.004 + vec3<f32>(0.0015, 0.0018, 0.0024);
     let tops = smoothstep(0.3, 0.95, density);
@@ -126,10 +127,11 @@ fn beyond_void(dir: vec3<f32>, sky: vec3<f32>, under: vec3<f32>, footprint: f32)
     // into the clouds, strongest under the map and fading out past its edges, so the sea of
     // clouds belongs to the world it lies under rather than to the sky alone.
     let near = 1.0 - smoothstep(0.0, 4000.0, void_outside(p));
-    c += frame.map_hue.rgb * frame.map_hue.w * (0.002 + 0.006 * lit) * tops * near;
-    // (A faint share across the whole sea and not just its tops: by night and under overcast
-    // the billows' lit faces are dim, and without it the pool read only where the sun was up.)
-    c += frame.map_hue.rgb * frame.map_hue.w * 0.0018 * near;
+    c += frame.map_hue.rgb * frame.map_hue.w * (0.004 + 0.012 * lit) * tops * near;
+    // (A share across the whole sea and not just its tops, and one that stands up by night: the
+    // sea's own colour is a few thousandths a channel, so a share of that size left the hue
+    // buried in it — with the sun up the tops carry the pool, with it down this carries it.)
+    c += frame.map_hue.rgb * frame.map_hue.w * mix(0.025, 0.004, day) * near;
     // On a lava world, a dull glow from below between the billows.
     if (frame.water_extra.y > 0.5) {
         c += vec3<f32>(0.02, 0.005, 0.0012) * (1.0 - smoothstep(0.2, 0.7, density));
