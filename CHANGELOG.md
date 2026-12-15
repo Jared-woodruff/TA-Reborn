@@ -48,6 +48,10 @@
   aircraft with the Commander.
 
 ### Fixed
+- Panning the battle camera now reaches the map's edges and corners at every zoom, as dragging the
+  minimap does: the hold that kept the view a margin in from the edges — and further in the more of
+  the map the view took in — is gone, so panning, zooming and the minimap agree on where the camera
+  may sit, and a pan no longer fights the camera. The zoom-out limit is as it was.
 - Supreme Commander: Forged Alliance's Fatboy fires only the guns that face its target (converter
   version 26: UPDATE on the Mods page). All four of its guns fired at anything, the two on the far
   side shooting across its own hull, and its shells burst on the unit on its bay; on dry land its
