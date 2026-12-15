@@ -7,9 +7,12 @@
 //!   the target's heading less the heading it rests at, and pitches its pitch bone about the axis
 //!   square to the way it rests (an x turn and a z turn, `cos` and `sin` of that heading made
 //!   numbers in the script: exact for guns resting ahead, behind or to a side, close for the
-//!   rest), less the pitch it rests at; the model is the mesh at rest, so a rear or side gun stands
-//!   as it should wherever no script turns it (wrecks, pictures). The muzzles of its racks take
-//!   turns, the rack kicking back along its barrel; twice the longest reload after its last aim, it
+//!   rest), less the pitch it rests at, and a second barrel or the racks slaved to it with it; the
+//!   model is the mesh at rest, so a rear or side gun stands as it should wherever no script turns
+//!   it (wrecks, pictures). The muzzles of its racks take turns, a rack kicking back along its
+//!   barrel once its last muzzle's shot is away; a missile drawn on its rail is hidden as it leaves and shown
+//!   again as the next is loaded; a missile launched upright from under the ground (a silo's)
+//!   leaves from straight above, at the ground; twice the longest reload after its last aim, it
 //!   turns back to rest. A weapon without a turret is always aimed.
 //! - **Builders** lift their build stance on `StartBuilding` (an engineer turning its build bones
 //!   to the work), and the spray leaves from their build effect bones in turn. Factories open on
@@ -126,6 +129,10 @@ pub struct Unpacking {
     /// What it plays as it starts to unpack and to pack up (sound names, `play-sound`: Forged
     /// Alliance's, `factions::sounds`), where it has them.
     pub sounds: (Option<String>, Option<String>),
+    /// Where the mesh's bones are once it is unpacked (each bone's place and turn in the model at
+    /// its animation's last frame: `anims::posed`; none given, at rest): where its muzzles are as
+    /// it fires.
+    pub posed: Vec<super::anims::Pose>,
 }
 
 impl Unpacking {
@@ -436,6 +443,35 @@ fn aimed_channels(plan: &Plan) -> Vec<(u32, usize)> {
         if let Some(p) = w.pitch_bone.as_deref().and_then(piece) {
             out.push((p, 3 + X_AXIS as usize));
             out.push((p, 3 + Z_AXIS as usize));
+            // (And the barrels pitched with it.)
+            for (d, _) in w.pitch_bone.as_deref().and_then(|b| plan.mesh.bone(b)).map(|pb| second_barrels(plan, w, pb)).unwrap_or_default() {
+                out.push((d, 3 + X_AXIS as usize));
+                out.push((d, 3 + Z_AXIS as usize));
+            }
+        }
+    }
+    out
+}
+
+/// The barrels a turret's pitch turns besides its pitch bone (`pitch_bone`, a bone of the mesh),
+/// each a piece and its bone: the second barrel of a turret aimed with two
+/// (`TurretDualManipulators`: each aimed at the target), else the racks slaved to it
+/// (`RackSlavedToTurret`: turned as it is), those apart from it (one under it turns with it, one
+/// over it would turn it twice). Forged Alliance's `weapon.lua` `SetupTurret`.
+fn second_barrels(plan: &Plan, w: &WeaponBlueprint, pitch_bone: usize) -> Vec<(u32, usize)> {
+    let named = |name: &str| -> Option<(u32, usize)> { plan.pieces.iter().position(|p| p.eq_ignore_ascii_case(name)).map(|i| i as u32).zip(plan.mesh.bone(name)) };
+    let apart = |b: usize| !super::launch::under(plan.mesh, b, pitch_bone) && !super::launch::under(plan.mesh, pitch_bone, b);
+    let mut out: Vec<(u32, usize)> = Vec::new();
+    if w.dual_manipulators {
+        out.extend(w.dual_pitch_bone.as_deref().and_then(named).filter(|&(_, b)| apart(b)));
+    } else if w.racks_slaved {
+        for r in &w.racks {
+            if let Some((p, b)) = named(&r.rack)
+                && apart(b)
+                && !out.iter().any(|o| o.0 == p)
+            {
+                out.push((p, b));
+            }
         }
     }
     out
@@ -463,6 +499,96 @@ pub fn rest_aim(mesh: &Mesh, bone: usize) -> RestAim {
         return RestAim { heading: 0, cos: ONE as i32, sin: 0, pitch: units(atan2(y, level)) };
     }
     RestAim { heading: units(atan2(x, z)), cos: (z / level * ONE).round() as i32, sin: (x / level * ONE).round() as i32, pitch: units(atan2(y, level)) }
+}
+
+/// A muzzle of a weapon: its piece, the rack it is on (a piece), and whether it is the missile
+/// drawn on its rail (`HideMuzzle`: Forged Alliance's `defaultweapons.lua` hides it just before
+/// its projectile is made, and shows it again as the next charges or once the weapon is idle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Muzzle {
+    pub piece: u32,
+    pub rack: Option<u32>,
+    pub hides: bool,
+}
+
+/// A weapon's muzzles in the order it fires them (rack by rack, each rack's in turn: Forged
+/// Alliance's), those that are pieces of the model (`pieces`: its bones' names); none of them, its
+/// turret's muzzle bone (`TurretBoneMuzzle`).
+pub fn muzzles(pieces: &[String], w: &WeaponBlueprint) -> Vec<Muzzle> {
+    let piece = |name: &str| -> Option<u32> { pieces.iter().position(|p| p.eq_ignore_ascii_case(name)).map(|i| i as u32) };
+    let mut out: Vec<Muzzle> = Vec::new();
+    for rack in &w.racks {
+        for m in &rack.muzzles {
+            if let Some(p) = piece(m) {
+                out.push(Muzzle { piece: p, rack: piece(&rack.rack), hides: rack.hide_muzzle });
+            }
+        }
+    }
+    if out.is_empty()
+        && let Some(p) = w.muzzle_bone.as_deref().and_then(piece)
+    {
+        out.push(Muzzle { piece: p, rack: None, hides: false });
+    }
+    out
+}
+
+/// A muzzle lifted out of the ground as its missile leaves upright ([`lifted`]): its piece's moves
+/// (16.16 pixels, x negated as scripts give it) as the shot leaves, and back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Lift {
+    base: [i32; 3],
+    lifted: [i32; 3],
+}
+
+impl Lift {
+    /// Its piece moved at once to `at` (`base` or `lifted`), on the axes the lift moves.
+    fn to(&self, f: &mut Function, piece: u32, at: [i32; 3]) {
+        for k in 0..3 {
+            if self.lifted[k] != self.base[k] {
+                f.push(at[k]).move_now(piece, k as u32);
+            }
+        }
+    }
+}
+
+/// Where a missile launched upright leaves a muzzle still under the ground as it fires (lower than
+/// the unit's foot at its unpacking's last frame, where its weapon unpacks, else at rest: a silo's
+/// missile lying in its shaft): straight above it, a pixel over the ground, the muzzle lifted
+/// there for the moment the shot leaves (Forged Alliance's silos lift their missiles out; TA's
+/// engine makes a shot where its muzzle is). A submarine's hatches lie under its waterline as they
+/// should: none lifted.
+fn lifted(plan: &Plan, w: &WeaponBlueprint, unpack: Option<&Unpacking>, piece: u32) -> Option<Lift> {
+    if !super::units::launched_upright(w) || plan.unit.motion == crate::unit::Motion::Sub {
+        return None;
+    }
+    let bone = plan.mesh.bone(plan.pieces.get(piece as usize)?)?;
+    let rest = super::anims::rest(plan.mesh);
+    let firing: &[super::anims::Pose] = unpack.map(|u| u.posed.as_slice()).filter(|p| p.len() == rest.len()).unwrap_or(&rest);
+    let height = firing[bone].0[1] * plan.pixels;
+    if height >= 0.0 {
+        return None;
+    }
+    // Up in the model, as a move of the piece: in its parent's frame, as the unpacking has turned it.
+    let up = [0.0, 1.0 - height, 0.0];
+    let local = match plan.mesh.bones[bone].parent {
+        Some(p) => super::anims::rotate(super::anims::conjugate(super::anims::multiply(firing[p].1, super::anims::conjugate(rest[p].1))), up),
+        None => up,
+    };
+    // From where the unpacking leaves it.
+    let base = unpack
+        .and_then(|u| {
+            let k = u.clip.pieces.iter().position(|&p| p == piece)?;
+            let last = u.clip.times.len().checked_sub(1)?;
+            Some(u.clip.keys.get(last * u.clip.pieces.len() + k)?.moved)
+        })
+        .unwrap_or([0; 3]);
+    let fixed = |v: f64| (v * 65536.0).round() as i32;
+    Some(Lift { base, lifted: [base[0] - fixed(local[0]), base[1] + fixed(local[1]), base[2] + fixed(local[2])] })
+}
+
+/// Each weapon slot's function showing the missile drawn on a muzzle again: `ShowMuzzle1`...
+fn show_function(slot: usize) -> String {
+    format!("ShowMuzzle{}", slot + 1)
 }
 
 /// Each weapon slot's restore, turning its turrets back to rest: `RestoreAfterDelay`, then
@@ -573,38 +699,18 @@ pub fn script(plan: &Plan) -> CobScript {
         packs[slot] = pack;
         let yaw = w.yaw_bone.as_deref().and_then(|b| piece(b).zip(bone(b)));
         let pitch = w.pitch_bone.as_deref().and_then(|b| piece(b).zip(bone(b)));
-        // Its muzzles in turn, each with the rack it is on.
-        let mut muzzles: Vec<(u32, Option<u32>)> = Vec::new();
-        for rack in &w.racks {
-            for m in &rack.muzzles {
-                if let Some(p) = piece(m) {
-                    muzzles.push((p, piece(&rack.rack)));
-                }
-            }
-        }
-        if muzzles.is_empty()
-            && let Some(p) = w.muzzle_bone.as_deref().and_then(piece)
-        {
-            muzzles.push((p, None));
-        }
-        // A missile leaving its tube upright from a muzzle resting under the ground (Forged
-        // Alliance's silo opens and lifts it; the Aeon's lies 100 px down) leaves from the
-        // silo's foot instead: it would go off in its tube.
-        if super::units::launched_upright(w) {
-            let rest = plan.mesh.rest_poses();
-            let height = |p: u32| plan.pieces.get(p as usize).and_then(|name| plan.mesh.bone(name)).map_or(0.0, |b| rest[b].0[1] as f64 * plan.pixels);
-            muzzles.retain(|&(p, _)| height(p) >= 0.0);
-            if muzzles.is_empty() {
-                muzzles.push((0, None));
-            }
-        }
-        let aim_from = yaw.map(|(p, _)| p).or(pitch.map(|(p, _)| p)).or(muzzles.first().map(|m| m.0)).unwrap_or(0);
+        // Its muzzles in turn ([`muzzles`]), and those lifted out of the ground as their missiles
+        // leave ([`lifted`]).
+        let muzzles = muzzles(&plan.pieces, w);
+        let lifts: Vec<Option<Lift>> = muzzles.iter().map(|m| lifted(plan, w, unpacking(slot), m.piece)).collect();
+        let aim_from = yaw.map(|(p, _)| p).or(pitch.map(|(p, _)| p)).or(muzzles.first().map(|m| m.piece)).unwrap_or(0);
         let next = asm.static_var();
 
         if w.turreted && (yaw.is_some() || pitch.is_some()) {
             let rest = yaw.map(|(_, b)| rest_aim(plan.mesh, b)).unwrap_or(RestAim { heading: 0, cos: ONE as i32, sin: 0, pitch: 0 });
             let barrel = pitch.map(|(_, b)| rest_aim(plan.mesh, b)).unwrap_or(rest);
             let (yaw_speed, pitch_speed) = (angle_speed(w.yaw_speed), angle_speed(w.pitch_speed));
+            let held = (super::units::launched_upright(w) && w.pitch.1 == 0.0).then(|| (w.pitch.0 * TURN / 360.0).round() as i32);
             let mut aim = Function::new(2);
             // (While it builds, a weapon turning the build's pieces declines to aim.)
             if let Some(b) = building
@@ -626,27 +732,51 @@ pub fn script(plan: &Plan) -> CobScript {
                 aim.push(yaw_speed).push_local(0).push(rest.heading).op(op::SUB).turn(y, Y_AXIS);
                 rests[slot].push((y, Y_AXIS, yaw_speed));
             }
-            if let Some((p, _)) = pitch {
-                // The pitch, signed (the engine hands 0..65535), less the barrel's own at rest.
+            // The barrels its pitch turns, each with the pitch it rests at: its pitch bone; the
+            // second barrel of a turret aimed with two (`TurretDualManipulators`: each aimed at the
+            // target, so turned by the aim's pitch less its own at rest); the racks slaved to it
+            // (`RackSlavedToTurret`: turned as it is). Forged Alliance's `weapon.lua` `SetupTurret`.
+            let mut barrels: Vec<(u32, i32)> = Vec::new();
+            if let Some((p, pb)) = pitch {
+                barrels.push((p, barrel.pitch));
+                for (d, db) in second_barrels(plan, w, pb) {
+                    barrels.push((d, if w.dual_manipulators { rest_aim(plan.mesh, db).pitch } else { barrel.pitch }));
+                }
+            }
+            if !barrels.is_empty() {
+                // The pitch, signed (the engine hands 0..65535); a launcher Forged Alliance holds
+                // at one pitch (no `TurretPitchRange`: the Torrent's missile tubes, 55 degrees up
+                // from where they rest) held there.
                 let q = aim.local();
-                let down = aim.label();
-                aim.push_local(1).pop_local(q);
-                aim.push_local(1).push(32767).op(op::SET_GREATER).jump_if_false(down);
-                aim.push_local(1).push(65536).op(op::SUB).pop_local(q);
-                aim.mark(down);
-                aim.push_local(q).push(barrel.pitch).op(op::SUB).pop_local(q);
-                // About x by -q cos, about z by -q sin (as the script gives a z turn: negated).
-                aim.push(pitch_speed).push_local(q).push(rest.cos).op(op::MUL).push(-(ONE as i32)).op(op::DIV).turn(p, X_AXIS);
-                rests[slot].push((p, X_AXIS, pitch_speed));
-                if rest.sin != 0 {
-                    aim.push(pitch_speed).push_local(q).push(rest.sin).op(op::MUL).push(-(ONE as i32)).op(op::DIV).turn(p, Z_AXIS);
-                    rests[slot].push((p, Z_AXIS, pitch_speed));
+                let d = aim.local();
+                match held {
+                    Some(h) => {
+                        aim.push(barrel.pitch + h).pop_local(q);
+                    }
+                    None => {
+                        let down = aim.label();
+                        aim.push_local(1).pop_local(q);
+                        aim.push_local(1).push(32767).op(op::SET_GREATER).jump_if_false(down);
+                        aim.push_local(1).push(65536).op(op::SUB).pop_local(q);
+                        aim.mark(down);
+                    }
+                }
+                for &(p, at_rest) in &barrels {
+                    // About x by -d cos, about z by -d sin (as the script gives a z turn: negated),
+                    // d the pitch less the barrel's own at rest.
+                    aim.push_local(q).push(at_rest).op(op::SUB).pop_local(d);
+                    aim.push(pitch_speed).push_local(d).push(rest.cos).op(op::MUL).push(-(ONE as i32)).op(op::DIV).turn(p, X_AXIS);
+                    rests[slot].push((p, X_AXIS, pitch_speed));
+                    if rest.sin != 0 {
+                        aim.push(pitch_speed).push_local(d).push(rest.sin).op(op::MUL).push(-(ONE as i32)).op(op::DIV).turn(p, Z_AXIS);
+                        rests[slot].push((p, Z_AXIS, pitch_speed));
+                    }
                 }
             }
             if let Some((y, _)) = yaw {
                 aim.wait_turn(y, Y_AXIS);
             }
-            if let Some((p, _)) = pitch {
+            for &(p, _) in &barrels {
                 aim.wait_turn(p, X_AXIS);
                 if rest.sin != 0 {
                     aim.wait_turn(p, Z_AXIS);
@@ -673,19 +803,34 @@ pub fn script(plan: &Plan) -> CobScript {
         // Query: the muzzle whose turn it is.
         let mut query = Function::new(1);
         let done = query.label();
-        query.push(muzzles.first().map_or(aim_from, |m| m.0) as i32).pop_local(0);
-        for (k, (m, _)) in muzzles.iter().enumerate().skip(1) {
+        query.push(muzzles.first().map_or(aim_from, |m| m.piece) as i32).pop_local(0);
+        for (k, m) in muzzles.iter().enumerate().skip(1) {
             let skip = query.label();
             query.push_static(next).push(k as i32).op(op::SET_EQUAL).jump_if_false(skip);
-            query.push(*m as i32).pop_local(0).jump(done);
+            query.push(m.piece as i32).pop_local(0).jump(done);
             query.mark(skip);
         }
         query.mark(done).ret(0);
         asm.define(&weapon_function("Query", slot), query);
 
-        // Fire: the rack of the muzzle that fired kicks back along its barrel and returns; the next
-        // muzzle's turn.
+        // Fire: the next muzzle's turn; the missile drawn on the muzzle that fired hidden as its shot
+        // leaves, and shown again as the next is loaded ([`show_function`]); a muzzle under the
+        // ground lifted out of it for the moment the shot leaves ([`Lift`]); then a tick on, the
+        // shot away (the engine makes it where a trial run of `Fire` up to its first wait leaves
+        // its muzzle), the muzzle back down, and the rack of the muzzle that fired, its last,
+        // kicking back along its barrel and returning (Forged Alliance's recoil follows the salvo).
         let mut fire = Function::new(0);
+        let fired = fire.local();
+        fire.push_static(next).pop_local(fired);
+        if muzzles.len() > 1 {
+            // next = (next + 1) % muzzles
+            let (wrap, on) = (fire.label(), fire.label());
+            fire.push_static(next).push(1).op(op::ADD).pop_static(next);
+            fire.push_static(next).push(muzzles.len() as i32).op(op::SET_LESS).jump_if_false(wrap);
+            fire.jump(on);
+            fire.mark(wrap).push(0).pop_static(next);
+            fire.mark(on);
+        }
         // (A launcher of counted missiles packs up after each launch, its timeout first, as
         // Forged Alliance's do: an aim before then keeps it unpacked.)
         if let Some(p) = &pack
@@ -693,42 +838,85 @@ pub fn script(plan: &Plan) -> CobScript {
         {
             fire.start_script(p.pack, 0);
         }
+        // (What is done for the muzzle that fired: with one alone, that one.)
+        let one = muzzles.len() <= 1;
+        let for_muzzle = |fire: &mut Function, k: usize, body: &mut dyn FnMut(&mut Function)| {
+            if one {
+                body(fire);
+            } else {
+                let skip = fire.label();
+                fire.push_local(fired).push(k as i32).op(op::SET_EQUAL).jump_if_false(skip);
+                body(fire);
+                fire.mark(skip);
+            }
+        };
+        for (k, lift) in lifts.iter().enumerate() {
+            if let Some(l) = lift {
+                for_muzzle(&mut fire, k, &mut |f| l.to(f, muzzles[k].piece, l.lifted));
+            }
+        }
+        if muzzles.iter().any(|m| m.hides) {
+            let (shots, show) = (asm.static_var(), asm.declare(&show_function(slot)));
+            fire.push_static(shots).push(1).op(op::ADD).pop_static(shots);
+            for (k, m) in muzzles.iter().enumerate().filter(|(_, m)| m.hides) {
+                for_muzzle(&mut fire, k, &mut |f| {
+                    f.hide(m.piece);
+                });
+            }
+            fire.push_local(fired).push_static(shots).start_script(show, 2);
+            // ShowMuzzle(muzzle, shot): as the next charges (its reload less Forged Alliance's
+            // `MuzzleChargeDelay` on), the missile is drawn again, unless the muzzle has fired
+            // again since (its own show to come).
+            let delay = ((super::units::firing(w).reload - w.muzzle_charge.max(0.0)) * 1000.0).round().max(34.0) as i32;
+            let mut again = Function::new(2);
+            let gone = again.label();
+            again.push(delay).op(op::SLEEP);
+            again.push_static(shots).push_local(1).op(op::SUB).push(muzzles.len() as i32).op(op::SET_LESS).jump_if_false(gone);
+            for (k, m) in muzzles.iter().enumerate().filter(|(_, m)| m.hides) {
+                if one {
+                    again.show(m.piece);
+                } else {
+                    let skip = again.label();
+                    again.push_local(0).push(k as i32).op(op::SET_EQUAL).jump_if_false(skip);
+                    again.show(m.piece);
+                    again.mark(skip);
+                }
+            }
+            again.mark(gone).ret(0);
+            asm.define(&show_function(slot), again);
+        }
         let kick = (w.rack_recoil.abs() * plan.pixels).min(8.0);
+        if kick > 0.1 || lifts.iter().any(Option::is_some) {
+            fire.push(1).op(op::SLEEP);
+        }
+        for (k, lift) in lifts.iter().enumerate() {
+            if let Some(l) = lift {
+                for_muzzle(&mut fire, k, &mut |f| l.to(f, muzzles[k].piece, l.base));
+            }
+        }
         if kick > 0.1 {
             let rest = pitch.or(yaw).map(|(_, b)| rest_aim(plan.mesh, b)).unwrap_or(RestAim { heading: 0, cos: ONE as i32, sin: 0, pitch: 0 });
-            let mut racks: Vec<u32> = muzzles.iter().filter_map(|m| m.1).collect();
+            let mut racks: Vec<u32> = muzzles.iter().filter_map(|m| m.rack).collect();
             racks.sort_unstable();
             racks.dedup();
-            // (The muzzle counter names the muzzle that fired: its rack is the one to kick. With a
-            // rack alone, that one.)
-            let kicks: Vec<(Option<usize>, u32)> = if racks.len() > 1 {
-                muzzles.iter().enumerate().filter_map(|(m, (_, r))| r.map(|r| (Some(m), r))).collect()
-            } else {
-                racks.iter().map(|&r| (None, r)).collect()
-            };
-            for (muzzle, rack) in &kicks {
-                let (muzzle, rack) = (*muzzle, rack);
+            // (A rack kicks once its last muzzle has fired: Forged Alliance's recoils after its salvo,
+            // every muzzle of it fired, the Triad's three barrels on one slide. With one muzzle
+            // alone, every shot.)
+            let kicks: Vec<(Option<usize>, u32)> = racks.iter().map(|&r| (muzzles.iter().rposition(|m| m.rack == Some(r)).filter(|_| muzzles.len() > 1), r)).collect();
+            for (muzzle, rack) in kicks {
                 let skip = fire.label();
-                if let Some(m) = muzzle {
-                    fire.push_static(next).push(m as i32).op(op::SET_EQUAL).jump_if_false(skip);
+                if let Some(k) = muzzle {
+                    fire.push_local(fired).push(k as i32).op(op::SET_EQUAL).jump_if_false(skip);
                 }
                 // Back along the barrel, in 16.16 pixels: x negated as scripts give it.
                 let back = |share: i32| -> i32 { (kick * 65536.0 * share as f64 / ONE).round() as i32 };
-                fire.push(back(rest.sin)).move_now(*rack, X_AXIS);
-                fire.push(-back(rest.cos)).move_now(*rack, Z_AXIS);
+                fire.push(back(rest.sin)).move_now(rack, X_AXIS);
+                fire.push(-back(rest.cos)).move_now(rack, Z_AXIS);
                 let speed = (kick * 65536.0 * 4.0).round() as i32;
-                fire.push(speed).push(0).move_to(*rack, X_AXIS);
-                fire.push(speed).push(0).move_to(*rack, Z_AXIS);
+                fire.push(speed).push(0).move_to(rack, X_AXIS);
+                fire.push(speed).push(0).move_to(rack, Z_AXIS);
                 fire.mark(skip);
             }
-        }
-        if muzzles.len() > 1 {
-            // next = (next + 1) % muzzles
-            let wrap = fire.label();
-            fire.push_static(next).push(1).op(op::ADD).pop_static(next);
-            fire.push_static(next).push(muzzles.len() as i32).op(op::SET_LESS).jump_if_false(wrap);
-            fire.ret(0);
-            fire.mark(wrap).push(0).pop_static(next);
         }
         fire.ret(0);
         asm.define(&weapon_function("Fire", slot), fire);
@@ -1136,7 +1324,7 @@ mod tests {
             yaw_bone: Some("Turret".into()),
             pitch_bone: Some("Turret_Barrel".into()),
             muzzle_bone: Some("Turret_Barrel".into()),
-            racks: vec![Rack { rack: "Turret_Barrel".into(), muzzles: vec!["Turret_Barrel".into()] }],
+            racks: vec![Rack { rack: "Turret_Barrel".into(), muzzles: vec!["Turret_Barrel".into()], hide_muzzle: false }],
             rack_recoil: -1.0,
             yaw_speed: 90.0,
             pitch_speed: 45.0,
@@ -1227,8 +1415,9 @@ mod tests {
         assert!(listing.contains("hide             1") && listing.contains("hide             2") && !listing.contains("hide             3"), "{listing}");
     }
 
-    /// Two racks of a barrel each: the rack of the muzzle that fired kicks back (the muzzle counter
-    /// names the muzzle, compared muzzle by muzzle), not the rack of the counter's number.
+    /// Two racks: the rack of the muzzle that fired kicks back (the muzzle counter names the
+    /// muzzle, compared muzzle by muzzle), not the rack of the counter's number, once its last
+    /// muzzle has fired (rack A's second, rack B's only one).
     #[test]
     fn the_rack_that_fired_kicks_back() {
         let still = [1.0, 0.0, 0.0, 0.0];
@@ -1242,15 +1431,133 @@ mod tests {
         let w = WeaponBlueprint {
             yaw_bone: Some("Turret".into()),
             pitch_bone: None,
-            racks: vec![Rack { rack: "RackA".into(), muzzles: vec!["MuzzleA1".into(), "MuzzleA2".into()] }, Rack { rack: "RackB".into(), muzzles: vec!["MuzzleB1".into()] }],
+            racks: vec![Rack { rack: "RackA".into(), muzzles: vec!["MuzzleA1".into(), "MuzzleA2".into()], hide_muzzle: false }, Rack { rack: "RackB".into(), muzzles: vec!["MuzzleB1".into()], hide_muzzle: false }],
             ..gun()
         };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
         let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces, weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
         let fire = listing.split("\nFirePrimary:\n").nth(1).unwrap().split("\n\n").next().unwrap();
-        // Muzzles 0 and 1 on rack A (piece 2), muzzle 2 on rack B (piece 5).
+        // Muzzles 0 and 1 on rack A (piece 2), muzzle 2 on rack B (piece 5): rack A once muzzle 1
+        // has fired, rack B once muzzle 2 has.
         let moves: Vec<&str> = fire.lines().filter(|l| l.contains("move-now")).map(|l| l.split_whitespace().nth(2).unwrap_or("")).collect();
-        assert_eq!(moves, ["2", "2", "2", "2", "5", "5"], "{fire}");
+        assert_eq!(moves, ["2", "2", "5", "5"], "{fire}");
+        let compared = |piece: &str| -> Option<String> {
+            let lines: Vec<&str> = fire.lines().collect();
+            let first = lines.iter().position(|l| l.contains("move-now") && l.split_whitespace().nth(2) == Some(piece))?;
+            // (The muzzle compared with the one that fired: pushed just before the test.)
+            let test = lines[..first].iter().rposition(|l| l.split_whitespace().nth(1) == Some("eq"))?;
+            lines[..test].iter().rev().find(|l| l.contains("push-const")).and_then(|l| l.split_whitespace().nth(2)).map(str::to_string)
+        };
+        assert_eq!((compared("2").as_deref(), compared("5").as_deref()), (Some("1"), Some("2")), "{fire}");
+        // The kick a tick after the shot has left (the engine makes it where a trial run of `Fire`
+        // up to its first wait leaves the muzzle: not down the barrel).
+        assert!(fire.find("sleep").is_some_and(|s| fire.find("move-now").is_some_and(|m| s < m)), "{fire}");
+    }
+
+    /// A turret aimed with two barrels (`TurretDualManipulators`) pitches the second with the
+    /// first; one whose racks are slaved to its pitch (`RackSlavedToTurret`) pitches them with it;
+    /// either back to rest with the turret. Neither: the pitch bone alone.
+    #[test]
+    fn a_second_barrel_and_the_slaved_racks_pitch_with_the_turret() {
+        let still = [1.0, 0.0, 0.0, 0.0];
+        let file = scm::tests::write(
+            &[("Hull", -1, [0.0; 3], still), ("Turret", 0, [0.0, 4.0, 0.0], still), ("BarrelL", 1, [2.0, 0.0, 0.0], still), ("BarrelR", 1, [-2.0, 0.0, 0.0], still), ("MuzzleL", 2, [0.0, 0.0, 3.0], still), ("MuzzleR", 3, [0.0, 0.0, 3.0], still)],
+            &[([0.0; 3], [0.0; 2], 0)],
+            &[[0, 0, 0]],
+        );
+        let mesh = scm::parse(&file).unwrap();
+        let unit = UnitBlueprint { id: "TWIN".into(), ..Default::default() };
+        let w = |dual: bool, slaved: bool| WeaponBlueprint {
+            dual_pitch_bone: dual.then(|| "BarrelR".into()),
+            dual_muzzle_bone: dual.then(|| "MuzzleR".into()),
+            dual_manipulators: dual,
+            racks_slaved: slaved,
+            yaw_bone: Some("Turret".into()),
+            pitch_bone: Some("BarrelL".into()),
+            muzzle_bone: Some("MuzzleL".into()),
+            racks: vec![Rack { rack: "BarrelL".into(), muzzles: vec!["MuzzleL".into()], hide_muzzle: false }, Rack { rack: "BarrelR".into(), muzzles: vec!["MuzzleR".into()], hide_muzzle: false }],
+            rack_recoil: 0.0,
+            ..gun()
+        };
+        let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
+        let turned = |w: &WeaponBlueprint, name: &str| -> Vec<(String, String)> {
+            let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
+            let body = listing.split(&format!("\n{name}:\n")).nth(1).unwrap().split("\n\n").next().unwrap().to_string();
+            let mut out: Vec<(String, String)> = body.lines().filter(|l| l.split_whitespace().nth(1) == Some("turn")).map(|l| (l.split_whitespace().nth(2).unwrap().to_string(), l.split_whitespace().nth(3).unwrap().to_string())).collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        // Pieces: Turret 1 (about y, 1), BarrelL 2 and BarrelR 3 (about x, 0).
+        let both = vec![("1".to_string(), "1".to_string()), ("2".into(), "0".into()), ("3".into(), "0".into())];
+        assert_eq!(turned(&w(true, false), "AimPrimary"), both, "the second barrel pitched with the first");
+        assert_eq!(turned(&w(false, true), "AimPrimary"), both, "the slaved rack pitched with the barrel");
+        assert_eq!(turned(&w(true, false), "RestoreAfterDelay"), both, "and back to rest");
+        assert_eq!(turned(&w(false, false), "AimPrimary"), both[..2].to_vec(), "neither: the pitch bone alone");
+    }
+
+    /// A missile drawn on its rail (`HideMuzzle`) is hidden as its shot leaves, and drawn again as
+    /// the next is loaded (its reload less its charge after the shot), unless it has fired again
+    /// since (then as the next after that is loaded): played in the game's own script engine.
+    #[test]
+    fn a_missile_drawn_on_its_rail_hides_as_it_leaves_and_shows_as_the_next_is_loaded() {
+        use ta_sim::cob::{CobHost, CobInstance, CobProgram, ThreadTag};
+        struct Host(i64);
+        impl CobHost for Host {
+            fn now_ms(&self) -> i64 {
+                self.0
+            }
+            fn random(&mut self, lo: i32, hi: i32) -> i32 {
+                (lo + hi) / 2
+            }
+            fn get_value(&mut self, _: &CobInstance, _: i32, _: [i32; 4]) -> i32 {
+                0
+            }
+            fn set_value(&mut self, _: i32, _: i32) {}
+            fn explode(&mut self, _: &CobInstance, _: usize, _: i32) {}
+            fn emit_sfx(&mut self, _: &CobInstance, _: usize, _: i32) {}
+        }
+        let still = [1.0, 0.0, 0.0, 0.0];
+        let file = scm::tests::write(
+            &[("Hull", -1, [0.0; 3], still), ("Rail", 0, [0.0, 5.0, 0.0], still), ("MissileA", 1, [1.0, 0.0, 0.0], still), ("MissileB", 1, [-1.0, 0.0, 0.0], still)],
+            &[([0.0; 3], [0.0; 2], 0)],
+            &[[0, 0, 0]],
+        );
+        let mesh = scm::parse(&file).unwrap();
+        let unit = UnitBlueprint { id: "VIPER".into(), ..Default::default() };
+        // Two seconds a salvo, half a second's charge: shown again 1.5 s after it leaves.
+        let w = WeaponBlueprint {
+            label: "MissileRack".into(),
+            category: "Missile".into(),
+            damage: 100.0,
+            rate_of_fire: 0.5,
+            muzzle_charge: 0.5,
+            racks: vec![Rack { rack: "Rail".into(), muzzles: vec!["MissileA".into(), "MissileB".into()], hide_muzzle: true }],
+            ..Default::default()
+        };
+        let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
+        let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() });
+        let program = std::sync::Arc::new(CobProgram::new(CobScript::parse(&s.to_bytes()).unwrap(), &pieces));
+        let mut cob = CobInstance::new(program);
+        let mut host = Host(0);
+        cob.start("Create", &[], ThreadTag::None);
+        // Fired at ticks 0 (A), 10 (B) and 20 (A again).
+        let mut seen: Vec<(bool, bool)> = Vec::new();
+        for tick in 0..120i64 {
+            if [0, 10, 20].contains(&tick) {
+                cob.start("FirePrimary", &[], ThreadTag::None);
+            }
+            host.0 = tick * 1000 / 30;
+            cob.run(&mut host);
+            cob.animate();
+            seen.push((cob.pieces[2].visible, cob.pieces[3].visible));
+        }
+        let back = |of: &dyn Fn(&(bool, bool)) -> bool, from: usize| seen.iter().skip(from).position(of).map(|k| k + from);
+        assert!(!seen[0].0 && seen[0].1, "A away, B on its rail: {seen:?}");
+        assert!(!seen[10].1, "B away");
+        assert_eq!(back(&|s| s.1, 10), Some(55), "B back 1.5 s after it left");
+        assert_eq!(back(&|s| s.0, 0), Some(65), "A back 1.5 s after it left again (not after its first shot)");
+        assert!(seen[65..].iter().all(|s| s.0 && s.1), "both on their rails since");
     }
 
     /// A commander whose gun turns its torso, the piece its build turns: while it builds, its aim
@@ -1275,9 +1582,11 @@ mod tests {
         assert!(!aim.contains("jump-if-false 0") && !aim.lines().take(4).any(|l| l.contains("push-static")), "{aim}");
     }
 
-    /// A stored missile leaving its tube upright from a muzzle resting under the ground (a silo's
-    /// tube, opened and lifted in Forged Alliance) leaves from the silo's foot, its root: it would
-    /// go off in its tube. One above the ground leaves from its muzzle.
+    /// A missile launched upright from a muzzle under the ground (a silo's, lying in its shaft:
+    /// opened and lifted in Forged Alliance) leaves from straight above it, a pixel over the
+    /// ground: its `Fire` lifts the muzzle there before its first wait (the engine makes the shot
+    /// where a trial run of `Fire` up to then leaves the muzzle), and puts it back after. One above
+    /// the ground leaves from where it is.
     #[test]
     fn a_silos_missile_leaves_from_above_the_ground() {
         let still = [1.0, 0.0, 0.0, 0.0];
@@ -1289,18 +1598,32 @@ mod tests {
             category: "Missile".into(),
             counted: true,
             nuke: Some(crate::unit::Nuke { inner_damage: 1.0, inner_radius: 1.0, outer_damage: 1.0, outer_radius: 1.0 }),
-            racks: vec![Rack { rack: muzzle.into(), muzzles: vec![muzzle.into()] }],
+            racks: vec![Rack { rack: muzzle.into(), muzzles: vec![muzzle.into()], hide_muzzle: false }],
             ..Default::default()
         };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
-        let query = |w: &WeaponBlueprint| {
+        let body = |w: &WeaponBlueprint, name: &str| -> String {
             let listing = ta_formats::cob::disassemble(&script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![w], factory: false, builder: false, pixels: 1.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: Vec::new(), states: Default::default() }));
-            listing.split("
-QueryPrimary:
-").nth(1).unwrap().lines().find(|l| l.contains("push-const")).unwrap().split_whitespace().last().unwrap().to_string()
+            listing.split(&format!("\n{name}:\n")).nth(1).unwrap().split("\n\n").next().unwrap().to_string()
         };
-        assert_eq!(query(&missile("Deep")), "0", "the deep muzzle: from the root");
+        let query = |w: &WeaponBlueprint| body(w, "QueryPrimary").lines().find(|l| l.contains("push-const")).unwrap().split_whitespace().last().unwrap().to_string();
+        assert_eq!(query(&missile("Deep")), "1", "the deep muzzle: from it, lifted");
         assert_eq!(query(&missile("High")), "2", "the high one: from it");
+        // The deep one lifted 41 px on y (to a pixel over the ground) before the wait, back after.
+        let fire = body(&missile("Deep"), "FirePrimary");
+        let lines: Vec<&str> = fire.lines().collect();
+        let sleep = lines.iter().position(|l| l.contains("sleep")).unwrap_or_else(|| panic!("a wait: {fire}"));
+        let moves: Vec<(usize, Vec<String>)> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains("move-now"))
+            .map(|(k, l)| (k, [l.split_whitespace().nth(2), l.split_whitespace().nth(3), lines[k - 1].split_whitespace().last()].iter().map(|s| s.unwrap_or("").to_string()).collect()))
+            .collect();
+        assert_eq!(moves.len(), 2, "{fire}");
+        assert!(moves[0].0 < sleep && sleep < moves[1].0, "{fire}");
+        assert_eq!(moves[0].1, ["1", "1", &(41 * 65536).to_string()], "{fire}");
+        assert_eq!(moves[1].1, ["1", "1", "0"], "{fire}");
+        assert!(!body(&missile("High"), "FirePrimary").contains("move-now"));
     }
 
     /// The test tank's script with `motions`, played in the game's own script engine (ta_sim's
@@ -1472,7 +1795,7 @@ QueryPrimary:
         let key = |x: i32| Key { moved: [0; 3], turned: [x, 0, 0] };
         let clip = Clip { name: "unpack".into(), seconds: 1.0, pieces: vec![1], times: vec![0.0, 0.5, 1.0], keys: vec![key(0), key(-4096), key(-8192)] };
         assert_eq!(kept_frames(&clip), [0, 2], "the middle key on the line between the others");
-        let unpacking = Unpacking { clip, repack_ms: 500, locks_motion: true, after_launch: false, sounds: (Some("FA_OPEN".into()), Some("FA_CLOSE".into())) };
+        let unpacking = Unpacking { clip, repack_ms: 500, locks_motion: true, after_launch: false, sounds: (Some("FA_OPEN".into()), Some("FA_CLOSE".into())), posed: Vec::new() };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
         let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: vec![Some(unpacking)], states: Default::default() });
         for name in ["AimPrimary", "UnpackWeapon1", "PackWeapon1", "TargetCleared", "RestoreAfterDelay", "StartMoving", "StopMoving"] {
@@ -1596,7 +1919,7 @@ QueryPrimary:
         // Pieces 1 (Turret: lifted 2 px, turned an eighth of a turn about y) and 3 (Exhaust).
         let key = |y: i32, yaw: i32| Key { moved: [0, y, 0], turned: [0, yaw, 0] };
         let clip = Clip { name: "unpack".into(), seconds: 1.0, pieces: vec![1, 3], times: vec![0.0, 1.0], keys: vec![key(0, 0), key(10 * px, 0), key(2 * px, 8192), key(20 * px, 0)] };
-        let unpacking = Unpacking { clip, repack_ms: 0, locks_motion: false, after_launch: false, sounds: (None, None) };
+        let unpacking = Unpacking { clip, repack_ms: 0, locks_motion: false, after_launch: false, sounds: (None, None), posed: Vec::new() };
         let pieces: Vec<String> = mesh.bones.iter().map(|b| b.name.clone()).collect();
         let s = script(&Plan { unit: &unit, mesh: &mesh, pieces: pieces.clone(), weapons: vec![&w], factory: false, builder: false, pixels: 2.0, enhancements: Vec::new(), motions: Motions::default(), switched: false, unpacks: vec![Some(unpacking)], states: Default::default() });
         let listing = ta_formats::cob::disassemble(&s);
@@ -1641,7 +1964,7 @@ QueryPrimary:
         use ta_formats::anims::{Clip, Key};
         let key = |x: i32, y: i32| Key { moved: [0, y, 0], turned: [x, 0, 0] };
         let clip = Clip { name: "unpack".into(), seconds: 1.0, pieces: vec![2, 5], times: vec![0.0, 1.0], keys: vec![key(0, 0), key(1, 10), key(100, 1000), key(200, 2000)] };
-        let up = Unpacking { clip, repack_ms: 0, locks_motion: false, after_launch: true, sounds: (None, None) };
+        let up = Unpacking { clip, repack_ms: 0, locks_motion: false, after_launch: true, sounds: (None, None), posed: Vec::new() };
         let kept = up.clone().leaving_out(&[5]).expect("the turret's left");
         assert_eq!((kept.clip.pieces.as_slice(), kept.clip.keys.as_slice()), (&[2u32][..], &[key(0, 0), key(100, 1000)][..]));
         assert!(kept.after_launch);

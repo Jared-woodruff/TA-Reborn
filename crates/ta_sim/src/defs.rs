@@ -299,6 +299,11 @@ pub struct UnitType {
     /// it builds at (`BuildPiece`; its first piece where none is given or its model has not that).
     pub mobile_factory: bool,
     pub build_piece: Option<usize>,
+    /// The ways shots leave the model pieces its file names them for (`[LAUNCHDIRECTIONS]`,
+    /// [`ta_data::LaunchDirectionDef`]): a piece and a unit vector in the unit's frame as it stands
+    /// at heading 0 with its script's turns none, which `combat.rs`'s `fire` turns as the piece is
+    /// turned. None for TA's units, whose shots leave at their targets.
+    pub launch_directions: Vec<(usize, FxVec3)>,
     /// A big walker (see [`big_walker`]): it stands level whatever the ground under it, as
     /// TA's `Upright=1` units do ([`UnitType::level`]).
     pub big_walker: bool,
@@ -659,7 +664,28 @@ pub fn big_walker(u: &UnitDef, model: &ModelDef, class: Option<&ta_data::MoveCla
     locomotion == Locomotion::Ground && walks && model.height >= Fx::from_int(BIG_WALKER_HEIGHT)
 }
 
+/// A unit's ways out for its shots ([`UnitType::launch_directions`]): each piece its file names
+/// (`[LAUNCHDIRECTIONS]`) found in its model, with its way in fixed point.
+pub(crate) fn launch_directions(u: &UnitDef, model: &ModelDef) -> Vec<(usize, FxVec3)> {
+    u.launch_directions
+        .iter()
+        .filter_map(|d| {
+            let Some(piece) = model.piece_index(&d.piece) else {
+                log::warn!("{}: its model has no piece {} for its launch direction", u.name, d.piece);
+                return None;
+            };
+            Some((piece, FxVec3::new(Fx::from_f64(d.direction[0]), Fx::from_f64(d.direction[1]), Fx::from_f64(d.direction[2]))))
+        })
+        .collect()
+}
+
 impl UnitType {
+    /// The way shots leave model piece `piece` (its [`UnitType::launch_directions`]), if its file
+    /// names one.
+    pub fn launch_direction(&self, piece: usize) -> Option<FxVec3> {
+        self.launch_directions.iter().find(|(p, _)| *p == piece).map(|(_, d)| *d)
+    }
+
     pub(crate) fn collision_radius(&self) -> Fx {
         self.radius.max(self.model.height.max(Fx::from_int(8)) / 2).max(Fx::from_int(8)) * 3 / 4
     }
@@ -820,6 +846,7 @@ impl UnitTypes {
             let build_piece = if mobile_factory { model.piece_index(&u.build_piece).or((!model.pieces.is_empty()).then_some(0)) } else { None };
             // (An air transport with slots carries a unit in each: `sim/transport.rs`.)
             let transport_slots = crate::sim::transport::compile_slots(u, &model, locomotion);
+            let launch_directions = launch_directions(u, &model);
             types.push(UnitType {
                 id,
                 name: u.name.clone(),
@@ -894,6 +921,7 @@ impl UnitTypes {
                 drones,
                 mobile_factory,
                 build_piece,
+                launch_directions,
                 big_walker,
                 // (`HealTime` seconds, in ticks: at least one; none, or none given, no mending.)
                 heal_ticks: if u.heal_time > 0.0 { ((u.heal_time * TICKS_PER_SECOND as f64).round() as u64).max(1) } else { 0 },

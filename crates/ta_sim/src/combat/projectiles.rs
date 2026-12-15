@@ -183,7 +183,14 @@ impl Sim {
                 p.vel.y -= self.gravity;
             } else if w.trajectory == Trajectory::Guided || w.torpedo && (w.def.tracks || w.def.guidance) {
                 if w.vlaunch && p.age < w.launch_ticks {
-                    p.vel = FxVec3::new(Fx::ZERO, w.speed_after(p.vel.y), Fx::ZERO);
+                    // Straight up as it climbs; one its unit sent out along a way of its own
+                    // (`[LAUNCHDIRECTIONS]`: off a tilted rail) climbs on along that way.
+                    p.vel = if p.vel.x.is_zero() && p.vel.z.is_zero() {
+                        FxVec3::new(Fx::ZERO, w.speed_after(p.vel.y), Fx::ZERO)
+                    } else {
+                        let speed = p.vel.length();
+                        p.vel.scale(w.speed_after(speed) / speed)
+                    };
                 } else {
                     let to = p.target_pos - p.pos;
                     // TA's `cruise` missiles launched upright (its strategic ones: the nukes, the

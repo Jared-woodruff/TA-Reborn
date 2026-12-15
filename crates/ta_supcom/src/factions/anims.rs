@@ -38,7 +38,7 @@ use crate::sca::Animation;
 use crate::scm::Mesh;
 
 /// A place and a turn (a unit quaternion, `[w, x, y, z]`).
-type Pose = ([f64; 3], [f64; 4]);
+pub type Pose = ([f64; 3], [f64; 4]);
 
 /// The least move (65,536ths of a pixel) or turn (angle units) a piece must make in some frame
 /// for the clip to move it.
@@ -241,8 +241,32 @@ pub fn close_loop(frames: &mut [Vec<Key>], times: &[f32], seconds: f32) {
     }
 }
 
+/// Each bone's place and turn in the model (mesh units) at the last frame of `anim` (as a weapon's
+/// unpacking leaves it), composed down the skeleton as [`anims`] composes a frame's (a bone the
+/// animation leaves alone keeps its place and turn at rest under its parent, the root goes where the
+/// animation takes it); with no animation, or one without frames, at rest.
+pub fn posed(mesh: &Mesh, anim: Option<&Animation>) -> Vec<Pose> {
+    let Some((anim, frame)) = anim.and_then(|a| Some((a, a.frames.last()?))) else { return rest(mesh) };
+    let mut world: Vec<Pose> = Vec::with_capacity(mesh.bones.len());
+    for bone in &mesh.bones {
+        let (place, turn) = match anim.bone(&bone.name).and_then(|a| frame.keys.get(a)) {
+            Some((p, q)) => (p.map(f64::from), normalized(q.map(f64::from))),
+            None => (bone.position.map(f64::from), normalized(bone.rotation.map(f64::from))),
+        };
+        world.push(match bone.parent {
+            None => (place, turn),
+            Some(p) => {
+                let (pp, pq) = world[p];
+                let moved = rotate(pq, place);
+                ([pp[0] + moved[0], pp[1] + moved[1], pp[2] + moved[2]], multiply(pq, turn))
+            }
+        });
+    }
+    world
+}
+
 /// Each bone's place and turn at rest, its parents' composed with its own.
-fn rest(mesh: &Mesh) -> Vec<Pose> {
+pub fn rest(mesh: &Mesh) -> Vec<Pose> {
     let mut out: Vec<Pose> = Vec::with_capacity(mesh.bones.len());
     for bone in &mesh.bones {
         let (place, turn) = (bone.position.map(f64::from), normalized(bone.rotation.map(f64::from)));
@@ -302,12 +326,12 @@ fn normalized(q: [f64; 4]) -> [f64; 4] {
     if n > 0.0 { q.map(|v| v / n) } else { [1.0, 0.0, 0.0, 0.0] }
 }
 
-fn conjugate(q: [f64; 4]) -> [f64; 4] {
+pub fn conjugate(q: [f64; 4]) -> [f64; 4] {
     [q[0], -q[1], -q[2], -q[3]]
 }
 
 /// The quaternion product `a b`.
-fn multiply(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+pub fn multiply(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     let [aw, ax, ay, az] = a;
     let [bw, bx, by, bz] = b;
     [
@@ -319,7 +343,7 @@ fn multiply(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 }
 
 /// `v` turned by the unit quaternion `q`.
-fn rotate(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+pub fn rotate(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
     let [w, x, y, z] = q;
     let c = [y * v[2] - z * v[1], z * v[0] - x * v[2], x * v[1] - y * v[0]];
     let cc = [y * c[2] - z * c[1], z * c[0] - x * c[2], x * c[1] - y * c[0]];

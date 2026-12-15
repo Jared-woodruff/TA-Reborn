@@ -318,7 +318,12 @@ pub const RECORD_VERSION: u32 = 49;
 /// 131: in a ceasefire (no rush) nobody fires on an enemy of their own accord, and computer
 /// players send no attack until it is over (their waves gather in its last 45 seconds and go
 /// in as it ends), answer no raids and launch no strikes, missiles or landings in it.
-pub const SIMULATION_VERSION: u32 = 131;
+/// 132: a unit's muzzles may send their shots off along ways of their own (`[LAUNCHDIRECTIONS]`,
+/// TA Reborn's key: a piece and the way it points at rest, turned as its script and the unit turn
+/// it): a missile launched upright off a tilted rail climbs along the rail, a homing shot out of a
+/// tube fixed to the hull leaves the way the tube points and comes round onto its target (the
+/// Supreme Commander factions'); without the key, every shot leaves as before.
+pub const SIMULATION_VERSION: u32 = 132;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

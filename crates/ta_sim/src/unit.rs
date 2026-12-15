@@ -1067,12 +1067,20 @@ pub fn piece_world_position(unit: &Unit, t: &UnitType, cob: Option<&CobInstance>
 /// turned by the unit's script, and by the hull's tilt on the ground: [`piece_world_position`]'s
 /// turns, without the offsets. (A hidden muzzle points as it is turned, drawn or not.)
 pub fn piece_world_direction(unit: &Unit, t: &UnitType, model_piece: usize) -> FxVec3 {
-    let mut direction = FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE);
+    piece_world_turn(unit, t, unit.cob.as_ref(), model_piece, FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE))
+}
+
+/// `direction`, a way in the unit's frame as it stands at heading 0 with its script's turns none
+/// (a piece's [`UnitType::launch_direction`]), turned as model piece `model_piece` and every piece
+/// it hangs from are turned by script `cob` (the unit's own, or a copy a function was tried on),
+/// and as the unit stands: [`piece_world_position`]'s turns, without the offsets.
+pub fn piece_world_turn(unit: &Unit, t: &UnitType, cob: Option<&CobInstance>, model_piece: usize, direction: FxVec3) -> FxVec3 {
+    let mut direction = direction;
     let mut current = Some(model_piece);
     for _ in 0..256 {
         let Some(index) = current else { break };
         let Some(piece) = t.model.pieces.get(index) else { break };
-        if let Some(animation) = unit.cob.as_ref().and_then(|script| t.model_to_cob.get(index).copied().flatten().and_then(|index| script.pieces.get(index))) {
+        if let Some(animation) = cob.and_then(|script| t.model_to_cob.get(index).copied().flatten().and_then(|index| script.pieces.get(index))) {
             direction = rotate_y(rotate_x(rotate_z(direction, animation.rotation[2].wrapping_neg()), animation.rotation[0]), animation.rotation[1]);
         }
         current = piece.parent;

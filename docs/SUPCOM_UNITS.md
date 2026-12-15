@@ -373,9 +373,10 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   their target from above; a nuke, without `tracks`, at the place it is sent (TA's nukes strike a
   place), a tactical missile homing on what it is sent at. A missile leaving its tube upright (an
   anti-nuke's too) leaves at 120 px a second at least, clear of the ground before it arms; where
-  its muzzle rests under the ground (FA's silos open and lift their missile: the Aeon's lies 100
-  px down), from the silo's foot. A submarine fires its missiles from under the water
-  (`firesubmersed`). A missile flies long enough to reach as far as its range (a nuke's, the whole
+  its muzzle still lies under the ground as it fires (once its weapon has unpacked: FA's silos
+  open and lift their missile, the Aeon's lying 100 px down), from straight above it at the
+  ground, the script lifting the muzzle there for the moment the missile leaves. A submarine fires
+  its missiles from under the water (`firesubmersed`), from its hatches as they are. A missile flies long enough to reach as far as its range (a nuke's, the whole
   map) half again, with its climb to speed; a nuke at TA's nukes' 350 pixels a second at least
   (FA's leave their silo at a crawl and speed up on the way, which a TA missile cannot).
 - **Tactical missiles not stored** (the missile trucks', the Flapjack's, the Viper's, the
@@ -388,7 +389,30 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   far (`trajectoryheight=1`, TA Reborn's: it tops out some two fifths as high and comes down at
   75° to 80°), homing on what it is sent at at half a turn a second (`turnrate=32768`: slower, sent
   at a target near its least range, one circled over it), at its projectile's speeds. (Sent off
-  straight at their targets, they left the raised launchers level and glided in low.)
+  straight at their targets, they left the raised launchers level and glided in low.) A missile
+  whose muzzle points more than 20° off straight up as it fires (unpacked, where its weapon
+  unpacks) climbs along it instead: the Viper's and the Evensong's tilted rails, a launcher raised
+  for its salvo (TA Reborn's `[LAUNCHDIRECTIONS]`, docs/MODDING.md: each such muzzle's way at
+  rest, which the engine turns as the script has turned it).
+- **Where shots leave, and which way:** every shot leaves the muzzle FA makes it at, in FA's
+  order (rack by rack, `ta_supcom::factions::script::muzzles`). A turret's barrel aimed at its
+  target sends its shot at it; a homing shot (a missile, a torpedo, an anti-air missile) out of a
+  tube no turret pitches leaves the way the tube points and comes round onto its target, as FA
+  sends every projectile off along its muzzle bone (`[LAUNCHDIRECTIONS]`, `factions::launch`: the
+  Monkeylord's torpedo and anti-air tubes on its back, the Megalith's, the battleships',
+  destroyers' and submarines' torpedo tubes: 106 muzzles of 31 units). A walker's torpedoes leave
+  their tubes so from the sea bed (FA fires them from there alone; TA Reborn's walkers fire them
+  from the shore too, at their target); the torpedo bombers drop theirs at their target as TA's
+  do; missile interceptors leave at their missiles, as ever. A missile drawn on its rail
+  (`HideMuzzle`: the Viper's, the Evensong's, the Flapjack's, the Ythisah's, the
+  Spearhead's and the Torrent's) is hidden as it leaves and drawn again as the next is
+  loaded (its reload less its `MuzzleChargeDelay` on). A turret aimed with two barrels
+  (`TurretDualManipulators`) pitches the second with the first, and one whose racks are slaved to
+  it (`RackSlavedToTurret`) pitches them with it. The Torrent holds its missile tubes 55° up
+  (`TurretPitch` with no `TurretPitchRange`). `cargo test --release -p ta_supcom --test
+  installed_muzzles -- --ignored --nocapture` fires every weapon of every unit and sets each shot
+  against FA's muzzle, posed from the `.scm` and the unpack (`TA_UNITS`, `TA_TEST_MOD`,
+  `TA_MUZZLE_JSON`).
 - **Missile defences** take what FA's take (TA's `interceptor` and `targetable` as classes,
   docs/FORMATS.md): strategic missiles (`STRATEGIC MISSILE` projectiles) `targetable=1`, the
   anti-nukes (`TargetRestrictOnlyAllow = 'STRATEGIC MISSILE'`) `interceptor=1`; tactical missiles
@@ -480,7 +504,10 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   to the target's heading less the heading it rests at, and pitches its pitch bone about the
   axis square to the way it rests (an x turn and a z turn: exact for guns resting ahead,
   behind or to a side, close for the rest; 71 of the 259 turrets rest turned), less the pitch it
-  rests at; muzzles take turns, racks kick back along their barrels. The first three weapons answer
+  rests at; muzzles take turns, a rack kicking back along its barrel a tick after the shot of its
+  last muzzle has left (the engine makes the shot where `Fire` leaves its muzzle up to its first
+  wait: kicked first, shots left from 8 px down the barrels; FA's rack recoils after its salvo,
+  the Triad's three barrels on one slide once). The first three weapons answer
   TA's functions (`AimPrimary`... `FireTertiary`), the fourth to the eighth the numbered ones
   (`AimWeapon4`... `FireWeapon8`). Each weapon's turrets turn
   back to rest twice the longest reload after its last aim, by a restore of its own that any
@@ -490,7 +517,7 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   build turns (a commander's torso) declines to aim while it builds, as TA's Commander's does,
   and leaves them to the build; factories open their yards and build on the bone their blueprint
   attaches units to. Fresh units hide what their enhancements show, and all under it. A rack
-  kicks back as the muzzle on it fires.
+  kicks back as the last muzzle on it fires, once its shot is away.
 - **Builds:** each builder's build lists matched against the units' categories. A commander
   builds its own tier (`BUILTBYCOMMANDER`), not what FA keeps from it until its engineering
   enhancements (`BUILTBYTIER2COMMANDER`, `BUILTBYTIER3COMMANDER`: the Cybran commander's

@@ -1020,6 +1020,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
 | `MobileFactory`, `BuildPiece` | A unit | [Logistics](#logistics) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
+| `[LAUNCHDIRECTIONS]` (`<piece>=<x> <y> <z>`) | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `IconType` (Spring's name) | A unit | [Strategic icons](#strategic-icons) |
 | `gamedata/icontypes.tdf`: icon types (`shape`, `size`) | The mod's files | [Strategic icons](#strategic-icons) |
 | `reborntime`, `rebornweather`, `rebornworld` | A map's OTA (`[GlobalHeader]`) | [A map's time of day, weather and world](#a-maps-time-of-day-weather-and-world) |
@@ -1098,7 +1099,36 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   `wait-for-move`): a fire function may move that piece into place before the shot leaves (as TA:
   Escalation's C.O.R.E. brings its launch points back into its pods), or kick it back, and the shot
   leaves from there. The query is asked first, so a fire function that switches barrels for the
-  next shot flashes the barrel the query named.
+  next shot flashes the barrel the query named. (A fire function that kicks its barrel back before
+  its first wait sends the shot off from down the barrel: kick it after a `sleep 1`.)
+- **Which way a shot leaves.** A shot sets off at its target (one launched upright, `vlaunch=1`,
+  straight up), whichever way its piece points. A unit's file may give a piece a way of its own:
+  `[LAUNCHDIRECTIONS]` inside its `[UNITINFO]`, a line a piece, `<piece>=<x> <y> <z>;`, the way the
+  piece points with the unit at heading 0 and none of its script's turns (before any unpacking), in
+  the unit's frame: x to the unit's left, y up, z ahead, of any length. Every shot of a weapon
+  leaving that piece (but a bomb) sets off along it, turned as the fire function has left the
+  piece and every piece it hangs from (an aim, an unpacking) and as the unit stands: one launched
+  upright climbs along it for its `weapontimer` instead of straight up, then turns over as ever; a
+  guided missile or a torpedo comes round onto its target from there at its `turnrate` (a torpedo
+  over the water falls into it first; one fired by a unit out of the water, a walker on the shore
+  or an aircraft, sets off at its target as ever); a shot that does not steer flies on along it, so give the
+  way only to pieces that point at what they fire at, or to shots that steer. A piece the model
+  does not have is left out, with a warning in the log. The Supreme Commander factions give it to
+  the missile rails off the vertical (the Viper's, the Evensong's, a missile truck's launcher raised
+  for its salvo) and to the tubes fixed to a hull that fire homing shots (the Monkeylord's and the
+  Megalith's torpedo and anti-air tubes, the ships' and submarines' torpedo tubes), as Forged
+  Alliance sends every projectile off along its muzzle:
+
+  ```
+  [UNITINFO]
+  	{
+  	...
+  	[LAUNCHDIRECTIONS]
+  		{
+  		Missile=0 0.5736 0.8192;
+  		}
+  	}
+  ```
 
 #### Sides of a mod's own
 
