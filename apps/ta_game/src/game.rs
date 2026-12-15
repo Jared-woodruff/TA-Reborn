@@ -4545,6 +4545,14 @@ impl Game {
         self.placement = Some(Placement::new(type_id));
     }
 
+    /// Sets off the shots fired at the last tick from their muzzles where this frame draws them,
+    /// `alpha` of the way through the tick, `time` game seconds in, the frame's effects stepped `dt`
+    /// seconds on (`Effects::set_off_shots`; before `Effects::update`).
+    pub fn launch_shots(&mut self, time: f32, alpha: f32, dt: f32) {
+        let Game { effects, scene, sim, .. } = self;
+        effects.set_off_shots(sim, time, dt, &mut |unit, piece| scene.drawn_muzzle(sim, unit, piece, alpha));
+    }
+
     /// Render instances for units, 3DO features and the placement ghost; also refreshes the
     /// feature sprites for the visible area and the 3D trees and rocks seen from `foliage`.
     /// (`view_min`..`view_max`: the view's footprint on everything up to `top` high.)

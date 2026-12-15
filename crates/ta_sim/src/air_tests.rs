@@ -1283,3 +1283,28 @@ fn a_guarding_gunship_strafes_by_its_ward_and_keeps_firing() {
     assert!(seen.travelled > 500 && seen.shots >= 80, "strafing and firing: {seen:?}");
     assert!(matches!(sim.unit(gunship).unwrap().orders.front(), Some(Order::Guard(w)) if *w == ward) && sim.unit(enemy).is_some());
 }
+
+/// Aircraft bank into their turns, as they are drawn: turning left (its heading growing towards
+/// its left, +x) a plane lowers its left side, so the guns, bays and slots on that side are
+/// lower (a roll lifts +x as it grows: the ground's tilt, `piece_world_position`).
+#[test]
+fn aircraft_bank_into_their_turns() {
+    let mut sim = airfield();
+    let plane = put(&mut sim, "GLIDER", 0, 300);
+    sim.unit_mut(plane).unwrap().fire_state = 0;
+    // Off to its left and a little ahead: it turns left round a wide circle.
+    sim.give_orders(plane, [Order::Move(FxVec3::from_ints(700, 60, 400))]);
+    let mut banked = 0;
+    for _ in 0..150 {
+        let before = sim.unit(plane).unwrap().heading;
+        sim.step(&[]);
+        let u = sim.unit(plane).unwrap();
+        if crate::fixed::wrap_angle(u.heading - before) > 0 && u.roll != 0 {
+            assert!(u.roll < 0, "turning left, its left side lowered: roll {}", u.roll);
+            let left = crate::fixed::rotate_z(FxVec3::new(Fx::from_int(16), Fx::ZERO, Fx::ZERO), u.roll);
+            assert!(left.y < Fx::ZERO, "its left side the lower: {left:?}");
+            banked += 1;
+        }
+    }
+    assert!(banked > 10, "it banked turning left: {banked} ticks");
+}

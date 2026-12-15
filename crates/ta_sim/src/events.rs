@@ -25,8 +25,11 @@ pub enum SimEvent {
     /// An order could not be carried out (e.g. build site blocked).
     OrderFailed { unit: UnitId, reason: &'static str },
     /// (`burst_start`: the first shot of its burst, for the sound a burst plays once,
-    /// `soundtrigger`: display only, never read by the simulation.)
-    WeaponFired { unit: UnitId, weapon: usize, pos: FxVec3, target: FxVec3, burst_start: bool },
+    /// `soundtrigger`; `piece`: the model piece the shot left from, `pos` where it was (none: from
+    /// the unit's middle, its script naming none); `projectile`: the id of the shot it made. All
+    /// display only, never read by the simulation: the game draws the shot and its flash from the
+    /// piece where it draws it, the unit posed for the eye as the simulation never has it.)
+    WeaponFired { unit: UnitId, weapon: usize, pos: FxVec3, target: FxVec3, burst_start: bool, piece: Option<usize>, projectile: u32 },
     /// A projectile or death explosion went off; `when`: how far through the tick (0 to 1) a
     /// projectile met what it hit (0 for the others), so the client can set it off as the
     /// projectile it draws gets there; `player`: whose weapon or unit it was (none for a staged

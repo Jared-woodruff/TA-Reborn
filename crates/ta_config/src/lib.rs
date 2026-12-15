@@ -323,7 +323,9 @@ pub const RECORD_VERSION: u32 = 49;
 /// it): a missile launched upright off a tilted rail climbs along the rail, a homing shot out of a
 /// tube fixed to the hull leaves the way the tube points and comes round onto its target (the
 /// Supreme Commander factions'); without the key, every shot leaves as before.
-pub const SIMULATION_VERSION: u32 = 132;
+/// 133: aircraft bank into their turns, as they are drawn: they banked out of them, their guns,
+/// bomb bays and slots (and so their shots, bombs and cargo) on the wrong side of a turn.
+pub const SIMULATION_VERSION: u32 = 133;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

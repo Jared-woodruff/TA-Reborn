@@ -744,6 +744,13 @@ pub struct Scene {
     /// The ground levelled under the buildings put down since the renderer last took them (see
     /// [`ground_pad`], [`Scene::take_pads`]).
     pads: Vec<ta_render::GroundPad>,
+    /// What [`Scene::drawn_muzzle`] posed a unit in last, and which unit, at which tick and
+    /// `alpha` (its other shots of the frame read the same pose).
+    muzzle_pieces: Vec<Mat4>,
+    muzzle_posed: Option<(UnitId, u64, u32)>,
+    /// Tests: hidden pieces drawn posed, not blanked (where a hidden muzzle is drawn).
+    #[cfg(test)]
+    keep_hidden: bool,
 }
 
 /// Builds the model texture library from `textures/*.gaf`: the textures the models paint with
@@ -815,44 +822,7 @@ impl Scene {
             // (A model with a surface of its own: ta_formats::surface.)
             let surface = parsed.as_ref().map_or(ModelSurface::None, |m| surface_for(load, &object, m));
             if let Some(m) = &parsed {
-                self.bounds.insert(t.id, std::sync::Arc::new(PieceBounds::of(m)));
-                self.walk.add_model(t, m);
-                // Its clips (a mod's model's own movements: ta_formats::anims): a walk, played in
-                // place of its script's, and deaths.
-                if let Some(anims) = model_anims(load, &object, m) {
-                    if t.locomotion == Locomotion::Ground
-                        && let Some(walk) = anims.clip("walk")
-                    {
-                        self.walk.add_walk_clip(t, walk.clone());
-                    }
-                    let deaths: Vec<_> = anims.deaths().filter(|c| !c.times.is_empty()).cloned().collect();
-                    if !deaths.is_empty() {
-                        self.deaths.insert(t.id, std::sync::Arc::new(deaths));
-                    }
-                    if let Some(clips) = work::Clips::of(&anims) {
-                        self.work.insert(t.id, std::sync::Arc::new(clips));
-                    }
-                }
-                if t.locomotion == Locomotion::Ground {
-                    // (The walkers' feet, for their prints: what their scripts hide once they
-                    // are built, a second body for an upgrade, a gun until it fires, is none.)
-                    let feet = if feet::walks(t) { feet::measure(m, &feet::hidden_when_built(t)) } else { Vec::new() };
-                    if t.big_walker && !t.def.upright {
-                        let legs = footing::legs(m);
-                        log::debug!(
-                            "{}: stands level, {} feet brought to the ground ({:?})",
-                            t.name,
-                            legs.len(),
-                            legs.iter().filter_map(|l| m.pieces.get(l.foot()).map(|p| p.name.as_str())).collect::<Vec<_>>()
-                        );
-                        if !legs.is_empty() {
-                            self.footing.insert(t.id, std::sync::Arc::new(legs));
-                        }
-                    }
-                    if !feet.is_empty() {
-                        self.feet.insert(t.id, std::sync::Arc::new(feet));
-                    }
-                }
+                self.read_model(t, &object, m, load);
             }
             let ids = parsed.map(|m| {
                 let (own, enemy) = match &surface {
@@ -882,6 +852,50 @@ impl Scene {
             });
             self.models.insert(t.id, ids.map(|ids| ids.0));
             self.enemy_models.insert(t.id, ids.map(|ids| ids.1));
+        }
+    }
+
+    /// What the scene keeps of a unit type's model (`object`) to pose it by, beside what the
+    /// renderer draws: its pieces' bounds, its gaits, its clips (a walk, deaths, its work) and a
+    /// big walker's legs and feet.
+    fn read_model(&mut self, t: &UnitType, object: &str, m: &ta_formats::model3do::Model3do, load: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        self.bounds.insert(t.id, std::sync::Arc::new(PieceBounds::of(m)));
+        self.walk.add_model(t, m);
+        // Its clips (a mod's model's own movements: ta_formats::anims): a walk, played in
+        // place of its script's, and deaths.
+        if let Some(anims) = model_anims(load, object, m) {
+            if t.locomotion == Locomotion::Ground
+                && let Some(walk) = anims.clip("walk")
+            {
+                self.walk.add_walk_clip(t, walk.clone());
+            }
+            let deaths: Vec<_> = anims.deaths().filter(|c| !c.times.is_empty()).cloned().collect();
+            if !deaths.is_empty() {
+                self.deaths.insert(t.id, std::sync::Arc::new(deaths));
+            }
+            if let Some(clips) = work::Clips::of(&anims) {
+                self.work.insert(t.id, std::sync::Arc::new(clips));
+            }
+        }
+        if t.locomotion == Locomotion::Ground {
+            // (The walkers' feet, for their prints: what their scripts hide once they
+            // are built, a second body for an upgrade, a gun until it fires, is none.)
+            let feet = if feet::walks(t) { feet::measure(m, &feet::hidden_when_built(t)) } else { Vec::new() };
+            if t.big_walker && !t.def.upright {
+                let legs = footing::legs(m);
+                log::debug!(
+                    "{}: stands level, {} feet brought to the ground ({:?})",
+                    t.name,
+                    legs.len(),
+                    legs.iter().filter_map(|l| m.pieces.get(l.foot()).map(|p| p.name.as_str())).collect::<Vec<_>>()
+                );
+                if !legs.is_empty() {
+                    self.footing.insert(t.id, std::sync::Arc::new(legs));
+                }
+            }
+            if !feet.is_empty() {
+                self.feet.insert(t.id, std::sync::Arc::new(feet));
+            }
         }
     }
 
@@ -921,6 +935,41 @@ impl Scene {
     /// pieces' world matrices into `out` (hidden pieces zero), returning its body's matrix.
     /// (Perspective puts the eye on a piece, so it must be where the piece is drawn.)
     pub fn pose(&mut self, sim: &Sim, id: UnitId, alpha: f32, out: &mut Vec<Mat4>) -> Option<Mat4> {
+        self.posed(sim, id, alpha, out, true, false)
+    }
+
+    /// Where a unit's model piece `piece` (the muzzle a shot left from) is drawn this frame,
+    /// `alpha` of the way through the tick, shown or hidden, and how fast the unit is drawn going
+    /// (world units a second): for its shot and the shot's flash to set off from there
+    /// (`Effects::set_off_shots`), the unit posed as [`Scene::instances`] poses it (its springs, its
+    /// walk, its work, its guns' kicks: poses the game never has, so that its own muzzle may be
+    /// tens of pixels from the piece drawn). A piece the script moves further in a tick than the
+    /// unit is big (a launch point parked far off between its shots, brought back to fire) is
+    /// taken where it lands, not on its way there. None for a unit not drawn of late (out of
+    /// view, fogged, carried, or without a model): its shots set off where the game fired them.
+    /// (A unit is posed once for all its shots of a frame.)
+    pub fn drawn_muzzle(&mut self, sim: &Sim, id: UnitId, piece: usize, alpha: f32) -> Option<(Vec3, Vec3)> {
+        let v = self.visual(id)?;
+        if !v.drawn.is_some_and(|at| at + 2 >= sim.tick) {
+            return None;
+        }
+        let velocity = (v.cur.pos - v.prev.pos) / TICK;
+        let key = (id, sim.tick, alpha.to_bits());
+        if self.muzzle_posed != Some(key) {
+            let mut out = std::mem::take(&mut self.muzzle_pieces);
+            let posed = self.posed(sim, id, alpha, &mut out, false, true).is_some();
+            self.muzzle_pieces = out;
+            self.muzzle_posed = posed.then_some(key);
+            if !posed {
+                return None;
+            }
+        }
+        self.muzzle_pieces.get(piece).map(|m| m.w_axis.truncate()).filter(|p| p.is_finite()).map(|p| (p, velocity))
+    }
+
+    /// [`Scene::pose`], its hidden pieces posed too unless `blank`; `steady`, the pieces whose own
+    /// jumps over the tick are leaps taken where they land (see [`Scene::drawn_muzzle`]).
+    fn posed(&mut self, sim: &Sim, id: UnitId, alpha: f32, out: &mut Vec<Mat4>, blank: bool, steady: bool) -> Option<Mat4> {
         let u = sim.unit(id)?;
         let time = game_seconds(sim.tick, alpha);
         let moment = walk::Moment::new(&self.walk, sim, alpha, time, self.camera.as_ref());
@@ -940,7 +989,16 @@ impl Scene {
             None => (before, now),
         };
         let (before, now) = v.recoil.states(guns.as_deref(), moment.close(pose.pos, t.radius.to_f32()), before, now);
-        piece_matrices_between(t, before, now, alpha, root, out);
+        let landed: Vec<PieceState>;
+        let radius = t.radius.to_f32();
+        let leapt = |k: usize, s: &PieceState| now.get(k).filter(|n| leaps(s, n, radius)).copied();
+        let before = if steady && before.iter().enumerate().any(|(k, s)| leapt(k, s).is_some()) {
+            landed = before.iter().enumerate().map(|(k, s)| leapt(k, s).unwrap_or(*s)).collect();
+            &landed[..]
+        } else {
+            before
+        };
+        pose_pieces(t, before, now, alpha, root, out, blank);
         plant_feet(legs.as_ref().map(|l| l.as_slice()), u, &pose, &Ground::of(&sim.world), out);
         Some(root)
     }
@@ -951,6 +1009,8 @@ impl Scene {
         use rayon::prelude::*;
         let jump = self.last_tick.is_none_or(|t| t + 1 != sim.tick);
         self.last_tick = Some(sim.tick);
+        // (A pose for the shots is the frame's: the tick's states and springs.)
+        self.muzzle_posed = None;
         let slots = sim.unit_slots();
         if self.visuals.len() < slots.len() {
             self.visuals.resize_with(slots.len(), || None);
@@ -1167,6 +1227,11 @@ impl Scene {
         let guns = &self.guns;
         let work = &self.work;
         let ground = Ground::of(&sim.world);
+        // (Hidden pieces are not drawn; a test sees them posed.)
+        #[cfg(test)]
+        let blank = !self.keep_hidden;
+        #[cfg(not(test))]
+        let blank = true;
         // Who is drawn, posed: each unit its own work, on all cores when a big battle is in
         // view (the visual of each slot is only its unit's).
         let draw = |(slot, visual): (usize, &mut Option<Visual>)| -> Option<usize> {
@@ -1198,7 +1263,7 @@ impl Scene {
             };
             // (Guns kick back as far as they run clear.)
             let (before, now) = v.recoil.states(guns.get(&u.type_id).map(|g| &**g), moment.close(pose.pos, t.radius.to_f32()), before, now);
-            piece_matrices_between(t, before, now, alpha, root, &mut v.matrices);
+            pose_pieces(t, before, now, alpha, root, &mut v.matrices, blank);
             plant_feet(footing.get(&u.type_id).map(|l| l.as_slice()), u, &pose, &ground, &mut v.matrices);
             v.drawn = Some(tick);
             Some(slot)
@@ -1363,6 +1428,11 @@ pub(crate) fn clip_pose(t: &UnitType, clip: &ta_formats::anims::Clip, at: f32, r
 /// composition the deterministic simulation uses for piece positions. (Script x-axis moves
 /// and z-axis turns are negated: see FORMATS.md.)
 fn piece_matrices_between(t: &UnitType, before: &[PieceState], now: &[PieceState], alpha: f32, root: Mat4, out: &mut Vec<Mat4>) {
+    pose_pieces(t, before, now, alpha, root, out, true);
+}
+
+/// [`piece_matrices_between`], hidden pieces left posed unless `blank`.
+fn pose_pieces(t: &UnitType, before: &[PieceState], now: &[PieceState], alpha: f32, root: Mat4, out: &mut Vec<Mat4>, blank: bool) {
     out.clear();
     let shift = |a: i32, b: i32| a as f32 + b.wrapping_sub(a) as f32 * alpha;
     let turn = |a: i32, b: i32| a as f32 + (b.wrapping_sub(a) as i16) as f32 * alpha;
@@ -1383,7 +1453,7 @@ fn piece_matrices_between(t: &UnitType, before: &[PieceState], now: &[PieceState
             None => root * local,
         };
         out.push(m);
-        if !visible {
+        if !visible && blank {
             if i < 128 {
                 hidden |= 1 << i;
             } else {
@@ -1399,6 +1469,15 @@ fn piece_matrices_between(t: &UnitType, before: &[PieceState], now: &[PieceState
     for i in hidden_more {
         out[i] = Mat4::ZERO;
     }
+}
+
+/// Whether a piece's own move over a tick, from state `before` to `now`, is a leap: further than
+/// a unit `radius` across could carry it (16 px at least) in a tick, set at once rather than
+/// moved: a launch point its script parks far off between shots (TA: Escalation's C.O.R.E. sends
+/// eighteen 25,000 px away as it aims and brings back the one firing).
+fn leaps(before: &PieceState, now: &PieceState, radius: f32) -> bool {
+    let far = radius.max(16.0) * 65536.0;
+    (0..3).any(|k| (now.0[k].wrapping_sub(before.0[k]) as f32).abs() > far)
 }
 
 /// A model (`objects3d/<object>.3do`) added to the renderer's library: with its surface where it
@@ -1799,6 +1878,272 @@ mod tests {
                 let at = m.w_axis.truncate();
                 assert!((at - sim).length() < 0.05, "{name} piece {i}: drawn at {at}, the simulation has it at {sim}");
             }
+        }
+    }
+
+    /// How a unit is put through its shots in [`shots_set_off_from_their_muzzles_as_drawn`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Way {
+        /// Standing still, its target ahead.
+        Standing,
+        /// At its top speed on a straight course past its targets (a walker walking; a ship at
+        /// sea).
+        TopSpeed,
+        /// Round and round its target.
+        Turning,
+        /// A gunship attacking: strafing round its target.
+        Strafing,
+        /// A plane in flight, attacking.
+        InFlight,
+    }
+
+    /// The units shot with: TA's own, a mod's with `TA_TEST_MOD=<mod folder>` (those of Forged
+    /// Alliance's the report names), or `TA_UNITS=a,b`.
+    fn shooters(modded: bool) -> Vec<String> {
+        if let Ok(only) = std::env::var("TA_UNITS") {
+            return only.split(',').map(|s| s.trim().to_ascii_uppercase()).collect();
+        }
+        let mut names = vec!["CORLLT", "ARMSTUMP", "ARMFLASH", "ARMPW", "CORAK", "ARMHAM", "CORKROG", "ARMROY", "CORSNAP", "ARMBRAWL", "CORAPE", "ARMTHUND"];
+        if modded {
+            names.extend(["URA0401", "URS0201", "UAL0401", "UEL0303", "XRL0403", "UAA0310", "XSA0402", "URA0203", "UEA0305", "XRA0305", "URL0301", "XSL0001", "UES0201", "URS0302"]);
+        }
+        names.into_iter().map(String::from).collect()
+    }
+
+    /// The ways a unit of `t` is put through its shots.
+    fn ways(t: &UnitType) -> &'static [Way] {
+        match t.locomotion {
+            Locomotion::Static => &[Way::Standing],
+            Locomotion::Air if t.is_plane() => &[Way::InFlight],
+            Locomotion::Air if t.hover_attack => &[Way::Strafing, Way::Turning],
+            Locomotion::Air => &[Way::Turning],
+            _ => &[Way::Standing, Way::TopSpeed, Way::Turning],
+        }
+    }
+
+    /// What one unit's shots in one way came to: how many, the farthest each set off from its
+    /// muzzle as drawn (before: from where the game fired it; now: from where the effects set it
+    /// off), and those whose muzzle leapt over the tick (taken where it landed).
+    #[derive(Default)]
+    struct Shots {
+        count: usize,
+        before: f32,
+        now: f32,
+        worst: String,
+        leapt: usize,
+        /// Ticks an aircraft banked over a degree both as drawn and in the simulation: the same
+        /// way, and opposite ways.
+        bank_same: usize,
+        bank_opposite: usize,
+    }
+
+    /// Every shot sets off from its muzzle where the frame that first shows it draws it: the
+    /// muzzle as drawn (the unit's pose with its springs, its walk and work clips and its guns'
+    /// kicks, as `instances` draws it, its hidden pieces seen posed) against where the effects set
+    /// the shot off (`Scene::drawn_muzzle`, `Anchor`), within 4 px, in the frame just after the
+    /// tick it was fired at and halfway through that tick; for units standing, at top speed,
+    /// turning, strafing, walking, at sea and in flight; TA's own, and Forged Alliance's with
+    /// `TA_TEST_MOD=<the supcom-factions mod's folder>` (or `TA_UNITS=a,b`). It also tells how far
+    /// each started from that muzzle before (where the game fired it), and which way aircraft
+    /// bank as drawn and in the simulation (`TA_TRACE=1`: tick by tick). Skipped without a TA
+    /// install (`--nocapture` for the table).
+    #[test]
+    fn shots_set_off_from_their_muzzles_as_drawn() {
+        use std::sync::Arc;
+        use ta_sim::{Command, Fx, FxVec3, Order, Target};
+        let Ok(install) = ta_vfs::install::discover(None) else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let module = std::env::var("TA_TEST_MOD").ok().map(|dir| ta_vfs::mods::read_mod(std::path::Path::new(&dir)).unwrap().expect("TA_TEST_MOD: a mod's folder"));
+        let mounted = ta_vfs::mods::mount(Some(&install.root), None, &module.iter().collect::<Vec<_>>(), &|m| m.manifest.id.clone());
+        mounted.install.unwrap();
+        mounted.mods.unwrap();
+        let vfs = mounted.vfs;
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+        // Land to the west (60 px high), the sea to the east (40 px deep): 4096 by 2560 px.
+        let (w, h) = (256usize, 160usize);
+        let heights: Vec<u8> = (0..w * h).map(|i| if i % w < 160 { 60 } else { 0 }).collect();
+        let map = ta_formats::tnt::TntMap { width: w as u32, height: h as u32, sea_level: 40, tiles: Vec::new(), tile_map: Vec::new(), heights, features: vec![ta_formats::tnt::FEATURE_NONE; w * h], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players: Vec<ta_sim::PlayerSetup> = (0..2).map(|i| ta_sim::PlayerSetup { side: ["ARM", "CORE"][i].into(), color: i as u8, start: FxVec3::ZERO, metal: Fx::from_int(100_000), energy: Fx::from_int(1_000_000), ai: false }).collect();
+        let at = |x: f32, z: f32| FxVec3::new(Fx::from_f64(x as f64), Fx::from_int(60), Fx::from_f64(z as f64));
+        let (land, sea) = (types.id("CORRAD").or_else(|| types.id("ARMRAD")).expect("a radar tower"), types.id("CORPT").or_else(|| types.id("ARMPT")).expect("a patrol boat"));
+        let mut table: Vec<(String, Way, Shots)> = Vec::new();
+        let mut library = ta_render::model::ModelLibrary::default();
+        for name in shooters(module.is_some()) {
+            let Some(kind) = types.id(&name) else {
+                println!("{name}: not in the game's data");
+                continue;
+            };
+            let t = types.get(kind);
+            for &way in ways(t) {
+                let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 7);
+                // (Its reach: its weapons' that fire of their own accord, else a bomber's bombs;
+                // its targets within the shortest.)
+                let weapons: Vec<&ta_sim::WeaponType> = t.weapons.iter().flatten().map(|&w| sim.weapon_types.get(w)).collect();
+                let own: Vec<f32> = weapons.iter().filter(|w| !w.command_fire).map(|w| w.range.to_f32()).collect();
+                let ranges = if own.is_empty() { weapons.iter().map(|w| w.range.to_f32()).collect() } else { own };
+                let (reach, least) = (ranges.iter().copied().fold(0.0f32, f32::max), ranges.iter().copied().fold(f32::MAX, f32::min));
+                if reach <= 0.0 {
+                    println!("{name}: no weapons");
+                    break;
+                }
+                for p in &mut sim.players {
+                    p.cheats.invulnerable = true;
+                }
+                let naval = t.locomotion == Locomotion::Naval;
+                let (x0, z0) = if naval { (3300.0, 1000.0) } else { (1000.0, 1000.0) };
+                let target_kind = if naval { sea } else { land };
+                let near = (least * 0.6).clamp(60.0, 400.0);
+                let spawn = |sim: &mut Sim, x: f32, z: f32| {
+                    let id = if t.locomotion == Locomotion::Air { sim.spawn_airborne(kind, 0, at(x, z), 0, None) } else { sim.spawn_unit(kind, 0, at(x, z), 0, true) };
+                    id.expect("the shooter stands")
+                };
+                let target = |sim: &mut Sim, x: f32, z: f32| sim.spawn_unit(target_kind, 1, at(x, z), 0, true).expect("a target stands");
+                let order = |id: UnitId, order: Order, queue: bool| Command::Order { player: 0, units: vec![id], order, queue };
+                let (id, first): (UnitId, Vec<Command>) = match way {
+                    Way::Standing | Way::Strafing => {
+                        let id = spawn(&mut sim, x0, z0);
+                        let aim = target(&mut sim, x0, z0 + near);
+                        (id, vec![order(id, Order::Attack(Target::Unit(aim)), false)])
+                    }
+                    Way::TopSpeed => {
+                        let id = spawn(&mut sim, x0, z0);
+                        for k in 0..5 {
+                            target(&mut sim, x0 + near.min(250.0), z0 + 200.0 + k as f32 * 300.0);
+                        }
+                        (id, vec![order(id, Order::Move(at(x0, z0 + 1500.0)), false)])
+                    }
+                    Way::Turning => {
+                        let r = (reach * 0.4).clamp(120.0, 300.0);
+                        let (cx, cz) = (x0 + r, z0 + 400.0);
+                        target(&mut sim, cx, cz);
+                        let id = spawn(&mut sim, cx - r, cz);
+                        let points = (0..32).map(|k| {
+                            let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                            order(id, Order::Move(at(cx - r * a.cos(), cz + r * a.sin())), k > 0)
+                        });
+                        (id, points.collect())
+                    }
+                    Way::InFlight => {
+                        // (Its runs at a target, there and back; seen from a radar tower of ours
+                        // beside it.)
+                        let id = spawn(&mut sim, x0, z0 - 600.0);
+                        let aim = target(&mut sim, x0, z0 + 300.0);
+                        sim.spawn_unit(land, 0, at(x0 + 160.0, z0 + 300.0), 0, true);
+                        (id, vec![order(id, Order::Attack(Target::Unit(aim)), false)])
+                    }
+                };
+                let mut scene = Scene::default();
+                // (Its model's gaits, clips, legs and guns as the game reads them; the guns' room
+                // from its shapes as the game builds them, without a renderer.)
+                let object = t.def.object.to_ascii_lowercase();
+                let load = |p: &str| vfs.read_opt(p);
+                if let Some(m) = vfs.read_opt(&format!("objects3d/{object}.3do")).and_then(|b| ta_formats::model3do::Model3do::parse(&b).ok()) {
+                    scene.read_model(t, &object, &m, &load);
+                    let shape = library.id(&object).unwrap_or_else(|| library.add_shape(&object, &m, &data.palette));
+                    if let Some(guns) = recoil::Guns::of(t, library.corners(shape)) {
+                        scene.guns.insert(kind, Arc::new(guns));
+                    }
+                }
+                scene.models.insert(kind, Some(1));
+                scene.models.insert(target_kind, Some(2));
+                scene.keep_hidden = true;
+                let bounds = (Vec2::ZERO, Vec2::new(4096.0, 2560.0));
+                let mut row = Shots::default();
+                let mut commands = first;
+                // (Drawn once before, as a battle's frames have drawn it before it fires.)
+                scene.after_tick(&sim);
+                scene.instances(&sim, 0.0, &|_| false, &|_| true, bounds, 0.0);
+                for tick in 0..360 {
+                    sim.step(&std::mem::take(&mut commands));
+                    scene.after_tick(&sim);
+                    let events = sim.take_events();
+                    scene.jolt(&sim, &events);
+                    let fired: Vec<(usize, Vec3, Vec3, usize)> = events
+                        .iter()
+                        .filter_map(|e| match e {
+                            SimEvent::WeaponFired { unit, weapon, pos, target, piece: Some(piece), .. } if *unit == id => Some((*piece, Vec3::from_array(pos.to_f32()), Vec3::from_array(target.to_f32()), *weapon)),
+                            _ => None,
+                        })
+                        .collect();
+                    for alpha in [0.0, 0.5] {
+                        // Where the effects set each shot off (as the frame does, before it draws
+                        // its units)...
+                        let now = game_seconds(sim.tick, alpha) as f32;
+                        let starts: Vec<Option<(Vec3, bool)>> = fired
+                            .iter()
+                            .map(|&(piece, pos, target, weapon)| {
+                                let (muzzle, _) = scene.drawn_muzzle(&sim, id, piece, alpha)?;
+                                let speed = crate::effects::anchor::launch_speed(sim.weapon_types.get(weapon));
+                                let start = crate::effects::anchor::Anchor::new(muzzle, pos, now, speed, pos.distance(target)).map_or(pos, |a| pos + a.shift(now));
+                                // (And whether its muzzle leapt over the tick: posed without taking
+                                // it where it landed.)
+                                let mut out = Vec::new();
+                                scene.posed(&sim, id, alpha, &mut out, false, false);
+                                let leapt = out.get(piece).is_some_and(|m| m.w_axis.truncate().distance(muzzle) > 0.01);
+                                Some((start, leapt))
+                            })
+                            .collect();
+                        // ...against the muzzles as the frame draws them.
+                        let drawn = scene.instances(&sim, alpha, &|_| false, &|_| true, bounds, 0.0);
+                        let key = DrawInstance::unit_key(id.slot, id.generation);
+                        let Some(me) = drawn.iter().find(|d| d.key == key) else { continue };
+                        for (&(piece, pos, ..), start) in fired.iter().zip(&starts) {
+                            let muzzle = me.pieces[piece].w_axis.truncate();
+                            let Some((start, leapt)) = *start else { panic!("{name} {way:?}: its muzzle not posed at tick {tick}") };
+                            row.count += 1;
+                            row.before = row.before.max(pos.distance(muzzle));
+                            if leapt {
+                                row.leapt += 1;
+                                continue;
+                            }
+                            let off = start.distance(muzzle);
+                            if off > row.now {
+                                row.now = off;
+                                row.worst = format!("tick {tick}, alpha {alpha}, piece {}: set off at {start}, its muzzle drawn at {muzzle}", t.model.pieces[piece].name);
+                            }
+                        }
+                    }
+                    if std::env::var_os("TA_TRACE").is_some() {
+                        for e in &events {
+                            if let SimEvent::WeaponFired { unit, weapon, piece, .. } = e && *unit == id {
+                                println!("{name} {way:?} {tick}: fired weapon {} from piece {piece:?}", sim.weapon_types.get(*weapon).name);
+                            }
+                        }
+                    }
+                    if std::env::var_os("TA_TRACE").is_some() && let Some(u) = sim.unit(id) {
+                        let mut out = Vec::new();
+                        let root = scene.posed(&sim, id, 1.0, &mut out, true, false);
+                        println!("{name} {way:?} {tick}: pos {:?} heading {} roll {} speed {} landed {} orders {} drawn left-up {:?}", u.pos.to_f32(), u.heading, u.roll, u.speed.to_f32(), u.landed, u.orders.len(), root.map(|r| r.x_axis.y));
+                    }
+                    // (How an aircraft banks, as drawn and in the simulation: its left side up, or down.)
+                    if t.locomotion == Locomotion::Air && let Some(u) = sim.unit(id) {
+                        let mut out = Vec::new();
+                        if let Some(root) = scene.posed(&sim, id, 1.0, &mut out, true, false) {
+                            let (drawn, simulated) = (root.x_axis.y, u.roll as f32 * ANGLE_TO_RAD);
+                            let much = 1f32.to_radians();
+                            if drawn.abs() > much.sin() && simulated.abs() > much {
+                                if (drawn > 0.0) == (simulated > 0.0) { row.bank_same += 1 } else { row.bank_opposite += 1 }
+                            }
+                        }
+                    }
+                    if row.count >= 80 && way != Way::Turning {
+                        break;
+                    }
+                }
+                table.push((name.clone(), way, row));
+            }
+        }
+        println!("{:<10} {:<9} {:>5} {:>10} {:>9} {:>6} {:>14}", "unit", "way", "shots", "before px", "now px", "leapt", "bank same/opp");
+        for (name, way, s) in &table {
+            println!("{name:<10} {:<9} {:>5} {:>10.1} {:>9.2} {:>6} {:>14}", format!("{way:?}"), s.count, s.before, s.now, s.leapt, format!("{}/{}", s.bank_same, s.bank_opposite));
+        }
+        let shot: usize = table.iter().map(|(.., s)| s.count).sum();
+        assert!(shot > 0, "no shots fired");
+        for (name, way, s) in &table {
+            assert!(s.now <= 4.0, "{name} {way:?}: a shot set off {:.1} px from its muzzle as drawn ({})", s.now, s.worst);
         }
     }
 

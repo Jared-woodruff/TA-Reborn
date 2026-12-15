@@ -70,6 +70,16 @@
   through the hull. The strategic missile submarine's cruise missiles leave from its hatches, not
   the middle of its hull, a turret's second barrel and the racks slaved to it aim with it, and a
   barrel recoils once its shot has left, where shots left from partway down the recoiling barrel.
+- Shots and their flashes leave the muzzle where it is drawn. A unit walking, rocking on the
+  swell or banking in a turn is drawn a little off where the game reckons it to be, and its shots
+  started from the muzzle in the game's reckoning: up to 26 pixels from the gun on the screen on
+  Forged Alliance's experimentals and gunships (the Galactic Colossus's beam started in front of
+  its head, the Soul Ripper's shots beside its pods) and a few pixels on TA's Krogoth, gunships
+  and ships. The flash, its sparks and light now sit on the gun as drawn and move with it, and
+  the shot leaves the drawn muzzle and joins its way within a tenth to three tenths of a second.
+- In the game's own reckoning aircraft banked out of their turns, while they are drawn banking
+  into them: in a turn, the guns, bays and slots the game fires from and carries cargo on were
+  tipped the other way from those drawn. They bank into their turns there too now.
 
 ## 1.1.4 — 2026-12-14
 

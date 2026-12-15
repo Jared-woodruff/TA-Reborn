@@ -479,8 +479,10 @@ impl Sim {
                     // came over its goal at full speed.)
                     let rate = if !plane && target < u.speed { t.brake } else { t.acceleration };
                     u.speed = u.speed.approach(target, rate);
-                    // Bank into turns.
-                    u.roll = (diff.clamp(-8192, 8192) * 3) / 4;
+                    // Bank into turns: turning left (its heading growing towards its left, its
+                    // +x) it lowers its left side, a roll below nothing (a roll above it lifts the
+                    // left side, as the ground's tilt does), as it is drawn.
+                    u.roll = -((diff.clamp(-8192, 8192) * 3) / 4);
                 }
                 if !u.moving {
                     u.moving = true;
@@ -529,7 +531,8 @@ impl Sim {
                 let diff = wrap_angle(desired - u.heading);
                 u.heading = wrap_angle(u.heading + diff.clamp(-t.turn_rate, t.turn_rate));
                 u.speed = u.speed.approach(speed, t.acceleration);
-                u.roll = (diff.clamp(-8192, 8192) * 3) / 4;
+                // (Banked into the turn, as above.)
+                u.roll = -((diff.clamp(-8192, 8192) * 3) / 4);
                 if !u.moving {
                     u.moving = true;
                     if let Some(c) = &mut u.cob {

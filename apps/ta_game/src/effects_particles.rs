@@ -364,10 +364,11 @@ impl Effects {
     }
 
     /// A shower of sparks out of a gun's muzzle, towards `target`.
-    pub(super) fn muzzle_particles(&mut self, p: Vec3, target: Vec3, big: bool) {
+    pub(super) fn muzzle_particles(&mut self, p: Vec3, target: Vec3, big: bool, carry: Vec3) {
         let dir = (target - p).normalize_or(Vec3::Z);
         let n = if big { 18 } else { 7 };
-        self.burst(Burst::new(Kind::Spark, p.to_array(), n).toward(dir.to_array(), 0.35).speed(90.0, if big { 360.0 } else { 260.0 }).life(0.1, 0.3).size(1.8, 0.9).intensity(7.0).collide(false));
+        // (Thrown from a gun on the move, they go on with it.)
+        self.burst(Burst::new(Kind::Spark, p.to_array(), n).toward(dir.to_array(), 0.35).speed(90.0, if big { 360.0 } else { 260.0 }).velocity(carry.to_array()).life(0.1, 0.3).size(1.8, 0.9).intensity(7.0).collide(false));
     }
 
     /// One tick (every 0.12 s while burning) of a burning wreck: embers and licks of flame
