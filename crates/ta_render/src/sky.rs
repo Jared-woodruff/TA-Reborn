@@ -30,9 +30,10 @@
 //! * **In a battle** ([`Beyond::Clouds`], which the game sets outside its films) none of that
 //!   ground or water is drawn: below the horizon the sky pass draws a sea of dark clouds some
 //!   way under the map instead (`beyond_void` in `sky.wgsl`, the frame uniform's `liquid.z`),
-//!   drifting slowly, faintly lit from above, shaded along the map's edges, merging far out
-//!   into an even dark that lies along the horizon as a bank. The battlefield stands out, as
-//!   in Supreme Commander, and nothing drawn beyond it can shimmer or fight over depth.
+//!   drifting slowly, faintly lit from above, shaded along the map's edges and pooling a
+//!   little of the map's own colour under it ([`map_hue`]), merging far out into an even dark
+//!   that lies along the horizon as a bank. The battlefield stands out, as in Supreme
+//!   Commander, and nothing drawn beyond it can shimmer or fight over depth.
 //! * Everything above is off in the classic projection, which never shows the horizon: the
 //!   frame uniform's `sky.w` flag is 0 there and every shader keeps its original path.
 //!
@@ -420,6 +421,17 @@ fn map_sky(settings: &SkySettings, fog: Vec3, derived_zenith: Vec3, atm: MapAtmo
     (horizon, zenith)
 }
 
+/// The map's own hue for the backdrop: its mean painted colour at unit luminance and limited
+/// chroma, so the sea of clouds under the map pools the colour of the world it lies under (a
+/// green world pools green, a desert's warm) whatever sky is above it. Unlike [`map_sky`]'s dust
+/// this keeps its green: light bouncing off the ground carries it, where haze scattering does
+/// not.
+pub(crate) fn map_hue(atm: &MapAtmosphere) -> Vec3 {
+    let luminance = atm.average.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let hue = atm.average / luminance.max(1e-3);
+    hue.clamp(Vec3::splat(0.25), Vec3::splat(1.75))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,5 +717,20 @@ fn picture(in: VsOut) -> @location(0) vec4<f32> {{
         let lava = MapAtmosphere { average: Vec3::new(0.2, 0.08, 0.04), fluid: Some(Fluid::Lava) };
         let (h, z) = sky_colors(&s, fog, ambient, Some(lava));
         assert!(h.element_sum() < fog.element_sum() && z.element_sum() < (ambient * Vec3::new(0.62, 0.85, 1.35)).element_sum());
+    }
+
+    #[test]
+    fn the_backdrop_pool_keeps_the_painted_grounds_colour() {
+        // A green world's clouds pool green (the haze's dust would not: see above).
+        let forest = MapAtmosphere { average: Vec3::new(0.05, 0.2, 0.02), fluid: None };
+        let hue = map_hue(&forest);
+        assert!(hue.y > hue.x * 1.5 && hue.y > hue.z * 1.5, "{hue:?}");
+        // At unit luminance and limited chroma, however dark the ground is.
+        let lum = hue.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        assert!((lum - 1.0).abs() < 0.35, "{lum}");
+        let dark = MapAtmosphere { average: Vec3::new(0.02, 0.06, 0.02), fluid: None };
+        let hue = map_hue(&dark);
+        assert!(hue.y > hue.x * 1.5 && hue.y > hue.z * 1.5, "{hue:?}");
+        assert!(hue.x >= 0.25 && hue.x <= 1.75, "{hue:?}");
     }
 }

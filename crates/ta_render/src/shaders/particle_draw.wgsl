@@ -311,6 +311,11 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
         if (frame.camera_pos.w > 0.5) {
             fade *= smoothstep(RAIN_NEAR.x, RAIN_NEAR.y, distance(p.pos, frame.camera_pos.xyz));
         }
+        // (Rain stops at the map's edges: the spawns are clamped to them, but a streak drifts past
+        // one on the wind while it falls and the burst is a disc round the area, so fade out past
+        // the edges too.)
+        let outside = length(max(max(-p.pos.xz, p.pos.xz - frame.world.zw), vec2<f32>(0.0)));
+        fade *= 1.0 - smoothstep(0.0, 60.0, outside);
     }
     if (blur > 0.0) {
         let v = p.vel - eye * dot(p.vel, eye);

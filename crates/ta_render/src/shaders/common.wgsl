@@ -123,6 +123,9 @@ struct Frame {
     // How far the wind has carried what drifts on it (see `advance_wind_drift` in lib.rs): xy =
     // world xz, in units of the wind's strength times seconds; zw = unused
     drift: vec4<f32>,
+    // The map's own hue for the backdrop (see `map_hue` in sky.rs): rgb = its hue at unit
+    // luminance, w = how strongly it shows (SkySettings::map_tint)
+    map_hue: vec4<f32>,
 };
 
 // One dynamic point light (see lights.rs).
