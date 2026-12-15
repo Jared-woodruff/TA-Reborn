@@ -4793,9 +4793,8 @@ impl State {
     }
 
     /// Whether the camera is the player's own in a battle, held to the map: zoomed out no further
-    /// than the whole of it (`zoom_out_limit`), kept to it when zoomed out (`view_margins`). Not a
-    /// staged scene's, a film's or the highlights' camera, which frame their own pictures, nor the
-    /// photographer's, which goes where it likes.
+    /// than the whole of it (`zoom_out_limit`). Not a staged scene's, a film's or the highlights'
+    /// camera, which frame their own pictures, nor the photographer's, which goes where it likes.
     fn players_view(&self) -> bool {
         self.screen == Screen::Playing && self.stage.is_none() && self.film.is_none() && self.reel.is_none() && self.photo.is_none()
     }
@@ -4908,20 +4907,13 @@ impl State {
         } else if !showroom {
             self.camera.view_offset = offset;
         }
-        let held = self.players_view();
         if let Some(t) = &self.renderer.terrain {
             let size = t.field.size_px();
             let cam = &mut self.camera;
             if cam.mode == CameraMode::Classic {
                 clamp_classic_view(cam, size, free);
             } else if !showroom {
-                // (Zoomed out over much of the map, the view keeps to it: see `view_margins`.)
-                if held {
-                    hold_to_map(cam, size);
-                } else {
-                    cam.focus.x = cam.focus.x.clamp(0.0, size.x);
-                    cam.focus.z = cam.focus.z.clamp(0.0, size.y);
-                }
+                hold_to_map(cam, size);
                 let ground = t.field.sample(cam.focus.x, cam.focus.z).max(t.field.sea_level);
                 cam.focus.y = ease_focus_height(cam.focus.y, ground, dt);
             }
@@ -9683,30 +9675,12 @@ fn zoom_out_limit(viewport: Vec2, map: Option<Vec2>) -> f32 {
     farthest.max(whole).min(MAX_ZOOM)
 }
 
-/// How far from the map's edges (x, z) the perspective camera's focus keeps: nowhere while the
-/// view takes in less than half the map in that direction, its middle once it takes in all of it,
-/// easing between, so that zoomed out the map fills the view rather than the dark beyond it. (The
-/// view's extent at the focus, turned with the camera: not foreshortened by its pitch, or a view
-/// towards the horizon would be held to the middle of the map.)
-fn view_margins(camera: &Camera, map: Vec2) -> Vec2 {
-    let half = camera.viewport * 0.5 / camera.zoom.max(1e-3);
-    let (s, c) = camera.yaw.sin_cos();
-    let reach = Vec2::new(c.abs() * half.x + s.abs() * half.y, s.abs() * half.x + c.abs() * half.y);
-    // (Never past the middle: the eased share, a hair under one, rounded to a hair over it, and
-    // the far edge's margin then came before the near one's.)
-    let margin = |reach: f32, size: f32| {
-        let t = ((reach - size * 0.25) / (size * 0.25).max(1e-3)).clamp(0.0, 1.0);
-        let m = (size * 0.5 * t * t * (3.0 - 2.0 * t)).min(size * 0.5);
-        if m.is_finite() { m.max(0.0) } else { 0.0 }
-    };
-    Vec2::new(margin(reach.x, map.x), margin(reach.y, map.y))
-}
-
-/// Keeps the player's perspective camera's focus to the map, `view_margins` in from its edges.
+/// Keeps the camera's focus to the map itself, edges and corners included, as the minimap's look
+/// keeps it, so panning and the map agree on where the camera may sit. (The focus used to be held
+/// margins in from the edges; the minimap ignored them, and panning to an edge was held back.)
 fn hold_to_map(camera: &mut Camera, map: Vec2) {
-    let margins = view_margins(camera, map);
-    camera.focus.x = fit(camera.focus.x, margins.x, map.x - margins.x);
-    camera.focus.z = fit(camera.focus.z, margins.y, map.y - margins.y);
+    camera.focus.x = camera.focus.x.clamp(0.0, map.x);
+    camera.focus.z = camera.focus.z.clamp(0.0, map.y);
 }
 
 /// `value` clamped to `lo..=hi`, or their middle where they cross (`f32::clamp` stops the game
@@ -10333,30 +10307,30 @@ mod tests {
         assert!((y - ground).abs() < 0.3, "{y}");
     }
 
-    /// Zoomed in, the focus goes anywhere on the map; zoomed out over all of it, to its middle;
-    /// turned a quarter round, the map's sides swap with the window's.
+    /// The focus keeps to the map at every zoom, its edges and corners included: panning and the
+    /// minimap's look agree on where the camera may sit, so a corner rests at the middle of the
+    /// view however far out the zoom goes.
     #[test]
-    fn zoomed_out_the_view_keeps_to_the_map() {
+    fn the_focus_keeps_to_the_map_at_every_zoom() {
         let map = Vec2::new(5120.0, 5120.0);
         let mut camera = Camera::new(Vec2::new(1920.0, 1080.0));
-        camera.zoom = 1.5;
-        assert_eq!(view_margins(&camera, map), Vec2::ZERO);
-        camera.zoom = zoom_out_limit(camera.viewport, Some(map));
-        let at_limit = view_margins(&camera, map);
-        assert_eq!(at_limit, map * 0.5, "the map's middle, both ways (the window is wider than high)");
-        // Halfway out: some of the way in from the edges.
-        camera.zoom = camera.viewport.y / (map.y * 0.75);
-        let halfway = view_margins(&camera, map);
-        assert!(halfway.y > 0.0 && halfway.y < map.y * 0.5, "{halfway}");
-        camera.yaw = std::f32::consts::FRAC_PI_2;
-        let turned = view_margins(&camera, map);
-        assert!((turned.x - halfway.y).abs() < 1.0, "{turned} against {halfway}");
+        for zoom in [1.5, 0.5, zoom_out_limit(camera.viewport, Some(map)), 0.02] {
+            camera.zoom = zoom;
+            for focus in [Vec2::ZERO, map * 0.5, map, Vec2::new(map.x, 0.0), Vec2::new(0.0, map.y)] {
+                camera.focus = Vec3::new(focus.x, 0.0, focus.y);
+                hold_to_map(&mut camera, map);
+                assert_eq!(Vec2::new(camera.focus.x, camera.focus.z), focus, "a focus on the map stays at zoom {zoom}");
+            }
+        }
+        // Off the map it comes back to it: to the nearest edge, not to the middle.
+        camera.focus = Vec3::new(-40.0, 0.0, map.y + 70.0);
+        hold_to_map(&mut camera, map);
+        assert_eq!(Vec2::new(camera.focus.x, camera.focus.z), Vec2::new(0.0, map.y));
     }
 
     /// Zooming out to the whole map and back, on maps of every shape and windows of every size,
-    /// turned any way: the view's margins never pass the map's middle (rounded a hair past it,
-    /// on Acid Foursome, 6176 by 6272, the focus was held between 3136.0002 and 3135.9998, and
-    /// the game stopped: issue 117).
+    /// turned any way: the focus keeps to the map, and a focus on the map never moves (the margins
+    /// that once crossed and held the view between them — issue 117 — are gone with them).
     #[test]
     fn zooming_out_never_holds_the_view_between_crossed_edges() {
         let windows = [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (3840.0, 2160.0), (1280.0, 800.0), (2560.0, 1080.0), (1024.0, 768.0), (1600.0, 1200.0)];
@@ -10377,8 +10351,8 @@ mod tests {
                         for focus in [Vec2::ZERO, map * 0.5, map, Vec2::new(map.x * 0.3, map.y * 0.9)] {
                             camera.focus = Vec3::new(focus.x, 0.0, focus.y);
                             hold_to_map(&mut camera, map);
-                            let (m, f) = (view_margins(&camera, map), Vec2::new(camera.focus.x, camera.focus.z));
-                            assert!(m.x <= map.x * 0.5 && m.y <= map.y * 0.5, "margins {m} on a map of {map} in a {w}x{h} window");
+                            let f = Vec2::new(camera.focus.x, camera.focus.z);
+                            assert_eq!(f, focus, "a focus on the map of {map} moves in a {w}x{h} window");
                             assert!(f.x >= 0.0 && f.x <= map.x && f.y >= 0.0 && f.y <= map.y, "focus {f} off a map of {map}");
                             checked += 1;
                         }
