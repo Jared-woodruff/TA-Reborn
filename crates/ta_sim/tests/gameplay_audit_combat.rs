@@ -59,8 +59,8 @@ fn interception_pair(anti_keys: &str, warhead_pos: FxVec3, warhead_vel: FxVec3, 
     let anti = sim.unit_type(sim.unit(defender).unwrap()).weapons[0].unwrap();
     let warhead = sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap();
     sim.projectiles.extend([
-        Projectile { id: 100, weapon: warhead, owner: silo, owner_player: 1, pos: warhead_pos, prev_pos: warhead_pos, vel: warhead_vel, target: None, target_pos: warhead_pos, age: 3, ttl: 1000, hits: Vec::new(), dead: false },
-        Projectile { id: 101, weapon: anti, owner: defender, owner_player: 0, pos: anti_pos, prev_pos: anti_pos, vel: anti_vel, target: Some(Target::Projectile(100)), target_pos: warhead_pos, age: 3, ttl: 1000, hits: Vec::new(), dead: false },
+        Projectile { id: 100, weapon: warhead, owner: silo, owner_player: 1, pos: warhead_pos, prev_pos: warhead_pos, vel: warhead_vel, target: None, target_pos: warhead_pos, age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false },
+        Projectile { id: 101, weapon: anti, owner: defender, owner_player: 0, pos: anti_pos, prev_pos: anti_pos, vel: anti_vel, target: Some(Target::Projectile(100)), target_pos: warhead_pos, age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false },
     ]);
     sim.take_events();
     (sim, anti, warhead)
@@ -124,7 +124,7 @@ fn non_stockpiled_interceptors_fire_and_pay_per_shot() {
     let defender = spawn(&mut sim, "DEFENDER", 0, 300, 300);
     let silo = spawn(&mut sim, "SILO", 1, 900, 900);
     let pos = FxVec3::from_ints(600, 500, 300);
-    sim.projectiles.push(Projectile { id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false });
+    sim.projectiles.push(Projectile { id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false });
     assert_eq!(shots(&mut sim, defender, 5), 1);
     assert_eq!((sim.players[0].stats.metal_spent, sim.players[0].stats.energy_spent), (Fx::from_int(20), Fx::from_int(400)));
 }
@@ -150,7 +150,7 @@ fn a_range_ring_never_takes_on_a_nuke() {
         }
         let silo = spawn(&mut sim, "SILO", 1, 900, 900);
         let pos = FxVec3::from_ints(600, 500, 300);
-        sim.projectiles.push(Projectile { id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false });
+        sim.projectiles.push(Projectile { id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false });
         let ring = sim.unit_type(sim.unit(tower).unwrap()).weapons[1].unwrap();
         sim.take_events();
         let (mut rings, mut intercepted) = (0, false);
@@ -194,7 +194,7 @@ fn all_ready_interceptor_slots_can_defend_against_a_salvo() {
     sim.grant_stockpile(defender, 2);
     for id in [100, 101] {
         let pos = FxVec3::from_ints(700, 500, 300 + (id - 100) as i64 * 100);
-        sim.projectiles.push(Projectile { id, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false });
+        sim.projectiles.push(Projectile { id, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false });
     }
     assert_eq!(shots(&mut sim, defender, 5), 2, "each ready slot can reserve a different warhead");
     assert_eq!(sim.unit(defender).unwrap().stockpile, 0);
@@ -326,7 +326,7 @@ fn airborne_missiles_obey_radar_sight_alliances_and_jamming() {
     let mut missile = Projectile {
         id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1,
         pos: at, prev_pos: at, vel: FxVec3::ZERO, target: None, target_pos: at,
-        age: 1, ttl: 1000, hits: Vec::new(), dead: false,
+        age: 1, ttl: 1000, hits: Vec::new(), dead: false, own_way: false,
     };
     sim.los_enabled = true;
     sim.vision.rebuild(&[]);
@@ -364,7 +364,7 @@ fn interceptors_only_engage_enemy_targetable_missiles_inside_their_protection_ra
             id: 100, weapon: sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap(), owner: silo, owner_player: owner,
             pos, prev_pos: pos, vel: FxVec3::ZERO, target: None,
             target_pos: FxVec3::from_ints(if covered { 300 } else { 600 }, 60, 300),
-            age: 0, ttl: 1000, hits: Vec::new(), dead: false,
+            age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false,
         });
         assert_eq!(shots(&mut sim, defender, 5), usize::from(targetable && owner == 1 && covered));
     }
@@ -401,7 +401,7 @@ fn an_expired_interceptor_releases_its_threat_for_another_attempt() {
     sim.projectiles.push(Projectile {
         id: 100, weapon: sim.types.get(sim.types.id("SILO").unwrap()).weapons[0].unwrap(), owner: silo, owner_player: 1,
         pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300),
-        age: 0, ttl: 1000, hits: Vec::new(), dead: false,
+        age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false,
     });
     assert!(shots(&mut sim, defender, 40) >= 2, "the first interceptor cannot reach the threat before expiring; defence must retry");
     assert!(sim.projectiles.iter().any(|p| p.id == 100), "the fixture's threat remains airborne");
@@ -422,8 +422,8 @@ fn interception_prevents_a_warhead_detonating_in_the_same_tick() {
         let pos = FxVec3::from_ints(700, 61, 300);
         let interceptor_pos = pos + FxVec3::from_ints(0, 29, 0);
         sim.projectiles.extend([
-            Projectile { id: 100, weapon: warhead, owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::from_ints(0, -10, 0), target: None, target_pos: FxVec3::from_ints(700, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false },
-            Projectile { id: 101, weapon: anti, owner: defender, owner_player: 0, pos: interceptor_pos, prev_pos: interceptor_pos, vel: FxVec3::from_ints(0, -10, 0), target: Some(Target::Projectile(100)), target_pos: pos, age: 3, ttl: 1000, hits: Vec::new(), dead: false },
+            Projectile { id: 100, weapon: warhead, owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::from_ints(0, -10, 0), target: None, target_pos: FxVec3::from_ints(700, 60, 300), age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false },
+            Projectile { id: 101, weapon: anti, owner: defender, owner_player: 0, pos: interceptor_pos, prev_pos: interceptor_pos, vel: FxVec3::from_ints(0, -10, 0), target: Some(Target::Projectile(100)), target_pos: pos, age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false },
         ]);
         if reverse { sim.projectiles.reverse(); }
         sim.take_events();
@@ -447,7 +447,7 @@ fn fast_projectiles_hit_the_near_face_of_a_ridge_between_tick_endpoints() {
         let vel = FxVec3::from_ints(if reverse { -100 } else { 100 }, 0, 0);
         assert!(pos.y > sim.world.height_at(pos.x, pos.z));
         assert!((pos + vel).y > sim.world.height_at((pos + vel).x, pos.z));
-        sim.projectiles.push(Projectile { id: 100, weapon: wid, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel, target: None, target_pos: pos + vel, age: 3, ttl: 1000, hits: Vec::new(), dead: false });
+        sim.projectiles.push(Projectile { id: 100, weapon: wid, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel, target: None, target_pos: pos + vel, age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false });
         sim.take_events();
         sim.step(&[]);
         assert!(sim.projectiles.is_empty(), "the shot crosses the ridge, despite both endpoints being above the ground (reverse={reverse})");
@@ -470,7 +470,7 @@ fn projectiles_hit_a_triangle_ridge_inside_a_single_map_cell() {
     // its two terrain triangles stands above the shot. Cell-edge checks alone miss it.
     let pos = FxVec3::from_ints(172, 100, 160);
     let vel = FxVec3::from_ints(-12, 0, 12);
-    sim.projectiles.push(Projectile { id: 100, weapon: wid, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel, target: None, target_pos: pos + vel, age: 3, ttl: 1000, hits: Vec::new(), dead: false });
+    sim.projectiles.push(Projectile { id: 100, weapon: wid, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel, target: None, target_pos: pos + vel, age: 3, ttl: 1000, hits: Vec::new(), dead: false, own_way: false });
     sim.take_events();
     sim.step(&[]);
     assert!(sim.projectiles.is_empty(), "the shot must not cross the diagonal ridge");

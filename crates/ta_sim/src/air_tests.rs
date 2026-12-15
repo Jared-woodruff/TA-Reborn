@@ -270,7 +270,7 @@ fn newly_loaded_cargo_is_not_damaged_through_a_stale_combat_grid() {
     assert_eq!(sim.unit(passenger).unwrap().health, health, "cargo attached after the grid snapshot is still inaccessible");
     sim.unit_mut(transport).unwrap().pos.y += Fx::from_int(100);
     let from = pos + FxVec3::from_ints(-32, 4, 0);
-    sim.projectiles.push(crate::Projectile { id: 99, weapon: weapon.id, owner: attacker, owner_player: 1, pos: from, prev_pos: from, vel: FxVec3::from_ints(64, 0, 0), target: Some(Target::Unit(passenger)), target_pos: pos, age: 0, ttl: 100, hits: Vec::new(), dead: false });
+    sim.projectiles.push(crate::Projectile { id: 99, weapon: weapon.id, owner: attacker, owner_player: 1, pos: from, prev_pos: from, vel: FxVec3::from_ints(64, 0, 0), target: Some(Target::Unit(passenger)), target_pos: pos, age: 0, ttl: 100, hits: Vec::new(), dead: false, own_way: false });
     sim.update_projectiles();
     assert_eq!(sim.unit(passenger).unwrap().health, health, "direct projectiles must also ignore newly loaded cargo");
 }
