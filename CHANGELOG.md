@@ -30,6 +30,11 @@
   from the water alone, `firesfromland=0`. TA's units give none of them and play as before.
 
 ### Changed
+- The sea of clouds beyond the map takes a little of the map's own colour: the ground below bounces
+  its hue back into the clouds overhead, strongest under the map and fading out past its edges, so
+  the backdrop belongs to the world it lies under — ice pools white-blue, lava warm — by night and
+  under overcast as well as by day. Space maps draw stars rather than the cloud sea, and are as
+  they were.
 - A big blast's shockwave, as when a tank, a building or a Commander is destroyed, is a ring of
   dust thrown up off the ground in place of a thin bright line. It rolls out fast from the blast
   in the ground's own colour, lit by the sun and casting a soft shadow, thins behind its front
