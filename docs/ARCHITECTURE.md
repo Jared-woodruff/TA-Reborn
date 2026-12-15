@@ -4203,7 +4203,10 @@ where the units go (`hud/domain.rs`, below).
 * **The companion screen** (`companion.rs`, `hud/companion.rs`): a second window, filling a
   display other than the battle's (`other_display`, borderless): the one COMPANION DISPLAY names
   (`gameplay.companion_display`, the system's name for it), else the first other than the
-  battle's (`companion::choose`). Once a second `Companion::follow` looks again: its display
+  battle's (`companion::choose`). On a Mac, a second native full-screen transition can hide or
+  resize the battle. The companion instead fills the other screen
+  as a borderless auxiliary window in the same Space (`macos::place_companion`).
+  Once a second `Companion::follow` looks again: its display
   gone (the system put it on the battle's) or the battle's window come onto it, it moves to
   another; with the battle's display the only one left it closes, saying its key shows the page
   over the battle. It has a surface of its own on the battle's device, and handles of its own

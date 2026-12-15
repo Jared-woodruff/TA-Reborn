@@ -23,7 +23,9 @@ use anyhow::{Context, Result};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
-use winit::window::{Fullscreen, Window, WindowId};
+#[cfg(not(target_os = "macos"))]
+use winit::window::Fullscreen;
+use winit::window::{Window, WindowId};
 
 use crate::hud::Hud;
 use crate::minimap::Minimap;
@@ -65,6 +67,9 @@ pub struct Companion {
     occluded: bool,
     /// When its display was last looked at ([`Companion::follow`]).
     followed: Option<Instant>,
+    /// A borderless window in the battle's Space fills a display without native full screen.
+    #[cfg(target_os = "macos")]
+    auxiliary: bool,
     /// A capture's: hidden, never moved.
     capture: bool,
     /// Captures: the next frame's picture is saved there (`TA_COMPANION_SHOT`).
@@ -239,23 +244,45 @@ impl Pacing {
     }
 }
 
+/// A second native macOS full-screen transition can hide or resize the battle.
+/// Place the borderless window before showing it, without taking the keyboard.
+#[cfg(any(target_os = "macos", test))]
+fn auxiliary_window(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    attrs.with_decorations(false).with_resizable(false).with_visible(false).with_active(false)
+}
+
 impl Companion {
+    fn fills_display(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        { self.auxiliary }
+        #[cfg(not(target_os = "macos"))]
+        { self.window.fullscreen().is_some() }
+    }
+
     /// Opens the companion: filling the display `wanted` (COMPANION DISPLAY) or another than the
     /// battle's when there is one, else a window beside it; in a capture (`capture`), hidden and
     /// `TA_COMPANION_SIZE=<w>x<h>` (1920x1080) large.
     pub fn open(event_loop: &ActiveEventLoop, gpu: &ta_render::Gpu, main: &Window, capture: bool, wanted: &str) -> Result<Companion> {
         let icon = winit::window::Icon::from_rgba(ta_ui::icon::emblem_rgba(64), 64, 64).ok();
         let mut attrs = Window::default_attributes().with_title(ta_ui::i18n::t("TA Reborn · Companion screen")).with_window_icon(icon).with_active(false);
-        attrs = match other_display(main, wanted) {
+        let display = if capture { None } else { other_display(main, wanted) };
+        attrs = match display.as_ref() {
             _ if capture => {
                 let size = std::env::var("TA_COMPANION_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))));
                 let (w, h) = size.unwrap_or((1920, 1080));
                 attrs.with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(w, h))
             }
-            Some(display) => attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(display)))),
+            #[cfg(target_os = "macos")]
+            Some(_) => auxiliary_window(attrs),
+            #[cfg(not(target_os = "macos"))]
+            Some(display) => attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(display.clone())))),
             None => attrs.with_inner_size(winit::dpi::LogicalSize::new(1280.0, 760.0)),
         };
         let window = Arc::new(event_loop.create_window(attrs).context("opening the companion screen")?);
+        #[cfg(target_os = "macos")]
+        if let Some(target) = &display {
+            crate::macos::place_companion(&window, target)?;
+        }
         keep_the_keyboard_away(&window);
         let surface = gpu.instance.create_surface(window.clone()).context("the companion screen's surface")?;
         let size = window.inner_size();
@@ -279,7 +306,7 @@ impl Companion {
         let input = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, Some(gpu.device.limits().max_texture_dimension_2d as usize));
         let renderer = crate::loading::ui_renderer(&gpu.device, format, egui_wgpu::RendererOptions { msaa_samples: 1, depth_stencil_format: None, dithering: true, ..Default::default() })
             .context("not enough graphics memory for the companion screen")?;
-        log::info!("companion screen: {} x {}{}", size.width, size.height, if window.fullscreen().is_some() { " on a second display" } else { "" });
+        log::info!("companion screen: {} x {}{}", size.width, size.height, if display.is_some() { " on a second display" } else { "" });
         let pacing = Pacing::new(pace(&window));
         Ok(Companion {
             window,
@@ -299,6 +326,8 @@ impl Companion {
             pointer_inside: false,
             occluded: false,
             followed: None,
+            #[cfg(target_os = "macos")]
+            auxiliary: display.is_some(),
             capture,
             snapshot: None,
             scripted: Vec::new(),
@@ -337,7 +366,7 @@ impl Companion {
     /// The display it fills, as the player knows it ("Display 2 · 2560 × 1440"); "" for a window
     /// beside the battle.
     pub fn display_label(&self) -> String {
-        if self.window.fullscreen().is_none() {
+        if !self.fills_display() {
             return String::new();
         }
         self.window.current_monitor().map_or_else(String::new, |m| {
@@ -367,7 +396,7 @@ impl Companion {
             return Follow::Stays;
         }
         self.followed = Some(Instant::now());
-        if self.window.fullscreen().is_none() || main.is_minimized() == Some(true) || self.window.is_minimized() == Some(true) {
+        if !self.fills_display() || main.is_minimized() == Some(true) || self.window.is_minimized() == Some(true) {
             return Follow::Stays;
         }
         let displays: Vec<MonitorHandle> = main.available_monitors().collect();
@@ -378,8 +407,14 @@ impl Companion {
             None => Follow::Alone,
             Some(i) if Some(i) == on => Follow::Stays,
             Some(i) => {
-                log::info!("companion screen: moved to {}", names[i].as_deref().unwrap_or("another display"));
+                #[cfg(target_os = "macos")]
+                if let Err(e) = crate::macos::place_companion(&self.window, &displays[i]) {
+                    log::warn!("moving the companion screen: {e:#}");
+                    return Follow::Stays;
+                }
+                #[cfg(not(target_os = "macos"))]
                 self.window.set_fullscreen(Some(Fullscreen::Borderless(Some(displays[i].clone()))));
+                log::info!("companion screen: moved to {}", names[i].as_deref().unwrap_or("another display"));
                 Follow::Moved
             }
         }
@@ -632,6 +667,14 @@ fn keep_the_keyboard_away(window: &Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_auxiliary_companion_does_not_open_a_second_full_screen_space() {
+        let attrs = auxiliary_window(Window::default_attributes());
+        assert!(attrs.fullscreen.is_none());
+        assert!(!attrs.decorations && !attrs.resizable);
+        assert!(!attrs.visible && !attrs.active, "place it before showing it without taking focus");
+    }
 
     /// Turned off in the options, an open companion screen closes at once (it used to stay open
     /// till the battle ended); turned on in a battle, it opens as at a battle's start, where that
