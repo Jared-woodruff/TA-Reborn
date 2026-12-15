@@ -329,7 +329,10 @@ pub const RECORD_VERSION: u32 = 49;
 /// build on and let go of a unit only standing still, the unit on one waiting while it goes, and
 /// one that walks builds nothing on the sea bed; computer players park them to build; speed by
 /// layer and toggle (`LandSpeedMultiplier`, `WaterSpeedMultiplier`, a toggle's `SpeedMultiplier`).
-pub const SIMULATION_VERSION: u32 = 134;
+/// 135: such a factory sent off (or come to stand on the sea bed) with a unit on it leaves its
+/// script at work, not told `StopBuilding`: the Fatboy's bay stays open, the unit waiting on it,
+/// and it builds on as soon as it stops.
+pub const SIMULATION_VERSION: u32 = 135;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

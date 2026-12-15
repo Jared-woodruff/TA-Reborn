@@ -19,10 +19,13 @@
 //! script is told `StartBuilding` as it may build, and it waits for the script to raise its build
 //! stance (`INBUILDSTANCE`: the Fatboy's bay opened), as a TA factory's yard opens before it starts
 //! a unit; it builds only with the stance up. Sent off with a unit on it, it goes at once, the unit
-//! waiting on it, built no further, until it stops again (`Unit::build_hold`; its script told
-//! `StopBuilding` as it sets off, and `StartBuilding` again as it stops). One that walks or drives
-//! builds nothing standing on the sea bed (Forged Alliance's Fatboy, restricted there), and says so
-//! as it comes to stand there with something to build.
+//! waiting on it, built no further, until it stops again (`Unit::build_hold`), and builds on: its
+//! script is told nothing meanwhile, still at work, as Forged Alliance's Fatboy keeps its bay open
+//! while a unit waits on it (the bay follows its build, not its way). Sent off readying, with
+//! nothing on it yet, its script is told `StopBuilding`, and `StartBuilding` again as it stops. One
+//! that walks or drives builds nothing standing on the sea bed (Forged Alliance's Fatboy, restricted
+//! there; a unit on it waits there as it does on its way), and says so as it comes to stand there
+//! with something to build.
 
 use crate::defs::{Locomotion, UnitType};
 use crate::events::SimEvent;
@@ -140,18 +143,21 @@ impl Sim {
     /// has a `StartBuilding` is told it and holds until the script raises its build stance
     /// (`Readying`), as a TA factory's yard opens before it starts a unit: it starts a unit, builds
     /// on it and lets it go only with the stance up (the Fatboy's bay open), and waits whenever the
-    /// script drops it. The script told to build is told `StopBuilding` as it sets off, comes to
-    /// stand on the sea bed or has nothing left to build (and as it lets a unit go,
-    /// `release_product`, or its unit is taken off its queue or gone, `told_to_stop_building`); one
-    /// with no `StartBuilding` builds as soon as it may.
+    /// script drops it. The script told to build is told `StopBuilding` as it has nothing left to
+    /// build, or sets off or comes to stand on the sea bed with nothing on it yet (and as it lets a
+    /// unit go, `release_product`, or its unit is taken off its queue or gone,
+    /// `told_to_stop_building`). With a unit on it, it is told nothing as it holds, nor as it builds
+    /// on: the unit waits on it, the script still at work (the Fatboy's bay left open). One with no
+    /// `StartBuilding` builds as soon as it may.
     fn hold_build(&mut self, id: UnitId, t: &UnitType, work: bool) -> bool {
         let Some(f) = self.unit(id) else { return false };
         let was = f.build_hold;
         let on_it = f.build.map(|j| j.target).filter(|&p| self.built_on(id, p));
         let scripted = f.stance_is_scripted();
-        // (Its script told `StartBuilding` and not `StopBuilding` since: readying, or at work on
-        // the unit on it.)
-        let told = was == Some(BuildHold::Readying) || was.is_none() && on_it.is_some();
+        // (Its script told `StartBuilding` and not `StopBuilding` since: readying, or with the unit
+        // on it, at work on it or holding it. A script is told `StopBuilding` whenever the unit on
+        // it is let go, taken off its queue or gone.)
+        let told = was == Some(BuildHold::Readying) || on_it.is_some();
         let hold = if !work {
             None
         } else if !self.stands_still(f) {
@@ -170,32 +176,30 @@ impl Sim {
             f.build_hold = hold;
         }
         match hold {
-            // Free to build: its script told to ready it (not again when the script dropped the
-            // stance itself, at work).
+            // Free to build: its script told to ready it (not again when it is told already: the
+            // script dropped the stance itself, at work, or a unit waits on it).
             Some(BuildHold::Readying) => {
                 if !told {
                     self.start_script(id, "StartBuilding", &[]);
                 }
             }
-            // Sent off, or on the sea bed, or with nothing left to build: its script, told to
-            // build, told it stops.
+            // Sent off, or on the sea bed: its script, told to build, told it stops, but with a
+            // unit on it. That waits on it, the script still at work (the Fatboy's bay open).
             Some(BuildHold::Moving | BuildHold::SeaBed) => {
-                if told {
+                if told && on_it.is_none() {
                     self.start_script(id, "StopBuilding", &[]);
                 }
             }
+            // Nothing left to build: its script, told to build, told it stops.
             None if !work => {
                 if told {
                     self.start_script(id, "StopBuilding", &[]);
                 }
             }
-            // At work again on the unit on it: its spray (and the script of one with no stance to
-            // wait for) taken up again.
+            // At work again on the unit on it: its spray taken up again (its script never told it
+            // stopped).
             None => {
                 if let Some(product) = on_it {
-                    if !scripted {
-                        self.start_script(id, "StartBuilding", &[]);
-                    }
                     self.events.push(SimEvent::NanoSpray { builder: id, target: product });
                 }
             }

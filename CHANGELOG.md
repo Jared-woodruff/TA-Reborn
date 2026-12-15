@@ -18,9 +18,9 @@
   before.
 - Mods: a factory that moves may build only standing still, `BuildStanding=1` beside
   `MobileFactory=1` (docs/MODDING.md): it starts a unit, builds on it and lets it go only while it
-  stands, the unit on it waiting unfinished while it goes, and one that walks or drives builds
-  nothing on the sea bed. A unit's speed may differ on land and in the water,
-  `LandSpeedMultiplier` and `WaterSpeedMultiplier`, and a weapon toggle may change it,
+  stands, the unit on it waiting unfinished while it goes (its script still building), and one
+  that walks or drives builds nothing on the sea bed. A unit's speed may differ on land and in the
+  water, `LandSpeedMultiplier` and `WaterSpeedMultiplier`, and a weapon toggle may change it,
   `SpeedMultiplier` in its `[TOGGLE]`.
 
 ### Changed
@@ -55,18 +55,18 @@
   sits beside OPEN FOLDER, so all nine looks stay in sight. The looks keep to the panel's
   width beside its scroll bar instead of running under it.
 - Supreme Commander: Forged Alliance's units that move play their animations as they do in
-  Forged Alliance (converter version 24: UPDATE on the Mods page). The Soul Ripper, the Dragon
+  Forged Alliance (converter version 25: UPDATE on the Mods page). The Soul Ripper, the Dragon
   Fly, the Skyhook and the UEF transports fold their legs and landing gear as they take off and
   put them down as they come in to land, and a landing broken off folds back from where it was;
   the Soul Ripper flew with its legs hanging. The Fatboy opens its bay and swings out its arms
-  to build, its build spray leaving from them, shuts them as it drives off and opens again when
-  it stops; it built with its bay shut. The UEF engineers raise their arm to build and fold it
-  away after, the Aeon engineers play their build animation, the mobile shields open as their
+  to build, its build spray leaving from them, and keeps them open while a unit waits on it, as
+  it drives too; it built with its bay shut. The UEF engineers raise their arm to build and fold
+  it away after, the Aeon engineers play their build animation, the mobile shields open as their
   shields come up and close as they go down, the Continental and the Aluminar open once built,
   and the Monkeylord and the Megalith crouch while they are built and stand up once done. Parts
   that spin on units that move, such as the ships' radars, turn as they do in Forged Alliance.
 - Supreme Commander: Forged Alliance's shots leave their weapons as they do in Forged Alliance
-  (converter version 24). The missiles of the Cybran Viper, the Aeon Evensong and the other
+  (converter version 25). The missiles of the Cybran Viper, the Aeon Evensong and the other
   launchers on tilted rails, the Ythisah, the Flapjack, the Spearhead and the Torrent, leave along
   their rails, where they climbed straight up out of the middle of the launcher, and the missile
   drawn on a rail disappears as it fires and comes back with the reload. Torpedoes and
@@ -77,7 +77,7 @@
   the middle of its hull, a turret's second barrel and the racks slaved to it aim with it, and a
   barrel recoils once its shot has left, where shots left from partway down the recoiling barrel.
 - Supreme Commander: Forged Alliance's factories that move build standing still, as they do in
-  Forged Alliance (converter version 24). The Fatboy, the Atlantis, the Tempest, the CZAR and the
+  Forged Alliance (converter version 25). The Fatboy, the Atlantis, the Tempest, the CZAR and the
   carriers built as they went and let their units go on the move; sent off now, one leaves the
   unit on it unfinished and builds on once it stops, and the Fatboy builds nothing on the sea bed.
   The Salem walks at half speed on land, the Megalith goes a quarter faster on the sea bed and the

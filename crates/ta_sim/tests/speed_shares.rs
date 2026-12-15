@@ -177,7 +177,9 @@ fn game_and_mod() -> Option<ta_vfs::Vfs> {
 /// A Supreme Commander mod's own units on the field: the Salem at half speed on land, the
 /// Megalith a quarter faster on the sea bed, the Usha-Ah at three quarters in sniper mode; its
 /// Fatboy starting nothing on the sea bed, and building nothing while it walks out of the sea and
-/// up onto land, then building once it stands there.
+/// up onto land, then building once it stands there; sent off mid-build, its script left at work
+/// (its bay open, the stance up) all the way, the unit on it built no further, and built on at once
+/// as it stops.
 #[test]
 #[ignore]
 fn a_supreme_commander_mods_speeds_and_fatboy() {
@@ -270,4 +272,35 @@ fn a_supreme_commander_mods_speeds_and_fatboy() {
     assert!(ticks > 0 && started_moving == 0, "nothing built on the way");
     assert!(started.is_some() && started > stance_up, "started once its stance was up");
     assert!(progress > Fx::ZERO, "built once standing on land");
+    // Sent off mid-build (a unit on it, built on), along the land.
+    let mut ticks = 0;
+    while sim.unit(fatboy).unwrap().build.is_none() || sim.unit(fatboy).unwrap().build_hold.is_some() {
+        ticks += 1;
+        assert!(ticks < 30 * 10, "at work on a unit");
+        fill(&mut sim);
+        sim.step(&[]);
+    }
+    let on_it = sim.unit(fatboy).unwrap().build.unwrap().target;
+    fill(&mut sim);
+    sim.step(&[Command::Order { player: 0, units: vec![fatboy], order: Order::Move(FxVec3::from_ints(400, 0, 600)), queue: false }]);
+    let done = sim.unit(on_it).unwrap().build_progress;
+    let (mut away, mut readying, mut built_on) = (0, 0, false);
+    for _ in 0..30 * 60 {
+        fill(&mut sim);
+        sim.step(&[]);
+        let (f, p) = (sim.unit(fatboy).unwrap(), sim.unit(on_it).unwrap());
+        if f.build_hold == Some(BuildHold::Moving) {
+            away += 1;
+            assert!(f.in_build_stance, "its bay open on its way");
+            assert_eq!(p.build_progress, done, "built no further on its way");
+        } else if away > 0 {
+            readying += (f.build_hold == Some(BuildHold::Readying)) as u32;
+            if p.build_progress > done {
+                built_on = true;
+                break;
+            }
+        }
+    }
+    println!("UEL0401 Fatboy sent off with a unit on it ({:.1}% of it): {:.1} s on its way, its bay open; readying {readying} tick(s) once stopped", done.to_f64() * 100.0, away as f64 / 30.0);
+    assert!(away > 30 && readying == 0 && built_on, "on its way with its bay open, built on at once as it stops");
 }

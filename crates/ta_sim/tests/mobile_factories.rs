@@ -5,7 +5,8 @@
 //! its own unit waiting; and its unit dying with it. One that builds standing (`BuildStanding`,
 //! Supreme Commander's): nothing started on the move, its unit waiting on it while it goes and let go
 //! only once it stands, nothing built standing on the sea bed, and one whose script readies it
-//! (its bay opening) building only with its build stance up.
+//! (its bay opening) building only with its build stance up, its script left at work on its way
+//! while a unit waits on it (its bay open).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,13 +40,19 @@ fn unit(name: &str, keys: &str) -> (String, String) {
 /// stance (`INBUILDSTANCE`) `open` milliseconds on (its bay opening), and with a `dip`, `(after,
 /// length)`, drops it again `after` milliseconds later for `length` (as though it were the
 /// script's own doing); told `StopBuilding`, it drops it at once (and calls off an opening under
-/// way).
-fn bay_script(open: i32, dip: Option<(i32, i32)>) -> Vec<u8> {
+/// way). One that `shuts` its bay on its way drops the stance as it sets off (`StartMoving`) and,
+/// at work (from `StartBuilding` to `StopBuilding`), raises it again `open` milliseconds after it
+/// stops (`StopMoving`), as a mod's script may: its bay shut and opened again by itself.
+fn bay_script(open: i32, dip: Option<(i32, i32)>, shuts: bool) -> Vec<u8> {
     use ta_formats::cob::{Assembler, Function, op};
     const IN_BUILD_STANCE: i32 = 5;
     let mut script = Assembler::new(vec!["base".into(), "pad".into()]);
+    let at_work = shuts.then(|| script.static_var());
     let mut ready = Function::new(0);
     ready.push(1).op(op::SIGNAL).push(1).op(op::SET_SIGNAL_MASK);
+    if let Some(w) = at_work {
+        ready.push(1).pop_static(w);
+    }
     if open > 0 {
         ready.push(open).op(op::SLEEP);
     }
@@ -58,8 +65,24 @@ fn bay_script(open: i32, dip: Option<(i32, i32)>) -> Vec<u8> {
     script.define("StartBuilding", ready);
     let mut shut = Function::new(0);
     shut.push(1).op(op::SIGNAL);
+    if let Some(w) = at_work {
+        shut.push(0).pop_static(w);
+    }
     shut.push(IN_BUILD_STANCE).push(0).op(op::SET_VALUE).ret(0);
     script.define("StopBuilding", shut);
+    if let Some(w) = at_work {
+        let mut away = Function::new(0);
+        away.push(1).op(op::SIGNAL);
+        away.push(IN_BUILD_STANCE).push(0).op(op::SET_VALUE).ret(0);
+        script.define("StartMoving", away);
+        let mut stopped = Function::new(0);
+        let idle = stopped.label();
+        stopped.push_static(w).jump_if_false(idle);
+        stopped.push(1).op(op::SIGNAL).push(1).op(op::SET_SIGNAL_MASK);
+        stopped.push(open).op(op::SLEEP).push(IN_BUILD_STANCE).push(1).op(op::SET_VALUE);
+        stopped.mark(idle).ret(0);
+        script.define("StopMoving", stopped);
+    }
     script.finish().to_bytes()
 }
 
@@ -89,10 +112,11 @@ fn field_on(heights: Vec<u8>, sea_level: i32) -> Sim {
         unit("FATBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; CanReclamate=1; MobileFactory=1; BuildPiece=pad;")),
         // Builds standing, as Supreme Commander's mobile factories do; walks the sea bed too.
         unit("SLOWBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
-        // The same, its script opening its bay before it builds (`bay_script`); and one whose
-        // script drops its stance a while as it builds.
+        // The same, its script opening its bay before it builds (`bay_script`); one whose script
+        // drops its stance a while as it builds; and one whose script shuts its bay on its way.
         unit("BAYBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
         unit("DIPBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
+        unit("SHUTBOY", &format!("{MOVER} MaxVelocity=1; FootprintX=4; FootprintZ=4; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1; BuildPiece=pad; MaxWaterDepth=255;")),
         // A ship that builds standing (aircraft, on the water).
         unit("BARGE", "CanMove=1; BMcode=1; MaxVelocity=1; Acceleration=0.5; BrakeRate=1; TurnRate=2000; FootprintX=4; FootprintZ=4; MinWaterDepth=10; WaterLine=4; Floater=1; Builder=1; WorkerTime=300; MobileFactory=1; BuildStanding=1;"),
         unit("TANK", &format!("{MOVER} MaxVelocity=2; BuildTime=600; BuildCostMetal=60; BuildCostEnergy=600;")),
@@ -103,7 +127,7 @@ fn field_on(heights: Vec<u8>, sea_level: i32) -> Sim {
         unit("BUNKER", "FootprintX=2; FootprintZ=2; BuildTime=3000;"),
         ("features/all/rock.tdf".into(), "[ROCK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=10; damage=500; }".into()),
     ]);
-    for name in ["FATBOY", "SLOWBOY", "BAYBOY", "DIPBOY"] {
+    for name in ["FATBOY", "SLOWBOY", "BAYBOY", "DIPBOY", "SHUTBOY"] {
         let fatboy = data.unit_id(name).unwrap();
         data.units[fatboy].build_options = vec!["TANK".into(), "PLANE".into(), "TOWER".into()];
     }
@@ -116,9 +140,11 @@ fn field_on(heights: Vec<u8>, sea_level: i32) -> Sim {
         ("objects3d/fatboy.3do".to_string(), model()),
         ("objects3d/slowboy.3do".to_string(), model()),
         ("objects3d/bayboy.3do".to_string(), model()),
-        ("scripts/bayboy.cob".to_string(), bay_script(1000, None)),
+        ("scripts/bayboy.cob".to_string(), bay_script(1000, None, false)),
         ("objects3d/dipboy.3do".to_string(), model()),
-        ("scripts/dipboy.cob".to_string(), bay_script(0, Some((500, 1000)))),
+        ("scripts/dipboy.cob".to_string(), bay_script(0, Some((500, 1000)), false)),
+        ("objects3d/shutboy.3do".to_string(), model()),
+        ("scripts/shutboy.cob".to_string(), bay_script(1000, None, true)),
     ]);
     let types = Arc::new(UnitTypes::compile(&data, &|p| models.get(p).cloned()));
     let cells = 128;
@@ -447,8 +473,8 @@ fn one_that_builds_standing_starts_nothing_on_the_move() {
 }
 
 /// Sent off with a unit on it half built, it goes at once: the unit waits on it, at its build piece,
-/// built no further, until it stops; then it is built on (its script told it goes on, its spray
-/// starting again) and let go there.
+/// built no further, until it stops; then it is built on (its spray starting again) and let go
+/// there.
 #[test]
 fn sent_off_mid_build_its_unit_waits_on_it_until_it_stops() {
     let mut sim = field();
@@ -559,9 +585,10 @@ fn one_that_walks_builds_nothing_on_the_sea_bed() {
 
 /// One whose script readies it (`StartBuilding` raising its build stance once its bay is open, as
 /// Supreme Commander's Fatboy's does) starts a unit, and builds on it, only with the stance up:
-/// told to build, it waits the second its bay takes to open; sent off mid-build, its bay shut, it
-/// builds no further until it has stopped and opened it again; and it opens it again for the next
-/// unit.
+/// told to build, it waits the second its bay takes to open; sent off mid-build, its script told
+/// nothing (its bay left open, the unit on it waiting, as Forged Alliance's Fatboy keeps its bay
+/// open), it builds no further until it has stopped, and then at once; and it opens its bay again
+/// for the next unit.
 #[test]
 fn one_whose_script_readies_it_builds_only_with_its_stance_up() {
     let mut sim = field();
@@ -596,26 +623,27 @@ fn one_whose_script_readies_it_builds_only_with_its_stance_up() {
     run(&mut sim, 20);
     let done = sim.unit(tank).unwrap().build_progress;
     assert!(done > Fx::ZERO && done < Fx::from_ratio(1, 2), "{done:?}");
-    // Sent off: its script told to stop, its stance dropped; built no further on the way.
+    // Sent off: its script told nothing, its stance kept (its bay left open, the unit on it
+    // waiting); built no further on the way.
     go(&mut sim, bayboy, 500, 600);
     let f = sim.unit(bayboy).unwrap();
-    assert!(f.build_hold == Some(BuildHold::Moving) && !f.in_build_stance, "its bay shut as it sets off");
+    assert!(f.build_hold == Some(BuildHold::Moving) && f.in_build_stance, "its bay left open as it sets off");
     let mut moved = 0;
     while !standing(&sim, bayboy) || sim.unit(bayboy).unwrap().build_hold == Some(BuildHold::Moving) {
         assert_eq!(sim.unit(tank).unwrap().build_progress, done, "built no further on the move");
+        assert!(sim.unit(bayboy).unwrap().in_build_stance, "its bay open on its way");
         moved += 1;
         assert!(moved < 30 * 30, "there in the end");
         sim.step(&[]);
     }
     assert!(moved > 150, "it went: {moved} ticks");
-    // Stopped: it opens its bay again first, the unit on it waiting; then built on, its spray on.
-    let ready = wait(&mut sim, Some((tank, done)));
-    assert!((28..=34).contains(&ready), "its bay opened again: {ready} ticks");
+    // Stopped: built on at once, its bay open (no readying), its spray on.
+    assert_eq!(sim.unit(bayboy).unwrap().build_hold, None, "built on at once, its bay open");
     let sprayed = (0..5).any(|_| {
         sim.step(&[]);
         sim.take_events().iter().any(|e| matches!(e, SimEvent::NanoSpray { builder, target } if *builder == bayboy && *target == tank))
     });
-    assert!(sprayed && sim.unit(tank).unwrap().build_progress > done, "taken up again, its stance up");
+    assert!(sprayed && sim.unit(tank).unwrap().build_progress > done, "taken up again at once");
     // Done and let go, its script told to stop; the next readies again before it starts.
     let mut ticks = 0;
     while sim.unit(tank).unwrap().carried_by.is_some() {
@@ -632,23 +660,55 @@ fn one_whose_script_readies_it_builds_only_with_its_stance_up() {
     assert!(next(&sim).is_some_and(|p| sim.unit(bayboy).unwrap().build.is_some_and(|j| j.target == p)), "the next started once its stance was up");
 }
 
-/// Stopped mid-build and readying (its bay opening again), its unit taken off its queue: taken
-/// apart, its script told to stop, it readies again for the next one queued (its script told to
-/// build again), not waiting for a stance its script will no longer raise.
+/// Sent off as it readies, its bay opening with nothing on it yet: its script told to stop (no stance
+/// raised on its way), nothing started on the move; stopped, it readies anew (its script told to
+/// build again, its bay a second opening) and starts its unit.
 #[test]
-fn its_unit_taken_off_its_queue_as_it_readies_it_readies_for_the_next() {
+fn sent_off_as_it_readies_its_script_is_told_to_stop() {
     let mut sim = field();
     let bayboy = put(&mut sim, "BAYBOY", 300, 600);
     produce(&mut sim, bayboy, "TANK");
-    produce(&mut sim, bayboy, "PLANE");
-    let tank = readying_after_a_move(&mut sim, bayboy, |_| None);
-    run(&mut sim, 5);
+    run(&mut sim, 10);
     let f = sim.unit(bayboy).unwrap();
+    assert!(f.build_hold == Some(BuildHold::Readying) && f.build.is_none() && !f.in_build_stance, "readying, its bay opening");
+    go(&mut sim, bayboy, 500, 600);
+    let mut moved = 0;
+    while !standing(&sim, bayboy) || sim.unit(bayboy).unwrap().build_hold == Some(BuildHold::Moving) {
+        let f = sim.unit(bayboy).unwrap();
+        assert!(f.build.is_none() && !f.in_build_stance, "nothing started, no stance on its way (tick {moved})");
+        moved += 1;
+        assert!(moved < 30 * 30, "there in the end");
+        sim.step(&[]);
+    }
+    assert!(moved > 60, "on its way longer than its bay takes to open: {moved} ticks");
+    let mut ready = 0;
+    while sim.unit(bayboy).unwrap().build.is_none() {
+        assert_eq!(sim.unit(bayboy).unwrap().build_hold, Some(BuildHold::Readying), "readying anew");
+        ready += 1;
+        assert!(ready < 90, "started in the end");
+        sim.step(&[]);
+    }
+    assert!((28..=35).contains(&ready), "its bay a second opening, once stopped: {ready} ticks");
+}
+
+/// Sent off without its script told anything, the unit on it waiting, its script shut its bay by
+/// itself; stopped mid-build and readying (its script opening the bay again), its unit taken off its
+/// queue: taken apart, its script told to stop, it readies again for the next one queued (its script
+/// told to build again), not waiting for a stance its script will no longer raise.
+#[test]
+fn its_unit_taken_off_its_queue_as_it_readies_it_readies_for_the_next() {
+    let mut sim = field();
+    let shutboy = put(&mut sim, "SHUTBOY", 300, 600);
+    produce(&mut sim, shutboy, "TANK");
+    produce(&mut sim, shutboy, "PLANE");
+    let tank = readying_after_a_move(&mut sim, shutboy, |_| None);
+    run(&mut sim, 5);
+    let f = sim.unit(shutboy).unwrap();
     assert!(f.build_hold == Some(BuildHold::Readying) && !f.in_build_stance, "its bay still opening");
     let tank_type = sim.types.id("TANK").unwrap();
-    sim.step(&[Command::Produce { player: 0, factory: bayboy, type_id: tank_type, count: -1 }]);
+    sim.step(&[Command::Produce { player: 0, factory: shutboy, type_id: tank_type, count: -1 }]);
     assert!(sim.unit(tank).is_none_or(|t| t.dead), "taken apart");
-    let started = next_started(&mut sim, bayboy, tank);
+    let started = next_started(&mut sim, shutboy, tank);
     assert_eq!(sim.unit(started).unwrap().type_id, sim.types.id("PLANE").unwrap(), "the next queued");
 }
 
@@ -660,31 +720,32 @@ fn its_unit_gone_as_it_readies_it_readies_for_the_next() {
     // unit's countdown to blowing up begun on the way, to end a few ticks after that.)
     let play = |blow_up_at: Option<u64>| {
         let mut sim = field();
-        let bayboy = put(&mut sim, "BAYBOY", 300, 600);
-        produce(&mut sim, bayboy, "TANK");
-        produce(&mut sim, bayboy, "PLANE");
-        let tank = readying_after_a_move(&mut sim, bayboy, |sim| (Some(sim.tick) == blow_up_at).then_some(Command::SelfDestruct { player: 0, units: vec![sim.unit(bayboy).unwrap().build.unwrap().target] }));
-        (sim, bayboy, tank)
+        let shutboy = put(&mut sim, "SHUTBOY", 300, 600);
+        produce(&mut sim, shutboy, "TANK");
+        produce(&mut sim, shutboy, "PLANE");
+        let tank = readying_after_a_move(&mut sim, shutboy, |sim| (Some(sim.tick) == blow_up_at).then_some(Command::SelfDestruct { player: 0, units: vec![sim.unit(shutboy).unwrap().build.unwrap().target] }));
+        (sim, shutboy, tank)
     };
     let (sim, _, _) = play(None);
     let readying = sim.tick;
     // (Five seconds' countdown: `SELF_DESTRUCT_TICKS`.)
-    let (mut sim, bayboy, tank) = play(Some(readying - 150 + 8));
+    let (mut sim, shutboy, tank) = play(Some(readying - 150 + 8));
     assert_eq!(sim.tick, readying, "played the same");
     assert!(sim.unit(tank).unwrap().self_destruct_at.is_some(), "its countdown under way");
     let mut ticks = 0;
     while sim.unit(tank).is_some_and(|t| !t.dead) {
         ticks += 1;
         assert!(ticks < 20, "blown up as it readies");
-        assert_eq!(sim.unit(bayboy).unwrap().build_hold, Some(BuildHold::Readying), "readying still");
+        assert_eq!(sim.unit(shutboy).unwrap().build_hold, Some(BuildHold::Readying), "readying still");
         sim.step(&[]);
     }
-    next_started(&mut sim, bayboy, tank);
+    next_started(&mut sim, shutboy, tank);
 }
 
-/// A factory that builds standing, a unit queued: readied, its unit started and built a while, then
-/// sent off and stopped again, readying again (its bay opening), the unit on it waiting. `command`
-/// gives a command for the tick, if any, on the way. Its unit.
+/// A factory that builds standing whose script shuts its bay on its way (SHUTBOY), a unit queued:
+/// readied, its unit started and built a while, then sent off and stopped again, readying again (its
+/// script opening the bay again), the unit on it waiting. `command` gives a command for the tick, if
+/// any, on the way. Its unit.
 fn readying_after_a_move(sim: &mut Sim, factory: UnitId, command: impl Fn(&Sim) -> Option<Command>) -> UnitId {
     let mut ticks = 0;
     while sim.unit(factory).unwrap().build.is_none() {

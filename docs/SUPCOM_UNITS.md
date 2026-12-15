@@ -806,8 +806,9 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   once it has set down, its height watched between (coming down where it hovers, it lands); a
   constructor's `AnimationBuild` as it builds (at its `AnimationBuildRate`, held at its first
   frame from its making: the UEF engineers' arms folded until then, the stance taken once they are
-  open) and the Fatboy's bay and arms (at its `PrepareToBuildAnimRate`, shut on its way, the nano
-  emitters on the open arms); a mobile shield's `AnimationOpen` with its shield; and what opens once
+  open) and the Fatboy's bay and arms (at its `PrepareToBuildAnimRate`, open while a unit waits on
+  it, as it drives too, the nano emitters on the open arms); a mobile shield's `AnimationOpen`
+  with its shield; and what opens once
   built (`AnimationPermOpen`, and what a script holds from the making or the build's start and
   plays once built: the Continental unfolding, the Dragon Fly's cargo arms, the Monkeylord and the
   Megalith standing up). Their spins too (the ships' radars, the Parashield's spinner), but for

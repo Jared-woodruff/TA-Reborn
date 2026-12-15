@@ -610,8 +610,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   production while it is not standing still (`Sim::stands_still`: at rest, no way to go and none
   being planned in `way_requests`) or, walking or driving, stands on the sea bed:
   `Unit::build_hold` (`BuildHold::Moving`, `SeaBed`), the unit on it waiting, its script told
-  `StopBuilding` as the hold begins, `OrderFailed` said as it comes to stand on the sea bed with
-  work. Free to build, its script (one with a `StartBuilding`) is told `StartBuilding` and it holds
+  nothing (still at work: the Fatboy's bay open), or `StopBuilding` as the hold begins with
+  nothing on it yet, `OrderFailed` said as it comes to stand on the sea bed with work. Free to
+  build, its script (one with a `StartBuilding`) is told `StartBuilding` and it holds
   until the script raises its build stance (`BuildHold::Readying`, the Fatboy's bay opening): it
   starts a unit, builds on it and lets it go only with `Unit::in_build_stance` up, as a factory
   starts nothing before its yard is open; the hold logic (`hold_build`) alone tells such a script
