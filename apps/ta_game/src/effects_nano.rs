@@ -93,7 +93,8 @@ impl Effects {
             Some(Order::Resurrect(f)) => feature(*f, false),
             Some(Order::ReclaimUnit(t)) => unit_target(*t, true),
             Some(Order::Capture(t)) => unit_target(*t, false),
-            _ => u.build.filter(|b| b.started && b.target != u.id).and_then(|b| unit_target(b.target, false)),
+            // (Not while a factory that builds only standing holds its build: `Unit::build_hold`.)
+            _ => u.build.filter(|b| b.started && b.target != u.id && u.build_hold.is_none()).and_then(|b| unit_target(b.target, false)),
         }
     }
 

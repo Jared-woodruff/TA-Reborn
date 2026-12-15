@@ -1395,11 +1395,14 @@ pub fn unit_file(u: &UnitBlueprint, weapons: &Weapons, carries: Option<(u32, u32
             put("WorkerTime", ((u.build_rate * WORK).round().max(1.0) as i64).to_string());
         }
     }
-    // A factory that moves builds its units on itself at its build bone, from its queue as it goes
-    // (`MobileFactory`, docs/MODDING.md); one that is an air staging platform (the carriers, the
-    // Atlantis, the CZAR, the Fatboy) repairs the aircraft landed on it besides.
+    // A factory that moves builds its units on itself at its build bone, from its queue, standing
+    // still (`MobileFactory`, `BuildStanding`, docs/MODDING.md: Forged Alliance's are busy from a
+    // unit's start until it rolls off, and its Fatboy builds nothing on the sea bed); one that is
+    // an air staging platform (the carriers, the Atlantis, the CZAR, the Fatboy) repairs the
+    // aircraft landed on it besides.
     if mobile_factory(u) {
         put("MobileFactory", "1".into());
+        put("BuildStanding", "1".into());
         if let Some(bone) = &u.build_bone {
             put("BuildPiece", tdf_text(bone));
         }
@@ -1584,6 +1587,16 @@ pub fn unit_file(u: &UnitBlueprint, weapons: &Weapons, carries: Option<(u32, u32
         put("DefaultMissionType", "Standby".into());
         if walks {
             put("Upright", "1".into());
+        }
+        // Its speed's share on land and in the water, where its blueprint gives one other than its
+        // whole (the Salem's half on land, the Megalith's quarter more on the sea bed: their scripts
+        // set them as they change layer). Not an aircraft's: TA Reborn's flight keeps its own.
+        if !air {
+            for (key, share) in [("LandSpeedMultiplier", u.land_speed), ("WaterSpeedMultiplier", u.water_speed)] {
+                if let Some(share) = share.filter(|s| *s > 0.0 && (s - 1.0).abs() > 1e-9) {
+                    put(key, number(share));
+                }
+            }
         }
         if let Some(class) = movement_class(u, fx) {
             put("MovementClass", class.into());
@@ -2316,6 +2329,27 @@ mod tests {
             assert!(file.contains(line), "{line} in {file}");
         }
         assert!(kamikaze_section(&beetle, w.kamikaze.unwrap()).unwrap().contains("default=4500;"));
+    }
+
+    /// A factory that moves builds standing (Forged Alliance's are busy from a unit's start until
+    /// it rolls off); a walker with a share of its speed on land or in the water has it in its file,
+    /// one with its whole has none.
+    #[test]
+    fn factories_that_move_build_standing_and_speed_goes_by_layer() {
+        let none = Weapons { slots: Vec::new(), death: None, dgun: None, kamikaze: None };
+        let fatboy = UnitBlueprint { id: "UEL0401".into(), faction: Faction::Uef, motion: Motion::Land, max_speed: 2.0, build_rate: 300.0, categories: vec!["FACTORY".into()], buildable: vec!["BUILTBYTIER3FACTORY UEF MOBILE LAND".into()], build_bone: Some("Build_Attachpoint".into()), ..Default::default() };
+        assert!(mobile_factory(&fatboy));
+        let file = unit_file(&fatboy, &none, None, &Extra::default());
+        for line in ["MobileFactory=1;", "BuildStanding=1;", "BuildPiece=Build_Attachpoint;"] {
+            assert!(file.contains(line), "{line} in {file}");
+        }
+        assert!(!file.contains("SpeedMultiplier"), "{file}");
+        let salem = UnitBlueprint { id: "URS0201".into(), faction: Faction::Cybran, motion: Motion::Amphibious, max_speed: 3.0, land_speed: Some(0.5), ..Default::default() };
+        let file = unit_file(&salem, &none, None, &Extra::default());
+        assert!(file.contains("LandSpeedMultiplier=0.50;") && !file.contains("WaterSpeedMultiplier") && !file.contains("BuildStanding"), "{file}");
+        let megalith = UnitBlueprint { id: "XRL0403".into(), faction: Faction::Cybran, motion: Motion::Amphibious, max_speed: 2.0, land_speed: Some(1.0), water_speed: Some(1.25), ..Default::default() };
+        let file = unit_file(&megalith, &none, None, &Extra::default());
+        assert!(file.contains("WaterSpeedMultiplier=1.25;") && !file.contains("LandSpeedMultiplier"), "{file}");
     }
 
     /// A gun that shoots no aircraft in Forged Alliance takes them last (its slot's bad targets),

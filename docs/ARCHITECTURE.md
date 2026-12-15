@@ -605,9 +605,24 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   and flying clear of it, its queue's entry for it taken off). A build job of its orders' (an
   assist, a repair, a reclaim) is theirs, the unit on it waiting meanwhile (the handlers' "begun"
   is a job not on it), and `finish_build_job` leaves the job on the unit on it alone
-  (`Sim::built_on`): it builds on as it goes to its work.
-  `Unit::carry_slot`, `Unit::teleport`, the drones' links and `drone_work` are in the checksum
-  where set; TA's games sum as before.
+  (`Sim::built_on`): it builds on as it goes to its work. One that builds standing
+  (`BuildStanding`, `UnitType::build_standing`: the Supreme Commander factions') holds its
+  production while it is not standing still (`Sim::stands_still`: at rest, no way to go and none
+  being planned in `way_requests`) or, walking or driving, stands on the sea bed:
+  `Unit::build_hold` (`BuildHold::Moving`, `SeaBed`), the unit on it waiting, its script told
+  `StopBuilding` as the hold begins, `OrderFailed` said as it comes to stand on the sea bed with
+  work. Free to build, its script (one with a `StartBuilding`) is told `StartBuilding` and it holds
+  until the script raises its build stance (`BuildHold::Readying`, the Fatboy's bay opening): it
+  starts a unit, builds on it and lets it go only with `Unit::in_build_stance` up, as a factory
+  starts nothing before its yard is open; the hold logic (`hold_build`) alone tells such a script
+  `StartBuilding`. The game's build sounds and spray follow the hold. The computer players park
+  one to build (`ta_ai`'s `mobile.rs`, `park`), never in their army. **Speed by layer**
+  (`sim/speed.rs`, `top_speed`: a type's
+  `land_speed` and `water_speed`, `LandSpeedMultiplier` and `WaterSpeedMultiplier`, and its
+  toggle's `speed` while on) sets the top speed `ground_step`, `direct_step` and the formations
+  go by; aircraft keep their type's.
+  `Unit::carry_slot`, `Unit::teleport`, the drones' links, `drone_work` and `build_hold` are in the
+  checksum where set; TA's games sum as before.
 * **Standing orders** (`Command::SetStates`, never touching the queue): fire (hold, return,
   at will) and movement. Idle armed units hit from beyond their reach answer by movement
   state: Maneuver advances on the attacker within a 420 px leash and walks back afterwards,

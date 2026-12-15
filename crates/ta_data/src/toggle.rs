@@ -2,7 +2,8 @@
 //! switches it to and back, as Supreme Commander's units switch theirs (the sniper bot's long
 //! gun, the Cybran anti-air's and cruisers' ground guns). Laid out as an enhancement is: its
 //! name, and the weapon each slot fires while it is on in place of the unit's own there; a slot
-//! named empty fires nothing while it is on. TA's own units have none.
+//! named empty fires nothing while it is on. `SpeedMultiplier` is its speed's share while it is
+//! on (the sniper bot's 0.75 in its sniper mode). TA's own units have none.
 //!
 //! ```text
 //! [UNITINFO]
@@ -15,6 +16,7 @@
 //!         Name=Sniper Gun;
 //!         Weapon1=;
 //!         Weapon2=XSL0305_SNIPERGUN;
+//!         SpeedMultiplier=0.75;
 //!     }
 //! }
 //! ```
@@ -33,10 +35,12 @@ pub struct ToggleDef {
     /// Each slot while it is on (`Weapon1` to `Weapon8`): none, the unit's own; an empty name
     /// (`Weapon2=;`, or `NONE`), nothing; else the weapon of that name (upper case).
     pub weapons: [Option<String>; MAX_WEAPONS],
+    /// Its speed's share while it is on (`SpeedMultiplier`; none: its whole speed).
+    pub speed: Option<f64>,
 }
 
 impl ToggleDef {
-    /// The toggle of a unit's `[UNITINFO]` section, if it has one that changes a slot.
+    /// The toggle of a unit's `[UNITINFO]` section, if it has one that changes a slot or its speed.
     pub fn of_unit(info: &TdfSection) -> Option<ToggleDef> {
         let s = info.sections.iter().find(|s| s.name.eq_ignore_ascii_case("TOGGLE"))?;
         let st = |k: &str| s.get(k).unwrap_or("").trim().to_string();
@@ -46,12 +50,13 @@ impl ToggleDef {
                 if w == "NONE" { String::new() } else { w }
             })
         });
-        if weapons.iter().all(Option::is_none) {
+        let speed = s.get_f64("SpeedMultiplier").filter(|v| v.is_finite());
+        if weapons.iter().all(Option::is_none) && speed.is_none() {
             log::warn!("{}: its [TOGGLE] changes no weapon slot; left out", info.get("UnitName").unwrap_or("?"));
             return None;
         }
         let name = st("Name");
-        Some(ToggleDef { name: if name.is_empty() { "Weapons".into() } else { name }, description: st("Description"), weapons })
+        Some(ToggleDef { name: if name.is_empty() { "Weapons".into() } else { name }, description: st("Description"), weapons, speed })
     }
 
     /// The weapons it names (not the slots it empties).
@@ -80,5 +85,15 @@ mod tests {
         assert!(ToggleDef::of_unit(tdf::parse("[UNITINFO]{UnitName=ARMPW;}").section("UNITINFO").unwrap()).is_none());
         let unnamed = ToggleDef::of_unit(tdf::parse("[UNITINFO]{UnitName=X; [TOGGLE]{ Weapon3=B; } }").section("UNITINFO").unwrap()).unwrap();
         assert_eq!(unnamed.name, "Weapons");
+        assert_eq!(unnamed.speed, None, "its whole speed");
+    }
+
+    #[test]
+    fn a_toggle_may_change_the_units_speed() {
+        let doc = tdf::parse("[UNITINFO]{UnitName=SNIPER; Weapon1=GUN; [TOGGLE]{ Name=Sniper Gun; Weapon1=; Weapon2=LONG; SpeedMultiplier=0.75; } }");
+        assert_eq!(ToggleDef::of_unit(doc.section("UNITINFO").unwrap()).unwrap().speed, Some(0.75));
+        // (A speed alone is a toggle too.)
+        let slow = ToggleDef::of_unit(tdf::parse("[UNITINFO]{UnitName=X; [TOGGLE]{ Name=Brace; SpeedMultiplier=0.5; } }").section("UNITINFO").unwrap()).unwrap();
+        assert!(slow.weapons.iter().all(Option::is_none) && slow.speed == Some(0.5));
     }
 }

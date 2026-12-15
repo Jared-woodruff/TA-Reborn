@@ -58,23 +58,28 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// fly in an arc onto their targets (TA Reborn's `trajectoryheight`, `units::lofted`); and every
 /// projectile is drawn with the mesh and paint its blueprint names (`effects::projectile_lod`):
 /// the Flapjack's missile was the larger mesh left in its folder; and the commanders warp in with
-/// their own `CommanderArrival` (the sound key `arrive`), not TA's commander's words; 22: the units
-/// that move play their states in their scripts (`states`): the aircraft fold their legs as they
-/// take off and unfold them as they land (the Soul Ripper, the transports), an interrupted landing
-/// played back; the engineers' arms and the Fatboy's bay open as they build and close after; the
-/// mobile shields open with their shields, and what opens once built does (the Continental, the
-/// Aluminar); a turn past upright about x read on about x, not as half turns about y and z (the
-/// Soul Ripper's legs swung round in their fold); 23: every shot leaves its muzzle as Forged
-/// Alliance's does: the missiles off tilted rails and the homing shots out of tubes fixed to the
-/// hull the way they point (TA Reborn's `[LAUNCHDIRECTIONS]`, `launch::directions`: the Viper's and
-/// the Evensong's rails, the Monkeylord's and the Megalith's tubes, the ships' torpedo tubes), the
-/// missile drawn on its rail hidden as it leaves and shown again as the next is loaded
-/// (`HideMuzzle`), the recoil after the shot (not before: shots left from down the barrels; a
-/// rack's once its last muzzle has fired), a turret's second barrel and the racks slaved to it
-/// pitched with it, muzzles judged unpacked (a launcher's raised for its salvo), those still under
-/// the ground lifted out for their missiles to leave (a submarine's hatches kept), and the
-/// Torrent's tubes held at their pitch.
-pub const VERSION: u32 = 23;
+/// their own `CommanderArrival` (the sound key `arrive`), not TA's commander's words; 22: the
+/// units that move play their states in their scripts (`states`): the aircraft fold their legs
+/// as they take off and unfold them as they land (the Soul Ripper, the transports), an
+/// interrupted landing played back; the engineers' arms and the Fatboy's bay open as they build
+/// and close after; the mobile shields open with their shields, and what opens once built does
+/// (the Continental, the Aluminar); a turn past upright about x read on about x, not as half
+/// turns about y and z (the Soul Ripper's legs swung round in their fold); 23: every shot
+/// leaves its muzzle as Forged Alliance's does: the missiles off tilted rails and the homing
+/// shots out of tubes fixed to the hull the way they point (TA Reborn's `[LAUNCHDIRECTIONS]`,
+/// `launch::directions`: the Viper's and the Evensong's rails, the Monkeylord's and the
+/// Megalith's tubes, the ships' torpedo tubes), the missile drawn on its rail hidden as it
+/// leaves and shown again as the next is loaded (`HideMuzzle`), the recoil after the shot (not
+/// before: shots left from down the barrels; a rack's once its last muzzle has fired), a
+/// turret's second barrel and the racks slaved to it pitched with it, muzzles judged unpacked
+/// (a launcher's raised for its salvo), those still under the ground lifted out for their
+/// missiles to leave (a submarine's hatches kept), and the Torrent's tubes held at their pitch;
+/// 24: the factories that move build only standing, `BuildStanding` (the Fatboy nothing on the
+/// sea bed), and speed by layer and mode: `LandSpeedMultiplier` and `WaterSpeedMultiplier` from
+/// the blueprints (the Salem's half on land, the Megalith's quarter more on the sea bed), a
+/// toggle's `SpeedMultiplier` from its script (the Usha-Ah's three quarters in its sniper
+/// mode).
+pub const VERSION: u32 = 24;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -810,10 +815,11 @@ mod tests {
         let drone = station("xea3204");
         assert_eq!((drone.get("Builder"), drone.get("WorkerTime")), (Some("1"), Some("120")), "a drone helps with its own build power");
         assert!(!texts["download/supcom_uef.tdf"].contains("UNITMENU=XEA3204;") && !texts["download/supcom_uef.tdf"].contains("UNITNAME=XEA3204;"), "on no menu, nor with one");
-        // A factory that moves, at the bone its script names, an air staging platform too; its menu
-        // its units.
+        // A factory that moves, building standing, at the bone its script names, an air staging
+        // platform too; its menu its units.
         let fatboy = station("uel0401");
         assert_eq!((fatboy.get("MobileFactory"), fatboy.get("BuildPiece"), fatboy.get("IsAirBase"), fatboy.get("Builder")), (Some("1"), Some("Turret"), Some("1"), Some("1")));
+        assert_eq!(fatboy.get("BuildStanding"), Some("1"), "it builds standing");
         assert!(texts["download/supcom_uef.tdf"].contains("UNITMENU=UEL0401;"), "its menu");
         // An air transport's slots, from its attach bones; a medium passenger's class.
         let lifter = station("uea0107");
@@ -1019,7 +1025,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "5cd54f1c57c977f71189628c69de0cb9645aae18588e54944b6bee11f1b5aaa7";
+    const EXPECTED: &str = "c8639ec8d3e15bfa4b3ff54cc89bce6f7fabe9118baa72bda8607e1b76025171";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

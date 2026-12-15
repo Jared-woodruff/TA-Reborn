@@ -286,6 +286,21 @@ impl Way {
     }
 }
 
+/// Why a factory that builds standing (`UnitType::build_standing`) holds its production: the unit
+/// on it waits, none is started and none let go (`sim/mobile_factory.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildHold {
+    /// It is on its way (or has a way being planned), or still rolling.
+    Moving,
+    /// It walks or drives, and stands on the sea bed (Supreme Commander's Fatboy builds nothing
+    /// under the water).
+    SeaBed,
+    /// Free to build, its script told `StartBuilding`: it waits for the script to raise its build
+    /// stance (`INBUILDSTANCE`), as a factory's yard opens before it starts a unit (the Fatboy's
+    /// bay opening). Only one whose script has a `StartBuilding` waits so.
+    Readying,
+}
+
 /// Progress of a builder's current job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildJob {
@@ -557,6 +572,9 @@ pub struct Unit {
     /// Whether `StartMoving` has been signalled to the script.
     pub moving: bool,
     pub build: Option<BuildJob>,
+    /// A factory that builds standing, with something to build (on it or queued): why it waits
+    /// (none: it builds). Its work's sound and spray stop while it waits.
+    pub build_hold: Option<BuildHold>,
     /// What it builds on itself now (an upgrade into another type, an enhancement), and how far
     /// along.
     pub self_work: Option<SelfWork>,
@@ -751,6 +769,7 @@ impl Unit {
             squeeze_until: 0,
             moving: false,
             build: None,
+            build_hold: None,
             self_work: None,
             enhancements: Vec::new(),
             boost: None,

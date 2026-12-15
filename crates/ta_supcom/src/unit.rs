@@ -373,6 +373,11 @@ pub struct UnitBlueprint {
     pub motion: Motion,
     pub max_speed: f64,
     pub max_speed_reverse: f64,
+    /// Its speed's share on land and in the water (`Physics.LandSpeedMultiplier`,
+    /// `WaterSpeedMultiplier`; none given, its whole): the Salem's half on land, the Megalith's
+    /// quarter more on the sea bed, each set by its script as it changes layer.
+    pub land_speed: Option<f64>,
+    pub water_speed: Option<f64>,
     pub acceleration: f64,
     pub brake: f64,
     pub turn_rate: f64,
@@ -589,6 +594,8 @@ pub fn parse(id: &str, text: &str) -> Result<UnitBlueprint> {
         motion: Motion::of(&text_at(&["Physics"], "MotionType").unwrap_or_default()),
         max_speed: num(&["Physics"], "MaxSpeed").unwrap_or(0.0),
         max_speed_reverse: num(&["Physics"], "MaxSpeedReverse").unwrap_or(0.0),
+        land_speed: num(&["Physics"], "LandSpeedMultiplier"),
+        water_speed: num(&["Physics"], "WaterSpeedMultiplier"),
         acceleration: num(&["Physics"], "MaxAcceleration").unwrap_or(0.0),
         brake: num(&["Physics"], "MaxBrake").unwrap_or(0.0),
         turn_rate: num(&["Physics"], "TurnRate").unwrap_or(0.0),
