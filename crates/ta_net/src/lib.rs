@@ -138,7 +138,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 138: simulation 132, shots leave along their muzzles' ways (`[LAUNCHDIRECTIONS]`).
 /// 139: simulation 133, aircraft bank into their turns.
 /// 140: simulation 134, factories that move that build only standing, speed by layer and toggle.
-pub const PROTOCOL: u32 = 140;
+/// 141: simulation 135, such a factory on its way with a unit on it leaves its script at work.
+pub const PROTOCOL: u32 = 141;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

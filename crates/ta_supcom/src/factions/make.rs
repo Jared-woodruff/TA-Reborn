@@ -78,8 +78,9 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// sea bed), and speed by layer and mode: `LandSpeedMultiplier` and `WaterSpeedMultiplier` from
 /// the blueprints (the Salem's half on land, the Megalith's quarter more on the sea bed), a
 /// toggle's `SpeedMultiplier` from its script (the Usha-Ah's three quarters in its sniper
-/// mode).
-pub const VERSION: u32 = 24;
+/// mode); 25: the Fatboy keeps its bay open on its way while a unit waits on it (`StartMoving`
+/// no longer shuts it; the engine tells it `StopBuilding` as it sets off only with nothing on it).
+pub const VERSION: u32 = 25;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -1025,7 +1026,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "c8639ec8d3e15bfa4b3ff54cc89bce6f7fabe9118baa72bda8607e1b76025171";
+    const EXPECTED: &str = "92b210f8eba1372c34c3903f4e13958e9be722ef80dfb2595ef0af0ccdb42e93";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

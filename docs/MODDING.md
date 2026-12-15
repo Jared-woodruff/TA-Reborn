@@ -2330,16 +2330,19 @@ paid as construction is paid, while it goes about its orders.
   build one of its units in the field. It makes nothing while it upgrades or installs an
   enhancement.
 - **`BuildStanding=1`** (beside `MobileFactory=1`): it builds only standing still, as the Supreme
-  Commander factions' Fatboy, Atlantis, Tempest, CZAR and carriers do. It starts a unit, builds
-  on it and lets it go only while it stands; told to move mid-build, it goes at once, the unit
-  waiting on it, unfinished, until it stops again, and then it builds on. Its script is told
-  `StartBuilding` as it comes to stand with something to build, and `StopBuilding` as it sets off
-  or lets a unit go. A script with a `StartBuilding` readies it: the factory starts a unit, and
-  builds on it, only while the script holds `INBUILDSTANCE` up, as a TA factory waits for its
-  yard to open, so its bay can open before anything shows on it (set it once ready, drop it as
-  it shuts). One whose script has no `StartBuilding` builds as soon as it stands. One that walks
-  or drives builds nothing on the sea bed: there it tells its player it cannot build, as a
-  factory with no room does, and builds on once it is back on land. A ship builds on the water as
+  Commander factions' Fatboy, Atlantis, Tempest, CZAR and carriers do. It starts a unit, builds on
+  it and lets it go only while it stands; told to move mid-build, it goes at once, the unit waiting
+  on it, unfinished, until it stops again, and then it builds on. Its script is told `StartBuilding`
+  as it comes to stand with something to build, and `StopBuilding` as it lets a unit go, as the unit
+  on it is taken off its queue or lost, and as it sets off (or comes to stand on the sea bed) with
+  nothing on it yet. With a unit on it, its script is told nothing as it goes, nor as it builds on
+  once stopped: the unit waits on it, the script still building (as Forged Alliance's Fatboy keeps
+  its bay open while a unit waits on it). A script with a `StartBuilding` readies it: the factory
+  starts a unit, and builds on it, only while the script holds `INBUILDSTANCE` up, as a TA factory
+  waits for its yard to open, so its bay can open before anything shows on it (set it once ready,
+  drop it as it shuts). One whose script has no `StartBuilding` builds as soon as it stands. One
+  that walks or drives builds nothing on the sea bed: there it tells its player it cannot build, as
+  a factory with no room does, and builds on once it is back on land. A ship builds on the water as
   ever. Without the key it builds as it goes.
 - Its work in the field (helping what a unit it guards builds, mending, reclaiming, capturing) is
   done as any builder does it: the unit on it is built on as it goes there, waits while it works,

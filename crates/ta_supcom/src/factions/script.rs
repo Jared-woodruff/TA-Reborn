@@ -404,7 +404,7 @@ fn unpack_functions(asm: &mut Assembler, plan: &Plan, packs: &[Option<Packing>],
 /// `StartMoving` and `StopMoving`, where the unit answers them: whether it is on its way
 /// (`moving`); a weapon holding it still packs up and lets it go, and aims no more until it stops
 /// ([`Unpacking`]); and its states' parts ([`super::states`]: an aircraft told to go takes off, a
-/// factory that moves closes as it goes and opens again as it stops).
+/// factory that moves told to build on its way opens once it stops).
 fn moving_functions(asm: &mut Assembler, packs: &[Option<Packing>], moving: Option<u32>, states: &super::states::Scripted) {
     if moving.is_none() && !states.moves() {
         return;
