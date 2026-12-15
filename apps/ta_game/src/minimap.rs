@@ -1077,6 +1077,7 @@ impl Minimap {
             let w = fight.map_or(w, |f| Vec2::new(f.at.x, f.at.z));
             camera.focus.x = w.x.clamp(0.0, map_px.x);
             camera.focus.z = w.y.clamp(0.0, map_px.y);
+            game.view_placed = true;
             // (Looking elsewhere lets go of a unit followed and of the action camera.)
             game.follow = None;
             game.action_camera = false;
