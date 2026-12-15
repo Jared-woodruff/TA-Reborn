@@ -189,6 +189,55 @@ fn a_missile_launched_upright_at_a_negative_speed_drops_straight_down() {
     assert!(p.age < 30 && (p.pos.y - below.y).abs() <= Fx::from_int(1), "on the ground under it: {:?}", p.pos);
 }
 
+/// A way out straight down (`[LAUNCHDIRECTIONS]`: a tube under a hull) sends a missile launched
+/// upright straight down it, gathering speed down it as its weapon says for its climb
+/// (`weapontimer`). (Taken for one launched upright at a negative speed, which TA's gathering
+/// slows, it slowed down its tube and turned back up.)
+#[test]
+fn a_missile_sent_straight_down_its_way_gathers_speed_down_it() {
+    let mut sim = game_of(&[("DIVER", "Weapon1=GATHERING; Category=GROUND; [LAUNCHDIRECTIONS] { tube=0 -1 0; }")]);
+    // Its model: a base and the tube under it; its script fires from the tube at once.
+    let pieces = vec!["base".to_string(), "tube".to_string()];
+    let mut script = CobScript { pieces: pieces.clone(), ..Default::default() };
+    for (name, code) in [
+        ("Create", vec![op::PUSH_CONSTANT, 0, op::RETURN]),
+        ("AimPrimary", vec![op::PUSH_CONSTANT, 1, op::RETURN]),
+        ("FirePrimary", vec![op::PUSH_CONSTANT, 0, op::RETURN]),
+        ("QueryPrimary", vec![op::CREATE_LOCAL, op::PUSH_CONSTANT, 1, op::POP_LOCAL, 0, op::PUSH_CONSTANT, 0, op::RETURN]),
+    ] {
+        script.functions.push(CobFunction { name: name.into(), offset: script.code.len() as u32 });
+        script.code.extend_from_slice(&code);
+    }
+    let kind = sim.types.id("DIVER").unwrap();
+    let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+    t.model = Arc::new(ModelDef {
+        pieces: vec![
+            PieceDef { name: "base".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO },
+            PieceDef { name: "tube".into(), parent: Some(0), offset: FxVec3::from_ints(0, -4, 0), top: Fx::ZERO },
+        ],
+        height: Fx::from_int(24),
+        ..Default::default()
+    });
+    t.model_to_cob = vec![Some(0), Some(1)];
+    t.script = Some(Arc::new(CobProgram::new(script, &pieces)));
+    t.launch_directions = crate::defs::launch_directions(&t.def, &t.model);
+    assert_eq!(t.launch_directions.len(), 1, "the tube's way read");
+    let diver = spawn(&mut sim, "DIVER", 0, 400, 400);
+    // (Held 300 px over the ground, as an aircraft flies.)
+    sim.unit_mut(diver).unwrap().pos.y += Fx::from_int(300);
+    let w = sim.weapon_types.get(sim.unit_type(sim.unit(diver).unwrap()).weapons[0].unwrap()).clone();
+    assert!(w.vlaunch && w.acceleration > Fx::ZERO && w.launch_ticks > 10);
+    let aim = FxVec3::from_ints(700, 60, 400);
+    sim.fire(diver, 0, &w, Target::Ground(aim), aim, 0);
+    let mut fell = vec![sim.projectiles[0].vel];
+    for _ in 1..w.launch_ticks {
+        sim.step(&[]);
+        fell.push(sim.projectiles.iter().find(|p| p.owner == diver).expect("still climbing").vel);
+    }
+    assert!(fell.iter().all(|v| v.x.is_zero() && v.z.is_zero() && v.y < Fx::ZERO), "straight down: {fell:?}");
+    assert!(fell.windows(2).all(|v| v[1].y == v[0].y - w.acceleration), "gathering speed down it: {fell:?}");
+}
+
 /// A unit's script that moves its firing piece away as it aims and back as it fires (TA:
 /// Escalation's C.O.R.E. sends its launch points far off as it aims, and brings back the one firing):
 /// the shot leaves from where the fire function puts the piece. (Its position read before the fire

@@ -481,7 +481,7 @@ fn shipped_static_and_mobile_anti_nukes_run_their_launch_scripts_and_intercept()
         // A long enough approach for the mobile launcher's deployment and climb;
         // a point-blank launch can legitimately outrun a defence's readiness delay.
         let pos = at + FxVec3::from_ints(3000, 100, 0);
-        sim.projectiles.push(Projectile { id: 10000, weapon, owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: Some(Target::Ground(at)), target_pos: at, age: 0, ttl: 12000, hits: Vec::new(), dead: false });
+        sim.projectiles.push(Projectile { id: 10000, weapon, owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: Some(Target::Ground(at)), target_pos: at, age: 0, ttl: 12000, hits: Vec::new(), dead: false, own_way: false });
         let (mut launched, mut intercepted, mut nuked) = (None, false, false);
         let mut trace = Vec::new();
         for tick in 1..=30 * 60 {
