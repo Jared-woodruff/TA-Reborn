@@ -114,7 +114,8 @@ struct Frame {
     // (perspective camera with the sky: the map's void cells drawn as nothing, the sky all
     // round; see sky::WorldSky::space), z = 1 in a battle (perspective camera with the sky, not
     // in space: nothing beyond the map, the sky pass's sea of dark clouds under it; see
-    // sky::Beyond::Clouds), w = unused
+    // sky::Beyond::Clouds), w = 1 where the land goes on beyond the map (the films; see
+    // Renderer::land_beyond)
     liquid: vec4<f32>,
     // The world's colour grade (WorldGrade in terrain_detail.rs, see `world_grade`): x the gain,
     // y the contrast, z the saturation, w the key after the gain; the shade's tint (w how
@@ -159,6 +160,18 @@ struct PointLightGpu {
 // Ground height (bilinear) at world xz; clamped at the map edges.
 fn ground_height(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(ground_map, los_sampler, xz * frame.terrain_shadow.yz, 0.0).r * 255.0;
+}
+
+// How far `world` is over the ground, for what fades out as it meets it. Beyond the map's edges
+// the ground map knows only the edge's own height: where the land goes on there (the films,
+// `liquid.w`), what came down on lower land faded away in the air over it. So the further out, the
+// more the land may have fallen, and what meets it ends where it passes in front.
+fn above_ground(world: vec3<f32>) -> f32 {
+    let above = world.y - ground_height(world.xz);
+    if (frame.liquid.w < 0.5) {
+        return above;
+    }
+    return above + 2.0 * distance(world.xz, clamp(world.xz, vec2<f32>(0.0), frame.world.zw));
 }
 
 // The reflection pass (see reflection.rs): whether the water can show the camera the point `p`

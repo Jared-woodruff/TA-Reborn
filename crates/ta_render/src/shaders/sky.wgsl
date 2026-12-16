@@ -131,8 +131,9 @@ fn beyond_void(dir: vec3<f32>, sky: vec3<f32>, under: vec3<f32>, footprint: f32)
     c += frame.map_hue.rgb * frame.map_hue.w * (0.006 + 0.016 * lit) * tops * near;
     // (A share across the whole sea and not just its tops, and one that stands up by night: the
     // sea's own colour is a few thousandths a channel, so a share of that size left the hue
-    // buried in it — with the sun up the tops carry the pool, with it down this carries it.)
-    c += frame.map_hue.rgb * frame.map_hue.w * mix(0.035, 0.006, day) * near;
+    // buried in it — with the sun up the tops carry the pool, with it down this carries it. No
+    // more than that: the dark land over it stays well the brighter of the two.)
+    c += frame.map_hue.rgb * frame.map_hue.w * mix(0.012, 0.006, day) * near;
     // On a lava world, a dull glow from below between the billows.
     if (frame.water_extra.y > 0.5) {
         c += vec3<f32>(0.02, 0.005, 0.0012) * (1.0 - smoothstep(0.2, 0.7, density));

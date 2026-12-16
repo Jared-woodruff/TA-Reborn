@@ -758,6 +758,9 @@ fn beyond_water_depth(xz: vec2<f32>, d: f32) -> f32 {
 // fraction 0.25 to 0.9) lies just under the water, so the sparser vertices never cut the
 // shoreline: the water pass draws it per pixel where the wet fraction crosses 0.5, and the
 // ground shader colours land and sea bed per pixel alike.
+//
+// The processor works the same height out for what falls on this land (land_beyond.rs, each of
+// the functions here under its own name): change the two together.
 fn skirt_height(xz: vec2<f32>, d: f32) -> f32 {
     let sea = frame.world.y;
     let g = beyond_ground_relief(xz, d, true);

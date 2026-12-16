@@ -1857,6 +1857,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   billows drifting slowly with a slower murk under them, band-limited by the pixel footprint as
   the sky's clouds are, lit faintly from above, shaded under the map's edges, a dull glow between
   them on a lava world, merging far out into an even dark that lies along the horizon as a bank.
+  Rain, snow and a lava world's embers stop at the map's edges there (`weather_band` in
+  effects_ambient.rs), and go on over the land beyond where it is drawn (the frame's `liquid.w`),
+  coming down on it as it lies: `Renderer::land_beyond` gives its height, the extended ground's
+  `skirt_height` worked out again on the processor (`land_beyond.rs`; a test on the graphics card
+  holds the two together). The shaders' own ground map ends at the edges: what fades out as it
+  meets the ground allows for lower land beyond them (`above_ground` in common.wgsl).
   The battlefield stands out, as in Supreme Commander; zoomed out, the land beyond had filled
   most of the screen, shimmering. A metal or urban world's far land is blocks of plating
   and the moon's a field of craters (its regolith's detail map enlarged), lit by the sun

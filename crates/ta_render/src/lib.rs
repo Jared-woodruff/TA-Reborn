@@ -56,6 +56,7 @@ pub mod gpu;
 pub mod gpu_particles;
 pub mod heat;
 pub mod icons;
+mod land_beyond;
 pub mod lights;
 pub mod map_preview;
 pub mod model;
@@ -218,6 +219,7 @@ pub fn cockpit_file(name: &str, built_in: &'static [u8]) -> &'static [u8] {
 pub use gpu::{CheckedBufferInit, Gpu, can_allocate, out_of_memory_events};
 pub use gpu_particles::{ParticleBurst, ParticleKind, ParticleSettings, ParticleStats};
 pub use heat::HeatSource;
+pub use land_beyond::LandBeyond;
 pub use lights::{MAX_LIGHTS, PointLight};
 pub use model::{DrawInstance, ModelId, ModelRenderer, TextureLibrary};
 pub use beams::{BeamInstance, BeamRenderer};
@@ -1410,13 +1412,24 @@ impl Renderer {
             return;
         };
         let size = t.field.size_px();
-        // (In space nothing lies beyond the map, nor in a battle: the sky pass draws its sea of
-        // clouds there.)
-        let reach = if self.world_sky.space > 0.0 || self.lighting.sky.beyond == Beyond::Clouds { 0.0 } else { self.lighting.sky.horizon_extent.clamp(0.0, 1.0e6) };
+        let reach = self.land_reach();
         if self.skirt.as_ref().is_some_and(|s| s.map_size == size && s.reach == reach) {
             return;
         }
         self.skirt = (reach > 0.0).then(|| SkirtMesh::new(&self.gpu.device, size, reach));
+    }
+
+    /// How far the land and sea are carried on beyond the map's edges (world units): not at all in
+    /// space, nor in a battle, where the sky pass draws its sea of clouds.
+    fn land_reach(&self) -> f32 {
+        if self.world_sky.space > 0.0 || self.lighting.sky.beyond == Beyond::Clouds { 0.0 } else { self.lighting.sky.horizon_extent.clamp(0.0, 1.0e6) }
+    }
+
+    /// The land carried on beyond the map's edges where `camera` sees it (the films), none where
+    /// nothing lies there: what falls over the map falls on that land too.
+    pub fn land_beyond(&self, camera: &Camera) -> Option<LandBeyond<'_>> {
+        let terrain = self.terrain.as_ref()?;
+        (self.sky_visible(camera) && self.land_reach() > 0.0).then(|| terrain.land_beyond())
     }
 
     /// Whether this frame draws the sky and the ground beyond the map.
@@ -2113,7 +2126,7 @@ impl Renderer {
                 if acid { 1.0 } else { 0.0 },
                 if sky_on && self.world_sky.space > 0.0 { 1.0 } else { 0.0 },
                 if sky_on && self.world_sky.space <= 0.0 && self.lighting.sky.beyond == Beyond::Clouds { 1.0 } else { 0.0 },
-                0.0,
+                if self.land_beyond(camera).is_some() { 1.0 } else { 0.0 },
             ],
             world_grade: self.world_grade,
             drift: [self.wind_drift.x, self.wind_drift.y, 0.0, 0.0],

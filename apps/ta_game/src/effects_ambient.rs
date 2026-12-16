@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Vec2, Vec3};
-use ta_render::BeamInstance;
 use ta_render::sprites::{SpriteId, SpriteInstance};
+use ta_render::{BeamInstance, LandBeyond};
 use ta_render::{ParticleBurst as Burst, ParticleKind as Kind};
 use ta_sim::{Fx, Locomotion, Sim, UnitId};
 
@@ -317,12 +317,25 @@ fn weather_area(focus: Option<Vec2>, lo: Vec2, hi: Vec2) -> (Vec2, Vec2) {
     let (a, b) = (lo.max(near_lo), hi.min(near_hi));
     if a.x < b.x && a.y < b.y { (a, b) } else { (near_lo, near_hi) }
 }
-/// The weather band `lo..hi` kept to the map's rectangle: the void beyond its edges shows the sea
-/// of clouds or space, and nothing falls through it. None where the band lies wholly off the map,
-/// or has crossed to nothing inside it.
-fn band_on_map(lo: Vec2, hi: Vec2, map: Vec2) -> Option<(Vec2, Vec2)> {
-    let (lo, hi) = (lo.max(Vec2::ZERO), hi.min(map));
+/// The band `lo..hi` the weather falls in, kept to the map's rectangle: the void beyond its edges
+/// shows the sea of clouds or space, and nothing falls through it. (Where the land goes on past
+/// them, `land_beyond`, it rains and snows on that land too: the band as it is.) None where the
+/// band lies wholly off the map, or has crossed to nothing inside it.
+fn weather_band(lo: Vec2, hi: Vec2, map: Vec2, land_beyond: bool) -> Option<(Vec2, Vec2)> {
+    let (lo, hi) = if land_beyond { (lo, hi) } else { (lo.max(Vec2::ZERO), hi.min(map)) };
     if hi.x <= lo.x || hi.y <= lo.y { None } else { Some((lo, hi)) }
+}
+/// `burst` as it is set off on the land beyond the map's edges, where the particles know no ground
+/// but the height of the map's edge (`terrain_height` in particle_sim.wgsl): it meets none, and
+/// what it throws up is gone once it has fallen back to where it rose from.
+fn past_the_edge(mut burst: Burst) -> Burst {
+    burst.collide = false;
+    if burst.gravity > 0.0 {
+        for (life, speed) in burst.life.iter_mut().zip(burst.speed) {
+            *life = life.min(2.0 * speed / burst.gravity);
+        }
+    }
+    burst
 }
 /// Seconds from one shower to the next, and how long each rains (ramping in and out).
 const SHOWER_EVERY: f32 = 260.0;
@@ -738,7 +751,7 @@ impl Effects {
     }
 
     /// Weather, wakes and tracks for this frame (`alpha` of the way through the tick).
-    pub(super) fn update_ambient(&mut self, sim: &Sim, now: f32, dt: f32, alpha: f32) {
+    pub(super) fn update_ambient(&mut self, sim: &Sim, now: f32, dt: f32, alpha: f32, land: Option<&LandBeyond>) {
         // The wind the wind generators face (it turns every few seconds): eased in, except
         // at the start; its speed too (taken all at once, every tree in view lurched when it
         // changed, and while the menu's battle was fast-forwarded, every frame).
@@ -756,7 +769,7 @@ impl Effects {
             self.wake_trails.clear();
             return;
         };
-        self.update_weather(sim, now, dt, lo, hi);
+        self.update_weather(sim, now, dt, lo, hi, land);
         self.update_wakes_and_tracks(sim, now, dt, lo, hi);
         self.wakes_in_view(now, alpha, lo, hi);
     }
@@ -873,18 +886,29 @@ impl Effects {
         crate::scene::drawn_ground(&sim.world, x, z)
     }
 
-    fn update_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2) {
+    /// The ground the weather comes down on at (`x`, `z`), as drawn, and whether it is the land
+    /// beyond the map's edges (`land`, where a film shows it) rather than the map's own.
+    fn weather_ground(sim: &Sim, land: Option<&LandBeyond>, x: f32, z: f32) -> (f32, bool) {
+        match land.and_then(|l| l.height(x, z)) {
+            Some(height) => (height, true),
+            None => (Self::ground(sim, x, z), false),
+        }
+    }
+
+    /// The weather over the view's ground `lo`..`hi`, and over the land beyond the map's edges
+    /// where it is drawn (`land`).
+    fn update_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2, land: Option<&LandBeyond>) {
         let weather = self.ambient.weather;
         if weather == Weather::None {
             return;
         }
         let (lo, hi) = weather_area(self.focus, lo, hi);
         if weather == Weather::Embers {
-            self.ember_weather(sim, dt, lo, hi);
+            self.ember_weather(sim, dt, lo, hi, land);
             return;
         }
         if weather == Weather::Rain {
-            self.rain_weather(sim, now, dt, lo, hi);
+            self.rain_weather(sim, now, dt, lo, hi, land);
             return;
         }
         let margin = 200.0;
@@ -893,7 +917,7 @@ impl Effects {
         // on either camera, as the rain's band is kept to the map. Wholly off it the band is a
         // point at the map's corner, so what little is near it still settles and expires.)
         let (w, h) = sim.world.size_px();
-        let (lo, hi) = band_on_map(lo, hi, Vec2::new(w.to_f32(), h.to_f32())).unwrap_or((Vec2::ZERO, Vec2::ZERO));
+        let (lo, hi) = weather_band(lo, hi, Vec2::new(w.to_f32(), h.to_f32()), land.is_some()).unwrap_or((Vec2::ZERO, Vec2::ZERO));
         // Keep a steady density over what is on screen.
         let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(0.0) / 1.0e6;
         let want = ((area * weather.density() * self.detail.weather) as usize).min(MOTES_MAX);
@@ -903,7 +927,7 @@ impl Effects {
         while spawn > 0 {
             spawn -= 1;
             let (x, z) = (lo.x + self.rand() * (hi.x - lo.x), lo.y + self.rand() * (hi.y - lo.y));
-            let g = Self::ground(sim, x, z).max(sea);
+            let g = Self::weather_ground(sim, land, x, z).0.max(sea);
             let (r1, r2, r3) = (self.rand(), self.rand(), self.rand());
             let w3 = Vec3::new(wind.x, 0.0, wind.y);
             let mote = match weather {
@@ -926,7 +950,7 @@ impl Effects {
             let age = now - m.born;
             let sway = Vec3::new((age * 1.7 + m.phase).sin(), 0.0, (age * 1.3 + m.phase).cos());
             m.pos += (m.vel + sway * if weather == Weather::Snow { 9.0 } else { 4.0 }) * dt;
-            if weather == Weather::Snow && m.pos.y <= Self::ground(sim, m.pos.x, m.pos.z).max(sea) {
+            if weather == Weather::Snow && m.pos.y <= Self::weather_ground(sim, land, m.pos.x, m.pos.z).0.max(sea) {
                 self.ambient.motes.swap_remove(i);
                 continue;
             }
@@ -969,9 +993,9 @@ impl Effects {
     }
 
     /// Rain over the view, `dt` seconds' worth of GPU particles: streaks falling on the wind,
-    /// splashes on the water, and while it pours, lightning. The band is the map's: nothing
-    /// rains, splashes or strikes over the void beyond its edges.
-    fn rain_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2) {
+    /// splashes on the water, and while it pours, lightning. The band is the map's (see
+    /// [`weather_band`]): nothing rains, splashes or strikes over the void beyond its edges.
+    fn rain_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2, land: Option<&LandBeyond>) {
         self.draw_bolt(now);
         // The thunder that follows a strike.
         let mut due = Vec::new();
@@ -997,7 +1021,7 @@ impl Effects {
         }
         let (lo, hi) = (lo - Vec2::splat(100.0), hi + Vec2::splat(100.0));
         let map = Vec2::new(sim.world.width as f32 * 16.0, sim.world.height as f32 * 16.0);
-        let Some((lo, hi)) = band_on_map(lo, hi, map) else {
+        let Some((lo, hi)) = weather_band(lo, hi, map, land.is_some()) else {
             return;
         };
         let (centre, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
@@ -1007,7 +1031,7 @@ impl Effects {
         // One flat burst high over the middle of the view, as wide as the view.
         let drops = ((area * 2400.0 * strength * dt + self.rand()) as u32).min(5000);
         if drops > 0 {
-            let top = Self::ground(sim, centre.x, centre.y).max(sea) + 380.0;
+            let top = Self::weather_ground(sim, land, centre.x, centre.y).0.max(sea) + 380.0;
             let fall = [wind.x * 0.12, -1.0, wind.y * 0.12];
             self.burst(Burst::new(Kind::Rain, [centre.x, top, centre.y], drops).radius(half.length()).vertical(0.1).toward(fall, 0.03));
         }
@@ -1015,19 +1039,20 @@ impl Effects {
         let splashes = ((area * 70.0 * strength * dt + self.rand()) as u32).min(40);
         for _ in 0..splashes {
             let (x, z) = (lo.x + self.rand() * (hi.x - lo.x), lo.y + self.rand() * (hi.y - lo.y));
-            let ground = Self::ground(sim, x, z);
-            if ground < sea - 2.0 {
-                self.burst(Burst::new(Kind::Spray, [x, sea + 0.5, z], 4).radius(1.5).toward([0.0, 1.0, 0.0], 0.6).speed(20.0, 45.0).life(0.25, 0.45).size(1.5, 0.8).intensity(0.35));
+            let (ground, beyond) = Self::weather_ground(sim, land, x, z);
+            let splash = if ground < sea - 2.0 {
+                Burst::new(Kind::Spray, [x, sea + 0.5, z], 4).radius(1.5).toward([0.0, 1.0, 0.0], 0.6).speed(20.0, 45.0).life(0.25, 0.45).size(1.5, 0.8).intensity(0.35)
             } else {
-                self.burst(Burst::new(Kind::Spray, [x, ground + 0.4, z], 3).radius(1.0).toward([0.0, 1.0, 0.0], 0.8).speed(12.0, 30.0).life(0.16, 0.3).size(1.2, 0.6).intensity(0.3));
-            }
+                Burst::new(Kind::Spray, [x, ground + 0.4, z], 3).radius(1.0).toward([0.0, 1.0, 0.0], 0.8).speed(12.0, 30.0).life(0.16, 0.3).size(1.2, 0.6).intensity(0.3)
+            };
+            self.burst(if beyond { past_the_edge(splash) } else { splash });
         }
         // Lightning while it pours: a jagged bolt from the clouds, a flash over the land.
         if strength > 0.6 && now >= self.ambient.next_bolt {
             self.ambient.next_bolt = now + 7.0 + self.rand() * 16.0;
             let strike = Vec2::new(lo.x + self.rand() * (hi.x - lo.x), lo.y + self.rand() * (hi.y - lo.y));
-            let ground = Self::ground(sim, strike.x, strike.y).max(sea);
-            let foot = Vec3::new(strike.x, ground, strike.y);
+            let (ground, beyond) = Self::weather_ground(sim, land, strike.x, strike.y);
+            let foot = Vec3::new(strike.x, ground.max(sea), strike.y);
             let top = foot + Vec3::new(self.rand() * 160.0 - 80.0, 900.0, self.rand() * 160.0 - 80.0);
             let mut points = vec![top];
             for i in 1..10 {
@@ -1043,7 +1068,8 @@ impl Effects {
             self.ambient.thunder.push((rumble, "xplolrg3", foot, 0.55));
             self.light(foot + Vec3::Y * 110.0, now, 0.4, 700.0, [7.0, 7.5, 9.0]);
             self.burst(Burst::new(Kind::Glow, (foot + Vec3::Y * 4.0).to_array(), 1).size(60.0, 90.0).life(0.2, 0.3).color([0.7, 0.8, 1.0]).intensity(4.0));
-            self.burst(Burst::new(Kind::Spark, (foot + Vec3::Y * 3.0).to_array(), 40).toward([0.0, 1.0, 0.0], 1.3).speed(60.0, 220.0).life(0.2, 0.5).size(1.8, 0.8).color([0.75, 0.85, 1.0]).intensity(8.0).cold());
+            let sparks = Burst::new(Kind::Spark, (foot + Vec3::Y * 3.0).to_array(), 40).toward([0.0, 1.0, 0.0], 1.3).speed(60.0, 220.0).life(0.2, 0.5).size(1.8, 0.8).color([0.75, 0.85, 1.0]).intensity(8.0).cold();
+            self.burst(if beyond { past_the_edge(sparks) } else { sparks });
         }
     }
 
@@ -1075,17 +1101,21 @@ impl Effects {
     /// then a bubble that bursts with a few droplets and a little glow; and once in a while an
     /// ember off the scorched ground. (They rose by the thousand, a hundred pixels over the melt,
     /// and swelled into big soft discs past a low camera: a glittering curtain over every lava
-    /// lake, and the view cluttered.)
-    fn ember_weather(&mut self, sim: &Sim, dt: f32, lo: Vec2, hi: Vec2) {
+    /// lake, and the view cluttered.) They keep to the map as rain does ([`weather_band`]): where a
+    /// river of lava ran out over its edge, they rose out of the clouds beyond.
+    fn ember_weather(&mut self, sim: &Sim, dt: f32, lo: Vec2, hi: Vec2, land: Option<&LandBeyond>) {
         let margin = 150.0;
-        let (lo, hi) = (lo - Vec2::splat(margin), hi + Vec2::splat(margin));
+        let (w, h) = sim.world.size_px();
+        let Some((lo, hi)) = weather_band(lo - Vec2::splat(margin), hi + Vec2::splat(margin), Vec2::new(w.to_f32(), h.to_f32()), land.is_some()) else {
+            return;
+        };
         let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(0.0) / 1.0e6;
         let sea = sim.world.sea_level.to_f32();
         // (A long frame's spots are not all made up for at once.)
         let tries = (ember_spots(area, self.detail.weather) * dt.clamp(0.0, 0.1) + self.rand()).floor() as u32;
         for _ in 0..tries {
             let (x, z) = (lo.x + self.rand() * (hi.x - lo.x), lo.y + self.rand() * (hi.y - lo.y));
-            let g = Self::ground(sim, x, z);
+            let (g, beyond) = Self::weather_ground(sim, land, x, z);
             if g >= sea {
                 if self.rand() < LAND_EMBER_SHARE {
                     self.burst(lava_ember([x, g + 1.5, z]).life(0.8, 1.6).intensity(2.6));
@@ -1099,7 +1129,7 @@ impl Effects {
                 let droplets = 3 + (self.rand() * 4.0) as u32;
                 let flash = self.eye.is_none_or(|eye| eye.distance(Vec3::from_array(at)) > FLASH_CLEAR);
                 for b in lava_bubble(at, droplets, flash) {
-                    self.burst(b);
+                    self.burst(if beyond { past_the_edge(b) } else { b });
                 }
             }
             let rising = self.rand() < RISING_SHARE;
@@ -1647,18 +1677,37 @@ mod visual_tests {
 
     /// The weather band keeps to the map: one inside it stays as it was, one straddling an edge is
     /// cut to it, and one wholly off it is None — the void beyond the edges shows the sea of
-    /// clouds or space, and nothing falls through it.
+    /// clouds or space, and nothing falls through it. Where the land goes on past them it is left
+    /// whole, so that a film's rain does not stop on a line across its land.
     #[test]
-    fn the_weather_band_keeps_to_the_map() {
+    fn the_weather_band_keeps_to_the_map_or_the_land_beyond_it() {
         let map = Vec2::new(100.0, 200.0);
-        assert_eq!(
-            band_on_map(Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0), map),
-            Some((Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0)))
-        );
-        assert_eq!(
-            band_on_map(Vec2::new(-50.0, 10.0), Vec2::new(50.0, 40.0), map),
-            Some((Vec2::new(0.0, 10.0), Vec2::new(50.0, 40.0)))
-        );
-        assert_eq!(band_on_map(Vec2::new(200.0, 10.0), Vec2::new(300.0, 40.0), map), None);
+        let inside = (Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0));
+        let straddling = (Vec2::new(-50.0, 10.0), Vec2::new(50.0, 40.0));
+        let outside = (Vec2::new(200.0, 10.0), Vec2::new(300.0, 40.0));
+        assert_eq!(weather_band(inside.0, inside.1, map, false), Some(inside));
+        assert_eq!(weather_band(straddling.0, straddling.1, map, false), Some((Vec2::new(0.0, 10.0), Vec2::new(50.0, 40.0))));
+        assert_eq!(weather_band(outside.0, outside.1, map, false), None);
+        for band in [inside, straddling, outside] {
+            assert_eq!(weather_band(band.0, band.1, map, true), Some(band));
+        }
+    }
+
+    /// A burst on the land beyond the map meets no ground (the particles would take the map's edge
+    /// for it), and what it throws up is gone as it falls back to where it rose from: under the sea
+    /// there it would still show through the water. What nothing pulls down keeps its life.
+    #[test]
+    fn a_burst_past_the_edge_ends_with_its_fall() {
+        let drops = Burst::new(Kind::Spray, [0.0; 3], 4).speed(20.0, 45.0).life(0.25, 0.45);
+        assert!(drops.collide);
+        let past = past_the_edge(drops);
+        assert!(!past.collide);
+        for (speed, life) in past.speed.into_iter().zip(past.life) {
+            assert!((speed * life - 0.5 * past.gravity * life * life).abs() < 1e-3, "at {speed} a second, gone after {life} s");
+        }
+        let short = past_the_edge(Burst::new(Kind::Spark, [0.0; 3], 4).speed(60.0, 220.0).life(0.2, 0.5));
+        assert_eq!(short.life, [0.2, 0.5], "gone before they fall back as it is");
+        let glow = Burst::new(Kind::Glow, [0.0; 3], 1).life(0.2, 0.3);
+        assert_eq!(past_the_edge(glow).life, [0.2, 0.3]);
     }
 }

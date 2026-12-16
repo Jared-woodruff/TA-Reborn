@@ -32,9 +32,9 @@
 ### Changed
 - The sea of clouds beyond the map takes a little of the map's own colour: the ground below bounces
   its hue back into the clouds overhead, strongest under the map and fading out past its edges, so
-  the backdrop belongs to the world it lies under — ice pools white-blue, lava warm — by night and
-  under overcast as well as by day. Space maps draw stars rather than the cloud sea, and are as
-  they were.
+  the backdrop belongs to the world it lies under — ice pools white-blue, lava warm — by day and,
+  more faintly, by night and under overcast. Space maps draw stars rather than the cloud sea, and
+  are as they were.
 - A big blast's shockwave, as when a tank, a building or a Commander is destroyed, is a ring of
   dust thrown up off the ground in place of a thin bright line. It rolls out fast from the blast
   in the ground's own colour, lit by the sun and casting a soft shadow, thins behind its front
@@ -124,7 +124,11 @@
   tipped the other way from those drawn. They bank into their turns there too now.
 - Rain and snow no longer fall through the void beyond the map's edges: the band they fall in is
   kept to the map on every camera, and the drops fade out past an edge, so a shower stays over the
-  map it belongs to and the sea of clouds or space beyond it stays dry.
+  map it belongs to and the sea of clouds or space beyond it stays dry. Nor do embers rise there
+  where a river of lava runs out over the map's edge. Behind the menus and in filmed scenes, where
+  the land goes on past the map's edges, the weather goes on over that land too, and comes down on
+  it as it lies: splashes and lightning had stood as high as the map's edge there, over or under
+  the land.
 
 ## 1.1.4 — 2026-12-14
 

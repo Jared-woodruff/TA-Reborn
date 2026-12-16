@@ -311,11 +311,13 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
         if (frame.camera_pos.w > 0.5) {
             fade *= smoothstep(RAIN_NEAR.x, RAIN_NEAR.y, distance(p.pos, frame.camera_pos.xyz));
         }
-        // (Rain stops at the map's edges: the spawns are clamped to them, but a streak drifts past
-        // one on the wind while it falls and the burst is a disc round the area, so fade out past
-        // the edges too.)
-        let outside = length(max(max(-p.pos.xz, p.pos.xz - frame.world.zw), vec2<f32>(0.0)));
-        fade *= 1.0 - smoothstep(0.0, 60.0, outside);
+        // (Rain stops at the map's edges where nothing lies beyond them: the spawns are clamped to
+        // them, but a streak drifts past one on the wind while it falls and the burst is a disc
+        // round the area, so fade out past the edges too.)
+        if (frame.liquid.w < 0.5) {
+            let outside = length(max(max(-p.pos.xz, p.pos.xz - frame.world.zw), vec2<f32>(0.0)));
+            fade *= 1.0 - smoothstep(0.0, 60.0, outside);
+        }
     }
     if (blur > 0.0) {
         let v = p.vel - eye * dot(p.vel, eye);
@@ -425,7 +427,7 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
         }
     }
     if (soft > 0.0) {
-        out.above = world.y - ground_height(world.xz);
+        out.above = above_ground(world);
     }
     let shape = select(f32(seed & 3u), f32(seed), kind == KIND_FIREBALL);
     out.look = vec4<f32>(f32(look), shape, soft, t);
