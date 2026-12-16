@@ -427,7 +427,7 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
         }
     }
     if (soft > 0.0) {
-        out.above = world.y - ground_height(world.xz);
+        out.above = above_ground(world);
     }
     let shape = select(f32(seed & 3u), f32(seed), kind == KIND_FIREBALL);
     out.look = vec4<f32>(f32(look), shape, soft, t);

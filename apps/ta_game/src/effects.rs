@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 
 use glam::{Mat4, Quat, Vec3};
 use ta_data::RenderType;
-use ta_render::{BeamInstance, DrawInstance, ModelId, ParticleBurst, Renderer, SpriteId, SpriteInstance};
+use ta_render::{BeamInstance, DrawInstance, LandBeyond, ModelId, ParticleBurst, Renderer, SpriteId, SpriteInstance};
 use ta_sim::{Sim, SimEvent, UnitId};
 use ta_vfs::Vfs;
 
@@ -402,9 +402,6 @@ pub struct Effects {
     pub eye: Option<Vec3>,
     /// Where the perspective camera looks, on the ground (the weather falls round it).
     pub focus: Option<glam::Vec2>,
-    /// The land goes on past the map's edges (the films: `Renderer::land_beyond`), and the weather
-    /// falls on it too; else nothing lies there, and it keeps to the map.
-    pub land_beyond: bool,
     /// Effects quality from the settings.
     pub detail: Detail,
     /// Presentation only: soften luminous combat effects without hiding projectiles.
@@ -742,7 +739,6 @@ impl Effects {
             view: None,
             eye: None,
             focus: None,
-            land_beyond: false,
             detail: Detail::default(),
             timed_lights: Vec::new(),
             timed_heat: Vec::new(),
@@ -1690,8 +1686,10 @@ impl Effects {
         self.anchors.get(&id).map_or(Vec3::ZERO, |a| a.shift(now))
     }
 
-    /// Builds this frame's effect sprites, beams and projectile models.
-    pub fn update(&mut self, sim: &Sim, now: f32, dt: f32, alpha: f32) {
+    /// Builds this frame's effect sprites, beams and projectile models. `land`: the land beyond the
+    /// map's edges where it is drawn (the films: `Renderer::land_beyond`), which the weather falls
+    /// on too; without it nothing lies there, and the weather keeps to the map.
+    pub fn update(&mut self, sim: &Sim, now: f32, dt: f32, alpha: f32, land: Option<&LandBeyond>) {
         // (Shots not set off by `set_off_shots`, where the game fired them.)
         if !self.fired.is_empty() {
             self.flush_fired(sim, u64::MAX);
@@ -1913,7 +1911,7 @@ impl Effects {
         self.update_teleports(sim, dt);
         self.update_tree_fires(sim, now);
         self.track_decals(now);
-        self.update_ambient(sim, now, dt, alpha);
+        self.update_ambient(sim, now, dt, alpha, land);
         self.update_nano(sim, now, dt);
         self.collect_lights(sim, now, alpha);
 

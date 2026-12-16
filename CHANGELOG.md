@@ -124,8 +124,11 @@
   tipped the other way from those drawn. They bank into their turns there too now.
 - Rain and snow no longer fall through the void beyond the map's edges: the band they fall in is
   kept to the map on every camera, and the drops fade out past an edge, so a shower stays over the
-  map it belongs to and the sea of clouds or space beyond it stays dry. Behind the menus and in
-  filmed scenes, where the land goes on past the map's edges, they fall on that land too.
+  map it belongs to and the sea of clouds or space beyond it stays dry. Nor do embers rise there
+  where a river of lava runs out over the map's edge. Behind the menus and in filmed scenes, where
+  the land goes on past the map's edges, the weather goes on over that land too, and comes down on
+  it as it lies: splashes and lightning had stood as high as the map's edge there, over or under
+  the land.
 
 ## 1.1.4 — 2026-12-14
 

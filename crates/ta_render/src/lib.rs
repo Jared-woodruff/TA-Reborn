@@ -56,6 +56,7 @@ pub mod gpu;
 pub mod gpu_particles;
 pub mod heat;
 pub mod icons;
+mod land_beyond;
 pub mod lights;
 pub mod map_preview;
 pub mod model;
@@ -218,6 +219,7 @@ pub fn cockpit_file(name: &str, built_in: &'static [u8]) -> &'static [u8] {
 pub use gpu::{CheckedBufferInit, Gpu, can_allocate, out_of_memory_events};
 pub use gpu_particles::{ParticleBurst, ParticleKind, ParticleSettings, ParticleStats};
 pub use heat::HeatSource;
+pub use land_beyond::LandBeyond;
 pub use lights::{MAX_LIGHTS, PointLight};
 pub use model::{DrawInstance, ModelId, ModelRenderer, TextureLibrary};
 pub use beams::{BeamInstance, BeamRenderer};
@@ -1423,10 +1425,11 @@ impl Renderer {
         if self.world_sky.space > 0.0 || self.lighting.sky.beyond == Beyond::Clouds { 0.0 } else { self.lighting.sky.horizon_extent.clamp(0.0, 1.0e6) }
     }
 
-    /// Whether `camera` sees the land carried on beyond the map's edges (the films), rather than
-    /// nothing there: what falls over the map falls over that land too.
-    pub fn land_beyond(&self, camera: &Camera) -> bool {
-        self.sky_visible(camera) && self.land_reach() > 0.0
+    /// The land carried on beyond the map's edges where `camera` sees it (the films), none where
+    /// nothing lies there: what falls over the map falls on that land too.
+    pub fn land_beyond(&self, camera: &Camera) -> Option<LandBeyond<'_>> {
+        let terrain = self.terrain.as_ref()?;
+        (self.sky_visible(camera) && self.land_reach() > 0.0).then(|| terrain.land_beyond())
     }
 
     /// Whether this frame draws the sky and the ground beyond the map.
@@ -2123,7 +2126,7 @@ impl Renderer {
                 if acid { 1.0 } else { 0.0 },
                 if sky_on && self.world_sky.space > 0.0 { 1.0 } else { 0.0 },
                 if sky_on && self.world_sky.space <= 0.0 && self.lighting.sky.beyond == Beyond::Clouds { 1.0 } else { 0.0 },
-                if self.land_beyond(camera) { 1.0 } else { 0.0 },
+                if self.land_beyond(camera).is_some() { 1.0 } else { 0.0 },
             ],
             world_grade: self.world_grade,
             drift: [self.wind_drift.x, self.wind_drift.y, 0.0, 0.0],

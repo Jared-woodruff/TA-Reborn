@@ -7131,7 +7131,6 @@ impl State {
         self.game.effects.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         self.game.effects.eye = self.game.effects.modern.then(|| self.camera.eye());
         self.game.effects.focus = self.game.effects.modern.then(|| Vec2::new(self.camera.focus.x, self.camera.focus.z));
-        self.game.effects.land_beyond = self.renderer.land_beyond(&self.camera);
         self.game.effects.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // (A matter of taste, outside the graphics levels: the benchmark has it, so that a player
         // who turned it off scores as everyone does.)
@@ -7143,7 +7142,7 @@ impl State {
         self.game.scene.camera = Some(self.camera.clone());
         // The shots fired at the last tick set off from their muzzles as this frame draws them.
         self.game.launch_shots(time, alpha, effect_dt);
-        self.game.effects.update(&self.game.sim, time, effect_dt, alpha);
+        self.game.effects.update(&self.game.sim, time, effect_dt, alpha, self.renderer.land_beyond(&self.camera).as_ref());
         // At night bases, factories, units and aircraft light up.
         let lamps = self.renderer.daylight(&self.camera).map_or(0.0, |d| d.lamps);
         if lamps > 0.0 {

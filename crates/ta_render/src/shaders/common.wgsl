@@ -162,6 +162,18 @@ fn ground_height(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(ground_map, los_sampler, xz * frame.terrain_shadow.yz, 0.0).r * 255.0;
 }
 
+// How far `world` is over the ground, for what fades out as it meets it. Beyond the map's edges
+// the ground map knows only the edge's own height: where the land goes on there (the films,
+// `liquid.w`), what came down on lower land faded away in the air over it. So the further out, the
+// more the land may have fallen, and what meets it ends where it passes in front.
+fn above_ground(world: vec3<f32>) -> f32 {
+    let above = world.y - ground_height(world.xz);
+    if (frame.liquid.w < 0.5) {
+        return above;
+    }
+    return above + 2.0 * distance(world.xz, clamp(world.xz, vec2<f32>(0.0), frame.world.zw));
+}
+
 // The reflection pass (see reflection.rs): whether the water can show the camera the point `p`
 // mirrored, i.e. `p` is above the water and the ray reflected from it towards the eye meets the
 // sea where there is water, not ground (in this pass `camera_pos` is the eye mirrored below the

@@ -527,7 +527,7 @@ fn additive_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
     // it (over a quarter of its size), instead of ending along the straight line where the
     // ground in front passes over its flattened depth.
     if (frame.heat.y > 0.0) {
-        a *= smoothstep(0.0, max(frame.heat.y, in.extent * 0.25), in.world.y - ground_height(in.world.xz));
+        a *= smoothstep(0.0, max(frame.heat.y, in.extent * 0.25), above_ground(in.world));
     }
     // Fireballs (perspective camera) hide part of what lies behind them, so over pale ground
     // they stay the colour of fire instead of adding up to white.
@@ -555,7 +555,7 @@ fn smoke_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
     // Soft particles (perspective camera): smoke thins out as it meets the ground instead of
     // being cut off where the ground passes in front of it.
     if (frame.heat.y > 0.0) {
-        a *= smoothstep(0.0, frame.heat.y, in.world.y - ground_height(in.world.xz));
+        a *= smoothstep(0.0, frame.heat.y, above_ground(in.world));
     }
     let c = t.rgb * in.tint.rgb * light * in.params.z;
     return vec4<f32>(apply_fog(c, in.world) * a, a);

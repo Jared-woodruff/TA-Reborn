@@ -252,8 +252,10 @@ pub struct TerrainGpu {
     pub(crate) tile_colors: wgpu::TextureView,
     /// Whether the map has ground under sea level, i.e. whether a sea may continue beyond it.
     pub(crate) sea_beyond: bool,
-    /// What lies round the map, for the ground beyond it (see surroundings.rs).
+    /// What lies round the map, for the ground beyond it (see surroundings.rs), and its shape
+    /// kept here for what comes down on that ground ([`TerrainGpu::land_beyond`]).
     around: wgpu::Buffer,
+    around_shape: [[f32; 4]; crate::surroundings::AROUND],
     bind_group: wgpu::BindGroup,
     /// Chunk instances: this frame's visible chunks, then (from `chunks.x * chunks.y`) those
     /// the reflection pass draws.
@@ -402,7 +404,7 @@ const DRAWN_REACH: u32 = 27;
 
 /// The heightmap texture's texels: each vertex's drawn height / 255 and whether it lies under
 /// the sea (1).
-fn height_texels(display: &[f32], sea: f32) -> Vec<f32> {
+pub(crate) fn height_texels(display: &[f32], sea: f32) -> Vec<f32> {
     display.iter().flat_map(|&h| [h / 255.0, if h < sea { 1.0 } else { 0.0 }]).collect()
 }
 
@@ -444,7 +446,7 @@ fn space_ground(drawn: &mut [f32], void: &[bool], w: usize, h: usize) -> Vec<boo
 
 /// Box-filtered mip chain of a `width` x `height` image of `channels` interleaved floats per
 /// texel, level 0 first (as [`byte_mips`]).
-fn float_mips(width: u32, height: u32, channels: usize, level0: &[f32]) -> Vec<(u32, u32, Vec<f32>)> {
+pub(crate) fn float_mips(width: u32, height: u32, channels: usize, level0: &[f32]) -> Vec<(u32, u32, Vec<f32>)> {
     let mut levels = vec![(width, height, level0.to_vec())];
     while let Some(&(w, h, _)) = levels.last().filter(|(w, h, _)| *w > 1 || *h > 1) {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
@@ -509,7 +511,7 @@ fn update_height_mips(levels: &mut [(u32, u32, Vec<f32>)], display: &[f32], widt
 /// base) could be drawn up to 0.06 over the base, through the faces of the building lifted 0.06
 /// over it (an air plant's runway, `model::lift_ground_pads`), which flickered. Rounded down the
 /// ground is never over what it is meant to be at: lower by 0.12 at most, which nothing sees.
-fn halves(values: &[f32]) -> Vec<u8> {
+pub(crate) fn halves(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|&v| half_bits_floor(v).to_le_bytes()).collect()
 }
 
@@ -888,9 +890,10 @@ impl TerrainGpu {
         // The ground beyond the map mirrors the map's next to it, seas and all; further out its
         // seas are those round the map's edges.
         let sea_beyond = map.heights.iter().any(|&h| (h as f32) < sea);
+        let surroundings = crate::surroundings::Surroundings::measure(map.width, map.height, &field.display, sea, &avg_store[0].2);
         let around = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
             label: Some("surroundings"),
-            contents: bytemuck::bytes_of(&crate::surroundings::Surroundings::measure(map.width, map.height, &field.display, sea, &avg_store[0].2)),
+            contents: bytemuck::bytes_of(&surroundings),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -1029,6 +1032,7 @@ impl TerrainGpu {
             tile_colors,
             sea_beyond,
             around,
+            around_shape: surroundings.shape,
             bind_group,
             instance_buffer,
             visible_chunks: 0,
@@ -1280,9 +1284,15 @@ impl TerrainGpu {
 
     /// Measures what lies round the map again (see surroundings.rs), after its heights or its
     /// tiles changed.
-    fn measure_surroundings(&self, queue: &wgpu::Queue) {
+    fn measure_surroundings(&mut self, queue: &wgpu::Queue) {
         let around = crate::surroundings::Surroundings::measure(self.field.width, self.field.height, &self.field.display, self.field.sea_level, &self.edit.avg_levels[0].2);
         queue.write_buffer(&self.around, 0, bytemuck::bytes_of(&around));
+        self.around_shape = around.shape;
+    }
+
+    /// The land carried on beyond the map's edges, as the extended ground is drawn (sky.rs).
+    pub(crate) fn land_beyond(&self) -> crate::LandBeyond<'_> {
+        crate::LandBeyond::new(self.field.size_px(), self.field.sea_level, &self.edit.height_mips, &self.around_shape)
     }
 
     /// Levels the drawn ground under buildings (see terrain_pads.rs): each pad's footprint drawn

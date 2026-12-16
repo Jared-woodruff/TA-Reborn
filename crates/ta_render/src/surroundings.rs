@@ -21,7 +21,7 @@ const REACH: f32 = 768.0;
 pub(crate) struct Surroundings {
     /// x = the fraction of the ground under the sea, y = the land's mean height, z = the sea
     /// bed's, w = how much the land's heights vary (their standard deviation).
-    shape: [[f32; 4]; AROUND],
+    pub(crate) shape: [[f32; 4]; AROUND],
     /// The dry ground's colours (linear RGB, w unused): its lighter half's and its darker half's.
     light: [[f32; 4]; AROUND],
     dark: [[f32; 4]; AROUND],
