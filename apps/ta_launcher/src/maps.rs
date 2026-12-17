@@ -1555,7 +1555,10 @@ pub(crate) mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let kept = library::cache_file(&cache, &card_cache_key(&library.catalogue.entries[0].picture));
-        while (gone.exists() || !kept.exists()) && std::time::Instant::now() < until {
+        // (Every file looked at below: a worker deletes them one after another.)
+        let there = [kept.clone(), kept.with_extension("size")];
+        let let_go = [gone.clone(), gone.with_extension("size"), abandoned.clone()];
+        while (let_go.iter().any(|f| f.exists()) || !there.iter().all(|f| f.exists())) && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(kept.exists() && kept.with_extension("size").exists(), "the map there keeps its picture and size");
