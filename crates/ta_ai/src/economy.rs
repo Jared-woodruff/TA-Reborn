@@ -845,7 +845,8 @@ impl SkirmishAi {
     }
 
     /// Blocking trees and rocks around our factories and the base centre: vehicles need
-    /// room to get out and about (and reclaiming them pays a little).
+    /// room to get out and about (and reclaiming them pays a little). Not dragon's teeth and the
+    /// like, which nobody takes unasked.
     pub(crate) fn find_clutter(&mut self, sim: &Sim, s: &Survey) {
         let factories: Vec<FxVec3> = s.own.iter().filter(|u| self.info[u.type_id].role == Role::Factory).map(|u| u.pos).collect();
         self.clutter.clear();
@@ -854,7 +855,7 @@ impl SkirmishAi {
                 continue;
             }
             let def = &sim.data.features[f.def];
-            if !def.blocking || !def.reclaimable || def.is_metal_deposit() || def.geothermal {
+            if !def.blocking || !def.reclaimable || !def.auto_reclaimable || def.is_metal_deposit() || def.geothermal {
                 continue;
             }
             if f.pos.within_xz(self.base, fx(320)) || factories.iter().any(|p| p.within_xz(f.pos, fx(220))) {
@@ -901,7 +902,7 @@ impl SkirmishAi {
                 let d = &sim.data.features[f.def];
                 // (All of its metal comes when it is reclaimed whole, however far along it is.)
                 let metal = Fx::from_f64(d.metal).to_int();
-                (d.reclaimable && metal >= 40 && self.threat.at(f.pos) == 0).then(|| (metal * 8 - dist(b.pos, f.pos), i, f.pos))
+                (d.reclaimable && d.auto_reclaimable && metal >= 40 && self.threat.at(f.pos) == 0).then(|| (metal * 8 - dist(b.pos, f.pos), i, f.pos))
             })
             .max_by_key(|&(score, i, _)| (score, Reverse(i)))?;
         // (Two builders on one wreck only reclaim it sooner.)

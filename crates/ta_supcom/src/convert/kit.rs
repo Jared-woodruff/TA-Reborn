@@ -229,7 +229,7 @@ const ROCK_TIERS: [(f32, &str, u32); 4] = [(10.0, "S", 5), (40.0, "M", 20), (120
 /// Whether a feature of TA's blocks nothing and is worth nothing (rubble, a scar, a smudge): a
 /// feature of the map's own may leave it as it is.
 fn harmless(d: &TdfSection) -> bool {
-    !d.get_bool_or("blocking", true) && d.get_f64_or("metal", 0.0) <= 0.0 && d.get_f64_or("energy", 0.0) <= 0.0 && !d.get_bool_or("geothermal", false)
+    !d.get_bool_or("blocking", false) && d.get_f64_or("metal", 0.0) <= 0.0 && d.get_f64_or("energy", 0.0) <= 0.0 && !d.get_bool_or("geothermal", false)
 }
 
 /// What a feature of the map's own is worth and what it blocks: what its remains may not exceed.
@@ -245,7 +245,7 @@ impl Caps {
         Caps {
             metal: s.get_f64_or("metal", 0.0).max(0.0),
             energy: s.get_f64_or("energy", 0.0).max(0.0),
-            blocking: s.get_bool_or("blocking", true),
+            blocking: s.get_bool_or("blocking", false),
             footprint: (s.get_i64_or("footprintx", 1).max(1), s.get_i64_or("footprintz", 1).max(1)),
         }
     }
@@ -255,7 +255,7 @@ impl Caps {
         let number = |v: f64| if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v}") };
         let metal = d.get_f64_or("metal", 0.0).min(self.metal).max(0.0);
         let energy = d.get_f64_or("energy", 0.0).min(self.energy).max(0.0);
-        let blocking = self.blocking && d.get_bool_or("blocking", true);
+        let blocking = self.blocking && d.get_bool_or("blocking", false);
         d.set("metal", number(metal));
         d.set("energy", number(energy));
         d.set("blocking", if blocking { "1" } else { "0" });
@@ -454,7 +454,7 @@ pub(crate) mod tests {
                 continue;
             };
             assert!(n.get_f64_or("metal", 0.0) <= s.get_f64_or("metal", 0.0) && n.get_f64_or("energy", 0.0) <= s.get_f64_or("energy", 0.0), "{} -> {}", s.name, n.name);
-            assert!(!n.get_bool_or("blocking", true) || (s.get_bool_or("blocking", true) && n.get_i64_or("footprintx", 1) <= s.get_i64_or("footprintx", 1) && n.get_i64_or("footprintz", 1) <= s.get_i64_or("footprintz", 1)), "{} -> {}", s.name, n.name);
+            assert!(!n.get_bool_or("blocking", false) || (s.get_bool_or("blocking", false) && n.get_i64_or("footprintx", 1) <= s.get_i64_or("footprintx", 1) && n.get_i64_or("footprintz", 1) <= s.get_i64_or("footprintz", 1)), "{} -> {}", s.name, n.name);
         }
     }
 

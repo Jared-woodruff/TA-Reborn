@@ -4125,7 +4125,7 @@ impl State {
                 DemoAction::SpawnOnMetal(name) => {
                     let Some(base) = self.game.local_commander().and_then(|c| self.game.sim.unit(c)).map(|u| u.pos) else { continue };
                     if let Some(t) = self.game.sim.types.id(name) {
-                        let at = self.game.sim.best_extraction_site(t, base, 24);
+                        let at = self.game.sim.best_extraction_site(t, base, 24, false);
                         self.game.sim.spawn_unit(t, self.game.local_player, at, 0, true);
                     }
                 }

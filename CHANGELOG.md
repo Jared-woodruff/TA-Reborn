@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Added
+- Buildings can be planned over trees, rocks and wrecks (issue #240): the constructor goes there,
+  reclaims what is in the way, the nearest first, and then builds. It is ordinary reclaiming, at the
+  same pace and for the same metal and energy. While a building is placed, the cells its constructor
+  will clear show amber beside the green ones it may stand on as they are and the red ones it may
+  not, and a line over it says what reclaiming them pays. It goes for a single building, a row, a
+  filled rectangle and extractors ordered over an area, which had passed over every deposit with a
+  rock on it. Dragon's teeth and fortification walls are never cleared away unasked: a site with one
+  on it is refused, as is one with anything on it that cannot be reclaimed.
 - On a Mac, slide two fingers across the trackpad to pan the battlefield. Spread them to
   zoom in at the pointer and pinch to zoom out. Command-scroll and the mouse wheel zoom too.
 - Weapon hits read as pierced from a direction: a hit throws a narrow jet of sparks from where it
@@ -55,6 +63,16 @@
   aircraft with the Commander.
 
 ### Fixed
+- The green worlds' shrubs no longer stand in the way of units and buildings (issue #240). Their
+  files leave out whether they do, and TA takes that for no, as it does with its metal deposits and
+  steam vents; TA Reborn took it for yes, and on Wretched Ridges, which has 7,576 of them, there was
+  hardly a way to walk or a place to build. 46 of TA's maps have some. A building put over them
+  clears them away as it takes its ground.
+- Constructors on patrol, engineering stations, constructors on duty and the computer players leave
+  dragon's teeth and fortification walls standing, as TA's files mark them (`autoreclaimable=0`).
+  They had taken the player's own walls apart for the metal. Told to reclaim one, a constructor does.
+- On Linux the game ends cleanly as its window closes; on Wayland it could crash there, with the
+  battle's replay and the settings saved (#239).
 - Panning the battle camera reaches the map's edges and corners at every zoom, and the view stays
   where a click or a drag on the minimap puts it. Zoomed out over much of the map it was held to
   the middle: panning towards an edge stopped short of it, the top of the map could lie behind the

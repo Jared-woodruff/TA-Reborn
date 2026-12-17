@@ -52,7 +52,7 @@ fn extractors_need_ore_except_on_metal_worlds() {
     let mex = sim.types.id("ARMMEX").unwrap();
     let w = sim.world.width as i32;
     let ore = (0..sim.world.metal.len() as i32).find(|&i| sim.world.metal[i as usize] > sim.world.surface_metal).expect("a deposit");
-    let site = sim.best_extraction_site(mex, cell_pos(ore % w, ore / w), 2);
+    let site = sim.best_extraction_site(mex, cell_pos(ore % w, ore / w), 2, false);
     assert_eq!(sim.placement_error(mex, site), None, "on a deposit");
     // Plain ground somewhere: refused for the want of ore (and for nothing else).
     let plain = (0..sim.world.height as i32)
@@ -76,7 +76,7 @@ fn an_extractor_spins_with_the_metal_it_draws() {
     let mex = sim.types.id("ARMMEX").unwrap();
     let w = sim.world.width as i32;
     let ore = (0..sim.world.metal.len() as i32).find(|&i| sim.world.metal[i as usize] > sim.world.surface_metal).unwrap();
-    let site = sim.best_extraction_site(mex, cell_pos(ore % w, ore / w), 2);
+    let site = sim.best_extraction_site(mex, cell_pos(ore % w, ore / w), 2, false);
     let id = sim.spawn_unit(mex, 0, site, 0, true).unwrap();
     let rate = sim.extraction_at(mex, site);
     // Spun up within seconds (the arm accelerates by the frame), then steady.

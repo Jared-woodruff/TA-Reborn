@@ -40,8 +40,8 @@ fn geothermal_plants_are_solid_and_reserve_their_site() {
 }
 
 /// A building being placed shows which cells of its footprint it may have, row by row from the
-/// north-west: those another building stands on may not, the rest may; where the site will not do
-/// as a whole (a geothermal plant off a vent), none may; on open ground, all.
+/// north-west: those another building stands on it may not, the rest it may; where the site will not
+/// do as a whole (a geothermal plant off a vent), none; on open ground, all.
 #[test]
 fn placement_cells_say_which_cells_will_do() {
     let mut sim = buildings();
@@ -49,12 +49,15 @@ fn placement_cells_say_which_cells_will_do() {
     put(&mut sim, "WALL", 300);
     let yard = sim.types.id("YARD").unwrap();
     let at = FxVec3::from_ints(300, 60, 310);
-    assert_eq!(sim.placement_cells(yard, at), [true, false, true, true, true, true]);
+    use crate::world::SiteCell::{Barred, Free};
+    for clearing in [false, true] {
+        assert_eq!(sim.placement_cells(yard, at, clearing), [Free, Barred, Free, Free, Free, Free], "another building is never cleared away");
+    }
     assert!(!sim.can_place(yard, at));
-    assert_eq!(sim.placement_cells(yard, FxVec3::from_ints(600, 60, 600)), [true; 6]);
+    assert_eq!(sim.placement_cells(yard, FxVec3::from_ints(600, 60, 600), true), [Free; 6]);
     let geo = sim.types.id("GEO").unwrap();
     assert_eq!(sim.placement_error(geo, FxVec3::from_ints(600, 60, 600)), Some(crate::world::PlacementError::NeedsGeothermal));
-    assert_eq!(sim.placement_cells(geo, FxVec3::from_ints(600, 60, 600)), [false; 4], "no vent under it: none of it will do");
+    assert_eq!(sim.placement_cells(geo, FxVec3::from_ints(600, 60, 600), true), [Barred; 4], "no vent under it: none of it will do");
 }
 
 #[test]

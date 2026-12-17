@@ -340,7 +340,11 @@ pub const RECORD_VERSION: u32 = 49;
 /// pass through friends (`collidefriendly=0`) and fire from the water alone (`firesfromland=0`):
 /// Supreme Commander's units no longer shell themselves, nor fire their torpedoes into the ground
 /// from dry land.
-pub const SIMULATION_VERSION: u32 = 136;
+/// 137: a builder come to its site reclaims what stands there in the way (trees, rocks, wrecks)
+/// before it builds, where it failed; a feature without a `blocking` line blocks nothing, as in TA
+/// (its shrubs); patrolling builders, repair stations and computer players leave alone what is not
+/// to be reclaimed unasked (`autoreclaimable=0`: dragon's teeth).
+pub const SIMULATION_VERSION: u32 = 137;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

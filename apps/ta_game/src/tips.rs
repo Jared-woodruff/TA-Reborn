@@ -63,6 +63,7 @@ const TIPS: &[&str] = &[
     n("Units gain veterancy with every kill: veterans aim better and shrug off damage."),
     n("Shift adds to the orders a unit already has instead of replacing them."),
     n("Alt+drag while placing a building fills a rectangle with it: handy for solar farms and walls."),
+    n("Buildings can be planned over trees, rocks and wrecks: the constructor reclaims them first, and you get what they are worth."),
     n("Double-click a unit to select every unit of its type on screen; {select_type} selects them map-wide."),
     n("{idle_builder} selects the next idle constructor, {idle_factory} the next idle factory."),
     n("Wrecks can be resurrected by resurrection kbots, or reclaimed for most of their metal."),

@@ -2183,6 +2183,10 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         }
         None => {}
     }
+    // (What stands on the site of the building it is to put up, reclaimed first.)
+    if let Some((type_id, _)) = sim.clearing_for(u) {
+        return (tf("Clearing the site for: {name}", &[("name", &crate::chat::unit_label(sim, type_id))]), pal().good);
+    }
     // (A unit taking a wreck or a tree apart works on itself, as far as its build job says.)
     if u.build.is_some_and(|job| job.target == u.id) {
         return (t("Reclaiming").to_string(), pal().good);
