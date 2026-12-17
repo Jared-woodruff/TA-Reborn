@@ -499,10 +499,13 @@ pub struct Game {
     ally_hint_at: Option<f32>,
     /// The camera follows this unit (T) until the view is scrolled.
     pub follow: Option<UnitId>,
-    /// The player put the view where it is (scrolled it, zoomed in on something, looked on the
-    /// minimap, recalled a bookmark): it stays there, anywhere on the map, until zooming out or a
-    /// move of the game's own (a jump, a unit followed) draws it in over the map (`app::hold_view`).
+    /// The player put the view where it is (scrolled it, zoomed, looked on the minimap, recalled a
+    /// bookmark): it stays there, anywhere on the map, until zooming out (`app::draw_in`) or a move
+    /// of the game's own (a jump, a unit followed: `app::hold_view`) draws it in over the map.
     pub view_placed: bool,
+    /// How far the view still has to glide in over the map since the player last zoomed it out
+    /// (world units, x and z).
+    pub view_glide: Vec2,
     /// Units upgraded in place lately (the unit, the one it became), newest last: a staged
     /// scene's labels follow them.
     pub replaced: Vec<(UnitId, UnitId)>,
@@ -1044,6 +1047,7 @@ impl Game {
             ally_hint_at: None,
             follow: None,
             view_placed: false,
+            view_glide: Vec2::ZERO,
             replaced: Vec::new(),
             pings: Vec::new(),
             signal_wheel: None,
@@ -1211,6 +1215,11 @@ impl Game {
             .chain(self.tutorial_markers.iter().copied())
             .chain(self.scenario.iter().flat_map(|s| s.areas.iter().copied()))
             .collect()
+    }
+
+    /// The player put the view where it is: it stays there, and a glide of it under way ends.
+    pub fn place_view(&mut self) {
+        (self.view_placed, self.view_glide) = (true, Vec2::ZERO);
     }
 
     /// Whose eyes the view uses: the local player's, or a spectator's choice (`view_as`; none:
