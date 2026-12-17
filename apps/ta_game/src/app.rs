@@ -62,7 +62,14 @@ pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_co
         film.wait_to_finish(std::time::Duration::from_secs(30));
     }
     crate::photo::wait_for_saves(std::time::Duration::from_secs(5));
-    match app.error.take() {
+    let error = app.error.take();
+    // Unix: the teardown a closing game ends in is where a wedged battle takes the process down; the work of leaving is done by here, so the process ends here instead.
+    #[cfg(unix)]
+    if error.is_none() {
+        log::info!("the window is closed; ending the process without tearing down");
+        std::process::exit(0);
+    }
+    match error {
         Some(e) => Err(e),
         None => Ok(()),
     }

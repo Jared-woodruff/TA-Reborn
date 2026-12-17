@@ -271,6 +271,10 @@ impl std::io::Write for Tee {
             let _ = std::io::stderr().write_all(buf);
         }
         self.0.write_all(buf)?;
+        // A line is on its way out the moment it is written: the process can end between two
+        // writes — a closing window ends it at once on Unix — and the log must not lose the
+        // last word.
+        self.0.flush()?;
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
