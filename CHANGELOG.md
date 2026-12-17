@@ -11,6 +11,8 @@
   filled rectangle and extractors ordered over an area, which had passed over every deposit with a
   rock on it. Dragon's teeth and fortification walls are never cleared away unasked: a site with one
   on it is refused, as is one with anything on it that cannot be reclaimed.
+- On a Mac, slide two fingers across the trackpad to pan the battlefield. Spread them to
+  zoom in at the pointer and pinch to zoom out. Command-scroll and the mouse wheel zoom too.
 - Weapon hits read as pierced from a direction: a hit throws a narrow jet of sparks from where it
   struck on along the way its shot was flying, as if the shot passed through, and its wide shower
   of sparks thins to half, so a burst points the way the shot went rather than spraying like

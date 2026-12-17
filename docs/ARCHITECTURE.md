@@ -2894,7 +2894,11 @@ where the units go (`hud/domain.rs`, below).
   lab at work, with a constructor guarding it, and prints the cursor and the orders.
 * **Scrolling**: the arrow keys, and the screen's edges (`gameplay.edge_scroll`: the
   cursor within 3 px of one, the window focused and the cursor in it; never in captures),
-  at the scroll speed setting. The classic camera stops at the map's edges as TA's did (the
+  at the scroll speed setting. On macOS over the battlefield, two-finger scrolling pans
+  like a middle drag. winit supplies physical pixels, including momentum and the system's
+  scroll direction. A pinch zooms about the pointer. Command-scroll keeps wheel zoom on
+  devices that send precise scroll events but cannot pinch.
+  The classic camera stops at the map's edges as TA's did (the
   part of the screen the interface leaves free shows the map up to its last column and rows
   TA showed, a map smaller than it centred); the perspective camera's focus stays on the
   map, and its eye above the ground: where the ground would reach it the eye rises, looking
