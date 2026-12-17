@@ -2899,7 +2899,9 @@ where the units go (`hud/domain.rs`, below).
   (`Input::dragged`), so a click never turns it a little; on a key it is the mouse moved with the
   key held. The right button gives orders at its click: while it turns or moves the view a drag
   of it gives none, and once that is on something else it gives them however far the pointer
-  went (`Bindings::view_drags_with`). The classic camera never turns.
+  went (`Bindings::view_drags_with`). A button goes by the modifiers it went down with
+  (`Input::down_modifiers`): Ctrl pressed or let go of while it is held makes no drag of a click,
+  nor a click of a drag. The classic camera never turns.
 * **Scrolling**: the scroll keys (the arrows), `drag_view` (a middle-drag), and the screen's
   edges (`gameplay.edge_scroll`: the cursor within 3 px of one, the window focused and the cursor
   in it; never in captures), at the scroll speed setting. On macOS over the battlefield, two-finger
@@ -2922,13 +2924,18 @@ where the units go (`hud/domain.rs`, below).
   "" for no key. The options and the launcher edit them (`ta_ui::settings`). **The wait for a new
   key** is `ta_ui::keys::Capture`: to egui each modifier is a key of its own, pressed before the
   one it goes with, so the wait goes on past them; and egui-winit keeps the presses the clipboard
-  answers (Ctrl+C, X and V, Shift+Insert...) to itself, so those are known by their key coming
-  up. The right button is taken only where it can be shared (`Keys::takes_right_button`), and the
+  answers (Ctrl+C, X and V, Shift+Insert...) to itself, telling the copy, cut or paste instead,
+  so those are known by their key coming up, with the modifiers held at that (a paste with no
+  text to paste is not told: then those held as the key comes up, or let go of a moment before).
+  The right button is taken only where it can be shared (`Keys::takes_right_button`), and the
   game sees none of the wait's keys (`Input::claim_presses`). **In the battle** `keys.rs` has them
   as `Bindings`: an action is asked for with Ctrl and Alt just as its binding has them
   (`pressed`), a key held to scroll or drive whatever else is held (`key_held`), and of two on one
-  key the one that asks for more modifiers goes first (`Bound::over`). On a button that also
-  drags the view the other action is done at its click (`Bound::click`). With the classic
+  key the one that asks for more modifiers goes first, where both are listened for
+  (`Bound::over`: the app says where the player is each frame, `Bindings::place`, a battle, a
+  unit's eyes, photo mode, the highlights, the map editor or the menu, and `Keys::listened_for`
+  what is listened for there). On a button that also drags the view the other action is done at
+  its click, where the button went down as a drag would (`Bound::drags`). With the classic
   interface a key the player chose goes before its page's own shortcuts (`Bindings::chose`). The
   numeric keypad's keys are the main ones' (`input::main_key`): egui cannot tell them apart.
   **What the game says of its keys** has `{action}` where the key goes and is filled in with the

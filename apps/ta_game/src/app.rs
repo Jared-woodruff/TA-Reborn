@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use glam::{Vec2, Vec3};
-use ta_config::keys::Chord;
+use ta_config::keys::{Chord, Place};
 use ta_render::{Camera, CameraMode, Renderer};
 use ta_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -1131,7 +1131,9 @@ impl App {
             let _ = tx.send(short_of_graphics_memory(loaded, refused));
         })?;
         log::info!("loading screen started");
-        self.active_load = Some(ActiveLoad { host, window, shown, result, progress, ready: None, transition, input: Input::default(), keys: crate::keys::Bindings::from_config(&settings.keys), next_frame: Instant::now(), picture, battle: None, stage, companion_shot_taken: false });
+        let mut keys = crate::keys::Bindings::from_config(&settings.keys);
+        keys.place = Place::Menu;
+        self.active_load = Some(ActiveLoad { host, window, shown, result, progress, ready: None, transition, input: Input::default(), keys, next_frame: Instant::now(), picture, battle: None, stage, companion_shot_taken: false });
         Ok(())
     }
 
@@ -5786,7 +5788,20 @@ impl State {
         self.hud.theme_pictures = self.theme_applied.pictures.clone();
     }
 
+    /// Where the player is, for what their keys do.
+    fn place(&self) -> Place {
+        match self.screen {
+            Screen::Editor => Place::Editor,
+            Screen::Intro | Screen::Menu | Screen::Space => Place::Menu,
+            Screen::Playing if self.perspective.is_some() => Place::Riding,
+            Screen::Playing if self.photo.is_some() => Place::Photo,
+            Screen::Playing if self.reel.is_some() => Place::Highlights,
+            Screen::Playing => Place::Battle,
+        }
+    }
+
     fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        self.game.keys.place = self.place();
         if self.backdrop_retry.is_some_and(|at| Instant::now() >= at) && self.pending.is_none() {
             self.backdrop_retry = None;
             self.pending = Some(Transition::RestoreMenuBackdrop);

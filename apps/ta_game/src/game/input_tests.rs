@@ -887,6 +887,27 @@ fn native_a_right_click_gives_its_order_and_only_a_drag_turns_the_view() {
     frame(&mut game, &mut input);
     input.mouse.x += 40.0;
     assert!(game.formation.is_none() && game.keys.drags(&input, "turn_view"));
+    // The button goes by the modifiers it went down with: Ctrl let go of while it is held, the view
+    // goes on turning, and its release gives no order...
+    input.script_modifiers(ModifiersState::empty());
+    assert!(game.keys.drags(&input, "turn_view"), "Ctrl let go of during the drag");
+    frame(&mut game, &mut input);
+    let count = game.commands.len();
+    right(&mut input, ElementState::Released);
+    frame(&mut game, &mut input);
+    assert_eq!(game.commands.len(), count, "the drag's release gives no order: {:?}", game.commands.last());
+    // ...and down without Ctrl, Ctrl then held turns nothing: it gives its order where it is let go
+    // of (with Ctrl, TA's force fire).
+    right(&mut input, ElementState::Pressed);
+    frame(&mut game, &mut input);
+    input.script_modifiers(ModifiersState::CONTROL);
+    input.mouse.x -= 40.0;
+    assert!(!game.keys.drags(&input, "turn_view"), "Ctrl pressed once the button was down");
+    frame(&mut game, &mut input);
+    assert!(game.formation.is_none());
+    right(&mut input, ElementState::Released);
+    frame(&mut game, &mut input);
+    assert!(game.commands.len() > count && matches!(game.commands.last(), Some(Command::Order { order: Order::Attack(_), .. })), "its order: {:?}", game.commands.last());
     println!("native right button: a click orders, a drag turns the view, Ctrl and a drag draw a formation");
 }
 

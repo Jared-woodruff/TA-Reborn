@@ -240,16 +240,21 @@ impl Keys {
         Self::is_drag(action) || places(action) == RIDING
     }
 
-    /// Whether the keys of two actions are listened for in the same place (a battle, a unit's eyes,
-    /// photo mode). Where they are not, one key does for both.
+    /// Whether the keys of two actions are listened for in the same place. Where they are not, one
+    /// key does for both.
     pub fn share_a_place(action: &str, other: &str) -> bool {
         places(action) & places(other) != 0
+    }
+
+    /// Whether an action's key is listened for in a place.
+    pub fn listened_for(action: &str, place: Place) -> bool {
+        places(action) & place as u8 != 0
     }
 
     /// Whether an action's key is listened for in a battle (not only from a unit's eyes, or in photo
     /// mode).
     pub fn in_battle(action: &str) -> bool {
-        places(action) & BATTLE != 0
+        Self::listened_for(action, Place::Battle)
     }
 
     /// Whether two actions can get in each other's way on the same key, or with `button` the same
@@ -285,21 +290,47 @@ impl Keys {
     }
 }
 
-/// Where keys are listened for: a battle, a unit's eyes, photo mode.
-const BATTLE: u8 = 1;
-const RIDING: u8 = 2;
-const PHOTO: u8 = 4;
+/// Where the player is as a key is pressed: what it does there, only the actions listened for there
+/// say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// A battle, seen from above.
+    #[default]
+    Battle = 1,
+    /// A unit's eyes.
+    Riding = 2,
+    /// Photo mode.
+    Photo = 4,
+    /// A battle's highlights, shown one after another.
+    Highlights = 8,
+    /// The map editor.
+    Editor = 16,
+    /// The menu, and what else is no battle: the intro, a battle loading.
+    Menu = 32,
+}
 
-/// Where an action's key is listened for.
+const BATTLE: u8 = Place::Battle as u8;
+const RIDING: u8 = Place::Riding as u8;
+const PHOTO: u8 = Place::Photo as u8;
+const HIGHLIGHTS: u8 = Place::Highlights as u8;
+const EDITOR: u8 = Place::Editor as u8;
+const MENU: u8 = Place::Menu as u8;
+
+/// Where an action's key is listened for. (What is listened for in the highlights, the editor or the
+/// menu is in a battle as well: those three never make two actions clash.)
 fn places(action: &str) -> u8 {
     const CAMERA: &[&str] = &["turn_", "drag_view", "tilt_", "scroll_", "zoom_", "reset_view", "camera_style", "view_", "store_view_"];
+    const ANY_BATTLE: u8 = BATTLE | RIDING | PHOTO | HIGHLIGHTS;
     match action {
         "photo_hide" => PHOTO,
-        "photo_mode" => BATTLE | PHOTO,
-        "pause" | "faster" | "slower" | "perspective" => BATTLE | RIDING,
-        "health_bars" | "range_overlays" | "jukebox" | "companion" | "quick_save" | "help" | "screenshot" | "quit" => BATTLE | RIDING | PHOTO,
+        "photo_mode" => BATTLE | PHOTO | HIGHLIGHTS,
+        "pause" => BATTLE | RIDING | HIGHLIGHTS,
+        "faster" | "slower" | "perspective" => BATTLE | RIDING,
+        "health_bars" | "range_overlays" | "quick_save" => ANY_BATTLE,
+        "jukebox" | "companion" | "help" => ANY_BATTLE | MENU,
+        "screenshot" | "quit" => ANY_BATTLE | MENU | EDITOR,
         _ if action.starts_with("ride_") => RIDING,
-        _ if CAMERA.iter().any(|start| action.starts_with(start)) => BATTLE | PHOTO,
+        _ if CAMERA.iter().any(|start| action.starts_with(start)) => BATTLE | PHOTO | EDITOR,
         _ => BATTLE,
     }
 }
@@ -488,6 +519,11 @@ mod tests {
         }
         assert!(!at(PHOTO).contains(&"share") && !at(PHOTO).contains(&"follow"));
         assert!(at(RIDING).contains(&"pause") && at(RIDING).contains(&"ride_fire") && !at(RIDING).contains(&"turn_view"));
+        assert!(at(EDITOR).contains(&"turn_view") && at(EDITOR).contains(&"quit") && !at(EDITOR).contains(&"attack") && !at(EDITOR).contains(&"pause"));
+        assert!(at(HIGHLIGHTS).contains(&"pause") && at(MENU).contains(&"jukebox") && !at(MENU).contains(&"pause"));
+        for id in at(HIGHLIGHTS | EDITOR | MENU) {
+            assert!(Keys::in_battle(id), "{id}");
+        }
         assert_eq!(Keys::actions().filter(|a| Keys::takes_right_button(a.0)).map(|a| a.0).filter(|id| !id.starts_with("ride_")).collect::<Vec<_>>(), ["turn_view", "drag_view"]);
     }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use ta_config::keys::{Chord, Keys};
+use ta_config::keys::{Chord, Keys, Place};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::input::{Input, MouseButtonId};
@@ -103,11 +103,12 @@ impl Binding {
 #[derive(Clone, Debug)]
 struct Bound {
     binding: Binding,
-    /// Other actions' bindings on the same key that ask for more modifiers, where both are listened
-    /// for: with those held the key is theirs (Shift+R is not R too).
+    /// Other actions' bindings on the same key that ask for more modifiers: with those held the key
+    /// is theirs, where both are listened for (Shift+R is not R too).
     over: Vec<(&'static str, Binding)>,
-    /// On a mouse button that also drags the view: done at its click, not at its press.
-    click: bool,
+    /// On a mouse button, the view's drags on it: where one of them may begin as the button goes
+    /// down, the action is done at its click, not at its press.
+    drags: Vec<(&'static str, Binding)>,
     /// For a battle's action on a key without Ctrl or Alt, which the classic interface's page may
     /// want for a shortcut of TA's: whether it goes before the page's, being the player's choice.
     before_page: Option<bool>,
@@ -119,6 +120,8 @@ pub struct Bindings {
     /// The configuration these were parsed from (to notice changes).
     source: Option<Keys>,
     map: HashMap<&'static str, Bound>,
+    /// Where the player is this frame: what is not listened for there takes no key from what is.
+    pub place: Place,
     /// Keys the classic interface's page takes for TA's own shortcuts this frame: the battle's
     /// actions on them without Ctrl or Alt stand down, but for those the player put there (see
     /// `chose`).
@@ -142,18 +145,18 @@ impl Bindings {
                 let button = matches!(binding.on, Trigger::Button(_));
                 let shares = |&&(other, b): &&(&'static str, Binding)| other != id && b.on == binding.on && Keys::share_a_place(id, other);
                 let over = parsed.iter().filter(shares).filter(|(other, b)| b.asks() > binding.asks() && Keys::can_clash(id, other, button)).copied().collect();
-                let click = button && !Keys::is_drag(id) && parsed.iter().filter(shares).any(|(other, _)| Keys::is_drag(other));
+                let drags = parsed.iter().filter(shares).filter(|(other, _)| button && !Keys::is_drag(id) && Keys::is_drag(other)).copied().collect();
                 let before_page = (Keys::in_battle(id) && !button && !binding.ctrl && !binding.alt).then(|| keys.changed(id));
-                (id, Bound { binding, over, click, before_page })
+                (id, Bound { binding, over, drags, before_page })
             })
             .collect();
-        Bindings { source: Some(keys.clone()), map, claimed: Vec::new() }
+        Bindings { source: Some(keys.clone()), map, place: Place::default(), claimed: Vec::new() }
     }
 
     /// Re-parses when the configuration changed.
     pub fn sync(&mut self, keys: &Keys) {
         if self.source.as_ref() != Some(keys) {
-            *self = Bindings::from_config(keys);
+            *self = Bindings { place: self.place, ..Bindings::from_config(keys) };
         }
     }
 
@@ -204,12 +207,12 @@ impl Bindings {
     /// Whether an action was asked for this frame: its key pressed (its mouse button, or that one
     /// clicked where it drags the view as well), with Ctrl and Alt just as it has them.
     pub fn pressed(&self, input: &Input, action: &str) -> bool {
-        input.pad_action(action) || self.bound(action).is_some_and(|b| b.struck(input).is_some_and(|m| b.binding.exactly(m) && !b.outranked(m, &[])))
+        input.pad_action(action) || self.bound(action).is_some_and(|b| self.struck(b, input).is_some_and(|m| b.binding.exactly(m) && !self.outranked(b, m, &[])))
     }
 
     /// Whether an action's key was pressed this frame, whichever modifiers were held with it.
     pub fn key_pressed(&self, input: &Input, action: &str) -> bool {
-        input.pad_action(action) || self.bound(action).is_some_and(|b| b.struck(input).is_some_and(|m| b.binding.within(m) && !b.outranked(m, &[])))
+        input.pad_action(action) || self.bound(action).is_some_and(|b| self.struck(b, input).is_some_and(|m| b.binding.within(m) && !self.outranked(b, m, &[])))
     }
 
     /// Whether Shift was held with the key an action was asked for by: what Shift makes of it (a
@@ -217,14 +220,14 @@ impl Bindings {
     /// binding, and asks for the action itself.
     pub fn shifted(&self, input: &Input, action: &str) -> bool {
         match self.map.get(action).filter(|_| !input.pad_action(action)) {
-            Some(b) => !b.binding.shift && b.struck(input).unwrap_or(input.modifiers).shift_key(),
+            Some(b) => !b.binding.shift && self.struck(b, input).unwrap_or(input.modifiers).shift_key(),
             None => input.modifiers.shift_key(),
         }
     }
 
     /// Whether an action's key is held, with Ctrl and Alt just as it has them.
     pub fn held(&self, input: &Input, action: &str) -> bool {
-        self.bound(action).is_some_and(|b| b.down(input) && b.binding.exactly(input.modifiers) && !b.outranked(input.modifiers, &[]))
+        self.bound(action).is_some_and(|b| b.down(input) && b.binding.exactly(input.modifiers) && !self.outranked(b, input.modifiers, &[]))
     }
 
     /// Whether an action's key is held, whichever modifiers are held with it (camera scrolling
@@ -241,20 +244,25 @@ impl Bindings {
 
     /// [`Bindings::key_held`], the chords of the actions `idle` on the same key nothing to it.
     fn key_held_over(&self, input: &Input, action: &str, idle: &[&str]) -> bool {
-        self.bound(action).is_some_and(|b| b.down(input) && b.binding.within(input.modifiers) && !b.outranked(input.modifiers, idle))
+        self.bound(action).is_some_and(|b| b.down(input) && b.binding.within(input.modifiers) && !self.outranked(b, input.modifiers, idle))
     }
 
     /// Whether one of the view's drags is under way (`turn_view`, `drag_view`): its key held, or its
     /// mouse button once that has gone further than a click's few pixels, so that what it does at a
     /// click never turns the view a little too. (Moving the view, only the right button, whose
-    /// clicks give orders, waits for that: the ground goes with the others at once.)
+    /// clicks give orders, waits for that: the ground goes with the others at once.) A button goes
+    /// by the modifiers it went down with, as its click does: those pressed or let go of while it
+    /// is held change nothing of it.
     pub fn drags(&self, input: &Input, action: &str) -> bool {
         debug_assert!(Keys::is_drag(action));
-        self.key_held(input, action)
-            && self.bound(action).is_some_and(|b| match b.binding.on {
-                Trigger::Key(_) => true,
-                Trigger::Button(button) => input.dragged(button) || action == "drag_view" && button != MouseButtonId::Right,
-            })
+        self.bound(action).is_some_and(|b| match b.binding.on {
+            Trigger::Key(_) => self.key_held(input, action),
+            Trigger::Button(button) => {
+                let m = input.down_modifiers(button);
+                input.button_held(button) && b.binding.within(m) && !self.outranked(b, m, &[])
+                    && (input.dragged(button) || action == "drag_view" && button != MouseButtonId::Right)
+            }
+        })
     }
 
     /// Whether a drag of this mouse button, gone down with these modifiers, turns or moves the view:
@@ -283,9 +291,9 @@ impl Bindings {
         self.map.get(action).is_some_and(|b| b.binding.alt)
     }
 
-    /// Whether some action is bound to `key` with exactly these Ctrl and Alt.
+    /// Whether some action listened for here is bound to `key` with exactly these Ctrl and Alt.
     pub fn uses(&self, key: KeyCode, ctrl: bool, alt: bool) -> bool {
-        self.map.values().any(|b| b.binding.is_on(key) && b.binding.ctrl == ctrl && b.binding.alt == alt)
+        self.map.iter().any(|(&action, b)| b.binding.is_on(key) && b.binding.ctrl == ctrl && b.binding.alt == alt && Keys::listened_for(action, self.place))
     }
 
     /// Lets no other use of an action's key answer it this frame (the action was done by it).
@@ -296,28 +304,36 @@ impl Bindings {
             None => {}
         }
     }
-}
 
-impl Bound {
-    /// The modifiers its key went down with, if it did this frame (its button, or that one's click).
-    fn struck(&self, input: &Input) -> Option<ModifiersState> {
-        match self.binding.on {
+    /// The modifiers an action's key went down with, if it did this frame: its key, or its mouse
+    /// button (that one's click where a drag of the view may have begun with it).
+    fn struck(&self, b: &Bound, input: &Input) -> Option<ModifiersState> {
+        match b.binding.on {
             Trigger::Key(key) => input.pressed(key).then(|| input.key_pressed_modifiers(key)),
-            Trigger::Button(button) if self.click => input.clicked(button),
+            Trigger::Button(button) if self.any_here(&b.drags, input.down_modifiers(button), &[]) => input.clicked(button),
             Trigger::Button(button) => input.button_pressed(button).then(|| input.button_pressed_modifiers(button)),
         }
     }
 
+    /// Whether, with these modifiers, another action has an action's key (none of those that are
+    /// `idle`).
+    fn outranked(&self, b: &Bound, m: ModifiersState, idle: &[&str]) -> bool {
+        self.any_here(&b.over, m, idle)
+    }
+
+    /// Whether one of these, listened for where the player is and not `idle`, asks for no more than
+    /// these modifiers.
+    fn any_here(&self, actions: &[(&'static str, Binding)], m: ModifiersState, idle: &[&str]) -> bool {
+        actions.iter().any(|(action, b)| b.within(m) && !idle.contains(action) && Keys::listened_for(action, self.place))
+    }
+}
+
+impl Bound {
     fn down(&self, input: &Input) -> bool {
         match self.binding.on {
             Trigger::Key(key) => input.held(key),
             Trigger::Button(button) => input.button_held(button),
         }
-    }
-
-    /// Whether, with these modifiers, another action has the key (none of those that are `idle`).
-    fn outranked(&self, m: ModifiersState, idle: &[&str]) -> bool {
-        self.over.iter().any(|(action, b)| b.within(m) && !idle.contains(action))
     }
 }
 
@@ -653,6 +669,44 @@ mod tests {
         assert!(keys.pressed(&press(M::SHIFT, KeyCode::KeyR), "repair"));
     }
 
+    /// Nor from what is listened for in both places: there the key is the chord's only where its
+    /// action is.
+    #[test]
+    fn a_chord_has_its_key_only_where_it_is_listened_for() {
+        let mut keys = with(&[("ride_night", "Shift+F1"), ("photo_hide", "Shift+F12"), ("attack", "Shift+Left"), ("stop", "Shift+Space"), ("share", "Shift+J")]);
+        let mut asked = |place, key, actions: [&str; 2]| {
+            keys.place = place;
+            actions.map(|action| keys.key_pressed(&press(M::SHIFT, key), action))
+        };
+        for (key, actions, its) in [
+            (KeyCode::F1, ["help", "ride_night"], Place::Riding),
+            (KeyCode::F12, ["screenshot", "photo_hide"], Place::Photo),
+            (KeyCode::ArrowLeft, ["scroll_left", "attack"], Place::Battle),
+            (KeyCode::Space, ["pause", "stop"], Place::Battle),
+            (KeyCode::KeyJ, ["jukebox", "share"], Place::Battle),
+        ] {
+            for place in [Place::Battle, Place::Riding, Place::Photo, Place::Highlights, Place::Editor, Place::Menu] {
+                if Keys::listened_for(actions[0], place) {
+                    assert_eq!(asked(place, key, actions)[0], place != its, "{} in {place:?}", actions[0]);
+                }
+            }
+            assert!(asked(its, key, actions)[1], "{} in {its:?}", actions[1]);
+        }
+        // The same for a key held, and for what TA has on a key nobody took there.
+        let held = press(M::SHIFT, KeyCode::ArrowLeft);
+        keys.place = Place::Editor;
+        assert!(keys.key_held(&held, "scroll_left") && keys.scrolls(&held, "scroll_left", true));
+        keys.place = Place::Battle;
+        assert!(!keys.key_held(&held, "scroll_left") && !keys.scrolls(&held, "scroll_left", true));
+        let keys = with(&[("ride_behind", "Backspace"), ("attack", "Ctrl+T")]);
+        assert!(!keys.uses(KeyCode::Backspace, false, false) && keys.uses(KeyCode::KeyT, true, false));
+        // New settings change nothing of where the player is.
+        let mut keys = with(&[]);
+        keys.place = Place::Riding;
+        keys.sync(&Keys { bindings: [("attack".to_string(), "G".to_string())].into() });
+        assert_eq!((keys.place, keys.text("attack").as_str()), (Place::Riding, "G"));
+    }
+
     /// Control groups: 1 to 0 select them, with Alt or Shift too, and Ctrl makes them.
     #[test]
     fn a_group_is_made_with_ctrl_and_selected_without() {
@@ -746,6 +800,47 @@ mod tests {
         let keys = with(&[("turn_view", "Ctrl+MouseRight")]);
         assert!(!drags(&keys, Right) && keys.view_drags_with(Right, M::CONTROL) && keys.view_drags_with_ctrl_and(Right));
         assert_eq!(dragged(&keys, "turn_view", Right, 140.0), [false, false, false]);
+    }
+
+    /// A button goes by the modifiers it went down with until it is let go of: what it began, a
+    /// click or a drag of the view, is what it ends.
+    #[test]
+    fn modifiers_after_a_buttons_press_change_nothing_of_it() {
+        use MouseButtonId::{Middle, Right};
+        // The button down with `first`, then `then` held and the mouse moved, then let go of: what
+        // `action` was at the press, under way and at the end.
+        let held = |keys: &Bindings, action: &str, button, first, then| {
+            let mut input = Input::default();
+            input.script_modifiers(first);
+            input.buttons_pressed.insert(button);
+            input.buttons_held.insert(button);
+            let asked = |input: &Input| if Keys::is_drag(action) { keys.drags(input, action) } else { keys.pressed(input, action) };
+            let down = asked(&input);
+            input.end_frame();
+            input.script_modifiers(then);
+            input.mouse.x += 40.0;
+            let under_way = asked(&input);
+            input.end_frame();
+            input.buttons_held.remove(&button);
+            input.buttons_released.insert(button);
+            [down, under_way, asked(&input)]
+        };
+        let keys = with(&[("turn_view", "Ctrl+MouseRight")]);
+        assert_eq!(held(&keys, "turn_view", Right, M::empty(), M::CONTROL), [false; 3], "its release gives an order");
+        assert_eq!(held(&keys, "turn_view", Right, M::CONTROL, M::empty()), [false, true, false], "its release gives none");
+        // Two drags on a button: the one it began.
+        let keys = with(&[("drag_view", "Shift+MouseRight")]);
+        for (first, then, turns) in [(M::empty(), M::SHIFT, true), (M::SHIFT, M::empty(), false)] {
+            assert_eq!(["turn_view", "drag_view"].map(|action| held(&keys, action, Right, first, then)[1]), [turns, !turns], "{first:?}");
+        }
+        // Down without the drag's modifiers, the button acts at once, however far it goes then.
+        let keys = with(&[("drag_view", "Ctrl+MouseMiddle")]);
+        assert_eq!(held(&keys, "radial_menu", Middle, M::empty(), M::CONTROL), [true, false, false]);
+        // (Where the view has no drags, so does any button: the mouse looks round from a unit.)
+        let mut keys = with(&[("pause", "MouseMiddle")]);
+        assert_eq!(held(&keys, "pause", Middle, M::empty(), M::empty()), [false; 3], "a drag of the view");
+        keys.place = Place::Riding;
+        assert_eq!(held(&keys, "pause", Middle, M::empty(), M::empty()), [true, false, false]);
     }
 
     /// Shift makes something else of some actions; in a binding of its own it is only the key.

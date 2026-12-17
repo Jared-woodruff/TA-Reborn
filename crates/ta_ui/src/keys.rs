@@ -61,16 +61,24 @@ fn button_words(name: &str) -> Option<&'static str> {
 
 /// The wait for an action's new key or mouse button. What comes is told as the system tells it:
 /// Ctrl, Alt and Shift are keys of their own, pressed before the one they go with, so the wait
-/// goes on past them; and egui keeps the presses the clipboard answers (Ctrl+C, Ctrl+X, Ctrl+V and
-/// a few more) for itself, so those are known by the key's coming up.
+/// goes on past them; and egui tells the presses the clipboard answers (Ctrl+C, Ctrl+X, Ctrl+V and
+/// a few more) as the copy, the cut or the paste they ask for (a paste with no text to paste not at
+/// all), so those are known by the key's coming up.
 #[derive(Debug)]
 pub struct Capture {
     /// The action that waits.
     pub action: &'static str,
-    /// The modifiers held now, and all those held since none were.
+    /// The modifiers held now.
     held: Modifiers,
-    together: Modifiers,
+    /// Those held at the last press the clipboard answered.
+    asked: Option<Modifiers>,
+    /// Those held just before some were last let go of, and when.
+    before: (Modifiers, f64),
 }
+
+/// How long after a modifier is let go of a key coming up may still have gone down with it, where
+/// its press was not told: as a chord's keys come up together, sooner than a hand presses another.
+const MOMENT: f64 = 0.25;
 
 /// What a [`Capture`] came to.
 #[derive(Debug, PartialEq, Eq)]
@@ -83,7 +91,7 @@ pub enum Caught {
 
 impl Capture {
     pub fn new(action: &'static str) -> Capture {
-        Capture { action, held: Modifiers::NONE, together: Modifiers::NONE }
+        Capture { action, held: Modifiers::NONE, asked: None, before: (Modifiers::NONE, 0.0) }
     }
 
     /// The modifiers held, as a binding has them ("Ctrl+Shift"; "" with none).
@@ -96,19 +104,24 @@ impl Capture {
     /// what it came to, once something did.
     pub fn poll(&mut self, input: &mut InputState) -> Option<Caught> {
         let mut caught = None;
+        let now = input.time;
         input.events.retain(|event| match event {
             Event::ModifiersChanged(modifiers) => {
-                self.hold(*modifiers);
+                self.hold(*modifiers, now);
                 true
             }
             Event::Key { key, physical_key, pressed, repeat, modifiers } => {
                 if caught.is_none() {
                     let at = place(*key, *physical_key);
-                    caught = if *pressed { self.pressed(at, *repeat, *modifiers) } else { self.released(*key, at, *modifiers) };
+                    caught = if *pressed { self.pressed(at, *repeat, *modifiers, now) } else { self.released(*key, at, *modifiers, now) };
                 }
                 false
             }
-            Event::Text(_) | Event::Cut | Event::Copy | Event::Paste(_) => false,
+            Event::Cut | Event::Copy | Event::Paste(_) => {
+                self.asked = Some(self.held);
+                false
+            }
+            Event::Text(_) => false,
             Event::PointerButton { button, pressed: true, modifiers, .. } => match button_name(*button) {
                 Some(name) if name != "MouseRight" || Keys::takes_right_button(self.action) => {
                     caught.get_or_insert_with(|| Caught::Binding(chord(*modifiers, name).to_string()));
@@ -121,13 +134,20 @@ impl Capture {
         caught
     }
 
-    fn hold(&mut self, modifiers: Modifiers) {
-        self.together = if self.held == Modifiers::NONE && modifiers != Modifiers::NONE { modifiers } else { self.together | modifiers };
+    fn hold(&mut self, modifiers: Modifiers, now: f64) {
+        if !modifiers.contains(self.held) {
+            self.before = (self.lately(now), now);
+        }
         self.held = modifiers;
     }
 
-    fn pressed(&mut self, at: Option<Key>, repeat: bool, modifiers: Modifiers) -> Option<Caught> {
-        self.hold(modifiers);
+    /// The modifiers held, and those let go of a moment ago.
+    fn lately(&self, now: f64) -> Modifiers {
+        if now - self.before.1 < MOMENT { self.held | self.before.0 } else { self.held }
+    }
+
+    fn pressed(&mut self, at: Option<Key>, repeat: bool, modifiers: Modifiers, now: f64) -> Option<Caught> {
+        self.hold(modifiers, now);
         match at? {
             // (Still down from before the wait: the Enter that began it, held a little long.)
             _ if repeat => None,
@@ -137,19 +157,24 @@ impl Capture {
     }
 
     /// A key come up whose press was not told: the clipboard's, if it is one of those. `key` is
-    /// the one it types, which the clipboard goes by.
-    fn released(&mut self, key: Key, at: Option<Key>, modifiers: Modifiers) -> Option<Caught> {
-        // (The modifiers may have been let go of first.)
-        let with = self.together | modifiers;
-        self.hold(modifiers);
-        let clipboard = match key {
-            Key::C | Key::X | Key::V => with.command,
-            Key::Insert => with.ctrl || with.shift,
-            Key::Delete => with.shift,
-            Key::Copy | Key::Cut | Key::Paste => true,
-            _ => false,
-        };
-        at.filter(|_| clipboard).and_then(|at| key_binding(with, at))
+    /// the one it types, which the clipboard goes by. Its modifiers are those held at its press
+    /// where that was told; else those held as it comes up, with any let go of a moment before (as
+    /// the keys of a chord come up together), or failing that, the last let go of.
+    fn released(&mut self, key: Key, at: Option<Key>, modifiers: Modifiers, now: f64) -> Option<Caught> {
+        self.hold(modifiers, now);
+        let with = [self.asked, Some(self.lately(now)), Some(self.before.0)].into_iter().flatten().find(|&with| the_clipboards(key, with))?;
+        key_binding(with, at?)
+    }
+}
+
+/// Whether the clipboard answers `key` (the one it types) with these modifiers, as egui takes it.
+fn the_clipboards(key: Key, with: Modifiers) -> bool {
+    match key {
+        Key::C | Key::X | Key::V => with.command,
+        Key::Insert => with.ctrl || with.shift,
+        Key::Delete => with.shift,
+        Key::Copy | Key::Cut | Key::Paste => true,
+        _ => false,
     }
 }
 
@@ -219,7 +244,8 @@ mod tests {
         Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }
     }
 
-    /// What a wait for `action` came to over these frames of events, and what it left of them.
+    /// What a wait for `action` came to over these frames of events, a tenth of a second each, and
+    /// what it left of them.
     fn wait_for(action: &'static str, frames: Vec<Vec<Event>>) -> (Option<Caught>, usize) {
         let mut capture = Capture::new(action);
         let mut input = InputState::default();
@@ -227,6 +253,7 @@ mod tests {
         for events in frames {
             input.events = events;
             let caught = capture.poll(&mut input);
+            input.time += 0.1;
             left += input.events.iter().filter(|e| !matches!(e, Event::ModifiersChanged(_))).count();
             if caught.is_some() {
                 return (caught, left);
@@ -316,6 +343,26 @@ mod tests {
         assert_eq!(wait(vec![ctrl(), vec![Event::Copy], vec![Event::Key { key: Key::C, physical_key: Some(Key::I), pressed: false, repeat: false, modifiers: CTRL }]]), bound("Ctrl+I"));
         // Another key coming up is none of theirs: the Space or Enter that began the wait.
         assert_eq!(wait(vec![vec![key(Key::Space, false, Modifiers::NONE), key(Key::Enter, false, Modifiers::NONE), key(Key::C, false, Modifiers::NONE)]]), None);
+    }
+
+    /// What the clipboard answers is bound with the modifiers held as its key went down: one let go
+    /// of before it is no part of it, one let go of before the key comes up is.
+    #[test]
+    fn a_clipboards_chord_has_the_modifiers_of_its_press() {
+        let both = CTRL | Modifiers::SHIFT;
+        let held = || vec![key(Key::ControlLeft, true, CTRL), key(Key::ShiftLeft, true, both)];
+        let shift_up = || vec![Event::ModifiersChanged(CTRL), key(Key::ShiftLeft, false, CTRL)];
+        for (name, told) in [(Key::C, vec![Event::Copy]), (Key::X, vec![Event::Cut]), (Key::V, vec![Event::Paste("words".into())]), (Key::V, vec![])] {
+            let up = |modifiers| vec![key(name, false, modifiers)];
+            let what = format!("{} told as {told:?}", name.name());
+            assert_eq!(wait(vec![held(), shift_up(), vec![], told.clone(), vec![], up(CTRL)]), bound(&format!("Ctrl+{}", name.name())), "{what}");
+            assert_eq!(wait(vec![held(), told.clone(), shift_up(), up(CTRL)]), bound(&format!("Ctrl+Shift+{}", name.name())), "{what}");
+            // (Every modifier let go of first, and long before the key.)
+            let none = || vec![key(Key::ControlLeft, false, Modifiers::NONE)];
+            assert_eq!(wait(vec![vec![key(Key::ControlLeft, true, CTRL)], told, none(), vec![], vec![], vec![], up(Modifiers::NONE)]), bound(&format!("Ctrl+{}", name.name())), "{what}");
+        }
+        // One pressed while the key is still down is no part of it either.
+        assert_eq!(wait(vec![vec![key(Key::ControlLeft, true, CTRL)], vec![Event::Copy], vec![key(Key::ShiftLeft, true, both)], vec![key(Key::C, false, both)]]), bound("Ctrl+C"));
     }
 
     #[test]
