@@ -688,6 +688,19 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   progresses are derived from it. Capturing a unit is four times its cost in work (its metal, a
   sixtieth of its energy and 20), never more than two minutes of a Commander's (300 worker
   time; TA's Galactic Gate, a campaign building costing 197,485 metal, took 51 minutes).
+* **Clearing a site** (`sim/site.rs`): a building may be ordered over trees, rocks and wrecks,
+  which TA refused. Its builder, come within reach of the site (`update_build_order`), puts an
+  `Order::Reclaim` of the nearest thing standing there in front of its build order
+  (`Sim::next_to_clear`), which comes round again when that is done, until the site is clear: the
+  walking, the work and the pay are those of any reclaiming, several builders share it, and a wreck
+  that comes down on the site meanwhile goes too. `Sim::clearing_for` tells a unit at it (a reclaim
+  of something on its next order's site); taking the plan back takes the clearing with it
+  (`Command::EditQueue`), and where the thing cannot be reached the build order is given up with it,
+  said once. What is cleared is decided by definition (`site::clearable`): reclaimable, not marked
+  to be taken by order alone (`autoreclaimable=0`: the walls), and with nothing left in the way once
+  it and what it leaves have been reclaimed. Anything else on the site bars it, as do an enemy
+  standing there and a builder that cannot reclaim. `Sim::placement_error_cleared` judges a site so
+  and `Sim::placement_error` as it stands: the computer players choose clear ground by the latter.
 * **Construction under a stall**: each tick a builder's work is scaled by the stall factor
   (what the stores can pay of the demand); the last sliver of a build always gets at least
   one unit of work, so a starved economy still finishes what it builds instead of leaving it
@@ -822,8 +835,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   whose `DefaultMissionType` is `AssistPatrol` (Supreme Commander's engineering stations) works
   round it so (`Sim::work_round`): its player's unfinished units and units upgrading in place
   first (an `Order::Repair` helps build them), then its side's and its allies' damaged units, then
-  wreckage (`Order::Reclaim`), the nearest of each within its reach, none it found out of reach
-  lately (`Unit::unreachable`). What either finds is marked its own (`Unit::auto_work`): the
+  wreckage but walls (`Order::Reclaim`), the nearest of each within its reach, none it found out of
+  reach lately (`Unit::unreachable`). What either finds is marked its own (`Unit::auto_work`): the
   player's next order, queued or not, takes its place (`order_unit`), and its failing is no
   refusal (`give_up`). Neither kind is an idle builder while it waits for work
   (`Sim::works_by_itself`; `Game::idle_builders`).
@@ -2924,10 +2937,12 @@ where the units go (`hud/domain.rs`, below).
   out a row of them. While a building is placed, the cells of the ground it will take show as TA
   showed them, under the ghost and each site of a row and nothing round them (`hud::footprint_cells`:
   each 16 px cell a square on the ground or the sea, a little in from its edges and edged dark, green
-  where the building may have it and red where it may not, `palette::allowed_rgba`/`blocked_rgba`;
-  which cells will do is `Sim::placement_cells`, `World::cell_placement_error` for each, none where
-  the site will not do as a whole, a geothermal plant off a vent, and the game takes out those of
-  other constructors' plans: `Placement::cells`); Shift's squares round the plans are their outlines
+  where the building may have it, amber where its builder clears a tree, a rock or a wreck away first
+  and red where it may not have it, `palette::allowed_rgba`/`cleared_rgba`/`blocked_rgba`; which is
+  which is `Sim::placement_cells`, a `SiteCell` each, all barred where the site will not do as a
+  whole, a geothermal plant off a vent, and the game bars those of other constructors' plans:
+  `Placement::cells`; what the clearing pays is said over the ghost, `Placement::clears`); Shift's
+  squares round the plans are their outlines
   (`hud::plan_on_ground`). T follows a unit, Alt+click pings.
 * **Models** are drawn with back faces culled, as TA did (its 3DO models are consistently
   wound; drawn double-sided, the undersides of ground plates and the insides of shells
@@ -3504,8 +3519,11 @@ where the units go (`hud/domain.rs`, below).
   captures such as `TA_SWARM=300 --demo swarm --camera 4624,4672,0.16,0,63`.
 * **Area orders**: in attack, capture, resurrect or reclaim mode a drag draws a ring;
   everything inside is queued as a nearest-first tour (`Game::area_order`).
-* **Placing buildings**: a site must be free on the map and clear of the buildings other
-  constructors have queued but not started (`Game::planned_footprints`). The selection's own
+* **Placing buildings**: a site must be free on the map, or its trees, rocks and wrecks such as a
+  selected builder clears away first (`Game::clears_sites`; "Clearing a site" above), and clear of
+  the buildings other constructors have queued but not started (`Game::planned_footprints`).
+  Extractors settle on the most metal within two cells, then where there is the least to clear. The
+  selection's own
   plans never stand in the way of one building put down (`Game::own_plans_under`): put down
   again on one of them (the same building, the same footprint) it undoes it, with
   `Command::EditQueue`; another over them takes their place (with Shift they are taken out of

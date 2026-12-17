@@ -1,5 +1,6 @@
 //! The simulation: world state and the fixed 30 Hz tick.
 
+use std::cmp::Reverse;
 use std::sync::Arc;
 
 use ta_data::{AdjacencyAffect, GameData, MapInfo};
@@ -29,6 +30,7 @@ pub mod remote_view;
 mod repair_round;
 mod speed;
 pub mod shield;
+mod site;
 mod strafe;
 pub mod teleport;
 mod toggle;
@@ -556,6 +558,9 @@ pub struct Sim {
     /// By feature definition, whether it is wreckage, which pays its metal alone when reclaimed
     /// ([`Sim::reclaim_value`]).
     wreckage: Vec<bool>,
+    /// By feature definition, whether a builder clears it from a building's site before it builds
+    /// there (`site::clearable`).
+    clearable: Vec<bool>,
     /// Nearest cell of a region to an unreachable goal, per (spec, region, goal): static
     /// terrain, so the answers never go stale.
     reachable_near: rustc_hash::FxHashMap<(MoveSpec, Region, GridCell), Option<GridCell>>,
@@ -679,7 +684,7 @@ impl Sim {
                 }
             }
             let slot = features.len() as u32;
-            // Vents default to blocking like other features, but plants are built over them.
+            // (Extractors stand on deposits and geothermal plants on vents, whatever their files say.)
             if def.blocking && !deposit && !def.geothermal {
                 world.occupy(Occupant::Feature(slot), origin, fp, &[]);
             }
@@ -748,6 +753,7 @@ impl Sim {
             }
         }
         let wreckage = wreckage(&types, &data);
+        let clearable = site::clearable(&data);
         let mut sim = Sim {
             tick: 0,
             types,
@@ -777,6 +783,7 @@ impl Sim {
             unit_limit: u32::MAX,
             wreck_of,
             wreckage,
+            clearable,
             reachable_near: Default::default(),
             open_goals: Default::default(),
             parallel: true,
@@ -2236,9 +2243,14 @@ impl Sim {
                     Some(at) => {
                         let orders = &u.orders;
                         let Some(j) = nearest_index(orders.len(), *index as usize, |j| matches!(orders[j], Order::Build { type_id: t, pos: p } if t == *type_id && p == *at)) else { return };
+                        // (Its site being cleared: that is the plan's, and goes with it.)
+                        let clearing = j == 1 && self.unit(*unit).is_some_and(|u| self.clearing_for(u).is_some());
                         // The rest given again as the player gave them, from what they are now.
-                        let mut orders: Vec<Order> = u.orders.iter().cloned().collect();
+                        let mut orders: Vec<Order> = self.unit(*unit).map(|u| u.orders.iter().cloned().collect()).unwrap_or_default();
                         let order = orders.remove(j);
+                        if clearing {
+                            orders.remove(0);
+                        }
                         if *to_front {
                             orders.insert(0, order);
                         }
@@ -3166,8 +3178,10 @@ impl Sim {
         // (A repair round's own work, its only order, is as automatic: a unit walking out of a
         // repair tower's reach is no refusal; an engineering station's too.)
         let round = self.unit(id).is_some_and(|u| u.orders.len() == 1 && u.auto_work);
+        // (What it was clearing from a building's site: the site is told of, `update_reclaim_order`.)
+        let clearing = self.unit(id).is_some_and(|u| self.clearing_for(u).is_some());
         let Some(u) = self.unit_mut(id) else { return };
-        let automatic = round || matches!(u.orders.get(1), Some(Order::Patrol(_) | Order::Guard(_)));
+        let automatic = round || clearing || matches!(u.orders.get(1), Some(Order::Patrol(_) | Order::Guard(_)));
         if u.unreachable.len() >= 8 {
             u.unreachable.remove(0);
         }
@@ -3228,8 +3242,10 @@ impl Sim {
             if d > r2 {
                 continue;
             }
+            // (Not what its file says is taken by order alone: the dragon's teeth it put up itself.)
+            let def = &self.data.features[f.def];
             let (metal, energy) = self.reclaim_value(f.def);
-            if self.data.features[f.def].reclaimable && (metal > Fx::ZERO || energy > Fx::ZERO) && best_feature.is_none_or(|(bd, _)| d < bd) {
+            if def.reclaimable && def.auto_reclaimable && (metal > Fx::ZERO || energy > Fx::ZERO) && best_feature.is_none_or(|(bd, _)| d < bd) {
                 best_feature = Some((d, i));
             }
         }
@@ -4101,6 +4117,13 @@ impl Sim {
                 standing = self.units_on_site(type_id, origin);
                 let enemy = standing.iter().any(|&o| self.unit(o).is_some_and(|o| self.is_enemy(owner, o.owner)));
                 if enemy || !self.world.can_place(bt, slope, origin) {
+                    // Nothing but trees, rocks and wrecks in the way: cleared first, one at a time.
+                    if !enemy && let Some(index) = self.next_to_clear(id, t, type_id, site) {
+                        if let Some(u) = self.unit_mut(id) {
+                            u.orders.push_front(Order::Reclaim(index));
+                        }
+                        return;
+                    }
                     self.events.push(SimEvent::OrderFailed { unit: id, reason: "build site blocked" });
                     if let Some(u) = self.unit_mut(id) {
                         u.orders.pop_front();
@@ -4304,9 +4327,18 @@ impl Sim {
         let reach = t.build_distance + t.radius;
         if Self::distance_to_footprint(u.pos, f.pos, fp) > reach {
             if u.path_goal.is_none() && u.move_request == Some(f.pos) || t.locomotion == Locomotion::Static {
-                // Already at the closest reachable point: the feature is out of reach.
+                // Already at the closest reachable point: the feature is out of reach. (And, where it
+                // was clearing a building's site, the building's order ends with it: the site cannot
+                // be cleared.)
+                let clearing = self.clearing_for(u).is_some();
                 self.give_up(id, Self::work_key(false, index as u32));
                 done(self);
+                if clearing {
+                    self.events.push(SimEvent::OrderFailed { unit: id, reason: "can't reach the build site" });
+                    if let Some(u) = self.unit_mut(id) {
+                        u.orders.pop_front();
+                    }
+                }
                 return;
             }
             let replan = u.path_goal.is_none() || u.stuck_ticks > 60;
@@ -6205,11 +6237,12 @@ impl Sim {
         self.placement_error(type_id, pos).is_none()
     }
 
+    /// Why a building of `type_id` cannot go at `pos` as it stands now, or `None` if it can (for the
+    /// player's, whose builder clears the site of trees, rocks and wrecks first:
+    /// [`Sim::placement_error_cleared`]).
     pub fn placement_error(&self, type_id: usize, pos: FxVec3) -> Option<crate::world::PlacementError> {
-        let t = self.types.get(type_id);
-        let anchor = World::pos_to_anchor(pos, t.footprint);
-        let origin = World::footprint_origin(anchor, t.footprint);
-        self.world.placement_error(t, self.move_specs[type_id].max_slope.max(t.def.max_slope as i32), origin)
+        let (t, slope, origin) = self.site_of(type_id, pos);
+        self.world.placement_error(t, slope, origin)
     }
 
     /// Why a building of `type_id` could not stand at `pos` once the building `gone` is taken
@@ -6217,30 +6250,11 @@ impl Sim {
     /// extractor replaced with a better one, whose footprint may be larger). A unit no longer there
     /// frees nothing.
     pub fn placement_error_without(&self, type_id: usize, pos: FxVec3, gone: UnitId) -> Option<crate::world::PlacementError> {
-        let t = self.types.get(type_id);
-        let origin = World::footprint_origin(World::pos_to_anchor(pos, t.footprint), t.footprint);
-        let slope = self.move_specs[type_id].max_slope.max(t.def.max_slope as i32);
+        let (t, slope, origin) = self.site_of(type_id, pos);
         match self.unit(gone) {
             Some(_) => self.world.placement_error_without(t, slope, origin, gone.slot),
             None => self.world.placement_error(t, slope, origin),
         }
-    }
-
-    /// Which cells of the footprint of a building of `type_id` centred at `pos` it may have under
-    /// it, row by row from its north-west corner (a building being placed shows them, green and
-    /// red): those taken, off the map, too steep, too deep or dry where it needs water may not;
-    /// where the site will not do as a whole (a geothermal plant off a vent, an extractor off
-    /// metal), none may.
-    pub fn placement_cells(&self, type_id: usize, pos: FxVec3) -> Vec<bool> {
-        let t = self.types.get(type_id);
-        let origin = World::footprint_origin(World::pos_to_anchor(pos, t.footprint), t.footprint);
-        let slope = self.move_specs[type_id].max_slope.max(t.def.max_slope as i32);
-        let (fx, fz) = (t.footprint.0 as i32, t.footprint.1 as i32);
-        let mut cells: Vec<bool> = (0..fz).flat_map(|dz| (0..fx).map(move |dx| (dx, dz))).map(|(dx, dz)| self.world.cell_placement_error(t, slope, origin.0 + dx, origin.1 + dz).is_none()).collect();
-        if cells.iter().all(|&ok| ok) && self.world.placement_error(t, slope, origin).is_some() {
-            cells.fill(false);
-        }
-        cells
     }
 
     /// Sets a unit's experience (scenario set-up: veterans brought into a battle).
@@ -6315,27 +6329,32 @@ impl Sim {
     }
 
     /// Where within `radius` cells of `pos` an extractor of `type_id` would yield the most
-    /// metal (among sites it can be built on; the nearest of equals). `pos` snapped to the
-    /// grid when nothing around beats it.
-    pub fn best_extraction_site(&self, type_id: usize, pos: FxVec3, radius: i32) -> FxVec3 {
+    /// metal, among sites it can be built on (for a builder that clears its site first,
+    /// `clearing`, those it can be built on then): of equals, the one with the least to clear,
+    /// then the nearest. `pos` snapped to the grid when nothing around beats it.
+    pub fn best_extraction_site(&self, type_id: usize, pos: FxVec3, radius: i32, clearing: bool) -> FxVec3 {
         let t = self.types.get(type_id);
         let slope = self.move_specs[type_id].max_slope.max(t.def.max_slope as i32);
         let centre = World::pos_to_anchor(pos, t.footprint);
-        let mut best: Option<(i64, i32, (i32, i32))> = None;
-        for dz in -radius..=radius {
-            for dx in -radius..=radius {
+        // (The most metal, the least in the way, the nearest; the first of those.)
+        let best = (-radius..=radius)
+            .flat_map(|dz| (-radius..=radius).map(move |dx| (dx, dz)))
+            .filter_map(|(dx, dz)| {
                 let anchor = (centre.0 + dx, centre.1 + dz);
                 let origin = World::footprint_origin(anchor, t.footprint);
-                if !self.world.can_place(t, slope, origin) {
-                    continue;
-                }
-                let (metal, d2) = (self.world.metal_under(origin, t.footprint), dx * dx + dz * dz);
-                if best.is_none_or(|(m, d, _)| metal > m || metal == m && d2 < d) {
-                    best = Some((metal, d2, anchor));
-                }
-            }
-        }
-        let anchor = best.filter(|&(m, _, _)| m > 0).map_or(centre, |(_, _, a)| a);
+                let in_the_way = if self.world.can_place(t, slope, origin) {
+                    0
+                } else {
+                    let site = self.world.anchor_to_pos(anchor, t.footprint);
+                    if !clearing || self.placement_error_cleared(type_id, site).is_some() {
+                        return None;
+                    }
+                    self.to_clear(type_id, site).len()
+                };
+                Some(((self.world.metal_under(origin, t.footprint), Reverse(in_the_way), Reverse(dx * dx + dz * dz)), anchor))
+            })
+            .reduce(|best, next| if next.0 > best.0 { next } else { best });
+        let anchor = best.filter(|&((metal, ..), _)| metal > 0).map_or(centre, |(_, a)| a);
         self.world.anchor_to_pos(anchor, t.footprint)
     }
 

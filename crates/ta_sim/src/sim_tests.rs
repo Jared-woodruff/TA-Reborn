@@ -176,6 +176,9 @@ mod naval_original;
 #[path = "building_tests.rs"]
 mod buildings;
 
+#[path = "site_tests.rs"]
+mod sites;
+
 #[path = "building_original_tests.rs"]
 mod buildings_original;
 

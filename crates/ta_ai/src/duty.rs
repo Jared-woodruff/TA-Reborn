@@ -933,7 +933,7 @@ impl SkirmishAi {
                 continue;
             }
             let d = &sim.data.features[f.def];
-            if !d.reclaimable || d.is_metal_deposit() || d.geothermal || plan.claimed(b.id, Claim::Reclaim(i)) || self.enemy_ground(f.pos) {
+            if !d.reclaimable || !d.auto_reclaimable || d.is_metal_deposit() || d.geothermal || plan.claimed(b.id, Claim::Reclaim(i)) || self.enemy_ground(f.pos) {
                 continue;
             }
             // (All of its metal and energy come when it is reclaimed whole, however far along

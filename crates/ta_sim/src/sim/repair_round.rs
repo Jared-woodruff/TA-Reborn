@@ -12,8 +12,8 @@
 //! help build what their player is building within their reach (a frame, a factory's unit, a
 //! building upgrading in place), else mend the damaged units of their side and its allies there,
 //! else reclaim the wreckage there (wrecks and their heaps: not trees and rocks, so the ground round
-//! a base stays as its player left it). The nearest first; what leaves their reach while they work
-//! on it is let go, and taken up again once it is back within it.
+//! a base stays as its player left it, nor the dragon's teeth put up there). The nearest first; what
+//! leaves their reach while they work on it is let go, and taken up again once it is back within it.
 //! What they find is their only order; the player's next order, queued or not, takes its place
 //! (`Unit::auto_work`).
 
@@ -131,10 +131,10 @@ impl Sim {
                 let mut best: Option<(Fx, usize)> = None;
                 for i in found {
                     let (i, f) = (i as usize, &self.features[i as usize]);
-                    if !f.alive || !self.is_wreckage(f.def) || !self.data.features[f.def].reclaimable || self.reclaim_value(f.def).0 <= Fx::ZERO {
+                    let def = &self.data.features[f.def];
+                    if !f.alive || !self.is_wreckage(f.def) || !def.reclaimable || !def.auto_reclaimable || self.reclaim_value(f.def).0 <= Fx::ZERO {
                         continue;
                     }
-                    let def = &self.data.features[f.def];
                     let d = Self::distance_to_footprint(pos, f.pos, (def.footprint_x, def.footprint_z));
                     if d <= reach && best.is_none_or(|(bd, bi)| (d, i) < (bd, bi)) {
                         best = Some((d, i));

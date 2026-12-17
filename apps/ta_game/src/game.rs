@@ -7,6 +7,7 @@ use ta_data::MapInfo;
 use ta_formats::tdf;
 use ta_formats::tnt::TntMap;
 use ta_render::{Camera, DrawInstance, Renderer};
+use ta_sim::world::{PlacementError, SiteCell};
 use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Seen, Sim, SimEvent, Unit, UnitId};
 use winit::keyboard::KeyCode;
 
@@ -46,16 +47,19 @@ pub struct Placement {
     pub type_id: usize,
     pub pos: Option<Vec3>,
     pub valid: bool,
-    /// Which cells of its footprint it may have there, row by row from the north-west
-    /// (`Sim::placement_cells`, and clear of the plans of other constructors): green and red
-    /// under its ghost, as TA showed them.
-    pub cells: Vec<bool>,
+    /// What each cell of its footprint there is to it, row by row from the north-west
+    /// (`Sim::placement_cells`, and barred where other constructors have plans): green, amber and
+    /// red under its ghost.
+    pub cells: Vec<SiteCell>,
+    /// What its builder reclaims from where it goes before it builds there (from every site of a
+    /// row), as far as the player has seen it: what that pays, metal and energy.
+    pub clears: Option<(Fx, Fx)>,
     pub matrices: Vec<Mat4>,
     /// Dragging out a row: where the drag began, the sites along it (and whether each is
     /// buildable, and which of its cells), and a ghost's matrices per site.
     pub line_start: Option<Vec3>,
     pub row: Vec<(Vec3, bool)>,
-    pub row_cells: Vec<Vec<bool>>,
+    pub row_cells: Vec<Vec<SiteCell>>,
     row_matrices: Vec<Vec<Mat4>>,
 }
 
@@ -72,6 +76,7 @@ impl Placement {
         self.pos = None;
         self.valid = false;
         self.cells.clear();
+        self.clears = None;
         self.matrices.clear();
     }
 }
@@ -1434,19 +1439,30 @@ impl Game {
         post(&mut self.messages, &mut self.event_history, self.sim.tick, text, secs);
     }
 
+    /// Whether the selected builders that would put up a building of `type_id` reclaim what stands
+    /// in its way first (the trees, rocks and wrecks on its site): one of them can.
+    fn clears_sites(&self, type_id: usize) -> bool {
+        self.selection.iter().filter_map(|&id| self.sim.unit(id)).any(|u| {
+            let t = self.sim.unit_type(u);
+            t.def.can_reclaim && u.build_options(t).contains(&type_id)
+        })
+    }
+
     /// Why a building of `type_id` cannot go at `at`, in words (what is in the way, what it
     /// needs under it).
     fn cannot_build(&self, type_id: usize, at: Option<Vec3>) -> String {
-        use ta_sim::world::PlacementError as E;
+        use PlacementError as E;
         use ta_ui::i18n::n;
-        let why = match at.and_then(|p| self.sim.placement_error(type_id, fx_vec(p))) {
+        let at = at.map(fx_vec);
+        let why = match at.and_then(|p| site_error(&self.sim, type_id, p, self.clears_sites(type_id))) {
             Some(E::NeedsMetal) => n("Cannot build there: an extractor goes on a metal deposit"),
             Some(E::NeedsGeothermal) => n("Cannot build there: a geothermal plant goes on a vent"),
             Some(E::TooSteep) => n("Cannot build there: the ground is too steep"),
             Some(E::TooDeep) => n("Cannot build there: the water is too deep"),
             Some(E::NeedsWater) => n("Cannot build there: it is built on water"),
             Some(E::Occupied) => n("Cannot build there: something is in the way"),
-            Some(E::Feature) => n("Cannot build there: rocks or trees are in the way (reclaim them first)"),
+            Some(E::Feature) if at.is_some_and(|p| self.sim.barred_for_good(type_id, p)) => n("Cannot build there: what is in the way cannot be reclaimed"),
+            Some(E::Feature) => n("Cannot build there: reclaim what is in the way first"),
             Some(E::OutOfBounds) => n("Cannot build there: it is off the map"),
             None => n("Cannot build there"),
         };
@@ -2331,10 +2347,13 @@ impl Game {
         // down again on one, it undoes it; another over them takes their place: see
         // `own_plans_under`.)
         let others_planned = if self.placement.is_some() { self.planned_footprints(&self.selection) } else { Vec::new() };
+        // (What its builders clear away first does not bar a site.)
+        let clearing = self.placement.as_ref().is_some_and(|pl| self.clears_sites(pl.type_id));
+        let viewer = self.viewer();
         if let Some(pl) = &mut self.placement {
             let extractor = self.sim.types.get(pl.type_id).extracts_metal > Fx::ZERO;
             pl.pos = self.cursor_ground.map(|g| {
-                let snapped = if extractor && !exact { self.sim.best_extraction_site(pl.type_id, fx_vec(g), 2) } else { self.sim.snap_to_grid(pl.type_id, fx_vec(g)) };
+                let snapped = if extractor && !exact { self.sim.best_extraction_site(pl.type_id, fx_vec(g), 2, clearing) } else { self.sim.snap_to_grid(pl.type_id, fx_vec(g)) };
                 Vec3::from_array(snapped.to_f32())
             });
             let t = self.sim.types.get(pl.type_id);
@@ -2343,21 +2362,22 @@ impl Game {
                 !planned.iter().any(|q| r.0 < q.2 && q.0 < r.2 && r.1 < q.3 && q.1 < r.3)
             };
             let free = |p: Vec3| clear_of(&planned, p);
-            // (Which of its cells it may have: those the map gives it, out of the others' plans.)
+            // (What its cells are to it: as the map has them, and barred in the others' plans.)
             let (sim, type_id) = (&self.sim, pl.type_id);
             let cells_at = |planned: &[(i32, i32, i32, i32)], p: Vec3| {
                 let r = footprint_rect(t, fx_vec(p));
-                let mut cells = sim.placement_cells(type_id, fx_vec(p));
+                let mut cells = sim.placement_cells(type_id, fx_vec(p), clearing);
                 let width = (r.2 - r.0).max(1);
-                for (i, ok) in cells.iter_mut().enumerate() {
+                for (i, cell) in cells.iter_mut().enumerate() {
                     let (x, z) = (r.0 + i as i32 % width, r.1 + i as i32 / width);
                     if planned.iter().any(|q| q.0 <= x && x < q.2 && q.1 <= z && z < q.3) {
-                        *ok = false;
+                        *cell = SiteCell::Barred;
                     }
                 }
                 cells
             };
-            pl.valid = pl.pos.is_some_and(|p| self.sim.can_place(pl.type_id, fx_vec(p)) && clear_of(&others_planned, p));
+            let fits = |p: Vec3| site_error(sim, type_id, fx_vec(p), clearing).is_none();
+            pl.valid = pl.pos.is_some_and(|p| fits(p) && clear_of(&others_planned, p));
             pl.cells = pl.pos.map(|p| cells_at(&others_planned, p)).unwrap_or_default();
             pl.row.clear();
             pl.row_cells.clear();
@@ -2371,11 +2391,13 @@ impl Game {
                     if pl.row.iter().any(|(q, _)| q.distance_squared(site) < 1.0) {
                         continue;
                     }
-                    let ok = self.sim.can_place(pl.type_id, fx_vec(site)) && free(site);
+                    let ok = fits(site) && free(site);
                     pl.row.push((site, ok));
                     pl.row_cells.push(cells_at(&planned, site));
                 }
             }
+            let sites: Vec<Vec3> = if pl.row.is_empty() { pl.pos.filter(|_| pl.valid).into_iter().collect() } else { pl.row.iter().filter(|(_, ok)| *ok).map(|&(p, _)| p).collect() };
+            pl.clears = if clearing { clearing_worth(sim, viewer, type_id, &sites) } else { None };
         }
 
         if input.pressed(KeyCode::Escape) {
@@ -3360,12 +3382,14 @@ impl Game {
             .max_by_key(|&o| (self.sim.types.get(o).extracts_metal.0, std::cmp::Reverse(o)))
     }
 
-    /// Sites for extractors of `type_id` inside a circle: the richest first, each clear of
-    /// the others, of buildings and of our planned ones; none on ground a quarter as rich as
-    /// the best (painted faint metal). At most `max`.
+    /// Sites for extractors of `type_id` inside a circle: the richest first (of equals, the one
+    /// with the least for its builder to clear away), each clear of the others, of buildings and
+    /// of our planned ones; none on ground a quarter as rich as the best (painted faint metal). At
+    /// most `max`.
     fn extractor_sites(&self, type_id: usize, centre: Vec3, radius: f32, max: usize) -> Vec<Vec3> {
         let t = self.sim.types.get(type_id);
         let planned = self.planned_footprints(&[]);
+        let clearing = self.clears_sites(type_id);
         let mut cands = Vec::new();
         let (cx, cz) = ((centre.x / 16.0) as i32, (centre.z / 16.0) as i32);
         let r_cells = (radius / 16.0).ceil() as i32 + 1;
@@ -3377,21 +3401,22 @@ impl Game {
                 }
                 let site = self.sim.snap_to_grid(type_id, fx_vec(p));
                 let yield_ = self.sim.extraction_at(type_id, site);
-                if yield_ <= Fx::ZERO || !self.sim.can_place(type_id, site) {
+                if yield_ <= Fx::ZERO || site_error(&self.sim, type_id, site, clearing).is_some() {
                     continue;
                 }
                 let rect = footprint_rect(t, site);
                 if planned.iter().any(|q| rect.0 < q.2 && q.0 < rect.2 && rect.1 < q.3 && q.1 < rect.3) {
                     continue;
                 }
-                cands.push((yield_, Vec3::from_array(site.to_f32()), rect));
+                let in_the_way = if clearing { self.sim.to_clear(type_id, site).len() } else { 0 };
+                cands.push((yield_, in_the_way, Vec3::from_array(site.to_f32()), rect));
             }
         }
-        cands.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.x.total_cmp(&b.1.x)).then(a.1.z.total_cmp(&b.1.z)));
+        cands.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.x.total_cmp(&b.2.x)).then(a.2.z.total_cmp(&b.2.z)));
         let best = cands.first().map_or(Fx::ZERO, |c| c.0);
         let mut taken: Vec<(i32, i32, i32, i32)> = Vec::new();
         let mut out = Vec::new();
-        for (y, p, r) in cands {
+        for (y, _, p, r) in cands {
             if y * 4 < best || out.len() >= max {
                 break;
             }
@@ -4655,6 +4680,28 @@ impl Game {
     }
 }
 
+/// Why a building of `type_id` cannot go at `pos`, or `None` if it can: as the ground is, or, for
+/// builders that clear its site first (`clearing`), once they have.
+fn site_error(sim: &Sim, type_id: usize, pos: FxVec3, clearing: bool) -> Option<PlacementError> {
+    if clearing { sim.placement_error_cleared(type_id, pos) } else { sim.placement_error(type_id, pos) }
+}
+
+/// What reclaiming whatever stands in the way of buildings of `type_id` at `sites` pays, metal and
+/// energy, each thing once (a rock may lie on two sites of a row); `None` where nothing does. Only
+/// what `viewer` has explored the place of (everything, for nobody in particular): a wreck nobody
+/// has seen is not given away.
+fn clearing_worth(sim: &Sim, viewer: Option<u8>, type_id: usize, sites: &[Vec3]) -> Option<(Fx, Fx)> {
+    let mut found: Vec<usize> = sites.iter().flat_map(|&p| sim.to_clear(type_id, fx_vec(p))).collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+        .into_iter()
+        .map(|i| &sim.features[i])
+        .filter(|f| viewer.is_none_or(|v| sim.explored(v, f.pos)))
+        .map(|f| sim.reclaim_value(f.def))
+        .reduce(|(metal, energy), (m, e)| (metal + m, energy + e))
+}
+
 /// Only unstarted plans occupy a future footprint. Hashing the replaced selection
 /// keeps each placement frame linear in the number of units and queued orders.
 fn pending_build_plans<'a>(units: impl Iterator<Item = &'a Unit> + 'a, player: u8, replaced: &[UnitId]) -> impl Iterator<Item = (usize, ta_sim::FxVec3)> + 'a {
@@ -5716,15 +5763,15 @@ mod tests {
     #[test]
     fn cancelled_placement_drag_keeps_the_build_choice_without_stale_sites() {
         let mut placement = Placement {
-            pos: Some(Vec3::X), valid: true, cells: vec![true; 4], matrices: vec![Mat4::IDENTITY],
-            line_start: Some(Vec3::ZERO), row: vec![(Vec3::X, true), (Vec3::Z, false)], row_cells: vec![vec![true; 4], vec![false; 4]],
+            pos: Some(Vec3::X), valid: true, cells: vec![SiteCell::Free; 4], matrices: vec![Mat4::IDENTITY],
+            line_start: Some(Vec3::ZERO), row: vec![(Vec3::X, true), (Vec3::Z, false)], row_cells: vec![vec![SiteCell::Free; 4], vec![SiteCell::Barred; 4]], clears: Some((Fx::ONE, Fx::ZERO)),
             row_matrices: vec![vec![Mat4::IDENTITY]; 2],
             ..Placement::new(7)
         };
         placement.cancel_drag();
         assert_eq!(placement.type_id, 7);
         assert!(placement.line_start.is_none() && placement.pos.is_none());
-        assert!(!placement.valid && placement.cells.is_empty());
+        assert!(!placement.valid && placement.cells.is_empty() && placement.clears.is_none());
         assert!(placement.row.is_empty() && placement.row_cells.is_empty() && placement.row_matrices.is_empty() && placement.matrices.is_empty());
     }
 

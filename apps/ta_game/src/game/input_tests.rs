@@ -557,6 +557,116 @@ fn native_placing_again_undoes_a_plan_and_another_building_takes_its_place() {
     println!("native placing: undo, replace, and Shift with the right button passed");
 }
 
+/// A building goes down over trees (issue 240): the cells under its ghost say which of them go
+/// first, the line over it what they are worth, and a click has the Commander reclaim them and put
+/// it up. Where something stands that nobody can reclaim it does not, and the message says so; a
+/// place nobody has explored gives nothing away.
+/// Run with `cargo test --release -p ta_game native_a_building_goes -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
+#[allow(deprecated)]
+fn native_a_building_goes_down_over_trees() {
+    let install = ta_vfs::install::discover(None).expect("Total Annihilation install");
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_game_dir(&install.root, "base").unwrap();
+    let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+    let window = Arc::new(event_loop.create_window(winit::window::Window::default_attributes()
+        .with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(1024, 768))).unwrap());
+    let mut renderer = Renderer::new(window, 1024, 768).unwrap();
+    let assets = Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
+    // (With fog of war, the map not explored: what the Commander has seen of it alone.)
+    let mut setup = GameSetup::duel("Coast To Coast");
+    (setup.rules.fog_of_war, setup.rules.mapped) = (true, false);
+    let mut game = Game::new(&assets, &mut renderer, &setup).unwrap();
+    for _ in 0..30 {
+        game.run_tick(Vec::new());
+    }
+    let commander = game.local_commander().unwrap();
+    let solar = game.sim.types.id("ARMSOLAR").expect("a solar collector");
+    let origin = game.sim.unit(commander).unwrap().pos;
+    // The places where two trees or more stand in a solar collector's way, the nearest first.
+    let among_trees = |game: &Game| {
+        let mut sites: Vec<FxVec3> = (0..game.sim.world.height as i64).flat_map(|z| (0..game.sim.world.width as i64).map(move |x| (x, z)))
+            .map(|(x, z)| game.sim.snap_to_grid(solar, FxVec3::from_ints(x * 16, 0, z * 16)))
+            .filter(|&p| game.sim.placement_error(solar, p) == Some(PlacementError::Feature) && game.sim.placement_error_cleared(solar, p).is_none() && game.sim.to_clear(solar, p).len() > 1)
+            .collect();
+        sites.sort_by_key(|p| (p.distance_xz(origin), p.x, p.z));
+        sites
+    };
+    let sites = among_trees(&game);
+    let site = sites[0];
+    let seen = sites.iter().filter(|&&p| game.sim.explored(0, p)).count();
+    assert!(game.sim.explored(0, site) && seen < sites.len(), "trees in sight and trees out of it: {seen} of {} sites, the nearest {:?} of {origin:?}", sites.len(), site);
+    let mut camera = Camera::new(Vec2::new(1024.0, 768.0));
+    camera.focus = Vec3::from_array(origin.to_f32());
+    let mut input = Input::default();
+    input.mouse = Vec2::new(500.0, 400.0);
+    let frame = |game: &mut Game, input: &mut Input| {
+        game.handle_input(input, &camera, &renderer, false);
+        input.end_frame();
+    };
+    game.selection = vec![commander];
+    let hold = |game: &mut Game, input: &mut Input, at: FxVec3| {
+        game.cursor_override = Some(Vec3::from_array(at.to_f32()));
+        game.begin_placement(solar);
+        frame(game, input);
+    };
+
+    let trees = game.sim.to_clear(solar, site);
+    let worth = trees.iter().map(|&i| game.sim.reclaim_value(game.sim.features[i].def)).fold((Fx::ZERO, Fx::ZERO), |a, b| (a.0 + b.0, a.1 + b.1));
+    assert!(worth.1 > Fx::ZERO, "trees give energy");
+    hold(&mut game, &mut input, site);
+    let pl = game.placement.as_ref().unwrap();
+    assert!(pl.valid && pl.clears == Some(worth), "{:?} of {worth:?}", pl.clears);
+    assert!(pl.cells.contains(&SiteCell::Cleared) && pl.cells.contains(&SiteCell::Free) && !pl.cells.contains(&SiteCell::Barred), "{:?}", pl.cells);
+    button(&mut input, ElementState::Pressed);
+    frame(&mut game, &mut input);
+    button(&mut input, ElementState::Released);
+    frame(&mut game, &mut input);
+    assert!(matches!(game.commands.last(), Some(Command::Order { units, order: Order::Build { type_id, .. }, .. }) if *type_id == solar && units == &[commander]), "{:?}", game.commands.last());
+    let mut said = std::collections::BTreeSet::new();
+    let stands = |game: &Game| game.sim.units().any(|u| u.type_id == solar && u.is_complete());
+    for _ in 0..30 * 120 {
+        let commands = std::mem::take(&mut game.commands);
+        game.run_tick(commands);
+        said.insert(crate::hud::activity(&game, game.sim.unit(commander).unwrap()).0);
+        if stands(&game) {
+            break;
+        }
+    }
+    assert!(stands(&game), "{said:?}");
+    assert!(trees.iter().all(|&i| !game.sim.features[i].alive), "reclaimed first");
+    assert!(said.iter().any(|s| s.starts_with("Clearing the site for")), "{said:?}");
+
+    // Out of sight: it may be planned there, and what stands there is not given away. Where some of
+    // it is in sight, that is counted alone.
+    let sites = among_trees(&game);
+    let in_sight = |game: &Game, p: FxVec3| -> Vec<usize> { game.sim.to_clear(solar, p).into_iter().filter(|&i| game.sim.explored(0, game.sim.features[i].pos)).collect() };
+    let unseen = *sites.iter().find(|&&p| in_sight(&game, p).is_empty()).expect("trees nobody has seen");
+    hold(&mut game, &mut input, unseen);
+    let pl = game.placement.as_ref().unwrap();
+    assert!(pl.valid && pl.clears.is_none(), "{:?} for trees nobody has seen", pl.clears);
+    let half = *sites.iter().find(|&&p| !in_sight(&game, p).is_empty() && in_sight(&game, p).len() < game.sim.to_clear(solar, p).len()).expect("trees half in sight");
+    let seen_there = in_sight(&game, half).iter().map(|&i| game.sim.reclaim_value(game.sim.features[i].def)).fold((Fx::ZERO, Fx::ZERO), |a, b| (a.0 + b.0, a.1 + b.1));
+    hold(&mut game, &mut input, half);
+    let pl = game.placement.as_ref().unwrap();
+    assert!(pl.valid && pl.clears == Some(seen_there), "{:?} of {seen_there:?}", pl.clears);
+    // Something nobody can reclaim beside the trees, and dragon's teeth, taken by order alone.
+    let other = *sites.iter().find(|&&p| game.sim.explored(0, p) && game.sim.placement_error_cleared(solar, p).is_none() && game.sim.to_clear(solar, p).len() > 1).unwrap();
+    for (name, why) in [("CrystalSpire01", "what is in the way cannot be reclaimed"), ("DragonsTeeth", "reclaim what is in the way first")] {
+        let mut blocked = game.sim.clone();
+        std::mem::swap(&mut game.sim, &mut blocked);
+        game.sim.place_feature(name, other, 0).unwrap_or_else(|| panic!("{name} in TA's features"));
+        hold(&mut game, &mut input, other);
+        let pl = game.placement.as_ref().unwrap();
+        assert!(!pl.valid && pl.cells.contains(&SiteCell::Barred), "{name}: {:?}", pl.cells);
+        let words = game.cannot_build(solar, game.placement.as_ref().and_then(|pl| pl.pos));
+        assert!(words.contains(why), "{name}: {words}");
+        std::mem::swap(&mut game.sim, &mut blocked);
+    }
+    println!("native placing over trees: {} trees for {:.0} energy, then the solar collector", trees.len(), worth.1.to_f64());
+}
+
 #[test]
 #[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
 #[allow(deprecated)]
