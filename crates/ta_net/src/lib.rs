@@ -142,7 +142,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 142: simulation 136, weapons fire within their arcs, units turn for those slaved to their
 /// body, and weapons may spare their own unit and their friends.
 /// 143: simulation 137, builders clear their sites, shrubs are no obstacles.
-pub const PROTOCOL: u32 = 143;
+/// 144: simulation 138, driven units fire on the move.
+pub const PROTOCOL: u32 = 144;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

@@ -111,3 +111,49 @@ fn original_land_units_move_stop_and_reverse_direction() {
     assert!(checked >= 40, "expected the original land roster, checked {checked}");
     println!("{checked} original land units moved, stopped and reversed direction");
 }
+
+/// Driven past an enemy under its sight, its trigger held, every original land unit with a turret
+/// goes on firing as it does standing, its own script aiming it.
+#[test]
+fn original_land_units_driven_past_an_enemy_go_on_firing() {
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, heights: vec![60; 128 * 128], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 128], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+    let players = ["ARM", "CORE"].map(|side| PlayerSetup { side: side.into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false });
+    let (mut checked, mut held) = (0, Vec::new());
+    for t in types.types.iter().filter(|t| matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover) && t.max_speed > Fx::ZERO) {
+        let mut fired = [0; 2];
+        let mut reload = 0;
+        for (moving, fired) in fired.iter_mut().enumerate() {
+            let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+            sim.los_enabled = false;
+            let Some(w) = t.weapons[0].map(|w| sim.weapon_types.get(w).clone()) else { break };
+            if !w.def.turret || !w.hits_ground || w.water || w.command_fire || w.def.stockpile || w.def.interceptor || w.range < Fx::from_int(150) { break; }
+            reload = w.reload_ticks;
+            let unit = sim.spawn_unit(t.id, 0, FxVec3::from_ints(400, 60, 600), 16384, true).unwrap();
+            let enemy = sim.spawn_unit(types.id("CORTHUD").unwrap(), 1, FxVec3::from_ints(500, 60, 700), 0, true).unwrap();
+            sim.unit_mut(enemy).unwrap().fire_state = 0;
+            for tick in 0..240 {
+                // (No shot of theirs kills it.)
+                sim.unit_mut(enemy).unwrap().health = Fx::from_int(1_000_000);
+                sim.players[0].economy.energy = Fx::from_int(5_000);
+                // (Never out of reach: it stands a little ahead and to the side, keeping pace but
+                // for a sway to and fro.)
+                let at = sim.unit(unit).unwrap().pos;
+                let sway = if moving == 1 { (tick as i64 % 120 - 60).abs() - 30 } else { 0 };
+                sim.unit_mut(enemy).unwrap().pos = at + FxVec3::from_ints(60 + sway, 0, 110);
+                let u = sim.unit(unit).unwrap();
+                let from = u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO);
+                let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
+                let input = crate::DirectInput { throttle: moving as i8 * 100, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire: true };
+                sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
+                *fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit: u, weapon, .. } if *u == unit && *weapon == w.id)).count();
+            }
+        }
+        if fired[0] < 3 { continue; }
+        checked += 1;
+        println!("{}: reload {reload}, {fired:?} shots standing and moving", t.name);
+        if fired[1] * 4 < fired[0] * 3 { held.push((t.name.clone(), fired)); }
+    }
+    println!("{checked} units, held their fire: {held:?}");
+    assert!(checked > 0 && held.is_empty(), "held their fire on the move: {held:?}");
+}

@@ -65,6 +65,9 @@
   aircraft with the Commander.
 
 ### Fixed
+- A unit you drive from the first-person view goes on firing on the move. With an enemy under the
+  sight it fired once and then held its fire until it stood still, also the units that fire on the
+  move by themselves.
 - The green worlds' shrubs no longer stand in the way of units and buildings (issue #240). Their
   files leave out whether they do, and TA takes that for no, as it does with its metal deposits and
   steam vents; TA Reborn took it for yes, and on Wretched Ridges, which has 7,576 of them, there was
