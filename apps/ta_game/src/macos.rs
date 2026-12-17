@@ -33,6 +33,52 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions as Options, NSView};
 use winit::window::Window;
 
+/// Fill the other display in the battle's Space, without entering another full screen.
+/// AppKit's screen frame is already in points with the correct origin for this display.
+///
+/// It is the whole screen while the battle is in full screen (`full_screen`), which hides the
+/// Dock and the menu bar on every display ([`keep_dock_and_menu_bar_away`]). With the battle in a
+/// window they are there, over every window: the companion then takes the room they leave, or the
+/// menu bar would cover its header.
+///
+/// A full screen keeps to its display by itself when the resolution changes, or the arrangement
+/// of the displays. This window does not: it is asked for again every second, and moved where it
+/// is not in its place. `show`: as it opens or goes to another display, in front of what is there.
+///
+/// Returns how much of its top the camera housing of a MacBook's own screen covers (points).
+pub fn place_companion(window: &Window, display: &winit::monitor::MonitorHandle, full_screen: bool, show: bool) -> anyhow::Result<f32> {
+    use anyhow::Context;
+    use objc2_app_kit::{NSScreen, NSWindowCollectionBehavior};
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let _mtm = MainThreadMarker::new().context("placing the companion outside the main thread")?;
+    let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
+        anyhow::bail!("the companion has no AppKit view");
+    };
+    // SAFETY: winit owns the view for the lifetime of the window. We are on the main thread.
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    let panel = view.window().context("the companion has no window")?;
+    let screen = display.ns_screen().context("the companion display was disconnected")?;
+    // SAFETY: winit returns the NSScreen of the connected display. Read its frame immediately
+    // on the main thread, without keeping the pointer across display changes.
+    let screen = unsafe { &*screen.cast::<NSScreen>() };
+    let (frame, notch) = if full_screen { (screen.frame(), screen.safeAreaInsets().top) } else { (screen.visibleFrame(), 0.0) };
+    if show {
+        panel.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenAuxiliary);
+    }
+    // (Left alone in its place, a point's rounding aside: a window set again is laid out again.)
+    let now = panel.frame();
+    let off = [now.origin.x - frame.origin.x, now.origin.y - frame.origin.y, now.size.width - frame.size.width, now.size.height - frame.size.height];
+    if off.iter().any(|by| by.abs() >= 1.0) {
+        panel.setFrame_display(frame, true);
+    }
+    if show {
+        panel.orderFront(None);
+    }
+    Ok(notch as f32)
+}
+
 /// Hides the Dock and the menu bar while the game's window is in full screen (`full_screen`),
 /// else undoes any such hiding left over. Called as the window comes into view, takes the
 /// keyboard or changes size.
