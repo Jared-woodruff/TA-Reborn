@@ -34,6 +34,8 @@ pub struct Input {
     released_modifiers: HashMap<MouseButtonId, ModifiersState>,
     /// Accumulated wheel movement in "lines" (positive = away from the user).
     pub wheel: f32,
+    /// Camera displacement in physical screen pixels, accumulated between frames.
+    pub trackpad_pan: Vec2,
     /// The keyboard's modifiers and a gamepad's bumpers together.
     pub modifiers: winit::keyboard::ModifiersState,
     kb_modifiers: winit::keyboard::ModifiersState,
@@ -103,6 +105,29 @@ impl Input {
             | WindowEvent::RotationGesture { .. } => true,
             _ => false,
         }
+    }
+
+    /// One notch zooms by this factor. Pinch and wheel use the same zoom limits and anchor.
+    pub const WHEEL_ZOOM: f32 = 1.15;
+
+    /// macOS delivers two-finger scrolling (including momentum) in physical pixels.
+    /// Leave ordinary wheel notches and Command-scroll to the usual zoom handler.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn camera_gesture(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::MouseWheel { delta: MouseScrollDelta::PixelDelta(p), .. } if !self.modifiers.super_key() => {
+                // The delta moves the map. Move the camera the other way, as for a middle drag.
+                self.trackpad_pan -= Vec2::new(p.x as f32, p.y as f32);
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                // As in egui-winit, a magnification delta d scales by exp(d). winit permits NaN.
+                if delta.is_finite() {
+                    self.wheel += *delta as f32 / Self::WHEEL_ZOOM.ln();
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Feeds a window event. `ui_wants_pointer`/`ui_wants_keyboard` suppress game input
@@ -375,6 +400,7 @@ impl Input {
         self.buttons_released.clear();
         self.pressed_modifiers.clear();
         self.released_modifiers.clear();
+        self.trackpad_pan = Vec2::ZERO;
         self.mouse_delta = Vec2::ZERO;
         self.raw_delta = Vec2::ZERO;
         self.wheel = 0.0;
@@ -461,6 +487,48 @@ mod tests {
         at(&mut input, 0.0, 540.0);
         input.on_event(&WindowEvent::CursorLeft { device_id }, false, false);
         assert_eq!(input.edge_scroll(size), Vec2::ZERO);
+    }
+
+    fn scroll(delta: MouseScrollDelta) -> WindowEvent {
+        WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta, phase: TouchPhase::Moved }
+    }
+
+    #[test]
+    fn trackpad_scroll_drags_the_map_in_both_axes_without_zoom_or_button_events() {
+        let mut input = Input::default();
+        let drag = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(24.5, -12.0)));
+        for _ in 0..2 {
+            if !input.camera_gesture(&drag) { input.on_event(&drag, false, false); }
+        }
+        assert_eq!(input.wheel, 0.0);
+        assert_eq!(input.trackpad_pan, Vec2::new(-49.0, 24.0));
+        assert!(input.buttons_pressed.is_empty() && input.buttons_held.is_empty());
+        assert_eq!(input.mouse_delta, Vec2::ZERO);
+        input.end_frame();
+        assert_eq!(input.trackpad_pan, Vec2::ZERO);
+        input.camera_gesture(&drag);
+        input.on_event(&WindowEvent::Focused(false), false, false);
+        assert_eq!(input.trackpad_pan, Vec2::ZERO);
+    }
+
+    #[test]
+    fn pinch_zooms_and_wheel_or_command_scroll_keep_their_zoom() {
+        let mut input = Input::default();
+        let pinch = |delta| WindowEvent::PinchGesture { device_id: DeviceId::dummy(), delta, phase: TouchPhase::Moved };
+        assert!(input.camera_gesture(&pinch(0.2)));
+        assert!((Input::WHEEL_ZOOM.powf(input.wheel) - 0.2_f32.exp()).abs() < 1e-5);
+        input.camera_gesture(&pinch(f64::NAN));
+        input.camera_gesture(&pinch(-0.2));
+        assert!(input.wheel.abs() < 1e-5);
+        let wheel = scroll(MouseScrollDelta::LineDelta(0.0, 2.0));
+        assert!(!input.camera_gesture(&wheel));
+        input.on_event(&wheel, false, false);
+        input.modifiers = ModifiersState::SUPER;
+        let precise = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(3.0, 60.0)));
+        assert!(!input.camera_gesture(&precise));
+        input.on_event(&precise, false, false);
+        assert_eq!(input.wheel, 3.0);
+        assert_eq!(input.trackpad_pan, Vec2::ZERO);
     }
 
     #[test]
