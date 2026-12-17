@@ -357,6 +357,9 @@ struct State {
     /// How far (world units) the player's view lies past where the map holds it when zoomed out:
     /// see [`hold_view`].
     view_slack: Vec2,
+    /// The wheel zoomed the view out this frame: its focus (x and z) and its zoom before that, for
+    /// [`draw_in`].
+    zoomed_out: Option<(Vec2, f32)>,
     /// The antialiasing the renderer was made with (changes need a restart).
     msaa_started: u32,
     /// The tutorial lesson being played, if any.
@@ -2665,6 +2668,7 @@ impl State {
             outcome_music: false,
             result_glide: None,
             view_slack: Vec2::ZERO,
+            zoomed_out: None,
             msaa_started,
             tutorial: None,
             tip: None,
@@ -4669,7 +4673,7 @@ impl State {
                 cam.zoom = zoom;
                 cam.yaw = yaw;
                 cam.pitch = pitch;
-                self.game.view_placed = true;
+                self.game.place_view();
             }
         }
         // Photo mode frees the camera: nearly level with the ground, closer and farther (as near
@@ -4680,7 +4684,7 @@ impl State {
         let (min_pitch, max_pitch, zooms) = if self.photo.is_some() {
             (0.02, 1.55, (0.04 * lens, 24.0 * lens))
         } else if held {
-            (MIN_PITCH, 1.52, (zoom_out_limit(self.camera.viewport, map), MAX_ZOOM))
+            (MIN_PITCH, 1.52, (zoom_out_limit(self.camera.viewport, self.battle_picture(), map), MAX_ZOOM))
         } else {
             (MIN_PITCH, 1.52, (FARTHEST_ZOOM_1080, MAX_ZOOM))
         };
@@ -4747,7 +4751,7 @@ impl State {
         }
         // (Scrolled: it stays where the player puts it, out to the map's corners.)
         if cam.focus != unscrolled {
-            self.game.view_placed = true;
+            (self.game.view_placed, self.game.view_glide) = (true, Vec2::ZERO);
         }
         if cam.mode == CameraMode::Perspective && keys.key_held(input, "tilt_up") {
             cam.pitch = (cam.pitch + 0.8 * dt).min(max_pitch);
@@ -4776,10 +4780,15 @@ impl State {
             });
         }
 
-        // Zoom towards the cursor: keep the ground point under the mouse fixed. (Farther out, the
-        // view is drawn in over the map; closer, it goes where the cursor is: see `hold_view`.)
+        // Zoom towards the cursor: keep the ground point under the mouse fixed. (Closer, the view
+        // goes where the cursor is; farther out, it is drawn in over the map: see `draw_in`.)
         if self.input.wheel != 0.0 {
-            self.game.view_placed = self.input.wheel > 0.0;
+            if self.input.wheel > 0.0 {
+                self.game.place_view();
+            } else {
+                self.game.view_placed = true;
+                self.zoomed_out = Some((Vec2::new(self.camera.focus.x, self.camera.focus.z), self.camera.zoom));
+            }
             let mouse = self.input.mouse;
             let before = self.ground_under(mouse);
             let cam = &mut self.camera;
@@ -4815,11 +4824,20 @@ impl State {
     }
 
     /// Whether the camera is the player's own in a battle, held to the map: zoomed out no further
-    /// than the whole of it (`zoom_out_limit`), drawn in over it by zooming out (`hold_view`). Not
+    /// than the whole of it (`zoom_out_limit`), drawn in over it by zooming out (`draw_in`). Not
     /// a staged scene's, a film's or the highlights' camera, which frame their own pictures, nor
     /// the photographer's, which goes where it likes.
     fn players_view(&self) -> bool {
         self.screen == Screen::Playing && self.stage.is_none() && self.film.is_none() && self.reel.is_none() && self.photo.is_none()
+    }
+
+    /// The part of the window (two corners, pixels) a battle shows in: under our resource bar, down
+    /// to the window's foot, where the deck's plates stand over it; between the bars of TA's own
+    /// interface.
+    fn battle_picture(&self) -> (Vec2, Vec2) {
+        let interface = self.screen == Screen::Playing && !hud_hidden() && self.photo.is_none();
+        let free = free_view(self.game.battle_view.filter(|_| interface), self.camera.viewport);
+        if self.hud.classic { free } else { (free.0, self.camera.viewport) }
     }
 
     fn clamp_camera(&mut self, dt: f32) {
@@ -4934,6 +4952,8 @@ impl State {
             self.camera.view_offset = offset;
         }
         let held = self.players_view();
+        let zoomed_out = self.zoomed_out.take();
+        let picture = self.battle_picture();
         if let Some(t) = &self.renderer.terrain {
             let size = t.field.size_px();
             let cam = &mut self.camera;
@@ -4942,7 +4962,21 @@ impl State {
             } else if !showroom {
                 if held {
                     let keep = if self.settings.gameplay.reduced_motion { 0.0 } else { (-dt * 8.0).exp() };
-                    self.view_slack = hold_view(cam, size, self.game.view_placed, self.view_slack * keep);
+                    let reach = Reach::of(cam, picture);
+                    let placed = self.game.view_placed;
+                    let glide = &mut self.game.view_glide;
+                    if !placed {
+                        // (The game's own: it keeps to its bounds, easing into them as they close in.)
+                        *glide = Vec2::ZERO;
+                        if zoomed_out.is_some() {
+                            self.view_slack = hold_view(cam, size, reach, true, Vec2::ZERO);
+                        }
+                    } else if let Some(from) = zoomed_out {
+                        let farthest = zoom_out_limit(cam.viewport, picture, Some(size));
+                        *glide = draw_in(cam, size, reach, farthest, from, *glide);
+                    }
+                    glide_on(cam, glide, keep);
+                    self.view_slack = hold_view(cam, size, reach, placed, self.view_slack * keep);
                 } else {
                     cam.focus.x = cam.focus.x.clamp(0.0, size.x);
                     cam.focus.z = cam.focus.z.clamp(0.0, size.y);
@@ -9701,53 +9735,127 @@ fn apply_camera_spec(camera: &mut Camera, spec: &str) {
 /// The farthest the battle's camera zooms out on a `viewport` (pixels a world unit at its focus):
 /// until the whole map (`map`, world units) is in view, and no further, as nothing lies beyond it
 /// but the dark (`ta_render::Beyond::Clouds`); on the largest maps, as far as before
-/// ([`FARTHEST_ZOOM_1080`], scaled with the window's height).
-fn zoom_out_limit(viewport: Vec2, map: Option<Vec2>) -> f32 {
+/// ([`FARTHEST_ZOOM_1080`], scaled with the window's height). In view in the battle's `picture`
+/// (two corners, pixels): across the width of it, and up and down the height of the window (looking
+/// down aslant, the picture shows about as much more ground as the interface's bars take).
+fn zoom_out_limit(viewport: Vec2, picture: (Vec2, Vec2), map: Option<Vec2>) -> f32 {
     let farthest = FARTHEST_ZOOM_1080 * viewport.y.max(1.0) / 1080.0;
-    let whole = map.map_or(0.0, |m| (viewport.x / m.x.max(1.0)).min(viewport.y / m.y.max(1.0)));
+    let whole = map.map_or(0.0, |m| ((picture.1.x - picture.0.x) / m.x.max(1.0)).min(viewport.y / m.y.max(1.0)));
     farthest.max(whole).min(MAX_ZOOM)
 }
 
-/// How far from the map's edges (x, z) the perspective camera's focus keeps: nowhere while the
-/// view takes in less than half the map in that direction, its middle once it takes in all of it,
-/// easing between, so that zoomed out the map fills the view rather than the dark beyond it. (The
-/// view's extent at the focus, turned with the camera: not foreshortened by its pitch, or a view
-/// towards the horizon would be held to the middle of the map.)
-fn view_margins(camera: &Camera, map: Vec2) -> Vec2 {
-    let half = camera.viewport * 0.5 / camera.zoom.max(1e-3);
-    let (s, c) = camera.yaw.sin_cos();
-    let reach = Vec2::new(c.abs() * half.x + s.abs() * half.y, s.abs() * half.x + c.abs() * half.y);
-    // (Never past the middle: the eased share, a hair under one, rounded to a hair over it, and
-    // the far edge's margin then came before the near one's.)
-    let margin = |reach: f32, size: f32| {
-        let t = ((reach - size * 0.25) / (size * 0.25).max(1e-3)).clamp(0.0, 1.0);
-        let m = (size * 0.5 * t * t * (3.0 - 2.0 * t)).min(size * 0.5);
-        if m.is_finite() { m.max(0.0) } else { 0.0 }
+/// How far the battle's picture reaches over the map from the perspective camera's focus (world
+/// units): towards the map's west and north edges, and towards its east and south ones.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+    back: Vec2,
+    on: Vec2,
+}
+
+impl Reach {
+    /// What a `picture` (two corners, window pixels) shows of level ground round the focus, turned
+    /// with the camera: as wide as at the focus, and up and down the window as TA's elevation or a
+    /// steeper one has it (a view towards the horizon reaches past any map, and would be held to the
+    /// middle of it).
+    fn of(camera: &Camera, picture: (Vec2, Vec2)) -> Reach {
+        let zoom = camera.zoom.max(1e-3);
+        let focus = camera.viewport * 0.5 + camera.view_offset;
+        let eye = (camera.distance() * zoom).max(1.0);
+        let (sp, cp) = camera.view_pitch().max(ta_render::camera::TA_ELEVATION).sin_cos();
+        let ground = |at: Vec2| {
+            let d = at - focus;
+            Vec2::new(d.x, d.y / (sp + d.y / eye * cp).max(0.2)) / zoom
+        };
+        let (a, b) = (ground(picture.0), ground(picture.1));
+        let (s, c) = camera.yaw.sin_cos();
+        let corners = [a, Vec2::new(b.x, a.y), Vec2::new(a.x, b.y), b].map(|p| Vec2::new(c * p.x - s * p.y, s * p.x + c * p.y));
+        Reach { back: -corners.into_iter().fold(Vec2::ZERO, Vec2::min), on: corners.into_iter().fold(Vec2::ZERO, Vec2::max) }
+    }
+
+    /// The same view's at another zoom, `times` as far.
+    fn scaled(self, times: f32) -> Reach {
+        Reach { back: self.back * times, on: self.on * times }
+    }
+
+    /// Half of what it takes in each way, and how far from the focus the middle of that is.
+    fn half_and_middle(self) -> (Vec2, Vec2) {
+        ((self.back + self.on) * 0.5, (self.on - self.back) * 0.5)
+    }
+
+    /// Where the focus may be (lowest and highest) with nothing beyond the map in the picture; in a
+    /// direction the picture takes in all of the map and more, where the map is in the middle of it.
+    fn within(self, map: Vec2) -> (Vec2, Vec2) {
+        let (half, middle) = self.half_and_middle();
+        let half = half.min(map * 0.5);
+        ((half - middle).clamp(Vec2::ZERO, map), (map - half - middle).clamp(Vec2::ZERO, map))
+    }
+}
+
+/// Where the game's own moves may take the perspective camera's focus (lowest and highest):
+/// anywhere on the map while the view takes in less than half of it in that direction, where it
+/// has the map in the middle once it takes in all of it, and evenly between, so that zoomed out the
+/// map fills the view rather than the dark beyond it.
+fn view_bounds(reach: Reach, map: Vec2) -> (Vec2, Vec2) {
+    let (half, middle) = reach.half_and_middle();
+    let share = |half: f32, size: f32| {
+        let t = ((half - size * 0.25) / (size * 0.25).max(1e-3)).clamp(0.0, 1.0);
+        if t.is_finite() { t } else { 0.0 }
     };
-    Vec2::new(margin(reach.x, map.x), margin(reach.y, map.y))
+    let share = Vec2::new(share(half.x, map.x), share(half.y, map.y));
+    (((map * 0.5 - middle) * share).clamp(Vec2::ZERO, map), (map - (map * 0.5 + middle) * share).clamp(Vec2::ZERO, map))
 }
 
 /// Keeps the player's perspective camera's focus to the map, and returns how far past
-/// `view_margins` it leaves it, for the next frame's `slack`. A view the player `placed` (scrolled
-/// it, looked on the minimap, zoomed in on something) stays where it was put, the map's edges and
-/// corners included, so that they all agree on where the camera may sit. Zooming out draws it in
-/// to the margins, the whole map in the middle of the view in the end, and the game's own moves
-/// (a jump, a unit followed) keep to them: not at once but from where the view was put, no more
-/// than the `slack` left of that past them.
-fn hold_view(camera: &mut Camera, map: Vec2, placed: bool, slack: Vec2) -> Vec2 {
+/// `view_bounds` it leaves it, for the next frame's `slack`. A view the player `placed` (scrolled
+/// it, looked on the minimap, zoomed) stays where it was put, the map's edges and corners included,
+/// so that they all agree on where the camera may sit. The game's own moves (a jump, a unit
+/// followed) keep to the bounds: not at once but from where the view was put, no more than the
+/// `slack` left of that past them.
+fn hold_view(camera: &mut Camera, map: Vec2, reach: Reach, placed: bool, slack: Vec2) -> Vec2 {
     let focus = Vec2::new(camera.focus.x, camera.focus.z).clamp(Vec2::ZERO, map);
-    let margins = view_margins(camera, map);
-    let past = (margins - focus).max(focus - (map - margins)).max(Vec2::ZERO);
+    let (low, high) = view_bounds(reach, map);
+    let past = (low - focus).max(focus - high).max(Vec2::ZERO);
     if placed {
         (camera.focus.x, camera.focus.z) = (focus.x, focus.y);
         return past;
     }
     // (Within half a pixel, there: eased on alone it would creep for seconds.)
     let slack = if slack.max_element() * camera.zoom < 0.5 { Vec2::ZERO } else { past.min(slack) };
-    let held = margins - slack;
-    camera.focus.x = fit(focus.x, held.x, map.x - held.x);
-    camera.focus.z = fit(focus.y, held.y, map.y - held.y);
+    // (Rounded, the bounds may cross by a hair where they meet: `fit` takes the middle.)
+    camera.focus.x = fit(focus.x, low.x - slack.x, high.x + slack.x);
+    camera.focus.z = fit(focus.y, low.y - slack.y, high.y + slack.y);
     slack
+}
+
+/// The player's view zoomed out, drawn in over the map so that all the way out the whole of it is in
+/// the middle: evenly, a notch of the wheel like the next, whatever the map's size. `from` is the
+/// focus and the zoom before the step; the camera has the zoom after it, and its focus moved to keep
+/// the ground under the cursor there. Once an edge of the map is in view it stays where it is on the
+/// screen, no more of the dark beyond it coming in; dark that was in view already (the player
+/// scrolled to a corner) goes in step with the way left to the `farthest` zoom. That part is the
+/// view's to glide, along with what it still had to (`glide`): it is returned (world units).
+fn draw_in(camera: &mut Camera, map: Vec2, reach: Reach, farthest: f32, from: (Vec2, f32), glide: Vec2) -> Vec2 {
+    let (was, zoom) = from;
+    let (before, now) = (reach.scaled(camera.zoom / zoom).within(map), reach.within(map));
+    // (The way out in world units to a pixel, by which a view about a fixed point grows evenly.)
+    let (out, way) = (1.0 / farthest, 1.0 / farthest - 1.0 / zoom);
+    let left = if way > out * 1e-4 { ((out - 1.0 / camera.zoom) / way).clamp(0.0, 1.0) } else { 0.0 };
+    let past = |at: Vec2| at - at.clamp(before.0, before.1);
+    let held = |at: Vec2, past: Vec2| at.clamp(now.0 + past.min(Vec2::ZERO), now.1 + past.max(Vec2::ZERO));
+    let focus = Vec2::new(camera.focus.x, camera.focus.z);
+    let here = held(focus, past(was));
+    let there = held(focus + glide, past(was + glide) * left);
+    (camera.focus.x, camera.focus.z) = (here.x, here.y);
+    there - here
+}
+
+/// A frame of the view's glide: all but the share `keep` of what is `left` of it (within half a
+/// pixel, the rest: eased on alone it would creep for seconds).
+fn glide_on(camera: &mut Camera, left: &mut Vec2, keep: f32) {
+    let rest = if left.abs().max_element() * camera.zoom < 0.5 { Vec2::ZERO } else { *left * keep };
+    camera.focus.x += left.x - rest.x;
+    camera.focus.z += left.y - rest.y;
+    *left = rest;
 }
 
 /// `value` clamped to `lo..=hi`, or their middle where they cross (`f32::clamp` stops the game
@@ -10319,13 +10427,17 @@ mod tests {
         let hd = Vec2::new(1920.0, 1080.0);
         // A 10 by 10 map, square: its height fills the window's at the limit.
         let small = Vec2::new(5120.0, 5120.0);
-        let limit = zoom_out_limit(hd, Some(small));
+        let window = (Vec2::ZERO, hd);
+        let limit = zoom_out_limit(hd, window, Some(small));
         assert!((hd.y / limit - small.y).abs() < 1.0, "the whole map in view at {limit}");
         // Shore to Shore Reborn (48 by 20): as far as the old limit, on any window.
         let wide = Vec2::new(24576.0, 10240.0);
-        assert_eq!(zoom_out_limit(hd, Some(wide)), FARTHEST_ZOOM_1080);
-        assert!((zoom_out_limit(Vec2::new(3840.0, 2160.0), Some(wide)) - 2.0 * FARTHEST_ZOOM_1080).abs() < 1e-6, "4K sees as much as 1080p");
-        assert_eq!(zoom_out_limit(hd, None), FARTHEST_ZOOM_1080);
+        assert_eq!(zoom_out_limit(hd, window, Some(wide)), FARTHEST_ZOOM_1080);
+        assert!((zoom_out_limit(hd * 2.0, (Vec2::ZERO, hd * 2.0), Some(wide)) - 2.0 * FARTHEST_ZOOM_1080).abs() < 1e-6, "4K sees as much as 1080p");
+        assert_eq!(zoom_out_limit(hd, window, None), FARTHEST_ZOOM_1080);
+        // TA's own interface has its panel at the left: the map's width fits beside it.
+        let (beside, coast) = ((Vec2::new(285.0, 60.0), Vec2::new(1920.0, 1000.0)), Vec2::new(3360.0, 2016.0));
+        assert!((1635.0 / zoom_out_limit(hd, beside, Some(coast)) - coast.x).abs() < 1.0);
     }
 
     /// A battle started from the menu has the game's own camera, as one started straight away
@@ -10374,24 +10486,84 @@ mod tests {
         assert!((y - ground).abs() < 0.3, "{y}");
     }
 
-    /// Zoomed in, the focus goes anywhere on the map; zoomed out over all of it, to its middle;
+    /// The battle's window as our interface has it: the camera centred between the resource bar and
+    /// the deck, the picture under the bar down to the window's foot.
+    fn battle_window(viewport: Vec2) -> (Camera, (Vec2, Vec2)) {
+        let mut camera = battle_camera(viewport);
+        // (Their heights at 1920 by 1080.)
+        let (bar, deck) = (56.0 / 1080.0 * viewport.y, 297.0 / 1080.0 * viewport.y);
+        camera.view_offset = Vec2::new(0.0, (bar - deck) * 0.5);
+        (camera, (Vec2::new(0.0, bar), viewport))
+    }
+
+    /// Where a spot of the map (level ground) is in the window.
+    fn seen_at(camera: &Camera, at: Vec2) -> Vec2 {
+        let p = camera.view_proj() * glam::Vec4::new(at.x, camera.focus.y, at.y, 1.0);
+        Vec2::new(p.x / p.w * 0.5 + 0.5, 0.5 - p.y / p.w * 0.5) * camera.viewport
+    }
+
+    /// A notch of the wheel outwards with the cursor over `cursor` (map), as a frame has it: the
+    /// zoom, the ground under the cursor kept there, the view drawn in, what is left to glide.
+    fn notch_out(camera: &mut Camera, map: Vec2, picture: (Vec2, Vec2), cursor: Vec2, notch: f32, glide: &mut Vec2) {
+        let from = (Vec2::new(camera.focus.x, camera.focus.z), camera.zoom);
+        let farthest = zoom_out_limit(camera.viewport, picture, Some(map));
+        camera.zoom = (camera.zoom * 1.15f32.powf(-notch)).max(farthest);
+        let kept = cursor + (from.0 - cursor) * (from.1 / camera.zoom);
+        (camera.focus.x, camera.focus.z) = (kept.x, kept.y);
+        let reach = Reach::of(camera, picture);
+        *glide = draw_in(camera, map, reach, farthest, from, *glide);
+    }
+
+    /// The maps TA has, from its smallest to its largest, square, wide and tall.
+    const MAPS: [(f32, f32); 10] = [(1536.0, 1600.0), (2048.0, 2176.0), (2560.0, 2560.0), (3360.0, 2016.0), (3584.0, 1632.0), (2240.0, 2880.0), (5120.0, 5120.0), (6176.0, 6272.0), (10240.0, 6144.0), (16384.0, 16384.0)];
+
+    /// What the battle's picture shows of the map: seen from TA's own elevation, the ground at its
+    /// top and foot is where `Reach` has it, whatever the window; looking lower, as from there, and
     /// turned a quarter round, the map's sides swap with the window's.
+    #[test]
+    fn the_pictures_reach_is_what_it_shows() {
+        for viewport in [Vec2::new(1920.0, 1080.0), Vec2::new(3840.0, 2160.0), Vec2::new(1280.0, 800.0)] {
+            let (mut camera, picture) = battle_window(viewport);
+            camera.focus = Vec3::new(3000.0, 40.0, 2000.0);
+            for zoom in [1.6, 0.7, 0.2] {
+                camera.zoom = zoom;
+                let reach = Reach::of(&camera, picture);
+                let focus = Vec2::new(camera.focus.x, camera.focus.z);
+                assert!((seen_at(&camera, focus - Vec2::new(0.0, reach.back.y)).y - picture.0.y).abs() < 0.5, "its top at {zoom}");
+                assert!((seen_at(&camera, focus + Vec2::new(0.0, reach.on.y)).y - picture.1.y).abs() < 0.5, "its foot at {zoom}");
+                assert!((seen_at(&camera, focus - Vec2::new(reach.back.x, 0.0)).x - picture.0.x).abs() < 0.5, "its left at {zoom}");
+                assert!((seen_at(&camera, focus + Vec2::new(reach.on.x, 0.0)).x - picture.1.x).abs() < 0.5, "its right at {zoom}");
+                let (level, yaw) = (camera.pitch, camera.yaw);
+                camera.pitch = MIN_PITCH;
+                assert!((Reach::of(&camera, picture).back - reach.back).length() < 0.01, "towards the horizon no farther");
+                (camera.pitch, camera.yaw) = (level, std::f32::consts::FRAC_PI_2);
+                let turned = Reach::of(&camera, picture);
+                assert!((turned.back - Vec2::new(reach.on.y, reach.back.x)).length() < 0.5 && (turned.on - Vec2::new(reach.back.y, reach.on.x)).length() < 0.5, "{turned:?} against {reach:?}");
+                camera.yaw = yaw;
+            }
+        }
+    }
+
+    /// The game's own moves: zoomed in, the focus goes anywhere on the map; zoomed out over all of
+    /// it, to its middle; halfway out, some of the way in from the edges.
     #[test]
     fn zoomed_out_the_view_keeps_to_the_map() {
         let map = Vec2::new(5120.0, 5120.0);
         let mut camera = Camera::new(Vec2::new(1920.0, 1080.0));
+        // (Straight down on it, the window's middle in the middle: as far one way as the other.)
+        camera.pitch = std::f32::consts::FRAC_PI_2;
+        let whole = (Vec2::ZERO, camera.viewport);
         camera.zoom = 1.5;
-        assert_eq!(view_margins(&camera, map), Vec2::ZERO);
-        camera.zoom = zoom_out_limit(camera.viewport, Some(map));
-        let at_limit = view_margins(&camera, map);
-        assert_eq!(at_limit, map * 0.5, "the map's middle, both ways (the window is wider than high)");
-        // Halfway out: some of the way in from the edges.
+        assert_eq!(view_bounds(Reach::of(&camera, whole), map), (Vec2::ZERO, map));
+        camera.zoom = zoom_out_limit(camera.viewport, whole, Some(map));
+        let (low, high) = view_bounds(Reach::of(&camera, whole), map);
+        assert!((low - map * 0.5).length() < 0.01 && (high - map * 0.5).length() < 0.01, "the map's middle, both ways (the window is wider than high): {low} to {high}");
         camera.zoom = camera.viewport.y / (map.y * 0.75);
-        let halfway = view_margins(&camera, map);
-        assert!(halfway.y > 0.0 && halfway.y < map.y * 0.5, "{halfway}");
+        let (low, high) = view_bounds(Reach::of(&camera, whole), map);
+        assert!(low.y > 0.0 && low.y < map.y * 0.5 && (low.y - (map.y - high.y)).abs() < 0.01, "{low} to {high}");
         camera.yaw = std::f32::consts::FRAC_PI_2;
-        let turned = view_margins(&camera, map);
-        assert!((turned.x - halfway.y).abs() < 1.0, "{turned} against {halfway}");
+        let turned = view_bounds(Reach::of(&camera, whole), map);
+        assert!((turned.0.x - low.y).abs() < 1.0, "{turned:?} against {low}");
     }
 
     /// Put somewhere by the player (scrolled, looked at on the minimap), the focus keeps to the map
@@ -10400,63 +10572,167 @@ mod tests {
     #[test]
     fn the_focus_stays_where_the_player_puts_it() {
         let map = Vec2::new(5120.0, 5120.0);
-        let mut camera = Camera::new(Vec2::new(1920.0, 1080.0));
-        for zoom in [1.5, 0.5, zoom_out_limit(camera.viewport, Some(map)), 0.02] {
+        let (mut camera, picture) = battle_window(Vec2::new(1920.0, 1080.0));
+        for zoom in [1.5, 0.5, zoom_out_limit(camera.viewport, picture, Some(map)), 0.02] {
             camera.zoom = zoom;
+            let reach = Reach::of(&camera, picture);
             for focus in [Vec2::ZERO, map * 0.5, map, Vec2::new(map.x, 0.0), Vec2::new(0.0, map.y)] {
                 camera.focus = Vec3::new(focus.x, 0.0, focus.y);
-                hold_view(&mut camera, map, true, Vec2::ZERO);
+                hold_view(&mut camera, map, reach, true, Vec2::ZERO);
                 assert_eq!(Vec2::new(camera.focus.x, camera.focus.z), focus, "a focus on the map stays at zoom {zoom}");
             }
         }
         camera.focus = Vec3::new(-40.0, 0.0, map.y + 70.0);
-        hold_view(&mut camera, map, true, Vec2::ZERO);
+        let reach = Reach::of(&camera, picture);
+        hold_view(&mut camera, map, reach, true, Vec2::ZERO);
         assert_eq!(Vec2::new(camera.focus.x, camera.focus.z), Vec2::new(0.0, map.y));
     }
 
-    /// Zooming out draws the view in over the map. From close in over a corner, each notch holds
-    /// it to the margins, the whole map in the middle at the end; from a corner it was scrolled to
-    /// zoomed out, it glides there and comes to rest.
+    /// Zooming out from anywhere draws the view in over the map evenly (PR 235): on TA's smallest
+    /// maps, where the whole map is in view eight notches of the wheel out, as on its largest, no
+    /// notch carries it far. It had come nearly all in three of them, up to a fifth of the window
+    /// at a time: on a small map, just as one zoomed out of a corner to look round. No more of the
+    /// dark beyond the map comes in on the way, and at the end the whole map is in the picture.
     #[test]
-    fn zooming_out_draws_the_view_in_over_the_map() {
-        let map = Vec2::new(6144.0, 6144.0);
-        let mut camera = Camera::new(Vec2::new(1920.0, 1080.0));
+    fn zooming_out_draws_the_view_in_evenly() {
         let at = |c: &Camera| Vec2::new(c.focus.x, c.focus.z);
-        let base = Vec2::new(700.0, 500.0);
-        camera.zoom = 1.6;
-        camera.focus = Vec3::new(base.x, 0.0, base.y);
-        let mut slack = hold_view(&mut camera, map, true, Vec2::ZERO);
-        assert_eq!((at(&camera), slack), (base, Vec2::ZERO), "close in, a view has the whole map to itself");
-        let limit = zoom_out_limit(camera.viewport, Some(map));
-        while camera.zoom > limit {
-            camera.zoom = (camera.zoom / 1.15).max(limit);
-            slack = hold_view(&mut camera, map, false, slack);
-            let (f, m) = (at(&camera), view_margins(&camera, map));
-            assert_eq!(slack, Vec2::ZERO);
-            assert!(f.x >= m.x && f.y >= m.y && f.x <= map.x - m.x && f.y <= map.y - m.y, "{f} past the margins {m}");
+        for viewport in [Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1440.0), Vec2::new(3440.0, 1440.0), Vec2::new(1280.0, 800.0)] {
+            for (x, z) in MAPS {
+                let map = Vec2::new(x, z);
+                for start in [Vec2::ZERO, map, Vec2::new(map.x, 0.0), map * Vec2::new(0.18, 0.8), map * Vec2::new(0.82, 0.1), map * 0.5] {
+                    let (mut camera, picture) = battle_window(viewport);
+                    camera.focus = Vec3::new(start.x, 0.0, start.y);
+                    let limit = zoom_out_limit(viewport, picture, Some(map));
+                    let mut glide = Vec2::ZERO;
+                    let mut pulls: Vec<f32> = Vec::new();
+                    let beyond = |c: &Camera| {
+                        let (r, f) = (Reach::of(c, picture), at(c));
+                        ((r.back - f).max(Vec2::ZERO) * c.zoom, (f + r.on - map).max(Vec2::ZERO) * c.zoom)
+                    };
+                    let mut dark = beyond(&camera);
+                    while camera.zoom > limit {
+                        // (The cursor in the middle of the view: what moves there is the pull alone.)
+                        let cursor = at(&camera);
+                        notch_out(&mut camera, map, picture, cursor, 1.0, &mut glide);
+                        glide_on(&mut camera, &mut glide, 0.0);
+                        pulls.push(((at(&camera) - cursor).abs() * camera.zoom / viewport).max_element());
+                        // (Where the map is larger than the picture. Half a pixel is rounding.)
+                        let (now, reach) = (beyond(&camera), Reach::of(&camera, picture));
+                        let larger = map.cmpgt(reach.back + reach.on);
+                        for i in [0, 1].into_iter().filter(|&i| larger.test(i)) {
+                            assert!(now.0[i] <= dark.0[i] + 0.5 && now.1[i] <= dark.1[i] + 0.5, "more of the dark: {now:?} after {dark:?}, {map} in {viewport} from {start}");
+                        }
+                        dark = now;
+                    }
+                    // (A notch makes everything 13% smaller: an edge that stays where it is, half the
+                    // window away, takes the middle 0.065 of it. The pull had been 0.19 on every map.
+                    // Where there are not eight notches to the whole map, they are larger shares.)
+                    let most = pulls.iter().copied().fold(0.0, f32::max);
+                    let share = (8.0 / pulls.len() as f32).max(1.0);
+                    assert!(most <= 0.135 * share, "{most:.3} of the window in a notch: {pulls:.3?}, {map} in {viewport} from {start}");
+                    // From a corner of Coast To Coast, the same at every notch (the last is a part of one).
+                    if start == Vec2::ZERO && (x, z) == (3360.0, 2016.0) && viewport.x == 1920.0 {
+                        let whole = &pulls[..pulls.len() - 1];
+                        assert!(whole.len() == 7 && whole.iter().all(|p| (p / whole[0] - 1.0).abs() < 0.15), "{pulls:.2?}");
+                    }
+                    let whole = viewport.y / limit >= map.y * 0.999;
+                    let (top, foot) = (seen_at(&camera, Vec2::new(map.x * 0.5, 0.0)).y, seen_at(&camera, Vec2::new(map.x * 0.5, map.y)).y);
+                    assert!(!whole || top > picture.0.y - viewport.y * 0.02 && foot < picture.1.y + viewport.y * 0.02, "the map from {top} to {foot} in a picture from {} to {}, {map} in {viewport}", picture.0.y, picture.1.y);
+                }
+            }
         }
-        assert_eq!(at(&camera), map * 0.5, "the whole map in the middle");
+    }
 
-        camera.focus = Vec3::ZERO;
-        slack = hold_view(&mut camera, map, true, slack);
-        assert_eq!(at(&camera), Vec2::ZERO, "scrolled to the corner");
-        let way = (map * 0.5).length();
-        let mut frames = 0;
-        while at(&camera) != map * 0.5 {
-            let before = at(&camera).distance(map * 0.5);
-            slack = hold_view(&mut camera, map, false, slack * (-8.0f32 / 60.0).exp());
-            let after = at(&camera).distance(map * 0.5);
-            assert!(after < before && before - after < way * 0.15, "a glide, not a jump: {before} to {after} of {way}");
-            frames += 1;
-            assert!(frames < 90, "still {after} from the middle after {frames} frames");
+    /// A unit followed into a corner, the view zoomed out: its bounds close in no faster than that
+    /// (it had been 0.19 of the window in a notch), and it eases into them rather than jumping.
+    #[test]
+    fn following_a_unit_the_view_is_drawn_in_as_gently() {
+        for (x, z) in MAPS {
+            let map = Vec2::new(x, z);
+            let (mut camera, picture) = battle_window(Vec2::new(1920.0, 1080.0));
+            let limit = zoom_out_limit(camera.viewport, picture, Some(map));
+            while camera.zoom > limit {
+                let before = view_bounds(Reach::of(&camera, picture), map).0;
+                camera.zoom = (camera.zoom / 1.15).max(limit);
+                let reach = Reach::of(&camera, picture);
+                let pull = (view_bounds(reach, map).0 - before) * camera.zoom / camera.viewport;
+                assert!(pull.max_element() <= 0.135, "{pull} of the window in a notch at {}, {map}", camera.zoom);
+                // (The frame of the notch, it stays where it was; then it eases in.)
+                let at = |c: &Camera| Vec2::new(c.focus.x, c.focus.z);
+                (camera.focus.x, camera.focus.z) = (before.x, before.y);
+                let mut slack = hold_view(&mut camera, map, reach, true, Vec2::ZERO);
+                hold_view(&mut camera, map, reach, false, slack);
+                assert!(at(&camera).distance(before) < 0.01, "from {before} to {} at once", at(&camera));
+                let way = slack.length();
+                for _ in 0..90 {
+                    let from = at(&camera);
+                    slack = hold_view(&mut camera, map, reach, false, slack * (-8.0f32 / 60.0).exp());
+                    assert!(at(&camera).distance(from) <= way * 0.15 + 1.0, "{} of {way} in a frame", at(&camera).distance(from));
+                }
+                assert!(slack == Vec2::ZERO && at(&camera).cmpge(view_bounds(reach, map).0 - 0.01).all(), "still {slack} out of its bounds");
+            }
         }
-        assert!(frames > 15, "{frames} frames");
+    }
+
+    /// The wheel turned by fractions of a notch (a touchpad, a controller) takes the view as far as
+    /// the whole notches would.
+    #[test]
+    fn zooming_out_by_fractions_comes_to_the_same() {
+        let map = Vec2::new(3360.0, 2016.0);
+        let out = |steps: usize| {
+            let (mut camera, picture) = battle_window(Vec2::new(1920.0, 1080.0));
+            camera.focus = Vec3::new(3300.0, 0.0, 60.0);
+            let mut glide = Vec2::ZERO;
+            for _ in 0..steps {
+                let cursor = Vec2::new(camera.focus.x, camera.focus.z);
+                notch_out(&mut camera, map, picture, cursor, 5.0 / steps as f32, &mut glide);
+            }
+            Vec2::new(camera.focus.x, camera.focus.z) + glide
+        };
+        assert!(out(5).distance(out(150)) < 1.0, "{} against {}", out(5), out(150));
+    }
+
+    /// Scrolled to a corner with the whole map in view, another notch out glides the view back over
+    /// the map, and it comes to rest; with reduced motion it is there at once. The ground under the
+    /// cursor stays there while the map is all round the picture.
+    #[test]
+    fn a_view_scrolled_off_glides_back_at_the_last_notch() {
+        let map = Vec2::new(6144.0, 6144.0);
+        let (mut camera, picture) = battle_window(Vec2::new(1920.0, 1080.0));
+        let at = |c: &Camera| Vec2::new(c.focus.x, c.focus.z);
+        camera.zoom = zoom_out_limit(camera.viewport, picture, Some(map));
+        let (middle, _) = Reach::of(&camera, picture).within(map);
+        for keep in [(-8.0f32 / 60.0).exp(), 0.0] {
+            (camera.focus.x, camera.focus.z) = (0.0, 0.0);
+            let mut glide = Vec2::ZERO;
+            notch_out(&mut camera, map, picture, Vec2::ZERO, 1.0, &mut glide);
+            assert_eq!(at(&camera), Vec2::ZERO, "not at once");
+            let way = middle.length();
+            let mut frames = 0;
+            while glide != Vec2::ZERO {
+                let before = at(&camera).distance(middle);
+                glide_on(&mut camera, &mut glide, keep);
+                let after = at(&camera).distance(middle);
+                assert!(after < before && (keep == 0.0 || before - after < way * 0.15), "a glide, not a jump: {before} to {after} of {way}");
+                frames += 1;
+                assert!(frames < 90, "still {after} from the middle after {frames} frames");
+            }
+            assert!(at(&camera).distance(middle) < 0.01 && if keep > 0.0 { frames > 15 } else { frames == 1 }, "{frames} frames, {}", at(&camera));
+        }
+        // Well inside a large map, the ground under the cursor stays where it is.
+        let (mut camera, picture) = battle_window(Vec2::new(1920.0, 1080.0));
+        camera.focus = Vec3::new(3000.0, 0.0, 3200.0);
+        let cursor = Vec2::new(3300.0, 3100.0);
+        let before = seen_at(&camera, cursor);
+        let mut glide = Vec2::ZERO;
+        notch_out(&mut camera, map, picture, cursor, 3.0, &mut glide);
+        assert!(glide == Vec2::ZERO && seen_at(&camera, cursor).distance(before) < 0.5, "from {before} to {}", seen_at(&camera, cursor));
     }
 
     /// Zooming out to the whole map and back, on maps of every shape and windows of every size,
-    /// turned any way: the view's margins never pass the map's middle (rounded a hair past it,
-    /// on Acid Foursome, 6176 by 6272, the focus was held between 3136.0002 and 3135.9998, and
-    /// the game stopped: issue 117).
+    /// turned any way: the view's bounds never pass one another by more than a hair (rounded past
+    /// each other, on Acid Foursome, 6176 by 6272, the focus was held between 3136.0002 and
+    /// 3135.9998, and the game stopped: issue 117), and the focus never leaves the map.
     #[test]
     fn zooming_out_never_holds_the_view_between_crossed_edges() {
         let windows = [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (3840.0, 2160.0), (1280.0, 800.0), (2560.0, 1080.0), (1024.0, 768.0), (1600.0, 1200.0)];
@@ -10466,20 +10742,26 @@ mod tests {
         for (w, h) in windows {
             for (mw, mh) in maps {
                 let map = Vec2::new(mw * 16.0, mh * 16.0);
-                let mut camera = Camera::new(Vec2::new(w, h));
-                let limit = zoom_out_limit(camera.viewport, Some(map));
+                let (mut camera, picture) = battle_window(Vec2::new(w, h));
+                let limit = zoom_out_limit(camera.viewport, picture, Some(map));
                 for yaw in [0.0, 0.1, 0.5, std::f32::consts::FRAC_PI_4, 1.2, std::f32::consts::FRAC_PI_2, 2.5, std::f32::consts::PI, -0.7] {
                     camera.yaw = yaw;
                     // From the farthest out to three times as close, in fine steps (each wheel
                     // notch is 15%, but eased views and turns land anywhere between).
                     for step in 0..4000 {
                         camera.zoom = limit * (1.0 + step as f32 * 0.0005);
+                        let reach = Reach::of(&camera, picture);
+                        let (low, high) = view_bounds(reach, map);
+                        assert!(low.cmple(high + 0.01).all(), "held between {low} and {high} on a map of {map} in a {w}x{h} window");
                         for focus in [Vec2::ZERO, map * 0.5, map, Vec2::new(map.x * 0.3, map.y * 0.9)] {
                             camera.focus = Vec3::new(focus.x, 0.0, focus.y);
-                            hold_view(&mut camera, map, false, Vec2::ZERO);
-                            let (m, f) = (view_margins(&camera, map), Vec2::new(camera.focus.x, camera.focus.z));
-                            assert!(m.x <= map.x * 0.5 && m.y <= map.y * 0.5, "margins {m} on a map of {map} in a {w}x{h} window");
+                            hold_view(&mut camera, map, reach, false, Vec2::ZERO);
+                            let f = Vec2::new(camera.focus.x, camera.focus.z);
                             assert!(f.x >= 0.0 && f.x <= map.x && f.y >= 0.0 && f.y <= map.y, "focus {f} off a map of {map}");
+                            let from = (focus, camera.zoom * 1.15);
+                            let glide = draw_in(&mut camera, map, reach, limit, from, Vec2::ZERO);
+                            let f = Vec2::new(camera.focus.x, camera.focus.z) + glide;
+                            assert!(f.is_finite() && f.cmpge(Vec2::splat(-0.01)).all() && f.cmple(map + 0.01).all(), "drawn in to {f}, off a map of {map}");
                             checked += 1;
                         }
                     }

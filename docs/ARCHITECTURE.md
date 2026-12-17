@@ -919,16 +919,22 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   plane of its own (`Camera::near`) for an eye low over the ground; the view's bounds take in
   what stands and flies round an eye that looks up (staged scenes' free camera). The player's
   camera in a battle (`State::players_view`: not a staged scene's, a film's, the highlights' or
-  photo mode's) zooms out only until the whole map is in view (`zoom_out_limit`; on the largest
-  maps 0.08 pixels a unit on a window 1,080 high, scaled with the window's height, so every
-  screen takes in as much). Zooming out over more than half the map in a direction draws its
-  focus away from that direction's edges, to the middle once the view takes in all of it
-  (`view_margins`: the view's extent at the focus turned with the yaw, not foreshortened by the
-  pitch), so the map fills the view rather than the dark beyond it. Where the player puts the
-  view (`Game::view_placed`: scrolled, looked at on the minimap, zoomed in on, a bookmark) it
-  stays, the edges and corners included, until the next zoom out glides it back in
-  (`hold_view`); the game's own moves (a jump to a unit or an alert, a unit followed, the action
-  camera, the result's glide) keep to those margins.
+  photo mode's) zooms out only until the whole map is in view (`zoom_out_limit`: its width across
+  the part of the window the battle shows in, `State::battle_picture`, its height down the window;
+  on the largest maps 0.08 pixels a unit on a window 1,080 high, scaled with the window's height,
+  so every screen takes in as much). Where the player puts the view (`Game::place_view`: scrolled, looked
+  at on the minimap, zoomed in on, a bookmark) it stays, the edges and corners included. Zooming
+  out draws it in over the map evenly, a notch of the wheel like the next whatever the map's size
+  (`draw_in`): how far the battle's picture reaches over the ground from the focus (`Reach`: the
+  perspective, the interface's bars and the yaw counted, the pitch as TA's where it is lower)
+  says when an edge of the map comes into view, and from then on that edge stays where it is on
+  the screen; dark beyond it that was in view already goes in step with the way left to the
+  farthest zoom, and that part is glided (`Game::view_glide`, `glide_on`). So all the way out
+  the whole map is in the middle of the picture, and fills it rather than the dark beyond it.
+  The game's own moves (a jump to a unit or an alert, a unit followed, the action camera, the
+  result's glide) keep to `view_bounds`: anywhere on the map while the picture takes in less than
+  half of it, its middle once it takes in all of it, evenly between (`hold_view`, which eases
+  them in as they close).
 * **Pass order**: (ray tracing: acceleration structures) →
   (the relief's shadows, when the light moved or heights changed) → (ray tracing: depth prepass, trace and blur) → shadow map → (ray tracing) the 3D features' shadow map → (perspective) cloud shadow map and contact occlusion map
   around the view → particle simulation (compute) → (perspective, water in view) the

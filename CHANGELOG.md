@@ -57,8 +57,13 @@
   where a click or a drag on the minimap puts it. Zoomed out over much of the map it was held to
   the middle: panning towards an edge stopped short of it, the top of the map could lie behind the
   top bar for good, zooming in on a corner slid away from the pointer, and a look on the minimap
-  sprang back as soon as the button was let go. Zooming out still draws the view in, so that all
-  the way out the whole map is in the middle of the screen.
+  sprang back as soon as the button was let go.
+- Zooming out draws the view in over the map evenly, a notch of the wheel like the next. It had
+  stayed where it was for the first notches and then swung nearly all the way to the map's middle
+  in three of them, up to a fifth of the screen at a time: on a small map, just as one zoomed out
+  of a corner to look round. An edge of the map that comes into view now stays where it is on the
+  screen, and all the way out the whole map is in the middle of the picture, its top no longer
+  behind the top bar.
 - Supreme Commander: Forged Alliance's Fatboy fires only the guns that face its target (converter
   version 26: UPDATE on the Mods page). All four of its guns fired at anything, the two on the far
   side shooting across its own hull, and its shells burst on the unit on its bay; on dry land its
