@@ -136,12 +136,18 @@ pub fn fitted_galley(ui: &Ui, text: impl Fn(f32) -> RichText, size: f32, width: 
     if full.size().x <= width {
         return full;
     }
-    let scaled = (size * width / full.size().x - 0.25).max(size * min_scale);
-    let smaller = galley(ui, text(scaled));
-    if smaller.size().x <= width {
-        return smaller;
+    // (By its measure again while it is too wide still: the space between spaced letters does not
+    // shrink with them.)
+    let (least, mut size, mut wide) = (size * min_scale, size, full.size().x);
+    while size > least {
+        size = (size * width / wide - 0.25).max(least);
+        let smaller = galley(ui, text(size));
+        wide = smaller.size().x;
+        if wide <= width {
+            return smaller;
+        }
     }
-    WidgetText::from(text(scaled)).into_galley(ui, Some(TextWrapMode::Truncate), width, TextStyle::Body)
+    WidgetText::from(text(size)).into_galley(ui, Some(TextWrapMode::Truncate), width, TextStyle::Body)
 }
 
 /// A display-font title, lettered as TA's are, that shrinks (to at most 60% of `size`) to
@@ -1748,6 +1754,29 @@ mod tests {
                 assert_eq!(lamps > 0, selected && !narrow, "narrow {narrow}, selected {selected}: {lamps} circles");
             }
         }
+    }
+
+    /// The space between spaced letters stays as they shrink, so such a label comes out wider than
+    /// its size says: it is shrunk on till it fits whole, as large as it can be, and cut short
+    /// only where its least size is too wide.
+    #[test]
+    fn a_spaced_label_shrinks_till_it_fits_before_it_is_cut() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let label = |size: f32| RichText::new("SCHLACHTEN BEENDET").font(strong(size)).extra_letter_spacing(4.0);
+            let wide = |size: f32| galley(ui, label(size)).size().x;
+            for size in [12.0_f32, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0] {
+                let room = wide(size) + 0.1;
+                let fitted = fitted_galley(ui, label, 20.0, room, 0.6);
+                assert!(!fitted.elided && fitted.size().x <= room, "whole where it fits at {size}: {:?} of {room}", fitted.size());
+                assert!(fitted.size().x >= wide((size - 1.0).max(12.0)), "no smaller than it must be where it fits at {size}: {:?} of {room}", fitted.size());
+            }
+            let room = wide(12.0) - 5.0;
+            let cut = fitted_galley(ui, label, 20.0, room, 0.6);
+            assert!(cut.elided && cut.size().x <= room + 0.5 && cut.size().y <= galley(ui, label(12.0)).size().y, "cut short at its least size: {:?} of {room}", cut.size());
+        })
+        .drop_without_applying_deltas();
     }
 
     /// Each fact of a line keeps its words together; the sentence among them wraps as it will;

@@ -100,6 +100,10 @@
 - On a Mac, opening or closing the companion screen no longer leaves the battle display black.
   It keeps to its display when that changes resolution, leaves the menu bar clear while the
   battle is in a window, and begins its page below a MacBook's camera housing.
+- Long words on small plates and buttons shrink until they fit before they are cut short with "…",
+  in the menus and the launcher alike. The space between their letters kept its width as they
+  shrank, so some were cut though a smaller size would have done, mostly on Linux and macOS, whose
+  lettering is a little wider.
 - The launcher's card for a new version shows the release's summary as words: it began with
   the release's name between asterisks, as its notes mark it bold. Its progress rail runs the
   width of the card, with the cross that cancels the download level with the rail rather than
