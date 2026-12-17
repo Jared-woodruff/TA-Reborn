@@ -30,6 +30,9 @@ pub(crate) enum Way {
 /// A lift under way.
 #[derive(Clone, Debug)]
 pub(crate) struct Lift {
+    pub kind: LiftKind,
+    /// The zone the drop was aimed at (TA42AI engineer/combat drops).
+    pub zone: Option<usize>,
     /// What the landing goes for.
     pub target: FxVec3,
     /// Where passengers of a movement class are set down by transports going a way (none
@@ -48,6 +51,15 @@ pub(crate) struct Lift {
     pub wave: Vec<UnitId>,
     pub wave_since: u64,
     pub launched: bool,
+}
+
+/// What a lift is for. Legacy personas use `Stranded`; TA42AI personas add engineer and
+/// vulnerable-zone combat drops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiftKind {
+    Stranded,
+    CombatDrop,
+    EngineerDrop,
 }
 
 /// A passenger promised to a transport.
@@ -92,9 +104,135 @@ impl SkirmishAi {
         let factories: Vec<usize> = s.factories.iter().map(|f| f.type_id).collect();
         let land_locked = factories.iter().any(|&f| matches!(self.info[f].kind, Locomotion::Ground | Locomotion::Hover) && !self.factory_reaches(sim, f));
         if stranded == 0 && !land_locked {
+            if self.ta42ai.ta42ai && s.minutes >= 7 {
+                let engineers = s.builders.iter().filter(|b| !self.info[b.type_id].commander && self.constructor(b.type_id) && b.orders.is_empty()).count();
+                let engineer_target = engineers > 0
+                    && self.zones.zones().iter().any(|z| {
+                        z.kind == Locomotion::Ground
+                            && z.enemy_threat() == 0
+                            && z.own_building_value == 0
+                            && z.deposits.iter().any(|&i| self.deposits.get(i).is_some_and(|d| d.owner.is_none()))
+                    });
+                let combat_target = s.army.len() >= 6
+                    && s.army.iter().any(|u| self.info[u.type_id].artillery)
+                    && self.zones.zones().iter().any(|z| z.enemy_value > 0 || z.enemy_visible.iter().any(|&v| v > 0));
+                if engineer_target || combat_target {
+                    return 2.min(self.p.transports);
+                }
+            }
             return 0;
         }
         (2 + stranded / 2).min(self.p.transports)
+    }
+
+    /// Unclaimed extracts in a zone (richest first), for an engineer drop.
+    fn ta42ai_unclaimed(&self, s: &Survey, zone: &zones::Zone) -> Vec<(i64, FxVec3)> {
+        let mut out: Vec<(i64, FxVec3)> = zone
+            .deposits
+            .iter()
+            .filter_map(|&i| {
+                let d = self.deposits.get(i)?;
+                (d.owner.is_none() && d.avoid_until <= s.now).then_some((d.metal.max(1), d.pos))
+            })
+            .collect();
+        out.sort_unstable_by_key(|&(metal, p)| (Reverse(metal), p.x.0, p.z.0));
+        out
+    }
+
+    /// TA42AI engineer drop: a land zone with unclaimed extracts, no own building yet, no known
+    /// enemy threat, and no recent drop; the richest unclaimed deposit is the drop target.
+    pub(crate) fn ta42ai_engineer_drop_target(&self, sim: &Sim, s: &Survey, spec: &MoveSpec, way: &Way, pad: FxVec3) -> Option<(usize, FxVec3, FxVec3)> {
+        let home = self.zones.zone_for_kind(self.base, Locomotion::Ground);
+        let mut best: Option<(i64, usize, FxVec3, FxVec3)> = None;
+        for (zi, z) in self.zones.zones().iter().enumerate() {
+            if z.kind != Locomotion::Ground || z.enemy_threat() > 0 || z.own_building_value > 0 {
+                continue;
+            }
+            if self.transport_drops.iter().any(|&(zone, until)| zone == zi && s.now < until) {
+                continue;
+            }
+            let unclaimed = self.ta42ai_unclaimed(s, z);
+            let Some(&(metal, target)) = unclaimed.first() else { continue };
+            let same = home.is_some_and(|h| self.zones.same_component(h, zi));
+            if same && dist(pad, target) < 900 {
+                continue;
+            }
+            let Some(lz) = self.landing_zone(sim, target, spec, pad, way, LANDING_DISTANCE) else { continue };
+            let score = (unclaimed.len() as i64) * 300 + metal + if same { 0 } else { 2_000 } - dist(pad, target) / 4;
+            if best.is_none_or(|(bs, _, _, _)| score > bs) {
+                best = Some((score, zi, target, lz));
+            }
+        }
+        best.map(|(_, zi, target, lz)| (zi, target, lz))
+    }
+
+    /// TA42AI combat drop: the weakest valuable enemy land zone (building or enemy-held deposit)
+    /// that a force of `strength` can take, with a landing zone clear of AA.
+    pub(crate) fn ta42ai_combat_drop_target(&self, sim: &Sim, spec: &MoveSpec, way: &Way, pad: FxVec3, strength: i64) -> Option<(usize, FxVec3, FxVec3)> {
+        let sites = if *way == Way::Air { self.aa_sites() } else { Vec::new() };
+        let mut cands: Vec<(i64, u32, usize, FxVec3)> = Vec::new();
+        let visible = |z: &zones::Zone| z.enemy_visible.iter().fold(0i64, |a, &v| a.saturating_add(v));
+        for &(id, p, t, _) in &self.enemy_buildings {
+            if !self.info[t].land || self.cleared.iter().any(|(c, _)| c.within_xz(p, fx(300))) {
+                continue;
+            }
+            let Some(zi) = self.zones.zone_at(p) else { continue };
+            let Some(z) = self.zones.zone(zi) else { continue };
+            if z.kind != Locomotion::Ground || visible(z) * 2 > strength.max(1) * 3 {
+                continue;
+            }
+            let defence = self.defence_at(p);
+            if defence * 3 > strength * 2 {
+                continue;
+            }
+            let value = self.target_value(t) + zones::attack_value(z) / 4;
+            let score = dist(pad, p) / 2 + defence * 2 + self.aa_cover(&sites, p) * 2 - value;
+            cands.push((score, id.slot, zi, p));
+        }
+        for (i, d) in self.deposits.iter().enumerate() {
+            if !d.owner.is_some_and(|o| sim.is_enemy(self.player, o)) {
+                continue;
+            }
+            let Some(zi) = self.zones.zone_at(d.pos) else { continue };
+            let Some(z) = self.zones.zone(zi) else { continue };
+            if z.kind != Locomotion::Ground || visible(z) * 2 > strength.max(1) * 3 {
+                continue;
+            }
+            let defence = self.defence_at(d.pos);
+            if defence * 3 > strength * 2 {
+                continue;
+            }
+            let score = dist(pad, d.pos) / 2 + defence * 2 + self.aa_cover(&sites, d.pos) * 2 - d.metal / 4 - zones::attack_value(z) / 6 - 500;
+            cands.push((score, 1_000_000 + i as u32, zi, d.pos));
+        }
+        cands.sort_unstable_by_key(|&(score, slot, _, _)| (score, slot));
+        for (_, _, zi, p) in cands.into_iter().take(6) {
+            if let Some(lz) = self.landing_zone(sim, p, spec, pad, way, LANDING_DISTANCE) {
+                return Some((zi, p, lz));
+            }
+        }
+        None
+    }
+
+    /// Nearest ground a damaged air transport can set its cargo down on, preferring a spot
+    /// with less anti-aircraft cover.
+    pub(crate) fn ta42ai_emergency_landing(&self, sim: &Sim, t: &Unit, spec: &MoveSpec) -> Option<FxVec3> {
+        let sites = self.aa_sites();
+        let mut best: Option<(i64, FxVec3)> = None;
+        for r in [120, 220, 340, 480, 660, 860, 1100, 1400] {
+            for k in 0..16 {
+                let p = Self::clamp_to_map(sim, t.pos + heading_vector(k * 4096).scale(fx(r)));
+                let a = World::pos_to_anchor(p, spec.footprint);
+                if sim.world.component(spec, a) == 0 || !sim.world.passable(spec, a, None) {
+                    continue;
+                }
+                let score = self.aa_cover(&sites, p) * 3 + self.defence_at(p) + r;
+                if best.is_none_or(|(bs, _)| score < bs) {
+                    best = Some((score, p));
+                }
+            }
+        }
+        best.map(|(_, p)| p)
     }
 
     /// Room a transport type offers (air transports carry one unit at a time).
@@ -109,6 +247,9 @@ impl SkirmishAi {
     pub(crate) fn pick_transport(&self, sim: &Sim, s: &Survey, opts: &[usize]) -> Option<usize> {
         // What needs carrying: our stranded units, else what our land factories make.
         let mut cargo: Vec<usize> = s.army.iter().filter(|u| self.stranded(u)).map(|u| u.type_id).collect();
+        if self.ta42ai.ta42ai {
+            cargo.extend(s.builders.iter().filter(|b| !self.info[b.type_id].commander && self.constructor(b.type_id)).map(|b| b.type_id));
+        }
         if cargo.is_empty() {
             cargo = s.factories.iter().flat_map(|f| sim.unit_type(f).ai_build_options.iter().copied()).filter(|&o| self.info[o].role == Role::Combat && !self.crosses[o]).collect();
         }
@@ -307,6 +448,7 @@ impl SkirmishAi {
     pub(crate) fn run_transports(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
+        self.transport_drops.retain(|&(_, until)| now < until);
         self.landed.retain(|&id| sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
         if s.transports.is_empty() && self.riders.is_empty() && self.landed.is_empty() {
             if self.lift.take().is_some() {
@@ -321,6 +463,30 @@ impl SkirmishAi {
         self.prepare_reaches(sim, &surface);
         let ways: Vec<(UnitId, Way)> = transports.iter().map(|t| (t.id, self.way(sim, t))).collect();
         let way_of = |id: UnitId| ways.iter().find(|w| w.0 == id).map_or(Way::Air, |w| w.1);
+
+        // TA42AI emergency drops: a damaged or hit air transport with cargo sets it down at the
+        // nearest safe ground rather than flying on to the target.
+        if self.ta42ai.ta42ai {
+            let sites = self.aa_sites();
+            for t in &transports {
+                if way_of(t.id) != Way::Air || t.cargo.is_empty() || t.orders.iter().any(|o| matches!(o, Order::Unload(_))) {
+                    continue;
+                }
+                let Some(spec) = t.cargo.first().and_then(|&c| sim.unit(c)).and_then(|c| self.info[c.type_id].spec) else { continue };
+                let max = t.max_health(sim.unit_type(t));
+                if max <= Fx::ZERO {
+                    continue;
+                }
+                let hurt = t.health * 100i64 < max * 35i64;
+                let hit = self.alerts.iter().any(|(p, at)| now < *at + 5 * SECOND && p.within_xz(t.pos, fx(300)));
+                let near_aa = self.aa_cover(&sites, t.pos) > 0 && t.health * 100i64 < max * 60i64;
+                if (hurt || hit || near_aa) && let Some(at) = self.ta42ai_emergency_landing(sim, t, &spec) {
+                    log::debug!("{} min: P{me} transport emergency drop at ({}, {})", s.minutes, at.x.to_int(), at.z.to_int());
+                    out.push(Command::Order { player: me, units: vec![t.id], order: Order::Unload(at), queue: false });
+                    out.push(Command::Order { player: me, units: vec![t.id], order: Order::Move(self.transport_home(sim, t)), queue: true });
+                }
+            }
+        }
 
         // 1. Passengers: aboard, set down (over there, or back home when a landing failed),
         // or no longer awaited.
@@ -381,11 +547,18 @@ impl SkirmishAi {
             lift.delivered += set_down.len() as u32;
         }
         if !set_down.is_empty() {
-            let target = self.lift.as_ref().map(|l| l.target);
+            let lift = self.lift.as_ref().map(|l| (l.target, l.kind, l.zone));
             log::debug!("{} min: P{me} lift sets {} units down", s.minutes, set_down.len());
             self.landed.extend(&set_down);
-            if let Some(target) = target {
+            if let Some((target, kind, zone)) = lift {
+                if kind == LiftKind::EngineerDrop {
+                    log::debug!("{} min: P{me} engineer drop delivered", s.minutes);
+                    if let Some(zone) = zone {
+                        self.transport_drops.push((zone, now + 2 * MINUTE));
+                    }
+                } else {
                 out.push(Command::Order { player: me, units: set_down, order: Order::Fight(target), queue: false });
+                }
             }
         }
 
@@ -402,21 +575,83 @@ impl SkirmishAi {
             Some(id) == ai.ground_scout || Some(id) == ai.scout || ai.riders.iter().any(|r| r.unit == id) || ai.landed.contains(&id) || ai.attacking.contains(&id) || ai.defending.iter().any(|d| d.0 == id) || ai.repairing.iter().any(|r| r.0 == id)
         };
         let carriable = |u: &Unit| transports.iter().any(|t| sim.unit_type(t).can_carry(sim.unit_type(u)) && self.can_pick_up(&way_of(t.id), u.pos));
-        let mut waiting: Vec<&Unit> = s
+        let mut stranded_waiting: Vec<&Unit> = s
             .army
             .iter()
             .copied()
             .filter(|u| self.stranded(u) && !taken(u.id, self) && u.carried_by.is_none() && matches!(u.orders.front(), None | Some(Order::Move(_))) && carriable(u))
             .collect();
-        waiting.sort_by_key(|u| (Reverse(self.info[u.type_id].cost), u.id.slot));
+        stranded_waiting.sort_by_key(|u| (Reverse(self.info[u.type_id].cost), u.id.slot));
+        let mut engineer_waiting: Vec<&Unit> = if self.ta42ai.ta42ai {
+            s.builders
+                .iter()
+                .copied()
+                .filter(|u| !self.info[u.type_id].commander && self.constructor(u.type_id) && !taken(u.id, self) && u.carried_by.is_none() && u.orders.is_empty() && u.pos.within_xz(self.base, fx(2500)) && carriable(u))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        engineer_waiting.sort_by_key(|u| (Reverse(self.info[u.type_id].tech), Reverse(self.info[u.type_id].cost), u.id.slot));
+        let mut combat_waiting: Vec<&Unit> = if self.ta42ai.ta42ai {
+            s.army
+                .iter()
+                .copied()
+                .filter(|u| {
+                    matches!(self.info[u.type_id].role, Role::Combat | Role::AntiAirUnit)
+                        && !taken(u.id, self)
+                        && u.carried_by.is_none()
+                        && matches!(u.orders.front(), None | Some(Order::Move(_)))
+                        && (self.stranded(u) || u.pos.within_xz(self.base, fx(1800)))
+                        && carriable(u)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        combat_waiting.sort_by_key(|u| {
+            let i = &self.info[u.type_id];
+            (Reverse(if i.artillery { 1i64 } else { 0 }), Reverse(i.cost), u.id.slot)
+        });
         let idle: Vec<&Unit> = transports.iter().copied().filter(|t| t.orders.is_empty() && t.cargo.is_empty() && !self.riders.iter().any(|r| r.transport == t.id)).collect();
         let room = |ts: &[&Unit]| ts.iter().map(|t| self.room(t.type_id)).sum::<usize>();
         let (idle_room, all_room) = (room(&idle), room(&transports));
         // Air transports lead (they go anywhere), else the first surface one ready.
         let lead = idle.iter().map(|t| way_of(t.id)).find(|w| *w == Way::Air).or_else(|| idle.first().map(|t| way_of(t.id)));
+
+        // TA42AI engineer/combat drops are chosen before the legacy stranded lift when no lift is
+        // active. Engineer drops get priority: they open new extractor zones for the army.
+        let mut pending: Option<(LiftKind, usize, FxVec3, FxVec3, MoveSpec, Way)> = None;
+        if self.lift.is_none() && self.ta42ai.ta42ai && !s.ceasefire && now >= self.last_lift + LIFT_COOLDOWN {
+            if let Some(way) = lead {
+                if !engineer_waiting.is_empty()
+                    && idle_room >= 1
+                    && let Some(sp) = engineer_waiting.first().and_then(|u| self.info[u.type_id].spec)
+                    && let Some((zone, target, lz)) = self.ta42ai_engineer_drop_target(sim, s, &sp, &way, pad)
+                {
+                    pending = Some((LiftKind::EngineerDrop, zone, target, lz, sp, way));
+                }
+                if pending.is_none() && !combat_waiting.is_empty() && idle_room >= 1 && let Some(sp) = combat_waiting.first().and_then(|u| self.info[u.type_id].spec) {
+                    let strength: i64 = combat_waiting.iter().take(idle_room.max(1)).map(|u| self.info[u.type_id].cost).sum();
+                    if let Some((zone, target, lz)) = self.ta42ai_combat_drop_target(sim, &sp, &way, pad, strength) {
+                        pending = Some((LiftKind::CombatDrop, zone, target, lz, sp, way));
+                    }
+                }
+            }
+        }
+        let lift_kind = self.lift.as_ref().map(|l| l.kind).or_else(|| pending.as_ref().map(|p| p.0));
+        let mut waiting: Vec<&Unit> = match lift_kind {
+            Some(LiftKind::EngineerDrop) => std::mem::take(&mut engineer_waiting),
+            Some(LiftKind::CombatDrop) => std::mem::take(&mut combat_waiting),
+            _ => std::mem::take(&mut stranded_waiting),
+        };
         let spec = waiting.first().and_then(|u| self.info[u.type_id].spec);
-        let min = if self.difficulty == Difficulty::Easy { 2 } else { 3 };
-        if let Some((target, since, losses, delivered, air)) = self.lift.as_ref().map(|l| (l.target, l.since, l.losses, l.delivered, l.air)) {
+        let legacy_min = if self.difficulty == Difficulty::Easy { 2 } else { 3 };
+        let min = match lift_kind {
+            Some(LiftKind::EngineerDrop) => 1,
+            Some(LiftKind::CombatDrop) => 2,
+            _ => legacy_min,
+        };
+        if let Some((target, since, losses, delivered, air, kind, zone)) = self.lift.as_ref().map(|l| (l.target, l.since, l.losses, l.delivered, l.air, l.kind, l.zone)) {
             let aborted = losses >= LIFT_LOSSES && delivered < losses * 2;
             let finished = waiting.is_empty() && self.riders.is_empty();
             if aborted || finished || now > since + 8 * MINUTE {
@@ -430,18 +665,46 @@ impl SkirmishAi {
                 }
                 self.lift = None;
                 self.last_lift = now;
-            } else if (now / THINK_TICKS) % 10 == me as u64 % 10 && !self.target_standing(sim, target) {
+            } else if (now / THINK_TICKS) % 10 == me as u64 % 10 && !self.target_standing(sim, target, kind, zone) {
                 // Target taken: land the next ones near where the landed units fight on.
                 let near = self.landed_centre(sim).unwrap_or(target);
-                let strength: i64 = self.landed.iter().filter_map(|&id| sim.unit(id)).map(|u| self.info[u.type_id].cost).sum::<i64>() + waiting.iter().take(idle_room.max(1)).map(|u| self.info[u.type_id].cost).sum::<i64>();
+                let strength: i64 = self.landed.iter().filter_map(|&id| sim.unit(id)).filter(|u| self.info[u.type_id].role != Role::Builder).map(|u| self.info[u.type_id].cost).sum::<i64>()
+                    + waiting.iter().take(idle_room.max(1)).map(|u| self.info[u.type_id].cost).sum::<i64>();
                 let way = lead.unwrap_or(if air { Way::Air } else { transports.first().map_or(Way::Air, |t| way_of(t.id)) });
-                if let Some(sp) = spec && let Some((target, lz, _)) = self.lift_target(sim, &sp, near, pad, strength, self.dominant(s), &way) {
+                let retarget = match kind {
+                    LiftKind::Stranded => spec.and_then(|sp| self.lift_target(sim, &sp, near, pad, strength, self.dominant(s), &way).map(|(t, lz, _)| (None, t, lz, sp))),
+                    LiftKind::CombatDrop => spec.and_then(|sp| self.ta42ai_combat_drop_target(sim, &sp, &way, pad, strength).map(|(z, t, lz)| (Some(z), t, lz, sp))),
+                    LiftKind::EngineerDrop => spec.and_then(|sp| self.ta42ai_engineer_drop_target(sim, s, &sp, &way, pad).map(|(z, t, lz)| (Some(z), t, lz, sp))),
+                };
+                if let Some((new_zone, target, lz, sp)) = retarget {
                     log::debug!("{} min: P{me} lift retargets ({}, {})", s.minutes, target.x.to_int(), target.z.to_int());
                     if let Some(l) = self.lift.as_mut() {
                         l.target = target;
+                        l.zone = new_zone.or(l.zone);
                         l.zones = vec![(sp, way, Some(lz))];
                     }
+                } else if kind != LiftKind::Stranded {
+                    self.lift = None;
+                    self.last_lift = now;
                 }
+            }
+        } else if let Some((kind, zone, target, lz, sp, way)) = pending {
+            if idle_room >= min && waiting.len() >= min {
+                log::debug!("{} min: P{me} {} drop of {} transports ({} waiting) for ({}, {}), landing at ({}, {})", s.minutes, if kind == LiftKind::EngineerDrop { "engineer" } else { "combat" }, idle.len(), waiting.len(), target.x.to_int(), target.z.to_int(), lz.x.to_int(), lz.z.to_int());
+                self.lift = Some(Lift {
+                    kind,
+                    zone: Some(zone),
+                    target,
+                    zones: vec![(sp, way, Some(lz))],
+                    since: now,
+                    air: way == Way::Air,
+                    flown: Vec::new(),
+                    losses: 0,
+                    delivered: 0,
+                    wave: Vec::new(),
+                    wave_since: now,
+                    launched: false,
+                });
             }
         } else if let (Some(sp), Some(way)) = (spec, lead) {
             // Most of the transport room wanted, and passengers for it.
@@ -468,6 +731,8 @@ impl SkirmishAi {
                     Some((target, lz, _)) => {
                         log::debug!("{} min: P{me} lift of {} transports ({} waiting) for ({}, {}), landing at ({}, {})", s.minutes, idle.len(), waiting.len(), target.x.to_int(), target.z.to_int(), lz.x.to_int(), lz.z.to_int());
                         self.lift = Some(Lift {
+                            kind: LiftKind::Stranded,
+                            zone: None,
                             target,
                             zones: vec![(sp, way, Some(lz))],
                             since: now,
@@ -623,13 +888,35 @@ impl SkirmishAi {
 
     /// Whether an enemy building still stands near a lift's target (or it is an enemy start
     /// nobody has found empty yet).
-    fn target_standing(&self, _sim: &Sim, target: FxVec3) -> bool {
+    fn target_standing(&self, sim: &Sim, target: FxVec3, kind: LiftKind, zone: Option<usize>) -> bool {
+        if let Some(zi) = zone && let Some(z) = self.zones.zone(zi) {
+            match kind {
+                LiftKind::EngineerDrop => {
+                    return z.deposits.iter().any(|&i| self.deposits.get(i).is_some_and(|d| d.owner.is_none()));
+                }
+                LiftKind::CombatDrop => {
+                    if z.enemy_value > 0
+                        || z.enemy_visible.iter().any(|&v| v > 0)
+                        || self.deposits.iter().any(|d| d.owner.is_some_and(|o| sim.is_enemy(self.player, o)) && d.pos.within_xz(target, fx(64)))
+                    {
+                        return true;
+                    }
+                }
+                LiftKind::Stranded => {}
+            }
+        }
         self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(target, fx(250)))
             || self.enemy_bases.iter().any(|b| b.within_xz(target, fx(64))) && !self.cleared.iter().any(|(c, _)| c.within_xz(target, fx(300)))
     }
 
     fn landed_centre(&self, sim: &Sim) -> Option<FxVec3> {
-        let group: Vec<FxVec3> = self.landed.iter().filter_map(|&id| sim.unit(id)).map(|u| u.pos).collect();
+        let group: Vec<FxVec3> = self
+            .landed
+            .iter()
+            .filter_map(|&id| sim.unit(id))
+            .filter(|u| self.info[u.type_id].role != Role::Builder)
+            .map(|u| u.pos)
+            .collect();
         let n = group.len() as i64;
         (n > 0).then(|| {
             let sum = group.iter().fold(FxVec3::ZERO, |a, &p| a + p);
@@ -641,7 +928,12 @@ impl SkirmishAi {
     /// from where they stand (what ends the game when we are far stronger).
     fn push_landed(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
-        let group: Vec<&Unit> = self.landed.iter().filter_map(|&id| sim.unit(id)).collect();
+        let group: Vec<&Unit> = self
+            .landed
+            .iter()
+            .filter_map(|&id| sim.unit(id))
+            .filter(|u| self.info[u.type_id].role != Role::Builder)
+            .collect();
         let idle: Vec<&Unit> = group.iter().copied().filter(|u| u.orders.is_empty()).collect();
         let Some(&probe) = idle.first() else { return };
         let Some(centre) = self.landed_centre(sim) else { return };

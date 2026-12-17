@@ -67,7 +67,7 @@ impl SkirmishAi {
 
     /// How many minutes of our income an experimental may cost (`experimental_budget`).
     fn experimental_minutes(&self) -> i64 {
-        match self.persona {
+        match self.persona.base() {
             Persona::Tech => 10,
             Persona::Rush => 6,
             _ => 8,
@@ -170,7 +170,7 @@ impl SkirmishAi {
                 due.push((s.long_guns, 0, Project::LongGun));
             }
         }
-        let liking: [Project; 4] = match self.persona {
+        let liking: [Project; 4] = match self.persona.base() {
             Persona::Turtle => [Project::HeavyTower, Project::LongGun, Project::Tactical, Project::Silo],
             Persona::Tech => [Project::Silo, Project::Tactical, Project::LongGun, Project::HeavyTower],
             Persona::Rush => [Project::HeavyTower, Project::Tactical, Project::Silo, Project::LongGun],
@@ -413,7 +413,7 @@ impl SkirmishAi {
             Difficulty::Easy => 1,
             Difficulty::Normal => 3 + extra,
             Difficulty::Hard => 4 + extra,
-        } + (self.persona == Persona::Tech) as usize;
+        } + (self.persona.base() == Persona::Tech) as usize;
         let here = at_it(b);
         if hands >= wanted && !here || !self.unit_reaches(sim, b, at) {
             return None;

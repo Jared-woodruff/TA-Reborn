@@ -84,6 +84,21 @@
   of a corner to look round. An edge of the map that comes into view now stays where it is on the
   screen, and all the way out the whole map is in the middle of the picture, its top no longer
   behind the top bar.
+- The Naval computer player takes to the sea from an inland start. It looked for a shipyard site
+  only a fixed distance from home, and on maps whose starts sit more than eighty cells from the
+  nearest water it gave up and never built a fleet. It now searches as far as an eighth of the
+  map's diagonal and takes the yard wherever its builders can put one up: what the sea reaches
+  shapes the fleet's orders, not whether the yard goes up. Where the sea reaches no enemy the
+  yard still goes up for a persona at home at sea, its fleet waiting off it for something to
+  hunt; the other computer players build yards only where warships can get within gun range of
+  an enemy base, as before.
+- The Naval computer player gets its second shipyard up sooner. A land factory already under
+  construction held the yard task back, so where a factory was nearly always building — as on
+  Shore to Shore — the persona at home at sea waited on that factory before each new yard and the
+  second yard arrived late. It now raises the yard while a factory is still going up, the navy
+  being its whole point, while the metal it must bank and the cap on its yards still keep the
+  building in check, so it leans on yards without abandoning the rest of its economy. The other
+  computer players are unchanged: a pending factory still holds their yard back.
 - Supreme Commander: Forged Alliance's Fatboy fires only the guns that face its target (converter
   version 26: UPDATE on the Mods page). All four of its guns fired at anything, the two on the far
   side shooting across its own hull, and its shells burst on the unit on its bay; on dry land its

@@ -26,9 +26,20 @@ impl log::Log for PrintLog {
     fn flush(&self) {}
 }
 
+#[derive(Clone, Copy, Default)]
+struct LiftReport {
+    set_down: [[u32; 2]; 2],
+    builders: [[u32; 2]; 2],
+    combat: [[u32; 2]; 2],
+}
+
 /// Units set down by transports of each kind (air, surface) per player, over `minutes`
 /// of two Normal AIs on `map` from random `seed`; `forbid` lists unit types not allowed.
 fn lifts(map_name: &str, minutes: u64, seed: u64, forbid: &(dyn Fn(&ta_sim::UnitType) -> bool + Sync)) -> Option<[[u32; 2]; 2]> {
+    lifts_with(map_name, minutes, seed, forbid, ta_ai::Persona::Balanced).map(|r| r.set_down)
+}
+
+fn lifts_with(map_name: &str, minutes: u64, seed: u64, forbid: &(dyn Fn(&ta_sim::UnitType) -> bool + Sync), persona: ta_ai::Persona) -> Option<LiftReport> {
     if std::env::var("TA_TEST_LOG").is_ok() && log::set_logger(&PrintLog).is_ok() {
         log::set_max_level(log::LevelFilter::Debug);
     }
@@ -48,8 +59,8 @@ fn lifts(map_name: &str, minutes: u64, seed: u64, forbid: &(dyn Fn(&ta_sim::Unit
     for (i, p) in players.iter().enumerate() {
         sim.spawn_unit(types.id(["ARMCOM", "CORCOM"][i]).unwrap(), i as u8, p.start, 0, true);
     }
-    let mut ais: Vec<SkirmishAi> = (0..2).map(|i| SkirmishAi::new(i as u8, &sim, Difficulty::Normal)).collect();
-    let mut set_down = [[0u32; 2]; 2];
+    let mut ais: Vec<SkirmishAi> = (0..2).map(|i| SkirmishAi::with_persona(i as u8, &sim, Difficulty::Normal, persona)).collect();
+    let mut report = LiftReport::default();
     for _ in 0..30 * 60 * minutes {
         let mut commands = Vec::new();
         for ai in &mut ais {
@@ -57,14 +68,33 @@ fn lifts(map_name: &str, minutes: u64, seed: u64, forbid: &(dyn Fn(&ta_sim::Unit
         }
         sim.step(&commands);
         for e in sim.take_events() {
-            if let SimEvent::UnitUnloaded { transport, .. } = e && let Some(t) = sim.unit(transport) {
+            if let SimEvent::UnitUnloaded { transport, unit } = e && let Some(t) = sim.unit(transport) {
                 let air = sim.unit_type(t).locomotion == Locomotion::Air;
-                set_down[t.owner as usize][(!air) as usize] += 1;
+                let kind = (!air) as usize;
+                report.set_down[t.owner as usize][kind] += 1;
+                if sim.unit(unit).is_some_and(|u| sim.unit_type(u).is_builder) {
+                    report.builders[t.owner as usize][kind] += 1;
+                } else {
+                    report.combat[t.owner as usize][kind] += 1;
+                }
             }
         }
     }
-    println!("{map_name} (seed {seed}): units set down (air, surface) per player: {set_down:?}");
-    Some(set_down)
+    println!("{map_name} (seed {seed}, {persona:?}): units set down (air, surface) per player: {:?}", report.set_down);
+    Some(report)
+}
+
+#[test]
+fn ta42ai_personas_use_engineer_and_combat_drops() {
+    let Some(report) = lifts_with("Biggie Biggs", 30, 7, &|_| false, ta_ai::Persona::Ta42Ai) else {
+        eprintln!("TA install not found; skipping");
+        return;
+    };
+    let builders: u32 = report.builders.iter().flatten().sum();
+    let combat: u32 = report.combat.iter().flatten().sum();
+    println!("TA42AI Biggie Biggs drops: builders {builders}, combat {combat}, all {:?}", report.set_down);
+    assert!(builders > 0, "an TA42AI engineer drop should carry constructors across");
+    assert!(combat > 0, "combat drops should carry fighting units");
 }
 
 /// `lifts` over a few seeds at once, summed (one game can go either way).

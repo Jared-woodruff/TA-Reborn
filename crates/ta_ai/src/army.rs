@@ -22,6 +22,26 @@ pub(crate) struct Muster {
 /// A wave whose units stand further apart than this (px) gathers first.
 const MUSTER_SPREAD: i64 = 450;
 
+/// A unit hurt within this window is still reacting; enemies within this radius of it are
+/// local threats for nearby backup.
+const LOCAL_ATTACK_WINDOW: u64 = 8 * SECOND;
+const LOCAL_ATTACK_RADIUS: i64 = 600;
+/// Bound the per-think local scan in very large battles; in-range return fire is the engine's
+/// job and needs none of this.
+const LOCAL_RESPONSE_LIMIT: usize = 48;
+const LOCAL_SUPPORT_RADIUS: i64 = 500;
+const LOCAL_SUPPORT_MAX: usize = 2;
+const LOCAL_HOLD: u64 = 20 * SECOND;
+
+/// Whether a combat unit is due to fall back under the TA42AI retreat rule: a badly hurt unit in
+/// an unfavourable zone, or one still inside its hold period after a retreat.
+pub(crate) fn ta42ai_retreat_due(hp_pct: i64, bad_zone: bool, known_until: Option<u64>, now: u64) -> bool {
+    match known_until {
+        Some(until) => hp_pct < 90 && now < until,
+        None => hp_pct < 55 && bad_zone,
+    }
+}
+
 /// An air strike under way: its targets and planes with their worth, and when it began.
 #[derive(Clone)]
 pub(crate) struct AirStrike {
@@ -60,13 +80,64 @@ impl SkirmishAi {
         clusters
     }
 
+    /// TA42AI local threat feed: own units hurt since the last think, with the visible enemy
+    /// strength around them. The existing raid/defence dispatch turns these into nearby backup;
+    /// the local response pass below then gives explicit attack orders to out-of-range threats.
+    pub(crate) fn local_attack_threats(&self, sim: &Sim, s: &Survey) -> Vec<(FxVec3, i64)> {
+        if !self.ta42ai.ta42ai || s.ceasefire {
+            return Vec::new();
+        }
+        let me = self.player;
+        let mut out: Vec<(FxVec3, i64)> = Vec::new();
+        for &(id, when) in &self.under_attack {
+            if s.now >= when + LOCAL_ATTACK_WINDOW {
+                continue;
+            }
+            let Some(u) = sim.unit(id) else { continue };
+            if u.dead || u.owner != me {
+                continue;
+            }
+            let strength: i64 = s
+                .enemies
+                .iter()
+                .filter(|e| {
+                    e.is_complete()
+                        && sim.seen_by(e, me) == Seen::Visible
+                        && e.pos.within_xz(u.pos, fx(LOCAL_ATTACK_RADIUS))
+                        && (self.info[e.type_id].ground_dps > 0 || self.info[e.type_id].air_dps > 0)
+                })
+                .map(|e| self.info[e.type_id].worth)
+                .sum();
+            if strength <= 0 {
+                continue;
+            }
+            if let Some(cluster) = out.iter_mut().find(|(p, _)| p.within_xz(u.pos, fx(500))) {
+                if strength > cluster.1 {
+                    cluster.1 = strength;
+                    cluster.0 = u.pos;
+                }
+            } else {
+                out.push((u.pos, strength));
+            }
+        }
+        out.sort_by_key(|&(p, w)| (Reverse(w), p.x.0, p.z.0));
+        out
+    }
+
     pub(crate) fn run_army(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
+        self.raid_logged.retain(|&(_, t)| now < t + 20 * SECOND);
+        self.answer_logged.retain(|&(_, t)| now < t + 20 * SECOND);
         self.attacking.retain(|&id| sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
         self.defending.retain(|&(id, until, _)| now < until && sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
-        if self.p.micro {
+        // (TA42AI already ran its repairs before the builders' jobs this think.)
+        if self.p.micro && !self.ta42ai.ta42ai {
             self.run_repairs(sim, s, out);
+        }
+        let retreating = self.run_ta42ai_retreat(sim, s, out);
+        if self.ta42ai.ta42ai && !s.ceasefire {
+            self.ta42ai_recall_to_home(sim, s, out);
         }
         // (Who is doing what, looked up by unit: an army of thousands is asked about each.)
         let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
@@ -77,12 +148,26 @@ impl SkirmishAi {
         let fleet: FxHashSet<UnitId> = self.fleet.iter().copied().collect();
         let mut attacking: FxHashSet<UnitId> = self.attacking.iter().copied().collect();
         let mut defending: FxHashSet<UnitId> = self.defending.iter().map(|d| d.0).collect();
+        let ta42ai_held: FxHashSet<UnitId> = self.ta42ai_held_units();
 
         // 1. Meet raids with the nearest home units (enough of them to win); an ally's call to
         // defend a spot first, with what we see of the enemy there (or enough to hold it). (None
         // in a ceasefire: the enemy's scouts do no harm, and chased about they took it for an
         // attack.)
         let mut threats = if s.ceasefire { Vec::new() } else { self.threats(sim, s) };
+        if self.ta42ai.ta42ai && !s.ceasefire {
+            for (p, strength) in self.ta42ai_zone_threats(s) {
+                if !threats.iter().any(|(q, _)| q.within_xz(p, fx(500))) {
+                    threats.push((p, strength));
+                }
+            }
+            for (p, strength) in self.local_attack_threats(sim, s) {
+                if !threats.iter().any(|(q, _)| q.within_xz(p, fx(500))) {
+                    threats.push((p, strength));
+                }
+            }
+            threats.sort_by_key(|&(p, strength)| (Reverse(strength), p.x.0, p.z.0));
+        }
         let asked = self.requests.defend.filter(|r| now < r.until && !s.ceasefire);
         if let Some(r) = asked {
             let seen: i64 = s.enemies.iter().filter(|e| e.is_complete() && e.pos.within_xz(r.at, fx(700))).map(|e| self.info[e.type_id].worth).sum();
@@ -92,7 +177,10 @@ impl SkirmishAi {
         // Raiders at our base too many for what we have at home: our allies are called.
         if let Some(&(pos, strength)) = threats.iter().find(|(p, _)| asked.is_none_or(|r| r.at != *p)) {
             let home: i64 = s.army.iter().filter(|u| !attacking.contains(&u.id) && dist(u.pos, pos) < 2600).map(|u| self.info[u.type_id].cost).sum();
-            log::debug!("{} min: P{me} raided ({strength}) at ({}, {}), {home} at home", s.minutes, pos.x.to_int(), pos.z.to_int());
+            if !self.raid_logged.iter().any(|&(p, t)| now < t + 8 * SECOND && p.within_xz(pos, fx(300))) {
+                log::debug!("{} min: P{me} raided ({strength}) at ({}, {}), {home} at home", s.minutes, pos.x.to_int(), pos.z.to_int());
+                self.raid_logged.push((pos, now));
+            }
             self.call_for_help(sim, now, pos, strength, home, out);
         }
         for (pos, strength) in threats.into_iter().take(3) {
@@ -104,21 +192,24 @@ impl SkirmishAi {
                 continue;
             }
             let eta = |u: &Unit| dist(u.pos, pos) * 1000 / self.info[u.type_id].speed.0.max(1) * 65536 / 1000;
-            let mut cands: Vec<(i64, UnitId, i64)> = s
+            let fit = |u: &Unit| if self.ta42ai.ta42ai { self.ta42ai_defender_fit(u, pos) } else { 0 };
+            let mut cands: Vec<(i64, i64, UnitId, i64)> = s
                 .army
                 .iter()
-                .filter(|u| Some(u.id) != self.ground_scout && !attacking.contains(&u.id) && !fleet.contains(&u.id) && !defending.contains(&u.id) && !mending(u.id) && !lifted(u.id) && dist(u.pos, pos) < if ally_call { 9000 } else { 2600 })
-                .map(|u| (eta(u), u.id, self.info[u.type_id].cost))
+                .filter(|u| Some(u.id) != self.ground_scout && !attacking.contains(&u.id) && !ta42ai_held.contains(&u.id) && !fleet.contains(&u.id) && !defending.contains(&u.id) && !mending(u.id) && !lifted(u.id) && dist(u.pos, pos) < if ally_call { 9000 } else { 2600 })
+                .map(|u| (fit(u), eta(u), u.id, self.info[u.type_id].cost))
                 .collect();
             if pos.within_xz(self.base, fx(900)) {
                 // The base itself: call back attackers that are still close.
-                cands.extend(s.army.iter().filter(|u| attacking.contains(&u.id) && dist(u.pos, pos) < 1800).map(|u| (eta(u), u.id, self.info[u.type_id].cost)));
+                cands.extend(s.army.iter().filter(|u| attacking.contains(&u.id) && dist(u.pos, pos) < 1800).map(|u| (fit(u), eta(u), u.id, self.info[u.type_id].cost)));
             }
-            cands.sort_unstable();
+            // TA42AI answers a zone's dominant threat first (anti-air against aircraft, ground
+            // fire against ground forces), then the quickest; other personas keep their order.
+            cands.sort_unstable_by_key(|&(fit, eta, id, _)| (Reverse(fit), eta, id));
             // (Whether we had any at all: none that can get there is another answer.)
             let had = !cands.is_empty();
             let mut sent = Vec::new();
-            for (_, id, cost) in cands {
+            for (_, _, id, cost) in cands {
                 if have >= need {
                     break;
                 }
@@ -148,7 +239,10 @@ impl SkirmishAi {
             attacking.retain(|id| !going.contains(id));
             self.defending.extend(sent.iter().map(|&id| (id, now + if ally_call { 45 } else { 25 } * SECOND, pos)));
             defending.extend(sent.iter().copied());
-            log::debug!("{} min: P{me} answers a raid of {strength} at ({}, {}) with {} units ({have})", s.minutes, pos.x.to_int(), pos.z.to_int(), sent.len());
+            if !self.answer_logged.iter().any(|&(p, t)| now < t + 5 * SECOND && p.within_xz(pos, fx(300))) {
+                log::debug!("{} min: P{me} answers a raid of {strength} at ({}, {}) with {} units ({have})", s.minutes, pos.x.to_int(), pos.z.to_int(), sent.len());
+                self.answer_logged.push((pos, now));
+            }
             out.push(Command::Order { player: me, units: sent, order: Order::Fight(pos), queue: false });
         }
 
@@ -160,7 +254,7 @@ impl SkirmishAi {
         // at a target picked afresh, and not before a ceasefire is over. (Units sent off to meet
         // a raid meanwhile are no longer its.)
         if let Some(m) = self.muster.as_mut() {
-            m.units.retain(|&id| !defending.contains(&id) && !repairing.contains(&id) && sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
+            m.units.retain(|&id| !defending.contains(&id) && !repairing.contains(&id) && !retreating.contains(&id) && sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
         }
         let gathered = self.muster.as_ref().is_some_and(|m| {
             let near = gathered_within(sim, m.units.len());
@@ -170,7 +264,16 @@ impl SkirmishAi {
         if gathered && !s.ceasefire && let Some(m) = self.muster.take() {
             let units: Vec<&Unit> = m.units.iter().filter_map(|&id| sim.unit(id)).collect();
             let finish = if dominant { self.finishing_target(sim, &units) } else { None };
-            if let Some(target) = finish.or_else(|| self.asked_target(now)).or_else(|| self.pick_target(sim, &units)) {
+            let asked = self.asked_target(now);
+            if let Some(target) = finish.or(asked).or_else(|| self.pick_target(sim, &units)) {
+                let strength: i64 = units.iter().map(|u| self.info[u.type_id].cost).sum();
+                let own_range = units.iter().map(|u| self.info[u.type_id].range.max(self.info[u.type_id].air_range)).max().unwrap_or(0);
+                let forced = dominant || finish.is_some() || asked == Some(target);
+                if !self.zone_push_allowed(target, strength, own_range, forced) || (!forced && self.ta42ai.ta42ai && !self.ta42ai_attack_ready(target, &units)) {
+                    // Hold: the gathered wave keeps mustering until the zone's balance improves
+                    // (or a forced/priority target takes it in).
+                    self.muster = Some(m);
+                } else {
                 let sent: Vec<UnitId> = units.iter().filter(|u| self.unit_reaches(sim, u, target)).map(|u| u.id).collect();
                 // (Too few left: they wait at home for the next wave.)
                 if sent.len() < 3 && finish.is_none() && self.asked_target(now) == Some(target) {
@@ -185,10 +288,11 @@ impl SkirmishAi {
                     self.answer_attack(sim, now, target, worth, out);
                     out.push(Command::Order { player: me, units: sent, order: Order::Fight(target), queue: false });
                 }
+                }
             }
         }
         let mustering: FxHashSet<UnitId> = self.muster.iter().flat_map(|m| m.units.iter().copied()).collect();
-        let home: Vec<&Unit> = s.army.iter().copied().filter(|u| Some(u.id) != self.ground_scout && self.info[u.type_id].kind != Locomotion::Naval && !attacking.contains(&u.id) && !defending.contains(&u.id) && !mustering.contains(&u.id) && !mending(u.id) && !lifted(u.id)).collect();
+        let home: Vec<&Unit> = s.army.iter().copied().filter(|u| Some(u.id) != self.ground_scout && self.info[u.type_id].kind != Locomotion::Naval && !attacking.contains(&u.id) && !ta42ai_held.contains(&u.id) && !defending.contains(&u.id) && !retreating.contains(&u.id) && !mustering.contains(&u.id) && !mending(u.id) && !lifted(u.id)).collect();
         // Each wave wants more than the last: growing waves, not a trickle.
         let schedule = (self.p.wave_base + self.p.wave_growth * self.wave as i64).min(self.p.wave_base * 4);
         let mut threshold = schedule;
@@ -219,6 +323,11 @@ impl SkirmishAi {
             let target = if dominant { self.finishing_target(sim, &mobile) } else { None };
             let target_was_finishing = target;
             if let Some(target) = target.or_else(|| self.asked_target(now)).or_else(|| self.pick_target(sim, &mobile)) {
+                let own_range = mobile.iter().map(|u| self.info[u.type_id].range.max(self.info[u.type_id].air_range)).max().unwrap_or(0);
+                let forced = dominant || target_was_finishing.is_some() || self.asked_target(now) == Some(target);
+                if !self.zone_push_allowed(target, strength, own_range, forced) || (!forced && self.ta42ai.ta42ai && !self.ta42ai_attack_ready(target, &mobile)) {
+                    // Hold at home: the wave keeps gathering until the zone's balance improves.
+                } else {
                 let mut by_home: Vec<(i64, &Unit)> = mobile.iter().map(|u| (dist(u.pos, self.base), *u)).collect();
                 by_home.sort_by_key(|(d, u)| (*d, u.id.slot));
                 let mut kept = 0;
@@ -264,12 +373,13 @@ impl SkirmishAi {
                         }
                     }
                 }
+                }
             }
         }
 
         // (Those just sent, to the attack or to gather first, are home no longer: what follows
         // in this think must not take their orders back, nor count them twice.)
-        let home: Vec<&Unit> = home.into_iter().filter(|u| !self.attacking.contains(&u.id) && !self.muster.as_ref().is_some_and(|m| m.units.contains(&u.id))).collect();
+        let home: Vec<&Unit> = home.into_iter().filter(|u| !self.attacking.contains(&u.id) && !ta42ai_held.contains(&u.id) && !self.muster.as_ref().is_some_and(|m| m.units.contains(&u.id))).collect();
 
         // 3. Keep the attack pushing: idle attackers go for the next target near them.
         if (now / THINK_TICKS) % 20 == self.player as u64 % 20 && !self.attacking.is_empty() {
@@ -320,6 +430,11 @@ impl SkirmishAi {
             }
         }
 
+        // Local response: hurt units turn on the visible enemy threatening them; nearby units
+        // join, and the raid dispatch above has already sent home units when the threat is near.
+        let local_attacking: FxHashSet<UnitId> = attacking.iter().copied().chain(ta42ai_held.iter().copied()).collect();
+        self.run_local_response(sim, s, out, &local_attacking, &retreating, &mut defending);
+
         // 4. Idle home units wait at the guard posts (spread by unit), anti-aircraft at its own
         // (`post_anti_air`: the rally point, and the parts of our economy short of cover from the
         // air while aircraft threaten; fighters on patrol over them).
@@ -351,9 +466,278 @@ impl SkirmishAi {
         if self.p.micro && !s.ceasefire {
             self.focus_fire(sim, s, out);
         }
+        if !s.ceasefire {
+            self.clear_blocked_attack_orders(sim, s, out);
+        }
     }
 
     // ---- Battle handling ------------------------------------------------------------------------
+
+    /// TA42AI-style retreat with hysteresis: a badly hurt unit standing in a zone whose enemy threat
+    /// outweighs the friendly threat there falls back to the rally point (ships to the naval
+    /// post), is dropped from the attack/muster lists, and stays out until it has recovered
+    /// (90% health) or its hold time has passed. The hold time and the health bounds prevent an
+    /// attack/retreat oscillation; units already repairing or on mission control are left alone.
+    pub(crate) fn run_ta42ai_retreat(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) -> FxHashSet<UnitId> {
+        let now = s.now;
+        let me = self.player;
+        let rally = self.rally;
+        let post = self.naval.as_ref().map_or(rally, |n| n.post);
+        let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
+        let mut keep: Vec<(UnitId, u64)> = Vec::new();
+        let mut send: Vec<UnitId> = Vec::new();
+        for u in &s.army {
+            if Some(u.id) == self.ground_scout || repairing.contains(&u.id) || u.carried_by.is_some() {
+                continue;
+            }
+            let i = &self.info[u.type_id];
+            if i.commander {
+                continue;
+            }
+            let max = u.max_health(sim.unit_type(u));
+            let hp_pct = if max > Fx::ZERO { (u.health.clamp(Fx::ZERO, max) * 100i64 / max).to_int().clamp(0, 100) } else { 100 };
+            let bad_zone = self
+                .zones
+                .zone_at(u.pos)
+                .and_then(|zi| self.zones.zone(zi))
+                .is_some_and(|z| z.enemy_threat() > 0 && z.enemy_threat() * 2 > z.own_threat().max(1));
+            let known = self.ta42ai_retreat.iter().find(|&&(id, _)| id == u.id).copied();
+            let should = ta42ai_retreat_due(hp_pct, bad_zone, known.map(|k| k.1), now);
+            if !should {
+                continue;
+            }
+            let until = known.map_or(now + 30 * SECOND, |k| k.1);
+            keep.push((u.id, until));
+            send.push(u.id);
+        }
+        let going: FxHashSet<UnitId> = send.iter().copied().collect();
+        self.attacking.retain(|id| !going.contains(id));
+        self.defending.retain(|d| !going.contains(&d.0));
+        self.fleet.retain(|id| !going.contains(id));
+        if let Some(m) = self.muster.as_mut() {
+            m.units.retain(|id| !going.contains(id));
+        }
+        for &id in &send {
+            let Some(u) = sim.unit(id) else { continue };
+            let home = if self.info[u.type_id].kind == Locomotion::Naval { post } else { rally };
+            if !self.unit_reaches(sim, u, home) {
+                continue;
+            }
+            if !matches!(u.orders.front(), Some(Order::Move(p)) if *p == home) {
+                out.push(Command::Order { player: me, units: vec![id], order: Order::Move(home), queue: false });
+            }
+        }
+        self.ta42ai_retreat = keep;
+        going
+    }
+
+    /// How far a hurt unit looks for the enemy that is shooting it.
+    fn local_scan(&self, u: &Unit) -> i64 {
+        let i = &self.info[u.type_id];
+        (i.range.max(i.air_range) + 250).clamp(400, 1000)
+    }
+
+    /// Whether `u` can shoot `e` at all (its weapons favour the right layer).
+    fn can_local_hit(&self, u: &Unit, e: &Unit) -> bool {
+        let i = &self.info[u.type_id];
+        if self.info[e.type_id].kind == Locomotion::Air { i.air_dps > 0 } else { i.ground_dps > 0 }
+    }
+
+    /// Whether the unit already has a visible, local enemy as its attack target. Keeps the
+    /// pass from switching a unit that is already fighting the right fight.
+    fn local_current_target(&self, sim: &Sim, s: &Survey, u: &Unit) -> bool {
+        let Some(Order::Attack(Target::Unit(t))) = u.orders.front() else { return false };
+        let Some(e) = sim.unit(*t) else { return false };
+        let d = dist(u.pos, e.pos);
+        let radius = sim.unit_type(e).radius.to_int();
+        let in_range = if self.info[e.type_id].kind == Locomotion::Air {
+            self.info[u.type_id].air_range > 0 && d <= self.info[u.type_id].air_range + radius + 24
+        } else {
+            self.ground_target_range(sim, u, e.type_id, e.pos).is_some_and(|range| d <= range.to_int() + radius + 24)
+        };
+        !e.dead
+            && e.owner != self.player
+            && sim.seen_by(e, self.player) == Seen::Visible
+            && self.can_local_hit(u, e)
+            && in_range
+            && sim.line_of_fire_clear_to(u.id, Target::Unit(e.id))
+            && s.enemies.iter().any(|x| x.id == e.id)
+    }
+
+    /// The visible local enemy most likely to be the attacker: one that can shoot `u` first,
+    /// then the nearest, then the most valuable.
+    fn local_offender(&self, sim: &Sim, s: &Survey, u: &Unit) -> Option<UnitId> {
+        let scan = self.local_scan(u);
+        let ur = sim.unit_type(u).radius.to_int();
+        let mut best: Option<((i32, i64, Reverse<i64>, u32), UnitId)> = None;
+        for e in &s.enemies {
+            if !e.is_complete() || e.owner == self.player || sim.seen_by(e, self.player) != Seen::Visible || !self.can_local_hit(u, e) || !sim.line_of_fire_clear_to(u.id, Target::Unit(e.id)) {
+                continue;
+            }
+            let d = dist(u.pos, e.pos);
+            let er = sim.unit_type(e).radius.to_int();
+            if d > scan + er || !self.unit_reaches(sim, u, e.pos) {
+                continue;
+            }
+            let ei = &self.info[e.type_id];
+            let range = if ei.kind == Locomotion::Air { ei.air_range } else { ei.range };
+            let threatens = range > 0 && d <= range + ur + er;
+            let key = (if threatens { 0 } else { 1 }, d, Reverse(ei.worth), e.id.slot);
+            if best.is_none_or(|(bk, _)| key < bk) {
+                best = Some((key, e.id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// Where a unit was going before local response; its attack order is followed by this.
+    fn resume_point(u: &Unit) -> FxVec3 {
+        match u.orders.front() {
+            Some(Order::Fight(p)) => *p,
+            Some(Order::Attack(Target::Unit(_))) => match u.orders.get(1) {
+                Some(Order::Fight(p)) => *p,
+                _ => u.pos,
+            },
+            _ => u.pos,
+        }
+    }
+
+    /// TA42AI local retaliation: a unit hurt since the last think picks the local visible
+    /// enemy threatening it (including one outside its current weapon range), attacks it, and
+    /// queues its previous destination; nearby units are sent with it. This complements the
+    /// engine's automatic in-range return fire and the raid dispatch fed by
+    /// [`SkirmishAi::local_attack_threats`].
+    pub(crate) fn run_local_response(
+        &mut self,
+        sim: &Sim,
+        s: &Survey,
+        out: &mut Vec<Command>,
+        attacking: &FxHashSet<UnitId>,
+        retreating: &FxHashSet<UnitId>,
+        defending: &mut FxHashSet<UnitId>,
+    ) {
+        if !self.ta42ai.ta42ai || s.ceasefire || self.under_attack.is_empty() {
+            return;
+        }
+        let now = s.now;
+        let me = self.player;
+        let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
+        let carried: FxHashSet<UnitId> = self.landed.iter().copied().chain(self.riders.iter().map(|r| r.unit)).collect();
+        let ordered = ordered_units(out);
+        let mut handled: FxHashSet<UnitId> = FxHashSet::default();
+        let mut issued = 0usize;
+        let mut attacked: Vec<&Unit> = self
+            .under_attack
+            .iter()
+            .filter(|&&(_, when)| now < when + LOCAL_ATTACK_WINDOW)
+            .filter_map(|&(id, _)| sim.unit(id))
+            .filter(|u| {
+                !u.dead
+                    && u.owner == me
+                    && u.is_complete()
+                    && u.carried_by.is_none()
+                    && matches!(self.info[u.type_id].role, Role::Combat | Role::AntiAirUnit)
+                    && !self.info[u.type_id].commander
+                    && Some(u.id) != self.ground_scout
+                    && !repairing.contains(&u.id)
+                    && !retreating.contains(&u.id)
+                    && !carried.contains(&u.id)
+            })
+            .collect();
+        attacked.sort_by_key(|u| {
+            let when = self.under_attack.iter().find(|(id, _)| *id == u.id).map_or(0, |(_, t)| *t);
+            (Reverse(when), u.id.slot)
+        });
+        attacked.truncate(LOCAL_RESPONSE_LIMIT);
+        for u in attacked {
+            if handled.contains(&u.id) || ordered.contains(&u.id) {
+                continue;
+            }
+            if !matches!(u.orders.front(), None | Some(Order::Fight(_)) | Some(Order::Attack(Target::Unit(_)))) || self.local_current_target(sim, s, u) {
+                continue;
+            }
+            let Some(offender) = self.local_offender(sim, s, u) else { continue };
+            let current_attack = match u.orders.front() {
+                Some(Order::Attack(Target::Unit(t))) => Some(*t),
+                _ => None,
+            };
+            if current_attack != Some(offender) {
+                let resume = Self::resume_point(u);
+                out.push(Command::Order { player: me, units: vec![u.id], order: Order::Attack(Target::Unit(offender)), queue: false });
+                out.push(Command::Order { player: me, units: vec![u.id], order: Order::Fight(resume), queue: true });
+                issued += 1;
+            }
+            handled.insert(u.id);
+            if !attacking.contains(&u.id) && !self.defending.iter().any(|d| d.0 == u.id) {
+                self.defending.push((u.id, now + LOCAL_HOLD, u.pos));
+                defending.insert(u.id);
+            }
+            let Some(enemy) = sim.unit(offender) else { continue };
+            let mut support: Vec<(i64, UnitId)> = s
+                .army
+                .iter()
+                .filter(|c| {
+                    c.id != u.id
+                        && !handled.contains(&c.id)
+                        && !ordered.contains(&c.id)
+                        && !c.dead
+                        && c.owner == me
+                        && c.is_complete()
+                        && c.carried_by.is_none()
+                        && Some(c.id) != self.ground_scout
+                        && matches!(self.info[c.type_id].role, Role::Combat | Role::AntiAirUnit)
+                        && !self.info[c.type_id].commander
+                        && !repairing.contains(&c.id)
+                        && !retreating.contains(&c.id)
+                        && !carried.contains(&c.id)
+                        && matches!(c.orders.front(), None | Some(Order::Fight(_)) | Some(Order::Attack(Target::Unit(_))))
+                        && c.pos.within_xz(u.pos, fx(LOCAL_SUPPORT_RADIUS))
+                        && self.can_local_hit(c, enemy)
+                        && sim.line_of_fire_clear_to(c.id, Target::Unit(enemy.id))
+                        && self.unit_reaches(sim, c, enemy.pos)
+                        && !self.local_current_target(sim, s, c)
+                })
+                .map(|c| (dist(c.pos, u.pos), c.id))
+                .collect();
+            support.sort_unstable();
+            for (_, id) in support.into_iter().take(LOCAL_SUPPORT_MAX) {
+                let Some(c) = sim.unit(id) else { continue };
+                let resume = Self::resume_point(c);
+                out.push(Command::Order { player: me, units: vec![id], order: Order::Attack(Target::Unit(offender)), queue: false });
+                out.push(Command::Order { player: me, units: vec![id], order: Order::Fight(resume), queue: true });
+                issued += 1;
+                handled.insert(id);
+                if !attacking.contains(&id) && !self.defending.iter().any(|d| d.0 == id) {
+                    self.defending.push((id, now + LOCAL_HOLD, u.pos));
+                    defending.insert(id);
+                }
+            }
+        }
+        if issued > 0 && now >= self.local_response_log + 2 * SECOND {
+            log::debug!("{} min: P{me} local response: {issued} unit(s) turn on local threats", s.minutes);
+            self.local_response_log = now;
+        }
+    }
+
+    /// Whether the wave at `target` should push in: its strength answers the zone's known threat,
+    /// and when the enemy brings indirect fire from further away than our own reach, it should
+    /// have a clear superiority before closing. Priority/finishing/dominant attacks are forced.
+    pub(crate) fn zone_push_allowed(&self, target: FxVec3, strength: i64, own_range: i64, forced: bool) -> bool {
+        if forced {
+            return true;
+        }
+        let Some(zi) = self.zones.zone_at(target) else { return true };
+        let Some(z) = self.zones.zone(zi) else { return true };
+        if !zones::push_ok(z, strength) {
+            return false;
+        }
+        let indirect = z.enemy_visible[threat::Class::Indirect.index()];
+        let visible = z.enemy_visible.iter().fold(0i64, |a, &v| a.saturating_add(v));
+        if indirect > 0 && z.enemy_unit_range > own_range.saturating_add(200) && strength < visible.saturating_mul(2) {
+            return false;
+        }
+        true
+    }
 
     /// Badly hurt units leave the fight for the rally point, where a builder mends them (TA
     /// repairs cost nothing, and a unit saved is one not rebuilt); back in service once
@@ -369,8 +753,11 @@ impl SkirmishAi {
         let mut leaving: Vec<(UnitId, FxVec3)> = Vec::new();
         let carried: FxHashSet<UnitId> = self.landed.iter().copied().chain(self.riders.iter().map(|r| r.unit)).collect();
         let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
-        for u in &s.army {
+        for u in s.army.iter().chain(s.builders.iter().filter(|_| self.ta42ai.ta42ai)) {
             let Some(home) = home_of(u) else { continue };
+            if self.info[u.type_id].commander {
+                continue;
+            }
             if self.info[u.type_id].kind == Locomotion::Air || u.health * 100 >= u.max_health(sim.unit_type(u)) * 35 || u.pos.within_xz(home, fx(500)) {
                 continue;
             }
@@ -409,16 +796,43 @@ impl SkirmishAi {
                 _ => None,
             })
             .collect();
-        for &(id, _) in &self.repairing {
+        // Retreating units are also waiting at home, even when they are above the generic
+        // 35%-health repair threshold. Muster every hurt unit, most valuable first, so a
+        // retreating army does not sit unrepaired while the builders start something else.
+        let mut targets: Vec<UnitId> = self.repairing.iter().map(|r| r.0).collect();
+        for &(id, _) in &self.ta42ai_retreat {
+            if !targets.contains(&id) {
+                targets.push(id);
+            }
+        }
+        if self.ta42ai.ta42ai {
+            for u in &s.builders {
+                if self.info[u.type_id].commander || targets.contains(&u.id) {
+                    continue;
+                }
+                if u.health * 10 < u.max_health(sim.unit_type(u)) * 9 {
+                    targets.push(u.id);
+                }
+            }
+        }
+        targets.sort_by_key(|&id| {
+            let cost = sim.unit(id).map_or(0, |u| self.info[u.type_id].cost);
+            (Reverse(cost), id)
+        });
+        let target_ids: FxHashSet<UnitId> = targets.iter().copied().collect();
+        for id in targets {
             let Some(u) = sim.unit(id) else { continue };
             let Some(home) = home_of(u) else { continue };
             if !u.pos.within_xz(home, fx(450)) || mended.contains(&id) {
                 continue;
             }
+            if !u.is_complete() || u.health * 10 >= u.max_health(sim.unit_type(u)) * 9 {
+                continue;
+            }
             let helper = s
                 .builders
                 .iter()
-                .filter(|b| !ordered.contains(&b.id) && !self.info[b.type_id].commander && !taken.contains(&b.id) && matches!(b.orders.front(), None | Some(Order::Guard(_))) && b.pos.within_xz(u.pos, fx(1200)))
+                .filter(|b| !ordered.contains(&b.id) && !target_ids.contains(&b.id) && !taken.contains(&b.id) && !self.info[b.type_id].commander && matches!(b.orders.front(), None | Some(Order::Guard(_))) && b.pos.within_xz(u.pos, fx(1200)))
                 .filter(|b| self.builder_reaches(sim, b, u.pos, u.type_id))
                 .min_by_key(|b| (dist(b.pos, u.pos), b.id.slot));
             if let Some(b) = helper {
@@ -448,6 +862,7 @@ impl SkirmishAi {
         }
         let reach = |u: &Unit, e: &Unit, extra: i64| self.ground_target_range(sim, u, e.type_id, e.pos)
             .is_some_and(|range| e.pos.within_xz(u.pos, range + fx(extra) + sim.unit_type(e).radius));
+        let clear = |u: &Unit, e: &Unit| sim.line_of_fire_clear_to(u.id, Target::Unit(e.id));
         // Enough for a kill in about two seconds (firepower is per ten seconds).
         let enough = |e: &Unit| e.health.to_int() * 5;
         let mut given: Vec<i64> = vec![0; targets.len()];
@@ -480,7 +895,7 @@ impl SkirmishAi {
                 _ => continue,
             };
             // A target still in reach is kept (switching wastes the aim and the reload).
-            if let Some(Order::Attack(Target::Unit(t))) = u.orders.front() && let Some(&k) = index.get(t).filter(|&&k| reach(u, targets[k].0, 24)) {
+            if let Some(Order::Attack(Target::Unit(t))) = u.orders.front() && let Some(&k) = index.get(t).filter(|&&k| reach(u, targets[k].0, 24) && clear(u, targets[k].0)) {
                 given[k] += i.ground_dps;
                 continue;
             }
@@ -499,7 +914,7 @@ impl SkirmishAi {
                 .filter_map(|q| squares.get(&q))
                 .flatten()
                 .map(|&k| (k, &targets[k]))
-                .filter(|(k, (e, _))| given[*k] < enough(e) && reach(u, e, 24))
+                .filter(|(k, (e, _))| given[*k] < enough(e) && reach(u, e, 24) && clear(u, e))
                 // (A mission's priority targets in reach first.)
                 .max_by_key(|(_, (e, priority))| (sim.is_priority_target(e.id), *priority, Reverse(e.id)))
                 .map(|(k, (e, _))| (k, e.id));
@@ -534,13 +949,34 @@ impl SkirmishAi {
         }
     }
 
+    /// Any computer player's ordered attack whose target is hidden behind terrain is released;
+    /// automatic targeting can then find a target in the open, and the unit stops firing into
+    /// the ridge. This is the shared safety net for every AI persona (focus fire, local response
+    /// and air strikes all end in such orders).
+    pub(crate) fn clear_blocked_attack_orders(&self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+        let ordered = ordered_units(out);
+        for u in &s.own {
+            if ordered.contains(&u.id) {
+                continue;
+            }
+            let Some(Order::Attack(Target::Unit(t))) = u.orders.front() else { continue };
+            if sim.line_of_fire_clear_to(u.id, Target::Unit(*t)) {
+                continue;
+            }
+            let resume = Self::resume_point(u);
+            out.push(Command::Order { player: self.player, units: vec![u.id], order: Order::Fight(resume), queue: false });
+        }
+    }
+
     /// Where the next wave goes: a mission's priority target, else the known enemy building
     /// nearest our base that the wave can reach, else a deposit the enemy mines, else their
     /// start position.
     pub(crate) fn pick_target(&self, sim: &Sim, army: &[&Unit]) -> Option<FxVec3> {
         let probe = army.iter().max_by_key(|u| (self.info[u.type_id].cost, u.id.slot))?;
         let strength: i64 = army.iter().map(|u| self.info[u.type_id].cost).sum();
-        let forced = army.len() >= self.p.army_cap * 3 / 4;
+        // (TA42AI: with the cap raised to make room for the profiles' limits, the cap's share
+        // alone would wait for an army no battle lives to see.)
+        let forced = army.len() >= self.p.army_cap * 3 / 4 || self.ta42ai.ta42ai && army.len() >= self.p.forced_attack_floor;
         self.priority_target(sim, self.base, probe)
             .or_else(|| self.weak_target(sim, self.base, probe, strength, forced))
             .or_else(|| if forced || self.enemy_buildings.is_empty() { self.nearest_target(sim, self.base, probe) } else { None })
@@ -666,7 +1102,8 @@ impl SkirmishAi {
             if !forced && defence * 3 > strength * 2 {
                 continue;
             }
-            cands.push((dist(from, p) + defence * 2 - value, id.slot, p));
+            let zone_value = self.zones.zone_at(p).and_then(|zi| self.zones.zone(zi)).map(zones::attack_value).unwrap_or(0);
+            cands.push((dist(from, p) + defence * 2 - value - zone_value / 4, id.slot, p));
         }
         cands.sort_unstable_by_key(|&(score, slot, _)| (score, slot));
         cands.into_iter().take(8).map(|(_, _, p)| p).find(|&p| self.unit_reaches(sim, probe, p))
@@ -999,7 +1436,7 @@ impl SkirmishAi {
             let aa = self.enemy_aa.at(pos);
             // The outskirts first: a base's heart hides anti-aircraft cover not yet seen.
             let outskirts = self.nearest_enemy_base(pos).map_or(0, |b| dist(pos, b).min(2000));
-            let score = value * 1000 / (200 + aa * 2) * 3000 / (3000 + dist(pos, self.base)) * (1000 + outskirts) / 1000;
+            let score = value * 1000 / (200 + aa * 2) * 3000 / (3000 + dist(pos, self.base)) * (1000 + outskirts) / 1000 + self.ta42ai_zone_bonus(pos);
             if score > 0 && best.is_none_or(|(bs, bid)| (score, Reverse(id)) > (bs, Reverse(bid))) {
                 best = Some((score, id));
             }

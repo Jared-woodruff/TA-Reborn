@@ -179,6 +179,14 @@ pub fn persona_name(persona: ta_ai::Persona) -> &'static str {
         ta_ai::Persona::Air => n("Air"),
         ta_ai::Persona::Naval => n("Naval"),
         ta_ai::Persona::Random => n("Random"),
+        ta_ai::Persona::Ta42Ai => n("TA42AI"),
+        ta_ai::Persona::Ta42AiRush => n("TA42AI Rush"),
+        ta_ai::Persona::Ta42AiTurtle => n("TA42AI Turtle"),
+        ta_ai::Persona::Ta42AiTech => n("TA42AI Tech"),
+        ta_ai::Persona::Ta42AiAir => n("TA42AI Air"),
+        ta_ai::Persona::Ta42AiLand => n("TA42AI Land"),
+        ta_ai::Persona::Ta42AiNaval => n("TA42AI Naval"),
+        ta_ai::Persona::Ta42AiRandom => n("TA42AI Random"),
     }
 }
 
@@ -192,6 +200,14 @@ pub fn persona_hint(persona: ta_ai::Persona) -> &'static str {
         ta_ai::Persona::Air => n("Takes to the air: an aircraft plant early, then bombers and gunships."),
         ta_ai::Persona::Naval => n("Takes to the sea where the sea reaches its enemies: shipyards early, a large fleet. On dry land it plays Balanced."),
         ta_ai::Persona::Random => n("One of the others, drawn as the battle starts."),
+        ta_ai::Persona::Ta42Ai => n("TA42AI general AI: zone threat and value, demand-led building, and combined-arms attacks."),
+        ta_ai::Persona::Ta42AiRush => n("TA42AI rush: low-tier land production and early pressure with demand-led building and attack decisions."),
+        ta_ai::Persona::Ta42AiTurtle => n("TA42AI turtle: high-tier defences, anti-air and a late, strong attack."),
+        ta_ai::Persona::Ta42AiTech => n("TA42AI tech: high-tier production and demand-led economy priorities."),
+        ta_ai::Persona::Ta42AiAir => n("TA42AI air: air production with zone threat and management."),
+        ta_ai::Persona::Ta42AiLand => n("TA42AI land: land production with zone threat and management."),
+        ta_ai::Persona::Ta42AiNaval => n("TA42AI navy: naval production with zone threat and management."),
+        ta_ai::Persona::Ta42AiRandom => n("One of the TA42AI variants, drawn as the battle starts."),
     }
 }
 
