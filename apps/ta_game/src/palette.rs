@@ -80,6 +80,11 @@ pub fn allowed_rgba() -> [u8; 4] {
     if colour_blind() { [86, 180, 233, 60] } else { [60, 220, 90, 50] }
 }
 
+/// Where a building can go once its builder has cleared away what stands there: amber.
+pub fn cleared_rgba() -> [u8; 4] {
+    if colour_blind() { [240, 228, 66, 130] } else { [250, 190, 50, 130] }
+}
+
 pub fn blocked_rgba() -> [u8; 4] {
     if colour_blind() { [230, 120, 0, 160] } else { [230, 50, 40, 150] }
 }

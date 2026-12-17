@@ -807,9 +807,19 @@ take up to all 32 bits of a texel.
   (the model of TA Reborn's library drawn up close, `features.glb`; its painting drawn from it),
   `rebornlight=r g b reach height` (the light it casts by night, linear colour) and
   `rebornfireworks=1` (it sends up fireworks by night).
-* Features block by default (`blocking` absent = 1). Geothermal vents (`geothermal=1`,
-  1×1, no `blocking` line) must not: geothermal plants have `G` cells in their `YardMap`
-  and are built over a vent.
+* A feature blocks only where its file says so (`blocking=1`; absent = 0). 191 of TA's
+  definitions leave the line out, and all but three are there to be built on: the metal deposits
+  (the ore rocks and Mars's glyphs among them) and the 72 geothermal vents (`geothermal=1`, 1×1;
+  geothermal plants have `G` cells in their `YardMap` and are built over one). The three are the
+  green worlds' shrubs (`Shrub1` to `Shrub3`, `category=shrubs`, 20 energy), which units walk over
+  and buildings are put over too. TA Reborn took an absent line for 1 up to 1.1.4, and the shrubs on
+  46 of TA's maps stood in the way like trees (7,576 of them on Wretched Ridges, a twentieth of its
+  cells: issue #240). Every tree, rock and wreck of TA's says `blocking=1`.
+* `autoreclaimable=0` (absent = 1) marks what a builder does not take away unasked: in TA its six
+  walls alone, the dragon's teeth (afloat too) and the fortification walls, which are what a wall's
+  unit leaves as its corpse the moment it is built. Builders on patrol, engineering stations, the
+  duties, the computer players and builders clearing a building's site leave them
+  (`FeatureDef::auto_reclaimable`); an order to reclaim one takes it.
 * A feature with `blocking=0` does not stop a building being put over it. Of TA's 1,580 features
   649 say so: scars and smudges (flat), wreckage heaps and the sea units' wrecks (with metal),
   the lush and archipelago worlds' ferns and fronds (`category=foliage`, flamable, energy), a

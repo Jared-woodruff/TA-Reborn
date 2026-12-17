@@ -22,11 +22,18 @@ pub struct FeatureDef {
     pub footprint_x: u32,
     pub footprint_z: u32,
     pub height: f64,
+    /// Whether it stands in the way: units walk round it and nothing is built through it. Not
+    /// unless its file says so (`blocking=1`), as in TA: its trees, rocks and wrecks all do, while
+    /// its shrubs, like its metal deposits and steam vents, leave the line out and are walked and
+    /// built over.
     pub blocking: bool,
     pub hit_density: f64,
     pub damage: f64,
     pub indestructible: bool,
     pub reclaimable: bool,
+    /// Whether a builder may take it away unasked (on patrol, or clearing a building's site). Every
+    /// feature but those that say `autoreclaimable=0`: in TA its dragon's teeth and fortification
+    /// walls, which are reclaimed by order alone.
     pub auto_reclaimable: bool,
     pub metal: f64,
     pub energy: f64,
@@ -78,12 +85,12 @@ impl FeatureDef {
             footprint_x: crate::footprint_side(s, "footprintx"),
             footprint_z: crate::footprint_side(s, "footprintz"),
             height: f("height", 0.0),
-            blocking: s.get_bool_or("blocking", true),
+            blocking: b("blocking"),
             hit_density: f("hitdensity", 0.0),
             damage: f("damage", 1.0),
             indestructible: b("indestructible"),
             reclaimable: b("reclaimable"),
-            auto_reclaimable: b("autoreclaimable"),
+            auto_reclaimable: s.get_bool_or("autoreclaimable", true),
             metal: f("metal", 0.0),
             energy: f("energy", 0.0),
             flamable: b("flamable"),
@@ -119,5 +126,28 @@ impl FeatureDef {
 
     pub fn is_sprite(&self) -> bool {
         self.object.is_empty() && !self.filename.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def(text: &str) -> FeatureDef {
+        let doc = ta_formats::tdf::parse(text);
+        FeatureDef::from_tdf(&doc.sections[0], "green")
+    }
+
+    /// What a file leaves out, as TA takes it: a feature blocks only where it says so (TA's shrubs
+    /// do not), and a builder may take it away unasked unless it says not (TA's dragon's teeth).
+    #[test]
+    fn what_a_feature_leaves_out_is_as_ta_takes_it() {
+        let shrub = def("[Shrub1]{category=shrubs;footprintx=1;footprintz=1;energy=20;reclaimable=1;}");
+        assert!(!shrub.blocking && shrub.reclaimable && shrub.auto_reclaimable);
+        let tree = def("[Tree1]{category=trees;footprintx=1;footprintz=1;energy=250;reclaimable=1;blocking=1;}");
+        assert!(tree.blocking && tree.auto_reclaimable);
+        let teeth = def("[DragonsTeeth]{footprintx=2;footprintz=2;metal=8;blocking=1;reclaimable=1;autoreclaimable=0;}");
+        assert!(teeth.blocking && teeth.reclaimable && !teeth.auto_reclaimable);
+        assert!(!def("[Smudge01]{footprintx=1;footprintz=1;blocking=0;}").blocking);
     }
 }

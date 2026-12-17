@@ -1043,6 +1043,14 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   `FootprintX=0` or `FootprintZ=0`, or one that does not fly and gives a `MaxVelocity` with an
   explicit `Acceleration=0`, takes no ground: it stands where it was made ([upgrade
   modules](#buildings-that-build-their-own-upgrade-modules)).
+- **What stands in the way.** A feature blocks units and buildings only where its file says
+  `blocking=1`, as in TA: left out, it is walked over and built over (TA's shrubs). What blocks and
+  can be reclaimed (`reclaimable=1`), a builder that can reclaim (`CanReclamate=1`) clears from the
+  site of a building before it puts it up, unless the feature says `autoreclaimable=0` (TA's
+  dragon's teeth): that one is reclaimed by order alone, by builders on patrol and the computer
+  players too, and keeps its ground until it is. A feature that leaves another in the way when
+  reclaimed (`featurereclamate`) is cleared with what it leaves, up to eight of them one after
+  another; one that turns into itself again never clears, and bars the site.
 - **Speed by where it is.** `LandSpeedMultiplier=` and `WaterSpeedMultiplier=` (shares of its
   `MaxVelocity`; none given, 1: its whole) set a unit's top speed on land and in the water: in the
   water where there is water under it and its waterline is at or under the surface (a walker or a

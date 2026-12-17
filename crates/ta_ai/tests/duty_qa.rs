@@ -405,19 +405,27 @@ fn an_advanced_constructor_mines_free_metal_once_the_income_can_pay() {
             scene.spawn("ARMSOLAR", -140 - 70 * (k % 4), 250 + 90 * (k / 4));
         }
         serve(&mut scene, "ARMACK", Duty::Economy, 0);
-        let a = audit(&mut scene, 4 * 60, &[]);
-        let mohos: Vec<FxVec3> = a
-            .ordered
+        // (For four minutes, or until its mine on the free metal stands: ours are next then, as the
+        // test below has it.)
+        let moho = scene.type_id("ARMMOHO");
+        let mut ordered = Vec::new();
+        for _ in 0..4 * 60 {
+            ordered.extend(scene.play(1));
+            if scene.sim.units().any(|u| u.owner == 0 && u.type_id == moho && u.is_complete()) {
+                break;
+            }
+        }
+        let mohos: Vec<FxVec3> = ordered
             .iter()
             .filter_map(|(_, c)| match c {
-                Command::Order { order: Order::Build { type_id, pos }, .. } if scene.sim.types.get(*type_id).name == "ARMMOHO" => Some(*pos),
+                Command::Order { order: Order::Build { type_id, pos }, .. } if *type_id == moho => Some(*pos),
                 _ => None,
             })
             .collect();
         println!("{mines} extractors: moho orders at {:?}", mohos.iter().map(|p| (p.x.to_int(), p.z.to_int())).collect::<Vec<_>>());
         assert_eq!(!mohos.is_empty(), expect, "{mines} extractors");
         assert!(mohos.iter().all(|&p| ours.iter().all(|&d| px(p, d) > 48)), "a moho only where no extractor of ours stands");
-        assert!(!a.ordered.iter().any(|(_, c)| matches!(c, Command::Order { order: Order::ReclaimUnit(id), .. } if extractors.contains(id))), "no extractor taken apart while free metal is left");
+        assert!(!ordered.iter().any(|(_, c)| matches!(c, Command::Order { order: Order::ReclaimUnit(id), .. } if extractors.contains(id))), "no extractor taken apart while free metal is left");
         assert!(extractors.iter().all(|&id| scene.sim.unit(id).is_some_and(|u| !u.dead)), "every extractor still standing");
     }
 }

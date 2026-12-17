@@ -7,6 +7,7 @@ use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, TextureHandle, Vec2 as EVe
 use glam::{Vec2, Vec3, Vec4Swizzles};
 use ta_formats::pcx::PcxImage;
 use ta_render::Camera;
+use ta_sim::world::SiteCell;
 use ta_sim::{Fx, UnitId};
 use ta_vfs::Vfs;
 
@@ -1605,12 +1606,13 @@ impl Hud {
             }
         }
         // Placing a building: the cells of the ground it will take, as TA showed them, under its
-        // ghost and each site of a row being dragged out: each green where it may stand and red
-        // where it may not (the colour-blind marks' blue and orange). Nothing round them, and
-        // nothing once it is put down.
+        // ghost and each site of a row being dragged out: each green where it may stand, amber
+        // where its builder clears a tree, a rock or a wreck away first and red where it may not
+        // stand (the colour-blind marks' blue, yellow and orange). Nothing round them, and nothing
+        // once it is put down.
         if let Some(pl) = game.placement.as_ref() {
             let t = game.sim.types.get(pl.type_id);
-            let sites: Vec<(Vec3, bool, &[bool])> = if pl.row.is_empty() {
+            let sites: Vec<(Vec3, bool, &[SiteCell])> = if pl.row.is_empty() {
                 pl.pos.map(|p| (p, pl.valid, pl.cells.as_slice())).into_iter().collect()
             } else {
                 pl.row.iter().enumerate().map(|(i, &(p, ok))| (p, ok, pl.row_cells.get(i).map_or(&[][..], |c| c.as_slice()))).collect()
@@ -1634,8 +1636,10 @@ impl Hud {
             Some(Pos2::new(p.x, p.y.min(top - 3.0)))
         };
         // Placing an extractor: the deposits around, and what this site would yield.
-        if let Some((type_id, pos)) = game.placement.as_ref().and_then(|pl| pl.pos.map(|p| (pl.type_id, p))) {
+        if let Some((type_id, pos, clears)) = game.placement.as_ref().and_then(|pl| pl.pos.map(|p| (pl.type_id, p, pl.clears))) {
             let t = game.sim.types.get(type_id);
+            // The words over it, a line each, the lowest first (`ghost_words`).
+            let mut words: Vec<(String, f32, Color32)> = Vec::new();
             if t.extracts_metal > Fx::ZERO {
                 let world = &game.sim.world;
                 let (cx, cz) = ((pos.x / 32.0) as i32, (pos.z / 32.0) as i32);
@@ -1661,44 +1665,43 @@ impl Hud {
                     }
                 }
                 let rate = game.sim.extraction_at(type_id, crate::game::fx_vec(pos)).to_f32();
-                let off_ore = game.sim.placement_error(type_id, crate::game::fx_vec(pos)) == Some(ta_sim::world::PlacementError::NeedsMetal);
-                if let Some(p) = label_at(pos, t) {
-                    let bad = Color32::from_rgb(240, 120, 100);
-                    let (text, color) = if off_ore {
-                        (ta_ui::i18n::t("Needs a metal deposit").to_string(), bad)
-                    } else if rate > 0.0 {
-                        (ghost_figures(&game.sim.type_flows_beside(type_id, crate::game::fx_vec(pos), game.hud_player())), Color32::from_rgb(205, 220, 240))
-                    } else {
-                        (ta_ui::i18n::t("No metal here").to_string(), bad)
-                    };
-                    let font = egui::FontId::proportional(15.0);
-                    painter.text(p + EVec2::new(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), Color32::from_black_alpha(200));
-                    painter.text(p, egui::Align2::CENTER_BOTTOM, text, font, color);
-                }
+                let off_ore = game.sim.placement_error_cleared(type_id, crate::game::fx_vec(pos)) == Some(ta_sim::world::PlacementError::NeedsMetal);
+                let bad = Color32::from_rgb(240, 120, 100);
+                let (text, color) = if off_ore {
+                    (ta_ui::i18n::t("Needs a metal deposit").to_string(), bad)
+                } else if rate > 0.0 {
+                    (ghost_figures(&game.sim.type_flows_beside(type_id, crate::game::fx_vec(pos), game.hud_player())), Color32::from_rgb(205, 220, 240))
+                } else {
+                    (ta_ui::i18n::t("No metal here").to_string(), bad)
+                };
+                words.push((text, 15.0, color));
             } else {
                 // Any other building: what it would make and use there (with what the buildings
                 // it would touch give it).
                 let flows = game.sim.type_flows_beside(type_id, crate::game::fx_vec(pos), game.hud_player());
-                if flows.any() && let Some(p) = label_at(pos, t) {
-                    let (text, font) = (ghost_figures(&flows), egui::FontId::proportional(15.0));
-                    painter.text(p + EVec2::new(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), Color32::from_black_alpha(200));
-                    painter.text(p, egui::Align2::CENTER_BOTTOM, text, font, Color32::from_rgb(205, 220, 240));
+                if flows.any() {
+                    words.push((ghost_figures(&flows), 15.0, Color32::from_rgb(205, 220, 240)));
                 }
             }
             // Adjacency: what the buildings it would touch give it, and how many it would help.
             let (taken, given) = game.sim.adjacency_preview(type_id, crate::game::fx_vec(pos), game.hud_player());
-            let mut words: Vec<String> = Vec::new();
+            let mut beside: Vec<String> = Vec::new();
             if let Some(a) = taken.as_ref() {
-                words.push(adjacency::bonus_words(&a.change).join("  ·  "));
+                beside.push(adjacency::bonus_words(&a.change).join("  ·  "));
             }
             if !given.is_empty() {
-                words.push(if given.len() == 1 { ta_ui::i18n::t("Helps 1 building beside it").to_string() } else { ta_ui::i18n::tf("Helps {n} buildings beside it", &[("n", &given.len())]) });
+                beside.push(if given.len() == 1 { ta_ui::i18n::t("Helps 1 building beside it").to_string() } else { ta_ui::i18n::tf("Helps {n} buildings beside it", &[("n", &given.len())]) });
             }
-            if !words.is_empty() && let Some(p) = label_at(pos, t) {
-                let (text, font) = (words.join("  ·  "), egui::FontId::proportional(13.0));
-                let below = p + EVec2::new(0.0, -19.0);
-                painter.text(below + EVec2::new(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), Color32::from_black_alpha(200));
-                painter.text(below, egui::Align2::CENTER_BOTTOM, text, font, pal().good);
+            if !beside.is_empty() {
+                words.push((beside.join("  ·  "), 13.0, pal().good));
+            }
+            // What its builder reclaims from there first, and what that is worth.
+            if let Some(worth) = clears {
+                let [r, g, b, _] = crate::palette::cleared_rgba();
+                words.push((clearing_words(worth), 13.0, Color32::from_rgb(r, g, b)));
+            }
+            if let Some(p) = label_at(pos, t) {
+                ghost_words(&painter, p, words);
             }
         }
         // Pending targeted order: label the cursor like TA's order cursors.
@@ -2652,21 +2655,58 @@ pub(crate) fn stockpile(sim: &ta_sim::Sim, u: &ta_sim::Unit) -> Option<(String, 
 const FOOTPRINT_CELLS_MOST: i32 = 32;
 
 /// The colour of a cell of a building being placed: green where it may stand (the ghost's
-/// colour), red where it may not (the colour-blind marks' blue and orange), a square of it a
-/// little in from the cell's edges.
-fn placing_colour(ok: bool) -> Color32 {
-    let [r, g, b, _] = if ok { crate::palette::allowed_rgba() } else { crate::palette::blocked_rgba() };
-    Color32::from_rgba_unmultiplied(r, g, b, if ok { 105 } else { 135 })
+/// colour), amber where it may once its builder has cleared what stands there away, red where it
+/// may not (the colour-blind marks' blue, yellow and orange), a square of it a little in from the
+/// cell's edges.
+fn placing_colour(cell: SiteCell) -> Color32 {
+    let ([r, g, b, _], alpha) = match cell {
+        SiteCell::Free => (crate::palette::allowed_rgba(), 105),
+        SiteCell::Cleared => (crate::palette::cleared_rgba(), 130),
+        SiteCell::Barred => (crate::palette::blocked_rgba(), 135),
+    };
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
+}
+
+/// The words over a building being placed: a line each (its words, its size, its colour), the
+/// lowest first, middled over `at`, the foot of the lowest; shadowed, to read on any ground. Kept
+/// whole within the battle's picture (the painter's clip): at its sides a line moves in, at its top
+/// they all come down.
+fn ghost_words(painter: &egui::Painter, at: Pos2, words: Vec<(String, f32, Color32)>) {
+    let room = painter.clip_rect().shrink(4.0);
+    let step = |size: f32| size + 4.0;
+    let tall: f32 = words.iter().map(|w| step(w.1)).sum();
+    let mut foot = at.y.max(room.top() + tall);
+    for (text, size, colour) in words {
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(size), colour);
+        let half = galley.size().x / 2.0;
+        let x = at.x.min(room.right() - half).max(room.left() + half);
+        let line = egui::Align2::CENTER_BOTTOM.anchor_size(Pos2::new(x, foot), galley.size()).min;
+        painter.galley_with_override_text_color(line + EVec2::new(1.0, 1.0), galley.clone(), Color32::from_black_alpha(200));
+        painter.galley(line, galley, colour);
+        foot -= step(size);
+    }
+}
+
+/// What a building's builder reclaims from its site before it builds there, in words, with what
+/// that pays (metal, energy).
+fn clearing_words((metal, energy): (Fx, Fx)) -> String {
+    let figure = |v: Fx| format!("{:.0}", v.to_f64());
+    match (metal > Fx::ZERO, energy > Fx::ZERO) {
+        (true, true) => ta_ui::i18n::tf("Reclaims what is in the way first: {metal} metal and {energy} energy", &[("metal", &figure(metal)), ("energy", &figure(energy))]),
+        (true, false) => ta_ui::i18n::tf("Reclaims what is in the way first: {metal} metal", &[("metal", &figure(metal))]),
+        (false, true) => ta_ui::i18n::tf("Reclaims what is in the way first: {energy} energy", &[("energy", &figure(energy))]),
+        (false, false) => ta_ui::i18n::t("Reclaims what is in the way first").to_string(),
+    }
 }
 
 /// A building being placed, cell by cell, as TA showed it: each of the cells `(x0, z0)..(x1, z1)`
 /// it will take (16 px each, the grid buildings snap to) a square on the ground (on the water's
 /// surface at sea), a little in from the cell's edges and edged dark to read on snow as on lava
-/// and the sea, green where the building may have it and red where it may not (`cells`, row by
-/// row from the north-west; `ok` for every cell where they are not known). Nothing round it.
-/// (A mod's building more than [`FOOTPRINT_CELLS_MOST`] cells a side: its cells in blocks, a
-/// block red where any of its cells is.)
-fn footprint_cells(painter: &egui::Painter, project: &impl Fn(Vec3) -> Option<Pos2>, ground_at: &impl Fn(f32, f32) -> f32, (x0, z0, x1, z1): (i32, i32, i32, i32), cells: &[bool], ok: bool) {
+/// and the sea, in the colour of what it is to the building (`cells`, row by row from the
+/// north-west, [`placing_colour`]; `ok` for every cell where they are not known). Nothing round
+/// it. (A mod's building more than [`FOOTPRINT_CELLS_MOST`] cells a side: its cells in blocks, a
+/// block red where any of its cells is, else amber where any is.)
+fn footprint_cells(painter: &egui::Painter, project: &impl Fn(Vec3) -> Option<Pos2>, ground_at: &impl Fn(f32, f32) -> f32, (x0, z0, x1, z1): (i32, i32, i32, i32), cells: &[SiteCell], ok: bool) {
     let (w, h) = ((x1 - x0).max(1), (z1 - z0).max(1));
     let (nx, nz) = (w.min(FOOTPRINT_CELLS_MOST), h.min(FOOTPRINT_CELLS_MOST));
     let known = cells.len() == (w * h) as usize;
@@ -2675,7 +2715,13 @@ fn footprint_cells(painter: &egui::Painter, project: &impl Fn(Vec3) -> Option<Po
     for j in 0..nz {
         for i in 0..nx {
             let (cx0, cx1, cz0, cz1) = (i * w / nx, (i + 1) * w / nx, j * h / nz, (j + 1) * h / nz);
-            let here = if known { (cz0..cz1).all(|z| (cx0..cx1).all(|x| cells[(z * w + x) as usize])) } else { ok };
+            let here = if known {
+                (cz0..cz1).flat_map(|z| (cx0..cx1).map(move |x| (z * w + x) as usize)).map(|i| cells[i]).max().unwrap_or(SiteCell::Free)
+            } else if ok {
+                SiteCell::Free
+            } else {
+                SiteCell::Barred
+            };
             // (A sixteenth of a cell in from each edge: the ground shows between the squares.)
             let inset = 1.5;
             let (ax, bx) = ((x0 + cx0) as f32 * 16.0 + inset, (x0 + cx1) as f32 * 16.0 - inset);
@@ -3434,11 +3480,40 @@ mod tests {
         assert_eq!(text(flows(0.0, 0.0, 5.0, 5.0)), ["ENERGY   +5.0/s   -5.0/s   = 0.0/s"]);
     }
 
-    /// A building being placed shows the cells it will take, each a square of its own on the
-    /// ground (no lines through the ground round it, no grid): green where it may stand, red
-    /// where it may not, each edged dark. A plan's square (Shift) is its outline, unfilled.
+    /// The words over a building being placed: middled over it, the lowest first and each above the
+    /// last, every one whole on the screen however near its edge the building is held.
     #[test]
-    fn a_footprint_being_placed_is_its_cells_green_and_red() {
+    fn the_words_over_a_building_stay_on_the_screen() {
+        let ctx = egui::Context::default();
+        let room = Rect::from_min_max(Pos2::new(200.0, 40.0), Pos2::new(1000.0, 700.0));
+        let lines = |at: Pos2, words: &[&str]| -> Vec<Rect> {
+            let words: Vec<(String, f32, Color32)> = words.iter().map(|w| (w.to_string(), 13.0, Color32::WHITE)).collect();
+            let out = ctx.run_ui(Default::default(), |ui| ghost_words(&ui.painter().with_clip_rect(room), at, words.clone()));
+            let drawn: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(Rect::from_min_size(t.pos, t.galley.size())) } else { None }).collect();
+            // (Each twice: its shadow, then itself.)
+            assert_eq!(drawn.len(), words.len() * 2);
+            drawn.into_iter().skip(1).step_by(2).collect()
+        };
+        let words = ["+20 energy", "Reclaims what is in the way first: 300 energy"];
+        let free = lines(Pos2::new(600.0, 400.0), &words);
+        assert!((free[0].center().x - 600.0).abs() < 1.0 && (free[1].center().x - 600.0).abs() < 1.0, "middled over it: {free:?}");
+        assert!((free[0].bottom() - 400.0).abs() < 1.0 && free[1].bottom() <= free[0].top() + 2.0, "one above the other: {free:?}");
+        for at in [Pos2::new(205.0, 400.0), Pos2::new(995.0, 400.0), Pos2::new(600.0, 42.0), Pos2::new(205.0, 42.0)] {
+            let drawn = lines(at, &words);
+            assert!(drawn.iter().all(|&r| room.contains_rect(r)), "at {at:?}: {drawn:?}");
+            assert!(drawn[1].bottom() <= drawn[0].top() + 2.0, "still one above the other at {at:?}: {drawn:?}");
+        }
+        // (The short one still over the building where only the long one has to move.)
+        let near = lines(Pos2::new(260.0, 400.0), &words);
+        assert!((near[0].center().x - 260.0).abs() < 1.0 && near[1].center().x > 270.0, "{near:?}");
+    }
+
+    /// A building being placed shows the cells it will take, each a square of its own on the
+    /// ground (no lines through the ground round it, no grid): green where it may stand, amber
+    /// where a tree is cleared first, red where it may not stand, each edged dark. A plan's square
+    /// (Shift) is its outline, unfilled.
+    #[test]
+    fn a_footprint_being_placed_is_its_cells_in_their_colours() {
         let ctx = egui::Context::default();
         let run = |draw: &dyn Fn(&egui::Painter)| {
             let out = ctx.run_ui(Default::default(), |ui| draw(ui.painter()));
@@ -3451,15 +3526,15 @@ mod tests {
         let paths = |shapes: &[egui::Shape]| -> Vec<Vec<Pos2>> {
             shapes.iter().filter_map(|s| if let egui::Shape::Path(p) = s { Some(p.points.clone()) } else { None }).collect()
         };
-        // Two cells by three, the middle row's eastern cell taken.
-        let cells = [true, true, true, false, true, true];
+        use SiteCell::{Barred, Cleared, Free};
+        // Two cells by three, the middle row's eastern cell taken and a tree on the last.
+        let cells = [Free, Free, Free, Barred, Free, Cleared];
         let shapes = run(&|painter| footprint_cells(painter, &project, &ground, (2, 3, 4, 6), &cells, false));
         let mesh = shapes.iter().find_map(|s| if let egui::Shape::Mesh(m) = s { Some(m.clone()) } else { None }).expect("the cells' squares");
         assert_eq!(mesh.indices.len(), 6 * 6, "a square of two triangles each");
         let colours: Vec<Color32> = mesh.vertices.chunks(4).map(|v| v[0].color).collect();
-        assert_eq!(colours.iter().filter(|&&c| c == placing_colour(false)).count(), 1, "the taken cell red");
-        assert_eq!(colours.iter().filter(|&&c| c == placing_colour(true)).count(), 5, "the others green");
-        assert_eq!(colours[3], placing_colour(false), "row by row from the north-west");
+        assert_eq!(colours, cells.map(placing_colour), "each its own, row by row from the north-west");
+        assert!(placing_colour(Free) != placing_colour(Cleared) && placing_colour(Cleared) != placing_colour(Barred) && placing_colour(Barred) != placing_colour(Free));
         // Each square within its own cell, the ground showing between them: nothing reaches past
         // the footprint or along a whole row of it.
         let edges = paths(&shapes);
@@ -3472,7 +3547,16 @@ mod tests {
         // Not known (a stale site): every cell as the site is.
         let shapes = run(&|painter| footprint_cells(painter, &project, &ground, (2, 3, 4, 6), &[], true));
         let mesh = shapes.iter().find_map(|s| if let egui::Shape::Mesh(m) = s { Some(m.clone()) } else { None }).unwrap();
-        assert!(mesh.vertices.iter().all(|v| v.color == placing_colour(true)));
+        assert!(mesh.vertices.iter().all(|v| v.color == placing_colour(Free)));
+        // A building too large to draw cell by cell: a block is as the worst of its cells.
+        let side = FOOTPRINT_CELLS_MOST * 2;
+        let mut cells = vec![Free; (side * side) as usize];
+        (cells[0], cells[2], cells[3]) = (Cleared, Cleared, Barred);
+        let shapes = run(&|painter| footprint_cells(painter, &project, &ground, (0, 0, side, side), &cells, false));
+        let mesh = shapes.iter().find_map(|s| if let egui::Shape::Mesh(m) = s { Some(m.clone()) } else { None }).unwrap();
+        let colours: Vec<Color32> = mesh.vertices.chunks(4).map(|v| v[0].color).collect();
+        assert_eq!(colours.len(), (FOOTPRINT_CELLS_MOST * FOOTPRINT_CELLS_MOST) as usize);
+        assert_eq!(colours[..3], [placing_colour(Cleared), placing_colour(Barred), placing_colour(Free)]);
         // A plan's square: its outline, unfilled.
         let plan = run(&|painter| plan_on_ground(painter, &project, &ground, (2, 3, 4, 6), Color32::WHITE));
         let lines = paths(&plan);

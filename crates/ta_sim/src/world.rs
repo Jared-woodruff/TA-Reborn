@@ -63,6 +63,18 @@ pub enum PlacementError {
     NeedsMetal,
 }
 
+/// What a cell of a building's site is to the building ([`crate::Sim::placement_cells`]), from the
+/// best to the worst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SiteCell {
+    /// It may stand there.
+    Free,
+    /// It may, once its builder has cleared away what stands there (a tree, a rock, a wreck).
+    Cleared,
+    /// It may not: the cell is taken, off the map, too steep, too deep, or dry where it needs water.
+    Barred,
+}
+
 /// Plain ground this rich in metal (TA's metal worlds give 250 and more; ordinary ground 1 to
 /// 5, lava 20 to 40) can be mined anywhere; elsewhere extractors go on deposits.
 pub const METAL_WORLD: u32 = 100;
@@ -835,21 +847,28 @@ impl World {
     /// Why a building of type `t` cannot be placed with its footprint's top-left at
     /// `origin`, or `None` if it fits.
     pub fn placement_error(&self, t: &UnitType, max_slope: i32, origin: (i32, i32)) -> Option<PlacementError> {
-        self.placement_error_unless(t, max_slope, origin, None)
+        self.placement_error_unless(t, max_slope, origin, |_| false)
     }
 
     /// As [`World::placement_error`], with the cells of the building in slot `gone` taken to be
     /// free: whether a building could stand there once that one is taken down (an extractor
     /// replaced with a better one).
     pub fn placement_error_without(&self, t: &UnitType, max_slope: i32, origin: (i32, i32), gone: u32) -> Option<PlacementError> {
-        self.placement_error_unless(t, max_slope, origin, Some(gone))
+        self.placement_error_unless(t, max_slope, origin, |o| o == Occupant::Unit(gone))
     }
 
-    fn placement_error_unless(&self, t: &UnitType, max_slope: i32, origin: (i32, i32), gone: Option<u32>) -> Option<PlacementError> {
+    /// As [`World::placement_error`], with the cells of the features `cleared` takes (by slot) taken
+    /// to be free: whether a building could stand there once its builder has cleared them away.
+    pub fn placement_error_cleared(&self, t: &UnitType, max_slope: i32, origin: (i32, i32), cleared: impl Fn(u32) -> bool) -> Option<PlacementError> {
+        self.placement_error_unless(t, max_slope, origin, |o| matches!(o, Occupant::Feature(slot) if cleared(slot)))
+    }
+
+    /// [`World::placement_error`], with the cells of what `gone` takes free.
+    fn placement_error_unless(&self, t: &UnitType, max_slope: i32, origin: (i32, i32), gone: impl Fn(Occupant) -> bool) -> Option<PlacementError> {
         let (fx, fz) = t.footprint;
         for z in origin.1..origin.1 + fz as i32 {
             for x in origin.0..origin.0 + fx as i32 {
-                if let Some(error) = self.cell_error(t, max_slope, x, z, gone) {
+                if let Some(error) = self.cell_error(t, max_slope, x, z, &gone) {
                     return Some(error);
                 }
             }
@@ -867,12 +886,18 @@ impl World {
     /// will do: free, on the map, dry or as deep as it needs, and flat enough. (What it needs under
     /// it as a whole, a vent or a deposit, is [`World::placement_error`]'s.)
     pub fn cell_placement_error(&self, t: &UnitType, max_slope: i32, x: i32, z: i32) -> Option<PlacementError> {
-        self.cell_error(t, max_slope, x, z, None)
+        self.cell_error(t, max_slope, x, z, &|_| false)
     }
 
-    /// [`World::cell_placement_error`], with the cells of the building in slot `gone` (if any)
+    /// [`World::cell_placement_error`], with the cells of the features `cleared` takes (by slot)
     /// free.
-    fn cell_error(&self, t: &UnitType, max_slope: i32, x: i32, z: i32, gone: Option<u32>) -> Option<PlacementError> {
+    pub fn cell_placement_error_cleared(&self, t: &UnitType, max_slope: i32, x: i32, z: i32, cleared: impl Fn(u32) -> bool) -> Option<PlacementError> {
+        self.cell_error(t, max_slope, x, z, &|o| matches!(o, Occupant::Feature(slot) if cleared(slot)))
+    }
+
+    /// [`World::cell_placement_error`], with the cells of what `gone` takes (a building, some
+    /// features) free.
+    fn cell_error(&self, t: &UnitType, max_slope: i32, x: i32, z: i32, gone: &impl Fn(Occupant) -> bool) -> Option<PlacementError> {
         let d = &t.def;
         // Land buildings say `MaxWaterDepth=0` (dry land only); water buildings (shipyards,
         // tidal generators, underwater extractors, platforms) give a minimum depth and leave
@@ -881,12 +906,12 @@ impl World {
         if self.is_void(x, z) {
             return Some(PlacementError::OutOfBounds);
         }
-        if self.reservations[self.idx(x, z)].is_some_and(|slot| Some(slot) != gone) {
+        if self.reservations[self.idx(x, z)].is_some_and(|slot| !gone(Occupant::Unit(slot))) {
             return Some(PlacementError::Occupied);
         }
         match self.occupancy[self.idx(x, z)] {
             Occupant::Free => {}
-            Occupant::Unit(slot) if Some(slot) == gone => {}
+            taken if gone(taken) => {}
             Occupant::Unit(_) => return Some(PlacementError::Occupied),
             Occupant::Feature(_) => return Some(PlacementError::Feature),
         }
