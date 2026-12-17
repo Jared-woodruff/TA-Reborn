@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- Far more can be given a key of the player's own (issue #246), in the options' and the launcher's
+  CONTROLS. Turning the view, which took holding the right mouse button, and moving it can each go
+  on any key or another mouse button, those at its side too, and the view can be turned and zoomed
+  by keys alone. The control groups, the camera positions, the radial menu's middle click, photo
+  mode's H and the keys for riding in a unit (taking control, driving, firing, its sight, its
+  views) can be changed as well. An action can be left without a key, and goes back to its default
+  with one click. The keys are listed by kind, and what else uses the same one is said under it.
+  The controls reference, the tips, the tutorial, the cockpit and photo mode name the keys as the
+  player has them.
 - Buildings can be planned over trees, rocks and wrecks (issue #240): the constructor goes there,
   reclaims what is in the way, the nearest first, and then builds. It is ordinary reclaiming, at the
   same pace and for the same metal and energy. While a building is placed, the cells its constructor
@@ -63,8 +72,14 @@
   when the aircraft come, and the battle says when they have. Veteran aircraft still on their way
   when a battle ends go back to the reserve, and games saved before this version keep their
   aircraft with the Commander.
+- The numeric keypad's digits select the control groups and its Enter opens the chat, as the main
+  keys of the same name do.
 
 ### Fixed
+- A key can be changed to one with Ctrl, Alt or Shift (issue #246). The wait for the new key ended
+  as the first of them went down, so Ctrl+R was kept as Ctrl and Ctrl, which the game did not know:
+  the action went back to its default. The wait now shows what is held and goes on to the key, and
+  takes Ctrl+C, Ctrl+X and Ctrl+V too, which copy, cut and paste elsewhere.
 - The green worlds' shrubs no longer stand in the way of units and buildings (issue #240). Their
   files leave out whether they do, and TA takes that for no, as it does with its metal deposits and
   steam vents; TA Reborn took it for yes, and on Wretched Ridges, which has 7,576 of them, there was

@@ -4880,7 +4880,7 @@ mod tests {
     }
 
     fn key(key: egui::Key, modifiers: egui::Modifiers) -> RawInput {
-        RawInput { events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }], ..Default::default() }
+        RawInput { events: vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }], ..Default::default() }
     }
 
     /// A file dropped on the window, as the backend hands it over.

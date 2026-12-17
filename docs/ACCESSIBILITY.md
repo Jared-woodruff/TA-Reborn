@@ -69,8 +69,13 @@ using the same accessibility settings; the reference machine's baseline uses bot
 
 ## Existing support retained
 
-- Remappable gameplay keys, a controls reference, a choice of order mouse button, adjustable
-  camera scrolling, and controller operation using a virtual pointer.
+- Remappable keys, alone or with Ctrl, Alt and Shift, for orders, selections, control groups, the
+  camera and riding in a unit, and mouse buttons for most of them; a controls reference that names
+  the player's own; a choice of order mouse button, adjustable camera scrolling, and controller
+  operation using a virtual pointer.
+- A view that turns, tilts, scrolls and zooms by keys alone, with no mouse button held: **Turn the
+  view to the left** and **right** (Ctrl+Left and Ctrl+Right), PageUp and PageDown, the arrows, and
+  zoom keys of the player's choice. The drag that turns it can go on any key or button.
 - Pause and slower single-player game speeds; these are not promises of a local pause in
   a live multiplayer match.
 - Separate master, music, effects and voice volumes, and written campaign briefings.

@@ -420,7 +420,8 @@ fn native_all_five_lessons_advance_and_attack_move_uses_real_input() {
                             let mut input = Input::default();
                             input.mouse = Vec2::new(800.0, 500.0);
                             input.modifiers = if rebound { ModifiersState::CONTROL } else { ModifiersState::ALT };
-                            input.press(binding.key);
+                            let crate::keys::Trigger::Key(key) = binding.on else { panic!("{binding:?}") };
+                            input.press(key);
                             game.handle_input(&input, &camera, &renderer, false);
                             assert_eq!(game.command_mode, Some(CommandMode::Fight));
                             assert!(!game.used.fight);

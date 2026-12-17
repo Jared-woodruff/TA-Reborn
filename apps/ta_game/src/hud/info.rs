@@ -28,7 +28,8 @@ impl Hud {
         let unit = info.unit.and_then(|id| game.sim.unit(id)).filter(|u| u.type_id == info.type_id && game.seen(u) == ta_sim::Seen::Visible);
         let ty = game.sim.types.get(info.type_id);
         let title = td(&ty.def.display_name).to_uppercase();
-        let key = game.keys.text("help").to_string();
+        // (Escape closes it too.)
+        let key = game.keys.text_or("help", "Esc");
         let subtitle = match unit.and_then(|u| game.sim.players.get(u.owner as usize).map(|p| (u, p))) {
             Some((u, _)) if u.owner == game.local_player && !game.spectator => tf("YOURS · {key} CLOSES", &[("key", &key)]),
             Some((u, p)) => {

@@ -700,7 +700,7 @@ impl Hud {
         if !active {
             return None;
         }
-        let tip = if f.group == Group::Commander { tf(f.group.tip(), &[("key", &game.keys.text("select_commander"))]) } else { t(f.group.tip()).to_string() };
+        let tip = if f.group == Group::Commander { game.keys.tip(f.group.tip(), "select_commander") } else { t(f.group.tip()).to_string() };
         let resp = resp.on_hover_text(format!("{tip}\n{}", t("Double-click to look at them")));
         if resp.double_clicked() {
             Some(ForceClick::Look)
@@ -1079,7 +1079,7 @@ impl Hud {
                 ui.add_space(4.0);
                 let mut more = false;
                 section_with(ui, n("DETAILS"), |ui| {
-                    more = key_button(ui, game.keys.text("help")).on_hover_text(t("Information on the selected unit (with none, the controls reference)")).clicked();
+                    more = key_button(ui, &game.keys.text_or("help", "?")).on_hover_text(t("Information on the selected unit (with none, the controls reference)")).clicked();
                 });
                 let about = if many == 1 { t("What it makes and uses a second now") } else { t("What they make and use a second now, all together") };
                 // (With what the buildings beside it give it, which follows them too where the plate
@@ -1226,13 +1226,13 @@ impl Hud {
         let cloak = cloaker.map(|x| {
             let ty = game.sim.unit_type(x);
             let (cost, moving) = (format!("{:.0}", ty.def.cloak_cost), format!("{:.0}", ty.def.cloak_cost_moving.max(ty.def.cloak_cost)));
-            let args: [(&str, &dyn std::fmt::Display); 3] = [("key", &game.keys.text("cloak")), ("cost", &cost), ("moving", &moving)];
-            if cloak_on { tf("Cloaked ({key}): click to show yourself. Cloaking costs {cost} energy/s ({moving} while moving)", &args) } else { tf("Visible ({key}): click to cloak, for {cost} energy/s ({moving} while moving)", &args) }
+            let words = if cloak_on { n("Cloaked ({key}): click to show yourself. Cloaking costs {cost} energy/s ({moving} while moving)") } else { n("Visible ({key}): click to cloak, for {cost} energy/s ({moving} while moving)") };
+            game.keys.tip_with(words, "cloak", &[("cost", &cost), ("moving", &moving)])
         });
         let destruct = if counting {
             t("Counting down: click to cancel").to_string()
         } else {
-            tf("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel", &[("key", &game.keys.text("self_destruct"))])
+            game.keys.tip(n("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel"), "self_destruct")
         };
         /// What a standing order's button does.
         enum State {
@@ -1264,7 +1264,7 @@ impl Hud {
                 (Glyph::ReturnFire, n("RETURN FIRE"), n("Return fire: shoots back when shot at")),
                 (Glyph::FireAtWill, n("FIRE AT WILL"), n("Fire at will: shoots whatever comes in range")),
             ][usize::from(fire.min(2))];
-            let tip = format!("{}\n{}", t(what), tf("Click for the next fire order ({key})", &[("key", &game.keys.text("fire_orders"))]));
+            let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next fire order ({key})"), "fire_orders"));
             states.push(Button { state: State::Fire, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((fire.min(2), 3)) });
         }
         if armed && mobile {
@@ -1273,7 +1273,7 @@ impl Hud {
                 (Glyph::Maneuver, n("MANEUVER"), n("Maneuver: moves to answer fire nearby")),
                 (Glyph::Roam, n("ROAM"), n("Roam: chases the enemy anywhere")),
             ][usize::from(movement.min(2))];
-            let tip = format!("{}\n{}", t(what), tf("Click for the next move order ({key})", &[("key", &game.keys.text("move_orders"))]));
+            let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next move order ({key})"), "move_orders"));
             states.push(Button { state: State::Move, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((movement.min(2), 3)) });
         }
         if let Some(tip) = cloak {
@@ -1285,7 +1285,7 @@ impl Hud {
             states.push(Button { state: State::Toggle, glyph: Glyph::DGun, label: game.weapon_toggle_label(), tip: game.weapon_toggle_tip(), lit: toggle.on, mixed: toggle.mixed, warn: false, steps: None });
         }
         if let Some(power) = power {
-            let (label, tip) = crate::hud::power_words(power, game.keys.text("on_off"));
+            let (label, tip) = crate::hud::power_words(power, &game.keys);
             let (lit, mixed) = (power == crate::game::Power::On, matches!(power, crate::game::Power::Mixed { .. }));
             states.push(Button { state: State::Power, glyph: Glyph::Power, label, tip, lit, mixed, warn: false, steps: None });
         }
@@ -1568,7 +1568,7 @@ impl Hud {
                 painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().accent_bright), egui::StrokeKind::Inside);
             }
         }
-        let resp = resp.on_hover_text(crate::orders::upgrade_tip(game, game.keys.text("upgrade")));
+        let resp = resp.on_hover_text(crate::orders::upgrade_tip(game));
         resp.clicked().then(|| ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift)
     }
 
@@ -1957,9 +1957,11 @@ fn duty_menu(button: &egui::Response, game: &mut Game) {
                 chosen = Some(duty);
             }
         }
-        ui.add_space(4.0);
-        let hint = tf("Any order you give a constructor takes it off duty. {key} goes through the duties.", &[("key", &game.keys.text("duty"))]);
-        ui.label(RichText::new(hint).font(body(10.5)).color(pal().steel_dim));
+        if game.keys.has("duty") {
+            ui.add_space(4.0);
+            let hint = tf("Any order you give a constructor takes it off duty. {key} goes through the duties.", &[("key", &game.keys.text("duty"))]);
+            ui.label(RichText::new(hint).font(body(10.5)).color(pal().steel_dim));
+        }
     });
     if let Some(duty) = chosen {
         game.set_duty(duty);

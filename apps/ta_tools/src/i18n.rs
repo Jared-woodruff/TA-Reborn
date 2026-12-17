@@ -60,11 +60,13 @@ pub fn run(lang_dir: &Path) -> Result<()> {
             groups.push((rel.to_string(), strings));
         }
     }
-    // The keys' descriptions, which the settings and the controls reference show (they live in
-    // ta_config, which has no `t`).
-    let actions: Vec<String> = ta_config::Keys::ACTIONS.iter().map(|a| a.1.to_string()).filter(|s| seen.insert(s.clone())).collect();
+    // The keys' descriptions and the titles they are listed under, which the settings and the
+    // controls reference show (they live in ta_config, which has no `t`).
+    let actions: Vec<String> = ta_config::Keys::GROUPS.iter()
+        .flat_map(|group| std::iter::once(group.title).chain(group.actions.iter().map(|a| a.1)))
+        .map(str::to_string).filter(|s| seen.insert(s.clone())).collect();
     if !actions.is_empty() {
-        groups.push(("crates/ta_config/src/lib.rs (Keys::ACTIONS)".to_string(), actions));
+        groups.push(("crates/ta_config/src/keys.rs (Keys::GROUPS)".to_string(), actions));
     }
     // Achievement metadata lives below ta_ui to keep profile bookkeeping independent
     // of rendering. Include its public catalogue exactly once in the language template.

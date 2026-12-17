@@ -413,7 +413,7 @@ impl Hud {
                 if super::transport(ui, Transport::Back, t("-30 s").to_string()).on_hover_text(t("Back half a minute")).clicked() {
                     game.seek_replay(game.sim.tick.saturating_sub(30 * 30));
                 }
-                let pause = tf("Pause ({key})", &[("key", &game.keys.text("pause"))]);
+                let pause = game.keys.tip(n("Pause ({key})"), "pause");
                 if super::transport(ui, if game.paused { Transport::Play } else { Transport::Pause }, String::new()).on_hover_text(pause).clicked() {
                     game.paused = !game.paused;
                 }

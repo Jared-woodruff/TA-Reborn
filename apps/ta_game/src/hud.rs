@@ -623,7 +623,7 @@ impl Hud {
     /// Replays: the transport (back, play or pause, ahead), the timeline (a click or a drag
     /// jumps there), the speed, and whose eyes to watch through.
     fn replay_bar(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
-        use ta_ui::i18n::{t, tf};
+        use ta_ui::i18n::t;
         let Some(end) = game.playback.as_ref().filter(|p| !p.resume).map(|p| p.end_tick.max(1)) else { return };
         let clock = |t: u64| format!("{:02}:{:02}", t / 30 / 60, t / 30 % 60);
         let shown = self.controls_shown(ctx, game, "replay_bar");
@@ -674,7 +674,7 @@ impl Hud {
                     if transport(ui, Transport::Back, t("-30 s").to_string()).on_hover_text(t("Back half a minute")).clicked() {
                         game.seek_replay(game.sim.tick.saturating_sub(30 * 30));
                     }
-                    let pause = tf("Pause ({key})", &[("key", &game.keys.text("pause"))]);
+                    let pause = game.keys.tip(n("Pause ({key})"), "pause");
                     if transport(ui, if game.paused { Transport::Play } else { Transport::Pause }, String::new()).on_hover_text(pause).clicked() {
                         game.paused = !game.paused;
                     }
@@ -891,8 +891,8 @@ impl Hud {
                 ui.add_space(10.0);
                 let idle_factories = game.idle_factories().len();
                 let idle = game.idle_builders().len();
-                let factory_tip = tf("Select the next factory with nothing to build ({key})", &[("key", &game.keys.text("idle_factory"))]);
-                let builder_tip = tf("Select the next idle constructor ({key})", &[("key", &game.keys.text("idle_builder"))]);
+                let factory_tip = game.keys.tip(n("Select the next factory with nothing to build ({key})"), "idle_factory");
+                let builder_tip = game.keys.tip(n("Select the next idle constructor ({key})"), "idle_builder");
                 if narrow {
                     // One counter for both: the constructors first.
                     let all = idle + idle_factories;
@@ -939,8 +939,7 @@ impl Hud {
                     };
                     let map = ui.menu_button(egui::RichText::new(label).font(crate::theme::strong(11.0)).color(if shown.is_some() { pal().accent } else { pal().steel }), |ui| {
                         for o in crate::overlay::Overlay::ALL {
-                            let key = game.keys.text(o.action());
-                            if ui.selectable_label(shown == Some(o), format!("{}  ({key})", t(o.label()))).on_hover_text(t(o.legend())).clicked() {
+                            if ui.selectable_label(shown == Some(o), game.keys.with_key(t(o.label()), o.action())).on_hover_text(t(o.legend())).clicked() {
                                 self.toggle_overlay = Some(o);
                                 ui.close();
                             }
@@ -2241,7 +2240,7 @@ impl Hud {
     fn waiting_banner(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
         use ta_ui::i18n::{t, tf};
         if game.net.is_none() && game.paused && game.outcome.is_none() && !game.menu_open && game.playback.is_none() {
-            let key = game.keys.text("pause");
+            let key = game.keys.text_or("pause", "Pause");
             // (In the classic interface, under TA's own PAUSED title.)
             let top = if self.classic { self.classic_hud.paused_title_bottom(ctx.content_rect()) + 6.0 } else { clear.top + 76.0 };
             ta_ui::panel::strip(ctx, "paused", egui::Align2::CENTER_TOP, EVec2::new(clear.center, top), |ui| {
@@ -2595,8 +2594,7 @@ impl Hud {
         }
         let mut close = false;
         egui::Area::new(egui::Id::new("share_panel")).anchor(egui::Align2::RIGHT_TOP, [-14.0, clear.top + clear.right_top + 12.0]).order(egui::Order::Foreground).show(ctx, |ui| {
-            let key = game.keys.text("share").to_string();
-            let subtitle = ta_ui::i18n::tf("WITH YOUR ALLIES · {key} CLOSES", &[("key", &key)]);
+            let subtitle = game.keys.tip(ta_ui::i18n::n("WITH YOUR ALLIES · {key} CLOSES"), "share");
             let page = ta_ui::panel::Panel::new("SHARE").subtitle(&subtitle).width(330.0).exit(ta_ui::panel::Exit::Close);
             let response = page.show(ui, |ui| {
                 ui.set_width(330.0);
@@ -2773,16 +2771,16 @@ fn plan_on_ground(painter: &egui::Painter, project: &impl Fn(Vec3) -> Option<Pos
 /// The ON/OFF button's word for what the selection's switches are set to, and what pressing it
 /// does (`key`: the key that does it too): a group some on and some off says both, as TA's does,
 /// and goes all one way (the opposite of its first switch).
-pub(crate) fn power_words(power: crate::game::Power, key: &str) -> (String, String) {
+pub(crate) fn power_words(power: crate::game::Power, keys: &crate::keys::Bindings) -> (String, String) {
     use crate::game::Power;
-    use ta_ui::i18n::{t, tf};
-    let args: [(&str, &dyn std::fmt::Display); 1] = [("key", &key)];
-    match power {
-        Power::On => (t("ON").to_string(), tf("On: click to turn off ({key})", &args)),
-        Power::Off => (t("OFF").to_string(), tf("Off: click to turn on ({key})", &args)),
-        Power::Mixed { first_on: true } => (t("ON/OFF").to_string(), tf("Some on, some off: click to turn them all off ({key})", &args)),
-        Power::Mixed { first_on: false } => (t("ON/OFF").to_string(), tf("Some on, some off: click to turn them all on ({key})", &args)),
-    }
+    use ta_ui::i18n::t;
+    let (label, tip) = match power {
+        Power::On => (n("ON"), n("On: click to turn off ({key})")),
+        Power::Off => (n("OFF"), n("Off: click to turn on ({key})")),
+        Power::Mixed { first_on: true } => (n("ON/OFF"), n("Some on, some off: click to turn them all off ({key})")),
+        Power::Mixed { first_on: false } => (n("ON/OFF"), n("Some on, some off: click to turn them all on ({key})")),
+    };
+    (t(label).to_string(), keys.tip(tip, "on_off"))
 }
 
 /// "45 s", "2 min 5 s".

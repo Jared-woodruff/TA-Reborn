@@ -318,7 +318,7 @@ impl Game {
             "contour" => {
                 let on = self.overlay != Some(crate::overlay::Overlay::Height);
                 self.overlay = on.then_some(crate::overlay::Overlay::Height);
-                if on { tf("Heights shown ({key} toggles them)", &[("key", &self.keys.text("overlay_height"))]) } else { t("Heights hidden").to_string() }
+                if on { self.keys.tip(n("Heights shown ({key} toggles them)"), "overlay_height") } else { t("Heights hidden").to_string() }
             }
             "clock" => t("The game time is always on the top bar").to_string(),
             // These only change this computer: any game takes them.
