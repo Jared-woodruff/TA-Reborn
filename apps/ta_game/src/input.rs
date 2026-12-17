@@ -36,6 +36,9 @@ pub struct Input {
     pub wheel: f32,
     /// Camera displacement in physical screen pixels, accumulated between frames.
     pub trackpad_pan: Vec2,
+    /// A touch surface's scrolling is under way ([`Self::camera_gesture`]).
+    #[cfg(any(target_os = "macos", test))]
+    touch_scroll: bool,
     /// The keyboard's modifiers and a gamepad's bumpers together.
     pub modifiers: winit::keyboard::ModifiersState,
     kb_modifiers: winit::keyboard::ModifiersState,
@@ -112,10 +115,25 @@ impl Input {
 
     /// macOS delivers two-finger scrolling (including momentum) in physical pixels.
     /// Leave ordinary wheel notches and Command-scroll to the usual zoom handler.
+    ///
+    /// A mouse whose driver smooths its wheel sends pixels too, and is to zoom as any wheel. It is
+    /// told apart by the gesture: macOS marks where a touch surface's scrolling begins and ends (a
+    /// trackpad's, a Magic Mouse's; their momentum's as well), a wheel's it does not. So this is to
+    /// be told of every scroll, though the battle view is not `free` to take it: one begun over a
+    /// panel goes on over the battle.
     #[cfg(any(target_os = "macos", test))]
-    pub fn camera_gesture(&mut self, event: &WindowEvent) -> bool {
+    pub fn camera_gesture(&mut self, event: &WindowEvent, free: bool) -> bool {
+        use winit::event::TouchPhase;
+        let mut touch = self.touch_scroll;
+        if let WindowEvent::MouseWheel { phase, .. } = event {
+            touch |= *phase == TouchPhase::Started;
+            self.touch_scroll = touch && !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        }
+        if !free {
+            return false;
+        }
         match event {
-            WindowEvent::MouseWheel { delta: MouseScrollDelta::PixelDelta(p), .. } if !self.modifiers.super_key() => {
+            WindowEvent::MouseWheel { delta: MouseScrollDelta::PixelDelta(p), .. } if touch && !self.modifiers.super_key() => {
                 // The delta moves the map. Move the camera the other way, as for a middle drag.
                 self.trackpad_pan -= Vec2::new(p.x as f32, p.y as f32);
             }
@@ -490,15 +508,25 @@ mod tests {
     }
 
     fn scroll(delta: MouseScrollDelta) -> WindowEvent {
-        WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta, phase: TouchPhase::Moved }
+        scroll_phase(delta, TouchPhase::Moved)
+    }
+
+    fn scroll_phase(delta: MouseScrollDelta, phase: TouchPhase) -> WindowEvent {
+        WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta, phase }
+    }
+
+    /// As macOS sends them, precise: where a touch gesture (or its momentum) begins or ends.
+    fn touch(phase: TouchPhase) -> WindowEvent {
+        scroll_phase(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)), phase)
     }
 
     #[test]
     fn trackpad_scroll_drags_the_map_in_both_axes_without_zoom_or_button_events() {
         let mut input = Input::default();
         let drag = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(24.5, -12.0)));
+        assert!(input.camera_gesture(&touch(TouchPhase::Started), true));
         for _ in 0..2 {
-            if !input.camera_gesture(&drag) { input.on_event(&drag, false, false); }
+            if !input.camera_gesture(&drag, true) { input.on_event(&drag, false, false); }
         }
         assert_eq!(input.wheel, 0.0);
         assert_eq!(input.trackpad_pan, Vec2::new(-49.0, 24.0));
@@ -506,26 +534,66 @@ mod tests {
         assert_eq!(input.mouse_delta, Vec2::ZERO);
         input.end_frame();
         assert_eq!(input.trackpad_pan, Vec2::ZERO);
-        input.camera_gesture(&drag);
+        input.camera_gesture(&drag, true);
         input.on_event(&WindowEvent::Focused(false), false, false);
         assert_eq!(input.trackpad_pan, Vec2::ZERO);
+    }
+
+    /// A mouse whose driver smooths its wheel sends pixels as a trackpad does, but no beginning
+    /// or end of a gesture: it zooms, as it did, and goes on doing so after a trackpad was used.
+    #[test]
+    fn a_mouse_with_smooth_scrolling_zooms_as_any_wheel() {
+        let mut input = Input::default();
+        let turn = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 60.0)));
+        let turned = |input: &mut Input| {
+            input.end_frame();
+            if !input.camera_gesture(&turn, true) { input.on_event(&turn, false, false); }
+            (input.wheel, input.trackpad_pan)
+        };
+        assert_eq!(turned(&mut input), (1.0, Vec2::ZERO), "a mouse's");
+        input.camera_gesture(&touch(TouchPhase::Started), true);
+        assert_eq!(turned(&mut input), (0.0, Vec2::new(0.0, -60.0)), "the fingers on the trackpad");
+        input.camera_gesture(&touch(TouchPhase::Ended), true);
+        input.camera_gesture(&touch(TouchPhase::Started), true);
+        assert_eq!(turned(&mut input), (0.0, Vec2::new(0.0, -60.0)), "its momentum, the fingers gone");
+        input.camera_gesture(&touch(TouchPhase::Ended), true);
+        assert_eq!(turned(&mut input), (1.0, Vec2::ZERO), "the mouse again");
+        input.camera_gesture(&touch(TouchPhase::Started), true);
+        input.camera_gesture(&touch(TouchPhase::Cancelled), true);
+        assert_eq!(turned(&mut input), (1.0, Vec2::ZERO), "fingers laid on the trackpad and lifted");
+    }
+
+    /// A touch gesture begun over a panel, which takes it, pans the battle once the pointer is
+    /// over that: it never turns into a zoom half way.
+    #[test]
+    fn a_trackpad_gesture_begun_over_a_panel_pans_the_battle_after_it() {
+        let mut input = Input::default();
+        let drag = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(10.0, 0.0)));
+        assert!(!input.camera_gesture(&touch(TouchPhase::Started), false));
+        assert!(!input.camera_gesture(&drag, false), "the panel's");
+        assert_eq!(input.trackpad_pan, Vec2::ZERO);
+        assert!(input.camera_gesture(&drag, true));
+        assert_eq!(input.trackpad_pan, Vec2::new(-10.0, 0.0));
+        assert!(!input.camera_gesture(&touch(TouchPhase::Ended), false), "ended over a panel");
+        assert!(!input.camera_gesture(&drag, true), "and over with");
     }
 
     #[test]
     fn pinch_zooms_and_wheel_or_command_scroll_keep_their_zoom() {
         let mut input = Input::default();
         let pinch = |delta| WindowEvent::PinchGesture { device_id: DeviceId::dummy(), delta, phase: TouchPhase::Moved };
-        assert!(input.camera_gesture(&pinch(0.2)));
+        assert!(input.camera_gesture(&pinch(0.2), true));
         assert!((Input::WHEEL_ZOOM.powf(input.wheel) - 0.2_f32.exp()).abs() < 1e-5);
-        input.camera_gesture(&pinch(f64::NAN));
-        input.camera_gesture(&pinch(-0.2));
+        input.camera_gesture(&pinch(f64::NAN), true);
+        input.camera_gesture(&pinch(-0.2), true);
         assert!(input.wheel.abs() < 1e-5);
         let wheel = scroll(MouseScrollDelta::LineDelta(0.0, 2.0));
-        assert!(!input.camera_gesture(&wheel));
+        assert!(!input.camera_gesture(&wheel, true));
         input.on_event(&wheel, false, false);
         input.modifiers = ModifiersState::SUPER;
         let precise = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(3.0, 60.0)));
-        assert!(!input.camera_gesture(&precise));
+        assert!(!input.camera_gesture(&touch(TouchPhase::Started), true));
+        assert!(!input.camera_gesture(&precise, true));
         input.on_event(&precise, false, false);
         assert_eq!(input.wheel, 3.0);
         assert_eq!(input.trackpad_pan, Vec2::ZERO);

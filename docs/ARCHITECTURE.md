@@ -2897,7 +2897,9 @@ where the units go (`hud/domain.rs`, below).
   at the scroll speed setting. On macOS over the battlefield, two-finger scrolling pans
   like a middle drag. winit supplies physical pixels, including momentum and the system's
   scroll direction. A pinch zooms about the pointer. Command-scroll keeps wheel zoom on
-  devices that send precise scroll events but cannot pinch.
+  devices that send precise scroll events but cannot pinch (a Magic Mouse). A mouse whose driver
+  smooths its wheel sends precise events too, but none that begins or ends a gesture, as macOS
+  marks a touch surface's (and their momentum's): it zooms as any wheel (`Input::camera_gesture`).
   The classic camera stops at the map's edges as TA's did (the
   part of the screen the interface leaves free shows the map up to its last column and rows
   TA showed, a map smaller than it centred); the perspective camera's focus stays on the
@@ -4281,6 +4283,11 @@ where the units go (`hud/domain.rs`, below).
   battle's (`companion::choose`). On a Mac, a second native full-screen transition can hide or
   resize the battle. The companion instead fills the other screen
   as a borderless auxiliary window in the same Space (`macos::place_companion`).
+  Nothing keeps such a window to its display but the game: `follow` puts it back over it when its
+  resolution changed, or the arrangement of the displays. With the battle in a window the Dock
+  and the menu bar stay, over every window: it takes the room they leave. In full screen it covers
+  the whole display, the camera housing of a MacBook's own included (a full screen of its own began
+  below that): its page is laid out under the housing (`Companion::notch`, egui's safe area).
   Once a second `Companion::follow` looks again: its display
   gone (the system put it on the battle's) or the battle's window come onto it, it moves to
   another; with the battle's display the only one left it closes, saying its key shows the page
@@ -4373,7 +4380,8 @@ where the units go (`hud/domain.rs`, below).
   at once (`companion::follows_setting`: off closes it however it was opened, on opens it in a
   battle as the battle's start would). Captures: `TA_COMPANION=1` (or
   `--open companion`, a battle `TA_RESULT_MINUTES` in) open it hidden and
-  `TA_COMPANION_SIZE` large (1920x1080), and `TA_COMPANION_SHOT=<file>` at
+  `TA_COMPANION_SIZE` large (1920x1080; `TA_COMPANION_NOTCH=<points>` of its top as under a
+  MacBook's camera housing), and `TA_COMPANION_SHOT=<file>` at
   `TA_COMPANION_AT=<frame>` saves its picture (drawn again offscreen: a window's surface
   cannot be read back); `TA_COMPANION_MOUSE` works its mouse at given frames, drawing it then
   (`minimap/script.rs`), and `TA_COMPANION_MAP_TIMES=1` logs what its map plate costs;

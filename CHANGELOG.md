@@ -12,7 +12,9 @@
   rock on it. Dragon's teeth and fortification walls are never cleared away unasked: a site with one
   on it is refused, as is one with anything on it that cannot be reclaimed.
 - On a Mac, slide two fingers across the trackpad to pan the battlefield. Spread them to
-  zoom in at the pointer and pinch to zoom out. Command-scroll and the mouse wheel zoom too.
+  zoom in at the pointer and pinch to zoom out. Command-scroll and the mouse wheel zoom too,
+  a wheel with smooth scrolling among them. A Magic Mouse pans as the trackpad does, and zooms
+  with Command.
 - Weapon hits read as pierced from a direction: a hit throws a narrow jet of sparks from where it
   struck on along the way its shot was flying, as if the shot passed through, and its wide shower
   of sparks thins to half, so a burst points the way the shot went rather than spraying like
@@ -96,6 +98,8 @@
   bombers of every faction took the blast of their own bombs, and shells burst on the tank beside
   the gun. The amphibious units fire their torpedoes only in the water.
 - On a Mac, opening or closing the companion screen no longer leaves the battle display black.
+  It keeps to its display when that changes resolution, leaves the menu bar clear while the
+  battle is in a window, and begins its page below a MacBook's camera housing.
 - The launcher's card for a new version shows the release's summary as words: it began with
   the release's name between asterisks, as its notes mark it bold. Its progress rail runs the
   width of the card, with the cross that cancels the download level with the rail rather than
