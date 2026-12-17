@@ -372,7 +372,7 @@ impl Film {
                     Some(key) => {
                         let modifiers = Modifiers { alt, ctrl, shift, mac_cmd: false, command: ctrl };
                         for pressed in [true, false] {
-                            raw.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+                            raw.events.push(Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
                         }
                     }
                     None => log::warn!("film: no key called {key}"),

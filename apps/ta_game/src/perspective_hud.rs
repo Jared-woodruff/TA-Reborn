@@ -1950,7 +1950,8 @@ struct KeysRoom<'a> {
 
 /// The view's keys, shown for a few seconds once the link's message has gone (it stands where they
 /// do), and again for a while when the player takes control of the unit or lets it go: riding in
-/// one of their own that they may drive, E among them; driving, the keys that drive it.
+/// one of their own that they may drive, the key that takes control among them; driving, the keys
+/// that drive it.
 /// `TA_PERSPECTIVE_HINTS=0` leaves them out, for captures; a benchmark's ride has none: nothing
 /// there takes them. Low on the glass where they leave the sight's marks clear, else in one row
 /// there, else high in the window (a gun house's slit, a ship's bridge, a Krogoth's cab and an
@@ -1977,19 +1978,19 @@ fn hints(painter: &Painter, rect: Rect, p: &Perspective, since: f32, game: &Game
     } * place.alpha.min(1.0);
     // (A pad's buttons while it is what the player is using.)
     let tank = p.driving == ta_config::Driving::Tank;
-    let text = match (p.pad, p.controlling, p.may_control(game)) {
-        (false, true, _) if tank => t("W S DRIVES · A D TURNS · CLICK FIRES · E LETS GO · ESC LEAVES"),
-        (false, true, _) => t("W A S D MOVE · MOUSE AIMS · CLICK FIRES · E LETS GO · ESC LEAVES"),
-        (false, false, true) => t("MOUSE LOOKS ROUND · WHEEL ZOOM · V VIEW · N NIGHT · E TAKES CONTROL · ESC LEAVES"),
-        (false, false, false) => t("MOUSE LOOKS ROUND · WHEEL ZOOM · V VIEW · N NIGHT · ESC LEAVES"),
-        (true, true, _) if tank => t("LEFT STICK DRIVES · RIGHT STICK AIMS · RB FIRES · Y LETS GO · START LEAVES"),
-        (true, true, _) => t("LEFT STICK MOVES · RIGHT STICK AIMS · RB FIRES · Y LETS GO · START LEAVES"),
-        (true, false, true) => t("RIGHT STICK LOOKS ROUND · LT RT ZOOM · X VIEW · LB NIGHT · Y TAKES CONTROL · START LEAVES"),
-        (true, false, false) => t("RIGHT STICK LOOKS ROUND · LT RT ZOOM · X VIEW · LB NIGHT · START LEAVES"),
+    let words = match (p.pad, p.controlling, p.may_control(game)) {
+        (false, true, _) if tank => n("{ride_forward} {ride_back} DRIVES · {ride_left} {ride_right} TURNS · {ride_fire} FIRES · {ride_control} LETS GO · ESC LEAVES"),
+        (false, true, _) => n("{ride_forward} {ride_left} {ride_back} {ride_right} MOVE · MOUSE AIMS · {ride_fire} FIRES · {ride_control} LETS GO · ESC LEAVES"),
+        (false, false, true) => n("MOUSE LOOKS ROUND · WHEEL ZOOM · {ride_behind} VIEW · {ride_night} NIGHT · {ride_control} TAKES CONTROL · ESC LEAVES"),
+        (false, false, false) => n("MOUSE LOOKS ROUND · WHEEL ZOOM · {ride_behind} VIEW · {ride_night} NIGHT · ESC LEAVES"),
+        (true, true, _) if tank => n("LEFT STICK DRIVES · RIGHT STICK AIMS · RB FIRES · Y LETS GO · START LEAVES"),
+        (true, true, _) => n("LEFT STICK MOVES · RIGHT STICK AIMS · RB FIRES · Y LETS GO · START LEAVES"),
+        (true, false, true) => n("RIGHT STICK LOOKS ROUND · LT RT ZOOM · X VIEW · LB NIGHT · Y TAKES CONTROL · START LEAVES"),
+        (true, false, false) => n("RIGHT STICK LOOKS ROUND · LT RT ZOOM · X VIEW · LB NIGHT · START LEAVES"),
     };
     // Each key on a plate of its own ("V VIEW"), in rows centred across the picture; they come up
     // one after another.
-    let chips: Vec<_> = text.split(" · ").map(|s| painter.layout_no_wrap(s.trim().to_string(), mono(14.0 * u), AMBER)).collect();
+    let chips: Vec<_> = crate::keys::parts(words, game.keys.config()).iter().map(|s| painter.layout_no_wrap(ta_ui::i18n::upper(s.trim()), mono(14.0 * u), AMBER)).collect();
     let (pad, gap, row_gap) = (vec2(11.0, 5.0) * u, 8.0 * u, 7.0 * u);
     let wide = |i: usize| chips[i].size().x + 2.0 * pad.x;
     let h = chips.first().map_or(16.0 * u, |g| g.size().y) + 2.0 * pad.y;

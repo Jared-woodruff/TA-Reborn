@@ -6,7 +6,7 @@
 //! bar, "Paralyzed"), and the fields, auras and minimum ranges on the information page.
 
 use ta_sim::{Command, UnitId};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{n, t};
 
 use super::Game;
 
@@ -47,12 +47,8 @@ impl Game {
     /// The weapon toggle's words for its button's tooltip: what it switches to, and its key.
     pub fn weapon_toggle_tip(&self) -> String {
         let Some(state) = self.weapon_toggle() else { return String::new() };
-        let key = self.keys.text("weapon_toggle").to_string();
-        if state.on {
-            tf("{name} ({key}): its other weapons in use. Click for its own again", &[("name", &state.name), ("key", &key)])
-        } else {
-            tf("{name} ({key}): click to switch its weapons over", &[("name", &state.name), ("key", &key)])
-        }
+        let words = if state.on { n("{name} ({key}): its other weapons in use. Click for its own again") } else { n("{name} ({key}): click to switch its weapons over") };
+        self.keys.tip_with(words, "weapon_toggle", &[("name", &state.name)])
     }
 
     /// The label of the toggle's button: its name, in capitals, as the interface's buttons are.

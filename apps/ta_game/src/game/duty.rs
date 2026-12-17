@@ -116,11 +116,10 @@ impl Game {
         if duty.eligible == 0 {
             return None;
         }
-        let key = self.keys.text("duty");
         let (label, tip) = match duty.shared {
-            Some(d) => (t(label(d)).to_string(), format!("{}\n{}", tf("{duty} duty ({key})", &[("duty", &t(label(d))), ("key", &key)]), t(blurb(d)))),
-            None if duty.on_duty > 0 => (t("DUTIES").to_string(), tf("Duties ({key}): the selected constructors are on different duties", &[("key", &key)])),
-            None => (t("DUTY").to_string(), tf("Duty ({key}): send the constructors to work by themselves: the economy, repairs, reclaiming or defence. Any order you give takes them off duty.", &[("key", &key)])),
+            Some(d) => (t(label(d)).to_string(), format!("{}\n{}", self.keys.tip_with(n("{duty} duty ({key})"), "duty", &[("duty", &t(label(d)))]), t(blurb(d)))),
+            None if duty.on_duty > 0 => (t("DUTIES").to_string(), self.keys.tip(n("Duties ({key}): the selected constructors are on different duties"), "duty")),
+            None => (t("DUTY").to_string(), self.keys.tip(n("Duty ({key}): send the constructors to work by themselves: the economy, repairs, reclaiming or defence. Any order you give takes them off duty."), "duty")),
         };
         Some(Control { label, tip, lit: duty.on_duty > 0 })
     }

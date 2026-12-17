@@ -1,165 +1,488 @@
-//! Rebindable game keys: the bindings from `config.toml` (`[keys]`, edited in the
-//! launcher), parsed into physical keys and modifiers.
+//! Rebindable game keys: the bindings from `config.toml` (`[keys]`, edited in the settings),
+//! parsed into physical keys or mouse buttons and the modifiers held with them.
 
-use winit::keyboard::KeyCode;
+use std::collections::HashMap;
 
-use crate::input::Input;
+use ta_config::keys::{Chord, Keys};
+use winit::keyboard::{KeyCode, ModifiersState};
 
-/// A key and the modifiers that must be held with it.
+use crate::input::{Input, MouseButtonId};
+
+/// The actions of the control groups (selecting one, making one) and of the camera's positions
+/// (going to one, saving one), by their place.
+pub const GROUPS: [(&str, &str); 10] = [
+    ("group_0", "make_group_0"),
+    ("group_1", "make_group_1"),
+    ("group_2", "make_group_2"),
+    ("group_3", "make_group_3"),
+    ("group_4", "make_group_4"),
+    ("group_5", "make_group_5"),
+    ("group_6", "make_group_6"),
+    ("group_7", "make_group_7"),
+    ("group_8", "make_group_8"),
+    ("group_9", "make_group_9"),
+];
+pub const VIEWS: [(&str, &str); 4] = [("view_1", "store_view_1"), ("view_2", "store_view_2"), ("view_3", "store_view_3"), ("view_4", "store_view_4")];
+
+/// The actions that turn the view by a key: the classic camera, which never turns, has no use for
+/// them.
+const TURNS: [&str; 2] = ["turn_left", "turn_right"];
+
+/// What a binding is on: a key, or a mouse button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Key(KeyCode),
+    Button(MouseButtonId),
+}
+
+/// A key or a mouse button, and the modifiers that must be held with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Binding {
-    pub key: KeyCode,
+    pub on: Trigger,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
 }
 
+/// Ctrl as a binding has it: on a Mac, Command is Ctrl too. The settings take it so, and macOS
+/// keeps some of Ctrl's own chords for itself (Ctrl and an arrow go to another desktop).
+pub fn ctrl(m: ModifiersState) -> bool {
+    m.control_key() || cfg!(target_os = "macos") && m.super_key()
+}
+
 impl Binding {
-    /// "A", "Ctrl+D", "Shift+Enter", "Period" (egui's key names, US layout).
+    /// "A", "Ctrl+D", "Alt+MouseMiddle": a [`Chord`] as the settings write it.
     pub fn parse(text: &str) -> Option<Binding> {
-        let mut b = Binding { key: KeyCode::Escape, ctrl: false, shift: false, alt: false };
-        let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
-        // "Plus" names the key; a trailing "+" (as in "Ctrl++") does too.
-        if parts.len() >= 2 && parts[parts.len() - 1].is_empty() {
-            parts.pop();
-            *parts.last_mut()? = "Plus";
-        }
-        let (key, mods) = parts.split_last()?;
-        for m in mods {
-            match m.to_ascii_lowercase().as_str() {
-                "ctrl" | "control" => b.ctrl = true,
-                "shift" => b.shift = true,
-                "alt" => b.alt = true,
-                _ => return None,
-            }
-        }
-        b.key = key_code(key)?;
-        Some(b)
+        Binding::of(Chord::parse(text)?)
     }
 
-    /// Whether it was pressed this frame. Ctrl and Alt must match exactly (so "A" is not
-    /// "Ctrl+A"); Shift only counts when the binding asks for it (Shift queues orders).
-    pub fn pressed(&self, input: &Input) -> bool {
-        input.pressed(self.key) && self.modifiers_match(input.key_pressed_modifiers(self.key))
+    pub fn of(Chord { ctrl, alt, shift, key }: Chord) -> Option<Binding> {
+        let on = match key {
+            "MouseLeft" => Trigger::Button(MouseButtonId::Left),
+            "MouseRight" => Trigger::Button(MouseButtonId::Right),
+            "MouseMiddle" => Trigger::Button(MouseButtonId::Middle),
+            "Mouse4" => Trigger::Button(MouseButtonId::BACK),
+            "Mouse5" => Trigger::Button(MouseButtonId::FORWARD),
+            key => Trigger::Key(key_code(key)?),
+        };
+        Some(Binding { on, ctrl, shift, alt })
     }
 
-    pub fn held(&self, input: &Input) -> bool {
-        input.held(self.key) && self.modifiers_match(input.modifiers)
+    /// Whether it is on `key`, whatever the modifiers.
+    pub fn is_on(&self, key: KeyCode) -> bool {
+        self.on == Trigger::Key(key)
     }
 
-    fn modifiers_match(&self, m: winit::keyboard::ModifiersState) -> bool {
-        m.control_key() == self.ctrl && m.alt_key() == self.alt && (!self.shift || m.shift_key())
+    /// Whether it is what was pressed with these modifiers. Ctrl and Alt must match exactly (so
+    /// "A" is not "Ctrl+A"); Shift only counts when the binding asks for it (Shift queues orders).
+    fn exactly(&self, m: ModifiersState) -> bool {
+        ctrl(m) == self.ctrl && m.alt_key() == self.alt && (!self.shift || m.shift_key())
     }
+
+    /// Whether the modifiers it asks for are held, whichever others are.
+    fn within(&self, m: ModifiersState) -> bool {
+        (!self.ctrl || ctrl(m)) && (!self.alt || m.alt_key()) && (!self.shift || m.shift_key())
+    }
+
+    /// The modifiers it asks for.
+    pub fn modifiers(&self) -> ModifiersState {
+        let mut out = ModifiersState::empty();
+        out.set(ModifiersState::CONTROL, self.ctrl);
+        out.set(ModifiersState::SHIFT, self.shift);
+        out.set(ModifiersState::ALT, self.alt);
+        out
+    }
+
+    /// How many they are.
+    fn asks(&self) -> u8 {
+        u8::from(self.ctrl) + u8::from(self.alt) + u8::from(self.shift)
+    }
+}
+
+/// An action's binding among the others.
+#[derive(Clone, Debug)]
+struct Bound {
+    binding: Binding,
+    /// Other actions' bindings on the same key that ask for more modifiers, where both are listened
+    /// for: with those held the key is theirs (Shift+R is not R too).
+    over: Vec<(&'static str, Binding)>,
+    /// On a mouse button that also drags the view: done at its click, not at its press.
+    click: bool,
+    /// For a battle's action on a key without Ctrl or Alt, which the classic interface's page may
+    /// want for a shortcut of TA's: whether it goes before the page's, being the player's choice.
+    before_page: Option<bool>,
 }
 
 /// Every action's binding.
 #[derive(Clone, Debug, Default)]
 pub struct Bindings {
     /// The configuration these were parsed from (to notice changes).
-    source: ta_config::Keys,
-    map: Vec<(&'static str, Option<Binding>)>,
-    /// Keys the classic interface's page takes for TA's own shortcuts this frame: bindings on
-    /// them without Ctrl or Alt stand down (F cycles the fire orders there, not Fight).
+    source: Option<Keys>,
+    map: HashMap<&'static str, Bound>,
+    /// Keys the classic interface's page takes for TA's own shortcuts this frame: the battle's
+    /// actions on them without Ctrl or Alt stand down, but for those the player put there (see
+    /// `chose`).
     pub claimed: Vec<KeyCode>,
 }
 
 impl Bindings {
-    pub fn from_config(keys: &ta_config::Keys) -> Bindings {
-        let map = ta_config::Keys::ACTIONS
-            .iter()
-            .map(|&(id, _, default)| {
+    pub fn from_config(keys: &Keys) -> Bindings {
+        let parsed: Vec<(&'static str, Binding)> = Keys::actions()
+            .filter_map(|&(id, _, default)| {
                 let text = keys.get(id);
-                let parsed = Binding::parse(text).or_else(|| {
-                    log::warn!("key binding {id} = {text:?} not understood; using {default}");
-                    Binding::parse(default)
-                });
-                (id, parsed)
+                if let Some(own) = keys.bindings.get(id).filter(|own| own.trim() != text) {
+                    log::warn!("key binding {id} = {own:?} not understood; using {default:?}");
+                }
+                Some((id, Binding::parse(text)?))
             })
             .collect();
-        Bindings { source: keys.clone(), map, claimed: Vec::new() }
-    }
-
-    /// Whether an action's key is held, whatever the modifiers (camera scrolling keeps
-    /// going with Shift for speed or Ctrl to orbit).
-    pub fn key_held(&self, input: &Input, action: &str) -> bool {
-        self.binding(action).is_some_and(|b| input.held(b.key))
-    }
-
-    /// Whether an action's key was pressed this frame, whatever the modifiers.
-    pub fn key_pressed(&self, input: &Input, action: &str) -> bool {
-        input.pad_action(action) || self.binding(action).is_some_and(|b| input.pressed(b.key))
+        let map = parsed
+            .iter()
+            .map(|&(id, binding)| {
+                let button = matches!(binding.on, Trigger::Button(_));
+                let shares = |&&(other, b): &&(&'static str, Binding)| other != id && b.on == binding.on && Keys::share_a_place(id, other);
+                let over = parsed.iter().filter(shares).filter(|(other, b)| b.asks() > binding.asks() && Keys::can_clash(id, other, button)).copied().collect();
+                let click = button && !Keys::is_drag(id) && parsed.iter().filter(shares).any(|(other, _)| Keys::is_drag(other));
+                let before_page = (Keys::in_battle(id) && !button && !binding.ctrl && !binding.alt).then(|| keys.changed(id));
+                (id, Bound { binding, over, click, before_page })
+            })
+            .collect();
+        Bindings { source: Some(keys.clone()), map, claimed: Vec::new() }
     }
 
     /// Re-parses when the configuration changed.
-    pub fn sync(&mut self, keys: &ta_config::Keys) {
-        if self.map.is_empty() || self.source != *keys {
+    pub fn sync(&mut self, keys: &Keys) {
+        if self.source.as_ref() != Some(keys) {
             *self = Bindings::from_config(keys);
         }
     }
 
-    /// An action's key as configured ("F1", "Ctrl+S"), for hints.
-    pub fn text(&self, action: &str) -> &str {
-        self.source.get(action)
+    /// An action's key in words ("F1", "Ctrl+S", "Middle-click"), for hints.
+    pub fn text(&self, action: &str) -> String {
+        hint(self.config(), action)
+    }
+
+    /// [`Bindings::text`], or `otherwise` where the action has no key: the fixed one that does as much.
+    pub fn text_or(&self, action: &str, otherwise: &str) -> String {
+        if self.has(action) { self.text(action) } else { otherwise.to_string() }
+    }
+
+    /// A button's words for the pointer, translated, with its action's key where they have `{key}`:
+    /// "Pause ({key})", "SHARE · {key} CLOSES". Where the action has no key, without the brackets
+    /// or the part of the line that name it.
+    pub fn tip(&self, words: &str, action: &str) -> String {
+        let words = ta_ui::i18n::t(words);
+        if self.has(action) { words.replace("{key}", &self.text(action)) } else { without_key(words) }
+    }
+
+    /// [`Bindings::tip`] for words with other `{name}`s to fill in, as `tf` does.
+    pub fn tip_with(&self, words: &str, action: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+        args.iter().fold(self.tip(words, action), |said, (name, value)| said.replace(&format!("{{{name}}}"), &value.to_string()))
+    }
+
+    /// `words` (translated already), and an action's key in brackets after them if it has one.
+    pub fn with_key(&self, words: &str, action: &str) -> String {
+        if self.has(action) { format!("{words} ({})", self.text(action)) } else { words.to_string() }
     }
 
     /// The configuration these were parsed from (for `fill`).
-    pub fn config(&self) -> &ta_config::Keys {
-        &self.source
+    pub fn config(&self) -> &Keys {
+        static NONE_YET: Keys = Keys { bindings: std::collections::BTreeMap::new() };
+        self.source.as_ref().unwrap_or(&NONE_YET)
     }
 
-    fn binding(&self, action: &str) -> Option<Binding> {
-        self.map.iter().find(|(id, _)| *id == action).and_then(|&(_, b)| b).filter(|b| b.ctrl || b.alt || !self.claimed.contains(&b.key))
+    fn bound(&self, action: &str) -> Option<&Bound> {
+        self.map.get(action).filter(|b| b.before_page != Some(false) || !self.claimed.iter().any(|&key| b.binding.is_on(key)))
     }
 
+    /// Whether the player gave this key, with neither Ctrl nor Alt, to an action of the battle's: it
+    /// is that action's then, and no shortcut of the classic interface's page.
+    pub fn chose(&self, key: KeyCode) -> bool {
+        self.map.values().any(|b| b.before_page == Some(true) && b.binding.is_on(key))
+    }
+
+    /// Whether an action was asked for this frame: its key pressed (its mouse button, or that one
+    /// clicked where it drags the view as well), with Ctrl and Alt just as it has them.
     pub fn pressed(&self, input: &Input, action: &str) -> bool {
-        input.pad_action(action) || self.binding(action).is_some_and(|b| b.pressed(input))
+        input.pad_action(action) || self.bound(action).is_some_and(|b| b.struck(input).is_some_and(|m| b.binding.exactly(m) && !b.outranked(m, &[])))
     }
 
+    /// Whether an action's key was pressed this frame, whichever modifiers were held with it.
+    pub fn key_pressed(&self, input: &Input, action: &str) -> bool {
+        input.pad_action(action) || self.bound(action).is_some_and(|b| b.struck(input).is_some_and(|m| b.binding.within(m) && !b.outranked(m, &[])))
+    }
+
+    /// Whether Shift was held with the key an action was asked for by: what Shift makes of it (a
+    /// group added to the selection, a chat line to our allies). Not where Shift is part of the
+    /// binding, and asks for the action itself.
+    pub fn shifted(&self, input: &Input, action: &str) -> bool {
+        match self.map.get(action).filter(|_| !input.pad_action(action)) {
+            Some(b) => !b.binding.shift && b.struck(input).unwrap_or(input.modifiers).shift_key(),
+            None => input.modifiers.shift_key(),
+        }
+    }
+
+    /// Whether an action's key is held, with Ctrl and Alt just as it has them.
     pub fn held(&self, input: &Input, action: &str) -> bool {
-        self.binding(action).is_some_and(|b| b.held(input))
+        self.bound(action).is_some_and(|b| b.down(input) && b.binding.exactly(input.modifiers) && !b.outranked(input.modifiers, &[]))
+    }
+
+    /// Whether an action's key is held, whichever modifiers are held with it (camera scrolling
+    /// keeps going with Shift for speed).
+    pub fn key_held(&self, input: &Input, action: &str) -> bool {
+        self.key_held_over(input, action, &[])
+    }
+
+    /// Whether a key that scrolls the view is held: in a view that does not turn (`turns`), with
+    /// what would turn it too (Ctrl and an arrow).
+    pub fn scrolls(&self, input: &Input, action: &str, turns: bool) -> bool {
+        self.key_held_over(input, action, if turns { &[] } else { &TURNS })
+    }
+
+    /// [`Bindings::key_held`], the chords of the actions `idle` on the same key nothing to it.
+    fn key_held_over(&self, input: &Input, action: &str, idle: &[&str]) -> bool {
+        self.bound(action).is_some_and(|b| b.down(input) && b.binding.within(input.modifiers) && !b.outranked(input.modifiers, idle))
+    }
+
+    /// Whether one of the view's drags is under way (`turn_view`, `drag_view`): its key held, or its
+    /// mouse button once that has gone further than a click's few pixels, so that what it does at a
+    /// click never turns the view a little too. (Moving the view, only the right button, whose
+    /// clicks give orders, waits for that: the ground goes with the others at once.)
+    pub fn drags(&self, input: &Input, action: &str) -> bool {
+        debug_assert!(Keys::is_drag(action));
+        self.key_held(input, action)
+            && self.bound(action).is_some_and(|b| match b.binding.on {
+                Trigger::Key(_) => true,
+                Trigger::Button(button) => input.dragged(button) || action == "drag_view" && button != MouseButtonId::Right,
+            })
+    }
+
+    /// Whether a drag of this mouse button, gone down with these modifiers, turns or moves the view:
+    /// then it is no click.
+    pub fn view_drags_with(&self, button: MouseButtonId, m: ModifiersState) -> bool {
+        self.drags_on(button).any(|b| b.within(m))
+    }
+
+    /// Whether one of the view's drags is on Ctrl and this mouse button: what Ctrl makes of a drag of
+    /// it otherwise (a formation) gives way.
+    pub fn view_drags_with_ctrl_and(&self, button: MouseButtonId) -> bool {
+        self.drags_on(button).any(|b| b.ctrl)
+    }
+
+    fn drags_on(&self, button: MouseButtonId) -> impl Iterator<Item = &Binding> {
+        ["turn_view", "drag_view"].into_iter().filter_map(|action| self.map.get(action)).map(|b| &b.binding).filter(move |b| b.on == Trigger::Button(button))
+    }
+
+    /// Whether an action has a key at all.
+    pub fn has(&self, action: &str) -> bool {
+        self.map.contains_key(action)
+    }
+
+    /// Whether an action's own binding asks for Alt.
+    pub fn asks_for_alt(&self, action: &str) -> bool {
+        self.map.get(action).is_some_and(|b| b.binding.alt)
     }
 
     /// Whether some action is bound to `key` with exactly these Ctrl and Alt.
     pub fn uses(&self, key: KeyCode, ctrl: bool, alt: bool) -> bool {
-        self.map.iter().any(|(_, b)| b.is_some_and(|b| b.key == key && b.ctrl == ctrl && b.alt == alt))
+        self.map.values().any(|b| b.binding.is_on(key) && b.binding.ctrl == ctrl && b.binding.alt == alt)
     }
+
+    /// Lets no other use of an action's key answer it this frame (the action was done by it).
+    pub fn claim(&self, input: &mut Input, action: &str) {
+        match self.map.get(action).map(|b| b.binding.on) {
+            Some(Trigger::Key(key)) => input.claim_keys(&[key]),
+            Some(Trigger::Button(button)) => input.claim_button(button),
+            None => {}
+        }
+    }
+}
+
+impl Bound {
+    /// The modifiers its key went down with, if it did this frame (its button, or that one's click).
+    fn struck(&self, input: &Input) -> Option<ModifiersState> {
+        match self.binding.on {
+            Trigger::Key(key) => input.pressed(key).then(|| input.key_pressed_modifiers(key)),
+            Trigger::Button(button) if self.click => input.clicked(button),
+            Trigger::Button(button) => input.button_pressed(button).then(|| input.button_pressed_modifiers(button)),
+        }
+    }
+
+    fn down(&self, input: &Input) -> bool {
+        match self.binding.on {
+            Trigger::Key(key) => input.held(key),
+            Trigger::Button(button) => input.button_held(button),
+        }
+    }
+
+    /// Whether, with these modifiers, another action has the key (none of those that are `idle`).
+    fn outranked(&self, m: ModifiersState, idle: &[&str]) -> bool {
+        self.over.iter().any(|(action, b)| b.within(m) && !idle.contains(action))
+    }
+}
+
+/// `words` without what names their `{key}`: the brackets round it, else its part of the line.
+fn without_key(words: &str) -> String {
+    let Some(at) = words.find("{key}") else { return words.to_string() };
+    let brackets = words[..at].rfind(['(', '（']).zip(words[at..].find([')', '）']));
+    if let Some((start, length)) = brackets {
+        let after = words[at + length..].trim_start_matches([')', '）']);
+        return format!("{}{after}", words[..start].trim_end());
+    }
+    words.split(" · ").filter(|part| !part.contains("{key}")).collect::<Vec<_>>().join(" · ")
+}
+
+/// An action's key in words: "Ctrl+F1"; a mouse button as it is used, "Middle-click", "Right-drag"
+/// for the drags of the view ("Z and move the mouse" on a key).
+pub fn hint(keys: &Keys, action: &str) -> String {
+    hint_by(keys, action, ta_ui::i18n::t)
+}
+
+fn hint_by(keys: &Keys, action: &str, t: impl for<'x> Fn(&'x str) -> &'x str) -> String {
+    use ta_ui::i18n::n;
+    let drag = Keys::is_drag(action);
+    let used = keys.chord(action).and_then(|chord| {
+        let words = match (chord.key, drag) {
+            ("MouseLeft", false) => n("Click"),
+            ("MouseRight", false) => n("Right-click"),
+            ("MouseMiddle", false) => n("Middle-click"),
+            ("MouseRight", true) => n("Right-drag"),
+            ("MouseMiddle", true) => n("Middle-drag"),
+            _ => return None,
+        };
+        let written = chord.to_string();
+        Some(format!("{}{}", &written[..written.len() - chord.key.len()], t(words)))
+    });
+    used.unwrap_or_else(|| {
+        let key = ta_ui::keys::shown_by(keys.get(action), &t);
+        if drag && keys.chord(action).is_some() { t(n("{key} and move the mouse")).replace("{key}", &key) } else { key }
+    })
+}
+
+/// The keys of several actions of a kind in few words: "0-9", "Ctrl+F6-F9", "1-4 / 6-9 / Q" (runs of
+/// three and more digits or F keys, then the others as they come).
+fn hint_of_all(keys: &Keys, actions: &[&str], t: impl for<'x> Fn(&'x str) -> &'x str) -> String {
+    // (What comes before its number, and that.)
+    let mut numbered: Vec<(String, u8)> = Vec::new();
+    let mut others = Vec::new();
+    for action in actions {
+        let Some(chord) = keys.chord(action) else { continue };
+        let written = chord.to_string();
+        let start = written.trim_end_matches(|c: char| c.is_ascii_digit());
+        match written[start.len()..].parse() {
+            Ok(number) if !chord.is_button() => numbered.push((start.to_string(), number)),
+            _ => others.push(hint_by(keys, action, &t)),
+        }
+    }
+    numbered.sort();
+    numbered.dedup();
+    let mut words = Vec::new();
+    for run in numbered.chunk_by(|a, b| a.0 == b.0 && a.1 + 1 == b.1) {
+        match run {
+            [(start, first), _, .., (_, last)] => words.push(format!("{start}{first}-{}{last}", &start[start.rfind('+').map_or(0, |at| at + 1)..])),
+            _ => words.extend(run.iter().map(|(start, number)| format!("{start}{number}"))),
+        }
+    }
+    words.extend(others);
+    if words.is_empty() { t(ta_ui::keys::NONE).to_string() } else { words.join(" / ") }
+}
+
+/// The actions that `{groups}`, `{make_groups}`, `{views}` and `{store_views}` stand for in a
+/// template: the control groups' keys from 1 to 0, the camera's positions'.
+fn all_of(name: &str) -> Option<Vec<&'static str>> {
+    Some(match name {
+        "groups" => GROUPS.iter().map(|group| group.0).collect(),
+        "make_groups" => GROUPS.iter().map(|group| group.1).collect(),
+        "views" => VIEWS.iter().map(|view| view.0).collect(),
+        "store_views" => VIEWS.iter().map(|view| view.1).collect(),
+        _ => return None,
+    })
+}
+
+/// What a template names in braces.
+fn named(template: &str) -> impl Iterator<Item = &str> {
+    template.split('{').skip(1).filter_map(|rest| rest.split_once('}')).map(|(name, _)| name)
+}
+
+/// What `template` names that is no action, list of actions or mouse button of ours: a slip.
+#[cfg(test)]
+pub fn unknown(template: &str) -> impl Iterator<Item = &str> {
+    named(template).filter(|name| !["order_click", "order_drag", "deselect", "look_click"].contains(name) && all_of(name).is_none() && !Keys::actions().any(|action| action.0 == *name))
+}
+
+/// Whether what a template names has a key: an action the player took it from has none, nor those
+/// that begin without one. (The mouse's words, `{order_click}`, always hold.)
+fn has_key(name: &str, keys: &Keys) -> bool {
+    match all_of(name) {
+        Some(actions) => actions.iter().any(|action| keys.chord(action).is_some()),
+        None => keys.chord(name).is_some() || !Keys::actions().any(|action| action.0 == name),
+    }
+}
+
+/// Whether every action `template` names has a key, so that what it says can be done.
+pub fn all_bound(template: &str, keys: &Keys) -> bool {
+    named(template).all(|name| has_key(name, keys))
+}
+
+/// Whether `template` names no action, or one at least with a key.
+pub fn any_bound(template: &str, keys: &Keys) -> bool {
+    named(template).next().is_none() || named(template).any(|name| has_key(name, keys))
+}
+
+/// Whether the player gave an action `template` names another key than it begins with.
+pub fn any_changed(template: &str, keys: &Keys) -> bool {
+    named(template).any(|name| keys.changed(name) || all_of(name).is_some_and(|actions| actions.iter().any(|action| keys.changed(action))))
 }
 
 /// `template` translated, with every `{action}` replaced by its binding and the mouse buttons
 /// by the ones that give orders and clear the selection (`{order_click}`, `{order_drag}`,
-/// `{deselect}`) and the one that looks about the minimap (`{look_click}`: the other one): the
-/// controls reference's rows, tips and the tutorial's steps.
-pub fn fill(template: &str, keys: &ta_config::Keys, order_button: ta_config::OrderButton) -> String {
-    fill_by(template, keys, order_button, ta_ui::i18n::t)
+/// `{deselect}`) and the one that looks about the minimap (`{look_click}`: the other one); the
+/// keys of the control groups and of the camera's positions together as `{groups}`,
+/// `{make_groups}`, `{views}` and `{store_views}`: the controls reference's rows, tips and the
+/// tutorial's steps.
+pub fn fill(template: &str, keys: &Keys, order_button: ta_config::OrderButton) -> String {
+    fill_by(ta_ui::i18n::t(template), keys, order_button, ta_ui::i18n::t)
+}
+
+/// A line of keys and what they do ("{photo_hide} hides this panel · Esc returns"), translated and
+/// filled in, in its parts: without those of actions that have no key.
+pub fn parts(template: &str, keys: &Keys) -> Vec<String> {
+    let line = ta_ui::i18n::t(template).split(" · ").filter(|part| any_bound(part, keys));
+    // (A key of several, missing: "W S DRIVES" is "W DRIVES".)
+    let there = |part: &str| part.split(' ').filter(|word| all_bound(word, keys)).collect::<Vec<_>>().join(" ");
+    line.map(|part| fill_by(&there(part), keys, ta_config::OrderButton::Right, ta_ui::i18n::t)).collect()
 }
 
 /// [`fill`] in English whatever the language: what names the tutorial's spoken lines.
-pub fn fill_english(template: &str, keys: &ta_config::Keys, order_button: ta_config::OrderButton) -> String {
+pub fn fill_english(template: &str, keys: &Keys, order_button: ta_config::OrderButton) -> String {
     fn same(text: &str) -> &str {
         text
     }
     fill_by(template, keys, order_button, same)
 }
 
-fn fill_by(template: &str, keys: &ta_config::Keys, order_button: ta_config::OrderButton, t: impl for<'x> Fn(&'x str) -> &'x str) -> String {
+/// What `words` name filled in, the mouse's words by `t`; the keys' names stay.
+fn fill_by(words: &str, keys: &Keys, order_button: ta_config::OrderButton, t: impl for<'x> Fn(&'x str) -> &'x str) -> String {
     let left = order_button == ta_config::OrderButton::Left;
     let mut out = String::new();
-    // (The mouse's words translated; the keys' names stay.)
-    let mut rest = t(template);
+    let mut rest = words;
     while let Some(start) = rest.find('{') {
         let Some(len) = rest[start..].find('}') else { break };
         out.push_str(&rest[..start]);
-        out.push_str(match &rest[start + 1..start + len] {
-            "order_click" if left => t("Click"),
-            "order_click" => t("Right-click"),
-            "order_drag" if left => t("Drag"),
-            "order_drag" => t("Right-drag"),
-            "deselect" if left => t("Esc / Right-click"),
-            "deselect" => "Esc",
-            "look_click" if left => t("Right-click"),
-            "look_click" => t("Click"),
-            action => keys.get(action),
-        });
+        match &rest[start + 1..start + len] {
+            "order_click" if left => out.push_str(t("Click")),
+            "order_click" => out.push_str(t("Right-click")),
+            "order_drag" if left => out.push_str(t("Drag")),
+            "order_drag" => out.push_str(t("Right-drag")),
+            "deselect" if left => out.push_str(t("Esc / Right-click")),
+            "deselect" => out.push_str("Esc"),
+            "look_click" if left => out.push_str(t("Right-click")),
+            "look_click" => out.push_str(t("Click")),
+            name => match all_of(name) {
+                Some(actions) => out.push_str(&hint_of_all(keys, &actions, &t)),
+                None => out.push_str(&hint_by(keys, name, &t)),
+            },
+        }
         rest = &rest[start + len + 1..];
     }
     out.push_str(rest);
@@ -168,57 +491,59 @@ fn fill_by(template: &str, keys: &ta_config::Keys, order_button: ta_config::Orde
 
 /// The physical key of a letter (TA's GUI shortcuts).
 pub fn letter_key(c: char) -> Option<KeyCode> {
-    key_code(&c.to_string())
+    key_code(c.to_ascii_uppercase().encode_utf8(&mut [0; 4]))
 }
 
-/// egui's key names → physical keys (US layout).
+/// The physical keys of [`Chord::KEYS`]' names (US layout).
 fn key_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
-    let letters = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
-    let digits = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
-    let f_keys = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
-    let upper = name.to_ascii_uppercase();
-    if upper.len() == 1 {
-        let c = upper.as_bytes()[0];
-        if c.is_ascii_uppercase() {
-            return Some(letters[(c - b'A') as usize]);
-        }
-        if c.is_ascii_digit() {
-            return Some(digits[(c - b'0') as usize]);
-        }
+    const LETTERS: [KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
+    const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    const F_KEYS: [KeyCode; 35] = [
+        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24, F25, F26, F27, F28, F29, F30, F31, F32, F33, F34, F35,
+    ];
+    if let &[c] = name.as_bytes() {
+        return match c {
+            b'A'..=b'Z' => Some(LETTERS[(c - b'A') as usize]),
+            b'0'..=b'9' => Some(DIGITS[(c - b'0') as usize]),
+            _ => None,
+        };
     }
-    if let Some(n) = upper.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()) {
-        return f_keys.get(n.checked_sub(1)?).copied();
+    if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()) {
+        return F_KEYS.get(n.checked_sub(1)?).copied();
     }
-    Some(match upper.as_str() {
-        "SPACE" => Space,
-        "ENTER" => Enter,
-        "TAB" => Tab,
-        "BACKSPACE" => Backspace,
-        "ESCAPE" => Escape,
-        "PERIOD" => Period,
-        "COMMA" => Comma,
-        "MINUS" => Minus,
-        "EQUALS" | "PLUS" => Equal,
-        "SEMICOLON" | "COLON" => Semicolon,
-        "SLASH" | "QUESTIONMARK" => Slash,
-        // (Shift+1 as Options wrote it before it took the key's place: its "!".)
-        "EXCLAMATIONMARK" => Digit1,
-        "BACKSLASH" | "PIPE" => Backslash,
-        "OPENBRACKET" | "OPENCURLYBRACKET" => BracketLeft,
-        "CLOSEBRACKET" | "CLOSECURLYBRACKET" => BracketRight,
-        "BACKTICK" => Backquote,
-        "QUOTE" => Quote,
-        "HOME" => Home,
-        "END" => End,
-        "INSERT" => Insert,
-        "DELETE" => Delete,
-        "PAGEUP" => PageUp,
-        "PAGEDOWN" => PageDown,
-        "UP" => ArrowUp,
-        "DOWN" => ArrowDown,
-        "LEFT" => ArrowLeft,
-        "RIGHT" => ArrowRight,
+    Some(match name {
+        "Space" => Space,
+        "Enter" => Enter,
+        "Tab" => Tab,
+        "Backspace" => Backspace,
+        "Escape" => Escape,
+        "Period" => Period,
+        "Comma" => Comma,
+        "Minus" => Minus,
+        "Equals" => Equal,
+        "Semicolon" => Semicolon,
+        "Slash" => Slash,
+        "Backslash" => Backslash,
+        "IntlBackslash" => IntlBackslash,
+        "OpenBracket" => BracketLeft,
+        "CloseBracket" => BracketRight,
+        "Backtick" => Backquote,
+        "Quote" => Quote,
+        "Home" => Home,
+        "End" => End,
+        "Insert" => Insert,
+        "Delete" => Delete,
+        "PageUp" => PageUp,
+        "PageDown" => PageDown,
+        "Up" => ArrowUp,
+        "Down" => ArrowDown,
+        "Left" => ArrowLeft,
+        "Right" => ArrowRight,
+        "BrowserBack" => BrowserBack,
+        "Copy" => Copy,
+        "Cut" => Cut,
+        "Paste" => Paste,
         _ => return None,
     })
 }
@@ -226,59 +551,239 @@ fn key_code(name: &str) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ModifiersState as M;
+
+    const PLAIN: Binding = Binding { on: Trigger::Key(KeyCode::KeyA), ctrl: false, shift: false, alt: false };
+
+    fn with(change: &[(&str, &str)]) -> Bindings {
+        let mut keys = Keys::default();
+        for &(action, binding) in change {
+            keys.set(action, binding);
+        }
+        Bindings::from_config(&keys)
+    }
+
+    /// The input of a frame in which `key` went down with these modifiers.
+    fn press(modifiers: M, key: KeyCode) -> Input {
+        let mut input = Input::default();
+        input.script_modifiers(modifiers);
+        input.press(key);
+        input
+    }
 
     #[test]
     fn bindings_parse_keys_and_modifiers() {
-        assert_eq!(Binding::parse("A"), Some(Binding { key: KeyCode::KeyA, ctrl: false, shift: false, alt: false }));
-        assert_eq!(Binding::parse("Ctrl+D"), Some(Binding { key: KeyCode::KeyD, ctrl: true, shift: false, alt: false }));
-        assert_eq!(Binding::parse("shift + alt + F7"), Some(Binding { key: KeyCode::F7, ctrl: false, shift: true, alt: true }));
-        assert_eq!(Binding::parse("Period").map(|b| b.key), Some(KeyCode::Period));
-        assert_eq!(Binding::parse("Ctrl++").map(|b| (b.key, b.ctrl)), Some((KeyCode::Equal, true)));
-        assert_eq!(Binding::parse("7").map(|b| b.key), Some(KeyCode::Digit7));
+        assert_eq!(Binding::parse("A"), Some(PLAIN));
+        assert_eq!(Binding::parse("Ctrl+D"), Some(Binding { on: Trigger::Key(KeyCode::KeyD), ctrl: true, ..PLAIN }));
+        assert_eq!(Binding::parse("shift + alt + F7"), Some(Binding { on: Trigger::Key(KeyCode::F7), shift: true, alt: true, ..PLAIN }));
+        assert_eq!(Binding::parse("Ctrl++"), Some(Binding { on: Trigger::Key(KeyCode::Equal), ctrl: true, ..PLAIN }));
         // Shift+1 as Options wrote it once (the "!" it types): the 1 key.
-        assert_eq!(Binding::parse("Shift+Exclamationmark"), Some(Binding { key: KeyCode::Digit1, ctrl: false, shift: true, alt: false }));
-        assert_eq!(Binding::parse("Hyper+A"), None);
-        assert_eq!(Binding::parse("Blorp"), None);
-        assert_eq!(Binding::parse("F13"), None);
+        assert_eq!(Binding::parse("Shift+Exclamationmark"), Some(Binding { on: Trigger::Key(KeyCode::Digit1), shift: true, ..PLAIN }));
+        assert_eq!(Binding::parse("Alt+Mouse4"), Some(Binding { on: Trigger::Button(MouseButtonId::Other(3)), alt: true, ..PLAIN }));
+        for nothing in ["", "Hyper+A", "Blorp", "Ctrl+ControlLeft", "F36"] {
+            assert_eq!(Binding::parse(nothing), None, "{nothing}");
+        }
+    }
+
+    /// Whatever the settings can keep, the game knows: a key it did not was taken for the action's
+    /// own one again.
+    #[test]
+    fn every_key_the_settings_take_is_one_the_game_knows() {
+        let mut seen = std::collections::HashSet::new();
+        for key in Chord::KEYS {
+            let code = key_code(key).unwrap_or_else(|| panic!("{key}"));
+            assert!(seen.insert(code), "{key}: {code:?} twice");
+            assert_eq!(crate::input::main_key(code), code, "{key}");
+        }
+        for button in Chord::BUTTONS {
+            assert!(matches!(Binding::parse(button), Some(Binding { on: Trigger::Button(_), .. })), "{button}");
+        }
+        // (As egui tells them: every key of its own but the modifiers.)
+        for key in egui::Key::ALL {
+            let modifier = format!("{key:?}").starts_with("Shift") || ["Control", "Alt", "Super"].iter().any(|m| format!("{key:?}").starts_with(m));
+            assert_eq!(Binding::parse(key.name()).is_some(), !modifier, "{key:?}");
+        }
     }
 
     #[test]
     fn every_default_binding_parses() {
-        let b = Bindings::from_config(&ta_config::Keys::default());
-        for &(id, _, default) in ta_config::Keys::ACTIONS {
-            assert!(b.binding(id).is_some(), "{id} = {default}");
+        let b = Bindings::from_config(&Keys::default());
+        for &(id, _, default) in Keys::actions() {
+            assert_eq!(b.bound(id).is_some(), !default.is_empty(), "{id} = {default}");
+        }
+        for (i, (go, store)) in GROUPS.iter().enumerate() {
+            assert_eq!((b.text(go), b.text(store)), (i.to_string(), format!("Ctrl+{i}")));
+        }
+        for (i, (go, store)) in VIEWS.iter().enumerate() {
+            assert_eq!((b.text(go), b.text(store)), (format!("F{}", i + 6), format!("Ctrl+F{}", i + 6)));
         }
     }
 
     #[test]
     fn chords_distinguish_ctrl_and_alt_while_shift_keeps_orders_queueable() {
-        use winit::keyboard::ModifiersState as M;
-        let (plain, control, shifted, alternate) = (
-            Binding::parse("A").unwrap(), Binding::parse("Ctrl+A").unwrap(),
-            Binding::parse("Shift+A").unwrap(), Binding::parse("Alt+A").unwrap(),
-        );
-        let mut input = Input::default();
-        for (modifiers, expected) in [(M::empty(), [true, false, false, false]),
-            (M::SHIFT, [true, false, true, false]), (M::CONTROL, [false, true, false, false]),
-            (M::ALT, [false, false, false, true]), (M::CONTROL | M::ALT, [false; 4])]
-        {
-            input.modifiers = modifiers;
-            input.press(KeyCode::KeyA);
-            assert_eq!([plain, control, shifted, alternate].map(|b| b.pressed(&input)), expected);
-            assert_eq!([plain, control, shifted, alternate].map(|b| b.held(&input)), expected);
+        for (binding, expected) in [("G", [true, true, false, false, false]), ("Ctrl+G", [false, false, true, false, false]), ("Shift+G", [false, true, false, false, false]), ("Alt+G", [false, false, false, true, false])] {
+            let keys = with(&[("guard", binding)]);
+            let modifiers = [M::empty(), M::SHIFT, M::CONTROL, M::ALT, M::CONTROL | M::ALT];
+            assert_eq!(modifiers.map(|m| keys.pressed(&press(m, KeyCode::KeyG), "guard")), expected, "{binding}");
+            assert_eq!(modifiers.map(|m| keys.held(&press(m, KeyCode::KeyG), "guard")), expected, "{binding}");
         }
-        input.modifiers = M::empty();
+        let keys = with(&[("guard", "G")]);
+        let mut input = press(M::empty(), KeyCode::KeyG);
         input.end_frame();
-        assert!(plain.held(&input) && !plain.pressed(&input), "a held scroll key is not a repeated command edge");
-        input.claim_keys(&[KeyCode::KeyA]);
-        assert!(!plain.held(&input), "the keyboard pointer reserves both holds and edges");
+        assert!(keys.held(&input, "guard") && !keys.pressed(&input, "guard"), "a held scroll key is not a repeated command edge");
+        input.claim_keys(&[KeyCode::KeyG]);
+        assert!(!keys.held(&input, "guard"), "the keyboard pointer reserves both holds and edges");
+    }
+
+    /// With modifiers bound like any other key (issue 246), a chord is its own action's alone:
+    /// Shift+R does not repair as well.
+    #[test]
+    fn a_chord_is_not_its_plain_key_too() {
+        let keys = with(&[("attack", "Shift+R")]);
+        let asked = |m| ["repair", "attack"].map(|action| keys.pressed(&press(m, KeyCode::KeyR), action));
+        assert_eq!((asked(M::empty()), asked(M::SHIFT)), ([true, false], [false, true]));
+        // (With nothing on Shift+R, Shift queues the repair.)
+        assert!(with(&[]).pressed(&press(M::SHIFT, KeyCode::KeyR), "repair"));
+        // Ctrl+Shift+S saves the game and selects nothing.
+        let keys = with(&[]);
+        let asked = |m| ["select_on_screen", "quick_save", "stop"].map(|action| keys.pressed(&press(m, KeyCode::KeyS), action));
+        assert_eq!((asked(M::CONTROL), asked(M::CONTROL | M::SHIFT)), ([true, false, false], [false, true, false]));
+        // Where the other is not listened for, it takes nothing: a unit's own keys in a battle.
+        let keys = with(&[("ride_night", "Shift+R")]);
+        assert!(keys.pressed(&press(M::SHIFT, KeyCode::KeyR), "repair"));
+    }
+
+    /// Control groups: 1 to 0 select them, with Alt or Shift too, and Ctrl makes them.
+    #[test]
+    fn a_group_is_made_with_ctrl_and_selected_without() {
+        let keys = with(&[]);
+        let asked = |m| ["group_3", "make_group_3"].map(|action| keys.key_pressed(&press(m, KeyCode::Digit3), action));
+        for m in [M::empty(), M::SHIFT, M::ALT] {
+            assert_eq!(asked(m), [true, false], "{m:?}");
+        }
+        assert_eq!((asked(M::CONTROL), asked(M::CONTROL | M::SHIFT)), ([false, true], [false, true]));
+    }
+
+    /// Ctrl and an arrow turn the view in place of scrolling it; a view that does not turn is
+    /// scrolled.
+    #[test]
+    fn a_scroll_key_gives_way_to_what_turns_the_view() {
+        let keys = with(&[]);
+        let held = |m, turns| {
+            let input = press(m, KeyCode::ArrowLeft);
+            (keys.scrolls(&input, "scroll_left", turns), keys.key_held(&input, "turn_left"))
+        };
+        assert_eq!((held(M::empty(), true), held(M::SHIFT, true)), ((true, false), (true, false)));
+        assert_eq!((held(M::CONTROL, true), held(M::CONTROL | M::SHIFT, true)), ((false, true), (false, true)));
+        assert!(held(M::CONTROL, false).0, "the classic view goes on scrolling");
+        // (Nothing on Ctrl+Left: the key scrolls, and Ctrl makes of it what it does.)
+        assert!(with(&[("turn_left", "Q")]).scrolls(&press(M::CONTROL, KeyCode::ArrowLeft), "scroll_left", true));
+    }
+
+    #[test]
+    fn on_a_mac_command_is_ctrl() {
+        let keys = with(&[]);
+        let input = press(M::SUPER, KeyCode::KeyC);
+        assert_eq!(keys.pressed(&input, "select_commander"), cfg!(target_os = "macos"));
+        assert_eq!(keys.pressed(&input, "capture"), !cfg!(target_os = "macos"));
+    }
+
+    /// A button down at `from`, moved to `to` and let go of, a frame each: whether `action` was
+    /// asked for at each of them, and dragged the view.
+    fn click(keys: &Bindings, action: &str, button: MouseButtonId, from: f32, to: f32) -> [(bool, bool); 3] {
+        let mut input = Input::default();
+        input.mouse.x = from;
+        let mut frames = [(false, false); 3];
+        for (i, frame) in frames.iter_mut().enumerate() {
+            match i {
+                0 => {
+                    input.buttons_pressed.insert(button);
+                    input.buttons_held.insert(button);
+                }
+                1 => input.mouse.x = to,
+                _ => {
+                    input.buttons_held.remove(&button);
+                    input.buttons_released.insert(button);
+                }
+            }
+            *frame = (keys.pressed(&input, action), Keys::is_drag(action) && keys.drags(&input, action));
+            input.end_frame();
+        }
+        frames
+    }
+
+    #[test]
+    fn a_mouse_buttons_click_is_not_the_views_drag() {
+        use MouseButtonId::{Middle, Other, Right};
+        const NO: (bool, bool) = (false, false);
+        let keys = with(&[("attack", "Mouse4")]);
+        // The middle button drags the view: a click of it opens the menu as it is let go, a drag none.
+        assert_eq!(click(&keys, "radial_menu", Middle, 100.0, 102.0), [NO, NO, (true, false)]);
+        assert_eq!(click(&keys, "radial_menu", Middle, 100.0, 140.0), [NO, NO, NO]);
+        let drags = |keys: &Bindings, button| keys.view_drags_with(button, M::empty());
+        assert!(drags(&keys, Middle) && drags(&keys, Right) && !drags(&keys, Other(3)));
+        // A button of its own acts as it goes down.
+        assert_eq!(click(&keys, "attack", Other(3), 100.0, 140.0), [(true, false), NO, NO]);
+        // The view turns once the button has gone further than a click does; the middle button moves
+        // it from the first.
+        let dragged = |keys: &Bindings, action: &str, button, to: f32| click(keys, action, button, 100.0, to).map(|f| f.1);
+        assert_eq!(dragged(&keys, "turn_view", Right, 103.0), [false, false, false]);
+        assert_eq!(dragged(&keys, "turn_view", Right, 140.0), [false, true, false]);
+        assert_eq!(dragged(&keys, "drag_view", Middle, 103.0), [true, true, false]);
+        // The view's drags moved elsewhere: the middle button's click is had at its press, and the
+        // right button's, which gives orders, never moves the view.
+        let keys = with(&[("drag_view", "MouseRight"), ("turn_view", "Z")]);
+        assert_eq!(click(&keys, "radial_menu", Middle, 100.0, 100.0), [(true, false), NO, NO]);
+        assert!(!drags(&keys, Middle) && drags(&keys, Right) && !keys.view_drags_with_ctrl_and(Right));
+        assert_eq!(dragged(&keys, "drag_view", Right, 103.0), [false, false, false]);
+        assert_eq!(dragged(&keys, "drag_view", Right, 140.0), [false, true, false]);
+        // A key held drags it at once, whichever modifiers are held.
+        for m in [M::empty(), M::SHIFT, M::CONTROL] {
+            let input = press(m, KeyCode::KeyZ);
+            assert_eq!(keys.drags(&input, "turn_view"), m != M::CONTROL, "{m:?} (Ctrl+Z selects units)");
+        }
+        // With modifiers of its own, the button alone drags nothing, and its click is a click.
+        let keys = with(&[("turn_view", "Ctrl+MouseRight")]);
+        assert!(!drags(&keys, Right) && keys.view_drags_with(Right, M::CONTROL) && keys.view_drags_with_ctrl_and(Right));
+        assert_eq!(dragged(&keys, "turn_view", Right, 140.0), [false, false, false]);
+    }
+
+    /// Shift makes something else of some actions; in a binding of its own it is only the key.
+    #[test]
+    fn shift_in_a_binding_asks_for_nothing_more() {
+        let shifted = |keys: &Bindings, m| {
+            let input = press(m, KeyCode::Enter);
+            (keys.pressed(&input, "chat"), keys.shifted(&input, "chat"))
+        };
+        let keys = with(&[]);
+        assert_eq!((shifted(&keys, M::empty()), shifted(&keys, M::SHIFT)), ((true, false), (true, true)));
+        let keys = with(&[("chat", "Shift+Enter")]);
+        assert_eq!((shifted(&keys, M::empty()), shifted(&keys, M::SHIFT)), ((false, false), (true, false)));
+        // (A gamepad's bumper is its Shift, whatever the keys are.)
+        let mut input = Input::default();
+        input.apply_pad(&crate::gamepad::PadFrame { actions: vec!["chat"], shift: true, ..Default::default() }, false);
+        assert!(keys.pressed(&input, "chat") && keys.shifted(&input, "chat"));
+    }
+
+    /// The classic interface's page has TA's letters before the keys TA Reborn begins with, not
+    /// before those the player chose.
+    #[test]
+    fn a_key_the_player_chose_is_not_the_classic_pages() {
+        let mut keys = with(&[("scroll_left", "A"), ("ride_night", "S")]);
+        keys.claimed = vec![KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
+        assert!(keys.key_held(&press(M::empty(), KeyCode::KeyA), "scroll_left") && keys.chose(KeyCode::KeyA));
+        assert!(!keys.pressed(&press(M::empty(), KeyCode::KeyA), "attack"), "the page's");
+        assert!(!keys.pressed(&press(M::empty(), KeyCode::KeyD), "dgun") && !keys.chose(KeyCode::KeyD));
+        assert!(!keys.chose(KeyCode::KeyS), "a unit's own key is none of the battle's");
+        // (From a unit's eyes the page is not there to take any.)
+        let held = press(M::empty(), KeyCode::KeyD);
+        assert!(keys.key_held(&held, "ride_right") && keys.key_pressed(&press(M::empty(), KeyCode::KeyS), "ride_night"));
     }
 
     #[test]
     fn live_rebindings_and_classic_page_claims_keep_the_correct_input_owner() {
-        use winit::keyboard::ModifiersState as M;
-        let mut config = ta_config::Keys::default();
-        config.set("attack", "not a key");
+        let mut config = Keys::default();
+        config.bindings.insert("attack".into(), "not a key".into());
         let mut keys = Bindings::from_config(&config);
         let mut input = Input::default();
         input.press(KeyCode::KeyA);
@@ -292,9 +797,11 @@ mod tests {
         assert!(keys.pressed(&input, "attack") && keys.held(&input, "attack"));
         assert!(keys.key_pressed(&input, "attack") && keys.key_held(&input, "attack"));
         assert!(keys.uses(KeyCode::KeyB, false, false));
-        keys.claimed.push(KeyCode::KeyB);
+        input.press(KeyCode::KeyS);
+        assert!(keys.pressed(&input, "stop"));
+        keys.claimed.push(KeyCode::KeyS);
         keys.sync(&config);
-        assert!(!keys.pressed(&input, "attack"), "unchanged settings must retain this frame's classic page claim");
+        assert!(!keys.pressed(&input, "stop"), "unchanged settings must retain this frame's classic page claim");
         config.set("attack", "Ctrl+B");
         keys.sync(&config);
         keys.claimed.push(KeyCode::KeyB);
@@ -302,14 +809,20 @@ mod tests {
         input.press(KeyCode::KeyB);
         assert!(keys.uses(KeyCode::KeyB, true, false));
         assert!(keys.pressed(&input, "attack"), "Ctrl and Alt chords remain available over classic build-page letters");
+        keys.claim(&mut input, "attack");
+        assert!(!keys.pressed(&input, "attack"), "done once, and by nothing else");
+        config.set("attack", "");
+        keys.sync(&config);
+        assert!(!keys.pressed(&press(M::empty(), KeyCode::KeyA), "attack"), "its key taken away, it has none");
+        assert_eq!(keys.text("attack"), "no key");
         input.apply_pad(&crate::gamepad::PadFrame { actions: vec!["attack"], ..Default::default() }, false);
-        assert!(keys.pressed(&input, "attack") && keys.key_pressed(&input, "attack"));
+        assert!(keys.pressed(&input, "attack") && keys.key_pressed(&input, "attack"), "a gamepad's button has it still");
         assert!(!keys.pressed(&input, "missing") && !keys.held(&input, "missing"));
     }
 
     #[test]
     fn control_hints_follow_rebindings_and_the_selected_order_button_scheme() {
-        let mut keys = ta_config::Keys::default();
+        let mut keys = Keys::default();
         keys.set("attack", "Ctrl+F7");
         let template = "{attack}: {order_click}; {order_drag}; {deselect}; {look_click}";
         assert_eq!(fill(template, &keys, ta_config::OrderButton::Right), "Ctrl+F7: Right-click; Right-drag; Esc; Click");
@@ -318,4 +831,113 @@ mod tests {
         assert_eq!(letter_key('z'), Some(KeyCode::KeyZ));
         assert_eq!(letter_key('é'), None);
     }
+
+    #[test]
+    fn hints_say_how_a_mouse_button_is_used() {
+        let mut keys = Keys::default();
+        let said = |keys: &Keys| fill("{turn_view}, {drag_view}, {radial_menu}, {ride_fire}, {zoom_in}", keys, ta_config::OrderButton::Right);
+        assert_eq!(said(&keys), "Right-drag, Middle-drag, Middle-click, Click, no key");
+        for (action, binding) in [("turn_view", "Alt+MouseMiddle"), ("drag_view", "Space"), ("radial_menu", "Mouse5"), ("ride_fire", "Ctrl+MouseRight"), ("zoom_in", "PageUp")] {
+            keys.set(action, binding);
+        }
+        assert_eq!(said(&keys), "Alt+Middle-drag, Space and move the mouse, Mouse 5, Ctrl+Right-click, PageUp");
+    }
+
+    #[test]
+    fn the_groups_and_the_cameras_positions_are_named_together() {
+        let mut keys = Keys::default();
+        let said = |keys: &Keys| ["{groups}", "{make_groups}", "{views}", "{store_views}"].map(|name| fill(name, keys, ta_config::OrderButton::Right));
+        assert_eq!(said(&keys), ["0-9", "Ctrl+0-9", "F6-F9", "Ctrl+F6-F9"]);
+        for (action, binding) in [("group_5", "Q"), ("group_0", ""), ("make_group_2", "Alt+2"), ("view_1", "Mouse4"), ("view_3", "F12")] {
+            keys.set(action, binding);
+        }
+        assert_eq!(said(&keys), ["1-4 / 6-9 / Q", "Alt+2 / Ctrl+0 / Ctrl+1 / Ctrl+3-9", "F7 / F9 / F12 / Mouse 4", "Ctrl+F6-F9"]);
+        for (go, _) in VIEWS {
+            keys.set(go, "");
+        }
+        assert_eq!(said(&keys)[2], "no key");
+        assert!(!all_bound("{views} go there", &keys) && all_bound("{store_views} save it, {order_click}", &keys));
+        assert!(any_changed("{groups}", &keys) && any_changed("{group_5}", &keys) && !any_changed("{store_views}, {group_1}, {order_click}", &keys));
+    }
+
+    #[test]
+    fn what_has_no_key_is_left_out_of_a_line_of_keys() {
+        let mut keys = Keys::default();
+        let line = "{ride_forward} {ride_back} DRIVES · {zoom_in} ZOOMS · {photo_hide} hides this · ESC LEAVES";
+        assert_eq!(parts(line, &keys), ["W S DRIVES", "H hides this", "ESC LEAVES"]);
+        keys.set("ride_back", "");
+        keys.set("photo_hide", "Mouse4");
+        assert_eq!(parts(line, &keys), ["W DRIVES", "Mouse 4 hides this", "ESC LEAVES"]);
+        keys.set("ride_forward", "");
+        keys.set("zoom_in", "Z");
+        assert_eq!(parts(line, &keys), ["Z ZOOMS", "Mouse 4 hides this", "ESC LEAVES"]);
+        assert!(!any_bound("{ride_forward} / {ride_back}", &keys) && any_bound("{ride_forward} / {ride_left}", &keys) && any_bound("Esc", &keys));
+        let bindings = Bindings::from_config(&keys);
+        assert_eq!((bindings.text_or("ride_back", "Esc"), bindings.text_or("ride_left", "Esc")), ("Esc".to_string(), "A".to_string()));
+    }
+
+    #[test]
+    fn a_tip_names_no_key_where_there_is_none() {
+        let keys = with(&[("pause", ""), ("share", "Mouse4")]);
+        let tips = |action| ["Pause ({key})", "Look at it (or press {key}), then go on", "SHARE · {key} CLOSES", "Pause"].map(|words| keys.tip(words, action));
+        assert_eq!(tips("share"), ["Pause (Mouse 4)", "Look at it (or press Mouse 4), then go on", "SHARE · Mouse 4 CLOSES", "Pause"]);
+        assert_eq!(tips("pause"), ["Pause", "Look at it, then go on", "SHARE", "Pause"]);
+        assert_eq!(without_key("一時停止（{key}）"), "一時停止");
+        assert_eq!((keys.with_key("Stop", "share"), keys.with_key("Stop", "pause")), ("Stop (Mouse 4)".to_string(), "Stop".to_string()));
+        let upgrade = |action| keys.tip_with("Upgrade ({key}): into {name}", action, &[("name", &"a Moho Mine")]);
+        assert_eq!((upgrade("share"), upgrade("pause")), ("Upgrade (Mouse 4): into a Moho Mine".to_string(), "Upgrade: into a Moho Mine".to_string()));
+    }
+
+    /// In every language the words of a button name its key in brackets, or in a part of the line
+    /// of their own: without it they still say what it does.
+    #[test]
+    fn tips_without_their_key_say_something_in_every_language() {
+        let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang");
+        let mut read = 0;
+        for file in std::fs::read_dir(&lang).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "toml")) {
+            let words: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+            for tip in TIPS {
+                let said = words.values().filter_map(|v| v.as_table()).chain([&words]).find_map(|table| table.get(*tip)?.as_str()).unwrap_or_else(|| panic!("{}: {tip}", file.display()));
+                let said = if said.is_empty() { tip } else { said };
+                assert!(said.contains("{key}"), "{}: {said}", file.display());
+                let without = without_key(said);
+                let count = |of: [char; 2]| without.matches(of).count();
+                assert!(!without.trim().is_empty() && !without.contains("{key}") && count(['(', '（']) == count([')', '）']), "{}: {said}: {without}", file.display());
+                assert!(![" ,", " ;", " .", "  ", "()"].iter().any(|slip| without.contains(slip)), "{}: {said}: {without}", file.display());
+                read += 1;
+            }
+        }
+        assert!(read >= 14 * TIPS.len());
+    }
+
+    /// The words given to [`Bindings::tip`] and [`Bindings::tip_with`].
+    const TIPS: &[&str] = &[
+        "Pause ({key})",
+        "What happened in this battle, and where ({key})",
+        "The map and intel on a second display, or over the battle with one ({key})",
+        "Click to select the Commander and look at it (or press {key})",
+        "Click for the next fire order ({key})",
+        "Click for the next move order ({key})",
+        "Select the next factory with nothing to build ({key})",
+        "Select the next idle constructor ({key})",
+        "Every player at a glance (or hold {key})",
+        "WITH YOUR ALLIES · {key} CLOSES",
+        "On: click to turn off ({key})",
+        "Off: click to turn on ({key})",
+        "Some on, some off: click to turn them all off ({key})",
+        "Some on, some off: click to turn them all on ({key})",
+        "Cloaked ({key}): click to show yourself. Cloaking costs {cost} energy/s ({moving} while moving)",
+        "Visible ({key}): click to cloak, for {cost} energy/s ({moving} while moving)",
+        "Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel",
+        "Upgrade ({key}): into {name}",
+        "{name} ({key}): its other weapons in use. Click for its own again",
+        "{name} ({key}): click to switch its weapons over",
+        "{duty} duty ({key})",
+        "Duties ({key}): the selected constructors are on different duties",
+        "Duty ({key}): send the constructors to work by themselves: the economy, repairs, reclaiming or defence. Any order you give takes them off duty.",
+        "Heights shown ({key} toggles them)",
+        "Modern 3D camera ({key}: classic top-down)",
+        "Classic top-down camera ({key}: modern 3D)",
+        "Camera position {n} saved ({key} recalls it)",
+    ];
 }

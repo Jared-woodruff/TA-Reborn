@@ -129,8 +129,8 @@ def lines() -> list[dict]:
 
 
 def default_keys() -> dict[str, str]:
-    src = (ROOT / "crates" / "ta_config" / "src" / "lib.rs").read_text(encoding="utf-8")
-    table = rust_strings(src, r"pub const ACTIONS[^=]*=\s*&\[")
+    src = (ROOT / "crates" / "ta_config" / "src" / "keys.rs").read_text(encoding="utf-8")
+    table = rust_strings(src, r"pub const GROUPS[^=]*=\s*&\[")
     return {a: k for a, _, k in re.findall(r'\(\s*"(\w+)",\s*"((?:[^"\\]|\\.)*)",\s*"([^"]*)"\s*\)', table)}
 
 

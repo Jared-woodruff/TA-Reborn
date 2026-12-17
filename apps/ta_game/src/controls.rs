@@ -1,19 +1,26 @@
 //! The in-game controls reference (F1, or Controls in the pause menu). Rebindable keys
 //! appear as `{action}` and show whatever they are bound to; `{order_click}`,
-//! `{order_drag}`, `{deselect}` and `{look_click}` follow the button that gives orders.
+//! `{order_drag}`, `{deselect}` and `{look_click}` follow the button that gives orders
+//! (`keys::fill`). What has no key is left out.
 
 use egui::RichText;
+use ta_config::keys::Chord;
 use ta_ui::i18n::n;
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets as w;
 
 use crate::theme::*;
 
-/// The radial menu's rows (see [`radial_rows`]): a right-click on one of our units, a middle
-/// click, and holding the button in the right-click's place when the menu is kept to a hold.
+/// The radial menu's rows (see [`shown_rows`]): a right-click on one of our units, the menu's own
+/// key (a middle click), and holding the button in the right-click's place when the menu is kept
+/// to a hold.
 const RADIAL_CLICK: &str = n("Right-click on your unit");
-const RADIAL_MIDDLE: &str = n("Middle-click on your unit");
+const RADIAL_KEY: &str = n("{radial_menu} on your unit");
 const RADIAL_HOLD: (&str, &str) = (n("Hold the right button on your unit"), n("Its menu: orders, stance, build, self-destruct (flick towards a choice and let go)"));
+
+/// The row of what turns and tilts the view at once: Ctrl with the scroll keys does where no other
+/// action has that (see [`shown_rows`]: scrolled with W, A, S and D, Ctrl with them selects units).
+const TURNS: &str = n("{turn_view} / Ctrl+scroll keys");
 
 const SECTIONS: &[(&str, &[(&str, &str)])] = &[
     (
@@ -26,8 +33,8 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("{select_all} / {select_commander}", n("Select everything / the Commander (and look at it)")),
             ("{select_builders} / {select_factories} / {select_armed} / {select_aircraft}", n("Constructors (not the Commander) / factories / armed units that move / aircraft")),
             ("{select_armed_aircraft} / {select_radar} / {select_mines}", n("Armed aircraft / radar, jammers and sonar / mines")),
-            ("Ctrl+0-9", n("Assign a control group")),
-            ("0-9", n("Recall a group (Shift adds; tap twice to look at it)")),
+            ("{make_groups}", n("Assign a control group")),
+            ("{groups}", n("Recall a group (Shift adds; tap twice to look at it)")),
             ("{idle_builder} / {idle_factory}", n("Next idle constructor / idle factory")),
             ("{deselect}", n("Cancel / clear the selection")),
         ],
@@ -37,7 +44,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("{order_click}", n("Move, attack, repair, guard, load, reclaim (by context)")),
             (RADIAL_CLICK, n("Its menu: orders, stance, build, self-destruct (hold the button and flick towards a choice)")),
-            (RADIAL_MIDDLE, n("Its menu, however the right button is set to open it")),
+            (RADIAL_KEY, n("Its menu, however the right button is set to open it")),
             ("Ctrl+{order_click}", n("Force fire: attack whatever is there, yours too, or the ground")),
             ("Ctrl+{order_drag}", n("Formation: spread along the line")),
             (n("Shift+order"), n("Queue it after the current orders")),
@@ -71,14 +78,16 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             (n("{scroll_up}/{scroll_left}/{scroll_down}/{scroll_right}, screen edges"), n("Scroll (Shift: faster)")),
             (n("Mouse wheel"), n("Zoom towards the cursor")),
-            (n("Middle-drag"), n("Pan")),
+            ("{zoom_out} / {zoom_in}", n("Zoom out / in")),
+            ("{drag_view}", n("Pan")),
             (n("Minimap: {look_click}"), n("Look there (hold the button and drag to scroll the view)")),
             (n("Minimap: {order_click}"), n("Order the selection there, as on the battlefield")),
-            (n("Right-drag / Ctrl+scroll keys"), n("Orbit and tilt (modern camera)")),
+            (TURNS, n("Orbit and tilt (modern camera)")),
+            ("{turn_left} / {turn_right}", n("Turn the view to the left / right")),
             ("{tilt_up} / {tilt_down}", n("Tilt the camera")),
             ("{reset_view}", n("Reset the view")),
             ("{camera_style}", n("Modern / classic camera")),
-            ("Ctrl+F6-F9 / F6-F9", n("Store / recall a camera position")),
+            ("{store_views} / {views}", n("Store / recall a camera position")),
             ("{last_alert} / Backspace", n("Look at the last attack")),
             ("{next_unit}", n("Look at the next of your units off the screen (of the selection, if any)")),
             ("{overlay_path} / {overlay_height} / {overlay_metal} / {overlay_sight}", n("Map: movement, heights, metal, sight and radar")),
@@ -107,8 +116,8 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("{event_history}", n("Battle event history: review and filter earlier notices")),
             ("{quit}", n("Quit")),
             ("{screenshot}", n("Screenshot (saved in your Pictures folder)")),
-            ("{photo_mode}", n("Photo mode: free camera, time of day, focus; F12 takes a photo")),
-            ("{perspective}", n("Perspective: see through the eyes of the selected unit, or the one under the pointer, as it goes on with its orders; in your own ground units, hovercraft and ships, E takes the controls (Escape leaves)")),
+            ("{photo_mode}", n("Photo mode: free camera, time of day, focus; {screenshot} takes a photo")),
+            ("{perspective}", n("Perspective: see through the eyes of the selected unit, or the one under the pointer, as it goes on with its orders; in your own ground units, hovercraft and ships, {ride_control} takes the controls (Escape leaves)")),
             (n("{game_menu} / Esc (nothing selected)"), n("Menu: save, options, statistics")),
         ],
     ),
@@ -137,9 +146,9 @@ fn keycap(ui: &mut egui::Ui, text: &str, width: f32) {
     ta_ui::metal::slab_text(ui.painter(), rect.center() - egui::vec2(0.0, 0.5), galley, true, CREAM, false);
 }
 
-/// A row: the keys (" / " between alternatives) in a column of their own, the description
-/// wrapping beside them, its first line level with the first row of keys. Returns the room it
-/// takes.
+/// A row: the keys (" / " between alternatives) in a column of their own, the description (as it is
+/// to be read) wrapping beside them, its first line level with the first row of keys. Returns the
+/// room it takes.
 fn row(ui: &mut egui::Ui, keys: &str, what: &str) -> egui::Rect {
     // (A row of keys is as tall as a key, 22, and a little.)
     const KEYS_ROW: f32 = 24.0;
@@ -173,7 +182,7 @@ fn row(ui: &mut egui::Ui, keys: &str, what: &str) -> egui::Rect {
             });
             ui.vertical(|ui| {
                 ui.add_space(((KEYS_ROW - ui.text_style_height(&egui::TextStyle::Body)) / 2.0).max(0.0));
-                ui.add(egui::Label::new(RichText::new(ta_ui::i18n::t(what)).color(TEXT)).wrap());
+                ui.add(egui::Label::new(RichText::new(what).color(TEXT)).wrap());
             });
         })
         .response
@@ -248,19 +257,40 @@ const POINTER: &[(&str, &str)] = &[
     (n("While enabled"), n("These navigation keys replace their usual battle shortcuts. Other order keys still work. Text fields and dialogs use normal keyboard navigation.")),
 ];
 
-/// A section of the reference: its title, and its rows (the keys as bound, and what they do).
+/// A section of the reference: its title, and its rows (the keys as bound, and what they do, the
+/// keys named in that still to be filled in).
 type Section = (&'static str, Vec<(String, &'static str)>);
 
-/// `rows` with the radial menu's as the player's controls open it: holding the right button in
-/// the right-click's place when the menu is kept to a hold, and none of them with it off.
-fn radial_rows(rows: &[(&'static str, &'static str)], controls: &ta_config::Gameplay) -> Vec<(&'static str, &'static str)> {
+/// `rows` as the player's controls have them: holding the right button in the right-click's place
+/// when the radial menu is kept to a hold, and none of its rows with it off; Ctrl and the scroll
+/// keys only where the view has them.
+fn shown_rows(rows: &[(&'static str, &'static str)], keys: &ta_config::Keys, controls: &ta_config::Gameplay) -> Vec<(&'static str, &'static str)> {
+    let tilts = ["scroll_up", "scroll_down"].iter().filter_map(|action| keys.chord(action)).any(|key| !key.ctrl && !keys.taken(&Chord { ctrl: true, ..key }));
     rows.iter()
-        .filter_map(|&(keys, what)| match keys {
-            RADIAL_CLICK | RADIAL_MIDDLE if !controls.radial_menu => None,
+        .filter_map(|&(row, what)| match row {
+            RADIAL_CLICK | RADIAL_KEY if !controls.radial_menu => None,
             RADIAL_CLICK if controls.radial_opens == ta_config::RadialOpens::Hold => Some(RADIAL_HOLD),
-            _ => Some((keys, what)),
+            TURNS if !tilts => Some(("{turn_view}", what)),
+            _ => Some((row, what)),
         })
         .collect()
+}
+
+/// A row's keys as the player has them, or `None` where nothing in it can be pressed. Keys that
+/// each have words of their own in `what` ("Select everything / the Commander") all stay, those
+/// taken away said to be no key; of several for one thing ("{pause} / Pause") only those there are.
+fn row_keys(row: &str, what: &str, keys: &ta_config::Keys, order_button: ta_config::OrderButton) -> Option<String> {
+    let row = ta_ui::i18n::t(row);
+    let mut alternatives = keys_of(row);
+    let bound = |alternative: &str| crate::keys::any_bound(alternative, keys);
+    if !alternatives.iter().any(|a| bound(a)) {
+        return None;
+    }
+    let own_words = (what.contains(" / ") || what.contains(", ")) && alternatives.iter().all(|a| a.contains('{'));
+    if !own_words {
+        alternatives.retain(|a| bound(a));
+    }
+    Some(crate::keys::fill(&alternatives.join(" / "), keys, order_button))
 }
 
 /// Every section, the keys filled in as bound, the mouse's words for the button that gives
@@ -268,8 +298,8 @@ fn radial_rows(rows: &[(&'static str, &'static str)], controls: &ta_config::Game
 /// keys last.
 fn sections(keys: &ta_config::Keys, controls: &ta_config::Gameplay) -> Vec<Section> {
     let order_button = controls.order_button;
-    let fill = |rows: &[(&str, &'static str)]| rows.iter().map(|&(key, what)| (crate::keys::fill(key, keys, order_button), what)).collect::<Vec<_>>();
-    let mut all: Vec<Section> = SECTIONS.iter().map(|&(title, rows)| (title, fill(&radial_rows(rows, controls)))).collect();
+    let fill = |rows: &[(&'static str, &'static str)]| shown_rows(rows, keys, controls).into_iter().filter_map(|(row, what)| Some((row_keys(row, what, keys, order_button)?, what))).collect::<Vec<_>>();
+    let mut all: Vec<Section> = SECTIONS.iter().map(|&(title, rows)| (title, fill(rows))).collect();
     let pad = crate::gamepad::LAYOUT.iter().map(|&(button, what)| (button.to_owned(), crate::gamepad::button_description(button, what, order_button)));
     all.push((n("GAMEPAD"), pad.collect()));
     all.push((n("KEYBOARD POINTER"), fill(POINTER)));
@@ -426,9 +456,9 @@ pub fn window(ctx: &egui::Context, open: &mut bool, keys: &ta_config::Keys, cont
                                 rows_here.start(ui);
                                 panel::section(ui, title);
                             }
-                            Entry::Row(keys, what) => {
+                            Entry::Row(on, what) => {
                                 rows_here.start(ui);
-                                let r = row(ui, keys, what);
+                                let r = row(ui, on, &crate::keys::fill(what, keys, controls.order_button));
                                 rows_here.end_at(r.bottom());
                             }
                         }
@@ -488,9 +518,59 @@ mod tests {
         ] {
             assert_eq!(keys.get(action), key, "{action}");
         }
-        for &(action, _, default) in ta_config::Keys::ACTIONS {
-            assert!(crate::keys::Binding::parse(default).is_some(), "{action}: {default}");
-            assert!(keys.conflicts(action).is_empty(), "{action} shares {default} with {:?}", keys.conflicts(action));
+        for &(action, _, default) in ta_config::Keys::actions() {
+            assert!(default.is_empty() || crate::keys::Binding::parse(default).is_some(), "{action}: {default}");
+        }
+        assert!(keys.conflicts().is_empty(), "{:?}", keys.conflicts());
+    }
+
+    /// A section's rows as they are shown.
+    fn shown(title: &str, keys: &ta_config::Keys) -> Vec<(String, &'static str)> {
+        super::sections(keys, &ta_config::Gameplay::default()).into_iter().find(|section| section.0 == title).unwrap().1
+    }
+
+    /// Every key and button of the reference follows the player's, and what they took every key
+    /// from is not in it.
+    #[test]
+    fn rows_follow_the_players_keys() {
+        let with = |change: &[(&str, &str)]| {
+            let mut keys = ta_config::Keys::default();
+            for &(action, key) in change {
+                keys.set(action, key);
+            }
+            keys
+        };
+        let of = |title, keys: &ta_config::Keys, what: &str| shown(title, keys).into_iter().find(|row| row.1.starts_with(what)).map(|row| row.0);
+        let own = with(&[]);
+        assert_eq!(of("SELECTING", &own, "Assign a control group").as_deref(), Some("Ctrl+0-9"));
+        assert_eq!(of("SELECTING", &own, "Recall a group").as_deref(), Some("0-9"));
+        assert_eq!(of("CAMERA", &own, "Pan").as_deref(), Some("Middle-drag"));
+        assert_eq!(of("CAMERA", &own, "Orbit and tilt").as_deref(), Some("Right-drag / Ctrl+scroll keys"));
+        assert_eq!(of("CAMERA", &own, "Turn the view").as_deref(), Some("Ctrl+Left / Ctrl+Right"));
+        assert_eq!(of("CAMERA", &own, "Store / recall").as_deref(), Some("Ctrl+F6-F9 / F6-F9"));
+        assert_eq!(of("CAMERA", &own, "Zoom out / in"), None, "no keys to begin with");
+        // The view turned by a button at the mouse's side, and scrolled with W, A, S and D (Ctrl
+        // with those selects units).
+        let moved = with(&[("turn_view", "Mouse4"), ("turn_left", "Q"), ("turn_right", ""), ("scroll_up", "W"), ("scroll_left", "A"), ("scroll_down", "S"), ("scroll_right", "D"), ("zoom_in", "Equals")]);
+        assert_eq!(of("CAMERA", &moved, "Orbit and tilt").as_deref(), Some("Mouse 4 and move the mouse"));
+        assert_eq!(of("CAMERA", &moved, "Turn the view").as_deref(), Some("Q / no key"), "each has words of its own");
+        assert_eq!(of("CAMERA", &moved, "Scroll").as_deref(), Some("W/A/S/D / screen edges"));
+        assert_eq!(of("CAMERA", &moved, "Zoom out / in").as_deref(), Some("no key / Equals"));
+        // Taken away: only what else does it is left.
+        let none = with(&[("pause", ""), ("last_alert", ""), ("share", ""), ("turn_view", ""), ("tilt_up", "")]);
+        assert_eq!(of("GAME", &none, "Pause").as_deref(), Some("Pause"));
+        assert_eq!(of("GAME", &none, "Share resources"), None);
+        assert_eq!(of("CAMERA", &none, "Look at the last attack").as_deref(), Some("Backspace"));
+        assert_eq!(of("CAMERA", &none, "Orbit and tilt").as_deref(), Some("Ctrl+scroll keys"));
+        assert_eq!(of("CAMERA", &none, "Tilt the camera").as_deref(), Some("PageDown"));
+    }
+
+    /// What the rows have in braces stands for something.
+    #[test]
+    fn rows_name_actions_there_are() {
+        let rows = super::SECTIONS.iter().flat_map(|(_, rows)| *rows).chain(super::POINTER);
+        for (row, what) in rows {
+            assert_eq!(crate::keys::unknown(row).chain(crate::keys::unknown(what)).collect::<Vec<_>>(), Vec::<&str>::new(), "{row}: {what}");
         }
     }
 

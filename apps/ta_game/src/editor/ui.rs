@@ -89,8 +89,8 @@ const FEATURE_THUMB: f32 = 52.0;
 const DIALOG_MARGIN: f32 = 6.0;
 
 impl Editor {
-    /// Draws the editor's interface for this frame.
-    pub fn ui(&mut self, ui: &mut egui::Ui, assets: &Assets, camera: &Camera) {
+    /// Draws the editor's interface for this frame (`keys`: the player's, for its help to name).
+    pub fn ui(&mut self, ui: &mut egui::Ui, assets: &Assets, camera: &Camera, keys: &ta_config::Keys) {
         let ctx = ui.ctx().clone();
         // The marks on the ground first: the panels share their layer and cover them.
         self.overlays(&ctx, camera, &assets.data);
@@ -108,7 +108,7 @@ impl Editor {
         }
         self.dialogs(&ctx, assets, room);
         if self.help {
-            self.help_page(&ctx, room);
+            self.help_page(&ctx, room, keys);
         }
         self.messages_ui(&ctx, view);
         if self.loading.as_ref().is_some_and(|p| !matches!(p, Pending::Exit | Pending::Quit)) {
