@@ -33,6 +33,31 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions as Options, NSView};
 use winit::window::Window;
 
+/// Fill the other display in the battle's Space, without entering another full screen.
+/// AppKit's screen frame is already in points with the correct origin for this display.
+pub fn place_companion(window: &Window, display: &winit::monitor::MonitorHandle) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use objc2_app_kit::{NSScreen, NSWindowCollectionBehavior};
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let _mtm = MainThreadMarker::new().context("placing the companion outside the main thread")?;
+    let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
+        anyhow::bail!("the companion has no AppKit view");
+    };
+    // SAFETY: winit owns the view for the lifetime of the window. We are on the main thread.
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    let panel = view.window().context("the companion has no window")?;
+    let screen = display.ns_screen().context("the companion display was disconnected")?;
+    // SAFETY: winit returns the NSScreen of the connected display. Read its frame immediately
+    // on the main thread, without keeping the pointer across display changes.
+    let frame = unsafe { (&*screen.cast::<NSScreen>()).frame() };
+    panel.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenAuxiliary);
+    panel.setFrame_display(frame, true);
+    panel.orderFront(None);
+    Ok(())
+}
+
 /// Hides the Dock and the menu bar while the game's window is in full screen (`full_screen`),
 /// else undoes any such hiding left over. Called as the window comes into view, takes the
 /// keyboard or changes size.
