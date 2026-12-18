@@ -385,8 +385,10 @@ impl SkirmishAi {
             if self.yard_note_due(s) {
                 log::debug!("P{} no shipyard: site ({}, {}) blocked (place {}, free {}, failed {}, builder reaches {}) and nothing free within {reach}", self.player, n.site.x.to_int(), n.site.z.to_int(), sim.can_place(n.yard, n.site), plan.free(n.site, r), self.site_failed(n.yard, n.site), self.builder_reaches(sim, b, n.site, n.yard));
             }
-            let (w, h) = (sim.world.width as i64, sim.world.height as i64);
-            let radius = if self.p.naval_first || self.navy_map { 56.max(((w * w + h * h).isqrt() / 8) as i32) } else { 56 };
+            // (A blocked preferred site is retried locally. Searching the whole map from
+            // every builder on every think costs ~137 ms per call on Debris; the one-time
+            // map-wide search in `plan_navy` still finds starts far from water.)
+            let radius = 56;
             let alt = {
                 let ok = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p) && self.builder_reaches(sim, b, p, n.yard);
                 self.find_site(sim, n.yard, self.base, radius, &ok)
