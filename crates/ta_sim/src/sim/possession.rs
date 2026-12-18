@@ -73,7 +73,7 @@ impl Sim {
     /// (the Krogoth's Annihilator, the anti-air ships' flak beside their two missile racks), or the
     /// last where all are the same; the trigger has the rest. Neither fires missiles kept in stock
     /// or interceptors, nor the trigger what is fired only on order.
-    pub(crate) fn trigger_slots(&self, ty: &UnitType, slots: &[Option<usize>; MAX_WEAPONS]) -> [[bool; MAX_WEAPONS]; 2] {
+    pub fn trigger_slots(&self, ty: &UnitType, slots: &[Option<usize>; MAX_WEAPONS]) -> [[bool; MAX_WEAPONS]; 2] {
         let weapon = |slot: usize| slots[slot].map(|w| self.weapon_types.get(w)).filter(|w| !w.def.stockpile && !w.def.interceptor);
         let mut usable = (0..MAX_WEAPONS).filter_map(|slot| Some((slot, weapon(slot)?)));
         let Some((first, lead)) = usable.next() else { return Default::default() };

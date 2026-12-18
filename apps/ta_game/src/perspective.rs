@@ -1378,13 +1378,16 @@ impl Perspective {
     /// The unit's weapons, for the instruments: those that read the same (their name, reach and
     /// reload, fired on command or not) in several of its places once, with how many it carries,
     /// as its F1 page has them (a mod's units carry up to eight: the Fatboy's four Gauss cannons
-    /// are one row, "Gauss Cannon x4"). The first loaded of them stands for them all.
+    /// are one row, "Gauss Cannon x4"). The first loaded of them stands for them all. Not those that
+    /// two triggers fire, one each (`Sim::trigger_slots`): the Millennium's two guns, each on its own
+    /// button, have a row each.
     pub fn weapons(&self, game: &Game) -> Vec<WeaponState> {
         let Some(u) = game.sim.unit(self.unit) else { return Vec::new() };
         let t = game.sim.unit_type(u);
         let slots = u.weapon_slots(t);
         // (Not a range circle drawn with a weapon, TA: Escalation's: it never fires.)
         let has_normal = slots.iter().flatten().map(|&w| game.sim.weapon_types.get(w)).any(|w| !w.command_fire && !w.def.range_ring());
+        let [_, second] = game.sim.trigger_slots(t, &slots);
         let each = (0..ta_data::unit::MAX_WEAPONS).filter_map(|s| {
             let w = game.sim.weapon_types.get(slots[s]?);
             if w.def.range_ring() {
@@ -1401,6 +1404,7 @@ impl Perspective {
                 range: w.range.to_f32(),
                 reload: full / ta_sim::cob::TICKS_PER_SECOND as f32,
                 manual: w.command_fire && s != 0 && has_normal,
+                second: second[s],
             })
         });
         let mut out: Vec<WeaponState> = Vec::new();
@@ -1457,12 +1461,14 @@ pub struct WeaponState {
     pub reload: f32,
     /// Fired only when ordered to (the Commander's D-gun beside its laser).
     pub manual: bool,
+    /// Fired by the second trigger, driven (`Sim::trigger_slots`).
+    pub second: bool,
 }
 
 impl WeaponState {
     /// Whether `other` reads the same on the instruments: shown once, with their number.
     fn reads_as(&self, other: &WeaponState) -> bool {
-        self.name == other.name && self.range == other.range && self.reload == other.reload && self.manual == other.manual
+        self.name == other.name && self.range == other.range && self.reload == other.reload && self.manual == other.manual && self.second == other.second
     }
 
     /// Stands for `other` too: loaded when either is, as far along as the one nearer.
@@ -1798,6 +1804,14 @@ fn aim_direction(yaw: f32, pitch: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two guns alike are one row, "x2", on one trigger; on two (the Millennium's), a row each.
+    #[test]
+    fn guns_alike_share_a_row_only_on_one_trigger() {
+        let gun = |slot: usize, second| WeaponState { slot, slots: 1 << slot, count: 1, name: "Heavy Cannon".into(), left: 0.0, ready: true, range: 900.0, reload: 3.0, manual: false, second };
+        assert!(gun(0, false).reads_as(&gun(1, false)));
+        assert!(!gun(0, false).reads_as(&gun(1, true)));
+    }
 
     /// A driven unit's input goes to the battle as it changes, and once a second while it does not:
     /// not every tick (a command a tick swelled the battle's record, which saved games are made
