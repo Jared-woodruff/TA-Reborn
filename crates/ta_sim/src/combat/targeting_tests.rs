@@ -126,6 +126,11 @@ fn possession_fires_only_on_trigger_and_replays_deterministically() {
 
 /// A game of made-up units (`UnitName` and their FBI keys) armed with LASER, on flat ground.
 fn game_of(units: &[(&str, &str)]) -> Sim {
+    game_on(units, vec![60; 64 * 64])
+}
+
+/// [`game_of`] on ground of these heights: 64 × 64 corners 16 px apart, row by row.
+fn game_on(units: &[(&str, &str)], heights: Vec<u8>) -> Sim {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ta-target-ranking-{}-{}",
@@ -166,7 +171,7 @@ fn game_of(units: &[(&str, &str)]) -> Sim {
         sea_level: 0,
         tiles: Vec::new(),
         tile_map: Vec::new(),
-        heights: vec![60; 64 * 64],
+        heights,
         features: vec![ta_formats::tnt::FEATURE_NONE; 64 * 64],
         feature_names: Vec::new(),
         minimap: Default::default(),
@@ -541,6 +546,52 @@ fn a_weapon_naming_its_only_targets_takes_no_other_by_order_either() {
     assert!(!sim.takes_order(t, 0, w, Target::Unit(tank), 0) && !sim.takes_order(t, 0, w, Target::Ground(FxVec3::from_ints(380, 60, 330)), 0));
     sim.unit_mut(jet).unwrap().landed = true;
     assert!(!sim.takes_order(t, 0, w, Target::Unit(jet), 0), "a jet landed, which it cannot hit");
+}
+
+/// A clear shot (`Sim::clear_shot`) is one of a weapon that can fire at the target: not of one
+/// naming its only targets (`OnlyTargetCategory<n>`) at a unit of another kind or at a place,
+/// with nothing in its way, nor of an interceptor; and such a weapon's clear way leaves the shot
+/// of one that can fire, blocked by a ridge, blocked. At a projectile, none.
+#[test]
+fn a_clear_shot_is_one_of_a_weapon_that_can_fire_at_the_target() {
+    // A ridge 100 px high (the ground at 60) from x = 352 to 384 px, as far as z = 368 px.
+    let heights = (0..64 * 64).map(|i| if (22..=24).contains(&(i % 64)) && i / 64 < 24 { 160 } else { 60 }).collect();
+    let mut sim = game_on(
+        &[
+            ("SPOTTER", "Weapon1=LASER; OnlyTargetCategory1=VTOL; Category=NOTAIR;"),
+            ("MIXED", "Weapon1=LASER; Weapon2=MISSILE; OnlyTargetCategory2=VTOL; Category=NOTAIR;"),
+            ("RINGED", "Weapon1=RING; Category=NOTAIR;"),
+            ("TANK", "CanMove=1; MaxVelocity=1; Category=NOTAIR TANK;"),
+            ("JET", "CanFly=1; CanMove=1; MaxVelocity=5; Category=VTOL;"),
+        ],
+        heights,
+    );
+    // Behind the ridge, and on the open ground past its end.
+    let mixed = spawn(&mut sim, "MIXED", 0, 300, 200);
+    let hidden = spawn(&mut sim, "TANK", 1, 450, 200);
+    let near = spawn(&mut sim, "TANK", 1, 200, 200);
+    let spotter = spawn(&mut sim, "SPOTTER", 0, 300, 700);
+    let ringed = spawn(&mut sim, "RINGED", 0, 300, 800);
+    let open = spawn(&mut sim, "TANK", 1, 450, 750);
+    let jet = spawn(&mut sim, "JET", 1, 420, 700);
+    {
+        let u = sim.unit_mut(jet).unwrap();
+        u.landed = false;
+        u.pos.y += Fx::from_int(120);
+    }
+    sim.grid.rebuild(sim.units.iter().flatten());
+    let shot = |from: UnitId, target: Target| sim.clear_shot(sim.unit(from).unwrap(), target);
+    let (beyond, here) = (Target::Ground(FxVec3::from_ints(450, 60, 250)), Target::Ground(FxVec3::from_ints(420, 60, 760)));
+    // Its laser: clear on its side of the ridge, not over it. Its missiles take aircraft alone,
+    // though they would find their way over the ridge.
+    assert!(shot(mixed, Target::Unit(near)), "its laser at the tank on its side of the ridge");
+    assert!(!shot(mixed, Target::Unit(hidden)) && !shot(mixed, beyond), "nothing that can fire at the tank or the place behind the ridge has a clear shot");
+    // A laser that takes aircraft alone, on open ground.
+    assert!(!shot(spotter, Target::Unit(open)) && !shot(spotter, here), "at a tank or a place: no weapon of its can fire");
+    assert!(shot(spotter, Target::Unit(jet)), "at an aircraft in flight: clear");
+    // An interceptor fires at missiles in flight alone.
+    assert!(!shot(ringed, Target::Unit(open)) && !shot(ringed, here) && !shot(ringed, Target::Unit(jet)), "an interceptor at anything else");
+    assert!(!shot(mixed, Target::Projectile(0)) && !shot(ringed, Target::Projectile(0)), "at a projectile, none");
 }
 
 /// A unit turning on the spot to bring a weapon slaved to its body round (`SlavedToBody<n>`) fires

@@ -326,8 +326,10 @@ pub trait Queries {
     /// Whether a weapon of `unit`'s (one of its side's) that can fire at `target` would send its
     /// shot there over the ground from where the unit stands: straight shots along their line,
     /// shells along their low arc, guided missiles and bombs always; range, fire arcs and reloads
-    /// aside. An attack order is fired at whatever the ground, as in TA: this asks first. Only a
-    /// unit its side sees, or a place, may be asked after: anything else is answered false.
+    /// aside. A weapon that can fire at it hits its kind (in flight or on the ground) and may take
+    /// it on: not one naming its only targets (`OnlyTargetCategory<n>`) at anything else, never an
+    /// interceptor. An attack order is fired at whatever the ground, as in TA: this asks first.
+    /// Only a unit its side sees, or a place, may be asked after: anything else is answered false.
     fn clear_shot(&self, unit: UnitId, target: Target) -> bool;
 }
 
