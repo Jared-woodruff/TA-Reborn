@@ -1053,6 +1053,44 @@ mod tests {
         }
     }
 
+    /// Two copies of a mod alike in their files but not in their computer players (`mod.toml`,
+    /// which the game's data leaves out): the seats would start other modules, so the player is
+    /// turned away, told their copy differs from the host's; what is only shown of them (a name)
+    /// keeps nobody out, and without any the identity is as it always was.
+    #[test]
+    fn copies_of_a_mod_with_other_computer_players_are_refused() {
+        let base = install();
+        let copy = |player: &str| {
+            let mods = Folder::new("mods");
+            mods.put("bots/mod.toml", &format!("id = \"bots\"\nname = \"Bots\"\nversion = \"1\"\n{player}")).put("bots/ai/bot.wasm", "a module").put("bots/ai/other.wasm", "another module");
+            let (found, problems) = ta_vfs::mods::scan(&mods.0);
+            assert!(problems.is_empty(), "{problems:?}");
+            (assets_of(&[(&base.0, "base"), (&mods.0.join("bots"), "bots")], found), mods)
+        };
+        let player = "[[computer_player]]\nid = \"bot\"\nname = \"Bot\"\nmodule = \"ai/bot.wasm\"\n";
+        let (host_assets, _host_mods) = copy(player);
+        let (renamed, _renamed_mods) = copy(&player.replace("\"Bot\"", "\"Robot\""));
+        let (other, _other_mods) = copy(&player.replace("ai/bot.wasm", "ai/other.wasm"));
+        let (none, _no_mods) = copy("");
+        assert_eq!(host_assets.compatibility.network(), other.compatibility.network(), "the same files");
+        assert_eq!(host_assets.network_hash(), renamed.network_hash(), "a name is only shown");
+        assert_ne!(host_assets.network_hash(), other.network_hash(), "another module for the seat");
+        assert_ne!(host_assets.network_hash(), none.network_hash(), "no computer player");
+        assert_eq!(none.network_hash(), none.compatibility.network(), "without any, as it always was");
+        let mut host = bind_host(0, &host_assets).unwrap();
+        let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", other.network_hash()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while client.rejected.is_none() {
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            host.poll();
+            client.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let Some(ta_net::Refusal::Data { mods }) = &client.rejected else { panic!("{:?}", client.rejected) };
+        let text = data::refusal(mods, &data::our_mods(&other), &[]);
+        assert!(text.contains("Your copy of Bots 1 has other files than the host's"), "{text}");
+    }
+
     #[test]
     fn concurrent_colour_choices_are_resolved_by_the_host() {
         let mut lobby = Lobby { slots: vec![human(0, "Host"), human(1, "Guest"), human(2, "Other")], ..Default::default() };

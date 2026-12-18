@@ -983,8 +983,9 @@ under it, and an income and build power bonus as for TA Reborn's own.
   start again as it loads and play the battle over to where it was saved; a replay needs none
   (it keeps their orders).
 - **Everyone has the mod.** In multiplayer every player has the same mods, and so the same
-  modules, as the lobby makes sure. Saved games and replays name the mod as they name every mod
-  in play.
+  modules, as the lobby makes sure; it compares the mod's computer players as its manifest names
+  them too (ids, modules, options and choices; not their names), so change those with the mod's
+  version. Saved games and replays name the mod as they name every mod in play.
 
 **MOD INFO**'s check (and `ta-tools validate-mod`) reads each as the game does. An id, option or
 choice that is not sound, or a module missing, larger than 64 MiB or not a component of the

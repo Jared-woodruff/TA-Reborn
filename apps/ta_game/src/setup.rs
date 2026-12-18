@@ -31,9 +31,10 @@ pub struct Assets {
 
 impl Assets {
     /// What multiplayer peers must match on: the game data without its maps (the lobby checks
-    /// the battle's map on its own), so a map pack one player has keeps nobody out.
+    /// the battle's map on its own), so a map pack one player has keeps nobody out, and what a
+    /// battle goes by of the mods' computer players (`record_mods::InPlay::network_hash`).
     pub fn network_hash(&self) -> u64 {
-        self.compatibility.network()
+        self.mods.network_hash(self.compatibility.network(), &self.vfs)
     }
 
     /// What a record of `setup` made now is checked against: the shared rules, its map and

@@ -4156,7 +4156,10 @@ where the units go (`hud/domain.rs`, below).
   others hear that someone left rather than that a connection failed.
 * **Handshake**: `Hello { name, protocol, data_hash, reconnect, password }` — the host rejects
   peers with a different protocol version or game-data fingerprint
-  (`ta_data::Compatibility::network`, `Assets::network_hash`), unauthenticated joins after the
+  (`ta_data::Compatibility::network`, `Assets::network_hash`; with the mods' computer players
+  when any brings one, `record_mods::InPlay::network_hash`: what a battle goes by of each from
+  its `mod.toml`, `ta_vfs::mods::computer_players_identity`, and its module as `mod_ai::start`
+  reads it, so copies alike in their files but not there do not play together), unauthenticated joins after the
   game started, and newcomers without the lobby's password when it has one
   (`Host::set_password`; players coming back with their credential need none). `Reject` carries
   a `Refusal` (version, data, started, credential, name, password), which the joining player's

@@ -31,6 +31,9 @@ pub struct InPlay {
     presets: Arc<OnceLock<Vec<crate::menu::ModPreset>>>,
     /// The computer players they bring that the game offers, found the first time asked for.
     computers: Arc<OnceLock<Vec<crate::mod_ai::Offered>>>,
+    /// What multiplayer peers compare of those computer players ([`InPlay::network_hash`]),
+    /// worked out the first time asked for.
+    computers_digest: Arc<OnceLock<Option<[u8; 32]>>>,
 }
 
 impl InPlay {
@@ -44,7 +47,7 @@ impl InPlay {
         } else {
             std::thread::Builder::new().name("mod digests".into()).spawn(move || digests(&list)).ok()
         };
-        InPlay { mods, nothing, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default(), computers: Default::default() }
+        InPlay { mods, nothing, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default(), computers: Default::default(), computers_digest: Default::default() }
     }
 
     /// The mods mounted, in load order (their manifests and folders).
@@ -79,6 +82,47 @@ impl InPlay {
             worker.and_then(|w| w.join().ok()).unwrap_or_else(|| digests(&self.mods))
         });
         self.mods.iter().zip(digests).map(|(m, (digest, _))| as_record(m, *digest)).collect()
+    }
+
+    /// What multiplayer peers compare, the game's data without its maps (`network`, `ta_data`'s
+    /// `Compatibility::network`), with these mods' computer players when any brings one: what a
+    /// battle goes by of each (`ta_vfs::mods::computer_players_identity`, from its manifest, which
+    /// the game's data leaves out) and its module as a battle reads it, from its own mod's files
+    /// (`vfs`), read once. Two players whose copies of a mod differ only there would otherwise
+    /// start other modules, or settle a seat's options otherwise, and fall out of step.
+    pub fn network_hash(&self, network: u64, vfs: &ta_vfs::Vfs) -> u64 {
+        use sha2::{Digest, Sha256};
+        let computers = self.computers_digest.get_or_init(|| {
+            let bringing: Vec<&ModInfo> = self.mods.iter().filter(|m| !m.manifest.computer_players.is_empty()).collect();
+            if bringing.is_empty() {
+                return None;
+            }
+            let mut hash = Sha256::new();
+            hash.update(b"TA Reborn computer players v1\0");
+            let feed = |hash: &mut Sha256, bytes: &[u8]| {
+                hash.update((bytes.len() as u64).to_le_bytes());
+                hash.update(bytes);
+            };
+            for m in bringing {
+                feed(&mut hash, m.manifest.id.as_bytes());
+                feed(&mut hash, &ta_vfs::mods::computer_players_identity(&m.manifest.computer_players));
+                for player in &m.manifest.computer_players {
+                    match player.module_path().map(|path| vfs.read_layer(&m.manifest.id, &path)) {
+                        Some(Ok(module)) => feed(&mut hash, &Sha256::digest(&module)),
+                        Some(Err(_)) => feed(&mut hash, b"unreadable"),
+                        None => feed(&mut hash, b""),
+                    }
+                }
+            }
+            Some(hash.finalize().into())
+        });
+        // (As it always was when no mod brings one.)
+        let Some(computers) = computers else { return network };
+        let mut hash = Sha256::new();
+        hash.update(b"TA Reborn network inputs and computer players v1\0");
+        hash.update(network.to_le_bytes());
+        hash.update(computers);
+        u64::from_le_bytes(hash.finalize()[..8].try_into().expect("eight bytes"))
     }
 
     /// Their digests by the rule records were made with before, by id: those done (none while

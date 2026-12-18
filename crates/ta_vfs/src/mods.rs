@@ -202,6 +202,35 @@ fn module_place(module: &str) -> Option<String> {
     fine.then_some(path)
 }
 
+/// What of a mod's computer players a battle goes by, laid out for a digest: each one's id, its
+/// module's place, and its options' ids, choices and the choice a seat starts with, in order
+/// (enough to tell which are complete, which module a seat starts and how its options settle;
+/// not their names and descriptions, shown alone). Two copies of a mod alike in their files but
+/// not in this would start another module for a seat, or settle its options otherwise: the
+/// digest records keep of a mod ([`content_digest`]) takes it in, and so does what multiplayer
+/// peers compare (the game's `network_hash`).
+pub fn computer_players_identity(players: &[ComputerPlayer]) -> Vec<u8> {
+    fn put(out: &mut Vec<u8>, text: &str) {
+        out.extend((text.len() as u64).to_le_bytes());
+        out.extend(text.as_bytes());
+    }
+    let mut out = (players.len() as u64).to_le_bytes().to_vec();
+    for p in players {
+        put(&mut out, &p.id);
+        put(&mut out, &p.module_path().unwrap_or_default());
+        out.extend((p.options.len() as u64).to_le_bytes());
+        for o in &p.options {
+            put(&mut out, &o.id);
+            put(&mut out, o.default_choice().map_or("", |c| c.id.as_str()));
+            out.extend((o.choices.len() as u64).to_le_bytes());
+            for c in &o.choices {
+                put(&mut out, &c.id);
+            }
+        }
+    }
+    out
+}
+
 /// A mod's interface theme: the colours the game's HUD is drawn in, in battles played with the
 /// mod (the last mod in the load order with one gives them; a player may turn them off). Colours
 /// are written `#rrggbb` (or `#rgb`, `#rrggbbaa`); the pictures and the font are named from the
@@ -1251,8 +1280,10 @@ pub fn resolve_load_order<'a>(enabled: &[String], available: &'a [ModInfo]) -> R
 /// its manifest renames, and of the original game's archives it replaces, when it replaces any
 /// (its archives of their names, those it says it replaces: [`replaced_claims`]). An update or an
 /// edited file the game reads gives another; the same files, wherever installed, the same; its
-/// documents, pictures and programs, edited or added, none. (The first 16 bytes of a SHA-256: a
-/// few hundred megabytes of mod take a fraction of a second.)
+/// documents, pictures and programs, edited or added, none. Of its manifest, what its computer
+/// players' battles go by, when it brings any ([`computer_players_identity`]: their modules are
+/// among its files). (The first 16 bytes of a SHA-256: a few hundred megabytes of mod take a
+/// fraction of a second.)
 pub fn content_digest(m: &ModInfo) -> std::io::Result<[u8; 16]> {
     content_digests(m).map(|(now, _)| now)
 }
@@ -1294,6 +1325,13 @@ pub fn content_digests(m: &ModInfo) -> std::io::Result<([u8; 16], [u8; 16])> {
                 feed(hash, name);
             }
         }
+    }
+    // (The same as before for a mod that brings none: records made with it still know it.)
+    if !m.manifest.computer_players.is_empty() {
+        let identity = computer_players_identity(&m.manifest.computer_players);
+        now.update(b"computer players\0");
+        now.update((identity.len() as u64).to_le_bytes());
+        now.update(&identity);
     }
     now.update((files.iter().filter(|(name, _)| read(name)).count() as u64).to_le_bytes());
     before.update((files.len() as u64).to_le_bytes());
@@ -1349,7 +1387,8 @@ fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
 /// not need it. Told by its files' names, nothing read; a folder that cannot be looked through
 /// gives something, as far as anyone can tell.
 pub fn gives_battle_nothing(m: &ModInfo) -> bool {
-    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() {
+    // (Computer players are in its digest, a module or none: [`computer_players_identity`].)
+    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() || !m.manifest.computer_players.is_empty() {
         return false;
     }
     // (With no folder renamed, the game reads only the archives at its top and the files in TA's
@@ -1691,6 +1730,20 @@ mod tests {
         std::fs::write(a.path.join("units/Thumbs.db"), b"pictures").unwrap();
         let (unchanged, after) = content_digests(&a).unwrap();
         assert_eq!(digest, unchanged, "documents and the system's files are no other copy");
+        // (Its computer players: what a battle goes by is another copy, their words are not.)
+        let manifest = std::fs::read_to_string(a.path.join("mod.toml")).unwrap();
+        let with = |player: &str| {
+            std::fs::write(a.path.join("mod.toml"), format!("{manifest}{player}")).unwrap();
+            content_digest(&read_mod(&a.path).unwrap().unwrap()).unwrap()
+        };
+        let player = "[[computer_player]]\nid = \"x\"\nname = \"X\"\nmodule = \"ai/x.wasm\"\n[[computer_player.option]]\nid = \"level\"\nchoices = [\"low\", \"high\"]\n";
+        let brings = with(player);
+        assert_ne!(digest, brings, "a computer player more");
+        assert_eq!(brings, with(&player.replace("name = \"X\"", "name = \"Ex\"")), "its name is shown alone");
+        assert_ne!(brings, with(&player.replace("ai/x.wasm", "ai/y.wasm")), "another module");
+        assert_ne!(brings, with(&format!("{player}default = \"high\"\n")), "another choice to start with");
+        assert_ne!(brings, with(&player.replace("\"low\", \"high\"", "\"low\", \"mid\", \"high\"")), "another choice");
+        assert_eq!(digest, with(""), "none, as before");
         assert_ne!(before, after, "by the rule records were made with before, they were");
         // (A menu theme's list and pictures, TA Reborn's own `menus/`: no part of a battle.)
         std::fs::create_dir_all(a.path.join("menus/supcom/pictures")).unwrap();
@@ -1759,7 +1812,9 @@ mod tests {
         let archive = make("archive", &[("lang/de.toml", "[strings]\n"), ("pack.ufo", "archive bytes")], "");
         let renamed = make("renamed", &[("lang/de.toml", "[strings]\n")], "[rename]\nunitsm = \"units\"\n");
         let replacing = make("replacing", &[("lang/de.toml", "[strings]\n")], "replaces = [\"rev31.gp3\"]\n");
-        for m in [&unit, &deep, &archive, &renamed, &replacing] {
+        // (A computer player named, its module missing: still a seat it offers.)
+        let player = make("player", &[("lang/de.toml", "[strings]\n")], "[[computer_player]]\nid = \"bot\"\nmodule = \"ai/bot.wasm\"\n");
+        for m in [&unit, &deep, &archive, &renamed, &replacing, &player] {
             assert!(!gives_battle_nothing(m), "{}", m.manifest.id);
             assert_ne!(content_digest(m).unwrap(), nothing, "{}", m.manifest.id);
         }
