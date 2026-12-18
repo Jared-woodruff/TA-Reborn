@@ -86,7 +86,7 @@ impl SkirmishAi {
                 .ai_build_options
                 .iter()
                 .copied()
-                .filter(|&o| sim.is_allowed(o) && sim.types.get(o).locomotion != Locomotion::Static)
+                .filter(|&o| sim.is_allowed(o) && self.build_allowed(s, o) && sim.types.get(o).locomotion != Locomotion::Static)
                 .filter(|&o| matches!(self.info[o].role, Role::Combat | Role::AntiAirUnit) && self.info[o].transport == 0)
                 .filter(|&o| {
                     let ot = sim.types.get(o);

@@ -147,7 +147,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 146: simulation 140, units stuck where they can't stand are set free.
 /// 147: simulation 141, a driven unit's second trigger and the height of its sight
 /// (`DirectInput::alt`, `eye`).
-pub const PROTOCOL: u32 = 147;
+/// 148: the TA42AI AI persona variants (15 personas, selectable by the host).
+pub const PROTOCOL: u32 = 148;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -398,7 +399,8 @@ pub enum SlotKind {
     /// A person, identified by peer id (0 = the host).
     Human { peer: u8, name: String },
     /// A computer player: its difficulty (0 easy, 1 normal, 2 hard), its persona (its place in
-    /// `ta_ai::Persona::ALL`: 0 balanced... [`PERSONAS`] of them, the last drawn at random) and its
+    /// `ta_ai::Persona::ALL`: 0 balanced... [`PERSONAS`] of them; the legacy and TA42AI random
+    /// variants are drawn from their own sets) and its
     /// bonus (sent as its percent, 0, 25, 50 or 100: no other is read).
     Ai { difficulty: u8, persona: u8, bonus: ta_sim::AiBonus },
     /// Nobody plays here and nobody may sit here (the host closed it).
@@ -406,7 +408,7 @@ pub enum SlotKind {
 }
 
 /// How many personas a computer player's seat may carry (`ta_ai::Persona::ALL`'s length).
-pub const PERSONAS: u8 = 7;
+pub const PERSONAS: u8 = 15;
 
 impl SlotKind {
     /// Whether the slot is a player in the battle (a person or a computer).
@@ -1030,6 +1032,23 @@ impl Session {
             }
             Role::Client(c) => c.send(&Msg::Chat { from, text }),
         }
+    }
+
+    /// Sends a team-chat line as a host-controlled player (a computer ally). The host owns
+    /// its AIs, so it supplies the speaker; clients ignore this and hear the broadcast.
+    pub fn send_team_chat_as(&mut self, player: u8, from: &str, text: &str) {
+        let (from, text) = (clean(from, NAME_MAX), clean(text.trim(), CHAT_MAX));
+        if text.is_empty() {
+            return;
+        }
+        let Role::Host(h) = &mut self.role else { return };
+        let source = Some(player);
+        let text = format!("{}{player} {text}", ALLY_PREFIX);
+        let Some((text, private)) = validation::authenticate_chat(&text, source) else { return };
+        if validation::chat_visible(self.start.as_ref(), source, Some(self.local_player), private) {
+            self.chat.push((from.clone(), text.clone()));
+        }
+        h.broadcast_where(&Msg::Chat { from, text }, |peer| validation::chat_visible(self.start.as_ref(), source, self.peer_players.get(&peer).copied(), private));
     }
 
     pub fn is_host(&self) -> bool {

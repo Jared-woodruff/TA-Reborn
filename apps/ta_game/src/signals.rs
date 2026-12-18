@@ -108,14 +108,6 @@ pub fn answer_text(answer: ta_ai::Answer) -> String {
     }
 }
 
-/// Who an answer is for.
-pub fn answer_to(answer: ta_ai::Answer) -> u8 {
-    use ta_ai::Answer as A;
-    match answer {
-        A::Defending { to } | A::CannotDefend { to } | A::CannotReach { to } | A::WillAttack { to } | A::Attacking { to } | A::Sent { to, .. } | A::NothingToSpare { to } => to,
-    }
-}
-
 /// A meaning's number on the wire (multiplayer pings between people), and back.
 pub fn index(kind: SignalKind) -> u8 {
     SignalKind::ALL.iter().position(|k| *k == kind).unwrap_or(0) as u8

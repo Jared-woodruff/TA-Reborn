@@ -178,7 +178,7 @@ impl SkirmishAi {
         if s.count[Role::AntiAir as usize] + plan.pending[Role::AntiAir as usize] >= self.aa_towers_wanted(s) {
             return None;
         }
-        let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| self.info[o].land && sim.is_allowed(o)).collect();
+        let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| self.info[o].land && sim.is_allowed(o) && self.build_allowed(s, o)).collect();
         let a = self.pick_aa_tower(s, &opts)?;
         let r = fx(sim.types.get(a).radius.to_int() + 16);
         let toward = self.nearest_enemy_base(mex).map_or(FxVec3::ZERO, |e| (e - mex).xz().normalize());

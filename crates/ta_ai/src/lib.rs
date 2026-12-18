@@ -34,15 +34,20 @@ mod duty;
 mod economy;
 mod enhance;
 mod info;
+mod ta42ai;
+mod ta42ai_build;
+mod ta42ai_unit;
 mod map;
 mod mobile;
 mod navy;
 mod projects;
 mod shields;
 pub mod soak;
+mod threat;
 mod toggle;
 mod transport;
 mod upgrade;
+mod zones;
 
 #[cfg(test)]
 mod tests;
@@ -97,7 +102,7 @@ const CONTACT_WORTH: i64 = 150;
 const ANTI_STOCK: u32 = 2;
 
 /// Decisions are made every this many ticks (staggered by player).
-const THINK_TICKS: u64 = 15;
+pub const THINK_TICKS: u64 = 15;
 const SECOND: u64 = 30;
 const MINUTE: u64 = 60 * SECOND;
 /// Ticks a spot stays off-limits after we lost a building there (times the number of
@@ -125,6 +130,17 @@ pub enum Difficulty {
     Hard,
 }
 
+impl Difficulty {
+    /// The retail AI profile plan this difficulty reads: Normal plays Medium's blocks.
+    pub fn ai_profile_difficulty(self) -> ta_data::ai_profile::AiDifficulty {
+        match self {
+            Difficulty::Easy => ta_data::ai_profile::AiDifficulty::Easy,
+            Difficulty::Normal => ta_data::ai_profile::AiDifficulty::Medium,
+            Difficulty::Hard => ta_data::ai_profile::AiDifficulty::Hard,
+        }
+    }
+}
+
 /// How a computer player plays, whatever its difficulty: its personality, as Forged Alliance's
 /// computer players had them. It shapes what it builds and when it attacks. (Saved games and
 /// replays keep it by its place in this list: new ones go at the end.)
@@ -142,16 +158,35 @@ pub enum Persona {
     Tech,
     /// Takes to the air: an aircraft plant early, bombers and gunships.
     Air,
-    /// Takes to the sea where the sea reaches the enemy: shipyards early, a big fleet (on dry
-    /// land, it plays as Balanced).
+    /// Takes to the sea: shipyards early, a big fleet — a yard wherever its builders can put
+    /// one up, not only where the sea reaches the enemy (on dry land, it plays as Balanced).
     Naval,
     /// One of the others, drawn from the game's seed (every machine of a game draws the same).
     Random,
+    /// TA42AI-style general AI: zone threat/value, demand-driven building and combined-arms attacks.
+    Ta42Ai,
+    /// TA42AI-style rush: low-tier land production and early pressure.
+    Ta42AiRush,
+    /// TA42AI-style turtles: high-tier defences and a late, strong attack.
+    Ta42AiTurtle,
+    /// TA42AI-style tech: high-tier production and TA42AI economy priorities.
+    Ta42AiTech,
+    /// TA42AI-style air: air production and TA42AI threat/zone management.
+    Ta42AiAir,
+    /// TA42AI-style land: land production and TA42AI threat/zone management.
+    Ta42AiLand,
+    /// TA42AI-style navy: naval production and TA42AI threat/zone management.
+    Ta42AiNaval,
+    /// One of the TA42AI variants, drawn from the game's seed on every machine.
+    Ta42AiRandom,
 }
 
 impl Persona {
     /// Every persona, in the order the interface lists them.
-    pub const ALL: [Persona; 7] = [Persona::Balanced, Persona::Rush, Persona::Turtle, Persona::Tech, Persona::Air, Persona::Naval, Persona::Random];
+    pub const ALL: [Persona; 15] = [
+        Persona::Balanced, Persona::Rush, Persona::Turtle, Persona::Tech, Persona::Air, Persona::Naval, Persona::Random,
+        Persona::Ta42Ai, Persona::Ta42AiRush, Persona::Ta42AiTurtle, Persona::Ta42AiTech, Persona::Ta42AiAir, Persona::Ta42AiLand, Persona::Ta42AiNaval, Persona::Ta42AiRandom,
+    ];
 
     /// Its name in settings files and logs.
     pub fn key(self) -> &'static str {
@@ -163,6 +198,30 @@ impl Persona {
             Persona::Air => "air",
             Persona::Naval => "naval",
             Persona::Random => "random",
+            Persona::Ta42Ai => "ta42ai",
+            Persona::Ta42AiRush => "ta42ai-rush",
+            Persona::Ta42AiTurtle => "ta42ai-turtle",
+            Persona::Ta42AiTech => "ta42ai-tech",
+            Persona::Ta42AiAir => "ta42ai-air",
+            Persona::Ta42AiLand => "ta42ai-land",
+            Persona::Ta42AiNaval => "ta42ai-naval",
+            Persona::Ta42AiRandom => "ta42ai-random",
+        }
+    }
+
+    /// The legacy tuning persona behind this one; TA42AI variants use the same difficulty tuning
+    /// as their legacy counterpart while their [`ta42ai::Profile`] enables the TA42AI decision mode.
+    pub fn base(self) -> Persona {
+        match self {
+            Persona::Ta42Ai => Persona::Balanced,
+            Persona::Ta42AiRush => Persona::Rush,
+            Persona::Ta42AiTurtle => Persona::Turtle,
+            Persona::Ta42AiTech => Persona::Tech,
+            Persona::Ta42AiAir => Persona::Air,
+            Persona::Ta42AiLand => Persona::Balanced,
+            Persona::Ta42AiNaval => Persona::Naval,
+            Persona::Ta42AiRandom => Persona::Random,
+            other => other,
         }
     }
 
@@ -180,18 +239,35 @@ impl Persona {
         Persona::ALL.get(code as usize).copied()
     }
 
-    /// The persona played: [`Persona::Random`] drawn from the game's seed and the player's
-    /// number (the same on every machine), the others as they are.
+    /// The persona played: [`Persona::Random`] drawn from the legacy personas, or
+    /// [`Persona::Ta42AiRandom`] from the TA42AI variants, from the game's seed and the player's
+    /// number (the same on every machine); the others as they are.
     pub fn resolve(self, seed: u64, player: u8) -> Persona {
-        if self != Persona::Random {
-            return self;
-        }
+        let pool: &[Persona] = match self {
+            Persona::Random => &Persona::ALL[..6],
+            Persona::Ta42AiRandom => &Persona::ALL[7..14],
+            _ => return self,
+        };
         let mut x = seed ^ 0x9E37_79B9_7F4A_7C15 ^ (player as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         x ^= x >> 31;
         x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
         x ^= x >> 29;
-        let played = &Persona::ALL[..Persona::ALL.len() - 1];
-        played[(x % played.len() as u64) as usize]
+        pool[(x % pool.len() as u64) as usize]
+    }
+
+    /// Whether this is one of the TA42AI personas (as opposed to a legacy personality).
+    pub fn is_ta42ai(self) -> bool {
+        matches!(
+            self,
+            Persona::Ta42Ai
+                | Persona::Ta42AiRush
+                | Persona::Ta42AiTurtle
+                | Persona::Ta42AiTech
+                | Persona::Ta42AiAir
+                | Persona::Ta42AiLand
+                | Persona::Ta42AiNaval
+                | Persona::Ta42AiRandom
+        )
     }
 }
 
@@ -223,6 +299,8 @@ struct Params {
     strike_group: usize,
     /// Combat units at most (more only slows the game down).
     army_cap: usize,
+    /// Army size that commits a wave on its own, whatever the cap (TA42AI only).
+    forced_attack_floor: usize,
     /// Least time between two units from one factory (a slower hand on Easy).
     produce_gap: u64,
     /// Pick combat units from the best few (else from everything on offer).
@@ -237,8 +315,9 @@ struct Params {
     micro: bool,
     /// Constructors that fly or hover kept for the metal on other islands (at most).
     expanders: usize,
-    /// Extractor upgrades under way at once, power plants going up at once for a fusion
-    /// to wait, towers beyond the usual, transports for a stranded army (at most).
+    /// Extractor upgrades under way at once, big power plants going up at once, towers beyond
+    /// the usual, transports for a stranded army (at most). (TA42AI starts one big plant at a
+    /// time; legacy personas keep this value.)
     upgrades: usize,
     power_plants: usize,
     extra_towers: usize,
@@ -317,6 +396,7 @@ impl Params {
                 silos: 0,
                 strike_group: 5,
                 army_cap: 25,
+                forced_attack_floor: 0,
                 produce_gap: 45 * SECOND,
                 choose_best: false,
                 efficient: false,
@@ -372,6 +452,7 @@ impl Params {
                 silos: 1,
                 strike_group: 4,
                 army_cap: 120,
+                forced_attack_floor: 0,
                 produce_gap: 0,
                 choose_best: true,
                 efficient: false,
@@ -427,6 +508,7 @@ impl Params {
                 silos: 2,
                 strike_group: 4,
                 army_cap: 160,
+                forced_attack_floor: 0,
                 produce_gap: 0,
                 choose_best: true,
                 efficient: true,
@@ -472,7 +554,7 @@ impl Params {
         let easy = d == Difficulty::Easy;
         let later = |m: u64, by: u64| m.saturating_add(by);
         let sooner = |m: u64, by: u64| if m == u64::MAX { m } else { m.saturating_sub(by) };
-        match persona {
+        match persona.base() {
             Persona::Balanced | Persona::Random => {}
             Persona::Rush => {
                 // Small waves early and often, from more factories; the tiers and the big
@@ -551,6 +633,18 @@ impl Params {
                 self.naval_first = true;
                 self.more_ships = if easy { 2 } else { 12 };
             }
+            _ => {}
+        }
+        if persona.is_ta42ai() {
+            // TA42AI plays with room for the map's own per-unit limits to shape its army;
+            // legacy personas keep the original TA Reborn caps.
+            let (cap, floor) = match d {
+                Difficulty::Easy => (800, 18),
+                Difficulty::Normal => (1000, 90),
+                Difficulty::Hard => (1200, 120),
+            };
+            self.army_cap = cap;
+            self.forced_attack_floor = floor;
         }
         self
     }
@@ -567,6 +661,8 @@ pub struct SkirmishAi {
     /// This brain works for a person (`DutyOfficer`): it goes only where the player has been,
     /// and never blows up a building of theirs.
     helper: bool,
+    /// TA42AI-style personality priorities derived from the resolved persona.
+    ta42ai: ta42ai::Profile,
     base: FxVec3,
     /// Where the enemy is, or may be: the map's starts but ours and our allies' (as a player
     /// knows them from the start), until looked at; then those seen to be bases (enemy
@@ -578,6 +674,13 @@ pub struct SkirmishAi {
     enemy_base_seen: Vec<bool>,
     ally_base_owners: Vec<u8>,
     info: Vec<TypeInfo>,
+    /// The map's retail AI profile (`ai/*.txt`) per-unit limits for TA42AI only: -1 unlimited,
+    /// 0 banned, n = at most n standing. Legacy personas keep -1 and ignore the profile.
+    limits: Vec<i32>,
+    /// TA42AI-style static threat table, derived once from `info`.
+    threat_profiles: Vec<threat::Profile>,
+    /// TA42AI-style coarse map zones and their per-think threat/value ledger.
+    zones: zones::Zones,
     deposits: Vec<Deposit>,
     vents: Vec<Vent>,
     /// Seen enemy ground firepower, enemy anti-air cover (in sight, and the anti-aircraft
@@ -601,9 +704,17 @@ pub struct SkirmishAi {
     /// Our buildings and unit health last think (to notice losses and damage).
     buildings: Vec<(UnitId, FxVec3)>,
     health: Vec<(UnitId, Fx)>,
+    /// Own units hurt since the last think: (unit, last hurt tick). The attacker is not in the
+    /// simulation event the AI sees, so local response infers it from nearby visible enemies.
+    under_attack: Vec<(UnitId, u64)>,
     /// Where we recently lost buildings, and where our units were hurt.
     lost_spots: Vec<(FxVec3, u64)>,
     alerts: Vec<(FxVec3, u64)>,
+    /// Recent raid/answer debug lines and local-response summaries, so repeated alerts are not
+    /// printed every think.
+    raid_logged: Vec<(FxVec3, u64)>,
+    answer_logged: Vec<(FxVec3, u64)>,
+    local_response_log: u64,
     /// Enemy buildings we have seen (id, place, type, whose), until we see their place without
     /// them or their player is out of the game; and of those, the ones last seen unfinished.
     /// (Never looked up unseen: a building destroyed out of our sight is remembered until we
@@ -701,10 +812,14 @@ pub struct SkirmishAi {
     muster: Option<army::Muster>,
     /// Units committed to the current attack.
     attacking: Vec<UnitId>,
+    /// TA42AI hybrid zone attack and raider groups, kept apart from the global wave state.
+    ta42ai_forces: Vec<ta42ai_unit::ZoneForce>,
     /// Units answering a raid: until when, and where.
     defending: Vec<(UnitId, u64, FxVec3)>,
     /// Hurt units sent home to be repaired, and since when.
     repairing: Vec<(UnitId, u64)>,
+    /// TA42AI-style wounded/outmatched units holding at home until recovered (unit, until tick).
+    ta42ai_retreat: Vec<(UnitId, u64)>,
     /// Where idle units wait: the rally point and the most exposed extractor fields.
     posts: Vec<FxVec3>,
     last_air_strike: u64,
@@ -746,8 +861,36 @@ pub struct SkirmishAi {
     naval: Option<navy::Naval>,
     naval_checked: u64,
     naval_tries: u8,
+    /// When the yard's reach was last looked at again (the plan's was judged once, at the
+    /// start), and when a yard gate last said why not.
+    yard_checked: u64,
+    yard_traced: u64,
+    /// The tick the shipyard siting last started failing without a break (0: not failing): a
+    /// site that stays blocked widens its own search over time, and the spot goes on the failed
+    /// list for the three minutes that keeps them.
+    site_stuck: u64,
+    /// A sea-centric map (SeaBattle, Waterwrld): the navy is the war, so the yard gates look
+    /// past where the sea reaches and keep room for more yards than a land-war map allows.
+    navy_map: bool,
     /// Ships out on a strike, and when the last one set out.
     fleet: Vec<UnitId>,
+    /// A navy stood at some point: the yard gate's regrow trigger is for a side that lost its
+    /// navy, not for one that never had it (at the start every side is navy-less, and the gate
+    /// must not open for them into a race of yards while the first warships are still building).
+    navy_seen: bool,
+    /// Failed fleet actions in a row — repelled off a stronger defence, or held in one place
+    /// shooting at what it cannot hit. Progress at the fleet resets the streak; long enough a
+    /// streak and the navy is called dead-ended.
+    fleet_setbacks: u32,
+    /// The navy is dead-ended: it cannot get at what the enemy has, so no more yards or warships
+    /// go up and the metal turns to units that cross the water instead (a sea-centric map keeps
+    /// its navy whatever, for there is nothing else to turn to).
+    navy_dead_end: bool,
+    /// Minute the standing shipyard went up (None with no yard standing): for the quiet
+    /// setback of a yard whose fleet never engages.
+    yard_up_minute: Option<u64>,
+    /// Minute of the last quiet setback noted (the throttle between them).
+    yard_quiet_noted: u64,
     /// Where each of our factories that build only standing is parked to build (`mobile.rs`).
     factory_posts: Vec<mobile::FactoryPost>,
     last_fleet_attack: u64,
@@ -767,6 +910,9 @@ pub struct SkirmishAi {
     /// The lift under way, passengers promised to transports, the units set down across
     /// the water (they fight on over there) and when the last lift ended.
     lift: Option<transport::Lift>,
+    /// Recent TA42AI drop-zone choices (zone index, until tick): don't drop engineers back there
+    /// while the first drop is still establishing.
+    transport_drops: Vec<(usize, u64)>,
     riders: Vec<transport::Rider>,
     landed: Vec<UnitId>,
     last_lift: u64,
@@ -809,6 +955,9 @@ struct Survey<'a> {
     /// to set out then, and on a small map came in with the ceasefire still running.)
     peace: bool,
     own: Vec<&'a Unit>,
+    /// Our units of each type, finished and unfinished alike: profile limits count them as
+    /// standing units.
+    type_counts: Vec<usize>,
     /// Finished mobile builders (commander included).
     builders: Vec<&'a Unit>,
     /// Finished factories.
@@ -832,6 +981,10 @@ struct Survey<'a> {
     aa_units: usize,
     adv_factory: bool,
     adv_factory_done: bool,
+    /// The naval side's own advanced factories (the latch and the count), apart from the
+    /// land's: a land advanced factory does not lock the navy out of its own advanced yard.
+    adv_factory_naval: bool,
+    adv_factories_naval: usize,
     /// The highest tier of our factories, finished or not (`SkirmishAi::factory_tier`).
     factory_tier: u8,
     factory_types: Vec<usize>,
@@ -846,6 +999,9 @@ struct Survey<'a> {
     m_inc: Fx,
     e_inc: Fx,
     e_exp: Fx,
+    /// What the economy asked for last tick (before a store ran dry): the TA42AI stall signal.
+    m_wanted: Fx,
+    e_wanted: Fx,
     metal: Fx,
     energy: Fx,
     /// Storage room for energy.
@@ -1050,9 +1206,30 @@ impl SkirmishAi {
         self.air_expected = Some(tick);
     }
 
+    /// Applies the map's retail AI profile limits to a TA42AI brain. Limits cap how many units
+    /// of one type may stand (0 bans, -1 unlimited); legacy personas ignore the profile.
+    /// Air transports stay unlimited: TA42AI's engineer and combat drops need them, while
+    /// retail profiles commonly ban the Atlas and Valkyrie (DEFAULT and AirBattle both do).
+    pub fn apply_profile_limits(&mut self, tables: &ta_data::ai_profile::AiProfileTables) {
+        if !self.ta42ai.ta42ai {
+            return;
+        }
+        let n = self.limits.len().min(tables.limits.len());
+        for i in 0..n {
+            let air_transport = self.info.get(i).is_some_and(|t| t.kind == Locomotion::Air && t.transport > 0);
+            self.limits[i] = if air_transport { -1 } else { tables.limits[i] };
+        }
+    }
+
+    /// Whether a profile limit allows another unit of this type to stand.
+    pub(crate) fn build_allowed(&self, s: &Survey, o: usize) -> bool {
+        let limit = self.limits.get(o).copied().unwrap_or(-1);
+        limit < 0 || s.type_counts.get(o).copied().unwrap_or(0) < limit as usize
+    }
+
     /// Changes one of the level's parameters (for experiments such as the ladder's
     /// `TA_LADDER_A_TWEAKS`): `micro`, `efficient`, `towers`, `choose_best` (0 or 1),
-    /// `army_cap`, `max_makers`, `max_factories`, `silos`, `anti_nukes`, `strike_group`,
+    /// `army_cap`, `forced_attack_floor`, `max_makers`, `max_factories`, `silos`, `anti_nukes`, `strike_group`,
     /// `builders_cap`, `wave_base`, `wave_growth`, `wave_cooldown` (seconds), `army_ratio`,
     /// `reach_pct`, `tech_minute`, `expanders`, `upgrades`, `power_plants`, `extra_towers`,
     /// `transports`, `nuke_minute`, `air_doctrine` (0 or 1), `anti_minute`, `long_guns`,
@@ -1068,6 +1245,7 @@ impl SkirmishAi {
             "towers" => p.towers = value != 0,
             "choose_best" => p.choose_best = value != 0,
             "army_cap" => p.army_cap = n,
+            "forced_attack_floor" => p.forced_attack_floor = n,
             "max_makers" => p.max_makers = n,
             "max_factories" => p.max_factories = n,
             "silos" => p.silos = n,
@@ -1161,6 +1339,7 @@ impl SkirmishAi {
         let mut info = info::classify(sim);
         info::mark_constructors(sim, &mut info);
         info::mark_experimental_tree(sim, &mut info);
+        let threat_profiles = threat::profiles(sim, &info);
         // Whether an experimental (or a factory of them) is in our side's tree, from the builders
         // we start with, a few steps down (a factory, its constructor, an advanced factory, its
         // constructor...; a factory's upgrade, and what an engineering suite adds to a menu:
@@ -1216,6 +1395,7 @@ impl SkirmishAi {
             let spots = map::find_metal_spots(sim, &deposits, fp, base);
             deposits.extend(spots);
         }
+        let zones = zones::Zones::new(sim, &info, &deposits);
         SkirmishAi {
             player,
             difficulty,
@@ -1224,6 +1404,7 @@ impl SkirmishAi {
             p: Params::for_difficulty(difficulty).with_persona(persona, difficulty),
             persona,
             helper: false,
+            ta42ai: ta42ai::Profile::from_persona(persona),
             base,
             enemy_bases,
             enemy_base_owners,
@@ -1244,8 +1425,12 @@ impl SkirmishAi {
             reach_known: Default::default(),
             buildings: Vec::new(),
             health: Vec::new(),
+            under_attack: Vec::new(),
             lost_spots: Vec::new(),
             alerts: Vec::new(),
+            raid_logged: Vec::new(),
+            answer_logged: Vec::new(),
+            local_response_log: 0,
             enemy_buildings: Vec::new(),
             enemy_army: Vec::new(),
             enemy_commander: None,
@@ -1286,13 +1471,18 @@ impl SkirmishAi {
             maker_room: Fx::ZERO,
             brimming: Fx::ZERO,
             reach: vec![None; info.len()],
+            threat_profiles,
+            zones,
             info,
+            limits: vec![-1; sim.types.types.len()],
             wave: 0,
             last_attack_tick: 0,
             muster: None,
             attacking: Vec::new(),
+            ta42ai_forces: Vec::new(),
             defending: Vec::new(),
             repairing: Vec::new(),
+            ta42ai_retreat: Vec::new(),
             posts: Vec::new(),
             last_air_strike: 0,
             air_strike: None,
@@ -1316,7 +1506,16 @@ impl SkirmishAi {
             naval: None,
             naval_checked: 0,
             naval_tries: 0,
+            yard_checked: 0,
+            yard_traced: 0,
+            site_stuck: 0,
+            navy_map: false,
             fleet: Vec::new(),
+            navy_seen: false,
+            fleet_setbacks: 0,
+            navy_dead_end: false,
+            yard_up_minute: None,
+            yard_quiet_noted: 0,
             factory_posts: Vec::new(),
             last_fleet_attack: 0,
             fleet_repelled: (0, 0),
@@ -1325,6 +1524,7 @@ impl SkirmishAi {
             reaches: Vec::new(),
             crosses,
             lift: None,
+            transport_drops: Vec::new(),
             riders: Vec::new(),
             landed: Vec::new(),
             last_lift: 0,
@@ -1341,14 +1541,27 @@ impl SkirmishAi {
         }
     }
 
+    /// Marks a sea-centric map (the map's AI profile names SeaBattle or Waterwrld): the navy is
+    /// the war there, so the yard gates look past where the sea reaches and keep room for more
+    /// yards than the three a land-war map allows.
+    pub fn set_navy_map(&mut self, on: bool) {
+        self.navy_map = on;
+    }
     /// Returns this tick's commands.
     pub fn think(&mut self, sim: &Sim) -> Vec<Command> {
-        let mut out = Vec::new();
         // Players take turns spread evenly over the cycle (none sees the others' moves sooner).
         let phase = self.player as u64 * THINK_TICKS / sim.players.len().max(1) as u64;
         if !(sim.tick + phase).is_multiple_of(THINK_TICKS) {
-            return out;
+            return Vec::new();
         }
+        self.think_now(sim)
+    }
+
+    /// Think without the per-player phase gate. The game uses this for TA42AI's parallel
+    /// scheduling: all TA42AI think on the same tick, each in its own thread, while the base
+    /// AIs keep the staggered path above.
+    pub fn think_now(&mut self, sim: &Sim) -> Vec<Command> {
+        let mut out = Vec::new();
         if sim.players.get(self.player as usize).is_none_or(|p| p.defeated) {
             return out;
         }
@@ -1358,6 +1571,7 @@ impl SkirmishAi {
         }
         self.remember(sim, &s);
         self.forget_defeated(sim);
+        self.update_zones(sim, &s);
         self.hear_allies(sim, &s, &mut out);
         if s.now % MINUTE < THINK_TICKS {
             self.choose_rally(sim, &s);
@@ -1376,6 +1590,11 @@ impl SkirmishAi {
             self.find_blockers(sim, &s, &mut out);
             self.send_clearers(sim, &s, &mut out);
         }
+        // TA42AI repairs before handing idle builders new construction jobs: a mender for a
+        // retreated unit is more valuable than another ordinary building.
+        if self.ta42ai.ta42ai {
+            self.run_repairs(sim, &s, &mut out);
+        }
         self.run_builders(sim, &s, &mut out);
         self.run_upgrades_in_place(sim, &s, &mut out);
         self.run_enhancements(sim, &s, &mut out);
@@ -1384,6 +1603,9 @@ impl SkirmishAi {
         self.run_mobile_factories(sim, &s, &mut out);
         self.run_scouting(sim, &s, &mut out);
         self.run_army(sim, &s, &mut out);
+        if self.ta42ai.ta42ai {
+            self.run_ta42ai_zone_forces(sim, &s, &mut out);
+        }
         if self.p.clear_way {
             self.fire_on_blockers(sim, &s, &mut out);
         }
@@ -1393,6 +1615,12 @@ impl SkirmishAi {
         self.run_silos(sim, &s, &mut out);
         self.run_long_guns(sim, &s, &mut out);
         out
+    }
+
+    /// Whether this is one of the TA42AI personas. Only these take the game's parallel think
+    /// path; the base personas keep their original sequential, staggered schedule.
+    pub fn is_ta42ai(&self) -> bool {
+        self.ta42ai.ta42ai
     }
 
     /// Its fixed guns set to fire at will once finished. TA builds its long-range guns, the
@@ -1439,6 +1667,7 @@ impl SkirmishAi {
             ceasefire: sim.ceasefire_left().is_some(),
             peace: sim.ceasefire_left().is_some_and(|left| left > 45 * SECOND),
             own: Vec::new(),
+            type_counts: vec![0; sim.types.types.len()],
             builders: Vec::new(),
             factories: Vec::new(),
             army: Vec::new(),
@@ -1453,6 +1682,8 @@ impl SkirmishAi {
             aa_units: 0,
             adv_factory: false,
             adv_factory_done: false,
+            adv_factory_naval: false,
+            adv_factories_naval: 0,
             factory_tier: 0,
             factory_types: Vec::new(),
             kinds: Vec::new(),
@@ -1463,6 +1694,8 @@ impl SkirmishAi {
             m_inc: eco.metal_income,
             e_inc: eco.energy_income,
             e_exp: eco.energy_expense,
+            m_wanted: eco.metal_wanted,
+            e_wanted: eco.energy_wanted,
             metal: eco.metal,
             energy: eco.energy,
             e_cap: eco.energy_capacity,
@@ -1502,6 +1735,7 @@ impl SkirmishAi {
                 continue;
             }
             s.own.push(u);
+            s.type_counts[u.type_id] += 1;
             let i = &self.info[u.type_id];
             s.count[i.role as usize] += 1;
             // Units following a mission script (waiting, patrolling...) are left to it.
@@ -1562,6 +1796,10 @@ impl SkirmishAi {
                     s.adv_factories += adv as usize;
                     s.adv_factory |= adv;
                     s.adv_factory_done |= adv && done;
+                    if i.kind == Locomotion::Naval && self.adv_yard(sim, u.type_id) {
+                        s.adv_factory_naval = true;
+                        s.adv_factories_naval += 1;
+                    }
                     s.factory_tier = s.factory_tier.max(self.factory_tier(sim, u.type_id));
                     s.factory_types.push(u.type_id);
                     s.kinds.push(i.kind);
@@ -1626,6 +1864,21 @@ impl SkirmishAi {
             && sim.types.get(type_id).ai_build_options.iter().any(|&o| {
                 let i = &self.info[o];
                 i.role == Role::Builder && i.tech >= 2 && (i.builds_energy || i.builds_mex)
+            })
+    }
+
+    /// The naval side's advanced yard: a shipyard whose menu holds a tech 2 constructor (TA's
+    /// advanced construction subs, ARMACSUB/CORACSUB; the basic yards' constructors,
+    /// ARMCS/CORCS, are tech 1). `advanced_factory` asks the same but also that the
+    /// constructor build energy or metal, and TA's naval ones build none a `Generator`-roled
+    /// plant counts (their builds are yards, sonar and underwater power), so it never sees
+    /// them.
+    fn adv_yard(&self, sim: &Sim, type_id: usize) -> bool {
+        self.info[type_id].role == Role::Factory
+            && self.info[type_id].kind == Locomotion::Naval
+            && sim.types.get(type_id).ai_build_options.iter().any(|&o| {
+                let i = &self.info[o];
+                i.role == Role::Builder && i.tech >= 2
             })
     }
 
@@ -1712,6 +1965,10 @@ impl SkirmishAi {
             if let Ok(i) = self.health.binary_search_by_key(&u.id, |(id, _)| *id) && u.health + Fx::ONE < self.health[i].1 {
                 self.alert(u.pos, now);
                 hurt.push(u.pos);
+                match self.under_attack.iter_mut().find(|(id, _)| *id == u.id) {
+                    Some(known) => known.1 = now,
+                    None => self.under_attack.push((u.id, now)),
+                }
                 if self.info[u.type_id].commander {
                     self.commander_hit = Some(now);
                 }
@@ -1721,6 +1978,7 @@ impl SkirmishAi {
         health.sort_by_key(|(id, _)| *id);
         self.health = health;
         self.alerts.retain(|(_, t)| now < t + 30 * SECOND);
+        self.under_attack.retain(|&(id, t)| now < t + 8 * SECOND && sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
 
         // What we see of the enemy, and what we remember of it (looked up by unit: a big battle
         // shows thousands). Radar shows where something is, not what: a threat of a kind not

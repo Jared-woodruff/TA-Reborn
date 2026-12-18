@@ -121,6 +121,32 @@ fn a_computer_players_units_hit_as_a_players_do_and_unguided_rockets_miss_a_movi
     assert!(rate("TRACKER", true) >= 80, "a rocket that says `tracks` follows its target down: {}%", rate("TRACKER", true));
 }
 
+#[test]
+fn line_of_fire_check_rejects_a_target_hidden_by_a_ridge() {
+    let data = data_of(&[
+        unit("CANNON", "CanMove=1; MaxVelocity=1; Acceleration=0.1; BrakeRate=0.1; TurnRate=600; SteeringMode=1; FootprintX=2; FootprintZ=2; Weapon1=GUN;"),
+        unit("TARGET", "MaxDamage=1000000;"),
+        weapon_file("GUN", "range=700; reloadtime=1; weaponvelocity=250; ballistic=1; turret=1; areaofeffect=16;"),
+    ]);
+    let mut ridge = flat_map();
+    for z in 0..64 {
+        for x in 20..28 {
+            ridge.heights[z * 64 + x] = 240;
+        }
+    }
+    let mut blocked = sim_on_map(data.clone(), 2, &ridge);
+    blocked.los_enabled = false;
+    let gun = blocked.spawn_unit(blocked.types.id("CANNON").unwrap(), 0, FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
+    let target = blocked.spawn_unit(blocked.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(900, 60, 500), 0, true).unwrap();
+    assert!(!blocked.line_of_fire_clear_to(gun, Target::Unit(target)), "the ridge hides the target");
+
+    let mut open = sim_on_map(data, 2, &flat_map());
+    open.los_enabled = false;
+    let gun = open.spawn_unit(open.types.id("CANNON").unwrap(), 0, FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
+    let target = open.spawn_unit(open.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(900, 60, 500), 0, true).unwrap();
+    assert!(open.line_of_fire_clear_to(gun, Target::Unit(target)), "the same shot is clear on flat ground");
+}
+
 /// The same with TA's own units (skipped without the game): the Diplomat's and the Merl's rockets,
 /// a Stumpy's and a Raider's cannon and a Samson's missiles, for a player and for a computer
 /// player, at a Stumpy 70% of their reach off, standing still or driving to and fro across their

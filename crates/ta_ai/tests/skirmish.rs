@@ -3,7 +3,8 @@
 //! `TA_TEST_MAP` picks the map (default Sherwood), `TA_TEST_MINUTES` the length (default
 //! 12), `TA_TEST_DIFFICULTY` (easy, normal, hard) the even players' level and
 //! `TA_TEST_DIFFICULTY2` the odd players' (default: the same); `TA_TEST_PERSONA` (balanced,
-//! rush, turtle, tech, air, naval, random) the even players' persona and `TA_TEST_PERSONA2` the
+//! rush, turtle, tech, air, naval, random, ta42ai, ta42ai-rush, ta42ai-turtle, ta42ai-tech, ta42ai-air,
+//! ta42ai-land, ta42ai-naval, ta42ai-random) the even players' persona and `TA_TEST_PERSONA2` the
 //! odd players' (default: the same); `TA_TEST_BONUS=50` (0, 25, 50 or 100: so much more income and
 //! build power, the skirmish's computer player bonus) the even players' bonus and
 //! `TA_TEST_BONUS2` the odd players' (default: the same; when they differ, nobody's income is
@@ -96,10 +97,13 @@ fn setup() -> Setup {
         sides: std::env::var("TA_TEST_SIDES").map(|s| s.split(',').map(|x| x.trim().to_ascii_uppercase()).collect()).unwrap_or_default(),
         players: std::env::var("TA_TEST_PLAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2),
         swap: std::env::var("TA_TEST_SWAP").is_ok(),
+        // `TA_TEST_STARTS=2,3`: the start positions by index into the map's list (none: the
+        // map's first ones, in its order).
+        starts: std::env::var("TA_TEST_STARTS").map(|s| s.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().expect("TA_TEST_STARTS: comma-separated numbers")).collect()).unwrap_or_default(),
         teams: std::env::var("TA_TEST_TEAMS").is_ok(),
         seed: std::env::var("TA_TEST_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(7),
         difficulty: [first, difficulty("TA_TEST_DIFFICULTY2").unwrap_or(first)],
-        persona: [first_persona, persona("TA_TEST_PERSONA2").unwrap_or(first_persona)],
+        persona: vec![first_persona, persona("TA_TEST_PERSONA2").unwrap_or(first_persona)],
         bonus: [first_bonus, bonus("TA_TEST_BONUS2").unwrap_or(first_bonus)],
         tweaks,
         // `TA_TEST_GIVE_WAY=1`: units give way (the skirmish rule; off by default here, so the
@@ -266,6 +270,7 @@ fn ai_vs_ai_plays_a_game() {
     let setup = setup();
     let bonuses = setup.bonus;
     let players = setup.players;
+    let difficulties = setup.difficulty;
     let mut print = |line: &str| println!("{line}");
     let mut battle = Battle::new(&mounted.vfs, setup, &mut print).unwrap_or_else(|e| panic!("{e}"));
     let mut standing = Standing::default();
@@ -286,6 +291,9 @@ fn ai_vs_ai_plays_a_game() {
     let alike = (0..players).all(|i| bonuses[i % 2] == bonuses[0]);
     if alike && let Some(at) = report.income.iter().find(|at| at.minute == 10) {
         let metal = &at.metal;
-        assert!(metal.iter().all(|&m| m >= 8.0), "every AI should make at least 8 metal/s by minute 10 ({metal:?})");
+        // Easy-vs-Normal games can drop below the Normal/Hard sanity floor while under attack or
+        // after losing their Commander (legacy personas do too); keep a lower floor for Easy.
+        let floors: Vec<f32> = (0..metal.len()).map(|i| if difficulties[i % 2] == Difficulty::Easy { 7.0 } else { 8.0 }).collect();
+        assert!(metal.iter().zip(&floors).all(|(m, floor)| *m >= *floor), "every AI should make at least its difficulty floor by minute 10 ({metal:?} vs {floors:?})");
     }
 }

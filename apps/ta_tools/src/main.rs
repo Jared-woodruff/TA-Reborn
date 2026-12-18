@@ -70,7 +70,7 @@ enum Cmd {
     },
     /// Play computer players against each other with mods on, and tell how the battle went
     ///
-    /// A battle of two computer players on the game's data, played as fast as the computer
+    /// A battle of two to ten computer players on the game's data, played as fast as the computer
     /// goes, with the `--mod`s mounted as the game mounts them (each mod it depends on given with
     /// `--mod` too, loaded first). It tells who won, each side's income, army, the units it built
     /// and those its menus offer that it never built, its factories' idle time, its shortages of
@@ -89,15 +89,27 @@ enum Cmd {
         #[arg(long, default_value_t = 12)]
         minutes: u64,
         /// The two sides that play, by name, comma-separated: P0 plays the first, P1 the second
-        /// (`ARM,ARM`: a side against itself). Default: ARM and CORE, else the data's first two.
+        /// (`ARM,ARM`: a side against itself); with more players they go round in order. Default:
+        /// ARM and CORE, else the data's first two.
         #[arg(long, value_delimiter = ',')]
         sides: Vec<String>,
+        /// How many computer players (two to ten, default two): the sides and personas go round them.
+        #[arg(long, default_value_t = 2)]
+        players: usize,
         /// The computer players' difficulty.
         #[arg(long, value_enum, default_value_t = Level::Normal)]
         difficulty: Level,
         /// The game's random seed: another plays another battle.
         #[arg(long, default_value_t = 7)]
         seed: u64,
+        /// The start positions by index into the map's list, comma-separated, one per player
+        /// (default: the map's first two, in its own order): `2,3` plays its third and fourth.
+        #[arg(long, value_delimiter = ',')]
+        starts: Vec<usize>,
+        /// The computer players' personas by name, comma-separated, going round the players in
+        /// order (default: Balanced each).
+        #[arg(long, value_delimiter = ',')]
+        persona: Vec<String>,
         /// The report as JSON.
         #[arg(long)]
         json: bool,
@@ -775,8 +787,8 @@ fn main() -> Result<()> {
         Cmd::ModInstall { package, mods_dir, id, name } => mod_install(&package, &mods_dir, id, name)?,
         Cmd::Mod { cmd: ModCmd::New { folder, id, name } } | Cmd::ModNew { folder, id, name } => mod_new::run(&folder, id, name)?,
         Cmd::Mod { cmd: ModCmd::Pack { folder, out, force } } => mod_pack::run(&folder, out.as_deref(), force)?,
-        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details } => {
-            let code = soak::run(&soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details })?;
+        Cmd::Soak { map, minutes, sides, players, difficulty, seed, starts, persona, json, details } => {
+            let code = soak::run(&soak::Options { map, minutes, sides, players, difficulty: difficulty.difficulty(), seed, starts, persona, json, details })?;
             if code != 0 { std::process::exit(code); }
         }
         Cmd::Brand { out } => brand::run(&out)?,

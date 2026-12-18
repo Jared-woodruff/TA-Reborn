@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ta_data::{GameData, MapInfo};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
 use ta_sim::{PlayerSetup, UnitTypes};
+use rustc_hash::FxHashSet;
 
 use super::*;
 use crate::duty::SAVED_FORMAT;
@@ -1352,4 +1353,557 @@ fn the_economy_duty_takes_down_no_extractor_its_better_one_could_not_replace() {
     assert!(replacing(&told).is_empty() && ordered.is_empty(), "a constructor that cannot reclaim: {told:?} {ordered:?}");
     assert!(ours.iter().all(|&(_, id)| sim.unit(id).is_some_and(|u| !u.dead)));
     assert_eq!(officer.status(builder), Some(DutyStatus::Idle(IdleReason::NoDeposits)));
+}
+
+#[test]
+fn ta42ai_profiles_map_the_existing_personas() {
+    use super::ta42ai::Profile;
+    let land = Profile { land: true, ..Profile::default() };
+    let rush = Profile { low_tech: true, land: true, ..Profile::default() };
+    let turtle = Profile { high_tech: true, defence: true, ..Profile::default() };
+    let tech = Profile { high_tech: true, ..Profile::default() };
+    let air = Profile { air: true, ..Profile::default() };
+    let naval = Profile { navy: true, ..Profile::default() };
+    let ta42ai = Profile { land: true, ta42ai: true, ..Profile::default() };
+    let ta42ai_rush = Profile { low_tech: true, land: true, ta42ai: true, ..Profile::default() };
+    let ta42ai_turtle = Profile { high_tech: true, defence: true, ta42ai: true, ..Profile::default() };
+    let ta42ai_tech = Profile { high_tech: true, ta42ai: true, ..Profile::default() };
+    let ta42ai_air = Profile { air: true, ta42ai: true, ..Profile::default() };
+    let ta42ai_land = Profile { land: true, land_strong: true, ta42ai: true, ..Profile::default() };
+    let ta42ai_naval = Profile { navy: true, ta42ai: true, ..Profile::default() };
+    for (persona, expected) in [
+        (Persona::Balanced, land),
+        (Persona::Rush, rush),
+        (Persona::Turtle, turtle),
+        (Persona::Tech, tech),
+        (Persona::Air, air),
+        (Persona::Naval, naval),
+        (Persona::Random, land),
+        (Persona::Ta42Ai, ta42ai),
+        (Persona::Ta42AiRush, ta42ai_rush),
+        (Persona::Ta42AiTurtle, ta42ai_turtle),
+        (Persona::Ta42AiTech, ta42ai_tech),
+        (Persona::Ta42AiAir, ta42ai_air),
+        (Persona::Ta42AiLand, ta42ai_land),
+        (Persona::Ta42AiNaval, ta42ai_naval),
+        (Persona::Ta42AiRandom, ta42ai),
+    ] {
+        assert_eq!(Profile::from_persona(persona), expected, "{persona:?}");
+    }
+}
+
+#[test]
+fn ta42ai_variants_are_selectable_and_resolve_in_their_own_sets() {
+    assert_eq!(Persona::ALL.len(), 15);
+    assert_eq!(Persona::Balanced.code(), 0, "legacy codes stay stable");
+    assert_eq!(Persona::Random.code(), 6, "legacy random code stays stable");
+    assert_eq!(Persona::Ta42Ai.code(), 7);
+    assert_eq!(Persona::Ta42AiRandom.code(), 14);
+    for p in Persona::ALL {
+        assert_eq!(Persona::from_key(p.key()), Some(p), "{p:?}");
+        assert_eq!(Persona::from_code(p.code()), Some(p), "{p:?}");
+    }
+    assert_eq!(Persona::Ta42Ai.base(), Persona::Balanced);
+    assert_eq!(Persona::Ta42AiRush.base(), Persona::Rush);
+    assert_eq!(Persona::Ta42AiLand.base(), Persona::Balanced);
+    assert_eq!(Persona::Ta42AiNaval.base(), Persona::Naval);
+    let legacy: Vec<Persona> = (0..40).map(|s| Persona::Random.resolve(s, 1)).collect();
+    let modern: Vec<Persona> = (0..40).map(|s| Persona::Ta42AiRandom.resolve(s, 1)).collect();
+    assert!(legacy.iter().all(|p| !matches!(p, Persona::Random | Persona::Ta42AiRandom) && !p.key().starts_with("ta42ai")));
+    assert!(modern.iter().all(|p| p.key().starts_with("ta42ai") && *p != Persona::Ta42AiRandom));
+    assert!(modern.iter().any(|p| *p != modern[0]));
+}
+
+#[test]
+fn ta42ai_priorities_prefer_their_domain_and_tier() {
+    use super::ta42ai::Profile;
+    let sim = fixture();
+    let info = crate::info::classify(&sim);
+    let tank = &info[sim.types.id("TANK").unwrap()];
+    let bomber = &info[sim.types.id("BOMBER").unwrap()];
+    let balanced = Profile::from_persona(Persona::Balanced);
+    let rush = Profile::from_persona(Persona::Rush);
+    let tech = Profile::from_persona(Persona::Tech);
+    let air = Profile::from_persona(Persona::Air);
+    let ta42ai = Profile::from_persona(Persona::Ta42Ai);
+    let ta42ai_land = Profile::from_persona(Persona::Ta42AiLand);
+    assert!(balanced.role_priority(tank) > balanced.role_priority(bomber), "land persona leans to land");
+    assert!(air.role_priority(bomber) > air.role_priority(tank), "air persona leans to air");
+    assert!(rush.role_priority(tank) > balanced.role_priority(tank), "rush leans to the low tier");
+    assert!(tech.role_priority(tank) < balanced.role_priority(tank), "tech leans away from the low tier");
+    assert_eq!(balanced.unit_score(100, tank), 110);
+    assert_eq!(tech.unit_score(100, tank), 90);
+    assert_eq!(air.unit_score(100, bomber), 125);
+    assert_eq!(ta42ai_land.unit_score(100, tank), 125, "the dedicated Land persona has a stronger land bias");
+    assert!(ta42ai_land.unit_score(100, tank) > ta42ai.unit_score(100, tank), "Land is distinct from general TA42AI");
+}
+
+#[test]
+fn threat_model_splits_classes_and_applies_factors() {
+    use super::threat::{Class, profiles, scaled, unit_threat};
+    let mut sim = fixture();
+    let info = crate::info::classify(&sim);
+    let table = profiles(&sim, &info);
+    let tank = sim.types.id("TANK").unwrap();
+    let bomber = sim.types.id("BOMBER").unwrap();
+    assert!(table[tank].values[Class::Direct.index()] > 0, "tank threatens ground directly");
+    assert_eq!(table[tank].values[Class::Air.index()], 0);
+    assert!(table[bomber].values[Class::Air.index()] > 0, "bomber is an air threat");
+
+    let full = scaled([1_000; 5], 100, 100, 0);
+    let hurt = scaled([1_000; 5], 50, 100, 0);
+    let unfinished = scaled([1_000; 5], 100, 50, 0);
+    let veteran = scaled([1_000; 5], 100, 100, 3);
+    assert_eq!(full, [1_000; 5]);
+    assert!(hurt[0] < full[0] && hurt[0] > unfinished[0], "health matters more than a partly built unit's hull");
+    assert_eq!(unfinished[0], 100, "under 75% built counts at 10%");
+    assert!(veteran[0] > full[0], "veterancy raises threat");
+
+    let complete = sim.spawn_unit(tank, 0, FxVec3::from_ints(100, 0, 100), 0, true).unwrap();
+    let building = sim.spawn_unit(tank, 0, FxVec3::from_ints(200, 0, 100), 0, false).unwrap();
+    let a = unit_threat(&sim, sim.unit(complete).unwrap(), &table);
+    let b = unit_threat(&sim, sim.unit(building).unwrap(), &table);
+    assert!(a.iter().sum::<i64>() > b.iter().sum::<i64>(), "a complete unit is more threatening than its nanoframe");
+}
+
+#[test]
+fn zones_are_stable_and_track_threat_by_zone() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let own = sim.spawn_unit(tank, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(360, 0, 300), 0, true).unwrap();
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let other = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let preview = ai.zones.zones().iter().map(|z| (z.center, z.kind, z.neighbours.clone())).collect::<Vec<_>>();
+    let again = other.zones.zones().iter().map(|z| (z.center, z.kind, z.neighbours.clone())).collect::<Vec<_>>();
+    assert!(!preview.is_empty(), "a passable map has zones");
+    assert_eq!(preview, again, "zone construction is deterministic");
+    let zi = ai.zones.zone_at(sim.unit(own).unwrap().pos).expect("the own unit is in a zone");
+    assert_eq!(ai.zones.zone_at(sim.unit(enemy).unwrap().pos), Some(zi), "close units share a zone");
+    ai.update_zones(&sim, &ai.survey(&sim));
+    let z = ai.zones.zone(zi).unwrap();
+    assert!(z.own_threat() > 0, "own unit contributes threat");
+    assert!(z.enemy_threat() > 0, "visible enemy contributes threat");
+    assert!(z.enemy_class(crate::threat::Class::Direct) > 0, "a tank is direct-fire threat");
+    assert!(z.value >= z.deposit_value, "zone value includes deposits");
+}
+
+#[test]
+fn ta42ai_stall_and_zone_threat_gate_economy_and_defence() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let tank = sim.types.id("TANK").unwrap();
+    sim.spawn_unit(extractor, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    sim.spawn_unit(tank, 1, FxVec3::from_ints(360, 0, 300), 0, true).unwrap();
+    sim.tick = 3 * MINUTE;
+
+    let mut normal = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    normal.metal_avg = Fx::ZERO;
+    normal.energy_avg = Fx::ZERO;
+    sim.players[0].economy.metal_income = fx(10);
+    sim.players[0].economy.metal_wanted = fx(200);
+    assert!(normal.ta42ai_stalled(&normal.survey(&sim)), "wanted over income with an empty store stalls production");
+    sim.players[0].economy.metal_wanted = fx(10);
+    assert!(!normal.ta42ai_stalled(&normal.survey(&sim)), "matched income does not stall");
+
+    let mut turtle = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Turtle);
+    let s = turtle.survey(&sim);
+    turtle.update_zones(&sim, &s);
+    let s = turtle.survey(&sim);
+    assert!(turtle.ta42ai_defended_zone_threat(&s), "a defence persona sees its threatened building zone");
+    let balanced = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Balanced);
+    let s = balanced.survey(&sim);
+    assert!(!balanced.ta42ai_defended_zone_threat(&s), "a non-defence persona does not use the defence shortcut");
+}
+
+#[test]
+fn ta42ai_army_holds_unfavourable_zone_and_retreats_with_hysteresis() {
+    use super::army::ta42ai_retreat_due;
+    assert!(ta42ai_retreat_due(40, true, None, 0), "badly hurt in an unfavourable zone falls back");
+    assert!(!ta42ai_retreat_due(40, false, None, 0), "full-health unit in a safe zone holds");
+    assert!(ta42ai_retreat_due(70, false, Some(100), 50), "hysteresis keeps it out while recovering");
+    assert!(!ta42ai_retreat_due(95, false, Some(100), 50), "recovered above 90% returns to service");
+    assert!(!ta42ai_retreat_due(70, false, Some(100), 100), "hold expires after its timer");
+
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let at = sim.unit(enemy).unwrap().pos;
+    let zi = ai.zones.zone_at(at).unwrap();
+    let center = ai.zones.zone(zi).unwrap().center;
+    assert!(ai.zones.zone(zi).unwrap().enemy_threat() > 0);
+    assert!(!ai.zone_push_allowed(center, 0, 0, false), "no strength: hold");
+    assert!(ai.zone_push_allowed(center, 100_000, 0, false), "overwhelming strength: push");
+    assert!(ai.zone_push_allowed(center, 0, 0, true), "forced/priority attacks ignore the hold");
+}
+
+#[test]
+fn ta42ai_repairs_a_retreating_unit_at_normal_before_the_builders_start_work() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(350, 0, 300), 0, true).unwrap();
+    let hurt = sim.spawn_unit(tank, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(340, 0, 300), 0, true).unwrap();
+    sim.step(&[
+        Command::SetStates { player: 0, units: vec![hurt], fire: Some(0), movement: Some(0) },
+        Command::Order { player: 1, units: vec![enemy], order: Order::Attack(Target::Unit(hurt)), queue: false },
+    ]);
+    for _ in 0..3000 {
+        if sim.unit(hurt).unwrap().health < fx(650) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(hurt).unwrap().health < fx(650), "the test tank is hurt enough to need a mender");
+    sim.remove_unit(enemy);
+    sim.tick = (sim.tick + 14) / 15 * 15;
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    ai.rally = sim.unit(hurt).unwrap().pos;
+    ai.ta42ai_retreat.push((hurt, sim.tick + 30 * SECOND));
+    let commands = ai.think(&sim);
+    assert!(
+        commands.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(id), .. } if units == &[builder] && *id == hurt)),
+        "a 60%-health retreating unit gets a mender even on Normal: {commands:?}"
+    );
+}
+
+#[test]
+fn ta42ai_repairs_a_damaged_constructor_with_a_nearby_constructor() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let builder_type = sim.types.id("BUILDER").unwrap();
+    let tank = sim.types.id("TANK").unwrap();
+    let helper = sim.spawn_unit(builder_type, 0, FxVec3::from_ints(350, 0, 300), 0, true).unwrap();
+    let hurt = sim.spawn_unit(builder_type, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(340, 0, 300), 0, true).unwrap();
+    sim.step(&[
+        Command::SetStates { player: 0, units: vec![helper, hurt], fire: Some(0), movement: Some(0) },
+        Command::Order { player: 1, units: vec![enemy], order: Order::Attack(Target::Unit(hurt)), queue: false },
+    ]);
+    for _ in 0..3000 {
+        if sim.unit(hurt).unwrap().health < fx(650) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(hurt).unwrap().health < fx(650), "the test constructor is hurt enough to need a mender");
+    sim.remove_unit(enemy);
+    sim.tick = (sim.tick + 14) / 15 * 15;
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    ai.rally = sim.unit(hurt).unwrap().pos;
+    let commands = ai.think(&sim);
+    assert!(
+        commands.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(id), .. } if units == &[helper] && *id == hurt)),
+        "a nearby constructor mends the damaged constructor: {commands:?}"
+    );
+}
+
+#[test]
+fn ta42ai_action_board_prioritises_defence_and_zone_demand() {
+    use super::ta42ai_build::Action;
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let tank = sim.types.id("TANK").unwrap();
+    let own = sim.spawn_unit(extractor, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    sim.spawn_unit(tank, 1, FxVec3::from_ints(360, 0, 300), 0, true).unwrap();
+    sim.tick = 3 * MINUTE;
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let s = ai.survey(&sim);
+    let demand = ai.ta42ai_demand(&s);
+    assert!(demand.defended && demand.defend_threat > 0, "own building zone is out-threatened");
+    assert!(demand.enemy_direct > 0);
+    let order = ai.ta42ai_action_order(&demand, &s);
+    assert_eq!(order.first(), Some(&Action::Defend), "defence demand comes first");
+    assert!(!ai.ta42ai_zone_threats(&s).is_empty());
+    assert!(ai.ta42ai_enemy_threat(crate::threat::Class::Direct) > 0);
+    assert!(ai.ta42ai_zone_bonus(sim.unit(own).unwrap().pos) >= 1);
+    let normal = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Balanced);
+    let s = normal.survey(&sim);
+    assert!(normal.ta42ai_zone_threats(&s).is_empty(), "normal personas keep the old defence path");
+}
+
+#[test]
+fn ta42ai_transport_drops_choose_enemy_zone_and_emergency_landing() {
+    use super::transport::Way;
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let enemy = sim.spawn_unit(extractor, 1, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let tank = sim.types.id("TANK").unwrap();
+    let bomber = sim.types.id("BOMBER").unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let pos = sim.unit(enemy).unwrap().pos;
+    ai.enemy_buildings.push((enemy, pos, extractor, 1));
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let spec = ai.info[tank].spec.expect("tank movement spec");
+    let pad = FxVec3::from_ints(100, 0, 100);
+    let (zone, target, lz) = ai.ta42ai_combat_drop_target(&sim, &spec, &Way::Air, pad, 10_000).expect("a weak enemy building is a combat drop target");
+    assert_eq!(ai.zones.zone_at(pos), Some(zone));
+    assert!(target.within_xz(pos, fx(64)));
+    assert!(lz.within_xz(pos, fx(1300)));
+    let plane = sim.spawn_unit(bomber, 0, FxVec3::from_ints(250, 100, 250), 0, true).unwrap();
+    let at = ai.ta42ai_emergency_landing(&sim, sim.unit(plane).unwrap(), &spec).expect("emergency landing spot");
+    assert!(crate::map::region_at(&sim.world, &spec, at) != 0, "emergency spot is passable ground");
+}
+
+#[test]
+fn ta42ai_remembers_damaged_units_and_makes_local_threats() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let ours = sim.spawn_unit(tank, 0, FxVec3::from_ints(200, 0, 200), 0, true).unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(300, 0, 200), 0, true).unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.remember(&sim, &s);
+    for _ in 0..120 {
+        sim.step(&[]);
+    }
+    let s = ai.survey(&sim);
+    ai.remember(&sim, &s);
+    assert!(ai.under_attack.iter().any(|(id, _)| *id == ours), "a unit whose health fell is remembered as hurt");
+    let threats = ai.local_attack_threats(&sim, &s);
+    assert!(threats.iter().any(|(p, strength)| *strength > 0 && p.within_xz(sim.unit(ours).unwrap().pos, fx(500))), "{threats:?}");
+    let _ = enemy;
+}
+
+#[test]
+fn ta42ai_local_response_attacks_out_of_range_offender_with_nearby_support() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let ours = sim.spawn_unit(tank, 0, FxVec3::from_ints(200, 0, 300), 0, true).unwrap();
+    let buddy = sim.spawn_unit(tank, 0, FxVec3::from_ints(230, 0, 300), 0, true).unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(580, 0, 300), 0, true).unwrap();
+    let dest = FxVec3::from_ints(200, 0, 500);
+    let buddy_dest = FxVec3::from_ints(230, 0, 500);
+    sim.give_orders(ours, [Order::Fight(dest)]);
+    sim.give_orders(buddy, [Order::Fight(buddy_dest)]);
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.under_attack.push((ours, s.now));
+    let mut out = Vec::new();
+    let (attacking, retreating) = (FxHashSet::default(), FxHashSet::default());
+    let mut defending = FxHashSet::default();
+    ai.run_local_response(&sim, &s, &mut out, &attacking, &retreating, &mut defending);
+    let attacks = |unit: UnitId| out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Attack(Target::Unit(id)), queue: false, .. } if units.contains(&unit) && *id == enemy));
+    let resumes = |unit: UnitId, target: FxVec3| out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Fight(p), queue: true, .. } if units.contains(&unit) && *p == target));
+    assert!(attacks(ours), "the hurt unit attacks the local offender: {out:?}");
+    assert!(resumes(ours, dest), "and queues its old destination: {out:?}");
+    assert!(attacks(buddy), "a nearby unit backs it up: {out:?}");
+    assert!(resumes(buddy, buddy_dest), "the helper also resumes its own order: {out:?}");
+    assert!(defending.contains(&ours) && defending.contains(&buddy), "local responders are held as defenders");
+}
+
+#[test]
+fn ta42ai_local_response_keeps_an_in_range_current_target() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let ours = sim.spawn_unit(tank, 0, FxVec3::from_ints(200, 0, 300), 0, true).unwrap();
+    let target = sim.spawn_unit(tank, 1, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let attacker = sim.spawn_unit(tank, 1, FxVec3::from_ints(550, 0, 300), 0, true).unwrap();
+    sim.give_orders(ours, [Order::Attack(Target::Unit(target))]);
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.under_attack.push((ours, s.now));
+    let mut out = Vec::new();
+    let (attacking, retreating) = (FxHashSet::default(), FxHashSet::default());
+    let mut defending = FxHashSet::default();
+    ai.run_local_response(&sim, &s, &mut out, &attacking, &retreating, &mut defending);
+    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Attack(Target::Unit(id)), .. } if units.contains(&ours) && *id == attacker)), "an in-range target is kept: {out:?}");
+}
+
+#[test]
+fn ta42ai_zone_force_prefers_counters_and_holds_ground_waves_against_air() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let own_tank = sim.spawn_unit(tank, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
+    let own_extractor = sim.spawn_unit(extractor, 0, FxVec3::from_ints(310, 0, 300), 0, true).unwrap();
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(360, 0, 300), 0, true).unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let pos = sim.unit(enemy).unwrap().pos;
+    assert!(ai.ta42ai_defender_fit(sim.unit(own_tank).unwrap(), pos) > ai.ta42ai_defender_fit(sim.unit(own_extractor).unwrap(), pos), "armed ground units fit a ground threat better than an unarmed extractor");
+    let air_mix = [0, 0, 0, 1000, 0];
+    assert!(ai.ta42ai_counter_score(100, &ai.info[tank], &air_mix) > 100, "enemy air raises an anti-air capable unit's production score");
+    assert_eq!(ai.ta42ai_counter_score(100, &ai.info[extractor], &air_mix), 100, "it does not raise an unarmed extractor");
+
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let bomber = sim.types.id("BOMBER").unwrap();
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let own_extractor = sim.spawn_unit(extractor, 0, FxVec3::from_ints(310, 0, 300), 0, true).unwrap();
+    let enemy = sim.spawn_unit(bomber, 1, FxVec3::from_ints(360, 0, 300), 0, true).unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let target = sim.unit(enemy).unwrap().pos;
+    let units = [sim.unit(own_extractor).unwrap()];
+    let zi = ai.zones.zone_at(target).expect("air unit has a terrain zone");
+    assert!(ai.zones.zone(zi).unwrap().enemy_visible[crate::threat::Class::Air.index()] > 0, "the bomber is visible air threat in the zone");
+    assert!(!ai.ta42ai_attack_ready(target, &units), "a ground-only wave holds while enemy air is in the zone");
+    assert!(ai.ta42ai_threat_mix()[crate::threat::Class::Air.index()] > 0);
+}
+
+#[test]
+fn ta42ai_zone_forces_form_from_spare_army_but_not_legacy() {
+    let mut sim = fixture();
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    for i in 0..12 {
+        sim.spawn_unit(tank, 0, FxVec3::from_ints(280 + i * 8, 0, 300), 0, true).unwrap();
+    }
+    sim.spawn_unit(extractor, 1, FxVec3::from_ints(360, 0, 300), 0, true).unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let s = ai.survey(&sim);
+    assert!(!ai.ta42ai_zone_targets(&s).is_empty(), "an enemy zone is a target");
+    let mut out = Vec::new();
+    ai.run_ta42ai_zone_forces(&sim, &s, &mut out);
+    assert!(!ai.ta42ai_forces.is_empty(), "a spare group forms");
+    assert!(out.iter().any(|c| matches!(c, Command::Order { order: Order::Fight(_), .. })), "the group gets an attack-move");
+    assert!(!ai.ta42ai_held_units().is_empty());
+
+    let mut legacy = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Balanced);
+    let s = legacy.survey(&sim);
+    let mut out = Vec::new();
+    legacy.run_ta42ai_zone_forces(&sim, &s, &mut out);
+    assert!(legacy.ta42ai_forces.is_empty() && out.is_empty(), "legacy personas keep their wave path");
+}
+
+#[test]
+fn ta42ai_recalls_a_near_zone_group_to_a_seriously_threatened_base() {
+    let mut sim = fixture_sized(128, &[(200, 200), (1500, 1500)]);
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    sim.spawn_unit(extractor, 0, FxVec3::from_ints(200, 0, 200), 0, true).unwrap();
+    let _attacker = sim.spawn_unit(tank, 1, FxVec3::from_ints(260, 0, 200), 0, true).unwrap();
+    let group: Vec<UnitId> = (0..2)
+        .map(|i| sim.spawn_unit(tank, 0, FxVec3::from_ints(700 + i * 20, 0, 700), 0, true).unwrap())
+        .collect();
+    let target = sim.spawn_unit(tank, 1, FxVec3::from_ints(750, 0, 700), 0, true).unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let zone = ai.zones.zone_at(sim.unit(target).unwrap().pos).expect("the target is in a zone");
+    ai.ta42ai_forces.push(crate::ta42ai_unit::ZoneForce { zone, units: group.clone(), raiding: false });
+    let mut out = Vec::new();
+    ai.ta42ai_recall_to_home(&sim, &s, &mut out);
+    assert!(ai.ta42ai_forces.iter().all(|g| g.units.is_empty()), "a nearby group leaves its zone fight");
+    assert!(
+        ai.defending.iter().any(|(id, _, pos)| group.contains(id) && pos.within_xz(ai.base, fx(2))),
+        "recalled units are held as home defenders at the base"
+    );
+    assert!(
+        out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Fight(_), .. } if units.iter().any(|id| group.contains(id)))),
+        "the group gets a Fight order back to the base"
+    );
+}
+
+#[test]
+fn ta42ai_leaves_a_far_zone_group_attacking_when_it_cannot_return_in_time() {
+    let mut sim = fixture_sized(128, &[(200, 200), (1500, 1500)]);
+    sim.los_enabled = false;
+    let tank = sim.types.id("TANK").unwrap();
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    sim.spawn_unit(extractor, 0, FxVec3::from_ints(200, 0, 200), 0, true).unwrap();
+    let _attacker = sim.spawn_unit(tank, 1, FxVec3::from_ints(260, 0, 200), 0, true).unwrap();
+    let group: Vec<UnitId> = (0..2)
+        .map(|i| sim.spawn_unit(tank, 0, FxVec3::from_ints(900 + i * 20, 0, 1900), 0, true).unwrap())
+        .collect();
+    let target = sim.spawn_unit(tank, 1, FxVec3::from_ints(950, 0, 1950), 0, true).unwrap();
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let zone = ai.zones.zone_at(sim.unit(target).unwrap().pos).expect("the target is in a zone");
+    ai.ta42ai_forces.push(crate::ta42ai_unit::ZoneForce { zone, units: group.clone(), raiding: false });
+    let mut out = Vec::new();
+    ai.ta42ai_recall_to_home(&sim, &s, &mut out);
+    assert!(ai.ta42ai_forces.iter().any(|g| g.units == group), "a far group keeps its zone target");
+    assert!(!ai.defending.iter().any(|(id, _, _)| group.contains(id)), "a far group is not marked as a home defender");
+}
+
+#[test]
+fn ta42ai_uses_profile_limits_and_faithful_caps_while_legacy_does_not() {
+    use ta_data::ai_profile::{AiDifficulty, AiProfile, ProfileUnits};
+
+    let mut sim = fixture();
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let mut standing = Vec::new();
+    for x in [200, 240, 280] {
+        standing.push(sim.spawn_unit(extractor, 0, FxVec3::from_ints(x, 60, 200), 0, true).unwrap());
+    }
+    let units = ProfileUnits {
+        names: sim.types.types.iter().map(|t| t.def.name.as_str()).collect(),
+        categories: sim.types.types.iter().map(|t| t.def.category.as_str()).collect(),
+    };
+    let tables = AiProfile::parse("plan any\nLimit EXTRACTOR 2\n").tables(AiDifficulty::Medium, &units);
+    let mut ta42ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    ta42ai.apply_profile_limits(&tables);
+    let s = ta42ai.survey(&sim);
+    assert!(!ta42ai.build_allowed(&s, extractor), "TA42AI obeys the map profile's standing limit");
+    assert_eq!(ta42ai.p.army_cap, 1000, "TA42AI uses the faithful-ai cap, not the old main cap");
+    assert_eq!(ta42ai.p.forced_attack_floor, 90);
+
+    let mut legacy = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Balanced);
+    legacy.apply_profile_limits(&tables);
+    let s = legacy.survey(&sim);
+    assert!(legacy.build_allowed(&s, extractor), "legacy personas ignore the profile limits");
+    assert_eq!(legacy.p.army_cap, 120, "legacy personas keep the old cap");
+
+    sim.remove_unit(standing.pop().unwrap());
+    sim.remove_unit(standing.pop().unwrap());
+    sim.step(&[]);
+    let s = ta42ai.survey(&sim);
+    assert!(ta42ai.build_allowed(&s, extractor), "below the limit the type is offered again");
+
+    // TA42AI's engineer and combat drops need air transports; retail profiles such as
+    // DEFAULT and AirBattle ban the Atlas and Valkyrie. The exemption must cover any
+    // air-capable transport by its properties, while ordinary unit limits still apply.
+    let transport_sim = fixture_edit(|data| {
+        let bomber = data.unit_id("BOMBER").unwrap();
+        data.units[bomber].transport_capacity = 1;
+    });
+    let bomber = transport_sim.types.id("BOMBER").unwrap();
+    let tank = transport_sim.types.id("TANK").unwrap();
+    let transport_units = ProfileUnits {
+        names: transport_sim.types.types.iter().map(|t| t.def.name.as_str()).collect(),
+        categories: transport_sim.types.types.iter().map(|t| t.def.category.as_str()).collect(),
+    };
+    let transport_tables = AiProfile::parse("plan any\nLimit BOMBER 0\nLimit TANK 0\n").tables(AiDifficulty::Medium, &transport_units);
+    let mut transport_ai = SkirmishAi::with_persona(0, &transport_sim, Difficulty::Normal, Persona::Ta42Ai);
+    transport_ai.apply_profile_limits(&transport_tables);
+    let s = transport_ai.survey(&transport_sim);
+    assert!(transport_ai.build_allowed(&s, bomber), "TA42AI ignores a profile ban on air transports");
+    assert!(!transport_ai.build_allowed(&s, tank), "other profile bans still apply");
+}
+
+#[test]
+fn ta42ai_starts_one_big_power_plant_at_a_time_while_legacy_hard_keeps_two() {
+    let sim = fixture();
+    let ta42ai = SkirmishAi::with_persona(0, &sim, Difficulty::Hard, Persona::Ta42Ai);
+    let legacy = SkirmishAi::with_persona(0, &sim, Difficulty::Hard, Persona::Balanced);
+    assert_eq!(ta42ai.big_power_plants_at_once(), 1, "TA42AI starts only one big plant at a time");
+    assert_eq!(ta42ai.big_power_plants_target(), Some(2), "TA42AI Hard may build two in succession");
+    assert_eq!(legacy.p.power_plants, 2, "the Hard preset still allows two for legacy personas");
+    assert_eq!(legacy.big_power_plants_at_once(), 2, "legacy Hard keeps its preset");
+    assert_eq!(legacy.big_power_plants_target(), None, "legacy Hard keeps its original concurrency");
 }

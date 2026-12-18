@@ -26,6 +26,25 @@ fn ship(sim: &mut Sim, owner: u8, x: i64, z: i64) -> UnitId {
 }
 
 #[test]
+fn navigation_zones_separate_land_and_water_and_share_components() {
+    let sim = sea(false);
+    let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let land: Vec<usize> = ai.zones.zone_indices_of_kind(Locomotion::Ground);
+    let water: Vec<usize> = ai.zones.zone_indices_of_kind(Locomotion::Naval);
+    assert!(!land.is_empty(), "the sea fixture has land");
+    assert!(!water.is_empty(), "the sea fixture has water");
+    let (a, b) = (land[0], water[0]);
+    assert!(!ai.zones.can_path(a, b), "land and water zones are different movement domains");
+    let water_a = water[0];
+    let water_b = water[1];
+    assert!(ai.zones.same_component(water_a, water_b), "the connected sea is one water component");
+    assert!(ai.zones.can_path(water_a, water_b));
+    assert!(ai.zones.distance_hops(water_a, water_b).is_some());
+    let ship_at = sim.start_spots.first().copied().unwrap_or(FxVec3::from_ints(300, 120, 300));
+    assert_eq!(ai.zones.zone_for_kind(ship_at, Locomotion::Naval).map(|i| ai.zones.zone(i).unwrap().kind), Some(Locomotion::Naval));
+}
+
+#[test]
 fn a_ship_reserved_for_repairs_is_not_reassigned_to_defence() {
     let mut sim = sea(false);
     let reserved = ship(&mut sim, 0, 300, 300);

@@ -242,6 +242,16 @@ each part works; this file tracks what is done and what is still open.
   it strike it) ends more of them: against Hard without it, 45 of 80 sea games won, 24
   outright (6 the other way), +19.5% margin. Normal and Easy play without it; whether
   Normal should have a gentler version is open.
+- **TA42AI future work (potential, not committed)**: class-aware zone defence and
+  attack-air readiness, threat-class production responses (direct, indirect, air and
+  naval), updated army caps, retail profile limit enforcement, and hybrid continuous
+  zone-attack and raider groups now have an initial implementation. Remaining ideas:
+  stronger Commander survival and tactical control; dedicated air/naval role subteams; transport refinements
+  (high-tech engineer drops, far/same-island drops, refuelling and emergency thresholds);
+  strategic-weapon and missile-defence target valuation; and a fuller builder
+  action-demand market beyond the current four signals. Not planned for now:
+  a wholesale external navigation-library port, per-shot dodge/kiting micro, or
+  engine-specific chat/campaign data.
 - **Classic interface**: the modern HUD's mixed-selection filter, factory queue strip and
   missile count have no place in it yet.
 - **Multiplayer over the internet**: the host must forward a port (no relay or NAT

@@ -217,6 +217,9 @@ impl SkirmishAi {
         let order = |order: Order, queue: bool| Command::Order { player: me, units: vec![b.id], order, queue };
         match task {
             Task::Build(type_id, pos) => {
+                if !self.build_allowed(s, type_id) {
+                    return;
+                }
                 plan.reserved.push((pos, fx(sim.types.get(type_id).radius.to_int() + 16)));
                 self.note_pending(plan, type_id);
                 if self.info[type_id].role == Role::AntiAir {
@@ -239,6 +242,9 @@ impl SkirmishAi {
                 }
             }
             Task::ReclaimBuild(feature, type_id, pos) => {
+                if !self.build_allowed(s, type_id) {
+                    return;
+                }
                 plan.reserved.push((pos, fx(sim.types.get(type_id).radius.to_int() + 16)));
                 plan.pending[self.info[type_id].role as usize] += 1;
                 out.push(order(Order::Reclaim(feature), false));
@@ -516,7 +522,7 @@ impl SkirmishAi {
         // Buildings for where the builder works (land, or water for ships); extractors and
         // power may be either, whichever suits the site (underwater deposits, tides).
         let naval = bi.kind == Locomotion::Naval;
-        let all_opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o)).collect();
+        let all_opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o) && self.build_allowed(s, o)).collect();
         let opts: Vec<usize> = all_opts.iter().copied().filter(|&o| self.info[o].land != naval).collect();
         let commander = bi.commander;
         let t2 = bi.tech >= 2;
@@ -561,6 +567,9 @@ impl SkirmishAi {
                 return Some(t);
             }
         }
+        let ta42ai_actions = if self.ta42ai.ta42ai { self.ta42ai_action_order(&self.ta42ai_demand(s), s) } else { Vec::new() };
+        let ta42ai_defend = ta42ai_actions.contains(&crate::ta42ai_build::Action::Defend);
+        let ta42ai_anti_air = ta42ai_actions.contains(&crate::ta42ai_build::Action::AntiAir);
         if e_crit && pending(Role::Generator) < 2 && let Some(t) = self.energy_task(sim, s, b, &all_opts, plan) {
             return Some(t);
         }
@@ -579,7 +588,7 @@ impl SkirmishAi {
         let heavy = self.air_heavy(s.now);
         let aa_hands = if heavy { 1 + s.builders.len() / 3 } else { 1 };
         let aa_now = heavy || self.pick_aa_tower(s, &opts).is_some_and(|a| self.info[a].cost <= s.m_inc.to_int() * 20);
-        if self.air_threat(s.now) && s.m_inc >= fx(3) && pending(Role::AntiAir) < aa_hands && aa_now && let Some(t) = self.aa_task(sim, s, b, &opts, plan) {
+        if (self.air_threat(s.now) || ta42ai_anti_air) && s.m_inc >= fx(3) && pending(Role::AntiAir) < aa_hands && aa_now && let Some(t) = self.aa_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
         // Constructors that fly or hover: first the metal no other constructor gets to.
@@ -598,7 +607,9 @@ impl SkirmishAi {
         if pending(Role::Factory) == 0 && !s.factory_types.is_empty() && s.count[Role::Factory as usize] < self.p.max_factories && !commander {
             let types = s.factory_types.clone();
             let crossing = types.iter().any(|&f| !matches!(self.info[f].kind, Locomotion::Air | Locomotion::Naval) && self.factory_reaches(sim, f));
-            let by_sea = self.naval.as_ref().is_some_and(|n| n.reaches);
+            // (A dead-ended navy is no navy: it reaches the enemy but cannot get at it, so the
+            // crossing plant is not held back waiting on a fleet that is going nowhere.)
+            let by_sea = !self.navy_dead_end && self.naval.as_ref().is_some_and(|n| n.reaches);
             let (minute, income) = if by_sea { (7, 10) } else { (4, 5) };
             if !crossing && s.minutes >= minute && s.m_inc >= fx(income) && let Some(t) = self.crossing_factory_task(sim, s, b, &opts, plan) {
                 return Some(t);
@@ -629,13 +640,18 @@ impl SkirmishAi {
         // (Where a factory of ours upgrades into the next tier, it is upgraded instead:
         // `run_upgrades_in_place`.)
         let climbs = self.climbs_by_upgrading(sim, s);
-        if !t2 && !s.adv_factory && !plan.tech && tech_economy && !climbs && let Some(t) = self.adv_factory_task(sim, s, b, &opts, plan) {
+        // (The latch is per kind: the land's advanced factory does not lock the naval side
+        // out of its own advanced yard — the navy's is its whole point.)
+        let adv_latched = if naval { s.adv_factory_naval } else { s.adv_factory };
+        if !t2 && !adv_latched && !plan.tech && tech_economy && !climbs && let Some(t) = self.adv_factory_task(sim, s, b, &opts, plan) {
             plan.tech = true;
             return Some(t);
         }
         // More advanced factories as the economy grows: what turns out the top tier's army (the
         // first's kind again, or another).
-        let more = s.adv_factories < self.adv_factories_wanted(s);
+        // (The naval side's own count: one advanced yard is all the navy wants, whatever the
+        // land's count against the shared wanted number.)
+        let more = if naval { s.adv_factories_naval < 1 } else { s.adv_factories < self.adv_factories_wanted(s) };
         if !t2 && s.adv_factory_done && !plan.tech && (more || self.toward_experimentals(sim, s)) && tech_economy && let Some(t) = self.more_adv_factory_task(sim, s, b, &opts, plan, more) {
             plan.tech = true;
             return Some(t);
@@ -749,7 +765,7 @@ impl SkirmishAi {
         if let Some(t) = self.aa_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
-        if s.minutes >= 3 && s.radars < 1 + (s.minutes >= 10) as usize {
+        if s.minutes >= 3 && s.radars < 1 + (s.minutes >= 10) as usize && plan.pending[Role::Other as usize] == 0 {
             // A radar tower: raiders seen coming can be met.
             let radar = opts.iter().copied().filter(|&o| self.info[o].role == Role::Other && !sim.types.get(o).radar.is_zero()).min_by_key(|&o| (self.info[o].cost, o));
             if let Some(r) = radar && let Some(p) = self.place(sim, b, r, Zone::Front, 220, plan) {
@@ -762,8 +778,9 @@ impl SkirmishAi {
         if let Some(t) = self.outpost_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
-        // (A Turtle's towers are what it builds: they go up before any help at the factories.)
-        if self.p.towers_first && let Some(t) = self.defense_task(sim, s, b, &opts, plan) {
+        // (A Turtle's towers are what it builds: they go up before any help at the factories;
+        // a defence persona whose zone ledger shows its base under threat does the same.)
+        if (self.p.towers_first || ta42ai_defend || self.ta42ai_defended_zone_threat(s)) && let Some(t) = self.defense_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
         // An army too small for its base, metal too short for new projects (every project
@@ -914,8 +931,27 @@ impl SkirmishAi {
         opts.iter().copied().filter(|&o| self.info[o].role == role && self.info[o].transport == 0).max_by_key(|&o| {
             let i = &self.info[o];
             let aa = (i.air_dps as i128 * i.hp as i128 / i.cost.max(1) as i128).min(i64::MAX as i128) as i64;
-            (i.value.max(aa), Reverse(o))
+            (self.ta42ai.unit_score(i.value.max(aa), i), Reverse(o))
         })
+    }
+
+    /// TA42AI's stall test: the economy wants more than its income can pay and a store is nearly
+    /// empty. Production stops adding new combat units while this holds; it recovers on its own.
+    pub(crate) fn ta42ai_stalled(&self, s: &Survey) -> bool {
+        let threshold = if self.difficulty == Difficulty::Easy { 165 } else { 150 };
+        let over = |wanted: Fx, income: Fx| income > Fx::ZERO && wanted * 100i64 > income * threshold;
+        let low = self.metal_avg < Fx::from_ratio(1, 100) && self.energy_avg < Fx::from_ratio(1, 100);
+        low && (over(s.m_wanted, s.m_inc) || over(s.e_wanted, s.e_inc))
+    }
+
+    /// One of our zones with buildings is under more threat than it can answer; a defence
+    /// persona puts its towers ahead of factory help when that is so.
+    pub(crate) fn ta42ai_defended_zone_threat(&self, s: &Survey) -> bool {
+        self.ta42ai.defence
+            && self.zones.zones().iter().any(|z| {
+                z.own_building_value > 0 && z.enemy_threat() > 0 && z.enemy_threat() * 2 > z.own_threat().max(1)
+            })
+            && s.minutes >= 3
     }
 
     pub(crate) fn extractor_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>, plan: &Plan) -> Option<Task> {
@@ -1087,7 +1123,7 @@ impl SkirmishAi {
         if s.count[Role::Defense as usize] + plan.pending[Role::Defense as usize] >= 2 + s.minutes as usize / 2 {
             return None;
         }
-        let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| self.info[o].land && sim.is_allowed(o)).collect();
+        let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| self.info[o].land && sim.is_allowed(o) && self.build_allowed(s, o)).collect();
         let tower = opts.iter().copied().filter(|&o| self.info[o].role == Role::Defense && self.info[o].cost <= 800).max_by_key(|&o| (self.info[o].value, Reverse(o)))?;
         let toward = self.nearest_enemy_base(mex).map_or(FxVec3::ZERO, |e| (e - mex).xz().normalize());
         let site = self.find_site(sim, tower, mex + toward.scale(fx(56)), 5, &|_| true)?;
@@ -1106,6 +1142,14 @@ impl SkirmishAi {
     /// builder: never a geothermal plant (see [`SkirmishAi::geo_task`]).
     pub(crate) fn plant_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let g = self.best_generator(sim, s, opts)?;
+        // Many builders think at once: the snapshot's small count alone would let each of them
+        // start one more, so include this think's already-planned generator tasks.
+        if self.ta42ai.ta42ai
+            && self.info[g].energy < fx(300)
+            && self.ta42ai_small_generators(s) + plan.pending[Role::Generator as usize] >= self.ta42ai_small_generator_cap(s)
+        {
+            return None;
+        }
         // Beside a factory of ours its bonuses reach, where one is near (adjacency: Forged
         // Alliance's power round its factories, cutting what they pay to build).
         if let Some(site) = self.plant_beside_factory(sim, s, b, g, plan) {
@@ -1130,8 +1174,17 @@ impl SkirmishAi {
             // Nowhere for either (a plant no ground of this map suits, or no room for a big one
             // in a crowded base): the next best of the same kind.
             (None, None) => {
-                let rest: Vec<usize> = opts.iter().copied().filter(|&o| o != g && self.info[o].land == self.info[g].land).collect();
-                let g2 = self.best_generator(sim, s, &rest)?;
+                // A big plant that could not find a site near the builder: fall back to a small
+                // one (within the cap) instead of dropping power altogether.
+                let fallback_small = self.ta42ai.ta42ai
+                    && self.info[g].energy >= fx(300)
+                    && self.ta42ai_small_generators(s) + plan.pending[Role::Generator as usize] < self.ta42ai_small_generator_cap(s);
+                let g2 = if fallback_small {
+                    self.best_small_generator(sim, opts)
+                } else {
+                    let rest: Vec<usize> = opts.iter().copied().filter(|&o| o != g && self.info[o].land == self.info[g].land).collect();
+                    self.best_generator(sim, s, &rest)
+                }?;
                 let big = self.info[g2].energy >= fx(300);
                 self.place(sim, b, g2, Zone::Back, if big { 260 } else { 150 }, plan).map(|p| Task::Build(g2, p))
             }
@@ -1150,6 +1203,42 @@ impl SkirmishAi {
             e += sim.tidal_strength() * t.tidal_generator;
         }
         e
+    }
+
+    /// A big generator an advanced constructor can build (fusion, or a mod's equivalent), for
+    /// TA42AI's "save for fusion once advanced constructors exist" policy.
+    fn ta42ai_advanced_big_generator(&self, sim: &Sim, s: &Survey) -> Option<usize> {
+        if !self.ta42ai.ta42ai || s.builders_t2 == 0 {
+            return None;
+        }
+        s.builders
+            .iter()
+            .filter(|b| self.info[b.type_id].tech >= 2)
+            .flat_map(|b| b.ai_build_options(sim.unit_type(b)).iter().copied())
+            .filter(|&o| sim.is_allowed(o) && self.info[o].role == Role::Generator && self.info[o].energy >= fx(300))
+            .max_by_key(|&o| (self.info[o].energy.0, Reverse(o)))
+    }
+
+    fn ta42ai_small_generators(&self, s: &Survey) -> usize {
+        s.count[Role::Generator as usize].saturating_sub(s.big_plants)
+    }
+
+    /// Keep cheap plants as a fallback: twelve before advanced constructors are around, eight
+    /// afterwards (when the big plant should take over).
+    fn ta42ai_small_generator_cap(&self, s: &Survey) -> usize {
+        if s.builders_t2 > 0 { 8 } else { 12 }
+    }
+
+    /// TA42AI's best small generator (wind/solar/tidal), ignoring the fusion reservation.
+    fn best_small_generator(&self, sim: &Sim, opts: &[usize]) -> Option<usize> {
+        opts.iter()
+            .copied()
+            .filter(|&o| {
+                let t = sim.types.get(o);
+                self.info[o].role == Role::Generator && !t.needs_geo && self.info[o].energy < fx(300)
+            })
+            .max_by_key(|&o| ((self.expected_energy(sim, o) * 1000 / fx(self.info[o].cost)).0, Reverse(o)))
+            .filter(|&o| self.expected_energy(sim, o) > Fx::ZERO)
     }
 
     pub(crate) fn best_generator(&self, sim: &Sim, s: &Survey, opts: &[usize]) -> Option<usize> {
@@ -1171,11 +1260,18 @@ impl SkirmishAi {
         if big.is_some() {
             return big;
         }
-        opts.iter()
-            .copied()
-            .filter(|&o| usable(o) && self.info[o].energy < fx(300))
-            .max_by_key(|&o| ((self.expected_energy(sim, o) * 1000 / fx(self.info[o].cost)).0, Reverse(o)))
-            .filter(|&o| self.expected_energy(sim, o) > Fx::ZERO)
+        // TA42AI: once advanced constructors can put up a big plant, don't spend the metal on
+        // cheap ones while power is not critical; save for fusion. (A mod without a big plant on
+        // offer keeps the normal small-plant choice.)
+        let power_emergency = self.energy_avg < Fx::from_ratio(1, 10)
+            || s.e_inc < s.e_exp && self.energy_avg < Fx::from_ratio(5, 10);
+        let advanced_big = self.ta42ai_advanced_big_generator(sim, s);
+        let save_for_fusion = self.ta42ai.ta42ai && !power_emergency && advanced_big.is_some();
+        let cheap_capped = self.ta42ai.ta42ai && self.ta42ai_small_generators(s) >= self.ta42ai_small_generator_cap(s);
+        if save_for_fusion || cheap_capped {
+            return None;
+        }
+        self.best_small_generator(sim, opts).filter(|&o| usable(o))
     }
 
     pub(crate) fn geo_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
@@ -1327,7 +1423,17 @@ impl SkirmishAi {
     }
 
     pub(crate) fn adv_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
-        let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.advanced_factory(sim, o)).collect();
+        // (The naval side's own advanced yard: TA's advanced construction subs are tech 2 but
+        // build no energy or metal plant, so `advanced_factory` never sees them; a shipyard
+        // whose menu holds a tech 2 constructor is the navy's advanced yard.)
+        let naval = self.info[b.type_id].kind == Locomotion::Naval;
+        // (A dead-ended navy builds no more: its advanced yard would stand idle for the battle,
+        // the fleet having found nothing to shoot.)
+        if naval && self.navy_dead_end {
+            return None;
+        }
+        let adv_like = |o: usize| self.advanced_factory(sim, o) || (naval && self.adv_yard(sim, o));
+        let cands: Vec<usize> = opts.iter().copied().filter(|&o| adv_like(o)).collect();
         self.tech_factory_task(sim, s, b, cands, plan)
     }
 
@@ -1336,11 +1442,19 @@ impl SkirmishAi {
     /// construction kbot puts up), one that does; else, when `more` (the economy wants more of
     /// them), one as the first was chosen.
     pub(crate) fn more_adv_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, more: bool) -> Option<Task> {
-        let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.advanced_factory(sim, o)).collect();
-        let toward = self.toward_experimentals(sim, s);
         // (Where a factory of ours upgrades into the one wanted, it is upgraded instead:
-        // `run_upgrades_in_place`. Built new only where none does.)
-        let upgrades_into = |want: &dyn Fn(usize) -> bool| s.factories.iter().any(|f| sim.next_upgrade(f).is_some_and(|to| want(to)));
+        // `run_upgrades_in_place`. Built new only where none does. For a naval builder the
+        // question is its own side's yards: a land plant climbing does not spare the navy
+        // its advanced yard.)
+        let naval = self.info[b.type_id].kind == Locomotion::Naval;
+        // (A dead-ended navy builds no more, the first yard or another.)
+        if naval && self.navy_dead_end {
+            return None;
+        }
+        let adv_like = |o: usize| self.advanced_factory(sim, o) || (naval && self.adv_yard(sim, o));
+        let cands: Vec<usize> = opts.iter().copied().filter(|&o| adv_like(o)).collect();
+        let toward = self.toward_experimentals(sim, s);
+        let upgrades_into = |want: &dyn Fn(usize) -> bool| s.factories.iter().any(|f| (!naval || self.info[f.type_id].kind == Locomotion::Naval) && sim.next_upgrade(f).is_some_and(|to| want(to)));
         if toward && upgrades_into(&|to| self.leads_to_experimentals(sim, to)) {
             return None;
         }
@@ -1354,7 +1468,7 @@ impl SkirmishAi {
                 return None;
             }
         }
-        if !more || upgrades_into(&|to| self.advanced_factory(sim, to)) {
+        if !more || upgrades_into(&|to| adv_like(to)) {
             return None;
         }
         self.tech_factory_task(sim, s, b, cands, plan)
@@ -1783,12 +1897,34 @@ impl SkirmishAi {
         // computer players have it.)
         let for_silos = s.silo_draw > 0 && s.e_inc < self.power_wanted(s);
         let full = (self.energy_avg > Fx::from_ratio(8, 10) || self.power_spare(s)) && !for_silos;
-        if full || s.e_inc >= self.power_wanted(s) || big_building || plan.pending[Role::Generator as usize] >= self.p.power_plants {
+        // TA42AI starts one big plant at a time: a second fusion before the first is finished
+        // only spends metal that could be building the army. Hard may still build two in
+        // succession when more power would help; legacy personas keep the preset.
+        let at_total = self.big_power_plants_target().is_some_and(|target| s.big_plants + usize::from(big_building) >= target);
+        if full
+            || s.e_inc >= self.power_wanted(s)
+            || big_building
+            || at_total
+            || plan.pending[Role::Generator as usize] >= self.big_power_plants_at_once()
+        {
             return None;
         }
         let g = self.best_generator(sim, s, opts).filter(|&g| self.info[g].energy >= fx(300))?;
         let site = self.place(sim, b, g, Zone::Back, 280, plan)?;
         Some(Task::Build(g, site))
+    }
+
+    /// How many big power plants may be under construction for us at once. TA42AI keeps one
+    /// (a second fusion before the first is finished wastes metal); legacy personas use the
+    /// difficulty preset.
+    pub(crate) fn big_power_plants_at_once(&self) -> usize {
+        if self.ta42ai.ta42ai { 1 } else { self.p.power_plants }
+    }
+
+    /// TA42AI Hard may build two big plants in succession; other TA42AI levels and legacy
+    /// personas have no total target (one at a time or the legacy preset still applies).
+    pub(crate) fn big_power_plants_target(&self) -> Option<usize> {
+        (self.ta42ai.ta42ai && self.difficulty == Difficulty::Hard).then_some(2)
     }
 
     /// Help: finish our most valuable unfinished building nearby, or (with metal to spare)
@@ -1849,7 +1985,7 @@ impl SkirmishAi {
         // (More of them as the economy grows: they put up the strategic buildings and the
         // experimentals, and the top tier's economy.)
         let want_top = if top_tech >= 3 && self.difficulty != Difficulty::Easy {
-            let least = 1 + (self.difficulty == Difficulty::Hard) as usize + (self.persona == Persona::Tech) as usize;
+            let least = 1 + (self.difficulty == Difficulty::Hard) as usize + (self.persona.base() == Persona::Tech) as usize;
             (least + (s.m_inc.to_int().max(0) / 40) as usize).min(least + 2)
         } else {
             0
@@ -1869,11 +2005,12 @@ impl SkirmishAi {
         let standing = self.standing_for_projects(sim, s);
         let mut top_builders = s.own.iter().filter(|u| self.constructor(u.type_id) && self.info[u.type_id].tech >= top_tech).count()
             + s.factories.iter().flat_map(|f| f.factory_queue.iter().skip(f.build.is_some() as usize)).filter(|&&t| self.constructor(t) && self.info[t].tech >= top_tech).count();
-        let want_aa = self.aa_units_wanted(s);
+        let ta42ai_air = if self.ta42ai.ta42ai { self.ta42ai_enemy_threat(threat::Class::Air) } else { 0 };
+        let want_aa = self.aa_units_wanted(s) + if ta42ai_air > 0 { (1 + (ta42ai_air / 400) as usize).min(4) } else { 0 };
         // (Under bombers, a third of it fighters where an air plant of ours turns them out, the
         // rest on the ground; anti-aircraft before more constructors while short of half of it.)
-        let heavy_air = self.air_heavy(s.now);
-        let makes_aa = |f: &Unit, flying: bool| sim.unit_type(f).ai_build_options.iter().any(|&o| self.info[o].role == Role::AntiAirUnit && (self.info[o].kind == Locomotion::Air) == flying && sim.is_allowed(o));
+        let heavy_air = self.air_heavy(s.now) || ta42ai_air > 0;
+        let makes_aa = |f: &Unit, flying: bool| sim.unit_type(f).ai_build_options.iter().any(|&o| self.info[o].role == Role::AntiAirUnit && (self.info[o].kind == Locomotion::Air) == flying && sim.is_allowed(o) && self.build_allowed(s, o));
         let ground_aa_maker = s.factories.iter().any(|f| makes_aa(f, false));
         let want_fighters = if heavy_air && s.factories.iter().any(|f| makes_aa(f, true)) { (want_aa / 3).max(1) } else { 0 };
         let mut fighters = s.own.iter().filter(|u| self.info[u.type_id].role == Role::AntiAirUnit && self.info[u.type_id].kind == Locomotion::Air).count();
@@ -1900,16 +2037,20 @@ impl SkirmishAi {
             && !s.army.iter().any(|u| u.pos.within_xz(self.base, fx(1500)) && matches!(self.info[u.type_id].kind, Locomotion::Ground | Locomotion::Hover));
         let mut planes = s.planes.len() + s.own.iter().filter(|u| !u.is_complete() && u.factory.is_some() && self.info[u.type_id].kind == Locomotion::Air).count();
         // Warships, finished or in production.
-        let fleet_cap = if self.difficulty == Difficulty::Easy { 4 } else { (6 + s.minutes as usize / 2).min(24) } + self.p.more_ships;
+        let fleet_cap = self.fleet_cap(s);
         let mut fleet = s.own.iter().filter(|u| self.info[u.type_id].kind == Locomotion::Naval && self.info[u.type_id].role == Role::Combat).count();
-        // Naval constructors for the free deposits under water.
+        // Naval constructors, in two kinds: the construction ship (tech 1) is the navy's door
+        // to its advanced yard — one while a yard stands and the battle goes on, whatever the
+        // sea floor holds; the advanced construction subs (tech 2) work the free deposits under
+        // water, as many as the submerged metal wants.
         let sea = sim.world.sea_level;
         let wet = self.deposits.iter().filter(|d| d.owner.is_none() && sim.world.height_at(d.pos.x, d.pos.z) < sea).count();
-        let want_boats = if wet >= 3 { 1 + (wet >= 8 && self.difficulty != Difficulty::Easy) as usize + (wet >= 20 && s.minutes >= 6) as usize } else { 0 };
+        let want_boats = if wet >= 1 { 1 + (wet >= 8 && self.difficulty != Difficulty::Easy) as usize + (wet >= 20 && s.minutes >= 6) as usize } else { 0 };
         // Battle handling keeps one at sea to mend the fleet.
         let warships = s.army.iter().filter(|u| self.info[u.type_id].kind == Locomotion::Naval).count();
         let want_boats = want_boats.max((self.p.micro && warships >= 3) as usize);
-        let mut boats = s.own.iter().filter(|u| self.info[u.type_id].kind == Locomotion::Naval && self.info[u.type_id].role == Role::Builder).count();
+        let mut cons = s.own.iter().filter(|u| self.info[u.type_id].kind == Locomotion::Naval && self.info[u.type_id].role == Role::Builder && self.info[u.type_id].tech < 2).count();
+        let mut boats = s.own.iter().filter(|u| self.info[u.type_id].kind == Locomotion::Naval && self.info[u.type_id].role == Role::Builder && self.info[u.type_id].tech >= 2).count();
         let rally = self.rally;
         let me = self.player;
         // Combat units, finished or in production.
@@ -1979,6 +2120,7 @@ impl SkirmishAi {
             })
             .flatten()
             .collect();
+        let stalled = self.ta42ai_stalled(s);
         for f in &s.factories {
             // A second unit waits behind the one under way: the factory goes straight on to
             // it instead of closing up and opening again, and its helpers never stand idle.
@@ -1999,7 +2141,7 @@ impl SkirmishAi {
             // the simulation takes what floats with no depth it keeps to for a ship: its Croc, Seal
             // and Gimp, from the advanced vehicle plants and Core's advanced kbot lab.)
             let ships = self.launches_ships(sim, f.type_id);
-            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o) && (ships || self.info[o].kind != Locomotion::Naval)).collect();
+            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o) && self.build_allowed(s, o) && (ships || self.info[o].kind != Locomotion::Naval)).collect();
             // Constructors: the fastest worker that builds extractors and power.
             let builder = |tech: u8| {
                 opts.iter()
@@ -2012,8 +2154,18 @@ impl SkirmishAi {
             };
             let air = fi.kind == Locomotion::Air;
             if fi.kind == Locomotion::Naval {
-                if boats < want_boats && (boats == 0 || fleet >= 2) {
-                    let boat = opts.iter().copied().filter(|&o| self.info[o].role == Role::Builder && self.info[o].kind == Locomotion::Naval).max_by_key(|&o| ((self.info[o].worker * self.info[o].speed).0, Reverse(o)));
+                // The construction ship first: it is what puts up the navy's advanced yard.
+                if cons < 1 && enemies_left {
+                    let ship = opts.iter().copied().filter(|&o| self.info[o].role == Role::Builder && self.info[o].kind == Locomotion::Naval && self.info[o].tech < 2).max_by_key(|&o| ((self.info[o].worker * self.info[o].speed).0, Reverse(o)));
+                    if let Some(t) = ship {
+                        cons += 1;
+                        out.push(Command::Produce { player: me, factory: f.id, type_id: t, count: 1 });
+                        continue;
+                    }
+                }
+                // Then the advanced construction subs for the underwater economy.
+                if boats < want_boats && (boats + cons == 0 || fleet >= 2) {
+                    let boat = opts.iter().copied().filter(|&o| self.info[o].role == Role::Builder && self.info[o].kind == Locomotion::Naval && self.info[o].tech >= 2).max_by_key(|&o| ((self.info[o].worker * self.info[o].speed).0, Reverse(o)));
                     if let Some(t) = boat {
                         boats += 1;
                         out.push(Command::Produce { player: me, factory: f.id, type_id: t, count: 1 });
@@ -2022,6 +2174,9 @@ impl SkirmishAi {
                 }
                 // Shipyards turn out warships (as many as the fleet may have).
                 if fleet >= fleet_cap || army >= self.p.army_cap || !enemies_left {
+                    continue;
+                }
+                if stalled {
                     continue;
                 }
                 let Some(t) = self.priority_build(sim, &opts).or_else(|| self.pick_combat(sim, s, f.type_id, &opts)) else { continue };
@@ -2098,7 +2253,7 @@ impl SkirmishAi {
                 want_scout = choice.is_none();
             }
             // Mopping up: bombers finish the last buildings sooner than more lifts would.
-            if choice.is_none() && air && planes < 3 && self.mopping_up(s) {
+            if choice.is_none() && air && planes < 3 && self.mopping_up(s) && !stalled {
                 choice = self.pick_combat(sim, s, f.type_id, &opts);
                 planes += choice.is_some() as usize;
             }
@@ -2131,7 +2286,7 @@ impl SkirmishAi {
                 if !air && fi.kind != Locomotion::Naval && fi.tech < top_ground && s.adv_factory_done && self.rng.range_i32(0, 99) < self.top_tier_share(s) as i32 {
                     continue;
                 }
-                choice = self.priority_build(sim, &opts).or_else(|| self.pick_combat(sim, s, f.type_id, &opts));
+                choice = self.priority_build(sim, &opts).or_else(|| if stalled { None } else { self.pick_combat(sim, s, f.type_id, &opts) });
                 if fi.experimental_factory && choice.is_none() && s.now % MINUTE < THINK_TICKS {
                     log::debug!("{} min: P{me}'s {} builds nothing (reaches {}, army {}, income {})", s.minutes, sim.unit_type(f).name, self.factory_reaches(sim, f.type_id), s.army.len(), s.m_inc.to_int());
                 }
@@ -2250,7 +2405,7 @@ impl SkirmishAi {
         if self.difficulty == Difficulty::Easy {
             return 1;
         }
-        let more = ((s.m_inc.to_int() - 15).max(0) / 15) as usize + (self.persona == Persona::Tech) as usize;
+        let more = ((s.m_inc.to_int() - 15).max(0) / 15) as usize + (self.persona.base() == Persona::Tech) as usize;
         (1 + more).min(self.p.max_factories)
     }
 
@@ -2289,7 +2444,7 @@ impl SkirmishAi {
             return 1;
         }
         let more = ((s.m_inc.to_int() - 25).max(0) / 25) as usize;
-        1 + more.min(2 + (self.persona == Persona::Tech) as usize)
+        1 + more.min(2 + (self.persona.base() == Persona::Tech) as usize)
     }
 
     /// Of what a factory offers, what a mission tells us to build first (`BuildPriority`: "of
@@ -2310,7 +2465,17 @@ impl SkirmishAi {
     pub(crate) fn pick_combat(&mut self, sim: &Sim, s: &Survey, factory: usize, opts: &[usize]) -> Option<usize> {
         let air = self.info[factory].kind == Locomotion::Air;
         let naval = self.info[factory].kind == Locomotion::Naval;
-        if !air && !self.factory_reaches(sim, factory) && s.army.len() >= 12 {
+        let ta42ai_enemy = if self.ta42ai.ta42ai { self.ta42ai_threat_mix() } else { [0i64; threat::CLASSES] };
+        // The navy is dead-ended: no more warships (the yards idle, the metal turns to the army
+        // and to units that cross the water).
+        if naval && self.navy_dead_end {
+            return None;
+        }
+        // (At sea the war is the navy's: a shipyard that cannot reach a submerged base is not
+        // stranded, it is at work. The island guard below is for factories whose units can never
+        // leave their island, not for hulls the whole sea belongs to.)
+        let at_sea = naval && !s.factory_types.iter().any(|&f| self.info[f].kind == Locomotion::Ground && self.factory_reaches(sim, f));
+        if !air && !at_sea && !self.factory_reaches(sim, factory) && s.army.len() >= 12 {
             // An island: a home guard is all these units can do, unless transports carry
             // them across (as many as they can keep up with).
             let stranded = s.army.iter().filter(|u| self.stranded(u)).count();
@@ -2335,7 +2500,10 @@ impl SkirmishAi {
                 let i = &self.info[o];
                 // (In an island war, bombers above all: the Commander is their target.)
                 let bomber_weight = if i.bomber { if self.p.air_doctrine && self.island { 4 } else { 2 } } else { 1 };
-                (if self.p.efficient && matches!(i.kind, Locomotion::Ground | Locomotion::Hover) { i.efficiency } else { i.value * bomber_weight }, o)
+                let base = if self.p.efficient && matches!(i.kind, Locomotion::Ground | Locomotion::Hover) { i.efficiency } else { i.value * bomber_weight };
+                let score = self.ta42ai.unit_score(base, i);
+                let score = if self.ta42ai.ta42ai { self.ta42ai_counter_score(score, i, &ta42ai_enemy) } else { score };
+                (score, o)
             })
             .collect();
         // Experimentals only within the level's number of them, from its minute on an economy that

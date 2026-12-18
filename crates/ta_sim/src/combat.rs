@@ -1582,6 +1582,34 @@ impl Sim {
         true
     }
 
+    /// Whether any weapon this unit can fire has a clear shot at `target` from its current
+    /// position. The AI uses this before keeping or handing out an ordered attack: an ordered
+    /// target is fired on by the simulation regardless of terrain, so without this an AI can
+    /// leave two forces shooting into a ridge forever.
+    pub fn line_of_fire_clear_to(&self, id: UnitId, target: Target) -> bool {
+        let Some(u) = self.unit(id) else { return false };
+        let t = self.types.get(u.type_id);
+        let flying = match target {
+            Target::Unit(tid) => self.unit(tid).is_some_and(|tu| self.airborne(tu)),
+            _ => false,
+        };
+        let from = u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO);
+        for slot in 0..MAX_WEAPONS {
+            let Some(wid) = u.weapon_slots(t)[slot] else { continue };
+            let w = self.weapon_types.get(wid);
+            if !(if flying { w.hits_air } else { w.hits_ground }) || !self.weapon_can_fire_from(u, w) {
+                continue;
+            }
+            let Some(tp) = self.weapon_target_point(w, target) else { continue };
+            let to = tp - from;
+            let Some(pitch) = self.launch_pitch(w, to) else { continue };
+            if self.line_of_fire_clear(from, tp, w, pitch) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Whether a shot of `w` at `target` is clear of the shooter's side ([`Sim::friend_in_the_way`]),
     /// looked at again every [`FRIEND_CHECK_TICKS`].
     #[allow(clippy::too_many_arguments)]

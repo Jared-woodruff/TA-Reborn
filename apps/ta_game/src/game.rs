@@ -989,6 +989,23 @@ impl Game {
         }
         // (A scenario's enemies nobody plays have no computer player: their units follow
         // their orders.)
+        let wants_profile = setup.players.iter().any(|slot| matches!(slot.controller, Controller::Ai(_, persona, _) if persona.is_ta42ai()));
+        let profile_name = schema.ai_profile.trim().to_ascii_lowercase();
+        let profile = if wants_profile && !profile_name.is_empty() {
+            match vfs.read_opt(&format!("ai/{profile_name}.txt")).map(String::from_utf8) {
+                Some(Ok(text)) => Some(ta_data::ai_profile::AiProfile::parse(&text)),
+                _ => {
+                    log::warn!("AI profile '{}' not readable (ai/{profile_name}.txt): TA42AI keeps its built-in limits", schema.ai_profile);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let profile_units = ta_data::ai_profile::ProfileUnits {
+            names: sim.types.types.iter().map(|t| t.def.name.as_str()).collect(),
+            categories: sim.types.types.iter().map(|t| t.def.category.as_str()).collect(),
+        };
         let ais = setup
             .players
             .iter()
@@ -999,6 +1016,13 @@ impl Game {
                 // machine, and again when the game is loaded.)
                 Controller::Ai(d, persona, _) => {
                     let mut ai = ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona);
+                    if let Some(profile) = &profile && ai.persona.is_ta42ai() {
+                        ai.apply_profile_limits(&profile.tables(d.ai_profile_difficulty(), &profile_units));
+                    }
+                    // (A sea-centric map: the navy is the war there.)
+                    if ta_data::ai_profile::is_sea(&profile_name) {
+                        ai.set_navy_map(true);
+                    }
                     // (A Conquest battle's enemies hear of our aircraft a little before they come.)
                     if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me)) {
                         ai.expect_aircraft(tick);
@@ -1666,7 +1690,54 @@ impl Game {
     /// and AI orders otherwise. The complete stream is recorded for replays and saves.
     fn tick_orders(&mut self, live: Vec<Command>) -> Vec<Command> {
         let tick = self.sim.tick + 1;
-        let ai_orders = self.ais.iter_mut().flat_map(|ai| ai.think(&self.sim));
+        let mut ai_orders: Vec<(u8, Vec<Command>)> = Vec::new();
+        // The base AI keeps its original sequential, staggered schedule.
+        {
+            let sim = &self.sim;
+            for ai in &mut self.ais {
+                if !ai.is_ta42ai() {
+                    let commands = ai.think(sim);
+                    if !commands.is_empty() {
+                        ai_orders.push((ai.player, commands));
+                    }
+                }
+            }
+        }
+        // TA42AI think together every THINK_TICKS, each in its own scoped thread. The results
+        // are put back in player order so the command stream stays deterministic.
+        if self.sim.tick.is_multiple_of(ta_ai::THINK_TICKS) {
+            let sim = &self.sim;
+            let ais = &mut self.ais;
+            let threaded = std::env::var("TA42AI_THREADS").map_or(true, |v| v != "0");
+            if threaded {
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::new();
+                    for ai in ais.iter_mut() {
+                        if ai.is_ta42ai() {
+                            let player = ai.player;
+                            handles.push((player, scope.spawn(|| ai.think_now(sim))));
+                        }
+                    }
+                    for (player, handle) in handles {
+                        let commands = handle.join().expect("TA42AI think thread");
+                        if !commands.is_empty() {
+                            ai_orders.push((player, commands));
+                        }
+                    }
+                });
+            } else {
+                for ai in ais.iter_mut() {
+                    if ai.is_ta42ai() {
+                        let commands = ai.think_now(sim);
+                        if !commands.is_empty() {
+                            ai_orders.push((ai.player, commands));
+                        }
+                    }
+                }
+            }
+        }
+        ai_orders.sort_by_key(|(player, _)| *player);
+        let ai_orders = ai_orders.into_iter().flat_map(|(_, commands)| commands);
         let commands = commands_for_tick(self.playback.as_mut(), tick, live, ai_orders);
         self.hear_answers();
         if self.record.append(tick, &commands) {
@@ -3566,8 +3637,9 @@ impl Game {
         self.post_chat(crate::chat::ChatLine::said(from, ta_ui::i18n::t("Signal me with Alt+drag on the map: I act on attack, defend, metal and energy.").to_string(), Some(a)));
     }
 
-    /// What our computer allies answered: a chat line from each, to the one who asked (all of
-    /// them, to someone watching).
+    /// What our computer allies answered: in a networked game the host broadcasts each answer
+    /// as team chat from the AI (clients take their copy from the host); in single-player the
+    /// allied answers are shown locally.
     fn hear_answers(&mut self) {
         self.greet_allies();
         if self.playback.is_some() {
@@ -3577,11 +3649,32 @@ impl Game {
             return;
         }
         let mut lines = Vec::new();
-        for ai in &mut self.ais {
-            for answer in ai.take_answers() {
-                if self.spectator || crate::signals::answer_to(answer) == self.local_player {
-                    lines.push((ai.player, crate::signals::answer_text(answer)));
+        let networked = self.net.is_some();
+        let host = self.net.as_ref().is_some_and(|n| n.is_host());
+        let answers: Vec<(u8, ta_ai::Answer)> = self
+            .ais
+            .iter_mut()
+            .flat_map(|ai| {
+                let player = ai.player;
+                ai.take_answers().into_iter().map(move |answer| (player, answer))
+            })
+            .collect();
+        for (player, answer) in answers {
+            let text = crate::signals::answer_text(answer);
+            if networked {
+                // Team chat, from the computer ally: the host owns the AI and broadcasts
+                // it to that side's players and spectators. Clients take their copy from
+                // the host, not from their own deterministic AI.
+                if host {
+                    let from = self.player_label(player);
+                    if let Some(net) = self.net.as_mut() {
+                        net.send_team_chat_as(player, &from, &text);
+                    }
                 }
+                continue;
+            }
+            if self.spectator || self.sim.allied(player, self.local_player) {
+                lines.push((player, text));
             }
         }
         for (player, text) in lines {
