@@ -211,8 +211,12 @@ impl SkirmishAi {
         // map — looks an eighth of the map's diagonal, enough for starts that lie some eighty-odd
         // cells from the sea, the ring search widening out to the water; the others look but a
         // little around home.
+        // (Small maps need at least 72 cells: Four-Corners' deep water (MinWaterDepth=30)
+        // is 55-58 cells from its starts, while the old 56 minimum missed it. Large maps
+        // keep the eighth-of-the-diagonal radius. This runs only in the once-a-minute
+        // planner, not in the blocked-site fallback that meets every builder every think.)
         let (w, h) = (sim.world.width as i64, sim.world.height as i64);
-        let radius = if self.p.naval_first || self.navy_map { 56.max(((w * w + h * h).isqrt() / 8) as i32) } else { 56 };
+        let radius = if self.p.naval_first || self.navy_map { 72.max(((w * w + h * h).isqrt() / 8) as i32) } else { 56 };
         let Some(site) = self.find_site(sim, yard, self.base, radius, &|p| self.builder_reaches(sim, b, p, yard)) else {
             log::debug!("P{} found no {} site near home", self.player, sim.types.get(yard).name);
             return;
