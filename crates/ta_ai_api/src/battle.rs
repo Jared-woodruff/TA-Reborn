@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use ta_fixed::{Fx, FxVec3};
 
-use crate::catalogue::{ADJACENCY_AFFECTS, Catalogue, GameData, MAX_WEAPONS, UnitType, UnitTypes, WeaponType, WeaponTypes};
+use crate::catalogue::{ADJACENCY_AFFECTS, Catalogue, GameData, MAX_WEAPONS, MapKeys, UnitType, UnitTypes, WeaponType, WeaponTypes};
 use crate::vision::Vision;
 use crate::world::World;
 use crate::{BuildJob, CategorySet, Feature, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
@@ -331,6 +331,51 @@ pub trait Queries {
     /// interceptor. An attack order is fired at whatever the ground, as in TA: this asks first.
     /// Only a unit its side sees, or a place, may be asked after: anything else is answered false.
     fn clear_shot(&self, unit: UnitId, target: Target) -> bool;
+
+    // A module's sandbox (a computer player made as a mod): the game's own computer players run
+    // without it, and are answered none.
+    /// What is left of the allowances of the call under way (the module's think, or its start).
+    fn allowance(&self) -> Option<Allowance> {
+        None
+    }
+
+    /// Every file under `ai/` of the battle's content, by path (`ai/default.txt`: in lower case),
+    /// in order.
+    fn ai_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A file under `ai/` of the battle's content, whole (`path` as [`Queries::ai_files`] gives
+    /// it, its case ignored).
+    fn read_ai_file(&self, _path: &str) -> Result<Vec<u8>, FileError> {
+        Err(FileError::Missing)
+    }
+}
+
+/// Why a file under `ai/` was not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileError {
+    /// No file there.
+    Missing,
+    /// Not a path under `ai/`: outside it, or with an empty, `.` or `..` part.
+    Outside,
+    /// Larger than the game gives a module at once (16 MiB).
+    TooLarge,
+}
+
+/// What is left of a module's allowances for the call under way (its think, or its start): past
+/// either, the game stops it. The same on every computer at the same point of the call, so a
+/// computer player may weigh what to do with it (a search put off to its next think, a nearer
+/// look).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Allowance {
+    /// The fuel the call may burn (about a WebAssembly instruction a unit), and what is left of it.
+    pub fuel: u64,
+    pub fuel_left: u64,
+    /// The game's own work the call may ask for ([`Queries`]' answers, in units of about a map
+    /// cell looked at), and what is left of it.
+    pub work: u64,
+    pub work_left: u64,
 }
 
 /// A battle on a computer player's turn: the names the simulation's `Sim` gives what the
@@ -344,6 +389,8 @@ pub struct Battle<'a> {
     pub types: &'a UnitTypes,
     pub weapon_types: &'a WeaponTypes,
     pub data: &'a GameData,
+    /// The map's own keys (its OTA's): its computer players' profile, its meteors...
+    pub map_keys: &'a MapKeys,
     pub world: World<'a>,
     pub vision: Vision<'a>,
     pub players: &'a [Player],
@@ -370,6 +417,7 @@ impl<'a> Battle<'a> {
             types: &catalogue.types,
             weapon_types: &catalogue.weapon_types,
             data: &catalogue.data,
+            map_keys: &catalogue.map_keys,
             world: World::new(snapshot.map, queries),
             vision: Vision::new(queries),
             players: &snapshot.players,
@@ -415,6 +463,27 @@ impl<'a> Battle<'a> {
 
     pub fn tidal_strength(&self) -> Fx {
         self.tidal_strength
+    }
+
+    /// What is left of the allowances of the call under way, a module's: none for the game's own
+    /// computer players, which run without them.
+    pub fn allowance(&self) -> Option<Allowance> {
+        self.queries.allowance()
+    }
+
+    /// Every file under `ai/` of the battle's content (the game's install, TA Reborn's own files,
+    /// the mods turned on, as the game reads every file), by path (`ai/default.txt`: in lower
+    /// case), in order: the same on every computer of the battle. A module's: none for the game's
+    /// own computer players.
+    pub fn ai_files(&self) -> Vec<String> {
+        self.queries.ai_files()
+    }
+
+    /// A file under `ai/` of the battle's content, whole: TA's computer players' profiles (the one
+    /// the map names: [`MapKeys::ai_profile_file`]), a mod's own tables. A module's: none for the
+    /// game's own computer players.
+    pub fn read_ai_file(&self, path: &str) -> Result<Vec<u8>, FileError> {
+        self.queries.read_ai_file(path)
     }
 
     pub fn is_enemy(&self, a: u8, b: u8) -> bool {

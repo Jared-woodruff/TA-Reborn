@@ -117,6 +117,11 @@ pub const CELLS: u32 = 128;
 /// A battle on a made-up map (rolling ground, deposits, rocks and trees) for `players` (2 or 4),
 /// each with its Commander at its start.
 pub fn synthetic(players: u8, seed: u64) -> Sim {
+    synthetic_on(players, seed, &MapInfo::default())
+}
+
+/// The same, the map's OTA saying `info`.
+pub fn synthetic_on(players: u8, seed: u64, info: &MapInfo) -> Sim {
     let (data, types) = data().clone();
     let n = (CELLS * CELLS) as usize;
     let mut heights = vec![0u8; n];
@@ -166,7 +171,7 @@ pub fn synthetic(players: u8, seed: u64) -> Sim {
         .enumerate()
         .map(|(i, &(x, z))| PlayerSetup { side: "ARM".into(), color: i as u8, start: FxVec3::from_ints(x * 16, 0, z * 16), metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: true })
         .collect();
-    let mut sim = Sim::new(types.clone(), data, &map, &MapInfo::default(), 0, &setups, seed);
+    let mut sim = Sim::new(types.clone(), data, &map, info, 0, &setups, seed);
     sim.unit_limit = 1500;
     sim.start_spots = setups.iter().map(|p| p.start).collect();
     let commander = types.id("COMMANDER").unwrap();

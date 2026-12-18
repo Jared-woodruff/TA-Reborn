@@ -11,9 +11,10 @@
 //! played), and the battle's copies (its highlights, the benchmark's) go on without the module.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ta_ai::{Difficulty, Persona, SkirmishAi};
-use ta_ai_host::{Computer, Engine};
+use ta_ai_host::{AiFiles, Computer, Engine};
 use ta_sim::Sim;
 
 /// The switch as set.
@@ -43,7 +44,7 @@ impl ModuleSwitch {
 
     /// Player `player`'s computer player (the slot's difficulty and persona): the module, when
     /// the switch names the player, else the game's own.
-    pub(super) fn computer(switch: Option<&ModuleSwitch>, player: u8, sim: &Sim, difficulty: Difficulty, persona: Persona) -> Computer {
+    pub(super) fn computer(switch: Option<&ModuleSwitch>, player: u8, sim: &Sim, files: &Arc<AiFiles>, difficulty: Difficulty, persona: Persona) -> Computer {
         let Some(switch) = switch.filter(|s| s.players.as_ref().is_none_or(|p| p.contains(&player))) else {
             return Computer::BuiltIn(SkirmishAi::with_persona(player, sim, difficulty, persona));
         };
@@ -55,7 +56,7 @@ impl ModuleSwitch {
         }
         let engine = Engine::shared();
         let t0 = std::time::Instant::now();
-        let (computer, failure) = Computer::module(engine, &switch.bytes, player, &options, sim);
+        let (computer, failure) = Computer::module(engine, &switch.bytes, player, &options, files, sim);
         if failure.is_none() {
             log::info!("player {player}'s computer player: {} ({:?}, {options:?}), started in {:.0} ms", switch.path.display(), engine.backend(), t0.elapsed().as_secs_f64() * 1000.0);
         }

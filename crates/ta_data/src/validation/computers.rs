@@ -21,7 +21,7 @@ pub const CONTRACT: &str = "ta-reborn:computer-player";
 pub const CONTRACT_VERSION: &str = "1.0.0";
 /// The contract's interfaces a computer player may import (none it does not use), and the
 /// functions it exports.
-pub const INTERFACES: [&str; 4] = ["battle", "queries", "log", "types"];
+pub const INTERFACES: [&str; 6] = ["battle", "queries", "allowances", "files", "log", "types"];
 pub const EXPORTS: [&str; 2] = ["init", "think"];
 /// The longest name a battle's seat carries, in bytes (`ta_net::MOD_AI_TEXT_MAX`): a longer one is
 /// cut there.
@@ -242,9 +242,21 @@ pub fn check(report: &mut Report, manifest: &ModManifest, layer: &str, vfs: &Vfs
         code: "engine.computer_players".into(), support: Support::Played, message: words.english(), words,
         how: en("Offered for the computer seats of skirmishes and multiplayer battles, after TA Reborn's own, each in its sandbox: it sees what its side sees, as TA Reborn's do. One that stops is replaced by TA Reborn's own, on every computer alike.").into(),
     };
-    // (Before TA's own computer players' files, the one of them the game does not use.)
+    // (Before its files under ai/ beside the modules.)
     let at = report.engine.iter().position(|e| e.code == "engine.ai_profiles").unwrap_or(report.engine.len());
     report.engine.insert(at, told);
+    // (Those files are its computer players' to read, as they ask for them: no files of TA's own
+    // computer players the game leaves unused.)
+    if let Some(at) = report.engine.iter().position(|e| e.code == "engine.ai_profiles") {
+        let files = vfs.list("ai", None, true).into_iter().filter(|p| !p.ends_with(".wasm") && vfs.origin(p).is_some_and(|o| o.layer == layer)).count();
+        if files > 0 {
+            let words = enf("Files its computer players may read (ai/): {n}.", [("n", Fill::number(files))]);
+            report.engine[at] = EngineUse {
+                code: "engine.ai_files".into(), support: Support::Played, message: words.english(), words,
+                how: en("Its computer players read them as they ask for them, as other mods' computer players may: the same files on every computer of a battle. TA Reborn's own computer players do not use them.").into(),
+            };
+        }
+    }
     report.sort();
 }
 

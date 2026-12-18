@@ -189,6 +189,7 @@ pub mod to_api {
             types: api::UnitTypes { types: v.unit_types.into_iter().map(unit_type).collect() },
             weapon_types: api::WeaponTypes { types: v.weapon_types.into_iter().map(weapon_type).collect() },
             data: api::GameData { features: v.feature_defs.into_iter().map(feature_def).collect() },
+            map_keys: api::MapKeys { header: v.map_keys.header, schema: v.map_keys.schema },
         }
     }
 
@@ -716,6 +717,7 @@ pub mod to_wit {
             unit_types: v.types.types.iter().map(unit_type).collect(),
             weapon_types: v.weapon_types.types.iter().map(weapon_type).collect(),
             feature_defs: v.data.features.iter().map(feature_def).collect(),
+            map_keys: wit::MapKeys { header: v.map_keys.header.clone(), schema: v.map_keys.schema.clone() },
         }
     }
 

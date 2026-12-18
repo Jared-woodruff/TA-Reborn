@@ -33,7 +33,7 @@ const _: () = assert!(ta_ai_api::ADJACENCY_AFFECTS == ta_sim::unit::ADJACENCY_AF
 pub struct Window {
     /// The simulation's tables the catalogue was made from (held, so a table put in their place is
     /// never taken for them: a test's types changed, say).
-    made_from: Option<(Arc<ta_sim::UnitTypes>, Arc<ta_sim::WeaponTypes>, Arc<ta_data::GameData>)>,
+    made_from: Option<(Arc<ta_sim::UnitTypes>, Arc<ta_sim::WeaponTypes>, Arc<ta_data::GameData>, Arc<ta_ai_api::MapKeys>)>,
     catalogue: Arc<Catalogue>,
     snapshot: Snapshot,
 }
@@ -49,10 +49,14 @@ impl Window {
     /// Takes the battle as `sim` has it now, as player `eyes` sees it (none: the whole battle, for
     /// a test's look inside); the catalogue made again if its tables are others.
     pub fn take(&mut self, sim: &Sim, eyes: Option<u8>) {
-        let fresh = self.made_from.as_ref().is_some_and(|(t, w, d)| Arc::ptr_eq(t, &sim.types) && Arc::ptr_eq(w, &sim.weapon_types) && Arc::ptr_eq(d, &sim.data));
+        let fresh = self.made_from.as_ref().is_some_and(|(t, w, d, k)| {
+            Arc::ptr_eq(t, &sim.types) && Arc::ptr_eq(w, &sim.weapon_types) && Arc::ptr_eq(d, &sim.data) && Arc::ptr_eq(k, &sim.map_keys)
+        });
         if !fresh {
-            self.catalogue = Arc::new(catalogue(&sim.types, &sim.weapon_types, &sim.data));
-            self.made_from = Some((sim.types.clone(), sim.weapon_types.clone(), sim.data.clone()));
+            let mut made = catalogue(&sim.types, &sim.weapon_types, &sim.data);
+            made.map_keys = (*sim.map_keys).clone();
+            self.catalogue = Arc::new(made);
+            self.made_from = Some((sim.types.clone(), sim.weapon_types.clone(), sim.data.clone(), sim.map_keys.clone()));
         }
         take_snapshot(&mut self.snapshot, sim, eyes);
     }
@@ -232,6 +236,7 @@ fn catalogue(types: &ta_sim::UnitTypes, weapon_types: &ta_sim::WeaponTypes, data
         types: UnitTypes { types: types.types.iter().map(|t| unit_type(t, types, data)).collect() },
         weapon_types: WeaponTypes { types: weapon_types.types.iter().map(weapon_type).collect() },
         data: GameData { features: data.features.iter().map(feature_def).collect() },
+        map_keys: Default::default(),
     }
 }
 

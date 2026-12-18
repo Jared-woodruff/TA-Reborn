@@ -464,6 +464,17 @@ interface types {
         unit-types: list<unit-type>,
         weapon-types: list<weapon-type>,
         feature-defs: list<feature-def>,
+        map-keys: map-keys,
+    }
+
+    /// The map's own keys for the battle, as its file (`maps/<name>.ota`) writes them, each key in
+    /// lower case: its header's (`[GlobalHeader]`: `planet`, `tidalstrength`...) and those of the
+    /// schema the battle is played by (`[Schema 0]` in a skirmish and a multiplayer battle:
+    /// `aiprofile`, `computermetal`, `meteorweapon`...), in the file's order, their subsections
+    /// (the start positions, a mission's units) left out. Every player has the same map.
+    record map-keys {
+        header: list<tuple<string, string>>,
+        schema: list<tuple<string, string>>,
     }
 
     // A turn: what changes in a battle.

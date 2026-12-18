@@ -27,6 +27,10 @@ pub struct MapSchema {
     pub start_positions: Vec<(u32, f32, f32)>,
     /// Extra units/features placed by the schema (missions).
     pub placed: Vec<PlacedObject>,
+    /// Every key of the schema's own and its value, as written, in the file's order (its
+    /// subsections left out): what the computer players made as mods are told of it
+    /// (`ta_ai_api::MapKeys`).
+    pub keys: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,6 +67,10 @@ pub struct MapInfo {
     /// (`reborntime`, `rebornweather`, `rebornworld`).
     pub atmosphere: Atmosphere,
     pub schemas: Vec<MapSchema>,
+    /// Every key of the `[GlobalHeader]`'s own and its value, as written, in the file's order (its
+    /// schemas left out): what the computer players made as mods are told of the map
+    /// (`ta_ai_api::MapKeys`).
+    pub keys: Vec<(String, String)>,
 }
 
 /// The keys of a map's [`Atmosphere`] in its OTA's `[GlobalHeader]` (TA Reborn's own: TA ignores
@@ -336,6 +344,7 @@ impl MapInfo {
             supcom_source: Some(st("supcommap")).filter(|source| !source.is_empty()),
             atmosphere: Atmosphere::read(h).0,
             schemas,
+            keys: h.entries.clone(),
         }
     }
 
@@ -405,6 +414,7 @@ fn parse_schema(s: &TdfSection) -> MapSchema {
         meteor_density: f("MeteorDensity", 0.0),
         meteor_duration: f("MeteorDuration", 0.0),
         meteor_interval: f("MeteorInterval", 0.0),
+        keys: s.entries.clone(),
         ..Default::default()
     };
     for group in ["specials", "units", "features"] {

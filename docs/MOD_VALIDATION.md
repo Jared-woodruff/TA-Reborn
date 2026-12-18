@@ -157,7 +157,8 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
 | `engine.presets` | Mutator presets of its own (`mutators/*.toml`), by their names | Played: on the MUTATORS tab of a skirmish and of the lobby, after TA Reborn's own, under the mod's name |
 | `engine.computer_players` | Computer players of its own (`[[computer_player]]` in its `mod.toml`), by their names | Played: offered for the computer seats of skirmishes and multiplayer battles, after TA Reborn's own, each in its sandbox, seeing what its side sees; one that stops is replaced by TA Reborn's own, on every computer alike |
-| `engine.ai_profiles` | Files for TA's own computer players (`ai/`; not a computer player's module, `ai/*.wasm`) | Not used: TA Reborn's computer players are its own |
+| `engine.ai_profiles` | Files for TA's own computer players (`ai/`; not a computer player's module, `ai/*.wasm`), in a mod without computer players of its own | Not used by TA Reborn's own computer players; computer players made as mods may read them |
+| `engine.ai_files` | Files under `ai/` beside the modules of the mod's own computer players | Played: its computer players read them as they ask for them, as other mods' may; the same on every computer of a battle |
 | `engine.programs` | Programs and engine patches (a patched `TotalA.exe`, DLLs) | Not used: TA Reborn runs no program a mod brings |
 
 A script value TA Reborn does not answer is a finding of its own (`script.value`, below).

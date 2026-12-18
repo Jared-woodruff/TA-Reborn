@@ -58,7 +58,7 @@ mod convert {
 
 mod queries;
 
-use bindings::ta_reborn::computer_player::{battle as host_battle, log as host_log, types as wit};
+use bindings::ta_reborn::computer_player::{allowances as host_allowances, battle as host_battle, log as host_log, types as wit};
 use convert::to_api::Kept;
 
 /// The options chosen for a computer player (its mod's `[[computer_player.option]]`s), by id.
@@ -155,6 +155,48 @@ macro_rules! export_computer_player {
         type __TaRebornAiComputerPlayer = $crate::Glue<$player>;
         $crate::bindings::export_player!(__TaRebornAiComputerPlayer with_types_in $crate::bindings);
     };
+}
+
+// ---- The allowances ---------------------------------------------------------------------
+
+/// What is left of the allowances of the call under way (the think, or the start): the fuel it
+/// may still burn and the game's work it may still ask for. Past either, the game stops the module
+/// and its own computer player takes over; with what is left in hand, a computer player may put a
+/// search off to its next think, or look less far. The same on every computer at the same point
+/// of the call (fuel is counted alike by every engine). Also [`Battle::allowance`], for code that
+/// runs in the game's own computer players too (none there: they run without allowances).
+pub fn allowance() -> Allowance {
+    let a = host_allowances::left();
+    Allowance { fuel: a.fuel, fuel_left: a.fuel_left, work: a.work, work_left: a.work_left }
+}
+
+// ---- The files ---------------------------------------------------------------------------
+
+/// The files under `ai/` of the battle's content, read whole: the game's install, TA Reborn's own
+/// files and the mods turned on, as the game reads every file (of one several have, the last mod's
+/// in their order): TA's computer players' profiles (`ai/<profile>.txt`, the one the map names:
+/// [`MapKeys::ai_profile_file`]), your mod's own tables. The same on every computer of a battle.
+/// Charged against the call's allowance of the game's work: a call, and a unit for every 16 bytes.
+/// Also [`Battle::ai_files`] and [`Battle::read_ai_file`], for code that runs in the game's own
+/// computer players too (no files there).
+pub mod files {
+    use crate::bindings::ta_reborn::computer_player::files as host;
+    pub use ta_ai_api::FileError;
+
+    /// Every file under `ai/`, by path (`ai/default.txt`: in lower case, `/` between folders), in
+    /// order.
+    pub fn paths() -> Vec<String> {
+        host::paths()
+    }
+
+    /// A file, whole: `path` as [`paths`] gives it (its case ignored, a `\` taken for `/`).
+    pub fn read(path: &str) -> Result<Vec<u8>, FileError> {
+        host::read(path).map_err(|e| match e {
+            host::ReadError::Missing => FileError::Missing,
+            host::ReadError::Outside => FileError::Outside,
+            host::ReadError::TooLarge => FileError::TooLarge,
+        })
+    }
 }
 
 // ---- The log ----------------------------------------------------------------------------

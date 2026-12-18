@@ -995,6 +995,7 @@ impl Game {
         // (A scenario's enemies nobody plays have no computer player: their units follow
         // their orders.)
         let modules = computers::ModuleSwitch::from_env();
+        let ai_files = crate::mod_ai::ai_files(&assets.vfs);
         let mut ai_unstarted = Vec::new();
         let ais = setup
             .players
@@ -1005,7 +1006,7 @@ impl Game {
                 // (A persona drawn at random is drawn from the game's seed: the same on every
                 // machine, and again when the game is loaded.)
                 Controller::Ai(d, persona, _) => {
-                    let mut ai = computers::ModuleSwitch::computer(modules.as_ref(), i as u8, &sim, *d, *persona);
+                    let mut ai = computers::ModuleSwitch::computer(modules.as_ref(), i as u8, &sim, &ai_files, *d, *persona);
                     // (A Conquest battle's enemies hear of our aircraft a little before they come.)
                     if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me))
                         && let Some(ai) = ai.built_in()
@@ -1017,7 +1018,7 @@ impl Game {
                 // (A mod's: its module, or TA Reborn's own in its place when it cannot start,
                 // the players told.)
                 Controller::ModAi(m) => {
-                    let (ai, started) = crate::mod_ai::start(assets, m, i as u8, &sim);
+                    let (ai, started) = crate::mod_ai::start(assets, m, i as u8, &ai_files, &sim);
                     if let Err(failure) = started {
                         ai_unstarted.push((i as u8, failure));
                     }
