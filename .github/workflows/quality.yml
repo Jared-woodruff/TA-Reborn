@@ -49,8 +49,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libasound2-dev libudev-dev pkg-config
 
+      # (With WebAssembly's target: the computer players' kit, sdk/, is built for it.)
       - name: Install the minimum supported Rust toolchain
-        run: rustup toolchain install 1.95.0 --profile minimal
+        run: rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
 
       - name: Cache Cargo downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -70,6 +71,12 @@ jobs:
       - name: Check the computer players without the simulation
         run: cargo +1.95.0 check -p ta_ai --no-default-features --locked
 
+      # The computer players' kit: its own workspace, its modules built for WebAssembly (the
+      # host's tests build them again, and play them).
+      - name: Build the computer players' kit
+        working-directory: sdk
+        run: cargo +1.95.0 build --release --locked
+
       - name: Test coverage checks
         run: python -m unittest discover -s tools/qa/tests -v
 
@@ -84,6 +91,9 @@ jobs:
       # The installed-game, GPU screenshot and AI soak checks in docs/ROADMAP.md remain
       # part of local release validation. Original game data must never be uploaded.
       - name: Run workspace tests without an original game installation
+        env:
+          # (ta_ai_host's tests fail, not skip, without the kit's modules.)
+          TA_AI_MODULES_REQUIRED: "1"
         run: cargo +1.95.0 test --workspace --locked -- --nocapture
 
       - name: Install optional coverage tools

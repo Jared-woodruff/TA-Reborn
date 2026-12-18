@@ -14,7 +14,7 @@ use crate::world::World;
 use crate::{BuildJob, CategorySet, Feature, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
 
 /// A unit (the simulation's `Unit`, the fields the computer players read).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Unit {
     /// The player driving it from the first-person view, if one is (it takes no orders meanwhile).
     pub direct_control: Option<u8>,
@@ -133,7 +133,7 @@ pub struct Adjacency {
 }
 
 /// A player (the simulation's `Player`, the fields the computer players read).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Player {
     pub index: u8,
     pub team: u8,
@@ -143,7 +143,7 @@ pub struct Player {
 }
 
 /// A player's stores and flows, per tick.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Economy {
     pub metal: Fx,
     pub energy: Fx,
@@ -212,7 +212,7 @@ pub struct MapFigures {
 /// What changes in a battle, taken for a computer player's turn: as its player sees it, through
 /// the fog of war (its own units and its allies', the enemy's in sight, contacts on radar), or the
 /// whole battle (a test's look inside).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub tick: u64,
     pub seed: u64,

@@ -57,6 +57,23 @@ fn the_wreckage_shutting_a_pass_is_found_not_the_dead_end_nearer_the_goal() {
     assert!(sim.way_blockers(&spec, from, to).is_empty(), "a gap opened: {:?}", sim.way_blockers(&spec, from, to));
 }
 
+/// Held to an allowance (a computer player made as a mod asking), the search gives the same answer
+/// and says what it took, or stops as soon as it would take more.
+#[test]
+fn a_way_search_held_to_an_allowance_answers_the_same_or_stops() {
+    let mut sim = pass();
+    let spec = sim.move_spec(sim.types.id("KBOT").unwrap());
+    for z in [5, 7, 9] {
+        sim.place_feature("WRECK", FxVec3::from_ints(31 * 16, 0, z * 16), 0).unwrap();
+    }
+    for (from, to) in [(cell(54, 43), cell(8, 43)), (cell(25, 42), cell(8, 43)), (cell(54, 43), cell(30, 30))] {
+        let (found, used) = sim.way_blockers_within(&spec, from, to, u64::MAX).unwrap();
+        assert_eq!(found, sim.way_blockers(&spec, from, to));
+        assert_eq!(sim.way_blockers_within(&spec, from, to, used), Some((found, used)), "within what it took");
+        assert_eq!(sim.way_blockers_within(&spec, from, to, used - 1), None, "short of it");
+    }
+}
+
 #[test]
 fn nothing_is_blamed_where_the_ground_itself_does_not_lead() {
     let mut sim = pass();

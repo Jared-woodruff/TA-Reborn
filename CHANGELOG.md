@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- A kit for writing computer players as mods (`sdk/`), with an example and the game's own computer
+  player to start from. The game runs them in a sandbox, in step on every computer, and its own
+  computer player takes over from one that fails; choosing them for a battle comes next.
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's

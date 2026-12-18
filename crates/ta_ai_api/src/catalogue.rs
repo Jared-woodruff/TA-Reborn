@@ -15,7 +15,7 @@ pub const STRATEGIC_CLASS: u32 = 1;
 pub const MAX_STOCKPILE: u32 = 10;
 
 /// The battle's unchanging tables.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
     pub types: UnitTypes,
     pub weapon_types: WeaponTypes,
@@ -23,7 +23,7 @@ pub struct Catalogue {
 }
 
 /// The unit types, by id.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnitTypes {
     pub types: Vec<UnitType>,
 }
@@ -49,7 +49,7 @@ impl UnitTypes {
 }
 
 /// A unit type (the simulation's `UnitType`, the fields the computer players read).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UnitType {
     pub id: usize,
     pub name: String,
@@ -187,7 +187,7 @@ pub fn slots_fit(slots: &[Slot], capacity: u32, classes: &[u32]) -> bool {
 
 /// A unit type's definition as its file gives it (`ta_data::UnitDef`, the fields the computer
 /// players read).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnitDef {
     pub is_commander: bool,
     pub can_reclaim: bool,
@@ -199,14 +199,14 @@ pub struct UnitDef {
 }
 
 /// An enhancement as its file gives it (`ta_data::EnhancementDef`: its id and the name players see).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct EnhancementDef {
     pub id: String,
     pub name: String,
 }
 
 /// One of a unit type's enhancements, compiled (the simulation's `Enhancement`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Enhancement {
     pub slot: u8,
     /// The one it needs installed first (an index of the type's), if any.
@@ -347,7 +347,7 @@ pub struct AdjacencyBonus {
 }
 
 /// The weapon types, by id.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeaponTypes {
     pub types: Vec<WeaponType>,
 }
@@ -359,7 +359,7 @@ impl WeaponTypes {
 }
 
 /// A weapon type (the simulation's `WeaponType`, the fields the computer players read).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WeaponType {
     pub id: usize,
     pub name: String,
@@ -404,7 +404,7 @@ impl WeaponType {
 }
 
 /// A weapon as its file gives it (`ta_data::WeaponDef`, the fields the computer players read).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeaponDef {
     pub name: String,
     pub stockpile: bool,
@@ -430,13 +430,13 @@ impl WeaponDef {
 }
 
 /// The game's data the computer players read besides the types: the map features' definitions.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GameData {
     pub features: Vec<FeatureDef>,
 }
 
 /// A map feature's definition (`ta_data::FeatureDef`, the fields the computer players read).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FeatureDef {
     pub name: String,
     pub footprint_x: u32,

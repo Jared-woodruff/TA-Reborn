@@ -1,0 +1,157 @@
+package ta-reborn:computer-player@1.0.0;
+
+/// The battle as the computer player's side sees it.
+interface battle {
+    // (Named so here: a function and a type may not share a name.)
+    use types.{catalogue as battle-catalogue, turn as battle-turn};
+
+    /// The battle's unchanging tables: unit types, weapon types, feature definitions. Large: ask
+    /// for them once, when the computer player starts.
+    catalogue: func() -> battle-catalogue;
+
+    /// The battle now, as the computer player's side sees it (its own units and its allies', the
+    /// enemy's in sight, those on radar or sonar alone as contacts), with the features changed
+    /// since it last asked.
+    turn: func() -> battle-turn;
+}
+
+/// What a computer player may ask of the battle beyond its turn: the ground, sight, the rules,
+/// building, units. Each is answered as the game's own computer players are answered: as its side
+/// may know (about units it neither has nor sees, as for no unit there; about another side's
+/// sight, nothing).
+///
+/// Every call is charged against the think's allowance of the game's own work (a call, the
+/// answer's length, the cells a search looks at); past it, the think fails. Ids past the
+/// catalogue's lists (unit types, weapon types, feature definitions, weapon slots) fail it too.
+/// Cells further than 8192 (2^13) off the map's corner either way, places further than as many
+/// cells of 16 pixels, and footprints wider, are taken at that distance: no map is so large.
+interface queries {
+    // (Three named so here: a function and a type may not share a name.)
+    use types.{
+        fx, vec3, cell, footprint, unit-id, unit-type-id, weapon-type-id, feature-def-id,
+        feature-index, region, move-spec, occupant as what-occupies, seen, category-set,
+        placement-error, self-job, enhancement-fit as fit, unit-flows as flows,
+    };
+
+    // The ground.
+
+    /// The connected region of `spec`'s movement class a footprint anchored at `anchor` stands in
+    /// (0: it cannot stand there).
+    component: func(spec: move-spec, anchor: cell) -> region;
+    /// Whether a unit of `spec` can stand anchored at `anchor` (`ignore`: a building's slot, left
+    /// out: its own, its factory's).
+    passable: func(spec: move-spec, anchor: cell, ignore: option<u32>) -> bool;
+    /// Whether a cell of `region` lies within `slack` cells of `anchor`.
+    region-within: func(spec: move-spec, region: region, anchor: cell, slack: s32) -> bool;
+    /// The anchor cell of `region` nearest `goal`, within `max-radius` cells.
+    nearest-in-component: func(spec: move-spec, region: region, goal: cell, max-radius: s32) -> option<cell>;
+    /// What occupies a cell.
+    occupant: func(cx: s32, cz: s32) -> what-occupies;
+    /// The building standing on a cell (its slot).
+    building-at: func(cx: s32, cz: s32) -> option<u32>;
+    /// The metal under a footprint (its top-left cell, its size).
+    metal-under: func(origin: cell, fp: footprint) -> s64;
+    /// Whether there is ore under a footprint.
+    ore-under: func(origin: cell, fp: footprint) -> bool;
+    /// The ground's height at a place.
+    height-at: func(x: fx, z: fx) -> fx;
+    /// The water's depth at a place (positive under water).
+    depth-at: func(x: fx, z: fx) -> fx;
+    /// The centre of a footprint anchored at a cell.
+    anchor-to-pos: func(anchor: cell, fp: footprint) -> vec3;
+    /// The features (by index) closing the way from `from` to `to` for units of `spec`.
+    way-blockers: func(spec: move-spec, %from: vec3, to: vec3) -> list<feature-index>;
+
+    // Players and what they see.
+
+    is-enemy: func(a: u8, b: u8) -> bool;
+    allied: func(a: u8, b: u8) -> bool;
+    /// The player whose vision `player` shares (its team's).
+    vision-slot: func(player: u8) -> u8;
+    /// The flags of a vision slot's coverage at a place (its own side's slot alone: others, 0).
+    flags-at: func(slot: u8, pos: vec3) -> u8;
+    /// How `player` sees a unit (its own side alone; another side's: hidden).
+    seen-by: func(unit: unit-id, player: u8) -> seen;
+    in-sight: func(player: u8, pos: vec3) -> bool;
+    explored: func(player: u8, pos: vec3) -> bool;
+    /// Where `player`'s enemies stand: the middle of their buildings (with `buildings`), else of
+    /// their units; a read past the fog of war, for one purpose: a mission without start spots
+    /// tells its computer players so where the enemy is, at the start.
+    enemy-centre: func(player: u8, buildings: bool) -> option<vec3>;
+
+    // The rules (a mission's, the mutators').
+
+    is-allowed: func(type-id: unit-type-id) -> bool;
+    ai-ignores: func(unit: unit-id) -> bool;
+    runs-mission-script: func(unit: unit-id) -> bool;
+    is-priority-target: func(unit: unit-id) -> bool;
+    /// The types a mission has `player` build first, in order.
+    build-priority: func(player: u8) -> list<unit-type-id>;
+    /// The `Category` tokens in `list`, as a set.
+    categories: func(%list: string) -> category-set;
+
+    // Building.
+
+    can-place: func(type-id: unit-type-id, pos: vec3) -> bool;
+    snap-to-grid: func(type-id: unit-type-id, pos: vec3) -> vec3;
+    /// Why a building of `type-id` may not stand at `pos`, were one of its side's units, `gone`,
+    /// not there.
+    placement-error-without: func(type-id: unit-type-id, pos: vec3, gone: unit-id) -> option<placement-error>;
+    /// What all of a feature definition gives when it is reclaimed: metal, energy.
+    reclaim-value: func(def: feature-def-id) -> tuple<fx, fx>;
+
+    // Units (of its side, or in its sight).
+
+    next-upgrade: func(unit: unit-id) -> option<unit-type-id>;
+    self-work-progress: func(unit: unit-id) -> option<tuple<self-job, fx>>;
+    room-to-become: func(unit: unit-id, to: unit-type-id) -> bool;
+    enhancement-fit: func(unit: unit-id, index: u16) -> fit;
+    /// What a building of type `giver` beside `receiver` would give it (seven shares, in
+    /// `adjacency-affect`'s order, and a bit for each it changes).
+    adjacency-bonus: func(giver: unit-type-id, receiver: unit-id) -> tuple<list<fx>, u8>;
+    can-toggle: func(unit: unit-id) -> bool;
+    unit-flows: func(unit: unit-id) -> flows;
+    stands-still: func(unit: unit-id) -> bool;
+    being-taken-apart: func(unit: unit-id) -> bool;
+    submerged: func(unit: unit-id) -> bool;
+    submerged-at: func(type-id: unit-type-id, pos: vec3) -> bool;
+    in-water: func(unit: unit-id) -> bool;
+    in-water-at: func(type-id: unit-type-id, pos: vec3) -> bool;
+    /// Whether weapon `weapon` in slot `slot` (0..8) of a unit of type `type-id` keeps to its own
+    /// targets on an attack order naming a unit of `target-type`, owned by `owner`.
+    keeps-to-own-targets: func(type-id: unit-type-id, slot: u32, weapon: weapon-type-id, target-type: unit-type-id, owner: u8) -> bool;
+}
+
+/// The game's log.
+interface log {
+    enum level {
+        error,
+        warn,
+        info,
+        debug,
+        trace,
+    }
+
+    /// Writes a line to the game's log, after the think (a think's first lines alone: the rest
+    /// are counted).
+    log: func(level: level, message: string);
+}
+
+/// A computer player: given the battle as its side sees it on its turn, it gives its orders.
+/// It runs in lockstep on every computer in the battle, so it must decide the same everywhere:
+/// nothing outside the battle reaches it (no clock, no files, no randomness but the battle's
+/// seed).
+world player {
+    import battle;
+    import queries;
+    import log;
+    use types.{setup, command};
+
+    /// Starts the computer player, before its first turn (the battle may be read). An error
+    /// leaves the battle to the game's own computer player.
+    export init: func(setup: setup) -> result<_, string>;
+
+    /// The computer player's orders on its turn (every half second of the battle), each for its
+    /// own player.
+    export think: func() -> list<command>;
+}

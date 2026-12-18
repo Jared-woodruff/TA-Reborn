@@ -28,6 +28,8 @@ crates/
                 `ta_ai_api::Battle`; its default feature `native` reads one from ta_sim's `Sim`
                 (`native.rs`: `SkirmishAi::think(&Sim)`, the duty officer's) and adds `soak`, a
                 battle of computer players and its measures (the soak test's, `ta-tools soak`'s)
+  ta_ai_host    computer players made as mods: WebAssembly components of `sdk/wit`'s contract
+                run by wasmtime in a sandbox, in lockstep, answered through ta_ai's own window
   ta_net        lockstep multiplayer: TCP transport, lobby protocol, tick bundles, desync checks
   ta_render     wgpu renderer (terrain, water, units, sprites, beams, lights, shadows, fog of war, HDR/bloom)
   ta_audio      audio engine (own mixer on cpal, symphonia MP3, spatial, music moods)
@@ -54,6 +56,10 @@ assets/reborn/  TA Reborn's own maps (`maps/*.tnt, *.ota`), grown by `ta-tools m
                 named. Mounted over the install and under the mods (`Vfs::mount_builtin`, found
                 beside the program or above a build folder, or `TA_REBORN_ASSETS`); the menu's
                 battle uses the first three
+sdk/            the computer players' kit (a Cargo workspace of its own, built for WebAssembly;
+                MIT OR Apache-2.0 but the starter kit, GPL): the contract (`wit/`), the kit's
+                crate (`ta-reborn-ai/`), an example, the game's own computer player as a starter
+                kit, `README.md`
 docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's banners and captures
                 (filmed from the game: `--screenshot` strips with `TA_CAPTURE_FPS`)
 README.md, CHANGELOG.md, LICENSE (GPL-3.0-or-later)
@@ -2335,6 +2341,96 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   64% of sea games and 42% of land games. `--test transports` checks that lifts carry
   units across (by air, and over three games by hovercraft or ship with air transports
   forbidden).
+
+## Computer players made as mods (`ta_ai_host`, `sdk/`)
+
+* A computer player a mod brings is a WebAssembly component of the contract
+  `ta-reborn:computer-player@1.0.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
+  once; `turn`, on its turns), `queries` (every question `ta_ai_api::Queries` asks, under the same
+  names) and `log`, and exports `init(setup)` (its player and options; it may refuse, with a
+  reason) and `think() -> list<command>`. The contract's types are `ta_ai_api`'s, field for field;
+  one file of conversions (`sdk/ta-reborn-ai/src/convert.rs`) serves both sides (the kit compiles
+  it over wit-bindgen's types, the host `include!`s it over wasmtime's), and `tests/convert.rs`
+  sends battles and every command there and back unchanged. A turn's units are sparse (the slots
+  in use and the slot count) and its features come whole once, then as they change (185 told in
+  ten minutes of the made-up battle). Commands name their player; the host refuses any other.
+* The kit (`sdk/`, MIT OR Apache-2.0, `sdk/README.md`): `ta-reborn-ai` builds a `ta_ai_api::Battle`
+  from the imports (the catalogue kept, the queries answered by the game) behind a
+  `ComputerPlayer` trait; `examples/simple`; `starter`, the game's own computer player (`ta_ai`
+  without `native`, GPL) as a module, its options the difficulty and persona.
+* The host (`ta_ai_host`): wasmtime 48 (the LTS release that builds with Rust 1.95), Cranelift by
+  default, Pulley (its interpreter) with `TA_AI_PULLEY=1` or where Cranelift cannot compile.
+  Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs
+  made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack at most
+  2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS; tests
+  run modules on threads of 32), its depth counted as below. `Engine` counts a component's frames
+  and compiles it once for the same bytes; `ModuleAi` is one player's instance, its
+  `Store` holding the `Host` the imports reach: on each turn (`SkirmishAi::turn`'s, as the
+  game's own) it takes the battle through `ta_ai::native::Window` with the player's eyes and
+  answers the queries through `SimQueries`, as the game's own computer players are answered, so
+  a module sees no more than they do.
+* Allowances, per call: fuel (`THINK_FUEL` 10^9 a think, `INIT_FUEL` four times that for the
+  start) and the game's work (`THINK_WORK` 4x10^7 units of about a cell looked at, `INIT_WORK`
+  four times), each about four times the starter kit's heaviest (227,957,610 fuel and 9,789,839
+  work: four hard computer players at 29.6 minutes on Red River; 45,837,789 and 6,300,781 on
+  Metal Heck; its heaviest start 10,748,244 and 1,007,364; `tests/parity.rs`,
+  `the_heaviest_thinks`). Each import is charged before it works: a call, plus the cells a
+  search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
+  simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`) or the
+  answer's length. A way's blockers are the exception, charged what their searches look at as
+  they look (`Sim::way_blockers_within`, which stops where the allowance ends, its answer
+  otherwise the same). Cells and places further than 2^13 cells off are taken at that distance
+  (no overflow, no answer changes). Memory 512 MiB all told, however many memories, and 2^20
+  table entries (`Host` is the store's `ResourceLimiter`; at most 4 instances, 4 memories and 16
+  tables), counted in the module's own pages as it declares and grows them, the same on every
+  computer; a think's commands at most 4,096 naming 65,536 units, their unit types and features
+  ones the battle has; 16 MiB handed over a call (wasmtime's hostcall fuel); 64 log lines a call,
+  1,024 bytes each, written after it under the target `ta_ai_module`.
+* Fuel is counted the same on every computer from `init` on: instantiating lays the module's
+  data into memory a page at a time, and the pages are the compiler's (4 KiB on x86-64, 16 on
+  Apple's processors, 64 for Pulley), so instantiating has an allowance of its own and `init`
+  starts from a full one. `tests/sandbox.rs` plays a module and the example on Cranelift and
+  Pulley side by side: the same commands, fuel and work left at every think, the same checksums.
+* The stack (`stack`): a frame's size is its compiler's, so a module nesting its calls as deep as
+  wasmtime lets it would stop at another call on another computer. Before compiling, every core
+  module of the component is written again (wasm-encoder's re-encoder): each function that calls
+  others (or a leaf of more than 256 slots) adds its frame at the most a compiler lays one out (a
+  16-byte slot for each parameter, local and value its operand stack holds at its highest, by the
+  validator's count, and 16 slots for the frame itself) to a global of its instance as it starts,
+  in a block of the function's results whose end, and every `return` and tail call, takes it off
+  again; past 24,576 slots (three quarters of the 2 MiB, divided among a store's 4 instances), it
+  calls a function of its own, named `ta-reborn: past the stack allowance`, that traps:
+  `Failure::TooDeep`, the same call on every computer, told by the innermost frame's name. The
+  starter kit nests 819 slots at the most on the made-up battle (`the_starters_stack`,
+  `--ignored`); the counting costs it about 5 to 10% more fuel.
+* Failing (`Failure`): a panic (its message reaches the log), running out of fuel or work, memory
+  past the limit, calls nested past the stack allowance, a type, weapon, feature definition or
+  weapon slot past the battle's lists, an order for another player or too many: the module is
+  stopped for good at that tick, and `Computer::Module` puts the game's own computer player
+  (normal) in its place, thinking from its next turn, the same on every computer. A module that
+  cannot start leaves the game's own in its place from the start.
+* Parity: the starter kit plays as the game's own, command for command and checksum for checksum
+  (`tests/parity.rs`): on the made-up battle (its checksum after ten minutes is held, so every
+  computer must come to it: a change to the simulation or the computer players changes it, and the
+  test prints the new one), and (`--ignored`) on Mossvale, Coast To Coast, Shore to Shore,
+  Gasplant Plain, and Metal Heck and Red River with four hard players for half an hour (14,400
+  thinks each). A think costs the module about five times the game's own with Cranelift (0.1 ms
+  against 0.5 on those) and 53 to 67 times with Pulley (0.1 against 5 to 6): the turn's snapshot
+  crosses into the module and its questions out of it, and Pulley interprets every instruction
+  the counting of frames adds. The starter kit (1.2 MB) compiles in about 0.33 s (0.38 with
+  Pulley; its frames counted first, about 30 ms of it) and starts in a millisecond
+  (`the_starters_compile_and_start_times`, `--ignored`); wasmtime and the counting add about
+  13.5 MiB to the game's executable.
+* In the game, for now behind a developer's switch: `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
+  (`TA_AI_MODULE_PLAYERS=1,2`), `apps/ta_game/src/game/computers.rs`; `Game.ais` holds
+  `ta_ai_host::Computer`s (the game's own, or a module with its stand-in), which every loop that
+  thinks (live, fast-forward, catch-up) asks alike. The battle's copies (highlights, the
+  benchmark's, the replay scan's) copy the game's own computer players only: a module cannot be
+  copied.
+* Tests: `cargo test -p ta_ai_host` (they build the kit for `wasm32-unknown-unknown` into
+  `target/ai-modules`, skipped where the target is not installed unless
+  `TA_AI_MODULES_REQUIRED=1`, as CI sets it); `cargo test --release -p ta_ai_host --test parity
+  -- --ignored --nocapture` on the installed game (`TA_PARITY_MAPS=a,b`).
 
 ## Client (`apps/ta_game`)
 

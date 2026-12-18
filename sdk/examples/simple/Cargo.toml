@@ -1,0 +1,15 @@
+[package]
+name = "simple"
+description = "A small, complete computer player for TA Reborn: extractors, power, a factory, waves at the enemy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ta-reborn-ai.workspace = true

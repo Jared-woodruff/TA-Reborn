@@ -1,0 +1,15 @@
+[package]
+name = "misbehave"
+description = "A computer player that misbehaves as its options say: the game's tests of the sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ta-reborn-ai.workspace = true

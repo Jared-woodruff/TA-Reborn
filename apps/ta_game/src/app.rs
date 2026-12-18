@@ -3189,7 +3189,7 @@ impl State {
                 let source = (!resume).then(|| std::sync::Arc::new(record));
                 // (Their big moments found ahead, on a copy of the battle from its start.)
                 if let Some(record) = &source {
-                    self.game.replay_scan = Some(crate::replay_scan::ReplayScan::start(record.clone(), self.game.sim.clone(), self.game.ais().to_vec()));
+                    self.game.replay_scan = Some(crate::replay_scan::ReplayScan::start(record.clone(), self.game.sim.clone(), self.game.ais()));
                 }
                 self.game.playback = Some(crate::game::Playback { ticks, end_tick, resume, source, seek_to: None, full_commands, duties });
                 // (Captures: `TA_CAST=1` with the cast's view on, `TA_REPLAY_AT=<seconds>` that far in.)
@@ -4491,7 +4491,7 @@ impl State {
             Next::Picture => self.renderer.request_screenshot(),
             Next::Copy => {
                 if let Some(run) = &self.stage {
-                    let copy = crate::benchmark::Copy { sim: self.game.sim.clone(), ais: self.game.ais().to_vec(), run: run.clone() };
+                    let copy = crate::benchmark::Copy { sim: self.game.sim.clone(), ais: self.game.ais(), run: run.clone() };
                     bench.keep(copy, seconds.unwrap_or(crate::benchmark::TEST_FROM));
                 }
             }

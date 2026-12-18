@@ -4,7 +4,7 @@
 use ta_fixed::{Fx, FxVec3};
 
 /// A map feature (tree, rock, metal deposit, wreck).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Feature {
     pub def: usize,
     pub origin: (i32, i32),

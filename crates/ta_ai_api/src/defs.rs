@@ -36,7 +36,8 @@ pub enum Trajectory {
 pub struct CategorySet([u64; CategorySet::WORDS]);
 
 impl CategorySet {
-    const WORDS: usize = 4;
+    /// Its words of 64 tokens.
+    pub const WORDS: usize = 4;
     /// Distinct tokens a game's data can use.
     pub const CAPACITY: usize = CategorySet::WORDS * 64;
     pub const EMPTY: CategorySet = CategorySet([0; CategorySet::WORDS]);
@@ -66,5 +67,16 @@ impl CategorySet {
 
     pub fn is_empty(&self) -> bool {
         *self == CategorySet::EMPTY
+    }
+
+    /// The set from its words (token `n` is bit `n % 64` of word `n / 64`), as
+    /// [`CategorySet::words`] gives them.
+    pub const fn from_words(words: [u64; CategorySet::WORDS]) -> CategorySet {
+        CategorySet(words)
+    }
+
+    /// Its words: token `n` is bit `n % 64` of word `n / 64`.
+    pub const fn words(&self) -> [u64; CategorySet::WORDS] {
+        self.0
     }
 }

@@ -1,0 +1,720 @@
+package ta-reborn:computer-player@1.0.0;
+
+/// The plain types of a battle as a computer player reads it, and of the orders it gives: the
+/// game's own (`ta_ai_api`'s, under the same names and with the same fields, in the same order).
+///
+/// Numbers: `fx` is a fixed-point number, the raw value of a 48.16 number (65536 is 1.0), as the
+/// game computes; places are in pixels (16 to a map cell), x east, y up, z south; headings and
+/// angles are TA's (65536 to a full turn); times in ticks (30 to a second). Ids index the
+/// catalogue's lists (unit types, weapon types, feature definitions) and the turn's features.
+interface types {
+    /// A fixed-point number: the raw value of a 48.16 number (65536 is 1.0).
+    type fx = s64;
+
+    /// A point (pixels).
+    record vec3 {
+        x: fx,
+        y: fx,
+        z: fx,
+    }
+
+    /// A map cell: x, z.
+    type cell = tuple<s32, s32>;
+
+    /// A footprint in cells: x, z.
+    type footprint = tuple<u32, u32>;
+
+    /// A unit's handle: its slot and the slot's generation (a slot reused takes a new one, so an
+    /// old handle never names the new unit).
+    record unit-id {
+        slot: u32,
+        generation: u32,
+    }
+
+    /// A unit type: its index in the catalogue's unit types.
+    type unit-type-id = u32;
+    /// A weapon type: its index in the catalogue's weapon types.
+    type weapon-type-id = u32;
+    /// A feature definition: its index in the catalogue's feature definitions.
+    type feature-def-id = u32;
+    /// A feature of the map (tree, rock, wreck): its index in the battle's features.
+    type feature-index = u32;
+    /// A connected region of a movement class (0: none).
+    type region = u32;
+
+    /// How a unit type moves.
+    enum locomotion {
+        /// Buildings and other units that never move.
+        %static,
+        /// Walkers and tracked or wheeled vehicles.
+        ground,
+        /// Hovercraft: land and water surface.
+        hover,
+        /// Ships and submarines.
+        naval,
+        air,
+    }
+
+    /// How a projectile flies.
+    enum trajectory {
+        straight,
+        ballistic,
+        guided,
+        dropped,
+    }
+
+    /// A set of `Category` tokens (`Category`, `BadTargetCategory`): a bit for each distinct token
+    /// of the game data's `Category` lines, numbered as they first appear; four words of 64 bits.
+    record category-set {
+        words: tuple<u64, u64, u64, u64>,
+    }
+
+    /// How a movement type crosses the ground.
+    record move-spec {
+        footprint: footprint,
+        max-slope: s32,
+        max-depth: s32,
+        min-depth: s32,
+        hover: bool,
+    }
+
+    /// What a weapon or an attack order is aimed at.
+    variant target {
+        /// A projectile in flight (interceptors).
+        projectile(u32),
+        unit(unit-id),
+        ground(vec3),
+    }
+
+    record build-order {
+        type-id: unit-type-id,
+        pos: vec3,
+    }
+
+    record states-order {
+        fire: u8,
+        movement: u8,
+    }
+
+    record enhance-order {
+        index: u16,
+        remove: bool,
+    }
+
+    /// An order to a unit (the game's `Order`).
+    variant order {
+        /// Move to a point.
+        move(vec3),
+        /// Attack a unit or a place.
+        attack(target),
+        /// Attack-move: head for a point, fighting what it meets.
+        fight(vec3),
+        /// Reclaim a feature.
+        reclaim(feature-index),
+        /// Raise a unit's wreck back into the unit.
+        resurrect(feature-index),
+        /// Take one of its side's units apart for its metal.
+        reclaim-unit(unit-id),
+        /// Fire a weapon fired on command alone (a D-gun) once.
+        manual-fire(target),
+        /// Build a unit of a type centred at a place.
+        build(build-order),
+        /// Help finish or mend a unit.
+        repair(unit-id),
+        /// Patrol to a point.
+        patrol(vec3),
+        /// Stay with a unit and protect it.
+        guard(unit-id),
+        /// Take over an enemy unit.
+        capture(unit-id),
+        /// Do nothing for this many ticks.
+        wait(u32),
+        /// Do nothing until it (or the unit given) is attacked.
+        wait-attacked(option<unit-id>),
+        /// Attack the nearest enemy unit of a type.
+        attack-type(unit-type-id),
+        /// Set its standing fire and move orders.
+        set-states(states-order),
+        /// A transport: pick up a unit.
+        load(unit-id),
+        /// A transport: set its cargo down at a point.
+        unload(vec3),
+        stop,
+        /// Become the type given, built in place on itself.
+        upgrade(unit-type-id),
+        /// Install (or remove) its type's enhancement.
+        enhance(enhance-order),
+        /// See round a place from afar.
+        remote-view(vec3),
+        /// Teleport to a place.
+        teleport(vec3),
+    }
+
+    /// What a unit builds on itself.
+    variant self-job {
+        upgrade(unit-type-id),
+        enhance(u16),
+    }
+
+    /// A unit's work on itself under way.
+    record self-work {
+        job: self-job,
+        work: u64,
+        metal-saved: fx,
+    }
+
+    /// A builder's current job.
+    record build-job {
+        target: unit-id,
+        started: bool,
+    }
+
+    /// What a signal means.
+    enum signal-kind {
+        look,
+        attack,
+        defend,
+        on-my-way,
+        need-metal,
+        need-energy,
+    }
+
+    /// A signal given to allies.
+    record signal {
+        player: u8,
+        kind: signal-kind,
+        at: vec3,
+        tick: u64,
+    }
+
+    /// What occupies a cell.
+    variant occupant {
+        free,
+        /// A building (its unit slot).
+        unit(u32),
+        /// A blocking feature (its index).
+        feature(u32),
+    }
+
+    /// Why a building may not stand somewhere.
+    enum placement-error {
+        out-of-bounds,
+        occupied,
+        feature,
+        too-deep,
+        needs-water,
+        too-steep,
+        needs-geothermal,
+        needs-metal,
+    }
+
+    /// How a unit appears to a player.
+    enum seen {
+        hidden,
+        /// On radar or sonar: where, not what.
+        radar,
+        visible,
+    }
+
+    /// Whether an enhancement may be installed, and if not why.
+    variant enhancement-fit {
+        /// It may be (in its slot's place: the one there, if any).
+        free(option<u16>),
+        installed,
+        installing,
+        /// It needs another installed first.
+        needs(u16),
+        /// The unit is not finished, or has no such enhancement.
+        no,
+    }
+
+    /// What a unit makes and takes a tick.
+    record unit-flows {
+        metal-make: fx,
+        metal-use: fx,
+        energy-make: fx,
+        energy-use: fx,
+    }
+
+    // The catalogue: what never changes in a battle.
+
+    /// One of an air transport's slots.
+    record transport-slot {
+        piece: u32,
+        class: u32,
+        rest: vec3,
+        overlaps: list<u8>,
+    }
+
+    /// An enhancement as its file gives it.
+    record enhancement-def {
+        id: string,
+        name: string,
+    }
+
+    /// A unit type's definition as its file gives it.
+    record unit-def {
+        is-commander: bool,
+        can-reclaim: bool,
+        kamikaze: bool,
+        floater: bool,
+        min-water-depth: f64,
+        category: string,
+        enhancements: list<enhancement-def>,
+    }
+
+    /// A weapon toggle: the weapon in each slot while it is on (none: the unit's own; some(none):
+    /// empty), whether one of those builds missiles, the unit's speed's share while it is on.
+    record toggle {
+        weapons: list<option<option<weapon-type-id>>>,
+        stockpile: bool,
+        speed: option<fx>,
+    }
+
+    record remote-view {
+        radius: fx,
+        energy: fx,
+    }
+
+    record aura {
+        radius: fx,
+        rate: fx,
+        share: fx,
+    }
+
+    record shield {
+        health: fx,
+        regen: fx,
+        regen-delay: u64,
+        recharge: u64,
+        radius: fx,
+        height: fx,
+        energy: fx,
+    }
+
+    /// A unit type's abilities beyond TA's.
+    record abilities {
+        toggle: option<toggle>,
+        radar-jam: s64,
+        sonar-jam: s64,
+        radar-field: s64,
+        sonar-field: s64,
+        remote-view: option<remote-view>,
+        aura: option<aura>,
+        shield: option<shield>,
+    }
+
+    /// One of a unit type's enhancements, compiled.
+    record enhancement {
+        slot: u8,
+        prerequisite: option<u16>,
+        cost-metal: fx,
+        cost-energy: fx,
+        build-work: u64,
+        max-health: fx,
+        heal-rate: fx,
+        work-rate: u64,
+        worker-rate: fx,
+        sight: fx,
+        radar: fx,
+        sonar: fx,
+        build-options: list<unit-type-id>,
+        /// The weapon each slot fires while it is installed (none: as it was).
+        weapons: list<option<weapon-type-id>>,
+        stockpile: bool,
+        abilities: abilities,
+        metal-make: fx,
+        energy-make: fx,
+        upkeep: fx,
+    }
+
+    /// What adjacency changes in a building beside the one giving it.
+    enum adjacency-affect {
+        build-energy,
+        build-metal,
+        energy-use,
+        energy-per-shot,
+        reload-time,
+        energy-make,
+        metal-make,
+    }
+
+    /// One bonus a building gives the buildings beside it.
+    record adjacency-bonus {
+        affect: adjacency-affect,
+        add: fx,
+        size: u32,
+        category: option<category-set>,
+    }
+
+    /// A unit type.
+    record unit-type {
+        id: unit-type-id,
+        name: string,
+        def: unit-def,
+        locomotion: locomotion,
+        footprint: footprint,
+        radius: fx,
+        max-health: fx,
+        max-speed: fx,
+        waterline: fx,
+        build-time: fx,
+        cost-metal: fx,
+        cost-energy: fx,
+        worker-rate: fx,
+        work-rate: u64,
+        build-distance: fx,
+        sight: fx,
+        radar: fx,
+        /// Its weapons by slot (eight slots).
+        weapons: list<option<weapon-type-id>>,
+        stockpile: bool,
+        energy-make: fx,
+        metal-make: fx,
+        energy-use: fx,
+        extracts-metal: fx,
+        makes-metal: fx,
+        energy-storage: fx,
+        metal-storage: fx,
+        wind-generator: fx,
+        tidal-generator: fx,
+        build-options: list<unit-type-id>,
+        ai-build-options: list<unit-type-id>,
+        is-builder: bool,
+        is-factory: bool,
+        needs-geo: bool,
+        category-mask: category-set,
+        bad-target-mask: category-set,
+        hover-attack: bool,
+        transport-capacity: u32,
+        transport-size: u32,
+        transport-slots: list<transport-slot>,
+        transport-class: u32,
+        mobile-factory: bool,
+        build-standing: bool,
+        upgrades-to: option<unit-type-id>,
+        enhancements: list<enhancement>,
+        adjacency: list<adjacency-bonus>,
+        adjacency-size: u32,
+        abilities: abilities,
+        move-spec: move-spec,
+        makes-units: bool,
+        upgrade-chain: list<unit-type-id>,
+    }
+
+    /// A weapon as its file gives it.
+    record weapon-def {
+        name: string,
+        stockpile: bool,
+        command-fire: bool,
+        interceptor: bool,
+        targetable: bool,
+        fire-submersed: bool,
+        intercepts: u32,
+        targetable-by: u32,
+    }
+
+    /// A weapon type.
+    record weapon-type {
+        id: weapon-type-id,
+        name: string,
+        range: fx,
+        reload-ticks: u32,
+        velocity: fx,
+        aoe-radius: fx,
+        edge-effectiveness: fx,
+        default-damage: fx,
+        burst: u32,
+        burst-ticks: u32,
+        trajectory: trajectory,
+        energy-per-shot: fx,
+        metal-per-shot: fx,
+        to-air: bool,
+        hits-air: bool,
+        hits-ground: bool,
+        water: bool,
+        torpedo: bool,
+        command-fire: bool,
+        vlaunch: bool,
+        paralyzer: bool,
+        line-of-sight: bool,
+        min-range: fx,
+        def: weapon-def,
+        coverage: fx,
+        nuclear: bool,
+    }
+
+    /// A map feature's definition.
+    record feature-def {
+        name: string,
+        footprint-x: u32,
+        footprint-z: u32,
+        blocking: bool,
+        indestructible: bool,
+        reclaimable: bool,
+        auto-reclaimable: bool,
+        metal: f64,
+        energy: f64,
+        geothermal: bool,
+        metal-deposit: bool,
+    }
+
+    /// The battle's unchanging tables.
+    record catalogue {
+        unit-types: list<unit-type>,
+        weapon-types: list<weapon-type>,
+        feature-defs: list<feature-def>,
+    }
+
+    // A turn: what changes in a battle.
+
+    /// A unit's figures with the enhancements it has installed.
+    record boost {
+        max-health: fx,
+        work-rate: u64,
+        worker-rate: fx,
+        weapons: list<option<weapon-type-id>>,
+        stockpile: bool,
+        build-options: list<unit-type-id>,
+        ai-build-options: list<unit-type-id>,
+    }
+
+    /// What the buildings of its side beside a building give it: the share each figure changes by
+    /// (seven, in `adjacency-affect`'s order), and who gives it what (a bit for each affect).
+    record adjacency {
+        change: list<fx>,
+        %from: list<tuple<unit-id, u8>>,
+    }
+
+    /// A unit.
+    record unit {
+        /// The player driving it from the first-person view, if one is.
+        direct-control: option<u8>,
+        id: unit-id,
+        type-id: unit-type-id,
+        owner: u8,
+        pos: vec3,
+        heading: s32,
+        speed: fx,
+        health: fx,
+        /// 0..1 while it is being built.
+        build-progress: fx,
+        activated: bool,
+        /// 0 hold fire, 1 return fire, 2 fire at will.
+        fire-state: u8,
+        move-state: u8,
+        orders: list<order>,
+        path-goal: option<vec3>,
+        move-request: option<vec3>,
+        path-partial: bool,
+        landed: bool,
+        stockpile: u32,
+        stockpile-progress: fx,
+        carried-by: option<unit-id>,
+        cargo: list<unit-id>,
+        build: option<build-job>,
+        self-work: option<self-work>,
+        enhancements: list<u16>,
+        boost: option<boost>,
+        adjacency: option<adjacency>,
+        factory-queue: list<unit-type-id>,
+        rally: list<order>,
+        factory: option<unit-id>,
+        yard: list<unit-id>,
+        /// What each weapon slot aims at (eight slots).
+        weapons: list<option<target>>,
+        dead: bool,
+        self-destruct-at: option<u64>,
+        toggled: bool,
+        drone-of: option<unit-id>,
+    }
+
+    /// A player's stores and flows, per tick.
+    record economy {
+        metal: fx,
+        energy: fx,
+        metal-capacity: fx,
+        energy-capacity: fx,
+        metal-income: fx,
+        energy-income: fx,
+        metal-expense: fx,
+        energy-expense: fx,
+        build-factor: fx,
+        metal-wanted: fx,
+        energy-wanted: fx,
+    }
+
+    /// A player (an enemy's economy is not seen: zero).
+    record player {
+        index: u8,
+        team: u8,
+        start: vec3,
+        economy: economy,
+        defeated: bool,
+    }
+
+    /// An enemy's unit on radar or sonar alone: where it is and whose.
+    record contact {
+        id: unit-id,
+        owner: u8,
+        pos: vec3,
+        /// It hangs from a transport.
+        carried: bool,
+    }
+
+    /// A strategic missile in flight.
+    record launch {
+        owner-player: u8,
+        weapon: weapon-type-id,
+        pos: vec3,
+    }
+
+    /// The map's figures.
+    record map-figures {
+        /// In cells.
+        width: u32,
+        height: u32,
+        sea-level: fx,
+        /// Plain ground is worth mining.
+        metal-world: bool,
+    }
+
+    /// A map feature (tree, rock, metal deposit, wreck).
+    record feature {
+        def: feature-def-id,
+        origin: cell,
+        pos: vec3,
+        alive: bool,
+        heading: s32,
+        health: fx,
+        reclaimed: fx,
+        reclaim-work: u64,
+        resurrected: fx,
+        resurrect-work: u64,
+        burn-until: u64,
+        next-spark: u64,
+    }
+
+    /// The battle on a computer player's turn, as its side sees it: its own units and its allies',
+    /// the enemy's in sight (without what a player cannot see of them), contacts on radar alone.
+    record turn {
+        tick: u64,
+        seed: u64,
+        wind: fx,
+        /// Units sent together march in formation.
+        group-formations: bool,
+        /// Ticks left of a ceasefire, if one holds.
+        ceasefire-left: option<u64>,
+        tidal-strength: fx,
+        %map: map-figures,
+        players: list<player>,
+        /// How many unit slots the battle has: the units' slots are below it.
+        slot-count: u32,
+        /// The units it sees, in slot order (`id.slot` is each one's slot).
+        units: list<unit>,
+        contacts: list<contact>,
+        /// The signals of its side, oldest first.
+        signals: list<signal>,
+        launches: list<launch>,
+        start-spots: list<vec3>,
+        /// The units a mission has the computer players go for first, in order.
+        priority-targets: list<unit-id>,
+        /// How many features the battle has.
+        feature-count: u32,
+        /// The features changed since this computer player's last turn (all of them on its
+        /// first), by index; those at or past `feature-count` are gone.
+        features-changed: list<tuple<feature-index, feature>>,
+    }
+
+    // The orders a computer player gives (the game's `Command`): each for its own player (one
+    // for another fails its think).
+
+    record order-command {
+        player: u8,
+        units: list<unit-id>,
+        order: order,
+        /// After their other orders, else in their place.
+        queue: bool,
+    }
+
+    record produce-command {
+        player: u8,
+        factory: unit-id,
+        type-id: unit-type-id,
+        /// More of the type in the factory's queue (fewer, below zero).
+        count: s32,
+    }
+
+    record rally-command {
+        player: u8,
+        factory: unit-id,
+        pos: vec3,
+    }
+
+    record active-command {
+        player: u8,
+        units: list<unit-id>,
+        on: bool,
+    }
+
+    record states-command {
+        player: u8,
+        units: list<unit-id>,
+        fire: option<u8>,
+        movement: option<u8>,
+    }
+
+    record self-destruct-command {
+        player: u8,
+        units: list<unit-id>,
+    }
+
+    record share-command {
+        player: u8,
+        to: u8,
+        metal: fx,
+        energy: fx,
+    }
+
+    record signal-command {
+        player: u8,
+        kind: signal-kind,
+        at: vec3,
+    }
+
+    record toggle-command {
+        player: u8,
+        units: list<unit-id>,
+        on: bool,
+    }
+
+    /// A command.
+    variant command {
+        /// An order to units.
+        order(order-command),
+        /// Units of a type queued in a factory (or taken off its queue).
+        produce(produce-command),
+        /// Where a factory's units go when they are made.
+        set-rally(rally-command),
+        /// Units switched on or off.
+        set-active(active-command),
+        /// Units' standing fire and move orders.
+        set-states(states-command),
+        /// Units set to blow themselves up (all of them counting down already: stopped).
+        self-destruct(self-destruct-command),
+        /// Metal and energy given to an ally.
+        share(share-command),
+        /// A signal to allies.
+        signal(signal-command),
+        /// Units' weapon toggles.
+        set-toggle(toggle-command),
+    }
+
+    /// What a computer player is started with.
+    record setup {
+        /// The player it plays.
+        player: u8,
+        /// The options chosen for it (its mod's `[[computer_player.option]]` ids and choices).
+        options: list<tuple<string, string>>,
+    }
+}
