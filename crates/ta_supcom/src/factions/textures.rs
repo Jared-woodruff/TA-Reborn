@@ -4,7 +4,8 @@
 //! Forged Alliance's blocks are kept as they are wherever a texture has a level of that size
 //! (all of its 512s and 1024s; its 2048s from their 1024 level); the smaller ones are enlarged,
 //! twice each way at a time keeping their edges sharp (`dds::enlarge`), and encoded again
-//! (`ta_formats::dds::to_bc3_levels`).
+//! (`ta_formats::dds::to_bc3_levels`). A far model's paint keeps its own side
+//! ([`texture_as_painted`]): the game enlarges it as it reads it.
 
 use ta_formats::dds;
 
@@ -19,7 +20,21 @@ pub const MOST: u32 = 1024;
 
 /// A texture made the paint's: a DDS file of BC3 levels, of its own side ([`LEAST`] to [`MOST`]).
 pub fn texture(bytes: &[u8]) -> Result<Vec<u8>> {
-    let side = dds::paint_side(&dds::Header::parse(bytes)?, MOST);
+    sided(bytes, dds::paint_side(&dds::Header::parse(bytes)?, MOST))
+}
+
+/// A texture made a far model's paint: as [`texture`], but at the side it has (the largest power
+/// of two its larger side reaches, at least a block's 4, at most [`MOST`]), never enlarged. Forged
+/// Alliance paints its far models at 64 to 512 texels a side; TA Reborn's arrays enlarge them as
+/// they take them in, as [`texture`] would (`dds::to_bc3_levels`, the same blocks), and the mod
+/// does not keep a 64 at 512, 64 times its bytes.
+pub fn texture_as_painted(bytes: &[u8]) -> Result<Vec<u8>> {
+    let header = dds::Header::parse(bytes)?;
+    sided(bytes, (1u32 << header.width.max(header.height).max(4).ilog2()).min(MOST))
+}
+
+/// A texture as a DDS file of BC3 levels `side` texels a side.
+fn sided(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
     let levels = dds::to_bc3_levels(bytes, side)?;
     let mut out = dds::header(side, side, levels.len() as u32, Some(b"DXT5"));
     for level in levels {
@@ -166,11 +181,21 @@ pub fn team_from_alpha(specular: &[u8], albedo: &[u8], glow: u32) -> Result<Vec<
 /// A texture of one colour (RGBA): what stands in for one a unit lacks (a grey colour, no gloss
 /// or team colour, a flat normal).
 pub fn plain(rgba: [u8; 4]) -> Vec<u8> {
+    texture(&plain_source(rgba)).expect("a plain texture")
+}
+
+/// [`plain`] for a far model's paint: at its own 4 texels a side ([`texture_as_painted`]).
+pub fn plain_as_painted(rgba: [u8; 4]) -> Vec<u8> {
+    texture_as_painted(&plain_source(rgba)).expect("a plain texture")
+}
+
+/// A plain texture of 4 by 4 texels, uncompressed.
+fn plain_source(rgba: [u8; 4]) -> Vec<u8> {
     let mut file = dds::header(4, 4, 1, None);
     for _ in 0..16 {
         file.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
     }
-    texture(&file).expect("a plain texture")
+    file
 }
 
 /// What stands in for a missing colour map, specular map and normal map.

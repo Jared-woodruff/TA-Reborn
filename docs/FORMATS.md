@@ -491,7 +491,9 @@ model, of the same name. Little-endian:
   than round about, an edge worn to bare metal; strong red polished metal).
 * `far`: a lighter model (a 3DO with its own surface, of the same pieces in the same order) drawn
   in this one's place when it is under 48 pixels across on screen; a model drawn as itself the
-  frame before stays so down to 42 (no swapping back and forth as the camera shakes).
+  frame before stays so down to 42 (no swapping back and forth as the camera shakes). Its surface
+  names its own materials (Forged Alliance's far levels have paint of their own, laid out for it),
+  which may be smaller than 512: the game enlarges them as it reads them.
 * A surface that does not read, or does not fit its model, leaves the model drawn as TA draws its
   faces, without Reborn's kit.
 

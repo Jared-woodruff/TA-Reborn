@@ -76,6 +76,12 @@
   keys of the same name do.
 
 ### Fixed
+- Supreme Commander's units far off are painted as Forged Alliance paints them. Its units have a
+  lighter model for far off with paint of its own, laid out for that paint, but TA Reborn painted
+  them with the near model's: the UEF Triad became a dark square once zoomed out, most often seen
+  on small maps such as The Pass, where the view stops before the units turn into icons, and every
+  far model was a little wrong. The import's units say UPDATE: update them to have it. A far model
+  whose paint is still being read shows the near model in its place, not a flat colour.
 - A unit you drive from the first-person view goes on firing on the move. With an enemy under the
   sight it fired once and then held its fire until it stood still, also the units that fire on the
   move by themselves.

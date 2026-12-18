@@ -3040,16 +3040,33 @@ impl ModelRenderer {
         traced: bool,
     ) {
         use rayon::prelude::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
         self.library.upload(device);
         let mut list: Vec<DrawInstance<'a>> = instances.into_iter().collect();
         // Each instance's model by its size on screen (Reborn's detail up close; a lighter model
-        // far off, as it was drawn last frame while its size is near the change): an army's on
-        // all cores.
+        // far off, as it was drawn last frame while its size is near the change, and once its
+        // paint is in if its own is: `drawn_for`): an army's on all cores.
+        let painted: Vec<bool> = if self.library.far.is_empty() {
+            Vec::new()
+        } else {
+            let mut painted = vec![false; self.library.models.len()];
+            for (near, far) in self.library.far_pairs() {
+                for id in [near, far] {
+                    painted[id as usize] = self.surfaces.painted(self.library.surface_slots(id));
+                }
+            }
+            painted
+        };
+        let far_wanted: Vec<AtomicBool> = painted.iter().map(|_| AtomicBool::new(false)).collect();
         let (library, reborn, camera, far_last) = (&self.library, self.art_style_reborn, view.map(|v| v.0), &self.far_last);
         let detail = |inst: &mut DrawInstance<'a>| {
             if let Some(root) = inst.pieces.first() {
                 let was_far = (inst.key != 0 && library.far_role(inst.model) == surfaced::FAR_HAS).then(|| far_last.get(&inst.key).copied()).flatten();
-                inst.model = library.detail_for(inst.model, *root, camera, reborn, was_far);
+                let (model, waiting) = library.drawn_for(inst.model, *root, camera, reborn, was_far, &painted);
+                inst.model = model;
+                if let Some(far) = waiting.and_then(|far| far_wanted.get(far as usize)) {
+                    far.store(true, Ordering::Relaxed);
+                }
             }
         };
         if list.len() >= PARALLEL_INSTANCES {
@@ -3082,6 +3099,12 @@ impl ModelRenderer {
                     for &slot in self.library.surface_slots(inst.model) {
                         self.surfaces.want(slot);
                     }
+                }
+            }
+            // (And the lighter models' wanted far off, drawn once their paint is in.)
+            for (far, _) in far_wanted.iter().enumerate().filter(|(_, wanted)| wanted.load(Ordering::Relaxed)) {
+                for &slot in self.library.surface_slots(far as ModelId) {
+                    self.surfaces.want(slot);
                 }
             }
         }
