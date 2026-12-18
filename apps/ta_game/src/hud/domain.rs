@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use ta_data::MoveClass;
-use ta_sim::world::MoveSpec;
+use ta_sim::world::{MoveSpec, MoveSpecExt};
 use ta_sim::{Locomotion, UnitType, UnitTypes};
 
 /// Where a unit goes: what its build picture stands on. (The order is the build menus': land first.)

@@ -10,32 +10,12 @@ use rustc_hash::FxHashMap;
 
 use crate::fixed::FxVec3;
 
+pub use ta_ai_api::vision::{EXPLORED, LOS, RADAR, RADAR_JAM, RADAR_STEALTH, SONAR, SONAR_JAM, SONAR_STEALTH, Seen};
+
 /// Pixels per vision cell.
 pub const VISION_CELL: i64 = 32;
 /// Ticks between coverage rebuilds.
 pub const VISION_INTERVAL: u64 = 6;
-
-pub const LOS: u8 = 1;
-pub const RADAR: u8 = 2;
-pub const SONAR: u8 = 4;
-pub const RADAR_JAM: u8 = 8;
-pub const SONAR_JAM: u8 = 16;
-/// Ever been in line of sight (sticky).
-pub const EXPLORED: u8 = 32;
-/// TA Reborn's stealth fields (`RadarStealthField`, `SonarStealthField`), stamped for their
-/// owner's side as jamming is: its units under them are hidden from enemy radar (sonar) as
-/// `Stealth=1` hides one (`Sim::seen_by`). Missiles are not.
-pub const RADAR_STEALTH: u8 = 64;
-pub const SONAR_STEALTH: u8 = 128;
-
-/// How a unit appears to a player.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Seen {
-    Hidden,
-    /// A radar/sonar contact: position known, identity not.
-    Radar,
-    Visible,
-}
 
 /// One sensor footprint to stamp.
 #[derive(Clone, Copy, Debug)]

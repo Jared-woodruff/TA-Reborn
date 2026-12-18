@@ -19,6 +19,10 @@ crates/
   ta_data       typed game data: units, weapons, features, move classes, sides, map info
   ta_fixed      fixed-point numbers, table trigonometry and seeded random numbers (MIT OR
                 Apache-2.0: the computer players' kit builds on it; ta_sim re-exports it)
+  ta_ai_api     what a computer player reads of a battle and the orders it gives (MIT OR
+                Apache-2.0): the catalogue of types made once, a snapshot taken on its turn, the
+                `Queries` the simulation answers, together a `Battle` under `Sim`'s names; the
+                ids, orders, signals, features and grid arithmetic ta_sim uses and re-exports
   ta_sim        deterministic simulation (fixed point, COB VM, pathfinding, combat, economy)
   ta_ai         deterministic skirmish AI (emits the same commands as a human); `soak`, a
                 battle of computer players and its measures (the soak test's, `ta-tools soak`'s)

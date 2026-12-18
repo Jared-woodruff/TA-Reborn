@@ -12,6 +12,8 @@ use ta_formats::model3do::Model3do;
 use crate::cob::{CobProgram, TICKS_PER_SECOND};
 use crate::fixed::{Fx, FxVec3};
 
+pub use ta_ai_api::{CategorySet, Locomotion, Trajectory};
+
 /// A model piece: parent link and rest offset in world orientation (3DO z flipped).
 #[derive(Clone, Debug)]
 pub struct PieceDef {
@@ -63,20 +65,6 @@ impl ModelDef {
     pub fn piece_index(&self, name: &str) -> Option<usize> {
         self.pieces.iter().position(|p| p.name.eq_ignore_ascii_case(name))
     }
-}
-
-/// How a unit type moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Locomotion {
-    /// Buildings and other units that never move.
-    Static,
-    /// Walkers and tracked/wheeled vehicles (may go underwater up to their max depth).
-    Ground,
-    /// Hovercraft: land and water surface.
-    Hover,
-    /// Ships and submarines: water only.
-    Naval,
-    Air,
 }
 
 /// Which of TA's engine calls a unit's script answers (looked up once per type).
@@ -140,47 +128,6 @@ impl Callins {
 fn target_tags<'a>(u: &UnitDef, tags: &'a str) -> &'a str {
     let anti_air_hovercraft = u.name.eq_ignore_ascii_case("ARMAH") || u.name.eq_ignore_ascii_case("CORAH");
     if anti_air_hovercraft && tags.trim().eq_ignore_ascii_case("VTOL") { "NOTAIR" } else { tags }
-}
-
-/// A set of `Category`-style tokens (`Category`, `BadTargetCategory`): a bit for each distinct
-/// token of the game data's `Category` lines, numbered as they first appear, up to
-/// [`CategorySet::CAPACITY`] of them (stock TA uses 54; mods add their own). Fixed size and
-/// `Copy`, so testing a target against a unit's list costs a few instructions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct CategorySet([u64; CategorySet::WORDS]);
-
-impl CategorySet {
-    const WORDS: usize = 4;
-    /// Distinct tokens a game's data can use.
-    pub const CAPACITY: usize = CategorySet::WORDS * 64;
-    pub const EMPTY: CategorySet = CategorySet([0; CategorySet::WORDS]);
-
-    /// Adds token number `bit`; false (and nothing added) past the capacity.
-    pub fn insert(&mut self, bit: usize) -> bool {
-        let Some(word) = self.0.get_mut(bit / 64) else { return false };
-        *word |= 1 << (bit % 64);
-        true
-    }
-
-    pub fn contains(&self, bit: usize) -> bool {
-        self.0.get(bit / 64).is_some_and(|w| w & 1 << (bit % 64) != 0)
-    }
-
-    /// Whether the two sets share a token.
-    #[inline]
-    pub fn intersects(&self, other: &CategorySet) -> bool {
-        self.0.iter().zip(&other.0).fold(0, |m, (a, b)| m | a & b) != 0
-    }
-
-    /// Whether this set has every token of `other`.
-    #[inline]
-    pub fn contains_all(&self, other: &CategorySet) -> bool {
-        self.0.iter().zip(&other.0).all(|(a, b)| a & b == *b)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        *self == CategorySet::EMPTY
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -1133,19 +1080,6 @@ fn yard_blocking(yard: &str, fp: (u32, u32), open: bool) -> Vec<bool> {
             _ => true,
         })
         .collect()
-}
-
-/// How a projectile moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trajectory {
-    /// Straight line at constant speed (lasers, plasma bolts, D-gun).
-    Straight,
-    /// Affected by gravity (cannons, artillery).
-    Ballistic,
-    /// Steers towards its target (missiles, torpedoes).
-    Guided,
-    /// Released from aircraft and falls (bombs).
-    Dropped,
 }
 
 /// A weapon compiled into fixed-point, per-tick units.

@@ -440,7 +440,7 @@ pub fn serve(scene: &mut Scene, name: &str, duty: Duty, k: i64) -> UnitId {
 /// A spot on dry land the unit type could stand on but cannot walk (or float) to from our start: another island, a
 /// walled plateau.
 pub fn cut_off_spot(scene: &Scene, name: &str) -> Option<FxVec3> {
-    use ta_sim::world::{MoveSpec, World};
+    use ta_sim::world::{MoveSpec, MoveSpecExt, World};
     let t = scene.sim.types.get(scene.type_id(name));
     let spec = MoveSpec::for_type(t, &scene.sim.data.move_classes);
     let home = scene.sim.world.component(&spec, World::pos_to_anchor(scene.start, spec.footprint));

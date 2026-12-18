@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 ta_fixed.workspace = true
+ta_ai_api.workspace = true
 ta_formats.workspace = true
 ta_data.workspace = true
 log.workspace = true

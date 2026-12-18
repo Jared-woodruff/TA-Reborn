@@ -1,7 +1,7 @@
 //! What each unit type is good for, derived once per game from its definition (never from
 //! its name), so the AI plays mods without changes.
 
-use ta_sim::world::MoveSpec;
+use ta_sim::world::{MoveSpec, MoveSpecExt};
 use ta_sim::{Fx, FxVec3, Locomotion, Sim, Trajectory, UnitType, WeaponType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
