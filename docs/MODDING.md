@@ -1059,7 +1059,8 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   (`BuildDistance`) with the ground in the way, it goes on for its work, round a ridge if it must,
   and starts as soon as it has it in sight; where its way ends with the ground still in the way,
   the order is given up as one out of reach is. It goes for building, helping to build, repairing,
-  reclaiming, resurrecting and capturing alike. One that cannot move (an engineering station)
+  reclaiming, resurrecting and capturing alike. One that finds its own work round itself
+  (`DefaultMissionType=AssistPatrol` or `RepairPatrol`: an engineering station) or cannot move
   leaves such work alone, one on patrol passes it by, and one that flies looks down on its work:
   the key changes nothing for it. The Supreme Commander factions' builders have it: their reach, five times TA's, went over the
   hills of TA's maps (their Commander built through The Pass's ridge). Without it, a builder works

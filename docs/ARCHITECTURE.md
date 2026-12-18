@@ -710,9 +710,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   resurrecting, capturing). `move_to_work` sends such a builder for the work itself, not for a
   square round it: it stops on its way once in reach and in sight, and where its way ends with the
   ground still in the way (its `move_request` the work's place, no `path_goal`) the work is out of
-  its reach, as work too far is. Builders that cannot move leave such work alone
-  (`work_round`, `repair_round`, a guard's help), builders on patrol pass it by (`patrol_work`),
-  and aircraft look down on theirs.
+  its reach, as work too far is. Builders finding their own work round themselves leave such work
+  alone (`work_round`, `repair_round`: they look only within their reach), as do those that cannot
+  move (a guard's help); builders on patrol pass it by (`patrol_work`), and aircraft look down on
+  theirs.
 * **Construction under a stall**: each tick a builder's work is scaled by the stall factor
   (what the stores can pay of the demand); the last sliver of a build always gets at least
   one unit of work, so a starved economy still finishes what it builds instead of leaving it
