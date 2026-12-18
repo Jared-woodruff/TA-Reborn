@@ -28,6 +28,9 @@
   each thing to do beside its key or button, in place of the row of keys across its middle.
 
 ### Fixed
+- The Weasel rides on its wheels: up close, as from the first-person view, they were sunk in the
+  ground and its hull lay on the grass. A vehicle whose model reaches below where it stands is
+  drawn standing on it, as TA showed it; of TA's own, the Weasel alone.
 - Build menus list an advanced building after its standard one: the construction ships had the Adv.
   Shipyard before the Shipyard. The classic interface keeps TA's pages as they are.
 - A unit that starts a mission with a foot on a cliff walks off it. In the Core campaign's second
