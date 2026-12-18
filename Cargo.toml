@@ -18,6 +18,7 @@ ta_formats = { path = "crates/ta_formats" }
 ta_vfs = { path = "crates/ta_vfs" }
 ta_audio = { path = "crates/ta_audio" }
 ta_data = { path = "crates/ta_data" }
+ta_fixed = { path = "crates/ta_fixed" }
 ta_sim = { path = "crates/ta_sim" }
 ta_ai = { path = "crates/ta_ai" }
 ta_render = { path = "crates/ta_render" }

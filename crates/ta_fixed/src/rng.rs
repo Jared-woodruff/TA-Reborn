@@ -41,7 +41,8 @@ impl Rng {
         denominator > 0 && self.next_u32() % denominator < numerator
     }
 
-    pub(crate) fn state(&self) -> (u64, u64) {
+    /// Its state and stream (the simulation's checksum mixes them in).
+    pub fn state(&self) -> (u64, u64) {
         (self.state, self.inc)
     }
 }

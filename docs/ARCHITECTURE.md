@@ -17,6 +17,8 @@ crates/
                 to 1.9, TA Remastered, moves there when either program starts: adopt_old_folder)
   ta_skins      bounded cosmetic skin packs, creator folders and deterministic import/export
   ta_data       typed game data: units, weapons, features, move classes, sides, map info
+  ta_fixed      fixed-point numbers, table trigonometry and seeded random numbers (MIT OR
+                Apache-2.0: the computer players' kit builds on it; ta_sim re-exports it)
   ta_sim        deterministic simulation (fixed point, COB VM, pathfinding, combat, economy)
   ta_ai         deterministic skirmish AI (emits the same commands as a human); `soak`, a
                 battle of computer players and its measures (the soak test's, `ta-tools soak`'s)

@@ -4026,6 +4026,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ta_fixed"
+version = "1.1.5"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "ta_formats"
 version = "1.1.5"
 dependencies = [
@@ -4184,6 +4191,7 @@ dependencies = [
  "serde",
  "ta_ai",
  "ta_data",
+ "ta_fixed",
  "ta_formats",
  "ta_vfs",
 ]
