@@ -39,6 +39,7 @@ release brought. Every check the launcher runs on a mod is in
 [Presenting a mod in the launcher](#presenting-a-mod-in-the-launcher) ·
 [Theming the interface](#theming-the-interface) ·
 [Translations](#translations) ·
+[Computer players of a mod's own](#computer-players-of-a-mods-own) ·
 [Archives or loose folders](#archives-or-loose-folders) ·
 [How mods are mounted](#how-mods-are-mounted) ·
 [Replacing the original game's archives](#replacing-the-original-games-archives) ·
@@ -406,7 +407,8 @@ mod.
 | Weapon IDs past 255, or shared with another weapon | Played: TA Reborn finds a weapon by its name and never reads its ID |
 | Sides and campaigns of its own | Played: offered in skirmish and multiplayer, and on the campaign screen |
 | Scenarios, soundtracks and mutator presets of its own | Played: on the Scenarios page, in SOUNDTRACK and the jukebox, on the MUTATORS tab, each under the mod's name ([scenarios](#scenarios), [soundtracks](#soundtracks), [mutator presets](#mutator-presets)) |
-| Files for TA's own computer players (`ai/`) | Not used: TA Reborn's computer players are its own |
+| Computer players of its own (`[[computer_player]]`) | Played: offered for the computers' seats of skirmishes and multiplayer battles, after TA Reborn's own ([computer players](#computer-players-of-a-mods-own)) |
+| Files for TA's own computer players (`ai/`) | Not used: TA Reborn's computer players are its own (a mod's own are modules, `ai/*.wasm`) |
 | Programs and engine patches (`TotalA.exe`, DLLs) | Not used ([below](#what-ta-reborn-does-not-run)) |
 
 [MOD_VALIDATION.md](MOD_VALIDATION.md) lists the codes the copied report and `ta-tools
@@ -588,7 +590,8 @@ Paths are read in any case.
   and folders up to 64 deep.
 - A definition file that does not parse is logged and passed over; it does not stop the game.
 - TA Reborn's computer players are its own: they play from the units' data and the side data's
-  `[CANBUILD]` lists, and read nothing from TA's `ai/` folder.
+  `[CANBUILD]` lists, and read nothing from TA's `ai/` folder. A mod may bring computer players
+  of its own, modules in `ai/` ([computer players](#computer-players-of-a-mods-own)).
 
 ### The mod.toml manifest
 
@@ -636,6 +639,7 @@ Discord = "https://discord.gg/example"
 | `media` | table | none | Its banner, gameplay preview, icon and screenshots: see [Presenting a mod in the launcher](#presenting-a-mod-in-the-launcher). |
 | `links` | table | none | Its web pages, `"Words on the button" = "https://…"`: links on its page, in the order of their words. Only `http://` and `https://` addresses are opened. |
 | `theme` | table | none | The colours, pictures and font its battles' HUD is drawn in: see [Theming the interface](#theming-the-interface). |
+| `[[computer_player]]` | tables | none | Computer players of the mod's own, offered for the computers' seats: see [Computer players of a mod's own](#computer-players-of-a-mods-own). |
 
 The id must be usable as a folder's name on every system: not empty, not `.` or `..`, without
 control characters or any of `< > : " / \ | ? *`, not ending in a dot or a space, and not a name
@@ -863,7 +867,9 @@ name = "Deutsch"
 - **Any text, whatever data it comes from.** A mod may translate the original game's units as well
   as its own. A mod of translations alone translates the game itself.
 - **The mod's own name and description** (in `mod.toml`) translate the same way: the launcher's
-  mod library and the mod's page show them in the player's language.
+  mod library and the mod's page show them in the player's language. So do its
+  [computer players](#computer-players-of-a-mods-own)' names, descriptions, options and choices,
+  where the seats show them.
 - **Load order.** Where two mods in play translate a text, the later in the load order wins.
 - **Only the game's data.** The interface's own text (its buttons, menus and messages) is TA
   Reborn's: a mod's file cannot change it.
@@ -882,7 +888,8 @@ name = "Deutsch"
   (the encyclopaedia, the chat's unit names).
 
 `ta-tools i18n mod <mod folder>` writes `lang/template.toml`: every text the mod brings, as the
-game shows it, grouped by the file it comes from, its `mod.toml`'s name and description first.
+game shows it, grouped by the file it comes from, its `mod.toml`'s words first (its name and
+description, its computer players').
 Copy it to `<code>.toml` and fill in the translations. Run again after changing the mod: it adds the
 new texts (empty) to every language there, keeps the translations, lists after them those of
 other texts the game shows with the mod (the original game's, another mod's), and last, as a
@@ -897,6 +904,94 @@ the mods it needs under it.
 Strings that match no text the game shows with the mod are notes (`lang.unused`): a unit renamed
 since, or a typing slip. The report's **IN THIS MOD** counts the languages, with the strings each
 translates.
+
+### Computer players of a mod's own
+
+A mod may bring computer players of its own: programs that play a side as TA Reborn's own
+computer players do. Each is offered for every computer's seat when a skirmish or a multiplayer
+battle is set up, after TA Reborn's own, with its options. It is a WebAssembly component the game
+runs in a sandbox, the same on every computer of the battle.
+
+```toml
+[[computer_player]]
+id = "ta42"
+name = "TA42"
+description = "Holds the map in zones, keeps a ledger of threats, repairs at home."
+module = "ai/ta42.wasm"
+
+[[computer_player.option]]
+id = "difficulty"
+name = "Difficulty"
+choices = [{ id = "easy", name = "Easy" }, { id = "normal", name = "Normal" }, { id = "hard", name = "Hard" }]
+default = "normal"
+
+[[computer_player.option]]
+id = "zones"
+name = "Zones"
+description = "Whether it divides the map into zones to hold."
+choices = ["off", "on"]
+default = "on"
+```
+
+| Key | What it does |
+| --- | --- |
+| `id` | Its id among the mod's computer players: letters, digits, `-` and `_`, at most 32. A battle's setup, a saved game and a replay name it by the mod's id and this: keep it from version to version. |
+| `name` | Shown on the seats; its id when left out. |
+| `description` | Shown with its name. |
+| `module` | Its module in the mod: `ai/<name>.wasm` (a folder installs keep), at most 64 MiB. |
+| `[[computer_player.option]]` | What a player chooses for it, at most 8, each given to the module as it starts by its id and the id of the choice made: `id`, `name`, `description`, `choices` (at most 32: a string each, its id and name alike, or `{ id = "..", name = ".." }`) and `default` (a choice's id; the first choice when it is none of them). |
+
+Their names, descriptions, options and choices translate through the mod's `lang/` as its data
+does ([translations](#translations)), and `ta-tools i18n mod` lists them.
+
+**Making one.** `ta-tools ai new <folder>` makes a Rust project for one, with the mod it plays in:
+from the kit's example, a small and complete computer player (extractors, power, a factory, waves
+at the enemy), or with `--from starter`, from the starter kit, TA Reborn's own computer player
+built as a module, which plays move for move as the game's own until it is changed. A computer
+player implements `ComputerPlayer`: `new` sees the battle as it starts, with its options, and may
+refuse to play, saying why; `think` gives each turn's orders. `ta-tools ai build <folder>` builds
+it (with Rust and its WebAssembly target: `rustup target add wasm32-unknown-unknown`), makes the
+module a component of the computer players' contract, loads it as the game does and writes it
+into the mod. The kit, [`sdk/`](../sdk/README.md), is MIT OR Apache-2.0; the starter kit is the
+game's own computer player, GPL-3.0-or-later, as the game.
+
+**Trying one.** `ta-tools soak --mod <mod folder> --ai <id>[:option=choice,...]` plays a battle
+with it against TA Reborn's own (`--against hard`, or another mod's computer player) and tells
+how it went: its thinks, how long they took, how much of their allowances they used, and whether
+it stopped ([below](#a-battle-of-computer-players-ta-tools-soak)). It plays the battle twice, to
+prove it plays the same each time, as multiplayer needs. In the game, turn the mod on and choose
+the computer player for a seat on the skirmish page or in a multiplayer lobby: its options show
+under it, and an income and build power bonus as for TA Reborn's own.
+
+**The rules.**
+
+- **The same on every computer.** Every computer of a battle runs every computer player, in
+  lockstep: their orders never cross the network. Nothing outside the battle reaches one: no
+  clock, no files, no network, no randomness but the battle's seed. Its arithmetic is exact,
+  floats too.
+- **Its side's view.** It sees its own units and its allies' whole, its enemies as its side sees
+  them (in sight, or as radar and sonar contacts), every feature and the map; its questions are
+  answered as its side would learn the answers. It gives orders to its own units only.
+- **Allowances.** Each think may burn 1,000,000,000 fuel (about as many WebAssembly instructions)
+  and ask the game for 40,000,000 units of work; its start, four times as much. Its memory is held
+  to 512 MiB. One that runs past an allowance, panics or gives an order not its own is stopped at
+  the same think on every computer: TA Reborn's own computer player (normal) plays on in its
+  place, and the players are told. One whose module does not start is replaced so from the
+  start.
+- **Where it plays.** In skirmishes and multiplayer battles. Campaign missions, scenarios,
+  Conquest and the launcher's quick battle keep TA Reborn's own. A saved game's computer players
+  start again as it loads and play the battle over to where it was saved; a replay needs none
+  (it keeps their orders).
+- **Everyone has the mod.** In multiplayer every player has the same mods, and so the same
+  modules, as the lobby makes sure. Saved games and replays name the mod as they name every mod
+  in play.
+
+**MOD INFO**'s check (and `ta-tools validate-mod`) reads each as the game does. An id, option or
+choice that is not sound, or a module missing, larger than 64 MiB or not a component of the
+contract the game runs, is an error (`computer_player.*`): the game would not offer it, or TA
+Reborn's own would play in its place. A default that is none of its choices is a warning; a
+module in `ai/` no computer player names, a note. **HOW TA REBORN PLAYS IT** lists them
+(`engine.computer_players`).
 
 ### Archives or loose folders
 
@@ -2475,6 +2570,8 @@ given (without resolving dependencies).
 | `ta-tools --mod <mod> model objects3d/armcom.3do` | A model's pieces (`--obj <dir>` writes it as OBJ) |
 | `ta-tools info` | The install found, its folders, and the mods in TA's folder left out of it |
 | `ta-tools [--mod <dependency>] i18n mod <mod folder> [--all]` | Writes the mod's `lang/template.toml` and adds new texts to its languages ([translations](#translations)) |
+| `ta-tools ai new <folder> [--from example\|starter] [--id <id>] [--name "<name>"]` | Makes a computer player's project, with the mod it plays in ([computer players](#computer-players-of-a-mods-own)) |
+| `ta-tools ai build <folder>` | Builds it for WebAssembly, makes the module a component, loads it as the game does and writes it into its mod |
 
 ### Installing a package as the launcher does
 
@@ -2530,7 +2627,7 @@ unknown), and once it is decided, the goals that decided it.
 #### A battle of computer players: `ta-tools soak`
 
 ```text
-ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--json]
+ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--players <n>] [--ai <id>[:<option>=<choice>,...]] [--against easy|normal|hard|<id>[:...]] [--once] [--json]
 ```
 
 Two computer players fight a battle with the mod on, with no window, as fast as the computer goes
@@ -2539,7 +2636,16 @@ turned on: give each mod yours depends on with `--mod` too, in any order. The ba
 Mossvale, one of TA Reborn's own maps (`--map` names another), and lasts 12 minutes (`--minutes`,
 up to 240). Arm plays Core, or the data's first two sides play. `--sides` names two: P0 plays the
 first, P1 the second (`--sides ARM,ARM` plays a side against itself). `--seed` plays another battle
-on the same map.
+on the same map. `--players` sets more players, up to the map's start positions: the sides take
+turns round them.
+
+A mod's own [computer player](#computer-players-of-a-mods-own) plays P0 (and every other player
+from it) with `--ai <id>`, its options after a colon (`--ai ta42:difficulty=hard,zones=on`;
+`<mod id>/<id>` where two mods have one of that id). `--against` says who plays P1 (and every
+other player from it): TA Reborn's own at a level (`easy`, `normal`, `hard`; else at
+`--difficulty`), or a mod's computer player as `--ai` names one. A mod's plays in its sandbox, as
+the game runs it, and the battle is played twice, to prove it plays the same each time, as
+multiplayer needs (`--once` plays it once).
 
 It tells:
 
@@ -2549,6 +2655,9 @@ It tells:
 - how long its factories stood idle, and how long it was short of metal and of energy;
 - your mod's units that are on no menu of the sides that played;
 - script faults, and the other warnings the game logged;
+- a mod's computer players' thinks, how long they took on this computer (on average and at
+  most), the most of a think's allowances they used (fuel, the game's work, memory) and, for one
+  that stopped, when and why; and whether the battle played the same twice;
 - if the simulation crashes, when, what it was doing, and the battle up to then.
 
 A unit never built is no fault in itself: the computer players choose by their own rules, and a
@@ -2558,8 +2667,8 @@ exits with:
 | Code | When |
 | --- | --- |
 | 0 | The battle played to its end |
-| 1 | It could not start: no copy of the game found, a mod that does not read, mods the game would not load together, no such map or side |
-| 2 | It played, but something went wrong: a side never finished a factory (in a battle of three minutes or more), scripts the simulation had to stop, a unit destroyed or finished twice |
+| 1 | It could not start: no copy of the game found, a mod that does not read, mods the game would not load together, no such map or side, a mod's computer player that does not start |
+| 2 | It played, but something went wrong: a side never finished a factory (in a battle of three minutes or more), scripts the simulation had to stop, a unit destroyed or finished twice, a mod's computer player that stopped, a battle that played otherwise the second time |
 | 3 | The simulation or a computer player crashed |
 
 #### From the source tree
@@ -2635,4 +2744,5 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | The mods of saved games and replays | `crates/ta_config/src/records/mods.rs` |
 | Translations: reading a mod's `lang/`, the data's texts, showing them (`td`), the check, the launcher's mod words, `ta-tools i18n mod` | `crates/ta_data/src/lang.rs`, `crates/ta_ui/src/i18n.rs`, `crates/ta_data/src/validation/translations.rs`, `apps/ta_launcher/src/mod_words.rs`, `apps/ta_tools/src/i18n.rs` |
 | Scenarios, soundtracks and mutator presets: their formats, the game's lists, their check | `crates/ta_data/src/scenario.rs`, `soundtrack.rs`, `mutators.rs`, `crates/ta_data/src/validation/content.rs`, `apps/ta_game/src/scenario.rs` (`catalogue`), `apps/ta_game/src/audio.rs` (`apply_soundtrack`), `apps/ta_game/src/menu.rs` (`read_mod_presets`) |
+| Computer players of a mod's own: the manifest's, the seats, the sandbox, their check, `ta-tools ai` and `soak --ai`, the kit | `crates/ta_vfs/src/mods.rs` (`ComputerPlayer`), `apps/ta_game/src/mod_ai.rs`, `apps/ta_game/src/menu.rs`, `apps/ta_game/src/lobby/page.rs`, `crates/ta_ai_host/`, `crates/ta_ai_api/`, `crates/ta_data/src/validation/computers.rs`, `apps/ta_tools/src/ai.rs`, `apps/ta_tools/src/soak.rs`, `sdk/` |
 | `ta-tools` | `apps/ta_tools/src/main.rs` |

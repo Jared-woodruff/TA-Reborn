@@ -818,3 +818,28 @@ schematic "English" = "Translation" is translated inside its escaped quotes: "А
 | slash (in a scenario's id) | косая черта (/) |
 | placeholders in braces | заполнители в фигурных скобках |
 | a language file / named for the language {code} | языковой файл / назван по языку {code} |
+
+## Компьютерные игроки модов (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is компьютерный игрок. The reasons a stopped one is given are clauses on он after
+the colon, lower case ("он думал слишком долго", "в нём произошёл сбой"); the notice opens "Компьютерный
+игрок {player} остановлен" ({player} is "ИИ (…)"). Its WebAssembly module is модуль, the component
+компонент, the computer players' contract (the WIT the game runs) контракт компьютерных игроков, the kit
+(the SDK in sdk/) набор разработчика, its sandbox песочница, the game's engine движок игры. Its options are
+параметры (Настройки stays the game's Options), an option's choices варианты, a default значение по
+умолчанию; an id идентификатор. {path} opening a sentence gets "Файл {path} …". Build it = Соберите его;
+"Build it against …" = "Соберите его, используя …".
+
+| English | Русский |
+|---|---|
+| computer player (a mod's) / COMPUTER PLAYER / COMPUTER PLAYERS (tags) | компьютерный игрок / КОМПЬЮТЕРНЫЙ ИГРОК / КОМПЬЮТЕРНЫЕ ИГРОКИ |
+| module / component / the computer players' contract / the kit | модуль / компонент / контракт компьютерных игроков / набор разработчика |
+| sandbox / the game's engine | песочница / движок игры |
+| option / choice / default (a computer player's) | параметр / вариант / значение по умолчанию |
+| a computer's seat / the computer seats | место компьютера / места компьютеров |
+| it is not offered | (этот игрок) не предлагается |
+| battles' records (saved games and replays) | сохранения и повторы |
+| threads / relaxed SIMD / 64-bit memories / for release | потоки / relaxed SIMD / 64-битная память / в режиме release |
+| ({most} bytes) | ({most} Б) |
+| Computer players of its own: {names} | Собственные компьютерные игроки: {names} |
+| written as one table, [{key}], where a list is wanted, [[{key}]] | записан одной таблицей, [{key}], а нужен список таблиц, [[{key}]] |

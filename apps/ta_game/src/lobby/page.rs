@@ -6,7 +6,7 @@
 
 use egui::{Align2, Color32, CornerRadius, RichText, Sense, Shape, Stroke, StrokeKind, vec2};
 use ta_net::{LobbySlot, MapStatus, Msg, SlotKind};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -32,6 +32,26 @@ fn computer_words(difficulty: u8, persona: u8, bonus: ta_sim::AiBonus) -> String
     let level = crate::setup::level_words(super::ai_difficulty(difficulty), bonus);
     let persona = t(crate::setup::persona_name(ta_ai::Persona::from_code(persona).unwrap_or_default()));
     format!("{} · {}", level.to_uppercase(), persona.to_uppercase())
+}
+
+/// A mod's computer player's seat (`SlotKind::ModAi`): `offered`'s, its options at their defaults,
+/// with `bonus`.
+fn mod_seat(offered: &crate::mod_ai::Offered, bonus: ta_sim::AiBonus) -> SlotKind {
+    let m = offered.seat();
+    SlotKind::ModAi { mod_id: m.mod_id, id: m.id, name: m.name, options: m.options, bonus }
+}
+
+/// A computer's seat's bonus (none: a person's, an empty seat).
+fn seat_bonus(kind: &SlotKind) -> ta_sim::AiBonus {
+    match kind {
+        SlotKind::Ai { bonus, .. } | SlotKind::ModAi { bonus, .. } => *bonus,
+        _ => Default::default(),
+    }
+}
+
+/// A mod's computer player's seat as the setup has it.
+fn mod_computer(mod_id: &str, id: &str, name: &str, options: &[(String, String)], bonus: ta_sim::AiBonus) -> crate::setup::ModComputer {
+    crate::setup::ModComputer { mod_id: mod_id.to_string(), id: id.to_string(), name: name.to_string(), options: options.to_vec(), bonus }
 }
 
 /// The same, told in full (a pointer over it, a list of names).
@@ -353,6 +373,8 @@ impl NetLobby {
         let watching = self.state.spectators.iter().any(|(p, _)| *p == me);
         let seated = self.state.slots.iter().any(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer == me));
         let persona_width = crate::menu::persona_width(ui);
+        // (The computer players the mods in play bring.)
+        let offered = crate::mod_ai::on_offer(assets);
         // (The colours the seats have, for a click to pass over those taken.)
         let colours: Vec<(u8, bool)> = self.state.slots.iter().map(|s| (s.color, s.kind.plays())).collect();
         // (Whether each seat's person has the battle's map, as the host found.)
@@ -388,7 +410,7 @@ impl NetLobby {
                             painter.circle_filled(c + vec2(0.0, 13.0), 10.0, STEEL_DIM);
                         }
                     },
-                    SlotKind::Ai { .. } => {
+                    SlotKind::Ai { .. } | SlotKind::ModAi { .. } => {
                         ui.painter().text(inside.center(), Align2::CENTER_CENTER, t("AI"), strong(12.0), team_color(slot.color));
                     }
                     SlotKind::Open => {}
@@ -411,15 +433,23 @@ impl NetLobby {
                             SlotKind::Open => t("Open seat").to_string(),
                             SlotKind::Closed => t("Closed").to_string(),
                             SlotKind::Ai { .. } => t("Computer").to_string(),
+                            SlotKind::ModAi { name, .. } => td(name).to_string(),
                             SlotKind::Human { .. } => String::new(),
                         };
                         // (Who sits there: a computer's difficulty and persona are chosen on a
-                        // line of their own under the seat.)
+                        // line of their own under the seat; the mods' computer players after TA
+                        // Reborn's own, their options under them.)
                         egui::ComboBox::from_id_salt(("mp_kind", i)).selected_text(label).width(NAME).show_ui(ui, |ui| {
-                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() }, n("Computer"))] {
+                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0, bonus: seat_bonus(&slot.kind) }, n("Computer"))] {
                                 let chosen = std::mem::discriminant(&slot.kind) == std::mem::discriminant(&kind);
                                 if ui.selectable_label(chosen, t(text)).clicked() && !chosen {
                                     requests.push(Request::Kind(i, kind));
+                                }
+                            }
+                            for offered in offered {
+                                let chosen = matches!(&slot.kind, SlotKind::ModAi { mod_id, id, .. } if *mod_id == offered.mod_id && *id == offered.player.id);
+                                if ui.selectable_label(chosen, offered.name()).on_hover_text(offered.hint()).clicked() && !chosen {
+                                    requests.push(Request::Kind(i, mod_seat(offered, seat_bonus(&slot.kind))));
                                 }
                             }
                         });
@@ -429,6 +459,11 @@ impl NetLobby {
                             SlotKind::Human { peer, name } => (name.clone(), if *peer == 0 { t("LOBBY HOST").to_string() } else if outside { t("WATCHES: NO ROOM").to_string() } else { String::new() }),
                             // (A computer: its difficulty, bonus and persona under it.)
                             SlotKind::Ai { difficulty, persona, bonus } => (t("Computer").to_string(), computer_words(*difficulty, *persona, *bonus)),
+                            // (A mod's: its name, its options' choices and bonus under it.)
+                            SlotKind::ModAi { mod_id, id, name, options, bonus } => {
+                                let own = offered.iter().find(|o| o.mod_id == *mod_id && o.player.id == *id).map(|o| &o.player);
+                                (td(name).to_string(), crate::mod_ai::words(&mod_computer(mod_id, id, name, options, *bonus), own))
+                            }
                             SlotKind::Open => (t("Open seat").to_string(), t("WAITING FOR A PLAYER").to_string()),
                             SlotKind::Closed => (t("Closed").to_string(), String::new()),
                         };
@@ -545,6 +580,28 @@ impl NetLobby {
                 });
                 ui.add_space(4.0);
             }
+            // A mod's computer player: its options on a line under its name; its bonus on the next.
+            if host && !counting && let SlotKind::ModAi { mod_id, id, name, options, bonus } = &slot.kind {
+                let indent = 26.0 + 30.0 + 2.0 * ui.spacing().item_spacing.x;
+                let own = offered.iter().find(|o| o.mod_id == *mod_id && o.player.id == *id);
+                let mut chosen = options.clone();
+                let mut more = *bonus;
+                let mut changed_here = false;
+                if let Some(own) = own {
+                    ui.horizontal(|ui| {
+                        ui.add_space(indent);
+                        changed_here |= crate::mod_ai::options_choice(ui, ("mp_mod_ai", i), &own.player, &mut chosen);
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    changed_here |= crate::menu::bonus_choice(ui, &mut more);
+                });
+                if changed_here {
+                    requests.push(Request::Kind(i, SlotKind::ModAi { mod_id: mod_id.clone(), id: id.clone(), name: name.clone(), options: chosen, bonus: more }));
+                }
+                ui.add_space(4.0);
+            }
         }
         ui.add_space(4.0);
         if host && !self.state.countdown.is_some() {
@@ -573,11 +630,11 @@ impl NetLobby {
                     *changed = true;
                 }
                 // People together against the computers.
-                let computers = playing.iter().any(|&i| matches!(self.state.slots[i].kind, SlotKind::Ai { .. }));
+                let computers = playing.iter().any(|&i| self.state.slots[i].kind.computer());
                 let people = playing.iter().any(|&i| matches!(self.state.slots[i].kind, SlotKind::Human { .. }));
                 if ui.add_enabled(computers && people, ActionButton::secondary("PEOPLE VS COMPUTERS")).on_hover_text(t("Every person on one team against the computer players")).clicked() {
                     for &i in &playing {
-                        self.state.slots[i].team = u8::from(matches!(self.state.slots[i].kind, SlotKind::Ai { .. }));
+                        self.state.slots[i].team = u8::from(self.state.slots[i].kind.computer());
                     }
                     *changed = true;
                 }

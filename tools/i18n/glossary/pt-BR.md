@@ -823,3 +823,33 @@ within 1.3× of the English: Limpo (not Céu limpo), Chuvas (as the settings' we
 | icon type {name} | tipo de ícone {name} |
 | placeholders in braces | marcadores entre chaves |
 | "English" = "Translation" (the schematic) | "Texto em inglês" = "Tradução" |
+
+## Os jogadores da IA dos mods (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is um jogador da IA (pl. jogadores da IA, as everywhere); TA Reborn's own are
+"os do próprio TA Reborn", one of them "o jogador da IA do próprio TA Reborn". Its WebAssembly module is
+o módulo, a component of the contract um componente, the computer players' contract (the WIT
+interface) o contrato dos jogadores da IA, the kit (the SDK) o kit, its sandbox a sua sandbox (f.),
+the game's engine o motor do jogo; build (compile) is compilar ("Compile-o com ta-tools ai build",
+"Compile-o em modo release"). A seat is uma vaga (as Vaga aberta), a computer's seat a vaga de um
+computador. An option is uma opção, its choices escolhas, its default o valor padrão, an id um
+identificador; battles' records are os jogos salvos e os replays. The battle's notice is "{player}
+parou: {why}. O jogador da IA do próprio TA Reborn continua em seu lugar.": {player} is "IA (TA42)",
+feminine, so the {why} clauses have no subject and no word to agree ("não conseguiu iniciar", "teve
+uma pane"), and it is "em seu lugar", not "no lugar dele". The tools, the code and the folder ai stay
+as written: "a pasta ai do mod", ta-tools ai build, wit-component, wasm32-unknown-unknown, relaxed
+SIMD, WASI, export_computer_player!, [[computer_player]]; mod.toml takes its article ("do mod.toml",
+"O mod.toml declara…").
+
+| English | pt-BR |
+|---|---|
+| computer player / computer players (a mod's) | jogador da IA / jogadores da IA |
+| COMPUTER PLAYER / COMPUTER PLAYERS (the mod card's chip) | JOGADOR DA IA / JOGADORES DA IA |
+| module (WebAssembly) / component / the computer players' contract | módulo / componente / o contrato dos jogadores da IA |
+| kit (the SDK) / sandbox / the game's engine | kit / sandbox (f.) / o motor do jogo |
+| seat / a computer's seat | vaga / a vaga de um computador |
+| option / choice / default / id | opção / escolha / valor padrão / identificador |
+| letters (a to z), digits, hyphens and underscores | letras de a a z, dígitos, hífens e sublinhados |
+| the mod's ai folder | a pasta ai do mod |
+| {player} stopped (the battle's notice) | {player} parou |
+| TA Reborn's own (computer players) | os do próprio TA Reborn |

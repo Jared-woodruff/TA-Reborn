@@ -769,3 +769,28 @@ it skips a track: 遊戲會跳過它. The time of day in a sentence is 時段, a
 | "English" = "Translation" (the format a language file is written in) | `"英文原文" = "譯文"` |
 | LANGUAGES (IN THIS MOD's tile) / strings by language | 語言 / 各語言的字串數 |
 | a scenario's position / the formation deposits; in a line or a grid | 位置 / deposits 隊形；排成一列（line）或網格（grid） |
+
+## Computer players of a mod's own (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is 電腦玩家 (the chips COMPUTER PLAYER and COMPUTER PLAYERS both 電腦玩家);
+TA Reborn's own is TA Reborn 自己的電腦玩家 (as TA Reborn 自己的預設). A WebAssembly module is
+程式模組, never bare 模組 (the mod). An option's choices are 可選值, kept apart from 選項. The reasons a
+computer player stopped ({why} in {player} 已停止運作：{why}。) are short clauses without 。. "Not
+offered" is 不會提供此電腦玩家. Tool names, file names and keys stay as written, spaced from the
+Chinese; the folder is ai 資料夾.
+
+| English | 繁體中文 |
+|---|---|
+| module / component (WebAssembly) | 程式模組 / 元件 |
+| the computer players' contract (the WIT the game runs) / the contract's function | 電腦玩家契約 / 契約規定的函式 |
+| seat (a player's place in a skirmish or a lobby) | 位置 |
+| sandbox | 沙箱 |
+| the kit (the SDK) / macro | 開發套件 / 巨集 |
+| build (compile) / build for release | 建置 / 以 release 模式建置 |
+| import / export (a module's) | 匯入 / 匯出 |
+| threads / 64-bit memories / bytes | 執行緒 / 64 位元記憶體 / 位元組 |
+| option / its choices / default | 選項 / 可選值 / 預設值 |
+| an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 由 1 到 32 個字母（a 到 z）、數字、連字號和底線組成的 ID |
+| battles' records (replays and saved games) | 戰鬥紀錄 |
+| on every computer alike (the machines a battle is played on) | 在每台電腦上都一樣 |
+| Computer players of its own: {names} | 自有電腦玩家：{names} |

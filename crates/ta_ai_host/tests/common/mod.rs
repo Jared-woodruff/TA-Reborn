@@ -197,6 +197,11 @@ pub struct Modules {
 }
 
 impl Modules {
+    /// The kit's crate `name` as the compiler leaves it: a module, not yet a component.
+    pub fn core(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.dir.join(format!("{name}.wasm"))).unwrap_or_else(|e| panic!("{name}.wasm: {e}"))
+    }
+
     /// The module of the kit's crate `name`.
     pub fn get(&self, name: &str) -> Vec<u8> {
         let core = std::fs::read(self.dir.join(format!("{name}.wasm"))).unwrap_or_else(|e| panic!("{name}.wasm: {e}"));

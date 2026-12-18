@@ -3163,6 +3163,11 @@ impl State {
                 // Recorded local-player identity participates in mission and Conquest
                 // initialization. Switch the view to spectator only after constructing it.
                 self.apply_transition(Transition::StartGame(record.setup.clone()), event_loop)?;
+                // (A replay that keeps every order needs no mod's computer player: their orders
+                // are in it. A saved game's play the battle over, and on.)
+                if !resume && full_commands {
+                    self.game.leave_modules_out();
+                }
                 if !resume {
                     self.game.spectator = true;
                     self.game.selection.clear();
@@ -3214,6 +3219,9 @@ impl State {
                 let started = self.apply_transition(Transition::StartGame(record.setup.clone()), event_loop);
                 self.rewinding = false;
                 started?;
+                if full_commands {
+                    self.game.leave_modules_out();
+                }
                 self.tip = None;
                 self.hud.clear_transmissions();
                 self.camera = camera;
@@ -8150,7 +8158,8 @@ fn battle_card(ui: &mut egui::Ui, game: &Game) {
 fn meet_the_enemy(game: &mut Game, settings: &ta_config::Config, remember: bool) {
     game.player_name = settings.gameplay.player_name.clone();
     let setup = &game.setup;
-    let computers: Vec<u8> = setup.players.iter().enumerate().filter(|(_, s)| matches!(s.controller, crate::setup::Controller::Ai(..))).map(|(i, _)| i as u8).collect();
+    // (A mod's computer player too: the voices are the game's, whoever thinks for them.)
+    let computers: Vec<u8> = setup.players.iter().enumerate().filter(|(_, s)| s.controller.is_computer()).map(|(i, _)| i as u8).collect();
     game.chatter = match setup.local_player {
         Some(me) if setup.mission.is_none() => {
             // (Captures: `TA_RIVALS=won|lost` makes every persona a rival the player beat last

@@ -1,5 +1,5 @@
-//! The battle's computer players: the game's own, or one made as a mod (`ta_ai_host`), for now
-//! behind a developer's switch.
+//! The battle's computer players: the game's own, or one made as a mod (`ta_ai_host`): a mod's
+//! own, chosen for its seat (`crate::mod_ai`), or any module, behind a developer's switch.
 //!
 //! `TA_AI_MODULE=<file.wasm>[:k=v,k=v]` makes every computer player of a battle (or those
 //! `TA_AI_MODULE_PLAYERS=1,2` names) the module: a component of the contract (`sdk/wit`; the

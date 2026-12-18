@@ -456,6 +456,11 @@ pub struct Game {
     pub features: crate::features::FeatureView,
     pub effects: crate::effects::Effects,
     ais: Vec<ta_ai_host::Computer>,
+    /// Mods' computer players that could not start (TA Reborn's own plays in their places), to
+    /// tell the players of as the battle begins.
+    ai_unstarted: Vec<(u8, ta_ai_host::Failure)>,
+    /// The players whose mod's computer player the players were told stopped (or never started).
+    ai_told: Vec<u8>,
     pub map: TntMap,
     pub setup: GameSetup,
     pub local_player: u8,
@@ -838,7 +843,7 @@ impl Game {
             .iter()
             .enumerate()
             .map(|(i, slot)| {
-                let ai = matches!(slot.controller, Controller::Ai(..));
+                let ai = slot.controller.is_computer();
                 // Missions set exact starting resources; skirmishes use the chosen amount
                 // (Conquest adds the player's bonus from the systems held).
                 // (Whole amounts: exact however large, up to what the simulation holds.)
@@ -990,21 +995,31 @@ impl Game {
         // (A scenario's enemies nobody plays have no computer player: their units follow
         // their orders.)
         let modules = computers::ModuleSwitch::from_env();
+        let mut ai_unstarted = Vec::new();
         let ais = setup
             .players
             .iter()
             .enumerate()
-            .filter_map(|(i, slot)| match slot.controller {
-                Controller::Ai(..) if scenario.as_ref().is_some_and(|s| s.passive(i as u8)) => None,
+            .filter_map(|(i, slot)| match &slot.controller {
+                Controller::Ai(..) | Controller::ModAi(_) if scenario.as_ref().is_some_and(|s| s.passive(i as u8)) => None,
                 // (A persona drawn at random is drawn from the game's seed: the same on every
                 // machine, and again when the game is loaded.)
                 Controller::Ai(d, persona, _) => {
-                    let mut ai = computers::ModuleSwitch::computer(modules.as_ref(), i as u8, &sim, d, persona);
+                    let mut ai = computers::ModuleSwitch::computer(modules.as_ref(), i as u8, &sim, *d, *persona);
                     // (A Conquest battle's enemies hear of our aircraft a little before they come.)
                     if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me))
                         && let Some(ai) = ai.built_in()
                     {
                         ai.expect_aircraft(tick);
+                    }
+                    Some(ai)
+                }
+                // (A mod's: its module, or TA Reborn's own in its place when it cannot start,
+                // the players told.)
+                Controller::ModAi(m) => {
+                    let (ai, started) = crate::mod_ai::start(assets, m, i as u8, &sim);
+                    if let Err(failure) = started {
+                        ai_unstarted.push((i as u8, failure));
                     }
                     Some(ai)
                 }
@@ -1028,6 +1043,8 @@ impl Game {
             features,
             effects,
             ais,
+            ai_unstarted,
+            ai_told: Vec::new(),
             map,
             setup: setup.clone(),
             local_player: setup.local_player.unwrap_or(0),
@@ -1192,6 +1209,7 @@ impl Game {
             for ai in &mut self.ais {
                 commands.extend(ai.think(&self.sim));
             }
+            self.tell_stopped_computers();
             self.sim.step(&commands);
             // (The battle's record keeps up, where it is kept.)
             for e in self.sim.take_events() {
@@ -1671,12 +1689,29 @@ impl Game {
         let tick = self.sim.tick + 1;
         let ai_orders = self.ais.iter_mut().flat_map(|ai| ai.think(&self.sim));
         let commands = commands_for_tick(self.playback.as_mut(), tick, live, ai_orders);
+        self.tell_stopped_computers();
         self.hear_answers();
         if self.record.append(tick, &commands) {
             self.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
             log::warn!("{}", crate::replay::RECORDING_STOPPED);
         }
         commands
+    }
+
+    /// Tells the players of each mod's computer player that could not start or has stopped since
+    /// they were last told (the same think on every computer): TA Reborn's own plays on in its
+    /// place.
+    fn tell_stopped_computers(&mut self) {
+        let mut stopped = std::mem::take(&mut self.ai_unstarted);
+        stopped.extend(self.ais.iter().filter_map(|ai| Some((ai.player(), ai.failure()?.clone()))).filter(|(player, _)| !self.ai_told.contains(player)));
+        for (player, failure) in stopped {
+            if self.ai_told.contains(&player) {
+                continue;
+            }
+            self.ai_told.push(player);
+            let words = crate::mod_ai::stopped_words(&self.player_label(player), &failure);
+            self.trouble(words);
+        }
     }
 
     /// Highlights may also use the complete original file while watching a replay.
@@ -1767,6 +1802,15 @@ impl Game {
         self.ais.iter().filter_map(ta_ai_host::Computer::copy).collect()
     }
 
+    /// Watching a replay that keeps every order (`Playback::full_commands`): the mods' computer
+    /// players are not needed, their orders being in it, so they think no more (nor stall the
+    /// replay where they stalled the battle, nor tell of stopping). The game's own think on, their
+    /// orders set aside, as they always have.
+    pub fn leave_modules_out(&mut self) {
+        self.ais.retain(|ai| !matches!(ai, ta_ai_host::Computer::Module { .. }));
+        self.ai_unstarted.clear();
+    }
+
     /// The highlights (and the benchmark's settings test): back (or ahead) to a copy of the game
     /// (`sim` and its computer players' `ais` at `tick`), with the replay's orders from there on
     /// (`record`, when one plays). The battle's effects so far are forgotten.
@@ -1775,6 +1819,7 @@ impl Game {
         self.settle();
         self.sim = sim.clone();
         self.ais = ais.iter().cloned().map(ta_ai_host::Computer::BuiltIn).collect();
+        self.ai_unstarted.clear();
         self.duty = None;
         self.accumulator = 0.0;
         if let Some(pb) = &mut self.playback
@@ -3462,7 +3507,7 @@ impl Game {
     pub fn signal(&mut self, kind: ta_sim::SignalKind, at: Vec3) {
         let now = self.sim.tick as f32 / 30.0;
         let name = if self.player_name.is_empty() { ta_ui::i18n::t("You").to_string() } else { self.player_name.clone() };
-        let computer_ally = self.allies().into_iter().any(|a| matches!(self.setup.players.get(a as usize).map(|p| &p.controller), Some(crate::setup::Controller::Ai(..))));
+        let computer_ally = self.allies().into_iter().any(|a| self.is_computer(a));
         match self.net.as_mut() {
             _ if self.spectator || self.playback.is_some() => self.pings.push(crate::signals::Ping { at, from: name, time: now, kind }),
             Some(net) if !computer_ally => {
@@ -3533,7 +3578,7 @@ impl Game {
 
     /// Whether a player is played by the computer.
     pub fn is_computer(&self, player: u8) -> bool {
-        matches!(self.setup.players.get(player as usize).map(|p| &p.controller), Some(crate::setup::Controller::Ai(..)))
+        self.setup.players.get(player as usize).is_some_and(|p| p.controller.is_computer())
     }
 
     /// Our computer allies, still in.
@@ -3609,6 +3654,10 @@ impl Game {
                 } else {
                     ta_ui::i18n::tf("AI ({level}, {persona})", &[("level", &level), ("persona", &ta_ui::i18n::t(crate::setup::persona_name(*persona)))])
                 }
+            }
+            // (A mod's computer player: its name, with its bonus: "AI (TA42 +50%)".)
+            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::ModAi(m), .. }) => {
+                ta_ui::i18n::tf("AI ({level})", &[("level", &crate::mod_ai::level_words(m, self.setup.bonus_of(i as usize)))])
             }
             _ => ta_ui::i18n::tf("Player {n}", &[("n", &(i + 1))]),
         }

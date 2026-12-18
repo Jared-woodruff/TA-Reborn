@@ -795,3 +795,29 @@ the position words start 2, centre…); a list of values takes 、 and のいず
 | placeholder (in braces) / string (a translated text) / LANGUAGES (the report's tile) | プレースホルダー / 文字列 / 言語 |
 | "English" = "Translation" (a lang file's line, as an example) | "英語" = "翻訳" |
 | as TA has it (a mutator's value, as without it) | TA本来の値のまま |
+
+## Computer players of a mod's own (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is コンピューター, as the seats' Computer (the chips COMPUTER PLAYER and
+COMPUTER PLAYERS both コンピューター); TA Reborn's own is TA Reborn独自のコンピューター (as TA
+Reborn独自のプリセット). The machines a battle is played on are PC (どのPCでも同じように), never
+コンピューター. The reasons a computer player stopped ({why} in {player}が停止しました：{why}。) are
+polite clauses without 。. The check's notes are two polite sentences, what to do ending in
+〜してください; tool names, file names and keys stay as written (ta-tools ai build, wit-component,
+wasm32-unknown-unknown, export_computer_player!, mod.toml, [[computer_player]], WASI, relaxed SIMD),
+the folder is aiフォルダー.
+
+| English | 日本語 |
+|---|---|
+| module / component (WebAssembly) | モジュール / コンポーネント |
+| the computer players' contract (the WIT the game runs) / the contract's function {name} | コンピューター用の契約 / 契約が定める関数{name} |
+| seat (a player's place in a skirmish or a lobby) | 席 |
+| sandbox | サンドボックス |
+| the kit (the SDK) / macro | 開発キット / マクロ |
+| build (compile) / build for release | ビルド / リリースビルド |
+| import / export (a module's) | インポート / エクスポート |
+| threads / 64-bit memories | スレッド / 64ビットメモリ |
+| offered / not offered (in a seat's list) | 候補に表示されます / 候補に表示されません |
+| option / its choices / default | オプション / 選択肢 / 既定値 |
+| an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 英字（a～z）、数字、ハイフン、アンダースコアからなる1～32文字のID |
+| Computer players of its own: {names} | 独自のコンピューター：{names} |

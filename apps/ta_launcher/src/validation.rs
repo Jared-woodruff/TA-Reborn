@@ -396,11 +396,13 @@ fn mod_stamp(module: &ModInfo) -> ModStamp {
     let stat = |path: &Path| std::fs::metadata(path).map_or((0, None), |m| (m.len(), m.modified().ok()));
     ModStamp(match module.kind {
         ModKind::Archive => vec![stat(&module.path)],
-        // (And its pictures', its theme's and its translations', which are checked: a new banner,
-        // theme picture or language file is a change.)
+        // (And its pictures', its theme's, its translations' and its computer players' modules,
+        // which are checked: a new banner, theme picture or language file, or a module built
+        // again, is a change.)
         ModKind::Directory => [stat(&module.path), stat(&ta_vfs::mods::manifest_path(&module.path))].into_iter()
             .chain(module.manifest.media.files().chain(module.manifest.theme.files()).map(|named| ta_vfs::mods::media_path(&module.path, named).map_or((0, None), |path| stat(&path))))
             .chain(ta_data::lang::files(&module.path).iter().map(|(_, path)| stat(path)))
+            .chain(module.manifest.computer_players.iter().map(|p| stat(&module.path.join(p.module.trim()))))
             .collect(),
     })
 }
@@ -416,13 +418,14 @@ fn same_inventory(left: &[ModInfo], right: &[ModInfo]) -> bool {
         // cache/discovery decision instead of silently ignoring the new setting.
         // (Its tags, pictures and links are the library's: a mod whose presentation changed is
         // another to discovery, so that its page shows the new.)
-        let ta_vfs::mods::ModManifest { id, name, version, description, authors, depends, load_after, conflicts, requires_reborn, source, rename, replaces, tags, media, links, theme } = &a.manifest;
+        let ta_vfs::mods::ModManifest { id, name, version, description, authors, depends, load_after, conflicts, requires_reborn, source, rename, replaces, tags, media, links, theme, computer_players } = &a.manifest;
         a.path == b.path && a.kind == b.kind && id == &b.manifest.id && name == &b.manifest.name
             && version == &b.manifest.version && description == &b.manifest.description && authors == &b.manifest.authors
             && depends == &b.manifest.depends && load_after == &b.manifest.load_after && source == &b.manifest.source
             && conflicts == &b.manifest.conflicts && requires_reborn == &b.manifest.requires_reborn
             && rename == &b.manifest.rename && replaces == &b.manifest.replaces
             && tags == &b.manifest.tags && media == &b.manifest.media && links == &b.manifest.links && theme == &b.manifest.theme
+            && computer_players == &b.manifest.computer_players
     }))
 }
 
@@ -562,6 +565,9 @@ fn run(
     // One of its manifest alone, a theme or pictures: complete, nothing of the data to check.)
     validation::content_unreadable(&mut saved.report, &issues);
     if target.kind == ModKind::Directory { validation::manifest_only(&mut saved.report, &target.manifest); }
+    // (Its computer players: what the game would not offer, their modules read from the mod's
+    // own files as the game's engine would.)
+    validation::computers::check(&mut saved.report, &target.manifest, &target_layer, &vfs);
     merge_issues(&mut saved.report, issues);
     check_cancel(cancel)?;
     if snapshot(&roots, cancel)? != before {

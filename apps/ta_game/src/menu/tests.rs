@@ -13,8 +13,54 @@ fn assets() -> Assets {
     Assets { vfs, data, types, maps: maps.clone(), selectable_maps: maps, campaigns: Vec::new(), data_hash: compatibility.global(), compatibility, mods: Default::default() }
 }
 
+/// [`assets`], with the mod `ta42ai` mounted from `root`: it brings the computer player `ta42`
+/// (its module one of the mod's files: what is offered is not run here), its options `difficulty`
+/// (easy, normal, hard; normal by default) and `zones` (off, on), and two the game may not offer:
+/// one whose module is not among the mod's files, one without an id it may have.
+fn assets_with_a_computer_player(root: &std::path::Path) -> Assets {
+    let dir = root.join("ta42ai");
+    std::fs::create_dir_all(dir.join("ai")).unwrap();
+    std::fs::write(dir.join("ai/ta42.wasm"), b"\0asm").unwrap();
+    let manifest = r#"
+id = "ta42ai"
+name = "TA42 AI"
+
+[[computer_player]]
+id = "ta42"
+name = "TA42"
+description = "Zones and a threat ledger."
+module = "ai/ta42.wasm"
+
+[[computer_player.option]]
+id = "difficulty"
+name = "Difficulty"
+choices = ["easy", "normal", "hard"]
+default = "normal"
+
+[[computer_player.option]]
+id = "zones"
+name = "Zones"
+choices = [{ id = "off", name = "Off" }, { id = "on", name = "On" }]
+
+[[computer_player]]
+id = "ghost"
+name = "Ghost"
+module = "ai/ghost.wasm"
+
+[[computer_player]]
+id = "no good"
+name = "No Good"
+module = "ai/ta42.wasm"
+"#;
+    let manifest: ta_vfs::mods::ModManifest = toml::from_str(manifest).unwrap();
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_mod_dir(&dir, "ta42ai").unwrap();
+    let mods = vec![ta_vfs::mods::ModInfo { manifest, path: dir, kind: ta_vfs::mods::ModKind::Directory }];
+    Assets { vfs: Arc::new(vfs), mods: crate::record_mods::InPlay::new(mods), ..assets() }
+}
+
 fn seat(kind: SlotKind, color: u8) -> Slot {
-    Slot { kind, side: 0, color, team: color, persona: Default::default(), bonus: Default::default() }
+    Slot { kind, side: 0, color, team: color, persona: Default::default(), bonus: Default::default(), computer: None }
 }
 
 fn colours(seats: &[Slot]) -> Vec<u8> {
@@ -90,7 +136,7 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     menu.rules.start_metal = 10000;
     menu.keep_skirmish(&assets, "Second map");
 
-    ta_config::profiles::pin(root, &first.id).unwrap();
+    ta_config::profiles::pin(root.clone(), &first.id).unwrap();
     let mut menu = Menu::new(&assets);
     menu.rules.unit_limit = 2500;
     menu.restore_skirmish(&assets);
@@ -129,6 +175,56 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     assert!(menu.rematch(&without).is_none(), "its map gone");
     std::fs::remove_file(&path).unwrap();
     assert!(Menu::new(&assets).rematch(&assets).is_none(), "none kept");
+    // A mod's computer player is kept with the choices made for its options, and played again;
+    // TA Reborn's own (normal) plays its seat once its mod is gone.
+    let modded = assets_with_a_computer_player(&root.join("mods"));
+    let mut menu = Menu::new(&modded);
+    let offered = crate::mod_ai::on_offer(&modded)[0].clone();
+    menu.slots[1].kind = SlotKind::ModAi;
+    menu.slots[1].computer = Some(crate::setup::ModComputer { options: vec![("zones".into(), "on".into()), ("difficulty".into(), "hard".into())], ..offered.seat() });
+    menu.slots[1].bonus = ta_sim::AiBonus::Plus25;
+    menu.keep_skirmish(&modded, "First map");
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(kept.contains("kind = \"mod\"") && kept.contains("mod_id = \"ta42ai\"") && kept.contains("computer = \"ta42\""), "{kept}");
+    let mut menu = Menu::new(&modded);
+    menu.restore_skirmish(&modded);
+    assert_eq!((menu.slots[1].kind, menu.slots[1].label()), (SlotKind::ModAi, "TA42".to_string()));
+    let setup = menu.rematch(&modded).expect("the skirmish kept");
+    let expected = crate::setup::ModComputer {
+        mod_id: "ta42ai".into(), id: "ta42".into(), name: "TA42".into(),
+        options: vec![("difficulty".into(), "hard".into()), ("zones".into(), "on".into())], bonus: ta_sim::AiBonus::Plus25,
+    };
+    assert_eq!(setup.players[1].controller, Controller::ModAi(expected), "its options in its order");
+    let mut menu = Menu::new(&assets);
+    menu.restore_skirmish(&assets);
+    assert_eq!((menu.slots[1].kind, menu.slots[1].bonus), (SlotKind::AiNormal, ta_sim::AiBonus::Plus25), "its mod gone");
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// The mods' computer players the game offers for the computer seats: each complete, its module
+/// among its mod's files (not one whose module is missing, nor one without an id it may have); a
+/// seat of one goes into the battle with a choice for each of its options, its defaults until
+/// chosen, in its order, choices it does not have left out.
+#[test]
+fn a_mods_computer_players_are_offered_for_the_skirmishs_seats() {
+    let root = std::env::temp_dir().join(format!("ta-menu-computers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let assets = assets_with_a_computer_player(&root);
+    let offered = crate::mod_ai::on_offer(&assets).to_vec();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(offered.iter().map(|o| (o.mod_id.as_str(), o.player.id.as_str())).collect::<Vec<_>>(), [("ta42ai", "ta42")]);
+    assert_eq!((offered[0].name(), offered[0].mod_name.as_str()), ("TA42".to_string(), "TA42 AI"));
+    assert!(offered[0].hint().starts_with("Zones and a threat ledger."), "{}", offered[0].hint());
+    let seat = offered[0].seat();
+    assert_eq!(seat.options, [("difficulty".to_string(), "normal".to_string()), ("zones".to_string(), "off".to_string())]);
+    let mut menu = Menu::new(&assets);
+    menu.slots[1].kind = SlotKind::ModAi;
+    menu.slots[1].computer = Some(crate::setup::ModComputer { options: vec![("zones".into(), "on".into()), ("difficulty".into(), "impossible".into()), ("speed".into(), "fast".into())], ..seat });
+    let setup = menu.build_setup(&assets, "First map", 2);
+    let Controller::ModAi(m) = &setup.players[1].controller else { panic!("{:?}", setup.players[1].controller) };
+    assert_eq!(m.options, [("difficulty".to_string(), "normal".to_string()), ("zones".to_string(), "on".to_string())]);
+    assert!(setup.validate().is_ok());
+    assert_eq!(crate::mod_ai::words(m, Some(&offered[0].player)), "NORMAL · ON");
 }
 
 /// A scenario of the settings folder that can't be played here (a map or unit the game lacks) is

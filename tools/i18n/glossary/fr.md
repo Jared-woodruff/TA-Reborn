@@ -924,3 +924,35 @@ editor's, the settings' and scenario.rs's, as their neighbours; no-break spaces 
 | An hour of its own / ITS HOUR / Where a player's is TA's day (map editor) | Heure au choix / SON HEURE / Si le joueur a choisi Jour de TA |
 | OTHERS / The others: {names} (SOUNDTRACK's other soundtracks) | AUTRES / Les autres : {names} |
 | LANGUAGES (the mod report's figure) | LANGUES |
+
+## Les joueurs ordinateur des mods (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is un joueur ordinateur (pl. joueurs ordinateur, as everywhere); TA Reborn's
+own are "ceux de TA Reborn", one of them "le joueur ordinateur de TA Reborn". Its WebAssembly module
+is son module (m.), a component of the contract un composant, the computer players' contract (the
+WIT interface) le contrat des joueurs ordinateur, the kit (the SDK) le kit, its sandbox son bac à
+sable, the game's engine le moteur du jeu; build (compile) is compiler ("Compilez-le avec ta-tools ai
+build", "Compilez-le en mode release"), as Recompilez for BOS scripts. A seat is une place (as Place
+libre), a computer's seat la place d'un ordinateur. An option is une option, its choices des choix
+(invariable), its default sa valeur par défaut, an id un identifiant; battles' records are les
+sauvegardes et les replays. The battle's notice is "{player} ne joue plus : {why}. Le joueur
+ordinateur de TA Reborn prend le relais.": {player} is "IA (TA42)", feminine, so each {why} is a
+clause on elle ("elle n'a pas pu démarrer", "elle est tombée en panne"), or on son module. The tools,
+the code and the folder ai stay as written: "le dossier ai du mod", ta-tools ai build,
+wit-component, wasm32-unknown-unknown, relaxed SIMD, WASI, export_computer_player!,
+[[computer_player]]. Curly apostrophes and no-break spaces in the mod check's strings
+(computers.rs, presentation.rs); straight apostrophes in mod_ai.rs and pages/mods.rs, as their
+neighbours.
+
+| English | Français |
+|---|---|
+| computer player / computer players (a mod's) | joueur ordinateur / joueurs ordinateur |
+| COMPUTER PLAYER / COMPUTER PLAYERS (the mod card's chip) | JOUEUR ORDINATEUR / JOUEURS ORDINATEUR |
+| module (WebAssembly) / component / the computer players' contract | module / composant / le contrat des joueurs ordinateur |
+| kit (the SDK) / sandbox / the game's engine | kit / bac à sable / le moteur du jeu |
+| seat / a computer's seat | place / la place d'un ordinateur |
+| option / choice / default / id | option / choix / valeur par défaut / identifiant |
+| letters (a to z), digits, hyphens and underscores | lettres de a à z, chiffres, traits d’union et tirets bas |
+| the mod's ai folder | le dossier ai du mod |
+| {player} stopped (the battle's notice) | {player} ne joue plus |
+| TA Reborn's own (computer players) | ceux de TA Reborn |

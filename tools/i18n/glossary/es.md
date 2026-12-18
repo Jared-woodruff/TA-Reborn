@@ -906,3 +906,33 @@ placeholders, «marcadores de posición entre llaves», y el ejemplo "English" =
 | An hour of its own / ITS HOUR / Where a player's is TA's day (editor de mapas) | Una hora propia / SU HORA / Si el jugador usa Día de TA |
 | OTHERS / The others: {names} (las otras bandas sonoras de BANDA SONORA) | OTRAS / Las otras: {names} |
 | LANGUAGES (cifra del informe de mods) | IDIOMAS |
+
+## Los jugadores IA de los mods (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+El computer player de un mod es un «jugador IA» (pl. «jugadores IA», como en todo el juego); los del
+propio juego son «los de TA Reborn», y uno de ellos «el jugador IA de TA Reborn». Su módulo
+WebAssembly es su «módulo», un component del contrato un «componente», el computer players' contract
+(la interfaz WIT) «el contrato de los jugadores IA», el kit (el SDK) «el kit», su sandbox su «entorno
+aislado» y el engine «el motor del juego»; build (compilar) es «Compílalo con ta-tools ai build»,
+«Compílalo en modo release», como «Recompila» en los scripts BOS. Un seat es un «puesto» (como
+«Puesto libre»), el de un ordenador «el puesto de un ordenador». Una option es una «opción», sus
+choices «alternativas», su default su «valor por defecto» y un id un «identificador»; los records de
+las batallas son «las partidas guardadas y las repeticiones». El aviso de la batalla es «{player} se
+ha detenido: {why}. El jugador IA de TA Reborn sigue jugando en su lugar.»: cada {why} es una oración
+en pretérito perfecto sin sujeto («no ha podido iniciarse», «se ha averiado»). Las herramientas, el
+código y la carpeta ai se quedan como están: «la carpeta ai del mod», ta-tools ai build,
+wit-component, wasm32-unknown-unknown, relaxed SIMD, WASI, export_computer_player!,
+[[computer_player]].
+
+| English | Español |
+|---|---|
+| computer player / computer players (de un mod) | jugador IA / jugadores IA |
+| COMPUTER PLAYER / COMPUTER PLAYERS (etiqueta de la tarjeta del mod) | JUGADOR IA / JUGADORES IA |
+| module (WebAssembly) / component / the computer players' contract | módulo / componente / el contrato de los jugadores IA |
+| kit (el SDK) / sandbox / the game's engine | kit / entorno aislado / el motor del juego |
+| seat / a computer's seat | puesto / el puesto de un ordenador |
+| option / choice / default / id | opción / alternativa / valor por defecto / identificador |
+| letters (a to z), digits, hyphens and underscores | letras de la a a la z, dígitos, guiones y guiones bajos |
+| the mod's ai folder | la carpeta ai del mod |
+| {player} stopped (aviso de la batalla) | {player} se ha detenido |
+| TA Reborn's own (jugadores IA) | los de TA Reborn |

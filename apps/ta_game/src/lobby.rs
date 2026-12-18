@@ -339,6 +339,25 @@ impl NetLobby {
                 let side = seat_side(&self.sides, self.state.slots.len());
                 self.state.slots.push(LobbySlot { kind: SlotKind::Ai { difficulty: 2, persona: 0, bonus: Default::default() }, side, color: first_free_color(&self.state), ready: true, team });
             }
+            // `TA_NET_MOD_AIS=<mod id>/<id>[:k=v,...];...`: mods' computer players join them, as
+            // offered (the options given, the others at their defaults; every machine runs them).
+            for asked in std::env::var("TA_NET_MOD_AIS").unwrap_or_default().split(';').map(str::trim).filter(|a| !a.is_empty()) {
+                if self.state.slots.len() >= max {
+                    break;
+                }
+                let (who, options) = asked.split_once(':').unwrap_or((asked, ""));
+                let (mod_id, id) = who.split_once('/').unwrap_or(("", who));
+                let Some(offered) = crate::mod_ai::on_offer(assets).iter().find(|o| (mod_id.is_empty() || o.mod_id == mod_id) && o.player.id == id) else {
+                    log::warn!("TA_NET_MOD_AIS: no computer player {who:?} of a mod on offer");
+                    continue;
+                };
+                let options: Vec<(String, String)> = options.split(',').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+                let seat = offered.seat();
+                let kind = SlotKind::ModAi { mod_id: seat.mod_id, id: seat.id, name: seat.name, options: offered.player.settle(&options), bonus: Default::default() };
+                let team = first_free_team(&self.state);
+                let side = seat_side(&self.sides, self.state.slots.len());
+                self.state.slots.push(LobbySlot { kind, side, color: first_free_color(&self.state), ready: true, team });
+            }
             return Some(self.start(max, assets));
         }
         None
@@ -837,8 +856,11 @@ fn setup_from(info: &StartInfo, local: Option<u8>, available: usize, spots: &[(f
             },
             side: s.side.clone(),
             color: s.color,
-            controller: match s.kind {
-                SlotKind::Ai { difficulty, persona, bonus } => Controller::Ai(ai_difficulty(difficulty), ta_ai::Persona::from_code(persona).unwrap_or_default(), bonus),
+            controller: match &s.kind {
+                SlotKind::Ai { difficulty, persona, bonus } => Controller::Ai(ai_difficulty(*difficulty), ta_ai::Persona::from_code(*persona).unwrap_or_default(), *bonus),
+                SlotKind::ModAi { mod_id, id, name, options, bonus } => Controller::ModAi(crate::setup::ModComputer {
+                    mod_id: mod_id.clone(), id: id.clone(), name: name.clone(), options: options.clone(), bonus: *bonus,
+                }),
                 _ => Controller::Human,
             },
             start: i,
@@ -1136,6 +1158,27 @@ mod tests {
         for d in [ta_ai::Difficulty::Easy, ta_ai::Difficulty::Normal, ta_ai::Difficulty::Hard] {
             assert_eq!(ai_difficulty(ai_difficulty_code(d)), d);
         }
+    }
+
+    /// A seat of a mod's computer player carries which it is, the choices made for its options and
+    /// its bonus into the battle: every machine starts the same module, given the same choices.
+    #[test]
+    fn a_mods_computer_players_seat_carries_its_options_and_bonus_into_the_battle() {
+        let options = vec![("difficulty".to_string(), "hard".to_string()), ("zones".to_string(), "on".to_string())];
+        let kind = SlotKind::ModAi { mod_id: "ta42ai".into(), id: "ta42".into(), name: "TA42".into(), options: options.clone(), bonus: ta_sim::AiBonus::Plus25 };
+        let info = StartInfo { map: "m".into(), seed: 1, slots: vec![human(0, "Valkyrie"), slot(kind.clone())], rules: Default::default(), spectators: Vec::new() };
+        let setup = setup_from(&info, Some(0), 2, &[]);
+        let expected = crate::setup::ModComputer { mod_id: "ta42ai".into(), id: "ta42".into(), name: "TA42".into(), options, bonus: ta_sim::AiBonus::Plus25 };
+        assert_eq!(setup.players[1].controller, Controller::ModAi(expected));
+        assert_eq!(setup.bonus_of(1), ta_sim::AiBonus::Plus25);
+        assert!(setup.players[1].controller.is_computer() && kind.computer() && kind.plays());
+        assert!(setup.validate().is_ok());
+        // (The host's to change, as a computer of TA Reborn's: another choice is another seat.)
+        let mut lobby = Lobby { slots: vec![human(0, "Valkyrie"), slot(SlotKind::Open)], ..Default::default() };
+        assert!(set_seat_kind(&mut lobby, 1, kind.clone()));
+        assert!(!set_seat_kind(&mut lobby, 1, kind.clone()), "no change");
+        let SlotKind::ModAi { mod_id, id, name, bonus, .. } = kind else { unreachable!() };
+        assert!(set_seat_kind(&mut lobby, 1, SlotKind::ModAi { mod_id, id, name, options: vec![("difficulty".into(), "easy".into())], bonus }));
     }
 
     #[test]

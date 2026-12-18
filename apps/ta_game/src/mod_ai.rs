@@ -1,0 +1,195 @@
+//! Computer players that mods bring (`[[computer_player]]` in a mod's `mod.toml`, a WebAssembly
+//! module of the computer players' contract in the mod's `ai/` folder: docs/MODDING.md, "Computer
+//! players of a mod's own"): those the game offers for the computer seats of skirmishes and
+//! multiplayer battles, the words and controls that choose them and their options, and their
+//! modules started as a battle starts, TA Reborn's own (normal) standing in for one that cannot
+//! start or stops (on every computer of the battle alike).
+
+use egui::RichText;
+use ta_ai_host::{Computer, Failure};
+use ta_ui::i18n::{t, td, tf};
+use ta_ui::widgets as w;
+use ta_vfs::mods::{ComputerPlayer, ModInfo};
+
+use crate::setup::{Assets, ModComputer};
+use crate::theme::*;
+
+/// A mod's computer player the game offers: complete ([`ComputerPlayer::complete`]), its module
+/// among its mod's own files.
+#[derive(Clone, Debug)]
+pub struct Offered {
+    pub mod_id: String,
+    /// The mod's name, as its manifest gives it (shown through `td`).
+    pub mod_name: String,
+    pub player: ComputerPlayer,
+}
+
+impl Offered {
+    /// A seat for it: its options at their defaults, without a bonus.
+    pub fn seat(&self) -> ModComputer {
+        ModComputer { mod_id: self.mod_id.clone(), id: self.player.id.clone(), name: ModComputer::cut(&self.player.name), options: self.player.defaults(), bonus: ta_sim::AiBonus::Off }
+    }
+
+    /// Whether `m` names it.
+    pub fn is(&self, m: &ModComputer) -> bool {
+        m.mod_id == self.mod_id && m.id == self.player.id
+    }
+
+    /// Its name, as the seats show it (the mod's translation).
+    pub fn name(&self) -> String {
+        td(&self.player.name).to_string()
+    }
+
+    /// What is said of it under the pointer: what it plays like, and the mod it comes with.
+    pub fn hint(&self) -> String {
+        let from = tf("A computer player of the mod {name}.", &[("name", &td(&self.mod_name))]);
+        if self.player.description.trim().is_empty() { from } else { format!("{}\n\n{from}", td(&self.player.description)) }
+    }
+}
+
+/// The computer players the mods `mods` bring that the game may offer, in load order: complete,
+/// their modules among their mods' own files in `vfs` (each mod's layer named by its id, as the
+/// game mounts them). Of two of one id in a mod, the first.
+pub fn offered(mods: &[ModInfo], vfs: &ta_vfs::Vfs) -> Vec<Offered> {
+    let mut out: Vec<Offered> = Vec::new();
+    for m in mods {
+        for player in &m.manifest.computer_players {
+            let Some(path) = player.module_path().filter(|_| player.complete()) else {
+                log::info!("{}: the computer player {:?} is not offered: its id, module or options are not as the game needs them (the mod's check says what)", m.manifest.id, player.id);
+                continue;
+            };
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            if !vfs.layer_list(&m.manifest.id, dir, Some("wasm")).contains(&path) {
+                log::info!("{}: the computer player {:?} is not offered: its module {path} is not among the mod's files", m.manifest.id, player.id);
+                continue;
+            }
+            // (A mod's id longer than a seat may carry: none is, by the rule ids are made by.)
+            if out.iter().any(|o| o.mod_id == m.manifest.id && o.player.id == player.id) || m.manifest.id.len() > ModComputer::TEXT_MAX {
+                continue;
+            }
+            out.push(Offered { mod_id: m.manifest.id.clone(), mod_name: m.manifest.name.clone(), player: player.clone() });
+        }
+    }
+    out
+}
+
+/// The computer players the mods in play bring that the game offers (read once).
+pub fn on_offer(assets: &Assets) -> &[Offered] {
+    assets.mods.computer_players(&assets.vfs)
+}
+
+/// The name of the choice `choice` of `player`'s option `option`, as the seats show it: the mod's
+/// (translated), or the id itself where the mod has no such choice.
+fn choice_name(player: Option<&ComputerPlayer>, option: &str, choice: &str) -> String {
+    player.and_then(|p| p.options.iter().find(|o| o.id == option)).and_then(|o| o.choices.iter().find(|c| c.id == choice))
+        .map_or_else(|| choice.to_string(), |c| td(&c.name).to_string())
+}
+
+/// What is said under a mod's computer player's name in a seat: the choices made for its options,
+/// then its bonus where it has one ("HARD · ZONES · +50%"); `player` is its manifest's, when the
+/// mods in play have it.
+pub fn words(m: &ModComputer, player: Option<&ComputerPlayer>) -> String {
+    let mut parts: Vec<String> = m.options.iter().map(|(option, choice)| choice_name(player, option, choice).to_uppercase()).collect();
+    if m.bonus.any() {
+        parts.push(t(crate::setup::bonus_name(m.bonus)).to_string());
+    }
+    parts.join(" · ")
+}
+
+/// A mod's computer player's level as the interface shows it, its bonus after its name where it
+/// has one: "TA42", "TA42 +50%" ([`crate::setup::level_words`]'s for TA Reborn's own).
+pub fn level_words(m: &ModComputer, bonus: ta_sim::AiBonus) -> String {
+    let name = td(&m.name);
+    if bonus.any() { tf("{level} {bonus}", &[("level", &name), ("bonus", &t(crate::setup::bonus_name(bonus)))]) } else { name.to_string() }
+}
+
+/// The drop-downs choosing a mod's computer player's options, each after its name (what the
+/// option means and what each choice does under the pointer), wrapping where they do not fit;
+/// true when a choice changed. (The skirmish's seats and the lobby's, where TA Reborn's own have
+/// their difficulty and persona.) `options` is made whole first ([`ComputerPlayer::settle`]).
+pub fn options_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
+    let settled = player.settle(options);
+    let mut changed = settled != *options;
+    *options = settled;
+    if player.options.is_empty() {
+        return changed;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for option in &player.options {
+            let Some(at) = options.iter().position(|(o, _)| *o == option.id) else { continue };
+            let label = RichText::new(td(&option.name).to_uppercase()).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
+            let caption = ui.label(label);
+            let chosen = options[at].1.clone();
+            let shown = choice_name(Some(player), &option.id, &chosen);
+            let names: Vec<String> = option.choices.iter().map(|c| td(&c.name).to_string()).collect();
+            let width = w::combo_width(ui, names.iter().cloned(), 72.0);
+            let combo = egui::ComboBox::from_id_salt((id, "mod_option", at)).selected_text(shown).width(width).show_ui(ui, |ui| {
+                for (choice, name) in option.choices.iter().zip(&names) {
+                    if ui.selectable_label(choice.id == chosen, name).clicked() && choice.id != chosen {
+                        options[at].1 = choice.id.clone();
+                        changed = true;
+                    }
+                }
+            });
+            if !option.description.trim().is_empty() {
+                let hint = td(&option.description).to_string();
+                caption.on_hover_text(&hint);
+                combo.response.on_hover_text(hint);
+            }
+        }
+    });
+    changed
+}
+
+/// Why a mod's computer player stopped, as the players are told it.
+fn why(failure: &Failure) -> &'static str {
+    match failure {
+        Failure::Load(_) => t("its module is not one the game can run"),
+        Failure::Start(_) => t("it could not start"),
+        Failure::OutOfFuel => t("it thought for too long"),
+        Failure::OverWork => t("it asked the game for too much"),
+        Failure::OverMemory => t("it wanted too much memory"),
+        Failure::TooDeep => t("it nested its calls too deep"),
+        Failure::NoSuch(_) => t("it named something the battle does not have"),
+        Failure::BadOrders(_) => t("it gave orders it may not give"),
+        Failure::Trap(_) => t("it broke down"),
+    }
+}
+
+/// What the players are told when the mod's computer player playing `player` (as the battle
+/// names them: "AI (TA42)") stops, or cannot start.
+pub fn stopped_words(player: &str, failure: &Failure) -> String {
+    tf("{player} stopped: {why}. TA Reborn's own computer player plays on in its place.", &[("player", &player), ("why", &why(failure))])
+}
+
+/// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its
+/// mod's own files, given the choices made for its options (each of its options, in its order);
+/// TA Reborn's own (normal) in its place when it cannot be, and why (its mod not in play, its
+/// module missing or no component of the contract, its start refused): the same on every computer
+/// of a battle, which plays with the same mods.
+pub fn start(assets: &Assets, m: &ModComputer, player: u8, sim: &ta_sim::Sim) -> (Computer, Result<(), Failure>) {
+    let stand_in = || Computer::BuiltIn(ta_ai::SkirmishAi::new(player, sim, ta_ai::Difficulty::Normal));
+    let Some((info, own)) = m.find(assets.mods.mods()) else {
+        log::warn!("player {player}'s computer player {}/{} is not among the mods in play: TA Reborn's own plays in its place", m.mod_id, m.id);
+        return (stand_in(), Err(Failure::Load("its mod is not in play".into())));
+    };
+    let Some(path) = own.module_path() else { return (stand_in(), Err(Failure::Load("no module".into()))) };
+    let bytes = match assets.vfs.read_layer(&info.manifest.id, &path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            log::warn!("player {player}'s computer player {}/{}: {path}: {e}; TA Reborn's own plays in its place", m.mod_id, m.id);
+            return (stand_in(), Err(Failure::Load(format!("{path}: {e}"))));
+        }
+    };
+    let options = own.settle(&m.options);
+    let engine = ta_ai_host::Engine::shared();
+    let started = std::time::Instant::now();
+    let (computer, failure) = Computer::module(engine, &bytes, player, &options, sim);
+    match failure {
+        None => {
+            log::info!("player {player}'s computer player: {} of {} ({path}, {:?}, {options:?}), started in {:.0} ms", m.id, m.mod_id, engine.backend(), started.elapsed().as_secs_f64() * 1000.0);
+            (computer, Ok(()))
+        }
+        Some(f) => (computer, Err(f)),
+    }
+}

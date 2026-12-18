@@ -8,6 +8,10 @@
 //! what the test prints, a line at a time, to the `out` it is given (the test prints them; the
 //! tool keeps them for `--details`).
 //!
+//! A player may be played by a computer player other than the game's own, one made as a mod
+//! ([`Thinker`], [`Battle::play_with`]: `ta-tools soak --ai` seats one in its sandbox, which this
+//! crate does not know).
+//!
 //! A harness, not the computer players: nothing here goes back into the simulation or into them.
 //! Its clock (how long the battle took to play) and its averages (floats) are the report's alone,
 //! and the same battle plays the same, measured or not.
@@ -243,6 +247,10 @@ pub struct PlayerReport {
     /// (none in a battle shorter than that).
     pub short_of_metal: Option<f64>,
     pub short_of_energy: Option<f64>,
+    /// The computer player that played it, where not the game's own (`Battle::play_with`): its
+    /// name (its difficulty and persona are then the game's own's, unused).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
 }
 
 /// What a battle came to.
@@ -284,11 +292,20 @@ struct Seen {
     lost: u64,
 }
 
+/// A computer player that plays a player of the battle in place of the game's own: one made as
+/// a mod, in its sandbox. Asked every tick, as the game's own are, for its orders (none but on its
+/// turns).
+pub trait Thinker {
+    fn think(&mut self, sim: &Sim) -> Vec<ta_sim::Command>;
+}
+
 /// A battle under way, and what has been measured of it.
 pub struct Battle {
     setup: Setup,
     sim: Sim,
     ais: Vec<SkirmishAi>,
+    /// The players played by another computer player ([`Battle::play_with`]): its name, and it.
+    others: Vec<Option<(String, Box<dyn Thinker>)>>,
     n: usize,
     /// Each player's side.
     player_side: Vec<String>,
@@ -480,6 +497,7 @@ impl Battle {
             setup,
             sim,
             ais,
+            others: (0..n).map(|_| None).collect(),
             n,
             levels,
             bonuses,
@@ -549,6 +567,14 @@ impl Battle {
     }
 
     /// What it is doing (where it was, when it stopped).
+    /// Player `player` played by `thinker` (called `name` in the report) in place of the game's
+    /// own, from the next tick: before the first, for the whole battle.
+    pub fn play_with(&mut self, player: usize, name: &str, thinker: Box<dyn Thinker>) {
+        if let Some(seat) = self.others.get_mut(player) {
+            *seat = Some((name.to_string(), thinker));
+        }
+    }
+
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -602,7 +628,10 @@ impl Battle {
         let mut commands = Vec::new();
         for (p, ai) in self.ais.iter_mut().enumerate() {
             self.phase = Phase::Thinking(p as u8);
-            commands.extend(ai.think(&self.sim));
+            match &mut self.others[p] {
+                Some((_, other)) => commands.extend(other.think(&self.sim)),
+                None => commands.extend(ai.think(&self.sim)),
+            }
         }
         self.ai_time += t0.elapsed().as_secs_f64();
         for c in &commands {
@@ -1208,6 +1237,7 @@ impl Battle {
                     experimentals: self.experimentals_done.iter().filter(|e| e.1 as usize == p).map(|e| (e.0, e.2.clone())).collect(),
                     short_of_metal: from_minute_3.map(|span| self.short[p][0] as f64 / span as f64),
                     short_of_energy: from_minute_3.map(|span| self.short[p][1] as f64 / span as f64),
+                    computer: self.others[p].as_ref().map(|(name, _)| name.clone()),
                 }
             })
             .collect();

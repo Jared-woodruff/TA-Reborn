@@ -32,9 +32,13 @@ image.workspace = true
 rayon.workspace = true
 # The map generator's tile grouping.
 rustc-hash.workspace = true
-# `soak`: computer players against each other on the game's data, mods mounted.
+# `soak`: computer players against each other on the game's data, mods mounted (a mod's own in
+# its sandbox, as the game runs it: `--ai`); `ai build`: a computer player made a component
+# (`wit-component`) and tried in the sandbox.
 ta_ai.workspace = true
+ta_ai_host.workspace = true
 ta_sim.workspace = true
+wit-component.workspace = true
 # `soak --json`.
 serde.workspace = true
 # `mod pack`: the ZIP's entries compressed, and the package's SHA-256.

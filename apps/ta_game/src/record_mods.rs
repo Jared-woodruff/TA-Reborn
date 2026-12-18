@@ -29,6 +29,8 @@ pub struct InPlay {
     worker: Arc<Mutex<Option<std::thread::JoinHandle<Vec<([u8; 16], [u8; 16])>>>>>,
     /// Their mutator presets, read from the game's files the first time asked for.
     presets: Arc<OnceLock<Vec<crate::menu::ModPreset>>>,
+    /// The computer players they bring that the game offers, found the first time asked for.
+    computers: Arc<OnceLock<Vec<crate::mod_ai::Offered>>>,
 }
 
 impl InPlay {
@@ -42,7 +44,7 @@ impl InPlay {
         } else {
             std::thread::Builder::new().name("mod digests".into()).spawn(move || digests(&list)).ok()
         };
-        InPlay { mods, nothing, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default() }
+        InPlay { mods, nothing, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default(), computers: Default::default() }
     }
 
     /// The mods mounted, in load order (their manifests and folders).
@@ -54,6 +56,12 @@ impl InPlay {
     /// files they are mounted in: read once.
     pub fn presets(&self, vfs: &ta_vfs::Vfs) -> &[crate::menu::ModPreset] {
         self.presets.get_or_init(|| crate::menu::read_mod_presets(vfs, &self.mods))
+    }
+
+    /// The computer players they bring that the game offers (`crate::mod_ai::offered`), from
+    /// `vfs`, the game's files they are mounted in: found once.
+    pub fn computer_players(&self, vfs: &ta_vfs::Vfs) -> &[crate::mod_ai::Offered] {
+        self.computers.get_or_init(|| crate::mod_ai::offered(&self.mods, vfs))
     }
 
     /// Has the interface show the game's data in the player's language where these mods translate

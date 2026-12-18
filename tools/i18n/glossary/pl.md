@@ -888,3 +888,29 @@ Polish word with the value in parentheses: „w linii (line) lub w siatce (grid)
 | strings (a language file's entries) / placeholders in braces | wpisy / symbole zastępcze w nawiasach klamrowych |
 | "English" = "Translation" (the schematic) | "Tekst angielski" = "Tłumaczenie" |
 | the switches no_air … / a whole number | przełączniki no_air … / liczba całkowita |
+
+## Gracze komputerowi modów (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is gracz komputerowy (m.; pl. gracze komputerowi). The reasons a stopped one is
+given are masculine past clauses after the colon, lower case („myślał zbyt długo”, „uległ awarii”); the
+notice opens „Gracz komputerowy {player} został zatrzymany”, since {player} is „SI (…)” (feminine). Its
+WebAssembly module is moduł, the component komponent, the computer players' contract (the WIT the game
+runs) kontrakt graczy komputerowych, the kit (the SDK in sdk/) zestaw deweloperski, its sandbox
+piaskownica, the game's engine silnik gry. Its options are opcje, an option's choices warianty (m.:
+„Nadaj mu…”), a default wartość domyślna; an id identyfikator. "Offered" is „dostępny do wyboru” (as
+„Dostępne wraz z pozostałymi…”). {path} opening a sentence gets „Plik {path} …” for its gender. Build it
+= Zbuduj go („poleceniem ta-tools ai build”); "Build it against …" = „Zbuduj go, korzystając z …”.
+
+| English | Polski |
+|---|---|
+| computer player (a mod's) / COMPUTER PLAYER / COMPUTER PLAYERS (tags) | gracz komputerowy / GRACZ KOMPUTEROWY / GRACZE KOMPUTEROWI |
+| module / component / the computer players' contract / the kit | moduł / komponent / kontrakt graczy komputerowych / zestaw deweloperski |
+| sandbox / the game's engine | piaskownica / silnik gry |
+| option / choice / default (a computer player's) | opcja / wariant / wartość domyślna |
+| a computer's seat / the computer seats | miejsce komputera / miejsca komputerów |
+| it is not offered | nie jest dostępny do wyboru |
+| battles' records (saved games and replays) | zapisane gry i powtórki |
+| threads / relaxed SIMD / 64-bit memories / for release | wątki / relaxed SIMD / pamięci 64-bitowe / w trybie release |
+| ({most} bytes) | ({most} B) |
+| Computer players of its own: {names} | Własni gracze komputerowi: {names} |
+| written as one table, [{key}], where a list is wanted, [[{key}]] | zapisano jako pojedynczą tabelę, [{key}], choć klucz wymaga listy tabel, [[{key}]] |

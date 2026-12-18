@@ -770,7 +770,12 @@ impl LauncherApp {
         } else if let Some(entry) = item.catalogue {
             tf("by {team}", &[("team", &entry.team)])
         } else {
-            let kind = t(item.kind(&self.mods).label()).to_string();
+            // (A mod of its own computer players says so, where a mod's kind would say nothing.)
+            let computers = installed.map_or(0, |entry| entry.info.manifest.computer_players.len());
+            let kind = match item.kind(&self.mods) {
+                mod_library::Kind::Mod if computers > 0 => t(computer_players_label(computers)).to_string(),
+                kind => t(kind.label()).to_string(),
+            };
             match version.filter(|version| !version.is_empty()) {
                 Some(version) => format!("{kind} · {version}"),
                 None => kind,
@@ -1132,6 +1137,7 @@ impl LauncherApp {
                 let shown = if manifest.version.is_empty() { t("Unknown") } else { &manifest.version };
                 tags(ui, &|ui: &mut Ui| {
                     widgets::tag(ui, if entry.is_archive() { "ARCHIVE" } else { "FOLDER" }, STEEL);
+                    if !manifest.computer_players.is_empty() { widgets::tag(ui, computer_players_label(manifest.computer_players.len()), SKY); }
                     // (Its own words for what it is: as written.)
                     for tag in manifest.tags.iter().filter(|tag| !tag.trim().is_empty()).take(12) {
                         widgets::tag(ui, &tag.trim().to_uppercase(), STEEL);
@@ -1142,6 +1148,26 @@ impl LauncherApp {
                 ui.horizontal_wrapped(|ui| { widgets::tag(ui, &tf("Version: {version}", &[("version", &shown)]), STEEL); });
                 if !manifest.description.is_empty() {
                     ui.add(egui::Label::new(RichText::new(crate::supcom::mod_description(manifest)).font(body(13.5)).color(TEXT)).wrap());
+                }
+                // (Its computer players: each by its name, with what it plays like.)
+                if !manifest.computer_players.is_empty() {
+                    ui.add_space(space::XS);
+                    ui.label(widgets::caption(computer_players_label(manifest.computer_players.len())));
+                    for player in &manifest.computer_players {
+                        let name = crate::mod_words::own(&manifest.id, if player.name.trim().is_empty() { &player.id } else { &player.name });
+                        let description = crate::mod_words::own(&manifest.id, &player.description);
+                        ui.horizontal_top(|ui| {
+                            ui.label(RichText::new("·").color(SKY));
+                            let mut job = egui::text::LayoutJob::default();
+                            job.append(name, 0.0, egui::TextFormat::simple(strong(13.0), TEXT_BRIGHT));
+                            if !description.trim().is_empty() {
+                                job.append(&format!(" \u{2014} {}", description.trim()), 0.0, egui::TextFormat::simple(body(12.5), STEEL));
+                            }
+                            job.wrap.max_width = ui.available_width();
+                            ui.add(egui::Label::new(job).wrap());
+                        });
+                    }
+                    ui.add(egui::Label::new(RichText::new(t("Chosen for a computer's seat when a skirmish or a multiplayer battle is set up, after TA Reborn's own.")).font(body(12.0)).color(STEEL)).wrap());
                 }
                 // (The factions' mod: those it holds, which its banner shows.)
                 if crate::supcom::import_tab(manifest) == Some(crate::supcom::Tab::Factions) {
@@ -2958,4 +2984,9 @@ preview = \"media/moving.gif\"
         }).drop_without_applying_deltas();
         assert!(query.is_empty());
     }
+}
+
+/// What a mod's computer players are called on its card and tag: one, or more.
+fn computer_players_label(count: usize) -> &'static str {
+    if count == 1 { n("COMPUTER PLAYER") } else { n("COMPUTER PLAYERS") }
 }

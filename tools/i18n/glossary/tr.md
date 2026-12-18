@@ -823,3 +823,28 @@ replaces_ta, file, part, true/false, 0.25. Formations: "sıra (line) ya da ızga
 | slash (in a scenario's id) | eğik çizgi (/) |
 | placeholders in braces | süslü parantez içindeki yer tutucular |
 | a language file / named for the language {code} | dil dosyası / {code} diline göre adlandırılmış |
+
+## Modların bilgisayar oyuncuları (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is bilgisayar oyuncusu; a placeholder before it stays bare and the noun takes the
+suffix ("{id} bilgisayar oyuncusunun …"). The reasons a stopped one is given are subjectless past clauses
+after "{player} durduruldu:" ("çok uzun düşündü", "çöktü"). Its WebAssembly module is modül, the component
+bileşen (the WebAssembly one; the Supreme Commander import's four parts are bileşen too, the context tells
+them apart), the computer players' contract (the WIT the game runs) bilgisayar oyuncusu sözleşmesi, the kit
+(the SDK in sdk/) geliştirme kiti, its sandbox korumalı alan, the game's engine oyunun motoru. A computer
+player's options are ayar (as the game's Ayarlar), an option's choices seçenek, a default varsayılan; an id
+kimlik ("{choice} kimlikli"). Build it = Onu … derle; import / export = içe aktar / dışa aktar.
+
+| English | Türkçe |
+|---|---|
+| computer player (a mod's) / COMPUTER PLAYER / COMPUTER PLAYERS (tags) | bilgisayar oyuncusu / BİLGİSAYAR OYUNCUSU / BİLGİSAYAR OYUNCULARI |
+| module / component / the computer players' contract / the kit | modül / bileşen / bilgisayar oyuncusu sözleşmesi / geliştirme kiti |
+| sandbox / the game's engine | korumalı alan / oyunun motoru |
+| option / choice / default (a computer player's) | ayar / seçenek / varsayılan |
+| a computer's seat / the computer seats | bir bilgisayarın yeri / bilgisayar yerleri |
+| it is not offered | (bu oyuncu) sunulmaz |
+| battles' records (saved games and replays) | kayıtlı oyunlar ve tekrarlar |
+| threads / relaxed SIMD / 64-bit memories / for release | iş parçacıkları / relaxed SIMD / 64 bit bellekler / release modunda |
+| ({most} bytes) | ({most} bayt) |
+| Computer players of its own: {names} | Kendi bilgisayar oyuncuları: {names} |
+| written as one table, [{key}], where a list is wanted, [[{key}]] | bir liste ([[{key}]]) beklenirken tek bir tablo ([{key}]) olarak yazılmış |

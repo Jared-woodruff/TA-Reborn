@@ -18,6 +18,7 @@ use ta_vfs::Vfs;
 use crate::words::{en, enf, Fill, Words};
 
 mod abilities;
+pub mod computers;
 mod content;
 mod logistics;
 mod looks;
@@ -75,8 +76,11 @@ pub mod translations;
 /// (`soundtrack.*`, the files of a soundtrack's folder not misplaced) and mutator presets
 /// (`preset.*`), read as the game reads them, and told among how it plays the mod
 /// (`engine.scenarios`, `engine.soundtracks`, `engine.presets`); a mod of them alone not one
-/// with nothing to check).
-pub const SCHEMA_VERSION: u32 = 32;
+/// with nothing to check); 33: a mod's computer players (`computer_player.*`, their modules
+/// read as the game's engine would: `computers`), told among how it plays the mod
+/// (`engine.computer_players`), their modules no files of TA's own computer players; a mod of
+/// them alone not one with nothing to check.
+pub const SCHEMA_VERSION: u32 = 33;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -244,7 +248,13 @@ pub struct Own {
     /// strings each language that reads translates, by the languages' codes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub translations: Vec<Translated>,
+    /// The computer players its manifest names ([`computers`]), offered or not.
+    #[serde(default, skip_serializing_if = "none")]
+    pub computer_players: u64,
 }
+
+/// Whether a count is nothing, to leave out of a saved report.
+fn none(count: &u64) -> bool { *count == 0 }
 
 /// How many strings a mod translates into a language ([`Own::translations`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,6 +335,9 @@ impl Report {
             if !own.translations.is_empty() {
                 let languages: Vec<String> = own.translations.iter().map(|t| format!("{} {}", t.language, t.strings)).collect();
                 let _ = writeln!(out, "Its translations (strings by language): {}.", languages.join(", "));
+            }
+            if own.computer_players > 0 {
+                let _ = writeln!(out, "Its computer players: {}.", own.computer_players);
             }
             let _ = writeln!(out, "Checked with what it plays over: {}/{} files ({} not read); {} units, {} weapons, {} features, {} maps, {} sounds.", self.counts.files_checked, self.counts.files_total, self.counts.files_failed, self.counts.units, self.counts.weapons, self.counts.features, self.counts.maps, self.counts.sounds);
         } else {
@@ -2151,7 +2164,8 @@ impl<'a> Scan<'a> {
                 en("Played from the campaign screen, with TA's own."));
         }
         Self::content_uses(&facts.content, &mut add, &named);
-        let profiles = files.iter().filter(|p| p.starts_with("ai/")).count();
+        // (The modules of computer players of its own are no such files: `computers::check`.)
+        let profiles = files.iter().filter(|p| p.starts_with("ai/") && !p.ends_with(".wasm")).count();
         if profiles > 0 {
             add("engine.ai_profiles", Support::Unused,
                 enf("Files for TA's own computer players (ai/): {n}.", [("n", Fill::number(profiles))]),
@@ -3638,6 +3652,85 @@ mod tests {
     /// another weapon (the one it plays over too), sides and campaigns of its own (not the engine's
     /// example), TA's AI profiles and programs, which are not used. A check of everything, or of a
     /// mod with none of it, tells none.
+    /// A mod's computer players: what the game would not offer is an error each (an id of two, a
+    /// module missing, outside the ai folder, or no component of the contract), a default that is
+    /// none of its option's choices a warning, a module nothing names a note. The mod's computer
+    /// players are told under how TA Reborn plays what it uses, before TA's own computer players'
+    /// files (their modules none of those), and a mod of computer players alone is no longer one
+    /// with nothing to check.
+    #[test]
+    fn a_mods_computer_players_are_checked() {
+        let f = Fixture::new();
+        f.valid("base");
+        // (An empty component reads, and exports nothing of the contract.)
+        f.put("mod", "ai/good.wasm", b"\0asm\x0d\0\x01\0");
+        f.put("mod", "ai/core.wasm", b"\0asm\x01\0\0\0");
+        f.put("mod", "ai/stray.wasm", b"\0asm\x0d\0\x01\0");
+        f.put("mod", "ai/boost.txt", b"AIBOOST");
+        let vfs = f.vfs(&["base", "mod"]);
+        let mut report = validate(&vfs, &Options { target_layer: Some("mod".into()), ..Default::default() }, |_| true);
+        assert!(report.empty && report.issues.iter().any(|i| i.code == "validation.nothing"), "{}", report.to_text());
+        let manifest: ta_vfs::mods::ModManifest = toml::from_str(r#"
+id = "m"
+name = "M"
+
+[[computer_player]]
+id = "good"
+name = "Good"
+module = "ai/good.wasm"
+
+[[computer_player.option]]
+id = "level"
+choices = ["a", "b"]
+default = "c"
+
+[[computer_player]]
+id = "good"
+module = "ai/core.wasm"
+
+[[computer_player]]
+id = "lost"
+module = "ai/lost.wasm"
+
+[[computer_player]]
+id = "far"
+module = "units/far.wasm"
+"#).unwrap();
+        computers::check(&mut report, &manifest, "mod", &vfs);
+        let mut found: Vec<String> = report.issues.iter().filter(|i| i.code.starts_with("computer_player.")).map(|i| format!("{} {} {:?}", i.code, i.path, i.severity)).collect();
+        found.sort();
+        assert_eq!(found, [
+            "computer_player.default mod.toml Warning",
+            "computer_player.duplicate mod.toml Error",
+            "computer_player.module ai/core.wasm Error",
+            "computer_player.module ai/good.wasm Error",
+            "computer_player.module_missing mod.toml Error",
+            "computer_player.module_place mod.toml Error",
+            "computer_player.unused_module ai/stray.wasm Info",
+        ], "{}", report.to_text());
+        let said = |code: &str, path: &str| report.issues.iter().find(|i| i.code == code && i.path == path).unwrap().message.clone();
+        assert!(said("computer_player.module", "ai/core.wasm").contains("not a component"), "{}", said("computer_player.module", "ai/core.wasm"));
+        assert!(said("computer_player.module", "ai/good.wasm").contains("does not export the contract's function init"), "{}", said("computer_player.module", "ai/good.wasm"));
+        assert!(said("computer_player.default", "mod.toml").contains("its first, a."), "{}", said("computer_player.default", "mod.toml"));
+        assert!(report.issues.iter().all(|i| i.code != "validation.nothing" && (!i.code.starts_with("computer_player.") || i.layer == "mod")));
+        assert!(!report.empty && report.status() == Status::Errors);
+        let codes: Vec<&str> = report.engine.iter().map(|e| e.code.as_str()).collect();
+        assert_eq!(codes, ["engine.computer_players", "engine.ai_profiles"], "{}", report.to_text());
+        assert_eq!(report.engine[0].support, Support::Played);
+        assert!(report.engine[0].message.contains("Good") && report.engine[0].message.contains("lost"), "{}", report.engine[0].message);
+        assert!(report.engine[1].message.ends_with(": 1."), "the modules are no files of TA's own computer players: {}", report.engine[1].message);
+        assert_eq!(report.counts.own.as_ref().map(|own| own.computer_players), Some(4));
+        assert!(report.to_text().contains("Its computer players: 4."), "{}", report.to_text());
+        // (A mod without any: nothing told, nothing changed.)
+        let mut plain = validate(&vfs, &Options { target_layer: Some("mod".into()), ..Default::default() }, |_| true);
+        let before = plain.to_text();
+        computers::check(&mut plain, &toml::from_str("id = \"m\"\nname = \"M\"\n").unwrap(), "mod", &vfs);
+        assert!(plain.empty && plain.engine.iter().all(|e| e.code != "engine.computer_players"));
+        assert!(plain.counts.own.as_ref().is_none_or(|own| own.computer_players == 0) && !plain.to_text().contains("computer players:"));
+        assert_eq!(plain.issues.iter().filter(|i| i.code.starts_with("computer_player.")).count(), 3, "its modules nothing names: {}", plain.to_text());
+        assert!(before.contains("validation.nothing") && plain.to_text().contains("validation.nothing"));
+    }
+
     #[test]
     fn what_a_mod_uses_of_the_later_engines_is_told_with_how_it_plays() {
         use cob::op::*;

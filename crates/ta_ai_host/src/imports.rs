@@ -131,6 +131,11 @@ impl Host {
         self.work
     }
 
+    /// The memory its memories hold all told, in bytes.
+    pub(crate) fn memory(&self) -> usize {
+        self.memory
+    }
+
     /// The battle the call is about.
     fn sim<'a>(&self) -> &'a Sim {
         assert!(!self.sim.0.is_null(), "a module called the game outside its turn");

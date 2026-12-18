@@ -156,7 +156,8 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.scenarios` | Scenarios of its own (`scenarios/*.toml`), by their titles | Played: listed on the Scenarios page under the mod's name, each known by the mod's id and its own |
 | `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
 | `engine.presets` | Mutator presets of its own (`mutators/*.toml`), by their names | Played: on the MUTATORS tab of a skirmish and of the lobby, after TA Reborn's own, under the mod's name |
-| `engine.ai_profiles` | Files for TA's own computer players (`ai/`) | Not used: TA Reborn's computer players are its own |
+| `engine.computer_players` | Computer players of its own (`[[computer_player]]` in its `mod.toml`), by their names | Played: offered for the computer seats of skirmishes and multiplayer battles, after TA Reborn's own, each in its sandbox, seeing what its side sees; one that stops is replaced by TA Reborn's own, on every computer alike |
+| `engine.ai_profiles` | Files for TA's own computer players (`ai/`; not a computer player's module, `ai/*.wasm`) | Not used: TA Reborn's computer players are its own |
 | `engine.programs` | Programs and engine patches (a patched `TotalA.exe`, DLLs) | Not used: TA Reborn runs no program a mod brings |
 
 A script value TA Reborn does not answer is a finding of its own (`script.value`, below).
@@ -320,6 +321,25 @@ original game's).
 
   A mod of them alone is not one with nothing to check, and the fingerprint covers their files
   (`validation::content_file`: the lists, and the music of a soundtrack's folder).
+- **Computer players of its own** (`validation/computers.rs`; docs/MODDING.md, "Computer players
+  of a mod's own"), as its `mod.toml` names them (`[[computer_player]]`) and the game offers them:
+  an id that is not sound (`computer_player.id`) or a second of one id
+  (`computer_player.duplicate`); a module not under `ai/` or not a `.wasm` file
+  (`computer_player.module_place`), not in the mod (`computer_player.module_missing`), larger than
+  64 MiB (`computer_player.module_too_large`) or not a component of the computer players' contract
+  that the game's engine runs (`computer_player.module`: not WebAssembly, a module as the
+  compiler leaves it, WebAssembly of features the engine leaves out, imports of something else or
+  of another version of the contract, or without `init` and `think`, each told in words of its
+  own); more than 8 options (`computer_player.options`), an option's or a choice's id not sound
+  or taken twice (`computer_player.option_id`, `computer_player.option_duplicate`,
+  `computer_player.choice_id`, `computer_player.choice_duplicate`), or an option of no choices or
+  more than 32 (`computer_player.choices`): errors, as the game would not offer it, or TA
+  Reborn's own would play in its place. A default that is none of its choices
+  (`computer_player.default`: the seats start on the first) is a warning; a name past 256 bytes
+  (`computer_player.long_name`: cut where setups carry it) and a module in `ai/` no computer
+  player names (`computer_player.unused_module`), notes. The modules are read from the mod's own
+  files as the game's engine reads them (`wasmparser`, its features the engine's). A mod of them
+  alone is not one with nothing to check, and the fingerprint covers `ai/`.
 - **Limits:** footprints (a footprint of none is an upgrade module's, which takes no ground: kept), texture frames and layers (the textures the models in `objects3d`
   paint with, as the game loads them: an entry no model names takes no room, and the rest fit
   two arrays of the reference card's 2,048 layers), the sprite atlas's room for explosions.

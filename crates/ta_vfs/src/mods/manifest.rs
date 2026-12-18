@@ -17,13 +17,19 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer};
 use toml::Value;
 
-use super::{ClassicLook, LOOK_COLOURS, Look, Media, ModManifest, Theme, web_address};
+use super::{ClassicLook, ComputerChoice, ComputerOption, ComputerPlayer, LOOK_COLOURS, Look, Media, ModManifest, Theme, web_address};
 
 /// The keys of a manifest's top level, in the order TA Reborn writes them.
 const TOP_KEYS: &[&str] = &[
     "id", "name", "version", "description", "authors", "depends", "load_after", "conflicts", "requires_reborn", "source", "rename",
-    "replaces", "tags", "media", "links", "theme",
+    "replaces", "tags", "media", "links", "theme", "computer_player",
 ];
+/// The keys of a `[[computer_player]]`.
+const COMPUTER_KEYS: &[&str] = &["id", "name", "description", "module", "option"];
+/// The keys of a computer player's `[[computer_player.option]]`.
+const OPTION_KEYS: &[&str] = &["id", "name", "description", "choices", "default"];
+/// The keys of an option's choice written as a table.
+const CHOICE_KEYS: &[&str] = &["id", "name"];
 /// The keys of `[media]`.
 const MEDIA_KEYS: &[&str] = &["banner", "preview", "icon", "screenshots"];
 /// A look's pictures, beside its colours ([`LOOK_COLOURS`]).
@@ -56,6 +62,11 @@ pub fn closest_key(path: &str) -> Option<&'static str> {
     }
     parts.push(part);
     let key = parts.pop()?.to_lowercase().replace('-', "_");
+    // (An item of a list of tables by its table: `computer_player[0]` is a `computer_player`.)
+    let parts: Vec<String> = parts.into_iter().map(|part| match part.find('[') {
+        Some(at) if part.ends_with(']') => part[..at].to_string(),
+        _ => part,
+    }).collect();
     let theme: Vec<&'static str> = LOOK_COLOURS.iter().chain(LOOK_PICTURES).chain(THEME_OWN).copied().collect();
     let look: Vec<&'static str> = LOOK_COLOURS.iter().chain(LOOK_PICTURES).copied().collect();
     let known: &[&'static str] = match parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -64,6 +75,9 @@ pub fn closest_key(path: &str) -> Option<&'static str> {
         ["theme"] => &theme,
         ["theme", "classic"] => CLASSIC_KEYS,
         ["theme", "sides", _] => &look,
+        ["computer_player"] => COMPUTER_KEYS,
+        ["computer_player", "option"] => OPTION_KEYS,
+        ["computer_player", "option", "choices"] => CHOICE_KEYS,
         _ => return None,
     };
     // (Letters added, left out, changed or two swapped: each one edit.)
@@ -118,6 +132,9 @@ pub enum ManifestNoteKind {
     /// One string where a list is wanted (`tags = "units"`): read as a list of that one. TA Reborn
     /// before this rule refused the whole manifest for it.
     OneForList,
+    /// One table where a list of tables is wanted (`[computer_player]` written for
+    /// `[[computer_player]]`): read as a list of that one.
+    OneTableForList,
 }
 
 /// The kinds of value TOML has, as a [`ManifestNote`] tells them.
@@ -188,6 +205,7 @@ enum Home {
     Top,
     Media,
     Theme,
+    Computer,
 }
 
 impl Home {
@@ -196,6 +214,7 @@ impl Home {
             Home::Top => "",
             Home::Media => "media",
             Home::Theme => "theme",
+            Home::Computer => "computer_player",
         }
     }
 
@@ -204,6 +223,7 @@ impl Home {
             Home::Top => TOP_KEYS.contains(&key),
             Home::Media => MEDIA_KEYS.contains(&key),
             Home::Theme => look_key(key) || THEME_OWN.contains(&key),
+            Home::Computer => COMPUTER_KEYS.contains(&key),
         }
     }
 
@@ -400,6 +420,117 @@ fn theme(value: &Value, path: &[Part], notes: &mut Notes) -> Theme {
     theme
 }
 
+/// A list of tables (`[[name]]`), each with its path: one table is a list of one; an item that is
+/// no table is left out, as anything else is.
+fn tables<'a>(value: &'a Value, path: &[Part], notes: &mut Notes) -> Vec<(Vec<Part>, &'a toml::Table)> {
+    match value {
+        Value::Table(table) => {
+            notes.add(path, ManifestNoteKind::OneTableForList);
+            vec![(path.to_vec(), table)]
+        }
+        Value::Array(items) => items.iter().enumerate().filter_map(|(index, item)| {
+            let path = at(path, Part::Item(index));
+            match item {
+                Value::Table(table) => Some((path, table)),
+                other => {
+                    notes.add(&path, wrong(ValueKind::Table, other));
+                    None
+                }
+            }
+        }).collect(),
+        other => {
+            notes.add(path, wrong(ValueKind::Array, other));
+            Vec::new()
+        }
+    }
+}
+
+/// `[[computer_player]]`: each a computer player, what it lacks left empty (the mod's check tells
+/// it; the game offers none incomplete).
+fn computer_players(value: &Value, path: &[Part], notes: &mut Notes) -> Vec<ComputerPlayer> {
+    tables(value, path, notes).into_iter().map(|(path, table)| computer_player(table, &path, notes)).collect()
+}
+
+fn computer_player(table: &toml::Table, path: &[Part], notes: &mut Notes) -> ComputerPlayer {
+    let mut player = ComputerPlayer::default();
+    for (key, value) in table {
+        let path = key_at(path, key);
+        match key.as_str() {
+            "id" => player.id = text(value, &path, notes),
+            "name" => player.name = text(value, &path, notes),
+            "description" => player.description = text(value, &path, notes),
+            "module" => player.module = text(value, &path, notes),
+            "option" => player.options = tables(value, &path, notes).into_iter().map(|(path, table)| computer_option(table, &path, notes)).collect(),
+            // (A key of the top level written below `[[computer_player]]` is read as the computer
+            // player's: TOML's usual slip.)
+            _ => stray(&path, key, &[Home::Top, Home::Media, Home::Theme], notes),
+        }
+    }
+    if player.name.trim().is_empty() {
+        player.name = player.id.clone();
+    }
+    player
+}
+
+fn computer_option(table: &toml::Table, path: &[Part], notes: &mut Notes) -> ComputerOption {
+    let mut option = ComputerOption::default();
+    for (key, value) in table {
+        let path = key_at(path, key);
+        match key.as_str() {
+            "id" => option.id = text(value, &path, notes),
+            "name" => option.name = text(value, &path, notes),
+            "description" => option.description = text(value, &path, notes),
+            "choices" => option.choices = choices(value, &path, notes),
+            "default" => option.default = text(value, &path, notes),
+            _ => stray(&path, key, &[Home::Computer, Home::Top, Home::Media, Home::Theme], notes),
+        }
+    }
+    if option.name.trim().is_empty() {
+        option.name = option.id.clone();
+    }
+    option
+}
+
+/// An option's choices: each a string (its id and its name alike), or a table of its `id` and
+/// `name`; one string is a list of one.
+fn choices(value: &Value, path: &[Part], notes: &mut Notes) -> Vec<ComputerChoice> {
+    let choice = |item: &Value, path: &[Part], notes: &mut Notes| -> Option<ComputerChoice> {
+        match item {
+            Value::String(id) => Some(ComputerChoice { id: id.clone(), name: id.clone() }),
+            Value::Table(table) => {
+                let mut choice = ComputerChoice::default();
+                for (key, value) in table {
+                    let path = key_at(path, key);
+                    match key.as_str() {
+                        "id" => choice.id = text(value, &path, notes),
+                        "name" => choice.name = text(value, &path, notes),
+                        _ => notes.add(&path, ManifestNoteKind::Unknown),
+                    }
+                }
+                if choice.name.trim().is_empty() {
+                    choice.name = choice.id.clone();
+                }
+                Some(choice)
+            }
+            other => {
+                notes.add(path, wrong(ValueKind::String, other));
+                None
+            }
+        }
+    };
+    match value {
+        Value::String(_) => {
+            notes.add(path, ManifestNoteKind::OneForList);
+            choice(value, path, notes).into_iter().collect()
+        }
+        Value::Array(items) => items.iter().enumerate().filter_map(|(index, item)| choice(item, &at(path, Part::Item(index)), notes)).collect(),
+        other => {
+            notes.add(path, wrong(ValueKind::Array, other));
+            Vec::new()
+        }
+    }
+}
+
 fn top(key: &str) -> Vec<Part> {
     vec![Part::Key(key.to_string())]
 }
@@ -412,6 +543,11 @@ pub(super) fn loose_text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::E
 /// `authors` and `tags`: a list of strings (one string a list of one), what is not a string left out.
 pub(super) fn loose_texts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     Ok(texts(&Value::deserialize(d)?, &[], &mut Notes::off()))
+}
+
+/// `[[computer_player]]`: the mod's computer players, read leniently.
+pub(super) fn loose_computer_players<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ComputerPlayer>, D::Error> {
+    Ok(computer_players(&Value::deserialize(d)?, &top("computer_player"), &mut Notes::off()))
 }
 
 /// `[links]`: its entries whose addresses are strings.
@@ -503,6 +639,9 @@ pub fn manifest_notes(text: &str) -> Vec<ManifestNote> {
             "theme" => {
                 theme(value, &path, &mut notes);
             }
+            "computer_player" => {
+                computer_players(value, &path, &mut notes);
+            }
             _ => stray(&path, key, &[Home::Media, Home::Theme], &mut notes),
         }
     }
@@ -541,6 +680,8 @@ fn line_of(document: &toml_edit::Document<&str>, path: &[Part]) -> usize {
     enum Node<'a> {
         Item(&'a toml_edit::Item),
         Value(&'a toml_edit::Value),
+        /// A table of a list of tables (`[[computer_player]]`).
+        Table(&'a toml_edit::Table),
     }
     let mut node = Node::Item(document.as_item());
     let mut span = None;
@@ -554,6 +695,14 @@ fn line_of(document: &toml_edit::Document<&str>, path: &[Part]) -> usize {
                 span = toml_edit::TableLike::key(table, key).and_then(toml_edit::Key::span).or(span.clone());
                 toml_edit::TableLike::get(table, key).map(Node::Item)
             }),
+            (Part::Key(key), Node::Table(table)) => {
+                span = toml_edit::TableLike::key(*table, key).and_then(toml_edit::Key::span).or(span.clone());
+                table.get(key).map(Node::Item)
+            }
+            (Part::Item(index), Node::Item(item)) if item.is_array_of_tables() => item.as_array_of_tables().and_then(|tables| tables.get(*index)).map(|table| {
+                span = table.span().or(span.clone());
+                Node::Table(table)
+            }),
             (Part::Item(index), Node::Item(item)) => item.as_array().and_then(|list| list.get(*index)).map(|value| {
                 span = value.span().or(span.clone());
                 Node::Value(value)
@@ -562,6 +711,7 @@ fn line_of(document: &toml_edit::Document<&str>, path: &[Part]) -> usize {
                 span = value.span().or(span.clone());
                 Node::Value(value)
             }),
+            (Part::Item(_), Node::Table(_)) => None,
         };
         match next {
             Some(next) => node = next,
@@ -767,7 +917,7 @@ pub fn write_manifest(base: Option<&str>, manifest: &ModManifest) -> Result<Stri
     // (What the file says now, as the game reads it: what it says already is left as written,
     // however it is written.)
     let was: Option<ModManifest> = toml::from_str(base).ok();
-    let ModManifest { id, name, version, description, authors, depends, load_after, conflicts, requires_reborn, source, rename, replaces, tags, media, links, theme } = manifest;
+    let ModManifest { id, name, version, description, authors, depends, load_after, conflicts, requires_reborn, source, rename, replaces, tags, media, links, theme, computer_players } = manifest;
     let same = |key: &str| -> bool {
         let Some(was) = &was else { return false };
         match key {
@@ -787,6 +937,7 @@ pub fn write_manifest(base: Option<&str>, manifest: &ModManifest) -> Result<Stri
             "media" => was.media == *media,
             "links" => was.links == *links,
             "theme" => was.theme == *theme,
+            "computer_player" => was.computer_players == *computer_players,
             _ => false,
         }
     };
@@ -968,5 +1119,98 @@ mod tests {
         manifest.tags.push("naval".into());
         let written = write_manifest(Some(&written), &manifest).unwrap();
         assert!(written.contains("tags = [\"units\", \"naval\"]"), "{written}");
+    }
+
+    const COMPUTERS: &str = "id = \"m\"\nname = \"M\"\n\n[[computer_player]]\nid = \"ta42\"\nname = \"TA42\"\ndescription = \"Zones and threat.\"\nmodule = \"ai/TA42.wasm\"\n\n[[computer_player.option]]\nid = \"difficulty\"\nname = \"Difficulty\"\nchoices = [\"easy\", { id = \"normal\", name = \"Normal\" }, { id = \"hard\" }]\ndefault = \"normal\"\n\n[[computer_player.option]]\nid = \"style\"\nchoices = [\"rush\", \"turtle\"]\n\n[[computer_player]]\nid = \"simple\"\nmodule = \"ai/simple.wasm\"\n";
+
+    /// A mod's computer players are read with their options and choices (a choice a string, or a
+    /// table of its id and name; a name not given is the id).
+    #[test]
+    fn a_mods_computer_players_are_read_with_their_options() {
+        let manifest = read(COMPUTERS);
+        let [ta42, simple] = manifest.computer_players.as_slice() else { panic!("{:?}", manifest.computer_players) };
+        assert_eq!((ta42.id.as_str(), ta42.name.as_str(), ta42.description.as_str(), ta42.module.as_str()), ("ta42", "TA42", "Zones and threat.", "ai/TA42.wasm"));
+        assert_eq!(ta42.module_path().as_deref(), Some("ai/ta42.wasm"));
+        let [difficulty, style] = ta42.options.as_slice() else { panic!("{:?}", ta42.options) };
+        assert_eq!(difficulty.choices, [
+            ComputerChoice { id: "easy".into(), name: "easy".into() },
+            ComputerChoice { id: "normal".into(), name: "Normal".into() },
+            ComputerChoice { id: "hard".into(), name: "hard".into() },
+        ]);
+        assert_eq!((difficulty.default.as_str(), style.name.as_str(), style.default.as_str()), ("normal", "style", ""));
+        assert_eq!(ta42.defaults(), [("difficulty".to_string(), "normal".to_string()), ("style".to_string(), "rush".to_string())]);
+        assert_eq!((simple.name.as_str(), simple.options.len()), ("simple", 0));
+        assert!(ta42.complete() && simple.complete());
+        // Choices made whole: a choice that is none of the option's, or an option not given,
+        // takes the default; an option it does not have is left out.
+        let chosen = [("style".to_string(), "turtle".to_string()), ("difficulty".to_string(), "insane".to_string()), ("speed".to_string(), "fast".to_string())];
+        assert_eq!(ta42.settle(&chosen), [("difficulty".to_string(), "normal".to_string()), ("style".to_string(), "turtle".to_string())]);
+        // Written anew, it reads the same.
+        assert_eq!(read(&write_manifest(None, &manifest).unwrap()), manifest);
+    }
+
+    /// One the game may not offer: an id it cannot carry, a module outside `ai/` or no `.wasm`, an
+    /// option without choices. (Its parts are kept as read: the mod's check tells what is wrong.)
+    #[test]
+    fn a_computer_player_without_what_it_needs_is_not_offered() {
+        let player = |extra: &str| -> ComputerPlayer {
+            read(&format!("id = \"m\"\nname = \"M\"\n[[computer_player]]\n{extra}\n")).computer_players.remove(0)
+        };
+        assert!(player("id = \"a\"\nmodule = \"ai/a.wasm\"").complete());
+        // (Paths are the content's: any case, either slash.)
+        assert_eq!(player("id = \"a\"\nmodule = \"AI\\\\Deep\\\\a.WASM\"").module_path().as_deref(), Some("ai/deep/a.wasm"));
+        for bad in [
+            "module = \"ai/a.wasm\"",
+            "id = \"a b\"\nmodule = \"ai/a.wasm\"",
+            "id = \"\"\nmodule = \"ai/a.wasm\"",
+            "id = \"a\"",
+            "id = \"a\"\nmodule = \"a.wasm\"",
+            "id = \"a\"\nmodule = \"ai/a.dll\"",
+            "id = \"a\"\nmodule = \"ai/../units/a.wasm\"",
+            "id = \"a\"\nmodule = \"ai/.wasm\"",
+            "id = \"a\"\nmodule = \"ai/a.wasm\"\n[[computer_player.option]]\nid = \"x\"",
+            "id = \"a\"\nmodule = \"ai/a.wasm\"\n[[computer_player.option]]\nchoices = [\"x\"]",
+            "id = \"a\"\nmodule = \"ai/a.wasm\"\n[[computer_player.option]]\nid = \"x\"\nchoices = [\"a b\"]",
+            // (Two options of one id, two choices of one id: which a seat chose would be unclear.)
+            "id = \"a\"\nmodule = \"ai/a.wasm\"\n[[computer_player.option]]\nid = \"x\"\nchoices = [\"y\"]\n[[computer_player.option]]\nid = \"x\"\nchoices = [\"z\"]",
+            "id = \"a\"\nmodule = \"ai/a.wasm\"\n[[computer_player.option]]\nid = \"x\"\nchoices = [\"y\", \"y\"]",
+        ] {
+            assert!(!player(bad).complete(), "{bad}");
+        }
+    }
+
+    /// What a computer player's tables hold that is read past is told by its path: a key of the
+    /// top level written below `[[computer_player]]`, one of the computer player's written below
+    /// its option, an unknown key, a wrong kind; one table for the list of them.
+    #[test]
+    fn a_computer_players_notes_name_its_keys() {
+        let text = "id = \"m\"\nname = \"M\"\n[[computer_player]]\nid = \"a\"\nmodule = \"ai/a.wasm\"\ntags = [\"ai\"]\nmodle = \"ai/b.wasm\"\n[[computer_player.option]]\nid = \"x\"\nchoices = [\"y\", 5]\nmodule = \"ai/c.wasm\"\ndefault = 1\n";
+        assert_eq!(notes(text), [
+            ("computer_player[0].tags".to_string(), 6, misplaced("")),
+            ("computer_player[0].modle".to_string(), 7, ManifestNoteKind::Unknown),
+            ("computer_player[0].option[0].choices[1]".to_string(), 10, ManifestNoteKind::WrongKind { expected: ValueKind::String, found: ValueKind::Integer }),
+            ("computer_player[0].option[0].module".to_string(), 11, misplaced("computer_player")),
+            ("computer_player[0].option[0].default".to_string(), 12, ManifestNoteKind::WrongKind { expected: ValueKind::String, found: ValueKind::Integer }),
+        ]);
+        assert_eq!(closest_key("computer_player[0].modle"), Some("module"));
+        assert_eq!(closest_key("computer_player[1].option[0].choice"), Some("choices"));
+        assert_eq!(closest_key("computer_player[0].option[2].choices[0].nmae"), Some("name"));
+        // One table for the list: read as a list of one.
+        let text = "id = \"m\"\nname = \"M\"\n[computer_player]\nid = \"a\"\nmodule = \"ai/a.wasm\"\n";
+        assert_eq!(notes(text), [("computer_player".to_string(), 3, ManifestNoteKind::OneTableForList)]);
+        assert_eq!(read(text).computer_players.len(), 1);
+        // Not a table at all: none.
+        assert!(read("id = \"m\"\nname = \"M\"\ncomputer_player = \"ai/a.wasm\"\n").computer_players.is_empty());
+    }
+
+    /// The computer players are kept as written when the installer writes the manifest again for
+    /// what it changes.
+    #[test]
+    fn computer_players_are_kept_as_written_when_the_manifest_is_written_again() {
+        let mut manifest = read(COMPUTERS);
+        manifest.source = "https://example.com/mod".into();
+        let written = write_manifest(Some(COMPUTERS), &manifest).unwrap();
+        assert_eq!(read(&written), manifest);
+        assert!(written.contains("[[computer_player.option]]\nid = \"difficulty\"") && written.contains("{ id = \"normal\", name = \"Normal\" }"), "{written}");
     }
 }

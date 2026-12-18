@@ -220,6 +220,8 @@ fn context_for_setup(setup: &crate::setup::GameSetup, connected: bool, tutorial:
         else if setup.scenario.is_some() { MatchMode::Scenario }
         else if setup.conquest.is_some() { MatchMode::Conquest }
         else { MatchMode::Skirmish };
+    // (A mod's computer player is no difficulty of TA Reborn's: a battle against one counts as
+    // normal, never hard.)
     let difficulty = if let Some(mission) = &setup.mission { mission.difficulty.clone() }
         else if let Some(scenario) = &setup.scenario { format!("{:?}", scenario.difficulty) }
         else if !enemies.is_empty() && enemies.iter().all(|p| matches!(p.controller, Controller::Ai(ta_ai::Difficulty::Hard, ..))) { "hard".to_string() }
