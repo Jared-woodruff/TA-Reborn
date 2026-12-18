@@ -76,6 +76,16 @@
   keys of the same name do.
 
 ### Fixed
+- Supreme Commander's builders no longer build through hills and mountains. Their reach is five
+  times TA's, so on TA's maps it went over the ground between them and the site: on The Pass the
+  Commander put up a building on the far side of the ridge from where it stood. They now work only
+  on what they have a clear line to over the ground: with a hill or ridge in the way they walk on,
+  round it if they must, and start once they can see the site. A site they cannot see from
+  anywhere they can get to (on a plateau they cannot climb) is given up, as one out of reach is.
+  It goes for building, repairing, reclaiming and capturing alike, and the engineering stations
+  leave alone what the ground hides from them. TA's builders work as before. The import's units
+  say UPDATE: update them to have it. Mods can give their own builders the rule with
+  `BuildLineOfSight=1` (docs/MODDING.md).
 - Supreme Commander's units far off are painted as Forged Alliance paints them. Its units have a
   lighter model for far off with paint of its own, laid out for that paint, but TA Reborn painted
   them with the near model's: the UEF Triad became a dark square once zoomed out, most often seen

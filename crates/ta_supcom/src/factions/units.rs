@@ -1431,6 +1431,9 @@ pub fn unit_file(u: &UnitBlueprint, weapons: &Weapons, carries: Option<(u32, u32
         put("Builder", "1".into());
         put("WorkerTime", ((rate * WORK).round().max(1.0) as i64).to_string());
         put("BuildDistance", ((reach * UNIT_SCALE).round() as i64).max(64).to_string());
+        // (A reach of five times TA's goes over the hills of TA's maps: it works only on what
+        // the ground does not hide from it, going on until it has it in sight; docs/MODDING.md.)
+        put("BuildLineOfSight", "1".into());
         put("CanReclamate", "1".into());
         // (A factory with ways out is solid, as Forged Alliance's are: its units leave by them,
         // through its walls as TA Reborn has a factory's units leave, and no other walks over
@@ -2434,6 +2437,22 @@ mod tests {
         let megalith = UnitBlueprint { id: "XRL0403".into(), faction: Faction::Cybran, motion: Motion::Amphibious, max_speed: 2.0, land_speed: Some(1.0), water_speed: Some(1.25), ..Default::default() };
         let file = unit_file(&megalith, &none, None, &Extra::default());
         assert!(file.contains("WaterSpeedMultiplier=1.25;") && !file.contains("LandSpeedMultiplier"), "{file}");
+    }
+
+    /// Every builder needs a clear line to its work (`BuildLineOfSight`: a reach of five times TA's
+    /// went over the hills of TA's maps), an engineer and a factory alike; what builds nothing has
+    /// no such key.
+    #[test]
+    fn builders_need_a_clear_line_to_their_work() {
+        let none = Weapons { slots: Vec::new(), death: None, dgun: None, kamikaze: None };
+        let engineer = UnitBlueprint { id: "UEL0105".into(), faction: Faction::Uef, motion: Motion::Land, max_speed: 1.9, build_rate: 5.0, categories: vec!["ENGINEER".into()], buildable: vec!["BUILTBYTIER1ENGINEER UEF".into()], ..Default::default() };
+        let factory = UnitBlueprint { id: "UEB0101".into(), faction: Faction::Uef, motion: Motion::None, build_rate: 20.0, categories: vec!["FACTORY".into()], buildable: vec!["BUILTBYTIER1FACTORY UEF MOBILE LAND".into()], ..Default::default() };
+        let tank = UnitBlueprint { id: "UEL0201".into(), faction: Faction::Uef, motion: Motion::Land, max_speed: 3.0, ..Default::default() };
+        for builder in [&engineer, &factory] {
+            let file = unit_file(builder, &none, None, &Extra::default());
+            assert!(file.contains("Builder=1;") && file.contains("BuildLineOfSight=1;"), "{file}");
+        }
+        assert!(!unit_file(&tank, &none, None, &Extra::default()).contains("BuildLineOfSight"));
     }
 
     /// Each turret's arc in its unit's frame (`arcs`): its `TurretYaw` either side of its

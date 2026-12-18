@@ -339,6 +339,18 @@ impl World {
         }
     }
 
+    /// Whether the straight line from `from` to `to` passes over the ground all the way: hills and
+    /// ridges between them are in the way; water, and what stands on the ground, are not. (The
+    /// ground is read every half cell along it, between its ends, as [`World::height_at`] has it.)
+    pub fn line_over_ground(&self, from: FxVec3, to: FxVec3) -> bool {
+        let d = to - from;
+        let steps = d.length_xz().0 / (Fx::from_int(CELL).0 / 2) + 1;
+        (1..steps).all(|i| {
+            let (x, z) = (Fx(from.x.0 + d.x.0 * i / steps), Fx(from.z.0 + d.z.0 * i / steps));
+            self.height_at(x, z) <= Fx(from.y.0 + d.y.0 * i / steps)
+        })
+    }
+
     /// Water depth at a position (positive under water).
     pub fn depth_at(&self, x: Fx, z: Fx) -> Fx {
         self.sea_level - self.height_at(x, z)

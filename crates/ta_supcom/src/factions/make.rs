@@ -90,8 +90,9 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// the Fatboy's fired into the ground beside it on dry land); 27: the far models painted as Forged
 /// Alliance paints them, with their own level's paint at its own size (laid out for its own small
 /// textures: the Triad far off was a dark square on the near paint), files named without a folder
-/// read in the blueprint's own.
-pub const VERSION: u32 = 27;
+/// read in the blueprint's own; 28: the builders work only on what they have a clear line to
+/// over the ground (`BuildLineOfSight`: the Commander had built through The Pass's ridge).
+pub const VERSION: u32 = 28;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -1154,7 +1155,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "54e050b4d4166ff688a3252a5a477051e386d17c6c66ee2597b2ce66a19befc7";
+    const EXPECTED: &str = "bd1a915717d0b36b0e271a405f2e7cf3977f1eb6900b4b18b08416fcb7f3cc65";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

@@ -307,6 +307,10 @@ pub struct UnitDef {
     /// Commander's): it starts a unit, builds on it and lets it go only while it stands still, the
     /// unit on it waiting while it goes; one that walks or drives builds nothing on the sea bed.
     pub build_standing: bool,
+    /// A builder whose nano-lathe works only on what it has a clear line to over the ground
+    /// (`BuildLineOfSight=1`: Supreme Commander's, whose reach goes over hills): within its reach,
+    /// a hill or ridge in the way sends it on towards its work until it has it in sight.
+    pub build_line_of_sight: bool,
     /// Its speed's share on land and in the water (`LandSpeedMultiplier`, `WaterSpeedMultiplier`:
     /// Supreme Commander's Salem at half speed on land, its Megalith a quarter faster on the sea
     /// bed): none, its whole speed.
@@ -513,6 +517,7 @@ impl UnitDef {
             build_piece: st("BuildPiece"),
             launch_directions: crate::LaunchDirectionDef::of_unit(s),
             build_standing: b("BuildStanding", false),
+            build_line_of_sight: b("BuildLineOfSight", false),
             land_speed: s.get_f64("LandSpeedMultiplier").filter(|v| v.is_finite()),
             water_speed: s.get_f64("WaterSpeedMultiplier").filter(|v| v.is_finite()),
             name,

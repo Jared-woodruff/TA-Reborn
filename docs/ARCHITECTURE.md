@@ -701,6 +701,18 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   it and what it leaves have been reclaimed. Anything else on the site bars it, as do an enemy
   standing there and a builder that cannot reclaim. `Sim::placement_error_cleared` judges a site so
   and `Sim::placement_error` as it stands: the computer players choose clear ground by the latter.
+* **A clear line to the work** (`Sim::build_line_clear`, `World::line_over_ground`; a unit type's
+  `build_line_of_sight`, `BuildLineOfSight`: the Supreme Commander factions' builders): such a
+  builder works only on what it has a clear line to over the ground, from its eye (`Sim::eye_lift`,
+  as its sight over hills is reckoned) to 16 px over the ground or the water at the middle of the
+  work's footprint or at its point nearest the builder, the ground read every half cell along it. `Sim::in_build_range` asks
+  both, and every kind of nano work keeps to it (building, helping, repairing, reclaiming,
+  resurrecting, capturing). `move_to_work` sends such a builder for the work itself, not for a
+  square round it: it stops on its way once in reach and in sight, and where its way ends with the
+  ground still in the way (its `move_request` the work's place, no `path_goal`) the work is out of
+  its reach, as work too far is. Builders that cannot move leave such work alone
+  (`work_round`, `repair_round`, a guard's help), builders on patrol pass it by (`patrol_work`),
+  and aircraft look down on theirs.
 * **Construction under a stall**: each tick a builder's work is scaled by the stall factor
   (what the stores can pay of the demand); the last sliver of a build always gets at least
   one unit of work, so a starved economy still finishes what it builds instead of leaving it

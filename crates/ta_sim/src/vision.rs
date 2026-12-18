@@ -50,7 +50,7 @@ pub struct Sensor {
 }
 
 /// How far above the ground a cell is looked at (the top of a unit standing there).
-const TARGET_HEIGHT: i64 = 16;
+pub(crate) const TARGET_HEIGHT: i64 = 16;
 /// No horizon yet: lower than any ground (a slope, height over distance).
 const OPEN: (i64, i64) = (-1 << 40, 1);
 

@@ -349,7 +349,11 @@ pub const RECORD_VERSION: u32 = 49;
 /// to be reclaimed unasked (`autoreclaimable=0`: dragon's teeth).
 /// 138: a driven unit's guns go on firing on the move: an aim about to be answered is no longer
 /// asked anew every tick as the bearing changes.
-pub const SIMULATION_VERSION: u32 = 138;
+/// 139: a builder that needs a clear line to its work (`BuildLineOfSight`: the Supreme Commander
+/// factions', whose reach goes over hills) works on nothing with a hill or ridge in the way: it
+/// goes on for its work until it has it in sight, and gives up what it has not in sight where its
+/// way ends (it had built over the mountains of TA's small maps, The Pass's ridge among them).
+pub const SIMULATION_VERSION: u32 = 139;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
