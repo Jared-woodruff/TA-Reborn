@@ -86,6 +86,14 @@ replays recorded with it still play, but may turn out differently.
   aircraft with the Commander.
 - The numeric keypad's digits select the control groups and its Enter opens the chat, as the main
   keys of the same name do.
+- The launcher's pages share one width and margin: Maps, Mods and Skins take the whole width,
+  Play, Benchmark, Profile and About a centred column and Settings a narrower one, where a wide
+  screen had shown empty bands. The Maps page shows the map's picture first and large, with QUICK
+  BATTLE beside SET UP SKIRMISH; a mod without a picture gets a plate with its initials; a list
+  with nothing in it says so on a plate of its own; and the profile's overview reads as a service
+  record, its XP BY SOURCE a lit gauge beside the latest battles. A failed update or install turns
+  its card red and says so first, and the notices stand over the footer, never over a page's last
+  rows.
 
 ### Fixed
 - Supreme Commander's builders no longer build through hills and mountains. Their reach is five
