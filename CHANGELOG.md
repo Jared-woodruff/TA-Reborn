@@ -37,6 +37,8 @@
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),
   and fizzles out there without a blast: aimed at the sky it ran on to some 450 px and burst as
   if it had struck something. Ordered to fire, it is as it was.
+- A D-gun's ball burns a blackened trail on the ground as it tears along it, scorch marks all the
+  way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
 - The D-gun is heard again as its ball tears along the ground: its blasts sound all the way, where
