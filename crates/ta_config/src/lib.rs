@@ -10,11 +10,14 @@ use serde::{Deserialize, Serialize};
 pub mod achievements;
 pub mod benchmark;
 pub mod hardware;
+pub mod keys;
 pub mod maps;
 pub mod profiles;
 pub mod records;
 pub mod running;
 mod validation;
+
+pub use keys::Keys;
 
 pub const APP_DIR_NAME: &str = "TA Reborn";
 /// The folder's name up to 1.9, when the game was called TA Remastered (see
@@ -471,121 +474,6 @@ pub struct Updates {
 impl Default for Updates {
     fn default() -> Self {
         Updates { check: true, url: String::new() }
-    }
-}
-
-/// Rebindable game keys: action id -> key ("A", "Ctrl+D", "Period"; egui's key names on a
-/// US layout). Only changed actions are stored; the rest use [`Keys::ACTIONS`]' defaults.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct Keys {
-    pub bindings: std::collections::BTreeMap<String, String>,
-}
-
-impl Keys {
-    /// Every rebindable action: (id, what it does, default key).
-    pub const ACTIONS: &'static [(&'static str, &'static str, &'static str)] = &[
-        // TA's own orders on TA's own keys (its GUI files' quick keys); TA Reborn's additions
-        // on Alt and the letter they would have taken.
-        ("attack", "Attack", "A"),
-        ("move", "Move", "M"),
-        ("fight", "Fight (attack-move)", "Alt+F"),
-        ("patrol", "Patrol", "P"),
-        ("guard", "Guard", "G"),
-        ("stop", "Stop", "S"),
-        ("dgun", "D-gun / launch", "D"),
-        ("capture", "Capture", "C"),
-        ("repair", "Repair", "R"),
-        ("load", "Load", "L"),
-        ("unload", "Unload", "U"),
-        ("resurrect", "Resurrect", "Alt+R"),
-        ("reclaim", "Reclaim", "E"),
-        ("area_mex", "Extractors on every metal spot in an area", "Alt+X"),
-        ("fire_orders", "Fire orders: hold fire, return fire, fire at will", "F"),
-        ("move_orders", "Move orders: hold position, maneuver, roam", "V"),
-        ("on_off", "On / off", "X"),
-        ("duty", "Duty: the constructors work by themselves (economy, repair, reclaim, defence, then none)", "Alt+D"),
-        ("cloak", "Cloak / decloak", "K"),
-        ("upgrade", "Upgrade in place (with Shift: queued after the upgrade under way)", "Alt+U"),
-        ("weapon_toggle", "Weapon toggle: switch to the other weapons and back", "Alt+T"),
-        ("remote_view", "View from afar (remote viewing)", "Alt+V"),
-        ("teleport", "Teleport", "Alt+P"),
-        ("self_destruct", "Self-destruct", "Ctrl+D"),
-        ("select_all", "Select everything", "Ctrl+A"),
-        ("select_commander", "Select the Commander", "Ctrl+C"),
-        ("select_type", "Every unit of the selected types", "Ctrl+Z"),
-        ("select_on_screen", "Every unit on the screen", "Ctrl+S"),
-        // TA's selections by category: the units whose category says CTRL_B, CTRL_F...
-        ("select_builders", "Every constructor (not the Commander)", "Ctrl+B"),
-        ("select_factories", "Every factory", "Ctrl+F"),
-        ("select_mines", "Every mine", "Ctrl+M"),
-        ("select_armed_aircraft", "Every aircraft with weapons", "Ctrl+P"),
-        ("select_radar", "Every radar, jammer and sonar", "Ctrl+R"),
-        ("select_aircraft", "Every aircraft", "Ctrl+V"),
-        ("select_armed", "Every armed unit that moves (not the Commander)", "Ctrl+W"),
-        ("idle_builder", "Next idle constructor", "Period"),
-        ("idle_factory", "Next idle factory", "Comma"),
-        ("follow", "Follow the selected unit", "T"),
-        ("next_unit", "Look at the next of your units off the screen (of the selection, if any)", "N"),
-        ("perspective", "Perspective: into the selected unit (Escape leaves)", "Q"),
-        // TA's function keys: F1 information, F2 the menu, F3 the last report; TA Reborn's
-        // map overlays on Alt and the key they would have taken.
-        ("last_alert", "Look at the last attack", "F3"),
-        ("pause", "Pause", "Space"),
-        ("faster", "Faster", "Equals"),
-        ("slower", "Slower", "Minus"),
-        ("chat", "Chat (with Shift: to allies)", "Enter"),
-        ("jukebox", "Jukebox: the music, your own too", "J"),
-        ("clear_messages", "Clear the messages and the chat", "Delete"),
-        ("keyboard_pointer", "Toggle keyboard pointer controls", "Alt+K"),
-        ("event_history", "Battle event history", "Alt+H"),
-        ("players", "Players panel (hold)", "Tab"),
-        ("share", "Share resources and units with an ally", "H"),
-        ("health_bars", "Health bars: damaged units, every damaged unit, the selection", "Backtick"),
-        ("range_overlays", "Ranges: all, radar, sonar and jammers only, none", "Alt+O"),
-        ("quick_save", "Quick save (single player)", "Ctrl+Shift+S"),
-        ("cheats", "Cheats (single player)", "Ctrl+Alt+C"),
-        ("scroll_up", "Scroll up (Ctrl: tilt)", "Up"),
-        ("scroll_down", "Scroll down (Ctrl: tilt)", "Down"),
-        ("scroll_left", "Scroll left (Ctrl: orbit)", "Left"),
-        ("scroll_right", "Scroll right (Ctrl: orbit)", "Right"),
-        ("tilt_up", "Tilt the camera up", "PageUp"),
-        ("tilt_down", "Tilt the camera down", "PageDown"),
-        ("reset_view", "Reset the view", "Home"),
-        ("camera_style", "Modern / classic camera", "F5"),
-        ("overlay_path", "Map: where the selected units can go", "Alt+F2"),
-        ("overlay_height", "Map: heights", "Alt+F3"),
-        ("overlay_metal", "Map: metal", "F4"),
-        ("overlay_sight", "Map: sight and radar", "Alt+L"),
-        ("help", "Information on the selected unit (with none, the controls reference)", "F1"),
-        ("game_menu", "Menu: save, options, statistics", "F2"),
-        ("screenshot", "Screenshot", "F12"),
-        ("photo_mode", "Photo mode", "F11"),
-        ("companion", "Companion screen: the map and intel on a second display (over the battle with one)", "Alt+C"),
-        ("quit", "Quit", "F10"),
-    ];
-
-    /// The key bound to an action (its default unless changed).
-    pub fn get(&self, action: &str) -> &str {
-        match self.bindings.get(action) {
-            Some(k) => k,
-            None => Self::ACTIONS.iter().find(|a| a.0 == action).map_or("", |a| a.2),
-        }
-    }
-
-    /// Binds an action; binding its default key again forgets the change.
-    pub fn set(&mut self, action: &str, key: &str) {
-        if Self::ACTIONS.iter().any(|a| a.0 == action && a.2 == key) {
-            self.bindings.remove(action);
-        } else {
-            self.bindings.insert(action.to_string(), key.to_string());
-        }
-    }
-
-    /// Other actions bound to the same key as `action`.
-    pub fn conflicts(&self, action: &str) -> Vec<&'static str> {
-        let key = self.get(action);
-        Self::ACTIONS.iter().filter(|a| a.0 != action && self.get(a.0).eq_ignore_ascii_case(key)).map(|a| a.1).collect()
     }
 }
 

@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use glam::{Vec2, Vec3};
+use ta_config::keys::{Chord, Place};
 use ta_render::{Camera, CameraMode, Renderer};
 use ta_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -799,14 +800,17 @@ enum DemoAction {
     /// The interface's left button pressed (true) or let go (false) at (x, y) in window pixels.
     UiButton(f32, f32, bool),
     /// The mouse to (x, y) in window pixels, for the interface and the game alike, as the
-    /// window's own events come: a button pressed (true) or let go (false) there, if one
-    /// (`TA_UI_MOUSE`: box selections, orders on the map).
-    UiMouse(f32, f32, Option<(MouseButtonId, bool)>),
+    /// window's own events come: a button (with its modifiers) pressed (true) or let go (false)
+    /// there, if one (`TA_UI_MOUSE`: box selections, orders on the map).
+    UiMouse(f32, f32, Option<(Chord, bool)>),
     /// The mouse wheel turned at (x, y) in window pixels, that many lines (positive away from
     /// the player: closer), for the map (`TA_UI_MOUSE`'s `wheel=<lines>`).
     UiWheel(f32, f32, f32),
     /// A key the app itself answers to (F1, F2), pressed at the start of the next frame.
     AppKey(KeyCode),
+    /// A key (with its modifiers) pressed (true) or let go (false), for the interface and the game
+    /// alike, as the window's own events come (`TA_UI_KEYS`).
+    UiKey(Chord, bool),
     /// Text typed into the interface's field with the focus (`TA_UI_TEXT`).
     UiText(&'static str),
     /// A gamepad's button for the interface (`TA_UI_PAD`), as the next reading of the pads.
@@ -1127,7 +1131,9 @@ impl App {
             let _ = tx.send(short_of_graphics_memory(loaded, refused));
         })?;
         log::info!("loading screen started");
-        self.active_load = Some(ActiveLoad { host, window, shown, result, progress, ready: None, transition, input: Input::default(), keys: crate::keys::Bindings::from_config(&settings.keys), next_frame: Instant::now(), picture, battle: None, stage, companion_shot_taken: false });
+        let mut keys = crate::keys::Bindings::from_config(&settings.keys);
+        keys.place = Place::Menu;
+        self.active_load = Some(ActiveLoad { host, window, shown, result, progress, ready: None, transition, input: Input::default(), keys, next_frame: Instant::now(), picture, battle: None, stage, companion_shot_taken: false });
         Ok(())
     }
 
@@ -1574,17 +1580,16 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
         // egui calls Tab its own always (it moves the keyboard focus); in battle, with no text
         // being typed, Tab is the game's (the players panel; see `battle_keys_only`).
         let tab = matches!(&event, WindowEvent::KeyboardInput { event: k, .. } if k.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab));
-        let keyboard_pointer_key = state.keyboard_pointer_available() && matches!(&event,
-            WindowEvent::KeyboardInput { event: k, .. } if matches!(k.physical_key,
-                winit::keyboard::PhysicalKey::Code(code) if
-                    state.settings.gameplay.keyboard_pointer && crate::keyboard_pointer::RESERVED.contains(&code)
-                    || crate::keys::Binding::parse(state.settings.keys.get("keyboard_pointer")).is_some_and(|b| b.key == code)));
+        let key = match &event {
+            WindowEvent::KeyboardInput { event: winit::event::KeyEvent { physical_key: winit::keyboard::PhysicalKey::Code(code), .. }, .. } => Some(crate::input::main_key(*code)),
+            _ => None,
+        };
+        let is_on = |action: &str| key.is_some_and(|key| crate::keys::Binding::parse(state.settings.keys.get(action)).is_some_and(|b| b.is_on(key)));
+        let reserved = state.settings.gameplay.keyboard_pointer && key.is_some_and(|key| crate::keyboard_pointer::RESERVED.contains(&key));
+        let keyboard_pointer_key = state.keyboard_pointer_available() && (reserved || is_on("keyboard_pointer"));
         // A focused non-text widget must not swallow the history shortcut. The
         // Playing update still checks its modifiers and whether history may open.
-        let history_key = state.screen == Screen::Playing && !state.egui.ctx.text_edit_focused() && matches!(&event,
-            WindowEvent::KeyboardInput { event: k, .. } if matches!(k.physical_key,
-                winit::keyboard::PhysicalKey::Code(code) if
-                    crate::keys::Binding::parse(state.settings.keys.get("event_history")).is_some_and(|b| b.key == code)));
+        let history_key = state.screen == Screen::Playing && !state.egui.ctx.text_edit_focused() && is_on("event_history");
         let game_key = keyboard_pointer_key || history_key;
         if !response.consumed || (tab && !wants_keyboard && state.screen == Screen::Playing) || game_key {
             state.input.on_event(&event, wants_pointer, wants_keyboard && !game_key);
@@ -1730,6 +1735,8 @@ const VEIL_DIM: u8 = 96;
 /// An all-AI match used as the living backdrop of the menu.
 /// Lowest camera pitch (radians above the horizon): low enough to see the horizon and sky.
 const MIN_PITCH: f32 = 0.1;
+/// How fast the keys turn the view (radians a second).
+const KEY_TURN: f32 = 1.5;
 /// The battle camera's closest zoom (pixels a world unit at its focus).
 const MAX_ZOOM: f32 = 8.0;
 /// The farthest it zooms out on the largest maps, on a window 1,080 pixels high (more pixels
@@ -2429,9 +2436,10 @@ impl State {
         }
         // `TA_UI_MOUSE="frame:x,y[,button];..."`: the mouse to window pixels (x, y) at those
         // frames, for the interface and the map alike; `+left` presses the button there, `-left`
-        // lets it go, `left` clicks (pressed, let go the next frame); right and middle too.
-        // A drag: "60:500,300,+left;62:620,380;64:700,450,-left". `wheel=<lines>` turns the wheel
-        // there (positive closer, negative farther): "90:960,540,wheel=-6".
+        // lets it go, `left` clicks (pressed, let go the next frame); right, middle, and 4 and 5
+        // (those at its side) too, each with modifiers held from the one to the other
+        // (`+ctrl+right`). A drag: "60:500,300,+left;62:620,380;64:700,450,-left". `wheel=<lines>`
+        // turns the wheel there (positive closer, negative farther): "90:960,540,wheel=-6".
         for event in std::env::var("TA_UI_MOUSE").unwrap_or_default().split(';').filter(|c| !c.trim().is_empty()) {
             let wheel = event.split_once(':').and_then(|(f, rest)| {
                 let mut parts = rest.split(',').map(str::trim);
@@ -2449,18 +2457,9 @@ impl State {
                 let button = match parts.next() {
                     None => None,
                     Some(b) => {
-                        let (edge, name) = match b.as_bytes().first() {
-                            Some(b'+') => (Some(true), &b[1..]),
-                            Some(b'-') => (Some(false), &b[1..]),
-                            _ => (None, b),
-                        };
-                        let id = match name.to_ascii_lowercase().as_str() {
-                            "left" => MouseButtonId::Left,
-                            "right" => MouseButtonId::Right,
-                            "middle" => MouseButtonId::Middle,
-                            _ => return None,
-                        };
-                        Some((id, edge))
+                        let (edge, name) = script_edge(b);
+                        let (modifiers, button) = name.split_at(name.rfind('+').map_or(0, |at| at + 1));
+                        Some((Chord::parse(&format!("{modifiers}Mouse{button}"))?, edge))
                     }
                 };
                 Some((f.trim().parse::<u32>().ok()?, x, y, button))
@@ -2469,7 +2468,7 @@ impl State {
                 Some((f, x, y, None)) => script.push((f, DemoAction::UiMouse(x, y, None))),
                 Some((f, x, y, Some((b, Some(pressed))))) => script.push((f, DemoAction::UiMouse(x, y, Some((b, pressed))))),
                 Some((f, x, y, Some((b, None)))) => script.extend([(f, DemoAction::UiMouse(x, y, Some((b, true)))), (f + 1, DemoAction::UiMouse(x, y, Some((b, false))))]),
-                None => log::warn!("TA_UI_MOUSE: {event:?} is not frame:x,y[,(+|-)left|right|middle|wheel=<lines>]"),
+                None => log::warn!("TA_UI_MOUSE: {event:?} is not frame:x,y[,(+|-)left|right|middle|4|5|wheel=<lines>]"),
             }
         }
         // `TA_UI_TEXT="frame:text;..."`: text typed at those frames into the field with the focus.
@@ -2501,12 +2500,19 @@ impl State {
                 None => log::warn!("TA_UI_PAD: {press:?} is not frame:button"),
             }
         }
-        // `TA_UI_KEYS="frame:Escape;..."`: keys pressed at those frames (Escape, Enter, Space, Tab,
-        // Home, F1-F12, A-Z, 0-9), with or without a demo.
+        // `TA_UI_KEYS="frame:Escape;90:Ctrl+Shift+R;..."`: keys pressed at those frames, named as
+        // the settings write them (Escape, Enter, F1, A, 0, Left, PageUp...), with their modifiers,
+        // for the interface and the game alike, with or without a demo: pressed and let go of the
+        // next frame, or held from `+Left` to `-Left`.
         for press in std::env::var("TA_UI_KEYS").unwrap_or_default().split(';').filter(|c| !c.trim().is_empty()) {
-            match press.split_once(':').and_then(|(f, k)| Some((f.trim().parse::<u32>().ok()?, key_named(k.trim())?))) {
-                Some((f, key)) => script.push((f, DemoAction::AppKey(key))),
-                None => log::warn!("TA_UI_KEYS: {press:?} is not frame:key"),
+            let parsed = press.split_once(':').and_then(|(f, key)| {
+                let (edge, key) = script_edge(key.trim());
+                Some((f.trim().parse::<u32>().ok()?, Chord::parse(key).filter(|key| !key.is_button())?, edge))
+            });
+            match parsed {
+                Some((f, key, Some(pressed))) => script.push((f, DemoAction::UiKey(key, pressed))),
+                Some((f, key, None)) => script.extend([(f, DemoAction::UiKey(key, true)), (f + 1, DemoAction::UiKey(key, false))]),
+                None => log::warn!("TA_UI_KEYS: {press:?} is not frame:[+|-]key"),
             }
         }
         let mut menu = Menu::new(&assets);
@@ -2742,7 +2748,7 @@ impl State {
         } else if state.screen == Screen::Playing && state.game.setup.mission.is_none() && !state.game.spectator && state.settings.gameplay.start_tips && std::env::var("TA_TIPS").map_or(true, |v| v != "0") {
             // (`TA_TIPS=0` leaves the tip out, for captures.)
             state.tips_shown += 1;
-            state.tip = Some(crate::tips::pick(state.tips_shown, &state.settings.gameplay));
+            state.tip = Some(crate::tips::pick(state.tips_shown, &state.settings.gameplay, &state.settings.keys));
         }
         if state.screen == Screen::Playing && state.tutorial.is_none() && !state.game.spectator {
             state.coach = coach_for(&state.settings, &state.career, &state.game.setup, state.script.is_empty());
@@ -3366,7 +3372,7 @@ impl State {
                 // A tip to start a skirmish with (not missions; replays clear it).
                 self.tip = (setup.mission.is_none() && setup.local_player.is_some() && self.settings.gameplay.start_tips).then(|| {
                     self.tips_shown += 1;
-                    crate::tips::pick(self.tips_shown, &self.settings.gameplay)
+                    crate::tips::pick(self.tips_shown, &self.settings.gameplay, &self.settings.keys)
                 });
                 self.coach = coach_for(&self.settings, &self.career, &setup, self.script.is_empty());
                 self.game = match self.loaded_game.take() {
@@ -3677,9 +3683,7 @@ impl State {
         for (action, open) in [("cheats", self.game.cheat_panel), ("share", self.game.share_panel)] {
             if open && self.game.keys.pressed(&self.input, action) {
                 if action == "cheats" { self.game.cheat_panel = false; } else { self.game.share_panel = false; }
-                if let Some(binding) = crate::keys::Binding::parse(self.settings.keys.get(action)) {
-                    self.input.claim_keys(&[binding.key]);
-                }
+                self.game.keys.claim(&mut self.input, action);
             }
         }
     }
@@ -3755,22 +3759,43 @@ impl State {
                 DemoAction::UiMouse(x, y, button) => {
                     let pos = egui::pos2(x / ppp, y / ppp);
                     self.demo_ui.push(egui::Event::PointerMoved(pos));
-                    let button = button.and_then(|(b, pressed)| {
-                        let b = match b {
-                            MouseButtonId::Left => egui::PointerButton::Primary,
-                            MouseButtonId::Right => egui::PointerButton::Secondary,
-                            MouseButtonId::Middle => egui::PointerButton::Middle,
-                            MouseButtonId::Other(_) => return None,
+                    if let Some((chord, pressed)) = button {
+                        let button = match chord.key {
+                            "MouseLeft" => egui::PointerButton::Primary,
+                            "MouseRight" => egui::PointerButton::Secondary,
+                            "MouseMiddle" => egui::PointerButton::Middle,
+                            "Mouse4" => egui::PointerButton::Extra1,
+                            _ => egui::PointerButton::Extra2,
                         };
-                        Some((b, pressed))
-                    });
-                    if let Some((button, pressed)) = button {
-                        self.demo_ui.push(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::default() });
+                        let modifiers = egui::Modifiers { alt: chord.alt, ctrl: chord.ctrl, shift: chord.shift, mac_cmd: false, command: chord.ctrl };
+                        self.demo_ui.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
                     }
                 }
+                // (The game had it as the frame began: `script_keys`.)
+                DemoAction::UiKey(key, pressed) => self.demo_ui.extend(ta_ui::keys::told(key, pressed)),
                 DemoAction::UiText(text) => self.demo_ui.push(egui::Event::Text(text.to_string())),
                 DemoAction::UiPad(nav) => self.demo_pad.push(nav),
                 _ => {}
+            }
+        }
+    }
+
+    /// The script's keys due this frame (`TA_UI_KEYS`) for the game, as the window's events come to
+    /// it before a frame: pressed while nothing is typed in, let go of always. (For the interface:
+    /// `ui_script`.)
+    fn script_keys(&mut self) {
+        let typing = self.egui.ctx.egui_wants_keyboard_input();
+        for (_, action) in self.script.iter().filter(|(f, _)| *f == self.frames) {
+            if let DemoAction::UiKey(chord, pressed) = *action
+                && let Some(binding) = crate::keys::Binding::of(chord)
+                && let crate::keys::Trigger::Key(key) = binding.on
+            {
+                self.input.script_modifiers(if pressed { binding.modifiers() } else { Default::default() });
+                if !pressed {
+                    self.input.release(key);
+                } else if !typing {
+                    self.input.press(key);
+                }
             }
         }
     }
@@ -4185,15 +4210,21 @@ impl State {
                     let over_ui = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
                     let position = winit::dpi::PhysicalPosition::new(x as f64, y as f64);
                     self.input.on_event(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position }, false, false);
-                    if let Some((b, pressed)) = button {
-                        let button = match b {
-                            MouseButtonId::Left => MouseButton::Left,
-                            MouseButtonId::Right => MouseButton::Right,
-                            MouseButtonId::Middle => MouseButton::Middle,
-                            MouseButtonId::Other(n) => MouseButton::Other(n),
+                    if let Some((chord, pressed)) = button {
+                        let modifiers = crate::keys::Binding::of(chord).map(|b| b.modifiers()).unwrap_or_default();
+                        let button = match chord.key {
+                            "MouseLeft" => MouseButton::Left,
+                            "MouseRight" => MouseButton::Right,
+                            "MouseMiddle" => MouseButton::Middle,
+                            "Mouse4" => MouseButton::Back,
+                            _ => MouseButton::Forward,
                         };
                         let state = if pressed { ElementState::Pressed } else { ElementState::Released };
+                        self.input.script_modifiers(modifiers);
                         self.input.on_event(&WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button }, over_ui, false);
+                        if !pressed {
+                            self.input.script_modifiers(Default::default());
+                        }
                     }
                 }
                 DemoAction::UiWheel(x, y, lines) => {
@@ -4204,7 +4235,7 @@ impl State {
                     self.input.on_event(&WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta: MouseScrollDelta::LineDelta(0.0, lines), phase: TouchPhase::Moved }, over_ui, false);
                 }
                 // On every screen: see `ui_script`.
-                DemoAction::UiMove(..) | DemoAction::UiHover(..) | DemoAction::UiButton(..) | DemoAction::UiText(..) | DemoAction::UiPad(..) => {}
+                DemoAction::UiMove(..) | DemoAction::UiHover(..) | DemoAction::UiButton(..) | DemoAction::UiText(..) | DemoAction::UiPad(..) | DemoAction::UiKey(..) => {}
                 DemoAction::AppKey(k) => self.demo_keys.push(k),
                 DemoAction::Switch(on) => self.game.set_active(on),
                 DemoAction::Attacked(dx, dz) => {
@@ -4672,16 +4703,12 @@ impl State {
     }
 
     fn update_camera(&mut self, dt: f32) {
-        for (i, key) in [KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9].into_iter().enumerate() {
-            if !self.input.pressed(key) {
-                continue;
-            }
+        for (i, (go, store)) in crate::keys::VIEWS.into_iter().enumerate() {
             let cam = &mut self.camera;
-            // (Ctrl as the key went down: let go of before the frame, it still stores.)
-            if self.input.key_pressed_modifiers(key).control_key() {
+            if self.game.keys.key_pressed(&self.input, store) {
                 self.bookmarks[i] = Some((cam.focus, cam.zoom, cam.yaw, cam.pitch));
-                self.game.message(ta_ui::i18n::tf("Camera position {n} saved (F{f} recalls it)", &[("n", &(i + 1)), ("f", &(i + 6))]));
-            } else if let Some((focus, zoom, yaw, pitch)) = self.bookmarks[i] {
+                self.game.message(self.game.keys.tip_with(ta_ui::i18n::n("Camera position {n} saved ({key} recalls it)"), go, &[("n", &(i + 1))]));
+            } else if self.game.keys.key_pressed(&self.input, go) && let Some((focus, zoom, yaw, pitch)) = self.bookmarks[i] {
                 cam.focus = focus;
                 cam.zoom = zoom;
                 cam.yaw = yaw;
@@ -4705,31 +4732,24 @@ impl State {
         if held {
             self.camera.zoom = self.camera.zoom.clamp(zooms.0, zooms.1);
         }
+        // The zoom's keys turn the wheel, as many notches a second.
+        const NOTCHES: f32 = 8.0;
+        self.input.wheel += self.axis_held("zoom_in", "zoom_out") * NOTCHES * dt;
+        let (mut pan, turns) = (self.scroll_keys(), self.camera.mode == CameraMode::Perspective);
+        let turn = if turns { self.axis_held("turn_right", "turn_left") } else { 0.0 };
         let input = &self.input;
         let keys = &self.game.keys;
         let cam = &mut self.camera;
         let unscrolled = cam.focus;
-        let mut pan = Vec2::ZERO;
-        if keys.key_held(input, "scroll_up") {
-            pan.y -= 1.0;
-        }
-        if keys.key_held(input, "scroll_down") {
-            pan.y += 1.0;
-        }
-        if keys.key_held(input, "scroll_left") {
-            pan.x -= 1.0;
-        }
-        if keys.key_held(input, "scroll_right") {
-            pan.x += 1.0;
-        }
         if self.game.radial.is_none() {
             pan += input.pad_pan;
         }
         let fast = if input.modifiers.shift_key() { 2.5 } else { 1.0 };
         let scroll = 1100.0 * fast * self.settings.gameplay.scroll_speed.clamp(0.1, 10.0) * dt;
-        if input.modifiers.control_key() && cam.mode == CameraMode::Perspective {
-            // Ctrl+arrows orbit and tilt (the classic view never turns: they scroll it).
-            cam.yaw += pan.x * 1.5 * dt;
+        cam.yaw += turn * KEY_TURN * dt;
+        if turns && crate::keys::ctrl(input.modifiers) {
+            // Ctrl with them orbits and tilts (the classic view never turns: they scroll it).
+            cam.yaw += pan.x * KEY_TURN * dt;
             cam.pitch = (cam.pitch - pan.y * 0.8 * dt).clamp(min_pitch, max_pitch);
         } else {
             cam.pan_pixels(pan * scroll);
@@ -4755,16 +4775,17 @@ impl State {
             }
         }
 
-        // (Ctrl+right-drag draws a formation when the right button gives orders.)
-        let right_orders = self.game.order_button == ta_config::OrderButton::Right;
-        let drawing = self.photo.is_none() && (self.game.formation.is_some() || right_orders && input.modifiers.control_key() && !self.game.selection.is_empty());
-        // (Past a click's few pixels: a click's order never turns it. Photo mode and the map
-        // editor turn it so too, though they take no orders.)
-        let orbiting = input.right_dragging() && !drawing && self.game.radial.is_none() || (input.button_held(MouseButtonId::Middle) && input.modifiers.alt_key());
-        if orbiting && cam.mode == CameraMode::Perspective {
+        // The view's drags, on the right and the middle button to begin with; Alt with the one that
+        // moves it turns it too (unless Alt is part of that one). Not while a formation is drawn,
+        // nor under a radial menu. (Photo mode and the map editor have them as a battle does.)
+        let drawing = self.photo.is_none() && self.game.formation.is_some();
+        let moving = keys.drags(input, "drag_view");
+        let turning = keys.drags(input, "turn_view") && !drawing && self.game.radial.is_none()
+            || moving && input.modifiers.alt_key() && !keys.asks_for_alt("drag_view");
+        if turning && turns {
             cam.yaw += input.mouse_delta.x * 0.006;
             cam.pitch = (cam.pitch - input.mouse_delta.y * 0.004).clamp(min_pitch, max_pitch);
-        } else if input.button_held(MouseButtonId::Middle) {
+        } else if moving {
             cam.pan_pixels(-input.mouse_delta);
         }
         // (Scrolled: it stays where the player puts it, out to the map's corners.)
@@ -4790,12 +4811,11 @@ impl State {
             set_camera_style(cam, style);
             self.settings.graphics.camera = style;
             self.save_settings();
-            let key = self.game.keys.text("camera_style");
-            let args: [(&str, &dyn std::fmt::Display); 1] = [("key", &key)];
-            self.game.message(match style {
-                ta_config::CameraStyle::Modern => ta_ui::i18n::tf("Modern 3D camera ({key}: classic top-down)", &args),
-                ta_config::CameraStyle::Classic => ta_ui::i18n::tf("Classic top-down camera ({key}: modern 3D)", &args),
-            });
+            let words = match style {
+                ta_config::CameraStyle::Modern => ta_ui::i18n::n("Modern 3D camera ({key}: classic top-down)"),
+                ta_config::CameraStyle::Classic => ta_ui::i18n::n("Classic top-down camera ({key}: modern 3D)"),
+            };
+            self.game.message(self.game.keys.tip(words, "camera_style"));
         }
 
         // Zoom towards the cursor: keep the ground point under the mouse fixed. (Closer, the view
@@ -4817,6 +4837,26 @@ impl State {
                 cam.focus.z += b.z - a.z;
             }
         }
+    }
+
+    /// Two actions' keys held, against each other: 1, -1 or 0.
+    fn axis_held(&self, plus: &str, minus: &str) -> f32 {
+        let held = |action| f32::from(u8::from(self.game.keys.key_held(&self.input, action)));
+        held(plus) - held(minus)
+    }
+
+    /// Which way the scroll keys held go on screen (x right, y down).
+    fn scroll_keys(&self) -> Vec2 {
+        let turns = self.camera.mode == CameraMode::Perspective;
+        let held = |action| f32::from(u8::from(self.game.keys.scrolls(&self.input, action, turns)));
+        Vec2::new(held("scroll_right") - held("scroll_left"), held("scroll_down") - held("scroll_up"))
+    }
+
+    /// The player moves the view, by key or by its drag: what follows a unit or a fight lets go of
+    /// it. (With Ctrl the keys turn and tilt it, which leaves it where it is.)
+    fn scrolled(&self) -> bool {
+        let turned = self.camera.mode == CameraMode::Perspective && crate::keys::ctrl(self.input.modifiers);
+        !turned && self.scroll_keys() != Vec2::ZERO || self.game.keys.drags(&self.input, "drag_view")
     }
 
     /// The battle decided: the camera glides to where it was decided, and (a perspective one)
@@ -4871,9 +4911,7 @@ impl State {
         // Following a unit: the camera glides after it; scrolling the view lets go. (Not in
         // photo mode: the camera is the photographer's.)
         if let Some(id) = self.game.follow.filter(|_| self.photo.is_none()) {
-            let scrolled = ["scroll_up", "scroll_down", "scroll_left", "scroll_right"].iter().any(|a| self.game.keys.key_held(&self.input, a))
-                || self.input.button_held(MouseButtonId::Middle)
-                || self.input.pad_pan != Vec2::ZERO;
+            let scrolled = self.scrolled() || self.input.pad_pan != Vec2::ZERO;
             match self.game.scene.unit_position(id, self.game.alpha()) {
                 Some(p) if !scrolled => {
                     self.game.view_placed = false;
@@ -4889,9 +4927,7 @@ impl State {
         // down, cutting to one far off and gliding to one near; in the cast it frames the fight
         // too. Scrolling the view (or, in the cast, zooming it) takes back control.
         if self.game.action_camera && self.photo.is_none() && (self.game.spectator || self.game.playback.is_some()) {
-            let scrolled = ["scroll_up", "scroll_down", "scroll_left", "scroll_right"].iter().any(|a| self.game.keys.key_held(&self.input, a))
-                || self.input.button_held(MouseButtonId::Middle)
-                || self.game.cast && self.input.wheel != 0.0;
+            let scrolled = self.scrolled() || self.game.cast && self.input.wheel != 0.0;
             if scrolled {
                 self.game.action_camera = false;
             } else {
@@ -5675,7 +5711,7 @@ impl State {
             photo.take = true;
         }
         let typing = self.egui.ctx.egui_wants_keyboard_input();
-        if !typing && self.input.pressed(KeyCode::KeyH) && let Some(photo) = self.photo.as_mut() {
+        if !typing && self.game.keys.pressed(&self.input, "photo_hide") && let Some(photo) = self.photo.as_mut() {
             photo.hide_panel = !photo.hide_panel;
         }
         self.update_camera(dt);
@@ -5752,7 +5788,20 @@ impl State {
         self.hud.theme_pictures = self.theme_applied.pictures.clone();
     }
 
+    /// Where the player is, for what their keys do.
+    fn place(&self) -> Place {
+        match self.screen {
+            Screen::Editor => Place::Editor,
+            Screen::Intro | Screen::Menu | Screen::Space => Place::Menu,
+            Screen::Playing if self.perspective.is_some() => Place::Riding,
+            Screen::Playing if self.photo.is_some() => Place::Photo,
+            Screen::Playing if self.reel.is_some() => Place::Highlights,
+            Screen::Playing => Place::Battle,
+        }
+    }
+
     fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        self.game.keys.place = self.place();
         if self.backdrop_retry.is_some_and(|at| Instant::now() >= at) && self.pending.is_none() {
             self.backdrop_retry = None;
             self.pending = Some(Transition::RestoreMenuBackdrop);
@@ -5770,9 +5819,12 @@ impl State {
         for k in std::mem::take(&mut self.demo_keys) {
             self.input.press(k);
         }
+        self.script_keys();
         // Poll first: otherwise the controller can put battle actions back after the
         // dialog discarded keyboard input. Its separate egui navigation stays available.
         if self.profile_editor.is_some() || self.career_window.is_open() { self.input.ignore(); }
+        // (The options wait for an action's new key: F10 is that then, and quits nothing.)
+        if self.options_open && self.settings_view.capturing() { self.input.claim_presses(); }
         if matches!(self.screen, Screen::Editor | Screen::Space) { self.flush_progress(false); }
         if self.screen == Screen::Editor {
             return self.editor_frame(event_loop);
@@ -6154,7 +6206,8 @@ impl State {
                     self.game.keys.claimed = self.hud.classic_claims();
                     let keyboard_free = input_free && !self.egui.ctx.egui_wants_keyboard_input();
                     let m = self.input.modifiers;
-                    let letters = if keyboard_free && !m.control_key() && !m.alt_key() { self.input.pressed_keys() } else { Vec::new() };
+                    let mut letters = if keyboard_free && !m.control_key() && !m.alt_key() { self.input.pressed_keys() } else { Vec::new() };
+                    letters.retain(|&key| !self.game.keys.chose(key));
                     self.hud.set_classic_keys(letters);
                     if self.benchmark.is_some() || !input_free {
                         self.game.cancel_pointer_gestures();
@@ -6609,7 +6662,7 @@ impl State {
                 },
                 Screen::Playing if photo.is_some() => {
                     if let Some(p) = photo.as_mut() {
-                        p.draw(ui.ctx(), camera, window_px, battle_hours, game.net.is_some());
+                        p.draw(ui.ctx(), camera, window_px, battle_hours, game.net.is_some(), game.keys.config());
                     }
                 }
                 Screen::Playing if perspective.is_some() => {
@@ -7783,7 +7836,7 @@ fn in_game_overlays(
                                 game.stats_open = !game.stats_open;
                             }
                             if ui.add(ActionButton::secondary("BATTLE EVENT HISTORY").size(column, 34.0))
-                                .on_hover_text(ta_ui::i18n::tf("What happened in this battle, and where ({key})", &[("key", &game.keys.text("event_history"))])).clicked() {
+                                .on_hover_text(game.keys.tip(ta_ui::i18n::n("What happened in this battle, and where ({key})"), "event_history")).clicked() {
                                 game.history_open = true;
                             }
                             if b(ui, ActionButton::secondary("PHOTO MODE")) {
@@ -7791,7 +7844,7 @@ fn in_game_overlays(
                                 *in_game_menu = false;
                             }
                             if ui.add(ActionButton::secondary(if game.companion_open { "CLOSE THE COMPANION SCREEN" } else { "COMPANION SCREEN" }).size(column, 34.0))
-                                .on_hover_text(ta_ui::i18n::tf("The map and intel on a second display, or over the battle with one ({key})", &[("key", &game.keys.text("companion"))])).clicked() {
+                                .on_hover_text(game.keys.tip(ta_ui::i18n::n("The map and intel on a second display, or over the battle with one ({key})"), "companion")).clicked() {
                                 game.companion_toggle = true;
                             }
                         });
@@ -7846,7 +7899,9 @@ fn in_game_overlays(
             panel::rule(ui);
             ui.add_space(2.0);
             let back = if game.net.is_some() && !game.paused { ta_ui::i18n::n("BACK TO THE BATTLE") } else { ta_ui::i18n::n("RESUME") };
-            panel::key_hints(ui, &[("Esc", back), (game.keys.text("photo_mode"), ta_ui::i18n::n("PHOTO MODE")), (game.keys.text("screenshot"), ta_ui::i18n::n("SCREENSHOT"))]);
+            let keyed = [("photo_mode", ta_ui::i18n::n("PHOTO MODE")), ("screenshot", ta_ui::i18n::n("SCREENSHOT"))].into_iter().filter(|(action, _)| game.keys.has(action));
+            let hints: Vec<(String, &str)> = std::iter::once(("Esc".to_string(), back)).chain(keyed.map(|(action, what)| (game.keys.text(action), what))).collect();
+            panel::key_hints(ui, &hints.iter().map(|(key, what)| (key.as_str(), *what)).collect::<Vec<_>>());
         });
         if response.exit {
             *in_game_menu = false;
@@ -8304,7 +8359,7 @@ impl State {
         if self.screen == Screen::Playing && self.game.radial.is_some() {
             let nav = std::mem::take(&mut self.pad.nav);
             self.game.radial_nav(&nav);
-            self.pad.keys.retain(|k| !matches!(k, KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4));
+            self.pad.actions.retain(|action| !action.contains("group_"));
             self.pad_focus = false;
             return;
         }
@@ -8317,7 +8372,7 @@ impl State {
             // (Start stays the battle's Escape: the game menu.)
             self.pad.nav.retain(|&n| n != Nav::Menu);
         }
-        self.pad.keys.retain(|k| !matches!(k, KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4));
+        self.pad.actions.retain(|action| !action.contains("group_"));
         if self.pad.cursor.is_some() || self.input.mouse_delta.length_squared() > 4.0 {
             self.pad_focus = false;
         }
@@ -8552,7 +8607,7 @@ impl State {
         let second = !self.exit_after_screenshot && crate::companion::other_display(&self.window, &self.settings.gameplay.companion_display).is_some();
         if capture || second && self.settings.gameplay.companion {
             self.toggle_companion(event_loop);
-        } else if second && !self.settings.gameplay.companion_hint_shown {
+        } else if second && !self.settings.gameplay.companion_hint_shown && self.game.keys.has("companion") {
             self.settings.gameplay.companion_hint_shown = true;
             self.save_settings();
             self.game.message(ta_ui::i18n::tf("{key} opens the companion screen on your second display: the map and intel beside the battle", &[("key", &self.game.keys.text("companion"))]));
@@ -8569,7 +8624,9 @@ impl State {
             self.companion = None;
             self.game.companion_open = self.companion_overlay_open();
             log::info!("companion screen closed: the battle's display is the only one left");
-            self.game.message(ta_ui::i18n::tf("The companion screen's display is gone: {key} shows its page over the battle", &[("key", &self.game.keys.text("companion"))]));
+            if self.game.keys.has("companion") {
+                self.game.message(ta_ui::i18n::tf("The companion screen's display is gone: {key} shows its page over the battle", &[("key", &self.game.keys.text("companion"))]));
+            }
             return None;
         }
         // (Captures: `TA_COMPANION_SHOT=<file>` at `TA_COMPANION_AT=<frame>` saves its picture.)
@@ -8597,7 +8654,7 @@ impl State {
             companion.hud.set_portrait(key, id);
         }
         let battle = self.screen == Screen::Playing;
-        let key = self.game.keys.text("companion").to_string();
+        let key = self.game.keys.text_or("companion", "");
         let display = if battle { String::new() } else { companion.display_label() };
         // (Its HUD a HUD of its own: the theme's pictures behind its plates too, or none, as the
         // main one's are this frame; its palette is the battle's, and its font follows the battle
@@ -8634,7 +8691,7 @@ impl State {
             return;
         }
         companion.snapshot = shot;
-        let key = self.game.keys.text("companion").to_string();
+        let key = self.game.keys.text_or("companion", "");
         let display = companion.display_label();
         let every_battle = self.settings.gameplay.companion;
         let grade = self.menu_look.as_mut().map(|look| &mut look.grade);
@@ -10226,8 +10283,8 @@ impl State {
         self.feed_pad_to_egui(&mut raw);
         self.ui_script();
         raw.events.append(&mut self.demo_ui);
-        let (assets, camera) = (&self.assets, &self.camera);
-        let output = self.egui.ctx.run_ui(raw, |ui| editor.ui(ui, assets, camera));
+        let (assets, camera, keys) = (&self.assets, &self.camera, &self.settings.keys);
+        let output = self.egui.ctx.run_ui(raw, |ui| editor.ui(ui, assets, camera, keys));
         if let Some(sound) = ta_ui::sound::take(&self.egui.ctx) {
             self.audio.play_interface(sound.event());
         }
@@ -11121,26 +11178,11 @@ mod tests {
     }
 }
 
-/// A key by its name (`TA_UI_KEYS`): Escape, Enter, Space, Tab, Home, End, F1-F12, A-Z, 0-9.
-fn key_named(name: &str) -> Option<KeyCode> {
-    let fkeys = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
-    let letters = [KeyCode::KeyA, KeyCode::KeyB, KeyCode::KeyC, KeyCode::KeyD, KeyCode::KeyE, KeyCode::KeyF, KeyCode::KeyG, KeyCode::KeyH, KeyCode::KeyI, KeyCode::KeyJ,
-        KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyM, KeyCode::KeyN, KeyCode::KeyO, KeyCode::KeyP, KeyCode::KeyQ, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyT,
-        KeyCode::KeyU, KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ];
-    let digits = [KeyCode::Digit0, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
-    let lower = name.to_ascii_lowercase();
-    match lower.as_str() {
-        "escape" | "esc" => Some(KeyCode::Escape),
-        "enter" | "return" => Some(KeyCode::Enter),
-        "space" => Some(KeyCode::Space),
-        "tab" => Some(KeyCode::Tab),
-        "home" => Some(KeyCode::Home),
-        "end" => Some(KeyCode::End),
-        _ if lower.len() > 1 && lower.starts_with('f') => lower[1..].parse::<usize>().ok().and_then(|n| fkeys.get(n.checked_sub(1)?).copied()),
-        _ if lower.len() == 1 => {
-            let c = lower.as_bytes()[0];
-            if c.is_ascii_lowercase() { letters.get((c - b'a') as usize).copied() } else if c.is_ascii_digit() { digits.get((c - b'0') as usize).copied() } else { None }
-        }
-        _ => None,
+/// A scripted key's or button's name without its edge: `+left` pressed, `-left` let go of, `left` both.
+fn script_edge(name: &str) -> (Option<bool>, &str) {
+    match name.as_bytes().first() {
+        Some(b'+') => (Some(true), &name[1..]),
+        Some(b'-') => (Some(false), &name[1..]),
+        _ => (None, name),
     }
 }

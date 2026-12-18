@@ -369,8 +369,9 @@ over the battle; watching a replay, it becomes a caster's console.
   whole battle, your control groups, factories and allies (SHARE, GIVE), and the battle's events
   with LOOK. An alarm sounds when your Commander is under attack or a nuke is launched, and a larger
   screen shows more rather than the same larger.
-- Rebindable keys, left- or right-button orders, gamepads (the Steam Deck's too), colour-blind
-  colours, interface scaling and reduced motion ([accessibility guide](docs/ACCESSIBILITY.md)).
+- Rebindable keys, with Ctrl, Alt and Shift, and mouse buttons too (those that turn and move the view
+  among them), left- or right-button orders, gamepads (the Steam Deck's too), colour-blind colours,
+  interface scaling and reduced motion ([accessibility guide](docs/ACCESSIBILITY.md)).
 
 </details>
 

@@ -2877,10 +2877,10 @@ where the units go (`hud/domain.rs`, below).
   units, the pointer still for `radial::HOLD` (0.32 s) opens it in every case (`hold_opens`; Ctrl
   and any movement leave the formation line and the camera's orbit alone). The player can keep
   the menu to the hold (`gameplay.radial_opens = "Hold"`, RADIAL MENU OPENS WITH in Controls):
-  then a right-click always does what the button did before. A middle click on one of our units
-  (the button let go where it went down; a middle-drag pans) opens it either way, and a middle
-  click on the open menu is the right button's in a menu not held open (back, a queued unit
-  fewer). Watching (spectators, replays) any unit in sight has one: see through its eyes, follow
+  then a right-click always does what the button did before. Its own key (`radial_menu`, a
+  middle click unless the player gives it another) opens it either way, and closes it again; a
+  middle click on the open menu is the right button's in a menu not held open (back, a queued
+  unit fewer). Watching (spectators, replays) any unit in sight has one: see through its eyes, follow
   it, read about it. A pad's B is the right button, so a tap or a hold does the same. The tips
   and the F1 reference say what the setting does (`tips::When`, `controls::radial_rows`).
   **Settings files**: the menu has been on by default since it came, so a file without
@@ -2892,11 +2892,21 @@ where the units go (`hud/domain.rs`, below).
   guard, help a factory's production), which the click executes and the cursor reads, so
   the two cannot disagree. `--demo assist` (`TA_ASSIST_LEFT=1`) puts the Commander over a
   lab at work, with a constructor guarding it, and prints the cursor and the orders.
-* **Scrolling**: the arrow keys, and the screen's edges (`gameplay.edge_scroll`: the
-  cursor within 3 px of one, the window focused and the cursor in it; never in captures),
-  at the scroll speed setting. On macOS over the battlefield, two-finger scrolling pans
-  like a middle drag. winit supplies physical pixels, including momentum and the system's
-  scroll direction. A pinch zooms about the pointer. Command-scroll keeps wheel zoom on
+* **Turning the view**: `turn_view` (a right-drag) with the mouse, `turn_left` and `turn_right`
+  (Ctrl and the arrows) and `tilt_up` and `tilt_down` by keys, Ctrl with the scroll keys or Alt
+  with `drag_view` as well unless a binding of the player's has that chord (`App::update_camera`).
+  A drag on a mouse button begins a click's few pixels from where that went down
+  (`Input::dragged`), so a click never turns it a little; on a key it is the mouse moved with the
+  key held. The right button gives orders at its click: while it turns or moves the view a drag
+  of it gives none, and once that is on something else it gives them however far the pointer
+  went (`Bindings::view_drags_with`). A button goes by the modifiers it went down with
+  (`Input::down_modifiers`): Ctrl pressed or let go of while it is held makes no drag of a click,
+  nor a click of a drag. The classic camera never turns.
+* **Scrolling**: the scroll keys (the arrows), `drag_view` (a middle-drag), and the screen's
+  edges (`gameplay.edge_scroll`: the cursor within 3 px of one, the window focused and the cursor
+  in it; never in captures), at the scroll speed setting. On macOS over the battlefield, two-finger
+  scrolling pans like a middle drag. winit supplies physical pixels, including momentum and the
+  system's scroll direction. A pinch zooms about the pointer. Command-scroll keeps wheel zoom on
   devices that send precise scroll events but cannot pinch (a Magic Mouse). A mouse whose driver
   smooths its wheel sends precise events too, but none that begins or ends a gesture, as macOS
   marks a touch surface's (and their momentum's): it zooms as any wheel (`Input::camera_gesture`).
@@ -2906,10 +2916,36 @@ where the units go (`hud/domain.rs`, below).
   map, and its eye above the ground: where the ground would reach it the eye rises, looking
   down a little more, just enough (`Camera::lift`, the player's pitch kept), and eases back
   down as the ground falls away.
-* **Input**: order, selection and game keys are rebindable (`ta_config::Keys::ACTIONS`,
-  stored as `[keys]` in config.toml, edited in the options and the launcher; parsed by
-  `keys.rs`; the F1 reference shows them as bound, and CHANGE KEYS opens the options at
-  Controls). Defaults: context right-click (attack, repair, guard,
+* **Input**: nearly every key is the player's to change, and so are the mouse buttons but for the
+  click that selects and the one that gives orders (`gameplay.order_button`). `ta_config::keys`
+  has the actions by kind with what each begins with (`Keys::GROUPS`) and how a binding is
+  written (`Chord`: "Ctrl+Alt+Shift+Key", a key by egui's name where a US keyboard has it,
+  `MouseMiddle`, `Mouse4`...); the ones changed are kept under `[keys.bindings]` in config.toml,
+  "" for no key. The options and the launcher edit them (`ta_ui::settings`). **The wait for a new
+  key** is `ta_ui::keys::Capture`: to egui each modifier is a key of its own, pressed before the
+  one it goes with, so the wait goes on past them; and egui-winit keeps the presses the clipboard
+  answers (Ctrl+C, X and V, Shift+Insert...) to itself, telling the copy, cut or paste instead,
+  so those are known by their key coming up, with the modifiers held at that (a paste with no
+  text to paste is not told: then those held as the key comes up, or let go of a moment before).
+  The right button is taken only where it can be shared (`Keys::takes_right_button`), and the
+  game sees none of the wait's keys (`Input::claim_presses`). **In the battle** `keys.rs` has them
+  as `Bindings`: an action is asked for with Ctrl and Alt just as its binding has them
+  (`pressed`), a key held to scroll or drive whatever else is held (`key_held`), and of two on one
+  key the one that asks for more modifiers goes first, where both are listened for
+  (`Bound::over`: the app says where the player is each frame, `Bindings::place`, a battle, a
+  unit's eyes, photo mode, the highlights, the map editor or the menu, and `Keys::listened_for`
+  what is listened for there). On a button that also drags the view the other action is done at
+  its click, where the button went down as a drag would (`Bound::drags`). With the classic
+  interface a key the player chose goes before its page's own shortcuts (`Bindings::chose`). The
+  numeric keypad's keys are the main ones' (`input::main_key`): egui cannot tell them apart.
+  **What the game says of its keys** has `{action}` where the key goes and is filled in with the
+  player's (`keys::fill`, `tip`, `parts`; `ta_ui::keys::fill` in the settings), without the words
+  that name a key where there is none: the F1 reference (whose CHANGE KEYS opens the options at
+  Controls), the tips, the cockpit, photo mode, and the tutorial, whose spoken lines are those of
+  the default keys (another key, and the line is read, not said; `tutorial::REBOUND`). Not the
+  player's to change: Escape, the mouse wheel, what Shift, Ctrl and Alt make of a click, the
+  keyboard pointer's keys, the map editor's tools and a gamepad's buttons.
+  Defaults: context right-click (attack, repair, guard,
   load, reclaim, move; aircraft on a repair pad land there). TA's own orders on TA's own keys
   (its GUI files' quick keys): M move, A attack, P patrol, G guard, S stop, D D-gun, C capture,
   R repair, L load, U unload, E reclaim, K cloak, F fire orders, V move orders, X on and off;
@@ -3366,11 +3402,12 @@ where the units go (`hud/domain.rs`, below).
   the order buttons): a view from inside a unit. The unit goes on with its orders and nothing is
   sent to the simulation, so the view is the player's alone, in multiplayer, replays and
   spectating alike, unless the player takes control of one of their own ground units, hovercraft
-  or ships (E; a pad's Y): its input then goes to the battle as `Command::DirectControl`, as it
-  changes and once a second besides, until E again or leaving lets it go (`sim/possession.rs`: the
-  battle lets go of one it hears nothing from for 90 ticks). It goes where the player looks
-  (`perspective::drive`): W, A, S and D (a pad's left stick, its throttle as far as it is pushed)
-  give a way, turned by the look, and the battle steers the hull to that course at its turn rate
+  or ships (`ride_control`, E; a pad's Y): its input then goes to the battle as
+  `Command::DirectControl`, as it changes and once a second besides, until E again or leaving lets
+  it go (`sim/possession.rs`: the battle lets go of one it hears nothing from for 90 ticks). It
+  goes where the player looks (`perspective::drive`): `ride_forward` and its like, W, A, S and D
+  unless the player changes them (a pad's left stick, its throttle as far as it is pushed), give a
+  way, turned by the look, and the battle steers the hull to that course at its turn rate
   and no further (`DirectInput::course`; off its course it slows, by the angle's cosine, and from
   a right angle off turns on the spot; S and its diagonals go astern, the hull facing back up the
   way); a walker, or a unit whose gun cannot turn, comes round to the look standing too. The

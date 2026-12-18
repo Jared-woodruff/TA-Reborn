@@ -1108,7 +1108,6 @@ impl ClassicHud {
         wide.sort_by(|a, b| b.min.y.total_cmp(&a.min.y));
         small.dedup_by(|a, b| a.intersects(b.shrink(1.0)));
         wide.dedup_by(|a, b| a.intersects(b.shrink(1.0)));
-        let key = |game: &Game, action: &str| game.keys.text(action).to_string();
         let teleport = (CommandMode::Teleport, &[n("TELEPORT"), n("WARP")][..], n("Teleport: go to a place in an instant, once its charge is paid"), "teleport");
         // (Teleporting first: a commander that can teleport has one order place free on its page,
         // FIGHT going by its key there; where none is free, in a state place left once the rest
@@ -1138,7 +1137,7 @@ impl ClassicHud {
             self.anchors.order("upgrade", resp.rect);
             if resp.hovered() {
                 // (TA's bar holds a line: what it upgrades into and what that costs.)
-                let tip = crate::orders::upgrade_tip(game, &key(game, "upgrade")).lines().take(2).collect::<Vec<_>>().join("  ·  ");
+                let tip = crate::orders::upgrade_tip(game).lines().take(2).collect::<Vec<_>>().join("  ·  ");
                 self.tip = Some(Tip::Text(n("UPGRADE").into(), tip));
             }
             if resp.clicked() {
@@ -1212,7 +1211,7 @@ impl ClassicHud {
         };
         if let Some(resp) = resp {
             if resp.hovered() {
-                self.tip = Some(Tip::Text(n("SELF-DESTRUCT").into(), format!("{} ({})", t("Blow up after a five-second countdown; again to cancel"), key(game, "self_destruct"))));
+                self.tip = Some(Tip::Text(n("SELF-DESTRUCT").into(), game.keys.with_key(t("Blow up after a five-second countdown; again to cancel"), "self_destruct")));
             }
             if resp.clicked() {
                 game.self_destruct_selection();
@@ -1230,7 +1229,7 @@ impl ClassicHud {
         let resp = self.plate_button(ui, env, r, ui.id().with(("extra", mode.label())), labels, on, true);
         self.anchors.order(action, resp.rect);
         if resp.hovered() {
-            self.tip = Some(Tip::Text(ta_ui::i18n::upper(t(mode.label_for(game))), format!("{} ({})", t(what), game.keys.text(action))));
+            self.tip = Some(Tip::Text(ta_ui::i18n::upper(t(mode.label_for(game))), game.keys.with_key(t(what), action)));
         }
         if resp.clicked() {
             game.set_command_mode(if on { None } else { Some(mode) });
@@ -1267,7 +1266,7 @@ impl ClassicHud {
                 (1, "ALLIES") => {
                     let resp = self.plate_button(ui, env, rect, id, &[g.text.as_str(), n("Allies")], self.allies, true);
                     if resp.hovered() {
-                        self.tip = Some(Tip::Text(n("ALLIES").into(), tf("Every player at a glance (or hold {key})", &[("key", &game.keys.text("players"))])));
+                        self.tip = Some(Tip::Text(n("ALLIES").into(), game.keys.tip(n("Every player at a glance (or hold {key})"), "players")));
                     }
                     if resp.clicked() || self.key_hit(g.quickkey) {
                         self.allies = !self.allies;
@@ -1385,7 +1384,7 @@ impl ClassicHud {
                 let resp = ui.interact(r, ui.id().with(("idle", click)), Sense::click());
                 if resp.hovered() {
                     let (what, key) = if click == 1 { (n("Select the next factory with nothing to build ({key})"), "idle_factory") } else { (n("Select the next idle constructor ({key})"), "idle_builder") };
-                    self.tip = Some(Tip::Text(ta_ui::i18n::upper(&label), tf(what, &[("key", &game.keys.text(key))])));
+                    self.tip = Some(Tip::Text(ta_ui::i18n::upper(&label), game.keys.tip(what, key)));
                 }
                 if resp.clicked() {
                     if click == 1 {
@@ -1591,7 +1590,6 @@ fn shield_color(palette: &ta_formats::image::Palette) -> u8 {
 
 /// What the bottom bar says about a gadget.
 fn action_tip(action: Action, game: &Game, menu: Option<MenuAt>) -> Tip {
-    let key = |a: &str| game.keys.text(a).to_string();
     let (name, what) = match action {
         Action::OrdersTab => (n("ORDERS").into(), n("The selected units' orders and states").into()),
         Action::BuildTab => (n("BUILD").into(), n("What the selected unit can build").into()),
@@ -1599,7 +1597,7 @@ fn action_tip(action: Action, game: &Game, menu: Option<MenuAt>) -> Tip {
             let what = menu.map_or_else(|| t("More of the build menu").to_string(), |m| tf("More of the build menu (page {page} of {pages})", &[("page", &(m.page + 1)), ("pages", &m.pages)]));
             ((if action == Action::Prev { n("PREVIOUS PAGE") } else { n("NEXT PAGE") }).to_string(), what)
         }
-        Action::Stop => (n("STOP").into(), format!("{} ({})", t("Drop every order"), key("stop"))),
+        Action::Stop => (n("STOP").into(), game.keys.with_key(t("Drop every order"), "stop")),
         Action::Mode(m) => {
             let (what, action) = match m {
                 CommandMode::Move if game.order_button == ta_config::OrderButton::Left => (n("Click where to go (a click on the ground does it too)"), "move"),
@@ -1619,13 +1617,12 @@ fn action_tip(action: Action, game: &Game, menu: Option<MenuAt>) -> Tip {
                 CommandMode::RemoteView => (n("Click the place to view from afar"), "remote_view"),
                 CommandMode::Teleport => (n("Click the place to teleport to"), "teleport"),
             };
-            let what = if action.is_empty() { t(what).to_string() } else { format!("{} ({})", t(what), key(action)) };
-            (ta_ui::i18n::upper(t(m.label_for(game))), what)
+            (ta_ui::i18n::upper(t(m.label_for(game))), game.keys.with_key(t(what), action))
         }
         Action::Fire => (n("FIRE ORDERS").into(), n("Hold fire, return fire, fire at will (right-click steps back)").into()),
         Action::Movement => (n("MOVE ORDERS").into(), n("Hold position, maneuver, roam (right-click steps back)").into()),
         Action::OnOff => (n("ON / OFF").into(), n("Switch the selected units on or off").into()),
-        Action::Cloak => (n("CLOAK").into(), format!("{} ({})", t("Cloak or decloak; cloaking costs energy"), key("cloak"))),
+        Action::Cloak => (n("CLOAK").into(), game.keys.with_key(t("Cloak or decloak; cloaking costs energy"), "cloak")),
     };
     Tip::Text(name, what)
 }

@@ -6,7 +6,8 @@
 //! anyone's). The cockpit round the view is drawn by `perspective_hud` (with the Minimalist
 //! First-Person View, only a sight, the unit's health and a radar).
 //!
-//! In one of their own ground units, hovercraft or ships the player may take control (E): it goes
+//! In one of their own ground units, hovercraft or ships the player may take control (E, as the
+//! keys are to begin with: the settings' RIDING IN A UNIT): it goes
 //! where they look, W along the look, A and D to either side of it, S back from it still facing
 //! it, the unit coming round to its course at its own turn rate (a walker, and a unit whose gun
 //! cannot turn, faces where they look standing too); the mouse aims its guns, which come round
@@ -746,10 +747,11 @@ impl Perspective {
             self.blend = (self.blend + dt / ENTER_TIME).min(1.0);
         }
         if alive && !self.leaving {
-            self.look(input, dt, now);
-            // E (a pad's Y): take control of the unit, or let it go; in one that may not be
-            // driven (an ally's, an aircraft, a building, a replay), said so.
-            if input.pressed(winit::keyboard::KeyCode::KeyE) || input.pad_struck(gilrs::Button::North) {
+            self.look(input, &game.keys, dt, now);
+            // E, or the player's own key for it (a pad's Y): take control of the unit, or let it
+            // go; in one that may not be driven (an ally's, an aircraft, a building, a replay),
+            // said so.
+            if game.keys.key_pressed(input, "ride_control") || input.pad_struck(gilrs::Button::North) {
                 if self.may_control(game) {
                     self.want_control = !self.want_control;
                     self.keys_again = Some(now);
@@ -951,19 +953,18 @@ impl Perspective {
     /// as the mouse goes (at the LOOK SENSITIVITY setting's pace, up and down the other way round
     /// with INVERT LOOK), driving too: the guns come round to it at their own pace, the sight's
     /// ring showing where they point meanwhile.
-    fn look(&mut self, input: &Input, dt: f32, now: f64) {
-        use winit::keyboard::KeyCode as K;
-        if input.pressed(K::KeyV) || input.pad_struck(gilrs::Button::West) {
+    fn look(&mut self, input: &Input, keys: &crate::keys::Bindings, dt: f32, now: f64) {
+        if keys.key_pressed(input, "ride_behind") || input.pad_struck(gilrs::Button::West) {
             self.chase = !self.chase;
         }
-        if input.pressed(K::KeyN) || input.pad_struck(gilrs::Button::LeftTrigger) {
+        if keys.key_pressed(input, "ride_night") || input.pad_struck(gilrs::Button::LeftTrigger) {
             self.night_vision = !self.night_vision;
             let text = if self.night_vision { ta_ui::i18n::n("NIGHT SIGHT ON") } else { ta_ui::i18n::n("NIGHT SIGHT OFF") };
             self.hud.say(ta_ui::i18n::t(text), now, false);
         }
         let steps = wheel_steps(&mut self.wheel, input.wheel);
-        let zoom_in = steps > 0 || input.pressed(K::KeyZ) && !input.modifiers.shift_key();
-        let zoom_out = steps < 0 || input.pressed(K::KeyZ) && input.modifiers.shift_key();
+        let zoom_in = steps > 0 || keys.key_pressed(input, "ride_zoom_in");
+        let zoom_out = steps < 0 || keys.key_pressed(input, "ride_zoom_out");
         if zoom_in {
             self.zoom = (self.zoom + 1).min(ZOOMS.len() - 1);
         } else if zoom_out {
@@ -1046,20 +1047,20 @@ impl Perspective {
             self.release_control(game);
             return;
         }
-        self.fire_pending |= input.buttons_pressed.contains(&crate::input::MouseButtonId::Left) || input.pad_struck(gilrs::Button::RightTrigger);
+        self.fire_pending |= game.keys.key_pressed(input, "ride_fire") || input.pad_struck(gilrs::Button::RightTrigger);
         let tick = game.sim.tick;
         if self.sent.is_some_and(|(_, at)| at == tick) {
             return;
         }
-        use winit::keyboard::KeyCode as K;
         let angle = |radians: f32| ((radians * 65536.0 / std::f32::consts::TAU).round() as i64 + 32768).rem_euclid(65536) as i32 - 32768;
         let capture = capture_control();
         // The way pushed (right, ahead): the keys (and the captures' words), else a pad's left
         // stick, part way, its sweep round the side of the view given slack.
         let key = |plus: bool, minus: bool| (plus as i8 - minus as i8) as f32;
+        let held = |action| game.keys.key_held(input, action);
         let keys = Vec2::new(
-            key(input.held(K::KeyD) || capture.right, input.held(K::KeyA) || capture.left),
-            key(input.held(K::KeyW) || capture.drive, input.held(K::KeyS) || capture.back),
+            key(held("ride_right") || capture.right, held("ride_left") || capture.left),
+            key(held("ride_forward") || capture.drive, held("ride_back") || capture.back),
         );
         let (way, slack) = if keys != Vec2::ZERO { (keys, 0.0) } else { (Vec2::new(input.pad_pan.x, -input.pad_pan.y), ASTERN_SLACK) };
         let faces_look = self.faces_look(game);
@@ -1071,7 +1072,7 @@ impl Perspective {
             course: d.course.map(angle),
             heading: angle(self.look_yaw),
             pitch: angle(self.look_pitch).clamp(-16384, 16384),
-            fire: capture.fire || self.fire_pending || input.buttons_held.contains(&crate::input::MouseButtonId::Left) || input.pad_right_bumper(),
+            fire: capture.fire || self.fire_pending || game.keys.key_held(input, "ride_fire") || input.pad_right_bumper(),
         };
         if !send_input(self.sent, command, tick) {
             return;

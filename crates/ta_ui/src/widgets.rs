@@ -627,6 +627,8 @@ pub enum Glyph {
     Repeat,
     /// A loudspeaker (a volume).
     Speaker,
+    /// An arrow going back round (to what something was before it was changed).
+    Undo,
 }
 
 /// A small square gunmetal button with a painted glyph.
@@ -644,7 +646,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         Glyph::Close => t("Close"), Glyph::Previous => t("Previous"), Glyph::Next => t("Next"),
         Glyph::Play => t("Play"), Glyph::Stop => t("Stop"), Glyph::Search => t("Search"),
         Glyph::Trash => t("Remove"), Glyph::Folder => t("Open folder"), Glyph::Top => t("Move to the top"), Glyph::Bottom => t("Move to the bottom"),
-        Glyph::Shuffle => t("Shuffle"), Glyph::Repeat => t("Repeat"), Glyph::Speaker => t("Volume"),
+        Glyph::Shuffle => t("Shuffle"), Glyph::Repeat => t("Repeat"), Glyph::Speaker => t("Volume"), Glyph::Undo => t("Undo"),
     };
     // (Off, it takes the keyboard's focus all the same where hints follow it: in a disabled `ui`
     // by its stand-in.)
@@ -677,6 +679,24 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         focus_ring(ui, &focus, rect);
     }
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
+}
+
+/// A glyph to click with no button round it, `size` a side: faint until the pointer or the focus
+/// is on it, for marks repeated down a list. `label` says what it does (its hint too).
+pub fn mark_button(ui: &mut Ui, glyph: Glyph, size: f32, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, CONTROL_HEIGHT), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    reveal_focus(ui, &response);
+    if response.clicked() {
+        crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
+    }
+    if ui.is_rect_visible(rect) {
+        let colour = if response.hovered() || response.has_focus() { AMBER_BRIGHT } else { STEEL_DIM };
+        paint_glyph(ui.painter(), glyph, rect.center() + vec2(1.0, 1.0), 0.9, Color32::from_black_alpha(190));
+        paint_glyph(ui.painter(), glyph, rect.center(), 0.9, colour);
+        focus_ring(ui, &response, rect.shrink(3.0));
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(label)
 }
 
 /// A button's glyph on its own, centred on `c` (`scale` 1 for a 26-point button's).
@@ -745,6 +765,15 @@ pub fn paint_glyph(painter: &Painter, glyph: Glyph, c: Pos2, scale: f32, color: 
             painter.add(triangle([p(2.5, -6.0), p(6.0, -3.5), p(2.5, -1.0)]));
             painter.add(Shape::line(vec![p(5.5, -1.5), p(5.5, 3.5), p(-3.0, 3.5)], s));
             painter.add(triangle([p(-2.5, 1.0), p(-6.0, 3.5), p(-2.5, 6.0)]));
+        }
+        Glyph::Undo => {
+            // Round from the lower left by the right to the upper left, its head there.
+            let arc: Vec<Pos2> = (0..=20).map(|i| {
+                let a = std::f32::consts::PI * (0.8 - 1.5 * i as f32 / 20.0);
+                p(0.4 + 4.6 * a.cos(), 0.6 + 4.6 * a.sin())
+            }).collect();
+            painter.add(Shape::line(arc, Stroke::new(1.6 * scale, color)));
+            painter.add(triangle([p(-5.8, -3.2), p(-1.2, -6.6), p(-0.8, -0.6)]));
         }
         Glyph::Speaker => {
             // Its box and cone, and two waves of sound.
@@ -1094,41 +1123,66 @@ pub fn value_slider(ui: &mut Ui, slider: egui::Slider<'_>, value_box: f32) -> Re
     .inner
 }
 
-/// A key binding ("Ctrl+F") as the keys it takes, [CTRL] + [F], in a dark slot `width` wide
-/// (wider for a long one), lit under the pointer; "PRESS A KEY…" in brass while it waits for
-/// one.
-pub fn key_binding(ui: &mut Ui, binding: &str, capturing: bool, width: f32) -> Response {
+/// A key binding ("Ctrl+F", "MouseMiddle", "" for none) as the keys it takes, [CTRL] + [F], in a
+/// dark slot `width` wide, lit under the pointer: wider for a long one, and once that would be
+/// over `most`, its keys closer and lettered smaller. While it waits for a new one (`waiting`: the
+/// modifiers held so far, "Ctrl+Shift"), "PRESS A KEY…" in brass, or those modifiers' keys and
+/// the gap the key they go with will fill.
+pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32, most: f32) -> Response {
     const CAP: f32 = 22.0;
-    const PLUS: f32 = 6.0;
-    let keys: Vec<Arc<Galley>> = binding.split('+').map(str::trim).filter(|k| !k.is_empty()).map(|k| galley(ui, RichText::new(k.to_uppercase()).font(strong(12.0)))).collect();
-    let plus = galley(ui, RichText::new("+").font(strong(11.0)));
-    let caps: Vec<f32> = keys.iter().map(|k| (k.size().x + 12.0).max(CAP)).collect();
-    let row = caps.iter().sum::<f32>() + (caps.len().saturating_sub(1)) as f32 * (plus.size().x + 2.0 * PLUS);
+    // The lettering's size, the room beside it on its key and the room beside a plus, the largest
+    // that fits first.
+    const SIZES: [[f32; 3]; 5] = [[12.0, 6.0, 6.0], [12.0, 4.0, 3.0], [11.0, 3.5, 2.0], [10.0, 3.0, 1.0], [9.0, 2.0, 1.0]];
+    let named = crate::keys::shown(binding);
+    let shown = match waiting {
+        Some("") => String::new(),
+        Some(held) => format!("{held}+…"),
+        None if binding.is_empty() => String::new(),
+        None => named.clone(),
+    };
+    let laid_out = |[size, side, gap]: [f32; 3]| {
+        let lettering = |text: &str, size| galley(ui, RichText::new(text).font(strong(size)));
+        let keys: Vec<Arc<Galley>> = shown.split('+').map(str::trim).filter(|k| !k.is_empty()).map(|k| lettering(&crate::i18n::upper(k), size)).collect();
+        let plus = lettering("+", size - 1.0);
+        let caps: Vec<f32> = keys.iter().map(|k| (k.size().x + 2.0 * side).max(CAP)).collect();
+        let row = caps.iter().sum::<f32>() + caps.len().saturating_sub(1) as f32 * (plus.size().x + 2.0 * gap);
+        (keys, caps, plus, gap, row)
+    };
+    let [larger @ .., least] = SIZES;
+    let (keys, caps, plus, gap, row) = larger.into_iter().map(laid_out).find(|(.., row)| row + 12.0 <= most).unwrap_or_else(|| laid_out(least));
     let (rect, response) = ui.allocate_exact_size(vec2(width.max(row + 12.0), CONTROL_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), binding));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &named));
     reveal_focus(ui, &response);
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
     }
     if ui.is_rect_visible(rect) {
-        let hot = if capturing || response.hovered() { 1.0 } else { 0.0 };
+        let hot = if waiting.is_some() || response.hovered() { 1.0 } else { 0.0 };
         let painter = ui.painter();
         painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, hot, false));
-        if capturing {
-            let pulse = 0.65 + 0.35 * (ui.input(|i| i.time) as f32 * 4.0).sin().abs();
-            let text = galley(ui, RichText::new(t("PRESS A KEY…")).font(strong(12.0)));
-            painter.galley(rect.center() - text.size() / 2.0, text, AMBER_BRIGHT.gamma_multiply(pulse));
+        let pulse = 0.65 + 0.35 * (ui.input(|i| i.time) as f32 * 4.0).sin().abs();
+        if waiting.is_some() {
             ui.ctx().request_repaint();
+        }
+        if keys.is_empty() {
+            let (words, colour) = if waiting.is_some() { (t("PRESS A KEY…").to_string(), AMBER_BRIGHT.gamma_multiply(pulse)) } else { (crate::i18n::upper(&named), STEEL_DIM) };
+            let text = galley(ui, RichText::new(words).font(strong(12.0)));
+            painter.galley(rect.center() - text.size() / 2.0, text, colour);
         } else {
+            let last = keys.len() - 1;
             let mut x = rect.center().x - row / 2.0;
             for (i, (key, w)) in keys.into_iter().zip(caps).enumerate() {
                 if i > 0 {
-                    painter.galley(pos2(x + PLUS, rect.center().y - plus.size().y / 2.0), plus.clone(), STEEL_DIM);
-                    x += plus.size().x + 2.0 * PLUS;
+                    painter.galley(pos2(x + gap, rect.center().y - plus.size().y / 2.0), plus.clone(), STEEL_DIM);
+                    x += plus.size().x + 2.0 * gap;
                 }
                 let cap = Rect::from_min_size(pos2(x, rect.center().y - CAP / 2.0), vec2(w, CAP));
-                painter.add(metal::slab(ui.ctx(), cap, Slab::Steel, hot, false));
-                metal::slab_text(painter, cap.center(), key, true, Slab::Steel.text(hot), false);
+                if waiting.is_some() && i == last {
+                    painter.galley(cap.center() - key.size() / 2.0, key, AMBER_BRIGHT.gamma_multiply(pulse));
+                } else {
+                    painter.add(metal::slab(ui.ctx(), cap, Slab::Steel, hot, false));
+                    metal::slab_text(painter, cap.center(), key, true, Slab::Steel.text(hot), false);
+                }
                 x += w;
             }
         }
@@ -1754,6 +1808,38 @@ mod tests {
                 assert_eq!(lamps > 0, selected && !narrow, "narrow {narrow}, selected {selected}: {lamps} circles");
             }
         }
+    }
+
+    /// A chord's keys keep to the room they have, closer and smaller where they must (its marks
+    /// beside it would go off the panel), and are no smaller than they need to be.
+    #[test]
+    fn a_long_chord_keeps_to_its_room() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let drawn = |binding: &str, waiting: Option<&str>, most: f32| {
+            let mut width = 0.0;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| width = key_binding(ui, binding, waiting, most.min(190.0), most).rect.width());
+            out.textures_delta.clear();
+            let mut heights: Vec<f32> = Vec::new();
+            fn collect(shape: &Shape, out: &mut Vec<f32>) {
+                match shape {
+                    Shape::Text(text) if text.galley.text() != "+" => out.push(text.galley.size().y),
+                    Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                    _ => {}
+                }
+            }
+            out.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut heights));
+            (width, heights.into_iter().fold(0.0, f32::max))
+        };
+        let (width, full) = drawn("F", None, 196.0);
+        assert_eq!(width, 190.0);
+        for (binding, waiting) in [("Ctrl+Alt+Shift+MouseMiddle", None), ("Ctrl+Alt+Shift+PageDown", None), ("F", Some("Ctrl+Alt+Shift"))] {
+            let (width, height) = drawn(binding, waiting, 400.0);
+            assert!(width <= 400.0 && height == full, "{binding} as large as any: {width}, {height}");
+            let (width, height) = drawn(binding, waiting, 196.0);
+            assert!(width <= 196.0 && height > 0.6 * full, "{binding} in a narrow column: {width}, {height} of {full}");
+        }
+        assert!(drawn("Ctrl+Alt+Shift+MouseMiddle", None, 196.0).1 < full);
     }
 
     /// The space between spaced letters stays as they shrink, so such a label comes out wider than

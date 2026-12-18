@@ -28,7 +28,7 @@ pub struct PadFrame {
     /// The left and right buttons: pressed (true) or released (false) this frame.
     pub left: Option<bool>,
     pub right: Option<bool>,
-    /// Keys struck this frame (the menu key, control groups).
+    /// Keys struck this frame (the menu key).
     pub keys: Vec<KeyCode>,
     /// Rebindable actions struck this frame, by name.
     pub actions: Vec<&'static str>,
@@ -204,10 +204,11 @@ impl Gamepad {
                 Button::LeftThumb => f.actions.push("follow"),
                 Button::RightThumb => f.actions.push("select_type"),
                 Button::Start => f.keys.push(KeyCode::Escape),
-                Button::DPadUp => f.keys.push(KeyCode::Digit1),
-                Button::DPadRight => f.keys.push(KeyCode::Digit2),
-                Button::DPadDown => f.keys.push(KeyCode::Digit3),
-                Button::DPadLeft => f.keys.push(KeyCode::Digit4),
+                // The first control groups, whatever their keys (RB held: made, as with Ctrl).
+                Button::DPadUp => f.actions.push(if f.ctrl { "make_group_1" } else { "group_1" }),
+                Button::DPadRight => f.actions.push(if f.ctrl { "make_group_2" } else { "group_2" }),
+                Button::DPadDown => f.actions.push(if f.ctrl { "make_group_3" } else { "group_3" }),
+                Button::DPadLeft => f.actions.push(if f.ctrl { "make_group_4" } else { "group_4" }),
                 _ => {}
             }
             f.nav.extend(nav_of(*b));

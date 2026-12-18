@@ -3,7 +3,7 @@
 //! the battle, stays a few seconds, goes pale when the pointer comes near, can be put away, and
 //! tips can be turned off for good (`ta_config::Gameplay::start_tips`).
 
-use ta_config::{Gameplay, OrderButton, RadialOpens};
+use ta_config::{Gameplay, Keys, OrderButton, RadialOpens};
 use ta_ui::i18n::{n, t};
 
 use crate::hint::{self, Plate, Pressed};
@@ -38,14 +38,14 @@ const SETTING_TIPS: &[(When, &str)] = &[
     (When::RightOrders, n("Used to TA's original controls? Options, Controls: give orders with the left button.")),
     (When::LeftOrders, n("A right-click clears the selection or cancels the order you were about to give.")),
     (When::RadialClick, n("Right-click one of your units for a ring of its orders; hold the button and flick towards a choice. A controller's B does the same.")),
-    (When::RadialHold, n("Hold the right button on one of your units, or middle-click it, for a ring of its orders; flick towards a choice and let go.")),
+    (When::RadialHold, n("Hold the right button on one of your units for a ring of its orders ({radial_menu} opens it too); flick towards a choice and let go.")),
 ];
 
 const TIPS: &[&str] = &[
     n("Metal extractors must sit on metal: {overlay_metal} shows the metal map, and {area_mex} puts an extractor on every metal spot you circle."),
     n("Your Commander's D-gun ({dgun}) destroys almost anything it touches, including your own units in its path."),
     n("{perspective} climbs into the selected unit, or an ally's under the pointer, to see the battle through its eyes as it goes on with its orders. Escape climbs back out."),
-    n("Riding in one of your own ground units, hovercraft or ships ({perspective}), E takes the controls: W, A, S and D drive it, the mouse aims, a click fires."),
+    n("Riding in one of your own ground units, hovercraft or ships ({perspective}), {ride_control} takes the controls: {ride_forward}, {ride_left}, {ride_back} and {ride_right} drive it and the mouse aims."),
     n("Keep your metal and energy incomes above what you spend: building slows down for everything when a store runs dry."),
     n("Right-clicking a factory's queued unit removes it; clicking it builds it next."),
     n("Fight ({fight}) is attack-move: units stop to fight whatever they meet on the way."),
@@ -54,7 +54,7 @@ const TIPS: &[&str] = &[
     n("Patrol ({patrol}) with constructors makes them repair, assist and reclaim along the route by themselves."),
     n("Put a constructor on duty ({duty}) and it works by itself: the economy, repairs, reclaiming or defence. Any order you give takes it back."),
     n("Drag with Reclaim ({reclaim}) to turn every wreck, rock and tree in a circle into metal and energy."),
-    n("Ctrl+1 to Ctrl+9 make control groups; tap the number twice to look at the group."),
+    n("{make_groups} make control groups, and {groups} select them; pressed twice, they look at the group."),
     n("Hold {players} to see every player's side, team, units and income (your allies' in full)."),
     n("Radar towers show enemy units long before they come into sight: build one early."),
     n("Wind generators pay off on windy maps: the skirmish page shows each map's wind range."),
@@ -72,7 +72,7 @@ const TIPS: &[&str] = &[
     n("A notice or a piece of advice with LOOK on it takes you to the place, or the unit, when you click it."),
     n("{help} tells everything about the selected unit, or the one under the pointer: cost, speed, weapons, abilities."),
     n("{next_unit} looks at the next of your units off the screen; with units selected, the next of them."),
-    n("Ctrl+F6 to Ctrl+F9 store camera positions; F6 to F9 bring them back."),
+    n("{store_views} store camera positions; {views} bring them back."),
     n("Anti-air matters: bombers can wreck an undefended economy in one pass."),
     n("An advanced factory needs a lot of metal: build it once your extractors and power can feed it."),
     n("Guarding a factory with a constructor adds its build power to the factory's production."),
@@ -88,12 +88,17 @@ const TIPS: &[&str] = &[
 pub const SHOWN_TICKS: u64 = 30 * 12;
 const COMES: f32 = 2.5;
 
-/// A tip picked by `seed` (e.g. the time), among those that hold for the player's controls (the
-/// button giving orders, the radial menu).
-pub fn pick(seed: u64, controls: &Gameplay) -> &'static str {
-    let mouse: Vec<&str> = SETTING_TIPS.iter().filter(|(when, _)| when.holds(controls)).map(|(_, t)| *t).collect();
-    let i = seed as usize % (TIPS.len() + mouse.len());
-    TIPS.get(i).copied().unwrap_or_else(|| mouse[i - TIPS.len()])
+/// The tips that hold for the player's controls (the button giving orders, the radial menu) and
+/// keys (none of what they took the key from).
+fn holding(controls: &Gameplay, keys: &Keys) -> Vec<&'static str> {
+    let set = SETTING_TIPS.iter().filter(|(when, _)| when.holds(controls)).map(|(_, tip)| *tip);
+    TIPS.iter().copied().chain(set).filter(|tip| crate::keys::all_bound(tip, keys)).collect()
+}
+
+/// A tip picked by `seed` (e.g. the time), among those that hold for the player's controls.
+pub fn pick(seed: u64, controls: &Gameplay, keys: &Keys) -> &'static str {
+    let tips = holding(controls, keys);
+    tips[(seed % tips.len() as u64) as usize]
 }
 
 /// The tip at the start of a skirmish (translated, its keys filled in), low in the middle of
@@ -143,23 +148,23 @@ mod tests {
     fn tips_name_bound_keys() {
         let mut keys = ta_config::Keys::default();
         for t in super::TIPS.iter().chain(super::SETTING_TIPS.iter().map(|(_, t)| t)) {
-            let mut rest = *t;
-            while let Some(start) = rest.find('{') {
-                let len = rest[start..].find('}').expect(t);
-                let action = &rest[start + 1..start + len];
-                assert!(ta_config::Keys::ACTIONS.iter().any(|&(id, _, _)| id == action), "{action} in {t}");
-                rest = &rest[start + len + 1..];
-            }
+            assert_eq!(crate::keys::unknown(t).next(), None, "{t}");
             assert!(!crate::keys::fill(t, &keys, ta_config::OrderButton::Right).contains('{'), "{t}");
         }
         keys.set("dgun", "Ctrl+G");
         let tip = super::TIPS.iter().find(|t| t.contains("{dgun}")).unwrap();
         assert!(crate::keys::fill(tip, &keys, ta_config::OrderButton::Right).contains("D-gun (Ctrl+G)"));
+        // None about what has no key.
+        assert!(super::holding(&ta_config::Gameplay::default(), &keys).contains(tip));
+        keys.set("dgun", "");
+        assert!(!super::holding(&ta_config::Gameplay::default(), &keys).contains(tip));
+        let groups: Vec<String> = super::TIPS.iter().filter(|t| t.contains("{groups}") || t.contains("{views}")).map(|t| crate::keys::fill(t, &keys, ta_config::OrderButton::Right)).collect();
+        assert_eq!(groups, ["Ctrl+0-9 make control groups, and 0-9 select them; pressed twice, they look at the group.", "Ctrl+F6-F9 store camera positions; F6-F9 bring them back."]);
     }
 
     /// Every tip that can come up for these controls.
     fn all(controls: &ta_config::Gameplay) -> std::collections::BTreeSet<&'static str> {
-        (0..200).map(|s| super::pick(s, controls)).collect()
+        (0..200).map(|s| super::pick(s, controls, &ta_config::Keys::default())).collect()
     }
 
     #[test]
@@ -192,9 +197,10 @@ mod tests {
         for order_button in [Left, Right] {
             for (radial_menu, radial_opens) in [(true, ClickOrHold), (true, Hold), (false, ClickOrHold)] {
                 let controls = ta_config::Gameplay { order_button, radial_menu, radial_opens, ..Default::default() };
+                let keys = ta_config::Keys::default();
                 let round = super::TIPS.len() + super::SETTING_TIPS.iter().filter(|(when, _)| when.holds(&controls)).count();
                 for start in [0u64, 7, 1_700_000_123] {
-                    let seen: std::collections::BTreeSet<_> = (start..start + round as u64).map(|s| super::pick(s, &controls)).collect();
+                    let seen: std::collections::BTreeSet<_> = (start..start + round as u64).map(|s| super::pick(s, &controls, &keys)).collect();
                     assert_eq!(seen.len(), round, "a round of {round} tips from {start}");
                 }
             }

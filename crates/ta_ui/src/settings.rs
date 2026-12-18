@@ -18,6 +18,7 @@ use ta_config::{
 };
 
 use crate::i18n::{n, t, tf};
+use crate::keys::{self, Capture, Caught};
 use crate::metal;
 use crate::theme::*;
 use crate::widgets::{self, ActionButton, NavIcon, caption};
@@ -167,8 +168,10 @@ const SWITCH_TIME: f32 = 0.2;
 pub struct SettingsView {
     category: Category,
     search: String,
-    /// The action whose new key is awaited.
-    capturing: Option<&'static str>,
+    /// The wait for an action's new key, and the frame that last showed it: it ends with the page
+    /// left, or its row gone from it.
+    waiting: Option<Capture>,
+    waiting_shown: Option<u64>,
     /// Editing a resolution of one's own.
     custom_resolution: bool,
     /// "Restore defaults" clicked once, for this category.
@@ -219,7 +222,7 @@ impl SettingsView {
     pub fn open(&mut self, category: Category) {
         self.category = category;
         self.search.clear();
-        self.capturing = None;
+        self.waiting = None;
         self.confirm_reset = None;
     }
 
@@ -252,12 +255,13 @@ impl SettingsView {
 
     /// A key is awaited for an action: the keyboard is the settings' until it comes.
     pub fn capturing(&self) -> bool {
-        self.capturing.is_some()
+        self.waiting.is_some()
     }
 
-    /// Awaits a key for `action` (tests).
+    /// Awaits a key for `action`.
     pub fn capture(&mut self, action: &'static str) {
-        self.capturing = Some(action);
+        self.waiting = Some(Capture::new(action));
+        self.waiting_shown = None;
     }
 
     /// Draws the screen; returns what changed.
@@ -266,6 +270,10 @@ impl SettingsView {
         self.in_launcher = !host.in_game;
         if host.in_game && self.category == Category::Launcher {
             self.category = Category::default();
+        }
+        let frame = ui.ctx().cumulative_frame_nr();
+        if self.waiting_shown.is_some_and(|shown| shown + 1 < frame) {
+            self.waiting = None;
         }
         self.keyboard(ui, &mut config.keys);
         let gap = ui.spacing().item_spacing.x;
@@ -295,6 +303,9 @@ impl SettingsView {
             ui.painter().vline(x - 0.5, rect.y_range(), Stroke::new(1.0, Color32::from_black_alpha(150)));
             ui.painter().vline(x + 0.5, rect.y_range(), Stroke::new(1.0, Color32::from_white_alpha(14)));
         }
+        if self.waiting_shown != Some(frame) {
+            self.waiting = None;
+        }
         let (g0, g1) = (&before.graphics, &config.graphics);
         Changes {
             audio: before.audio != config.audio,
@@ -310,33 +321,13 @@ impl SettingsView {
     fn keyboard(&mut self, ui: &mut Ui, keys: &mut Keys) {
         let ctx = ui.ctx().clone();
         if !ui.is_enabled() || !ctx.memory(|memory| memory.is_above_modal_layer(ui.layer_id())) { return; }
-        if let Some(action) = self.capturing {
-            // (The key where it is on the keyboard, as the game reads its keys, US names: on
-            // AZERTY the key marked A is Q's, and Shift+1 is not "!".)
-            let pressed = ctx.input_mut(|i| {
-                let at = i.events.iter().position(|e| matches!(e, egui::Event::Key { pressed: true, .. }))?;
-                match i.events.remove(at) {
-                    egui::Event::Key { key, physical_key, modifiers, .. } => Some((physical_key.unwrap_or(key), modifiers)),
-                    _ => None,
-                }
-            });
-            if let Some((key, m)) = pressed {
-                if key != Key::Escape {
-                    let mut text = String::new();
-                    if m.ctrl || m.command {
-                        text.push_str("Ctrl+");
-                    }
-                    if m.alt {
-                        text.push_str("Alt+");
-                    }
-                    if m.shift {
-                        text.push_str("Shift+");
-                    }
-                    text.push_str(key.name());
-                    keys.set(action, &text);
-                }
-                self.capturing = None;
+        if let Some(waiting) = self.waiting.as_mut()
+            && let Some(caught) = ctx.input_mut(|i| waiting.poll(i))
+        {
+            if let Caught::Binding(binding) = caught {
+                keys.set(waiting.action, &binding);
             }
+            self.waiting = None;
         }
         if self.search_focused && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.search.clear();
@@ -453,7 +444,7 @@ impl SettingsView {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if ui.add(ActionButton::danger("RESTORE")).clicked() {
                     restore(category, config);
-                    self.capturing = None;
+                    self.waiting = None;
                     self.confirm_reset = None;
                 }
                 if ui.add(ActionButton::secondary("KEEP")).clicked() {
@@ -516,7 +507,7 @@ impl SettingsView {
         let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
         // Every slider's value in a box of one width, wide enough for the widest value.
         let value_box = widgets::value_box_width(ui, &[t("Unlimited"), "480 fps", "20000", "100%", "0.00×"]).min(control_width(ui.available_width() - 24.0) * 0.4);
-        let mut rows = Rows { words, pending: None, shown: 0, jump: None, value_box, lead: false };
+        let mut rows = Rows { words, pending: None, shown: 0, jump: None, value_box, lead: false, keys: config.keys.clone() };
         // What the host found elsewhere first: a page, a mod, a map is what a name is looked for as.
         let elsewhere = rows.searching() && !self.found.is_empty();
         if elsewhere && let Some(clicked) = found_links(ui, &self.found) {
@@ -576,7 +567,7 @@ impl SettingsView {
         setting_row(ui, rows, "GIVE ORDERS WITH", orders, "mouse button click swap left right move attack classic original", |ui| {
             widgets::segmented_fill(ui, &mut p.order_button, &[(OrderButton::Right, "RIGHT BUTTON"), (OrderButton::Left, "LEFT BUTTON")]);
         });
-        toggle_row(ui, rows, "RADIAL MENU", "A ring of a unit's orders round the pointer, opened on one of your units by the right button (as set below), a middle click or a controller's B. Off: the buttons keep their other uses.", "right middle click hold unit context menu orders ring pie radial controller gamepad", &mut p.radial_menu);
+        toggle_row(ui, rows, "RADIAL MENU", "A ring of a unit's orders round the pointer, opened on one of your units by the right button (as set below), its own key ({radial_menu}) or a controller's B. Off: the buttons keep their other uses.", "right middle click hold unit context menu orders ring pie radial controller gamepad", &mut p.radial_menu);
         let opens = match (p.radial_opens, p.order_button) {
             (RadialOpens::ClickOrHold, OrderButton::Right) => n("A right-click on one of your units opens it where it would give no order: with nothing selected, or on a selected unit. Holding the button on the unit opens it at any time."),
             (RadialOpens::ClickOrHold, OrderButton::Left) => n("A right-click on one of your units opens it (elsewhere it clears the selection), and so does holding the button on the unit."),
@@ -589,7 +580,7 @@ impl SettingsView {
             });
         });
         let value_box = rows.value_box;
-        setting_row(ui, rows, "SCROLL SPEED", "How fast the arrow keys and the screen edges move the view", "camera pan move screen", |ui| {
+        setting_row(ui, rows, "SCROLL SPEED", "How fast the scroll keys and the screen edges move the view", "camera pan move screen", |ui| {
             widgets::value_slider(ui, Slider::new(&mut p.scroll_speed, limits::SCROLL_SPEED).step_by(0.05).custom_formatter(|v, _| format!("{v:.2}×")).custom_parser(times), value_box);
         });
         toggle_row(ui, rows, "EDGE SCROLLING", "Scroll the map when the cursor touches the edge of the screen", "camera pan mouse border", &mut p.edge_scroll);
@@ -597,8 +588,8 @@ impl SettingsView {
 
         rows.group(ui, n("RIDING IN A UNIT"));
         let driving = match p.driving {
-            Driving::WhereYouLook => n("A unit you took control of (E) goes where you look: W ahead, A and D to either side, S back, the unit turning itself that way. Walkers face where you look standing too."),
-            Driving::Tank => n("A unit you took control of (E) drives like a tank: W and S along its hull, A and D turn it, and the mouse aims its guns alone."),
+            Driving::WhereYouLook => n("A unit you took control of ({ride_control}) goes where you look: {ride_forward} ahead, {ride_left} and {ride_right} to either side, {ride_back} back, the unit turning itself that way. Walkers face where you look standing too."),
+            Driving::Tank => n("A unit you took control of ({ride_control}) drives like a tank: {ride_forward} and {ride_back} along its hull, {ride_left} and {ride_right} turn it, and the mouse aims its guns alone."),
         };
         setting_row(ui, rows, "DRIVING", driving, "first person perspective drive driving control steer keys wasd mouse look tank hull", |ui| {
             widgets::segmented_fill(ui, &mut p.driving, &[(Driving::WhereYouLook, n("WHERE YOU LOOK")), (Driving::Tank, n("TANK CONTROLS"))]);
@@ -608,32 +599,77 @@ impl SettingsView {
         });
         toggle_row(ui, rows, "INVERT LOOK", "In a unit, pushing the mouse or a controller's right stick forward looks down", "first person perspective mouse look aim invert flip vertical y axis", &mut p.invert_look);
 
+        self.key_rows(ui, rows, keys);
+    }
+
+    /// The keys, by kind: each action on a row with its key, which a click there waits to be
+    /// pressed anew, and marks to take the key away and to give back the one it began with.
+    fn key_rows(&mut self, ui: &mut Ui, rows: &mut Rows, keys: &mut Keys) {
         rows.group(ui, n("KEYS"));
         if !rows.searching() {
-            ui.label(RichText::new(t("Click a key, then press the new one (Esc cancels). Control groups (0-9) and camera positions (F6-F9) stay as they are.")).font(body(12.5)).color(STEEL_DIM));
-            ui.add_space(6.0);
+            ui.label(RichText::new(t("Click a key, then press the new one, alone or with Ctrl, Alt or Shift: a key, or the mouse's middle button or one at its side. Esc cancels.")).font(body(12.5)).color(STEEL_DIM));
         }
-        for &(id, what, _) in Keys::ACTIONS {
-            let bound = keys.get(id).to_string();
-            if !rows.show(ui, &[what, &bound, "key shortcut hotkey"]) {
-                continue;
+        let clashes = keys.conflicts();
+        for group in Keys::GROUPS {
+            if !rows.searching() {
+                ui.add_space(12.0);
+                ui.label(caption(group.title).color(AMBER));
+                ui.add_space(2.0);
             }
-            let capturing = self.capturing == Some(id);
-            let clash = keys.conflicts(id);
-            row_with(ui, RichText::new(t(what)).font(body(13.0)).color(TEXT), "", 5, |ui| {
-                ui.horizontal(|ui| {
-                    let button = widgets::key_binding(ui, &bound, capturing, 150.0);
-                    if button.clicked() {
-                        self.capturing = if capturing { None } else { Some(id) };
-                        // Space or Enter must not "click" the button again while it has focus.
-                        button.surrender_focus();
-                    }
-                    if !clash.is_empty() {
-                        let others = clash.iter().map(|c| t(c)).collect::<Vec<_>>().join(", ");
+            for action in group.actions {
+                let &(id, what, own) = action;
+                let (bound, name) = (keys.get(id).to_string(), keys::what(action));
+                let english = Keys::number(id).map_or_else(|| what.to_string(), |number| what.replace("{n}", &number.to_string()));
+                if !rows.show_as(ui, || [&english, &name, &bound, &keys::shown(&bound), group.title, t(group.title), "key keys shortcut hotkey bind rebind", t("KEYS")].join(" ")) {
+                    continue;
+                }
+                let waiting = self.waiting.as_ref().filter(|waiting| waiting.action == id).map(Capture::held);
+                // (Found by a search, an action is out of its group: its row says which.)
+                let hint = if rows.searching() { group.title } else { "" };
+                row_with(ui, RichText::new(name).font(body(13.0)).color(TEXT), hint, 5, |ui| {
+                    ui.horizontal(|ui| {
+                        const MARK: f32 = 24.0;
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let room = ui.available_width() - 2.0 * (MARK + 4.0);
+                        let button = widgets::key_binding(ui, &bound, waiting.as_deref(), room.min(190.0), room);
+                        if waiting.is_some() {
+                            self.waiting_shown = Some(ui.ctx().cumulative_frame_nr());
+                        }
+                        if button.clicked() {
+                            if waiting.is_some() {
+                                self.waiting = None;
+                            } else {
+                                self.capture(id);
+                                self.waiting_shown = Some(ui.ctx().cumulative_frame_nr());
+                            }
+                            // Space or Enter must not "click" the button again while it has focus.
+                            button.surrender_focus();
+                        }
+                        let mut given = |mark: egui::Response, binding: &str| {
+                            if mark.clicked() {
+                                keys.set(id, binding);
+                                self.waiting.take_if(|waiting| waiting.action == id);
+                                // (The mark may go with the key: the keyboard's focus stays in the row.)
+                                if mark.has_focus() {
+                                    button.request_focus();
+                                }
+                            }
+                        };
+                        if bound.is_empty() {
+                            ui.add_space(MARK + 4.0);
+                        } else {
+                            given(widgets::mark_button(ui, widgets::Glyph::Close, MARK, t("Leave it without a key")), "");
+                        }
+                        if bound != own {
+                            given(widgets::mark_button(ui, widgets::Glyph::Undo, MARK, &tf("Back to the default: {key}", &[("key", &keys::shown(own))])), own);
+                        }
+                    });
+                    if let Some(others) = clashes.get(id) {
+                        let others = others.iter().map(|action| keys::what(action)).collect::<Vec<_>>().join(" · ");
                         ui.label(RichText::new(tf("also: {actions}", &[("actions", &others)])).font(body(12.0)).color(AMBER));
                     }
                 });
-            });
+            }
         }
         if !rows.searching() && !keys.bindings.is_empty() {
             ui.add_space(10.0);
@@ -643,7 +679,7 @@ impl SettingsView {
             if ui.add(button).on_hover_text(t("Every key you changed goes back to TA's own")).clicked() {
                 if armed {
                     keys.bindings.clear();
-                    self.capturing = None;
+                    self.waiting = None;
                 }
                 self.confirm_keys = !armed;
             }
@@ -707,6 +743,8 @@ struct Rows {
     /// Something is listed over the first category's heading (what was found elsewhere): that
     /// heading is set apart from it as the others are from the rows over them.
     lead: bool,
+    /// The player's keys, for the descriptions that name one.
+    keys: Keys,
 }
 
 impl Rows {
@@ -723,8 +761,13 @@ impl Rows {
     /// Whether a row with these texts (English, looked up translated too) shows; the first
     /// found in a category brings its heading.
     fn show(&mut self, ui: &mut Ui, texts: &[&str]) -> bool {
+        self.show_as(ui, || texts.iter().flat_map(|s| [s, t(s)]).collect::<Vec<_>>().join(" "))
+    }
+
+    /// [`Rows::show`] for a row with `texts`, in every language it is looked up in.
+    fn show_as(&mut self, ui: &mut Ui, texts: impl FnOnce() -> String) -> bool {
         if self.searching() {
-            let hay = texts.iter().flat_map(|s| [s.to_lowercase(), t(s).to_lowercase()]).collect::<Vec<_>>().join(" ");
+            let hay = texts().to_lowercase();
             if !self.words.iter().all(|w| hay.contains(w.as_str())) {
                 return false;
             }
@@ -800,7 +843,7 @@ fn found_links(ui: &mut Ui, found: &[Found]) -> Option<usize> {
 /// drawn when a search leaves it out; `keywords` are other words it is found by.
 fn setting_row(ui: &mut Ui, rows: &mut Rows, label: &str, hint: &str, keywords: &str, add: impl FnOnce(&mut Ui)) {
     if rows.show(ui, &[label, hint, keywords]) {
-        row_with(ui, caption(label), hint, 9, add);
+        row_with(ui, caption(label), &keys::fill(hint, &rows.keys), 9, add);
     }
 }
 
@@ -1040,7 +1083,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     setting_row(ui, rows, "HEALTH BARS", "Selected and hovered units always show theirs", "hp damage life", |ui| {
         widgets::segmented_fill(ui, &mut p.health_bars, &[(HealthBars::Auto, "AUTO"), (HealthBars::Damaged, "DAMAGED"), (HealthBars::Selected, "SELECTED")]);
     });
-    setting_row(ui, rows, "RANGES", "The reach shown round the selected units, the building being placed and the unit under the pointer, on the battlefield and the minimap: weapons, sight and sensors; radar, sonar and jammers only; or none. Alt+O switches in battle.", "range ranges rings circles radar sonar jammer weapons sight reach coverage overlay", |ui| {
+    setting_row(ui, rows, "RANGES", "The reach shown round the selected units, the building being placed and the unit under the pointer, on the battlefield and the minimap: weapons, sight and sensors; radar, sonar and jammers only; or none. {range_overlays} switches in battle.", "range ranges rings circles radar sonar jammer weapons sight reach coverage overlay", |ui| {
         widgets::segmented_fill(ui, &mut p.range_overlays, &[(RangeOverlays::All, n("ALL")), (RangeOverlays::Sensors, n("SENSORS")), (RangeOverlays::Off, n("OFF"))]);
     });
     toggle_row(ui, rows, "STRATEGIC ICONS", "Far out, where units are a few pixels across, each one shows as an icon in its owner's colour, its shape saying what it is. Off: the units themselves at every height.", "zoom out icons strategic overview symbols far units", &mut p.strategic_icons);
@@ -1051,7 +1094,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
         ui.add_enabled_ui(classic, |ui| toggle_control(ui, &mut p.classic_pixels, "ORIGINAL PIXELS"));
     });
     toggle_row(ui, rows, "MODS' INTERFACE THEMES", "Battles played with a mod that has an interface theme show the HUD in the mod's colours, pictures and font. Off: TA Reborn's own always.", "mod theme hud colours colors skin look interface style font", &mut p.mod_themes);
-    toggle_row(ui, rows, "COMPANION SCREEN", "Every battle opens the companion screen on your second display: the map and intel beside the battle. Its key (Alt+C) opens and closes it at any time.", "second monitor display screen map intel window dual", &mut p.companion);
+    toggle_row(ui, rows, "COMPANION SCREEN", "Every battle opens the companion screen on your second display: the map and intel beside the battle. Its key ({companion}) opens and closes it at any time.", "second monitor display screen map intel window dual", &mut p.companion);
     setting_row(ui, rows, "COMPANION DISPLAY", "The display the companion screen fills: AUTOMATIC takes one other than the battle's. It moves to another when its display is unplugged or the battle's window moves onto it.", "companion second monitor display screen which choose dual automatic", |ui| {
         companion_display(ui, &mut p.companion_display, host.displays);
     });
@@ -1169,8 +1212,8 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     let mut picked = false;
     // How the battle is seen, first: it changes how the whole game looks and plays.
     let camera = match g.camera {
-        CameraStyle::Modern => n("A free 3D camera: turn, tilt and zoom over the battle, with 3D trees, the sky and the time of day (F5 switches)"),
-        CameraStyle::Classic => n("TA's own top-down view, as in 1997: the maps as they were painted, never turned or tilted; the wheel still zooms (F5 switches)"),
+        CameraStyle::Modern => n("A free 3D camera: turn, tilt and zoom over the battle, with 3D trees, the sky and the time of day ({camera_style} switches)"),
+        CameraStyle::Classic => n("TA's own top-down view, as in 1997: the maps as they were painted, never turned or tilted; the wheel still zooms ({camera_style} switches)"),
     };
     setting_row(ui, rows, "CAMERA", camera, "view perspective classic 3d oblique top down original 1997", |ui| {
         widgets::segmented_fill(ui, &mut g.camera, &[(CameraStyle::Modern, n("MODERN 3D")), (CameraStyle::Classic, n("CLASSIC TOP-DOWN"))]);
@@ -1569,9 +1612,32 @@ mod tests {
         assert_eq!(press(Key::A, Some(Key::Q), Modifiers::NONE), "Q");
         assert_eq!(press(Key::Exclamationmark, Some(Key::Num1), Modifiers::SHIFT), "Shift+1");
         assert_eq!(press(Key::Z, Some(Key::Y), Modifiers::CTRL), "Ctrl+Y");
-        // (No place known, as a gamepad's keys come: the key itself.)
-        assert_eq!(press(Key::F7, None, Modifiers::NONE), "F7");
         assert_eq!(press(Key::Escape, Some(Key::Escape), Modifiers::NONE), Config::default().keys.get("chat"), "Escape leaves the key as it was");
+        // (A gamepad's B.)
+        assert_eq!(press(Key::Escape, None, Modifiers::NONE), Config::default().keys.get("chat"));
+    }
+
+    /// A chord comes as the system sends it, its modifiers as keys of their own before it: the wait
+    /// goes on past them, and what is bound is the whole chord (binding Ctrl+R bound
+    /// "Ctrl+ControlLeft", issue 246).
+    #[test]
+    fn a_chord_is_bound_whole_not_its_first_modifier() {
+        let mut config = Config::default();
+        let mut view = SettingsView::default();
+        view.open(Category::Controls);
+        view.capture("chat");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let key = |key: Key, pressed: bool, modifiers: Modifiers| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        let mut frame = |view: &mut SettingsView, events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0))), time: Some(10.0), events, ..Default::default() };
+            ctx.run_ui(raw, |ui| { view.show(ui, &mut config, &host()); }).drop_without_applying_deltas();
+            config.keys.get("chat").to_string()
+        };
+        frame(&mut view, vec![key(Key::ControlLeft, true, Modifiers::CTRL)]);
+        assert!(view.capturing(), "Ctrl alone is not the key: it may be held for one");
+        assert_eq!(frame(&mut view, vec![key(Key::R, true, Modifiers::CTRL)]), "Ctrl+R");
+        assert!(!view.capturing());
     }
 
     /// SOUNDTRACK's second choice is the other soundtracks: greyed, with where Forged Alliance's
@@ -1677,8 +1743,10 @@ mod tests {
         let mut view = SettingsView { search: "mouse".into(), ..Default::default() };
         let (_, texts) = frame(&mut view, &mut config, &host());
         assert!(texts.iter().any(|t| t == "GIVE ORDERS WITH"), "{texts:?}");
-        assert!(texts.iter().any(|t| t == "TA CURSORS"), "interface's cursors are about the mouse too");
         assert!(!texts.iter().any(|t| t == "MUSIC"));
+        view.search = "mouse cursor".into();
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        assert!(texts.iter().any(|t| t == "TA CURSORS"), "interface's cursors are about the mouse too: {texts:?}");
 
         view.search = "vsync".into();
         let (_, texts) = frame(&mut view, &mut config, &host());

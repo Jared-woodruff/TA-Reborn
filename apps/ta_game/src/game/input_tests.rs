@@ -849,7 +849,7 @@ fn native_a_right_click_gives_its_order_and_only_a_drag_turns_the_view() {
     right(&mut input, ElementState::Pressed);
     frame(&mut game, &mut input);
     input.mouse.x += 4.0;
-    assert!(!input.right_dragging(), "a click's few pixels do not turn the view");
+    assert!(!game.keys.drags(&input, "turn_view"), "a click's few pixels do not turn the view");
     frame(&mut game, &mut input);
     right(&mut input, ElementState::Released);
     frame(&mut game, &mut input);
@@ -859,16 +859,56 @@ fn native_a_right_click_gives_its_order_and_only_a_drag_turns_the_view() {
     right(&mut input, ElementState::Pressed);
     frame(&mut game, &mut input);
     input.mouse.x += 40.0;
-    assert!(input.right_dragging(), "a drag turns the view");
+    assert!(game.keys.drags(&input, "turn_view"), "a drag turns the view");
     frame(&mut game, &mut input);
     input.mouse.x -= 40.0;
-    assert!(input.right_dragging(), "still a drag, back where it began");
+    assert!(game.keys.drags(&input, "turn_view"), "still a drag, back where it began");
     frame(&mut game, &mut input);
     right(&mut input, ElementState::Released);
-    assert!(!input.right_dragging());
+    assert!(!game.keys.drags(&input, "turn_view"));
     frame(&mut game, &mut input);
     assert_eq!(game.commands.len(), count, "a drag gives no order");
-    println!("native right button: a click orders, a drag turns the view");
+    // With Ctrl it draws a formation, the view still from the first: in the frame of the press
+    // nothing is a drag yet, however slow the frame, and by the next the formation is there.
+    input.script_modifiers(winit::keyboard::ModifiersState::CONTROL);
+    right(&mut input, ElementState::Pressed);
+    input.mouse.x += 40.0;
+    assert!(!game.keys.drags(&input, "turn_view"), "no drag in the frame of its press");
+    frame(&mut game, &mut input);
+    assert!(game.formation.is_some(), "drawn while the button is held");
+    right(&mut input, ElementState::Released);
+    frame(&mut game, &mut input);
+    assert!(game.formation.is_none());
+    // Not where the player has the view turned by the two together.
+    let mut keys = ta_config::Keys::default();
+    keys.set("turn_view", "Ctrl+MouseRight");
+    game.keys.sync(&keys);
+    right(&mut input, ElementState::Pressed);
+    frame(&mut game, &mut input);
+    input.mouse.x += 40.0;
+    assert!(game.formation.is_none() && game.keys.drags(&input, "turn_view"));
+    // The button goes by the modifiers it went down with: Ctrl let go of while it is held, the view
+    // goes on turning, and its release gives no order...
+    input.script_modifiers(ModifiersState::empty());
+    assert!(game.keys.drags(&input, "turn_view"), "Ctrl let go of during the drag");
+    frame(&mut game, &mut input);
+    let count = game.commands.len();
+    right(&mut input, ElementState::Released);
+    frame(&mut game, &mut input);
+    assert_eq!(game.commands.len(), count, "the drag's release gives no order: {:?}", game.commands.last());
+    // ...and down without Ctrl, Ctrl then held turns nothing: it gives its order where it is let go
+    // of (with Ctrl, TA's force fire).
+    right(&mut input, ElementState::Pressed);
+    frame(&mut game, &mut input);
+    input.script_modifiers(ModifiersState::CONTROL);
+    input.mouse.x -= 40.0;
+    assert!(!game.keys.drags(&input, "turn_view"), "Ctrl pressed once the button was down");
+    frame(&mut game, &mut input);
+    assert!(game.formation.is_none());
+    right(&mut input, ElementState::Released);
+    frame(&mut game, &mut input);
+    assert!(game.commands.len() > count && matches!(game.commands.last(), Some(Command::Order { order: Order::Attack(_), .. })), "its order: {:?}", game.commands.last());
+    println!("native right button: a click orders, a drag turns the view, Ctrl and a drag draw a formation");
 }
 
 /// Orders given while a single-player battle is paused show at once: the game shows a copy of
