@@ -143,11 +143,13 @@ impl Tally {
 
     /// After a tick: every `SNAPSHOT_TICKS`, a copy of the game, and the least useful copies
     /// dropped beyond the budget.
-    pub fn after_tick(&mut self, sim: &Sim, ais: &[SkirmishAi]) {
+    pub fn after_tick(&mut self, sim: &Sim, ais: &[ta_ai_host::Computer]) {
         if !self.enabled || sim.tick == 0 || !sim.tick.is_multiple_of(SNAPSHOT_TICKS) || self.snapshots.last().is_some_and(|s| s.tick >= sim.tick) {
             return;
         }
-        self.snapshots.push(Snapshot { tick: sim.tick, sim: sim.clone(), ais: ais.to_vec(), worth: 0.0 });
+        // (A computer player made as a mod cannot be copied: the copy goes on without it.)
+        let ais = ais.iter().filter_map(ta_ai_host::Computer::copy).collect();
+        self.snapshots.push(Snapshot { tick: sim.tick, sim: sim.clone(), ais, worth: 0.0 });
         // (The copy's shared terrain costs nothing; its cells' occupants, its units.)
         let bytes = (sim.world.width * sim.world.height) as usize * 30 + sim.unit_count() * 4096 + (1 << 20);
         let least = MIN_SNAPSHOTS.min(SNAPSHOT_CEILING / bytes).max(2);

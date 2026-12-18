@@ -4443,6 +4443,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "ta_ai",
+ "ta_ai_host",
  "ta_audio",
  "ta_config",
  "ta_data",

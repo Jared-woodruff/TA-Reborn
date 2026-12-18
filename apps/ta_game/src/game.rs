@@ -455,7 +455,7 @@ pub struct Game {
     pub scene: Scene,
     pub features: crate::features::FeatureView,
     pub effects: crate::effects::Effects,
-    ais: Vec<ta_ai::SkirmishAi>,
+    ais: Vec<ta_ai_host::Computer>,
     pub map: TntMap,
     pub setup: GameSetup,
     pub local_player: u8,
@@ -989,6 +989,7 @@ impl Game {
         }
         // (A scenario's enemies nobody plays have no computer player: their units follow
         // their orders.)
+        let modules = computers::ModuleSwitch::from_env();
         let ais = setup
             .players
             .iter()
@@ -998,9 +999,11 @@ impl Game {
                 // (A persona drawn at random is drawn from the game's seed: the same on every
                 // machine, and again when the game is loaded.)
                 Controller::Ai(d, persona, _) => {
-                    let mut ai = ta_ai::SkirmishAi::with_persona(i as u8, &sim, d, persona);
+                    let mut ai = computers::ModuleSwitch::computer(modules.as_ref(), i as u8, &sim, d, persona);
                     // (A Conquest battle's enemies hear of our aircraft a little before they come.)
-                    if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me)) {
+                    if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me))
+                        && let Some(ai) = ai.built_in()
+                    {
                         ai.expect_aircraft(tick);
                     }
                     Some(ai)
@@ -1285,7 +1288,7 @@ impl Game {
     /// No computer player commands `player`'s units any more (a staged demo's side, whose
     /// lines would otherwise be sent off to attack).
     pub fn retire_ai(&mut self, player: u8) {
-        self.ais.retain(|ai| ai.player != player);
+        self.ais.retain(|ai| ai.player() != player);
     }
 
     /// What the interface keeps of unit `from` passed on to `to`, which took its place (upgraded
@@ -1758,9 +1761,10 @@ impl Game {
         }
     }
 
-    /// The computer players (copied with the game for [`Game::restore`]).
-    pub fn ais(&self) -> &[ta_ai::SkirmishAi] {
-        &self.ais
+    /// Copies of the computer players, to copy the game with for [`Game::restore`]: the game's
+    /// own (a computer player made as a mod cannot be copied: the copy goes on without it).
+    pub fn ais(&self) -> Vec<ta_ai::SkirmishAi> {
+        self.ais.iter().filter_map(ta_ai_host::Computer::copy).collect()
     }
 
     /// The highlights (and the benchmark's settings test): back (or ahead) to a copy of the game
@@ -1770,7 +1774,7 @@ impl Game {
         // (Orders shown ahead of their tick were the game's that is left.)
         self.settle();
         self.sim = sim.clone();
-        self.ais = ais.to_vec();
+        self.ais = ais.iter().cloned().map(ta_ai_host::Computer::BuiltIn).collect();
         self.duty = None;
         self.accumulator = 0.0;
         if let Some(pb) = &mut self.playback
@@ -3580,7 +3584,7 @@ impl Game {
         for ai in &mut self.ais {
             for answer in ai.take_answers() {
                 if self.spectator || crate::signals::answer_to(answer) == self.local_player {
-                    lines.push((ai.player, crate::signals::answer_text(answer)));
+                    lines.push((ai.player(), crate::signals::answer_text(answer)));
                 }
             }
         }
@@ -5314,6 +5318,7 @@ fn type_supports_mode(sim: &Sim, t: &ta_sim::UnitType, mode: CommandMode) -> boo
 
 mod abilities;
 mod clicks;
+mod computers;
 pub(crate) mod nuclear;
 pub mod duty;
 pub(crate) mod watching;
