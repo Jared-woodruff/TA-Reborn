@@ -1,7 +1,8 @@
 //! A computer player that misbehaves as its options say, for the game's tests of the sandbox
 //! (`crates/ta_ai_host/tests`): `mode` is what it does, from tick `at` on (0: at once); until
 //! then, and with `mode=echo`, it reads the battle through and orders its units to where that
-//! leads (the same on every engine, or the tests say otherwise).
+//! leads (the same on every engine, or the tests say otherwise). With `mode=deep`, its calls nest
+//! `depth` deep each think.
 
 use std::hint::black_box;
 
@@ -11,6 +12,7 @@ struct Misbehave {
     player: u8,
     mode: String,
     at: u64,
+    depth: u64,
     digest: u64,
 }
 
@@ -18,13 +20,14 @@ impl ComputerPlayer for Misbehave {
     fn new(player: u8, options: &Options, battle: &Battle) -> Result<Self, String> {
         let mode = options.get("mode").unwrap_or("echo").to_string();
         let at = options.get("at").map_or(Ok(0), str::parse).map_err(|e| format!("at: {e}"))?;
+        let depth = options.get("depth").map_or(Ok(u64::MAX), str::parse).map_err(|e| format!("depth: {e}"))?;
         if mode == "refuse" {
             return Err("refused to start, as asked".into());
         }
         if mode == "init-endless" {
             endless();
         }
-        let mut me = Misbehave { player, mode, at, digest: 0xcbf2_9ce4_8422_2325 };
+        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325 };
         me.read(battle);
         Ok(me)
     }
@@ -47,6 +50,20 @@ impl ComputerPlayer for Misbehave {
             "flood" => loop {
                 self.digest ^= battle.world.height_at(ta_reborn_ai::Fx::ZERO, ta_reborn_ai::Fx::ZERO).0 as u64;
             },
+            "far-search" => {
+                // (A search as far as a think's allowance lets it look, every think: for its first
+                // unit's ground from 3,000 cells off the map, found in the last rings.)
+                let first = battle.units().find(|u| u.owner == self.player && !u.dead).expect("a unit");
+                let spec = battle.unit_type(first).move_spec;
+                let region = battle.world.component(&spec, ta_reborn_ai::World::cell_of(first.pos));
+                let found = battle.world.nearest_in_component(&spec, region, (-3000, -3000), 3100).expect("its ground, on the map");
+                self.digest ^= found.0 as u64;
+                self.orders(mine)
+            }
+            "deep" => {
+                self.digest ^= deep(black_box(self.depth));
+                self.orders(mine)
+            }
             "search" => {
                 // (A search for the nearest cell as far as the map reaches, again and again.)
                 let spec = battle.types.types.iter().find(|t| t.max_speed.0 > 0).map(|t| t.move_spec).unwrap_or(ta_reborn_ai::MoveSpec { footprint: (1, 1), max_slope: 255, max_depth: 255, min_depth: 0, hover: false });
@@ -108,6 +125,17 @@ impl Misbehave {
         let to = FxVec3::from_ints((self.digest % 1024) as i64, 0, (self.digest >> 32) as i64 % 1024);
         vec![Command::Order { player: self.player, units: mine, order: Order::Move(to), queue: false }]
     }
+}
+
+/// Calls nested `n` deep, each keeping a little across the call (so that none can be made a loop).
+#[inline(never)]
+fn deep(n: u64) -> u64 {
+    if n == 0 {
+        return black_box(1);
+    }
+    let keep = black_box([n, n ^ 0x55, n.rotate_left(7), !n]);
+    let below = deep(black_box(n - 1));
+    below.wrapping_mul(31).rotate_left(3) ^ keep[0] ^ keep[3].wrapping_add(keep[1])
 }
 
 fn endless() -> ! {

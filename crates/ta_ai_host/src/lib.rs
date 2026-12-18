@@ -12,11 +12,13 @@
 //! with NaNs made canonical and no relaxed SIMD, and every limit counted in work done rather than
 //! time taken. A think is given fuel (WebAssembly instructions) and an allowance of the game's own
 //! work (the queries it asks, counted in [`imports`]'s units), the module's memory is held to
-//! [`MAX_MEMORY`], and its orders are checked: any of these broken, and on every computer at the
-//! same tick, the module is stopped for good and the game's own computer player takes its place
-//! ([`Computer`]).
+//! [`MAX_MEMORY`] all told, its calls nest no deeper than an allowance counted the same on every
+//! computer ([`stack`]), and its orders are checked: any of these broken, and on every computer at
+//! the same tick, the module is stopped for good and the game's own computer player takes its
+//! place ([`Computer`]).
 
 pub mod imports;
+pub mod stack;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -24,8 +26,8 @@ use ta_ai::native::to_sim;
 use ta_ai::{Difficulty, SkirmishAi};
 use ta_ai_api as api;
 use ta_sim::Sim;
+use wasmtime::Store;
 use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Store, StoreLimits, StoreLimitsBuilder};
 
 use imports::{Host, Stop, Trouble};
 
@@ -48,14 +50,19 @@ pub mod convert {
 
 use bindings::ta_reborn::computer_player::types as wit;
 
-/// The most memory a module may have (its linear memory, all told).
+/// The most memory a module may have, all its memories told.
 pub const MAX_MEMORY: usize = 512 << 20;
+/// The most memories, tables and table entries (all told) a module may have.
+pub const MAX_MEMORIES: usize = 4;
+pub const MAX_TABLES: usize = 16;
+pub const MAX_TABLE_ENTRIES: usize = 1 << 20;
 
 // The allowances. A think's are about four times what the starter kit's heaviest think took (the
-// game's own computer player: 217,640,262 fuel and 9,789,839 work, four hard computer players
-// half an hour into a battle on Red River; 41,670,417 and 6,300,781 on Metal Heck); a start's,
-// four times a think's (the starter kit's heaviest start took 10,115,582 fuel and 1,007,364 work).
-// `tests/parity.rs`, `the_heaviest_thinks`, measures them again.
+// game's own computer player: 227,957,610 fuel and 9,789,839 work, four hard computer players
+// half an hour into a battle on Red River; 45,837,789 and 6,300,781 on Metal Heck; its frames
+// counted, `stack`); a start's, four times a think's (the starter kit's heaviest start took
+// 10,748,244 fuel and 1,007,364 work). `tests/parity.rs`, `the_heaviest_thinks`, measures them
+// again.
 
 /// The fuel (WebAssembly instructions, about) a think may burn: a second or so compiled, several
 /// interpreted.
@@ -97,6 +104,8 @@ pub enum Failure {
     OverWork,
     /// It wanted more memory than a module may have.
     OverMemory,
+    /// It nested its calls deeper than its stack allowance.
+    TooDeep,
     /// It named a unit type, weapon type, feature or weapon slot the battle has not.
     NoSuch(String),
     /// It gave orders for another player, or more of them than a think may.
@@ -113,11 +122,30 @@ impl std::fmt::Display for Failure {
             Failure::OutOfFuel => write!(f, "thought for too long"),
             Failure::OverWork => write!(f, "asked the game for too much"),
             Failure::OverMemory => write!(f, "wanted too much memory"),
+            Failure::TooDeep => write!(f, "nested its calls too deep"),
             Failure::NoSuch(e) => write!(f, "named {e}"),
             Failure::BadOrders(e) => write!(f, "gave orders it may not: {e}"),
             Failure::Trap(e) => write!(f, "stopped: {e}"),
         }
     }
+}
+
+/// How the modules are compiled and run on `backend`: the same on every computer.
+pub(crate) fn config(backend: Backend) -> Result<wasmtime::Config, String> {
+    let mut config = wasmtime::Config::new();
+    config.consume_fuel(true);
+    // (A NaN's bits are the one thing a float may leave to the processor.)
+    config.cranelift_nan_canonicalization(true);
+    config.wasm_relaxed_simd(false);
+    config.wasm_memory64(false);
+    config.wasm_component_model(true);
+    // (The guest's own stack lives in its memory; this is the computer's, as WebAssembly
+    // calls nest, beyond the allowance every computer counts the same: `stack`.)
+    config.max_wasm_stack(stack::STACK_BYTES);
+    if backend == Backend::Pulley {
+        config.target(if cfg!(target_pointer_width = "64") { "pulley64" } else { "pulley32" }).map_err(|e| e.to_string())?;
+    }
+    Ok(config)
 }
 
 /// The modules' engine: how they are compiled and run, and those compiled so far (by their bytes).
@@ -131,20 +159,7 @@ pub struct Engine {
 impl Engine {
     /// An engine for `backend`, set to decide the same on every computer.
     pub fn new(backend: Backend) -> Result<Engine, String> {
-        let mut config = wasmtime::Config::new();
-        config.consume_fuel(true);
-        // (A NaN's bits are the one thing a float may leave to the processor.)
-        config.cranelift_nan_canonicalization(true);
-        config.wasm_relaxed_simd(false);
-        config.wasm_memory64(false);
-        config.wasm_component_model(true);
-        // (The guest's own stack lives in its memory; this is the computer's, as WebAssembly
-        // calls nest: room for deep searches, below what a thread running a battle has.)
-        config.max_wasm_stack(2 << 20);
-        if backend == Backend::Pulley {
-            config.target(if cfg!(target_pointer_width = "64") { "pulley64" } else { "pulley32" }).map_err(|e| e.to_string())?;
-        }
-        let engine = wasmtime::Engine::new(&config).map_err(|e| e.to_string())?;
+        let engine = wasmtime::Engine::new(&config(backend)?).map_err(|e| e.to_string())?;
         let mut linker = Linker::new(&engine);
         bindings::Player::add_to_linker::<Host, HasSelf<Host>>(&mut linker, |h| h).map_err(|e| e.to_string())?;
         Ok(Engine { engine, linker, backend, compiled: Mutex::new(Vec::new()) })
@@ -167,7 +182,8 @@ impl Engine {
         self.backend
     }
 
-    /// The component in `bytes`, compiled (once for the same bytes).
+    /// The component in `bytes`, its frames counted ([`stack`]) and compiled (once for the same
+    /// bytes).
     pub fn load(&self, bytes: &[u8]) -> Result<Component, Failure> {
         let mut compiled = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, c)) = compiled.iter().find(|(b, _)| **b == *bytes) {
@@ -179,7 +195,10 @@ impl Engine {
                 "a WebAssembly module, not a component of the contract: make it one (`cargo run -p ta_ai_host --example componentize -- <module> <component>`)".into(),
             ));
         }
-        let component = Component::new(&self.engine, bytes).map_err(|e| Failure::Load(format!("{e:#}")))?;
+        let counted = stack::count_frames(bytes, stack::STACK_SLOTS)
+            // (One that does not read as a component: wasmtime's words say why, as a rule.)
+            .map_err(|e| Failure::Load(Component::new(&self.engine, bytes).err().map_or(e, |w| format!("{w:#}"))))?;
+        let component = Component::new(&self.engine, &counted).map_err(|e| Failure::Load(format!("{e:#}")))?;
         compiled.push((Arc::from(bytes), component.clone()));
         Ok(component)
     }
@@ -199,9 +218,8 @@ impl ModuleAi {
     /// battle as it stands (as `SkirmishAi::with_persona` starts the game's own).
     pub fn new(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], sim: &Sim) -> Result<ModuleAi, Failure> {
         let component = engine.load(bytes)?;
-        let limits: StoreLimits = StoreLimitsBuilder::new().memory_size(MAX_MEMORY).memories(4).tables(16).table_elements(1 << 20).instances(16).trap_on_grow_failure(true).build();
-        let mut store = Store::new(&engine.engine, Host::new(player, limits));
-        store.limiter(|h| &mut h.limits);
+        let mut store = Store::new(&engine.engine, Host::new(player));
+        store.limiter(|h| h);
         store.set_hostcall_fuel(HOSTCALL_BYTES);
         store.data_mut().begin(sim, INIT_WORK);
         // Instantiating lays the module's data into its memory, a page at a time, and the pages
@@ -323,21 +341,24 @@ fn check_ids(c: &api::Command, sim: &Sim) -> Result<(), Failure> {
     }
 }
 
-/// What stopped a call: the host's own reason (a query past an allowance or naming what is not),
-/// the fuel, the memory, or the module's own trap.
+/// What stopped a call: the host's own reason (a query past an allowance or naming what is not,
+/// the memory), the fuel, the stack allowance, or the module's own trap.
 fn failure(e: &wasmtime::Error, trouble: Option<Trouble>) -> Failure {
     if let Some(t) = trouble.or_else(|| e.downcast_ref::<Stop>().map(|s| s.0.clone())) {
         return match t {
             Trouble::OverWork => Failure::OverWork,
             Trouble::NoSuch(what) => Failure::NoSuch(what),
+            Trouble::OverMemory => Failure::OverMemory,
         };
+    }
+    // (Past the allowance, a module stops in the function `stack` gives it for that.)
+    let innermost = e.downcast_ref::<wasmtime::WasmBacktrace>().and_then(|b| b.frames().first()).and_then(|f| f.func_name());
+    if innermost == Some(stack::TOO_DEEP) {
+        return Failure::TooDeep;
     }
     match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::OutOfFuel) => Failure::OutOfFuel,
         Some(trap) => Failure::Trap(trap.to_string()),
-        // The store's limits refuse with these words (wasmtime's `StoreLimits`), under the
-        // backtrace wasmtime adds.
-        None if e.chain().any(|c| c.to_string().starts_with("forcing trap when growing")) => Failure::OverMemory,
         // Only the cause: the backtrace above it names the module's own functions, which say
         // little to a player.
         None => Failure::Trap(e.root_cause().to_string()),

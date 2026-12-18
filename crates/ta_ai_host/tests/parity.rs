@@ -9,7 +9,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use ta_ai::{Difficulty, Persona, SkirmishAi};
-use ta_ai_host::{Engine, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK};
+use ta_ai_host::{Backend, Engine, Failure, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK, stack};
 use ta_sim::{Sim, SimEvent};
 
 /// The made-up battle's checksum after ten minutes of the starter kit against itself. The game's
@@ -222,4 +222,60 @@ fn the_starter_plays_as_the_games_own_on_the_installed_maps() {
 #[ignore = "plays the installed game's largest maps for half an hour each, several minutes"]
 fn the_heaviest_thinks() {
     installed_battles(HEAVY);
+}
+
+/// How deep the starter kit's calls nest: the least stack allowance it plays the made-up battle
+/// with, against the allowance a module has (`--ignored --nocapture`: a measure, not a check).
+#[test]
+#[ignore = "a measure: the made-up battle played a dozen times over"]
+fn the_starters_stack() {
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let starter = modules.get("starter");
+        let sim = common::synthetic(2, 21);
+        let players = [Player(Difficulty::Hard, Persona::Rush), Player(Difficulty::Normal, Persona::Balanced)];
+        // Whether it plays the battle through with `slots` an instance (its frames counted twice
+        // over: against those, and against the allowance as the game counts it).
+        let plays = |slots: u32| -> bool {
+            let engine = Engine::new(Backend::Cranelift).unwrap();
+            let counted = stack::count_frames(&starter, slots).unwrap();
+            let mut sim = sim.clone();
+            let mut ais = Vec::new();
+            for (p, player) in players.iter().enumerate() {
+                match ModuleAi::new(&engine, &counted, p as u8, &player.options(), &sim) {
+                    Ok(ai) => ais.push(ai),
+                    Err(Failure::Start(why)) if why == Failure::TooDeep.to_string() => return false,
+                    Err(f) => panic!("P{p}'s start: {f}"),
+                }
+            }
+            for _ in 0..10 * 60 * 30 {
+                let mut commands = Vec::new();
+                for ai in &mut ais {
+                    match ai.think(&sim) {
+                        Ok(c) => commands.extend(c),
+                        Err(Failure::TooDeep) => return false,
+                        Err(f) => panic!("tick {}: {f}", sim.tick),
+                    }
+                }
+                sim.step(&commands);
+            }
+            true
+        };
+        assert!(plays(stack::STACK_SLOTS), "it plays with the allowance itself");
+        let (mut lo, mut hi) = (stack::FRAME_SLOTS, stack::STACK_SLOTS);
+        while hi - lo > 16 {
+            let mid = lo + (hi - lo) / 2;
+            if plays(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        println!(
+            "the starter kit plays the made-up battle with {hi} slots an instance ({} KiB); a module may take {} ({:.1} times as many)",
+            hi as usize * stack::SLOT_BYTES / 1024,
+            stack::STACK_SLOTS,
+            stack::STACK_SLOTS as f64 / hi as f64
+        );
+    });
 }

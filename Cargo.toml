@@ -90,6 +90,10 @@ wasmtime = { version = "=48.0.12", default-features = false, features = ["cranel
 # Makes a module a component (tools and tests: a module's build gives a core module and the
 # contract it was built for). The version wasmtime's wasmparser pairs with.
 wit-component = "=0.254.2"
+# Reads a module and writes it again counting its frames (`ta_ai_host::stack`): the versions
+# wasmtime itself builds with, so nothing more is compiled in.
+wasmparser = { version = "=0.254.2", default-features = false, features = ["std", "validate", "features", "simd", "component-model"] }
+wasm-encoder = { version = "=0.254.2", default-features = false, features = ["std", "component-model", "wasmparser"] }
 
 [profile.dev]
 opt-level = 1

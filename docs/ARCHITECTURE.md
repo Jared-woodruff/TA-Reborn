@@ -2361,38 +2361,54 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * The host (`ta_ai_host`): wasmtime 48 (the LTS release that builds with Rust 1.95), Cranelift by
   default, Pulley (its interpreter) with `TA_AI_PULLEY=1` or where Cranelift cannot compile.
   Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs
-  made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack 2 MiB of
-  the thread's (the game's threads have 16 MiB; tests run modules on threads of 32). `Engine`
-  compiles a component once for the same bytes; `ModuleAi` is one player's instance, its
+  made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack at most
+  2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS; tests
+  run modules on threads of 32), its depth counted as below. `Engine` counts a component's frames
+  and compiles it once for the same bytes; `ModuleAi` is one player's instance, its
   `Store` holding the `Host` the imports reach: on each turn (`SkirmishAi::turn`'s, as the
   game's own) it takes the battle through `ta_ai::native::Window` with the player's eyes and
   answers the queries through `SimQueries`, as the game's own computer players are answered, so
   a module sees no more than they do.
 * Allowances, per call: fuel (`THINK_FUEL` 10^9 a think, `INIT_FUEL` four times that for the
   start) and the game's work (`THINK_WORK` 4x10^7 units of about a cell looked at, `INIT_WORK`
-  four times), each about four times the starter kit's heaviest (217,640,262 fuel and 9,789,839
-  work: four hard computer players at 29.6 minutes on Red River; 41,670,417 and 6,300,781 on
-  Metal Heck; its heaviest start 10,115,582 and 1,007,364; `tests/parity.rs`,
+  four times), each about four times the starter kit's heaviest (227,957,610 fuel and 9,789,839
+  work: four hard computer players at 29.6 minutes on Red River; 45,837,789 and 6,300,781 on
+  Metal Heck; its heaviest start 10,748,244 and 1,007,364; `tests/parity.rs`,
   `the_heaviest_thinks`). Each import is charged before it works: a call, plus the cells a
-  search may look at (a ring search's square, clamped to the map's reach) or the answer's length;
-  cells and places further than 2^13 cells off are taken at that distance (no overflow, no answer
-  changes). Memory 512 MiB (`StoreLimits`); a think's commands at most 4,096 naming 65,536 units,
-  their unit types and features ones the battle has; 16 MiB handed over a call (wasmtime's
-  hostcall fuel); 64 log lines a call, 1,024 bytes each, written after it under the target
-  `ta_ai_module`.
+  search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
+  simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`) or the
+  answer's length. A way's blockers are the exception, charged what their searches look at as
+  they look (`Sim::way_blockers_within`, which stops where the allowance ends, its answer
+  otherwise the same). Cells and places further than 2^13 cells off are taken at that distance
+  (no overflow, no answer changes). Memory 512 MiB all told, however many memories, and 2^20
+  table entries (`Host` is the store's `ResourceLimiter`; at most 4 instances, 4 memories and 16
+  tables), counted in the module's own pages as it declares and grows them, the same on every
+  computer; a think's commands at most 4,096 naming 65,536 units, their unit types and features
+  ones the battle has; 16 MiB handed over a call (wasmtime's hostcall fuel); 64 log lines a call,
+  1,024 bytes each, written after it under the target `ta_ai_module`.
 * Fuel is counted the same on every computer from `init` on: instantiating lays the module's
   data into memory a page at a time, and the pages are the compiler's (4 KiB on x86-64, 16 on
   Apple's processors, 64 for Pulley), so instantiating has an allowance of its own and `init`
   starts from a full one. `tests/sandbox.rs` plays a module and the example on Cranelift and
   Pulley side by side: the same commands, fuel and work left at every think, the same checksums.
-  (A native stack overflowing traps where the compiler's frames fill it, which may differ: the
-  2 MiB are far beyond what a module's own stack, in its memory, lets it nest.)
+* The stack (`stack`): a frame's size is its compiler's, so a module nesting its calls as deep as
+  wasmtime lets it would stop at another call on another computer. Before compiling, every core
+  module of the component is written again (wasm-encoder's re-encoder): each function that calls
+  others (or a leaf of more than 256 slots) adds its frame at the most a compiler lays one out (a
+  16-byte slot for each parameter, local and value its operand stack holds at its highest, by the
+  validator's count, and 16 slots for the frame itself) to a global of its instance as it starts,
+  in a block of the function's results whose end, and every `return` and tail call, takes it off
+  again; past 24,576 slots (three quarters of the 2 MiB, divided among a store's 4 instances), it
+  calls a function of its own, named `ta-reborn: past the stack allowance`, that traps:
+  `Failure::TooDeep`, the same call on every computer, told by the innermost frame's name. The
+  starter kit nests 819 slots at the most on the made-up battle (`the_starters_stack`,
+  `--ignored`); the counting costs it about 5 to 10% more fuel.
 * Failing (`Failure`): a panic (its message reaches the log), running out of fuel or work, memory
-  past the limit, a type, weapon, feature definition or weapon slot past the battle's lists, an
-  order for another player or too many: the module is stopped for good at that tick, and
-  `Computer::Module` puts the game's own computer player (normal) in its place, thinking from its
-  next turn, the same on every computer. A module that cannot start leaves the game's own in its
-  place from the start.
+  past the limit, calls nested past the stack allowance, a type, weapon, feature definition or
+  weapon slot past the battle's lists, an order for another player or too many: the module is
+  stopped for good at that tick, and `Computer::Module` puts the game's own computer player
+  (normal) in its place, thinking from its next turn, the same on every computer. A module that
+  cannot start leaves the game's own in its place from the start.
 * Parity: the starter kit plays as the game's own, command for command and checksum for checksum
   (`tests/parity.rs`): on the made-up battle (its checksum after ten minutes is held, so every
   computer must come to it: a change to the simulation or the computer players changes it, and the

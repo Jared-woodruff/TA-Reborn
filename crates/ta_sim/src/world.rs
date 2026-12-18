@@ -490,11 +490,11 @@ impl World {
     }
 
     /// Whether a cell of `region` lies within `slack` cells (Chebyshev) of `anchor`: the anchor
-    /// first, then ring by ring.
+    /// first, then ring by ring ([`ring`]: `(2 slack + 1)²` cells looked at, at most).
     pub fn region_within(&self, spec: &MoveSpec, region: Region, anchor: (i32, i32), slack: i32) -> bool {
         let Some(comp) = self.components.get(spec) else { return false };
         let at = |c: (i32, i32)| self.in_bounds(c.0, c.1) && comp[self.idx(c.0, c.1)] == region;
-        (0..=slack).any(|ring| (-ring..=ring).any(|dz| (-ring..=ring).any(|dx| (dx.abs() == ring || dz.abs() == ring) && at((anchor.0 + dx, anchor.1 + dz)))))
+        (0..=slack).any(|r| ring(anchor, r).any(at))
     }
 
     /// Nearest anchor cell to `goal` inside region `region` (spiral search).
@@ -502,17 +502,12 @@ impl World {
         let comp = self.components.get(spec)?;
         for r in 0..=max_radius {
             let mut best: Option<(i32, (i32, i32))> = None;
-            for dz in -r..=r {
-                for dx in -r..=r {
-                    if dx.abs() != r && dz.abs() != r {
-                        continue;
-                    }
-                    let c = (goal.0 + dx, goal.1 + dz);
-                    if self.in_bounds(c.0, c.1) && comp[self.idx(c.0, c.1)] == region {
-                        let d = dx * dx + dz * dz;
-                        if best.is_none_or(|(bd, bc)| d < bd || d == bd && c < bc) {
-                            best = Some((d, c));
-                        }
+            for c in ring(goal, r) {
+                if self.in_bounds(c.0, c.1) && comp[self.idx(c.0, c.1)] == region {
+                    let (dx, dz) = (c.0 - goal.0, c.1 - goal.1);
+                    let d = dx * dx + dz * dz;
+                    if best.is_none_or(|(bd, bc)| d < bd || d == bd && c < bc) {
+                        best = Some((d, c));
                     }
                 }
             }
@@ -974,9 +969,35 @@ impl World {
     }
 }
 
+/// The cells `r` from `c` (Chebyshev), row by row (the cell itself for 0): the edge of the square
+/// alone, as the cells of the whole square on it come in its rows, so that a search ring by ring
+/// out to `r` looks at `(2r + 1)²` cells all told, not a whole square for every ring.
+pub(crate) fn ring(c: (i32, i32), r: i32) -> impl Iterator<Item = (i32, i32)> {
+    (-r..=r).flat_map(move |dz| {
+        // (A row inside the square has two cells on its edge: its ends.)
+        let step = if dz.abs() == r { 1 } else { 2 * r as usize };
+        (-r..=r).step_by(step).map(move |dx| (c.0 + dx, c.1 + dz))
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_ring_is_the_squares_edge_in_its_order() {
+        for c in [(0, 0), (5, -3), (-40, 17)] {
+            for r in 0..40i32 {
+                let edge: Vec<(i32, i32)> = (-r..=r)
+                    .flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)))
+                    .filter(|&(dx, dz)| dx.abs() == r || dz.abs() == r)
+                    .map(|(dx, dz)| (c.0 + dx, c.1 + dz))
+                    .collect();
+                assert_eq!(ring(c, r).collect::<Vec<_>>(), edge, "ring {r} round {c:?}");
+            }
+            assert_eq!((0..=30).map(|r| ring(c, r).count()).sum::<usize>(), 61 * 61);
+        }
+    }
 
     /// A 64×48-cell test world: gentle slopes, a ridge, a sea along the east edge, void
     /// cells and a few buildings (one with a non-blocking yard cell).

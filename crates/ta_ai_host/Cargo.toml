@@ -12,6 +12,8 @@ ta_ai.workspace = true
 ta_ai_api.workspace = true
 ta_sim.workspace = true
 wasmtime.workspace = true
+wasmparser.workspace = true
+wasm-encoder.workspace = true
 log.workspace = true
 
 [dev-dependencies]

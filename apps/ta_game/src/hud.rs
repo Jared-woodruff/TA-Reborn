@@ -3488,6 +3488,7 @@ mod tests {
             let words: Vec<(String, f32, Color32)> = words.iter().map(|w| (w.to_string(), 13.0, Color32::WHITE)).collect();
             let out = ctx.run_ui(Default::default(), |ui| ghost_words(&ui.painter().with_clip_rect(room), at, words.clone()));
             let drawn: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(Rect::from_min_size(t.pos, t.galley.size())) } else { None }).collect();
+            out.drop_without_applying_deltas();
             // (Each twice: its shadow, then itself.)
             assert_eq!(drawn.len(), words.len() * 2);
             drawn.into_iter().skip(1).step_by(2).collect()

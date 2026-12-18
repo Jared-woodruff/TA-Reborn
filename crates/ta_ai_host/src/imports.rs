@@ -4,20 +4,23 @@
 //!
 //! Each call is charged against the call's allowance of the game's own work (the think's, the
 //! start's), in units of about a map cell looked at: [`CALL`] a call, more for what the answer
-//! takes (the cells a search may look at, before it looks; the answer's length). Past the
-//! allowance, the call stops the module ([`Trouble::OverWork`]); so does an id past the battle's
-//! lists ([`Trouble::NoSuch`]). Places and cells far off the map are taken nearer
-//! ([`MAX_CELL`]): no answer about the map changes, and no sum overflows.
+//! takes (the cells a search may look at, before it looks, ring by ring each ring's edge alone;
+//! the way's blockers, what their searches look at as they look, stopped where the allowance
+//! ends; the answer's length). Past the allowance, the call stops the module
+//! ([`Trouble::OverWork`]); so does an id past the battle's lists ([`Trouble::NoSuch`]). Places
+//! and cells far off the map are taken nearer ([`MAX_CELL`]): no answer about the map changes, and
+//! no sum overflows.
 
 use std::fmt;
 
 use ta_ai::native::{SimQueries, Window};
 use ta_ai_api::{self as api, Fx, FxVec3, Queries, UnitId};
 use ta_sim::Sim;
-use wasmtime::StoreLimits;
 
 use crate::bindings::ta_reborn::computer_player::{battle, log as wlog, queries, types as wit};
 use crate::convert::{to_api, to_wit};
+use crate::stack::MAX_INSTANCES;
+use crate::{MAX_MEMORIES, MAX_MEMORY, MAX_TABLE_ENTRIES, MAX_TABLES};
 
 /// A call's own cost.
 pub const CALL: u64 = 16;
@@ -30,9 +33,6 @@ const MAX_FOOTPRINT: u32 = MAX_CELL as u32;
 /// What a turn's unit costs to send (its record and its orders: [`ORDER`] each).
 const UNIT: u64 = 64;
 const ORDER: u64 = 8;
-/// A way-blockers search: its two bounded searches (`ta_sim`'s `WAY_CELLS` and `REACH_CELLS`) and
-/// the look round its goal.
-const WAY_SEARCH: u64 = 20_000 + 10_000 + 17 * 17;
 /// The most log lines and bytes kept from a call (the rest counted).
 const LOG_LINES: usize = 64;
 const LOG_BYTES: usize = 16 << 10;
@@ -46,6 +46,8 @@ pub enum Trouble {
     OverWork,
     /// An id past the battle's lists.
     NoSuch(String),
+    /// More memory, or more table entries, than a module may have, all told.
+    OverMemory,
 }
 
 /// The error a call stopped by the game ends with.
@@ -57,6 +59,7 @@ impl fmt::Display for Stop {
         match &self.0 {
             Trouble::OverWork => write!(f, "past the allowance of the game's work"),
             Trouble::NoSuch(what) => write!(f, "named {what}"),
+            Trouble::OverMemory => write!(f, "past the memory a module may have"),
         }
     }
 }
@@ -83,12 +86,14 @@ pub struct Host {
     log: Vec<(wlog::Level, String)>,
     log_bytes: usize,
     log_dropped: usize,
-    pub(crate) limits: StoreLimits,
+    /// The module's memories and tables, all told: bytes, and entries ([`ResourceLimiter`]).
+    memory: usize,
+    table_entries: usize,
 }
 
 impl Host {
-    pub(crate) fn new(player: u8, limits: StoreLimits) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), work: 0, trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, limits }
+    pub(crate) fn new(player: u8) -> Host {
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), work: 0, trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
@@ -178,7 +183,8 @@ impl Host {
     }
 
     /// A ring search's radius from `c`, no further than the whole map, and charged: every cell it
-    /// may look at.
+    /// may look at (the simulation's searches look at each ring's edge alone, `(2r + 1)²` cells
+    /// all told).
     fn search(&mut self, c: (i32, i32), radius: i32) -> wasmtime::Result<i32> {
         if radius < 0 {
             self.charge(CALL)?;
@@ -194,6 +200,52 @@ impl Host {
     fn type_area(&self, type_id: usize) -> u64 {
         let fp = self.sim().types.get(type_id).footprint;
         (fp.0 as u64 + 1) * (fp.1 as u64 + 1)
+    }
+}
+
+/// What a module may hold, all told, whatever it holds it in: [`MAX_MEMORY`] of memory, however many
+/// memories it has, and [`MAX_TABLE_ENTRIES`] in its tables. A memory or table is counted as the
+/// module declares and grows it (never by the computer's pages), so the same growth is refused on
+/// every computer, and it stops the module ([`Trouble::OverMemory`]): no module is left to carry
+/// on with less than it asked for. A growth failing otherwise (past its own declared most) stops
+/// it too.
+impl wasmtime::ResourceLimiter for Host {
+    fn memory_growing(&mut self, current: usize, desired: usize, _maximum: Option<usize>) -> wasmtime::Result<bool> {
+        let total = self.memory.saturating_sub(current).saturating_add(desired);
+        if total > MAX_MEMORY {
+            return Err(self.stop(Trouble::OverMemory));
+        }
+        self.memory = total;
+        Ok(true)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        Err(error)
+    }
+
+    fn table_growing(&mut self, current: usize, desired: usize, _maximum: Option<usize>) -> wasmtime::Result<bool> {
+        let total = self.table_entries.saturating_sub(current).saturating_add(desired);
+        if total > MAX_TABLE_ENTRIES {
+            return Err(self.stop(Trouble::OverMemory));
+        }
+        self.table_entries = total;
+        Ok(true)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        Err(error)
+    }
+
+    fn instances(&self) -> usize {
+        MAX_INSTANCES
+    }
+
+    fn memories(&self) -> usize {
+        MAX_MEMORIES
+    }
+
+    fn tables(&self) -> usize {
+        MAX_TABLES
     }
 }
 
@@ -353,9 +405,13 @@ impl queries::Host for Host {
     }
 
     fn way_blockers(&mut self, s: wit::MoveSpec, from: wit::Vec3, to: wit::Vec3) -> wasmtime::Result<Vec<u32>> {
-        self.charge(CALL + WAY_SEARCH)?;
-        let found = self.queries().way_blockers(&spec(s), place(from), place(to));
-        self.charge(found.len() as u64)?;
+        self.charge(CALL)?;
+        // (Its searches count what they look at as they look, and stop where the allowance ends:
+        // the answer `SimQueries` gives, as the simulation gives it.)
+        let Some((found, used)) = self.sim().way_blockers_within(&spec(s), place(from), place(to), self.work.max(0) as u64) else {
+            return Err(self.stop(Trouble::OverWork));
+        };
+        self.charge(used.saturating_add(found.len() as u64))?;
         Ok(to_wit::ids(&found))
     }
 
@@ -530,5 +586,30 @@ impl queries::Host for Host {
         self.charge(CALL)?;
         let (t, s, w, target) = (self.unit_type(type_id)?, self.weapon_slot(slot)?, self.weapon_type(weapon)?, self.unit_type(target_type)?);
         Ok(self.queries().keeps_to_own_targets(t, s, w, target, owner))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wasmtime::ResourceLimiter;
+
+    use super::*;
+
+    #[test]
+    fn memory_and_tables_are_held_all_told() {
+        let mut host = Host::new(0);
+        // A memory, then another: the two together past the most a module may have.
+        assert!(host.memory_growing(0, 300 << 20, None).unwrap());
+        assert!(host.memory_growing(0, 300 << 20, None).is_err());
+        assert_eq!(host.trouble.take(), Some(Trouble::OverMemory));
+        // The first grown within it, then past it.
+        assert!(host.memory_growing(300 << 20, MAX_MEMORY, None).unwrap());
+        assert!(host.memory_growing(MAX_MEMORY, MAX_MEMORY + (64 << 10), None).is_err());
+        assert_eq!(host.trouble.take(), Some(Trouble::OverMemory));
+        // Tables likewise.
+        assert!(host.table_growing(0, MAX_TABLE_ENTRIES / 2, None).unwrap());
+        assert!(host.table_growing(0, MAX_TABLE_ENTRIES / 2, None).unwrap());
+        assert!(host.table_growing(0, 1, None).is_err());
+        assert_eq!(host.trouble.take(), Some(Trouble::OverMemory));
     }
 }

@@ -59,9 +59,14 @@ fn misbehaving(mode: &str, at: u64) -> Option<(Sim, Result<ModuleAi, Failure>)> 
 
 /// The same, compiled by `backend`.
 fn misbehaving_on(backend: Backend, mode: &str, at: u64) -> Option<(Sim, Result<ModuleAi, Failure>)> {
+    misbehaving_with(backend, &[("mode", mode), ("at", &at.to_string())])
+}
+
+/// The same, with those options.
+fn misbehaving_with(backend: Backend, opts: &[(&str, &str)]) -> Option<(Sim, Result<ModuleAi, Failure>)> {
     let module = common::modules()?.get("misbehave");
     let sim = common::synthetic(2, 3);
-    let ai = ModuleAi::new(engine(backend), &module, 0, &options(&[("mode", mode), ("at", &at.to_string())]), &sim);
+    let ai = ModuleAi::new(engine(backend), &module, 0, &options(opts), &sim);
     Some((sim, ai))
 }
 
@@ -136,6 +141,51 @@ fn asking_the_game_too_much_is_stopped() {
             let Some((mut sim, ai)) = misbehaving(mode, 0) else { return };
             let (failure, _) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
             assert_eq!(failure, Failure::OverWork, "{mode}");
+        }
+    });
+}
+
+/// A search as far as a think's allowance lets it look takes no more of the game's time than the
+/// allowance counts (the cells it may look at, ring by ring: not a square for every ring).
+#[test]
+fn a_far_search_takes_what_it_is_charged() {
+    common::with_stack(|| {
+        let Some((mut sim, ai)) = misbehaving("far-search", 0) else { return };
+        let mut ai = ai.unwrap();
+        let t = std::time::Instant::now();
+        assert!(until_it_fails(&mut sim, &mut ai, 3 * 15).is_none(), "{:?}", ai.failure());
+        // (Three searches of some 37 million cells each: well under a second, built for release.
+        // Looking at a whole square for every ring, each would be some 38 billion.)
+        assert!(t.elapsed() < std::time::Duration::from_secs(60), "{:?}", t.elapsed());
+        assert!(ta_ai_host::THINK_WORK - ai.work_left() > 30_000_000, "charged for every cell it may look at");
+    });
+}
+
+#[test]
+fn calls_nested_too_deep_stop_it_at_the_same_think_everywhere() {
+    common::with_stack(|| {
+        // Twice with Cranelift and once with Pulley: frames differ from compiler to compiler,
+        // the allowance is counted the same.
+        let mut ticks = Vec::new();
+        for backend in [Backend::Cranelift, Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "deep"), ("at", "60")]) else { return };
+            let (failure, tick) = until_it_fails(&mut sim, &mut ai.unwrap(), 300).expect("it fails");
+            assert_eq!(failure, Failure::TooDeep, "{backend:?}");
+            assert!(tick >= 60, "it thought as it should before: failed at {tick}");
+            ticks.push(tick);
+        }
+        assert!(ticks.windows(2).all(|w| w[0] == w[1]), "the same think every time: {ticks:?}");
+    });
+}
+
+#[test]
+fn calls_nested_within_the_allowance_play_on() {
+    common::with_stack(|| {
+        for backend in [Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "deep"), ("depth", "300")]) else { return };
+            let mut ai = ai.unwrap();
+            // (Every think nests as deep, and its frames come off the count as they return.)
+            assert!(until_it_fails(&mut sim, &mut ai, 600).is_none(), "{backend:?}: {:?}", ai.failure());
         }
     });
 }

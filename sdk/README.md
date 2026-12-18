@@ -71,15 +71,20 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   the number of unit slots; features come once, then as they change.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (WebAssembly instructions, about) and
   ask the game for 40,000,000 units of work (about a map cell looked at: each query costs a call
-  and what it looks at, before it looks); a start, four times as much. They are about four times
-  what the starter kit's heaviest think took (four hard computer players half an hour into a
-  battle on Red River). Memory is held to 512 MiB; a think gives at most 4,096 commands naming
-  65,536 units all told; a call hands the game at most 16 MiB; 64 log lines a call (1,024 bytes
-  each) reach the game's log, the rest counted.
-- **Failing.** A module that panics, runs past an allowance, names a unit type, weapon, feature
-  or weapon slot the battle has not, or orders another player's units is stopped for good, the
-  same tick on every computer, and the game's own computer player (normal) plays on in its place.
-  Its log says why.
+  and what it may look at, charged before it looks, a search every cell within its radius; the
+  way's blockers cost what their searches look at, charged as they look); a start, four times as
+  much. They are about four times what the starter kit's heaviest think took (four hard computer
+  players half an hour into a battle on Red River). Memory is held to 512 MiB, all of a module's
+  memories together. Calls nest at most 24,576 slots deep, counted the same on every computer:
+  each function that calls others counts a slot for each of its parameters and locals and each
+  value on its operand stack at its highest, and 16 more (several hundred ordinary frames; the
+  starter kit takes 819 at the most: keep recursion bounded). A think gives at most 4,096
+  commands naming 65,536 units all told; a call hands the game at most 16 MiB; 64 log lines a
+  call (1,024 bytes each) reach the game's log, the rest counted.
+- **Failing.** A module that panics, runs past an allowance, nests its calls past the stack's,
+  names a unit type, weapon, feature or weapon slot the battle has not, or orders another
+  player's units is stopped for good, the same tick on every computer, and the game's own
+  computer player (normal) plays on in its place. Its log says why.
 
 The game's side is `crates/ta_ai_host` (docs/ARCHITECTURE.md, "Computer players made as mods").
 Its tests build this kit (`target/ai-modules`), run the misbehaving module, play the example, and
