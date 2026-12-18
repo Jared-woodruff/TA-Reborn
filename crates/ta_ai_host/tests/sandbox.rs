@@ -54,9 +54,14 @@ fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// The misbehaving module as player 0 of a made-up battle, `mode` from tick `at`.
 fn misbehaving(mode: &str, at: u64) -> Option<(Sim, Result<ModuleAi, Failure>)> {
+    misbehaving_on(Backend::Cranelift, mode, at)
+}
+
+/// The same, compiled by `backend`.
+fn misbehaving_on(backend: Backend, mode: &str, at: u64) -> Option<(Sim, Result<ModuleAi, Failure>)> {
     let module = common::modules()?.get("misbehave");
     let sim = common::synthetic(2, 3);
-    let ai = ModuleAi::new(engine(Backend::Cranelift), &module, 0, &options(&[("mode", mode), ("at", &at.to_string())]), &sim);
+    let ai = ModuleAi::new(engine(backend), &module, 0, &options(&[("mode", mode), ("at", &at.to_string())]), &sim);
     Some((sim, ai))
 }
 
@@ -74,13 +79,20 @@ fn until_it_fails(sim: &mut Sim, ai: &mut ModuleAi, ticks: u64) -> Option<(Failu
 #[test]
 fn an_endless_loop_runs_out_of_fuel() {
     common::with_stack(|| {
-        let Some((mut sim, ai)) = misbehaving("endless", 60) else { return };
-        let mut ai = ai.unwrap();
-        let (failure, tick) = until_it_fails(&mut sim, &mut ai, 300).expect("it fails");
-        assert_eq!(failure, Failure::OutOfFuel);
-        assert!(tick >= 60, "it thought as it should before: failed at {tick}");
-        // Stopped for good.
-        assert_eq!(ai.think(&sim).unwrap_err(), Failure::OutOfFuel);
+        // Twice with Cranelift and once with Pulley: stopped at the same think every time, as it
+        // must be on every computer of a battle.
+        let mut ticks = Vec::new();
+        for backend in [Backend::Cranelift, Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_on(backend, "endless", 60) else { return };
+            let mut ai = ai.unwrap();
+            let (failure, tick) = until_it_fails(&mut sim, &mut ai, 300).expect("it fails");
+            assert_eq!(failure, Failure::OutOfFuel, "{backend:?}");
+            assert!(tick >= 60, "it thought as it should before: failed at {tick}");
+            // Stopped for good.
+            assert_eq!(ai.think(&sim).unwrap_err(), Failure::OutOfFuel);
+            ticks.push(tick);
+        }
+        assert!(ticks.windows(2).all(|w| w[0] == w[1]), "the same think every time: {ticks:?}");
     });
 }
 
@@ -104,9 +116,15 @@ fn a_refusal_to_start_is_the_modules_own() {
 #[test]
 fn a_memory_hog_is_stopped_at_its_limit() {
     common::with_stack(|| {
-        let Some((mut sim, ai)) = misbehaving("hog", 0) else { return };
-        let (failure, _) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
-        assert_eq!(failure, Failure::OverMemory);
+        // At the same think every time, whichever compiles it.
+        let mut ticks = Vec::new();
+        for backend in [Backend::Cranelift, Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_on(backend, "hog", 0) else { return };
+            let (failure, tick) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
+            assert_eq!(failure, Failure::OverMemory, "{backend:?}");
+            ticks.push(tick);
+        }
+        assert!(ticks.windows(2).all(|w| w[0] == w[1]), "the same think every time: {ticks:?}");
     });
 }
 
