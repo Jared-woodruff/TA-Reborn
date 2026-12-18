@@ -24,8 +24,10 @@
 //! ta_reborn_ai::export_computer_player!(Mine);
 //! ```
 //!
-//! Build it with `cargo build --release --target wasm32-unknown-unknown` as a `cdylib`. Nothing
-//! outside the battle reaches a module (no clock, no files, no randomness but the battle's seed):
+//! Build it with `cargo build --release --target wasm32-unknown-unknown` as a `cdylib`, then make
+//! the module a component of the contract (`sdk/wit`) with the `wit-component` crate
+//! (`ComponentEncoder::default().module(&wasm)?.validate(true).encode()`): the game runs
+//! components. (`ta-tools ai build` is to do both.) Nothing outside the battle reaches a module (no clock, no files, no randomness but the battle's seed):
 //! every computer must decide the same. Its log lines ([`log`]'s macros, and a panic's message)
 //! go to the game's log. A module that panics, runs past its allowance of work or memory, or
 //! gives an order for another player is stopped, and the game's own computer player takes over.
@@ -187,5 +189,12 @@ fn start_logging() {
     if log::set_logger(&GAME_LOG).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
     }
-    std::panic::set_hook(Box::new(|info| host_log::log(host_log::Level::Error, &format!("panicked: {info}"))));
+    std::panic::set_hook(Box::new(|info| {
+        let what = info.payload_as_str().unwrap_or("(no message)");
+        let said = match info.location() {
+            Some(at) => format!("panicked at {}:{}: {what}", at.file(), at.line()),
+            None => format!("panicked: {what}"),
+        };
+        host_log::log(host_log::Level::Error, &said)
+    }));
 }

@@ -63,6 +63,10 @@ pub const THINK_WORK: i64 = 100_000_000;
 pub const MAX_COMMANDS: usize = 4096;
 /// The most units a think's commands may name, all told.
 pub const MAX_COMMAND_UNITS: usize = 65_536;
+/// The most a module may hand the game in one call, in bytes as the game holds it: a log line, or
+/// a think's commands (wasmtime's hostcall fuel; its own default is 128 MiB). A think's commands at
+/// their most take well under a megabyte.
+pub const HOSTCALL_BYTES: usize = 16 << 20;
 
 /// How a module is run: compiled to the computer's own code (Cranelift), or interpreted (Pulley,
 /// slower, for computers Cranelift cannot compile for and to try a module as such a computer
@@ -184,15 +188,21 @@ impl ModuleAi {
         let limits: StoreLimits = StoreLimitsBuilder::new().memory_size(MAX_MEMORY).memories(4).tables(16).table_elements(1 << 20).instances(16).trap_on_grow_failure(true).build();
         let mut store = Store::new(&engine.engine, Host::new(player, limits));
         store.limiter(|h| &mut h.limits);
+        store.set_hostcall_fuel(HOSTCALL_BYTES);
         store.data_mut().begin(sim, INIT_WORK);
+        // Instantiating lays the module's data into its memory, a page at a time, and the pages
+        // are the compiler's: 4 KiB here, 16 KiB on Apple's processors, 64 KiB for Pulley. The fuel
+        // that takes differs from computer to computer, so it has an allowance of its own, and
+        // `init` starts again from a full one: from there on every computer counts the same.
         store.set_fuel(INIT_FUEL).map_err(|e| Failure::Load(e.to_string()))?;
         let exports = match bindings::Player::instantiate(&mut store, &component, &engine.linker) {
             Ok(e) => e,
             Err(e) => {
-                store.data_mut().end();
-                return Err(Failure::Load(format!("{e:#}")));
+                let trouble = store.data_mut().end();
+                return Err(Failure::Load(failure(&e, trouble).to_string()));
             }
         };
+        store.set_fuel(INIT_FUEL).map_err(|e| Failure::Load(e.to_string()))?;
         let setup = wit::Setup { player, options: options.to_vec() };
         let started = exports.call_init(&mut store, &setup);
         let trouble = store.data_mut().end();
@@ -305,8 +315,12 @@ fn failure(e: &wasmtime::Error, trouble: Option<Trouble>) -> Failure {
     match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::OutOfFuel) => Failure::OutOfFuel,
         Some(trap) => Failure::Trap(trap.to_string()),
-        None if format!("{e}").contains("forcing trap when growing memory") => Failure::OverMemory,
-        None => Failure::Trap(format!("{e:#}")),
+        // The store's limits refuse with these words (wasmtime's `StoreLimits`), under the
+        // backtrace wasmtime adds.
+        None if e.chain().any(|c| c.to_string().starts_with("forcing trap when growing")) => Failure::OverMemory,
+        // Only the cause: the backtrace above it names the module's own functions, which say
+        // little to a player.
+        None => Failure::Trap(e.root_cause().to_string()),
     }
 }
 

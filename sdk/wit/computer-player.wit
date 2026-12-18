@@ -23,7 +23,8 @@ interface battle {
 /// Every call is charged against the think's allowance of the game's own work (a call, the
 /// answer's length, the cells a search looks at); past it, the think fails. Ids past the
 /// catalogue's lists (unit types, weapon types, feature definitions, weapon slots) fail it too.
-/// Places further than 2^30 pixels off, cells further than 2^24 off, are taken at that distance.
+/// Cells further than 8192 (2^13) off the map's corner either way, places further than as many
+/// cells of 16 pixels, and footprints wider, are taken at that distance: no map is so large.
 interface queries {
     // (Three named so here: a function and a type may not share a name.)
     use types.{

@@ -30,11 +30,16 @@ impl log::Log for Keep {
 
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
-            LINES.lock().unwrap().push(format!("{}", r.args()));
+            lines().push(format!("{}", r.args()));
         }
     }
 
     fn flush(&self) {}
+}
+
+/// The lines kept so far (a test that failed while looking at them leaves them as they were).
+fn lines() -> std::sync::MutexGuard<'static, Vec<String>> {
+    LINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn keep_lines() {
@@ -148,8 +153,9 @@ fn a_panic_stops_it_and_its_message_reaches_the_log() {
         let Some((mut sim, ai)) = misbehaving("panic", 45) else { return };
         let (failure, tick) = until_it_fails(&mut sim, &mut ai.unwrap(), 120).expect("it fails");
         assert!(matches!(&failure, Failure::Trap(why) if why.contains("unreachable")), "{failure:?}");
-        let said = format!("player 0: panicked: misbehaving at tick {tick}, as asked");
-        assert!(LINES.lock().unwrap().iter().any(|l| l.contains(&said)), "the log says why");
+        let said = format!("misbehaving at tick {tick}, as asked");
+        let lines = lines().clone();
+        assert!(lines.iter().any(|l| l.starts_with("player 0: panicked at ") && l.ends_with(&said)), "the log says why: {lines:?}");
     });
 }
 
@@ -160,7 +166,7 @@ fn a_chatty_module_is_cut_short_and_plays_on() {
         let Some((mut sim, ai)) = misbehaving("chatty", 0) else { return };
         let mut ai = ai.unwrap();
         assert!(until_it_fails(&mut sim, &mut ai, 20).is_none(), "{:?}", ai.failure());
-        let lines = LINES.lock().unwrap();
+        let lines = lines().clone();
         let first = lines.iter().position(|l| l.starts_with("player 0: line 0 of tick")).expect("its first line");
         assert!(lines[first..].iter().any(|l| l.contains("(9936 more lines)")), "the rest counted");
     });
