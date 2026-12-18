@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.1.5 — 2026-12-18
+
+Far more can be given a key of your own, turning and moving the view among them, and buildings
+can be planned over trees, rocks and wrecks, which the constructor reclaims first. On a Mac, two
+fingers on the trackpad pan the battlefield, and spreading or pinching them zooms. Supreme
+Commander's factions play closer to Forged Alliance: their shots leave the barrels, legs and
+landing gear fold in flight, the Fatboy fires only the guns that face its target and builds standing
+still, units far off are painted as in Forged Alliance, and builders no longer build through hills;
+the launcher offers to UPDATE the factions. Hits throw their sparks on the way the shot was going, a
+big blast's shockwave rolls out as a front of dust, and the speed keys gain a 1.25× step. Mods can
+set the way each piece's shots leave, how far a weapon turns, factories that build only standing
+still and builders that need a clear line to their work. Games saved with 1.1.4 can't be resumed;
+replays recorded with it still play, but may turn out differently.
 
 ### Added
 - Far more can be given a key of the player's own (issue #246), in the options' and the launcher's
@@ -74,6 +86,14 @@
   aircraft with the Commander.
 - The numeric keypad's digits select the control groups and its Enter opens the chat, as the main
   keys of the same name do.
+- The launcher's pages share one width and margin: Maps, Mods and Skins take the whole width,
+  Play, Benchmark, Profile and About a centred column and Settings a narrower one, where a wide
+  screen had shown empty bands. The Maps page shows the map's picture first and large, with QUICK
+  BATTLE beside SET UP SKIRMISH; a mod without a picture gets a plate with its initials; a list
+  with nothing in it says so on a plate of its own; and the profile's overview reads as a service
+  record, its XP BY SOURCE a lit gauge beside the latest battles. A failed update or install turns
+  its card red and says so first, and the notices stand over the footer, never over a page's last
+  rows.
 
 ### Fixed
 - Supreme Commander's builders no longer build through hills and mountains. Their reach is five
