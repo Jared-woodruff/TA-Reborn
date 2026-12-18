@@ -789,7 +789,8 @@ impl SkirmishAi {
     /// Approach a remembered position before attacking an unseen unit. The simulation
     /// drops unit-target orders without sensor contact, so the approach must stand alone.
     fn air_attack(&self, sim: &Battle, planes: &[UnitId], target: UnitId, at: FxVec3, queue: bool, out: &mut Vec<Command>) {
-        let hidden = sim.unit(target).is_none_or(|u| u.dead || sim.seen_by(u, self.player) == Seen::Hidden);
+        // (A contact on radar is not hidden: it is attacked as it is.)
+        let hidden = sim.unit(target).is_none_or(|u| u.dead || sim.seen_by(u, self.player) == Seen::Hidden) && !sim.contacts.iter().any(|c| c.id == target);
         if hidden {
             out.push(Command::Order { player: self.player, units: planes.to_vec(), order: Order::Move(at), queue });
         }

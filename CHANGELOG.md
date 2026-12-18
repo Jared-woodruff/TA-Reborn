@@ -9,6 +9,9 @@
   D-gun on the right and its laser on the left.
 
 ### Changed
+- The computer players read a battle through a window of their own, which shows them only what
+  their side sees: the groundwork for computer players that mods bring. They play exactly as
+  before: they never looked past the fog of war.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 

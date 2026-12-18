@@ -30,7 +30,7 @@ pub mod unit;
 pub mod vision;
 pub mod world;
 
-pub use battle::{Adjacency, Battle, Boost, Economy, EnhancementFit, Launch, Lists, MapFigures, Player, Queries, Snapshot, Unit, UnitFlows, WeaponState};
+pub use battle::{Adjacency, Battle, Boost, Contact, Economy, EnhancementFit, Launch, Lists, MapFigures, Player, Queries, Snapshot, Unit, UnitFlows, WeaponState};
 pub use catalogue::{
     ADJACENCY_AFFECTS, Abilities, AdjacencyAffect, AdjacencyBonus, Aura, Catalogue, Enhancement, EnhancementDef, FeatureDef, GameData, MAX_STOCKPILE, MAX_WEAPONS,
     RemoteView, STRATEGIC_CLASS, Shield, Slot, Toggle, UnitDef, UnitType, UnitTypes, WeaponDef, WeaponType, WeaponTypes,

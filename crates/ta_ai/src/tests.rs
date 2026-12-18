@@ -920,6 +920,76 @@ fn radar_contacts_are_not_identified() {
     assert_eq!(ai.enemy_base_seen, [false]);
 }
 
+/// A computer player's window shows what its side sees: an enemy in sight without what a player
+/// cannot see of it (its orders), one on radar alone as a contact (where and whose), nothing of one
+/// out of sight; no enemy's economy; its side's signals, not the enemy's. A test's look inside the
+/// computer players sees the whole battle.
+#[test]
+fn the_window_shows_what_the_players_side_sees() {
+    let mut sim = fixture_with_starts(&[(150, 150), (850, 850)]);
+    let tank = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(600, 0, 600), 0, true).unwrap();
+    sim.step(&[Command::Order { player: 1, units: vec![tank], order: Order::Move(FxVec3::from_ints(300, 0, 300)), queue: false }]);
+    let at = sim.unit(tank).unwrap().pos;
+    sim.players[1].economy.metal = Fx::from_int(500);
+    for player in [0, 1] {
+        sim.signals.push(ta_sim::Signal { player, kind: SignalKind::Attack, at: FxVec3::from_ints(400, 0, 400), tick: 0 });
+    }
+    // (Its unit, its contacts, whose signals, the enemy's metal.)
+    let look = |sim: &Sim, eyes: Option<u8>| {
+        let mut window = crate::native::Window::default();
+        window.take(sim, eyes);
+        let queries = crate::native::SimQueries { sim, eyes };
+        let b = window.battle(sim, &queries);
+        (b.unit(tank).cloned(), b.contacts.to_vec(), b.signals.iter().map(|g| g.player).collect::<Vec<u8>>(), b.players[1].economy.metal)
+    };
+
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    let (seen, contacts, signals, metal) = look(&sim, Some(0));
+    let seen = seen.expect("in sight");
+    assert!(seen.orders.is_empty() && seen.pos == at, "where it is, not where it goes");
+    assert!(contacts.is_empty());
+    assert_eq!((signals, metal), (vec![0], Fx::ZERO), "our signals, not the enemy's economy");
+    let (whole, _, signals, metal) = look(&sim, None);
+    assert_eq!(whole.expect("all of it").orders.len(), 1);
+    assert_eq!((signals, metal), (vec![0, 1], Fx::from_int(500)));
+
+    sim.vision.rebuild(&[]);
+    sim.vision.set_all(0, ta_sim::vision::RADAR);
+    let (seen, contacts, _, _) = look(&sim, Some(0));
+    assert!(seen.is_none(), "on radar: not a unit known");
+    assert_eq!(contacts, [ta_ai_api::Contact { id: tank, owner: 1, pos: at, carried: false }]);
+
+    sim.vision.rebuild(&[]);
+    let (seen, contacts, _, _) = look(&sim, Some(0));
+    assert!(seen.is_none() && contacts.is_empty(), "out of sight: nothing");
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    sim.vision.set_all(0, ta_sim::vision::RADAR);
+    let survey_whole = ai.survey(&w(&sim));
+    let mut window = crate::native::Window::default();
+    window.take(&sim, Some(0));
+    let queries = crate::native::SimQueries { sim: &sim, eyes: Some(0) };
+    let survey_seen = ai.survey(&window.battle(&sim, &queries));
+    assert_eq!(survey_whole.contacts, survey_seen.contacts, "the survey finds the same contacts either way");
+    ai.remember(&window.battle(&sim, &queries), &survey_seen);
+    assert!(ai.enemy_army.is_empty());
+
+    // Its questions are answered as much: about its side's sight alone, about the units it sees.
+    use ta_ai_api::Queries;
+    let still = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(700, 0, 650), 0, true).unwrap();
+    let there = sim.unit(still).unwrap().pos;
+    sim.vision.rebuild(&[]);
+    sim.vision.set_all(1, ta_sim::vision::LOS);
+    let (whole, ours) = (crate::native::SimQueries { sim: &sim, eyes: None }, crate::native::SimQueries { sim: &sim, eyes: Some(0) });
+    assert!(whole.in_sight(1, there) && !ours.in_sight(1, there), "not the enemy's sight");
+    assert_eq!((whole.seen_by(still, 1), ours.seen_by(still, 1)), (Seen::Visible, Seen::Hidden));
+    assert!(whole.flags_at(sim.vision_slot(1), there) != 0 && ours.flags_at(sim.vision_slot(1), there) == 0);
+    assert!(whole.stands_still(still) && !ours.stands_still(still), "out of its sight: nothing known of it");
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    let ours = crate::native::SimQueries { sim: &sim, eyes: Some(0) };
+    assert!(ours.stands_still(still), "in sight: seen standing");
+    assert_eq!(ours.seen_by(still, 0), Seen::Visible);
+}
+
 /// The enemy's starts are looked at: one found empty is dropped, one with their buildings is
 /// their base; a scout is sent to those not looked at yet.
 #[test]

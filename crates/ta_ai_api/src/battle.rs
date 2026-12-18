@@ -188,6 +188,16 @@ pub struct Launch {
     pub pos: FxVec3,
 }
 
+/// An enemy's unit on radar (or sonar) alone: where it is and whose, not what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contact {
+    pub id: UnitId,
+    pub owner: u8,
+    pub pos: FxVec3,
+    /// It hangs from a transport (one stowed inside one is not seen at all).
+    pub carried: bool,
+}
+
 /// The map's figures that hold for the battle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MapFigures {
@@ -199,7 +209,9 @@ pub struct MapFigures {
     pub metal_world: bool,
 }
 
-/// What changes in a battle, taken for a computer player's turn.
+/// What changes in a battle, taken for a computer player's turn: as its player sees it, through
+/// the fog of war (its own units and its allies', the enemy's in sight, contacts on radar), or the
+/// whole battle (a test's look inside).
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub tick: u64,
@@ -212,9 +224,19 @@ pub struct Snapshot {
     /// The tide's strength (what a tidal generator makes, per unit of its `tidal_generator`).
     pub tidal_strength: Fx,
     pub map: MapFigures,
+    /// The players (an enemy's economy is not seen: none).
     pub players: Vec<Player>,
-    /// The units by slot, as the simulation keeps them (the dead until they are taken away).
+    /// The units by slot, as the simulation keeps them (the dead until they are taken away): the
+    /// player's own, its allies' and the enemy's in sight, none in the slots of the others. Of an
+    /// enemy's, what a player sees: not its orders and where they lead, its factory's queue and
+    /// rally points, its missiles in stock, its fire and move states, its weapons' aims, its
+    /// self-destruct timer, whoever drives it, what its neighbours give it, the units stowed
+    /// inside it (empty, none, zero).
     pub units: Vec<Option<Unit>>,
+    /// The enemy's units on radar or sonar alone, in slot order.
+    pub contacts: Vec<Contact>,
+    /// The signals of the player and its allies, oldest first.
+    pub signals: Vec<Signal>,
     /// The strategic missiles in flight.
     pub launches: Vec<Launch>,
 }
@@ -224,8 +246,6 @@ pub struct Snapshot {
 pub struct Lists<'a> {
     /// The map's features (trees, rocks, wrecks...), by index.
     pub features: &'a [Feature],
-    /// The players' signals to their allies, oldest first.
-    pub signals: &'a [Signal],
     /// The map's start spots.
     pub start_spots: &'a [FxVec3],
     /// The units a mission has the computer players go for first (`AiPriorityTarget`), in order
@@ -262,6 +282,12 @@ pub trait Queries {
     fn seen_by(&self, unit: UnitId, player: u8) -> Seen;
     fn in_sight(&self, player: u8, pos: FxVec3) -> bool;
     fn explored(&self, player: u8, pos: FxVec3) -> bool;
+
+    /// Where `player`'s enemies stand: the middle of their buildings (with `buildings`), else of
+    /// their units (those a mission has the computer players ignore left out, the dead not yet
+    /// taken away kept); none if they have none. A read past the fog of war, for one purpose: a
+    /// mission without start spots tells its computer players so where the enemy is, at the start.
+    fn enemy_centre(&self, player: u8, buildings: bool) -> Option<FxVec3>;
 
     // The rules (a mission's, the mutators').
     fn is_allowed(&self, type_id: usize) -> bool;
@@ -316,6 +342,7 @@ pub struct Battle<'a> {
     pub start_spots: &'a [FxVec3],
     pub features: &'a [Feature],
     pub signals: &'a [Signal],
+    pub contacts: &'a [Contact],
     pub launches: &'a [Launch],
     priority_targets: &'a [UnitId],
     units: &'a [Option<Unit>],
@@ -340,7 +367,8 @@ impl<'a> Battle<'a> {
             players: &snapshot.players,
             start_spots: lists.start_spots,
             features: lists.features,
-            signals: lists.signals,
+            signals: &snapshot.signals,
+            contacts: &snapshot.contacts,
             launches: &snapshot.launches,
             priority_targets: lists.priority_targets,
             units: &snapshot.units,
@@ -403,6 +431,10 @@ impl<'a> Battle<'a> {
 
     pub fn explored(&self, player: u8, pos: FxVec3) -> bool {
         self.queries.explored(player, pos)
+    }
+
+    pub fn enemy_centre(&self, player: u8, buildings: bool) -> Option<FxVec3> {
+        self.queries.enemy_centre(player, buildings)
     }
 
     pub fn is_allowed(&self, type_id: usize) -> bool {

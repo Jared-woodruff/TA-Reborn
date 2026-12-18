@@ -1121,10 +1121,10 @@ impl SkirmishAi {
     pub fn start(player: u8, sim: &Battle, difficulty: Difficulty, persona: Persona) -> SkirmishAi {
         let persona = persona.resolve(sim.seed, player);
         // Home is the commander, else (missions) the middle of our buildings or units.
-        let centroid = |mine: bool, static_only: bool| {
+        let centroid = |static_only: bool| {
             let pts: Vec<FxVec3> = sim
                 .units()
-                .filter(|u| if mine { u.owner == player } else { sim.is_enemy(player, u.owner) && !sim.ai_ignores(u.id) })
+                .filter(|u| u.owner == player)
                 .filter(|u| !static_only || sim.unit_type(u).locomotion == Locomotion::Static)
                 .map(|u| u.pos)
                 .collect();
@@ -1138,8 +1138,8 @@ impl SkirmishAi {
             .units()
             .find(|u| u.owner == player && sim.unit_type(u).def.is_commander)
             .map(|u| u.pos)
-            .or_else(|| centroid(true, true))
-            .or_else(|| centroid(true, false))
+            .or_else(|| centroid(true))
+            .or_else(|| centroid(false))
             .unwrap_or_default();
         let allies: Vec<(u8, FxVec3)> = sim.units().filter(|u| u.owner != player && sim.allied(player, u.owner) && sim.unit_type(u).def.is_commander).map(|u| (u.owner, u.pos)).collect();
         // Where the enemy may be: the map's starts but ours and our allies' (which of them it
@@ -1160,7 +1160,7 @@ impl SkirmishAi {
             }
         }
         if enemy_bases.is_empty() {
-            enemy_bases.extend(centroid(false, true).or_else(|| centroid(false, false)));
+            enemy_bases.extend(sim.enemy_centre(player, true).or_else(|| sim.enemy_centre(player, false)));
         }
         let enemy_base_owners: Vec<u8> = enemy_bases.iter().map(|_| u8::MAX).collect();
         let enemy_base_seen: Vec<bool> = enemy_bases.iter().map(|_| false).collect();
@@ -1504,6 +1504,8 @@ impl SkirmishAi {
                     s.allies.push(u);
                 } else if u.carried_by.is_none() && !sim.ai_ignores(u.id) {
                     // (A mission's `AiIgnore` units: as though they weren't there.)
+                    // (A battle seen as the player sees it has the contacts on radar apart, below;
+                    // one read whole, as tests read it, among its units.)
                     match sim.seen_by(u, self.player) {
                         Seen::Visible => s.enemies.push(u),
                         Seen::Radar => s.contacts.push(u.pos),
@@ -1627,6 +1629,8 @@ impl SkirmishAi {
                 }
             }
         }
+        // (A mission's `AiIgnore` units, and units hanging from a transport: as above.)
+        s.contacts.extend(sim.contacts.iter().filter(|c| !c.carried && !sim.ai_ignores(c.id)).map(|c| c.pos));
         s
     }
 

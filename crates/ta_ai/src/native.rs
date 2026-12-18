@@ -3,13 +3,14 @@
 //! simulation answering the [`Queries`]), and the public face that takes a `Sim` and gives the
 //! simulation's `Command`s (`SkirmishAi::think`, the duty officer's).
 //!
-//! The battle read so is the simulation's exactly, every unit in it (the enemy's too), in the
-//! simulation's order: a computer player decides as it did reading the `Sim` itself.
+//! The battle read so is the simulation's as the computer player's side sees it, through the fog
+//! of war (`take_snapshot`), in the simulation's order: a computer player decides as it did
+//! reading the `Sim` itself, which it read so (by `Sim::seen_by`) all along.
 
 use std::sync::Arc;
 
 use ta_ai_api::{
-    Abilities, Adjacency, AdjacencyBonus, Aura, Battle, Boost, Catalogue, CategorySet, Command, Economy, Enhancement, EnhancementDef, EnhancementFit, FeatureDef, GameData,
+    Abilities, Adjacency, AdjacencyBonus, Aura, Battle, Boost, Catalogue, CategorySet, Command, Contact, Economy, Enhancement, EnhancementDef, EnhancementFit, FeatureDef, GameData,
     Launch, Lists, MapFigures, MoveSpec, Occupant, PlacementError, Player, Queries, Region, RemoteView, Seen, SelfJob, Shield, Snapshot, Toggle, Unit, UnitDef, UnitFlows,
     UnitId, UnitType, UnitTypes, WeaponDef, WeaponState, WeaponType, WeaponTypes,
 };
@@ -44,26 +45,58 @@ impl Clone for Window {
 }
 
 impl Window {
-    /// Takes the battle as `sim` has it now (the catalogue made again if its tables are others).
-    pub(crate) fn take(&mut self, sim: &Sim) {
+    /// Takes the battle as `sim` has it now, as player `eyes` sees it (none: the whole battle, for
+    /// a test's look inside); the catalogue made again if its tables are others.
+    pub(crate) fn take(&mut self, sim: &Sim, eyes: Option<u8>) {
         let fresh = self.made_from.as_ref().is_some_and(|(t, w, d)| Arc::ptr_eq(t, &sim.types) && Arc::ptr_eq(w, &sim.weapon_types) && Arc::ptr_eq(d, &sim.data));
         if !fresh {
             self.catalogue = Arc::new(catalogue(&sim.types, &sim.weapon_types, &sim.data));
             self.made_from = Some((sim.types.clone(), sim.weapon_types.clone(), sim.data.clone()));
         }
-        take_snapshot(&mut self.snapshot, sim);
+        take_snapshot(&mut self.snapshot, sim, eyes);
     }
 
     /// The battle last taken from `sim`, its queries answered by `queries`.
     pub(crate) fn battle<'s>(&'s self, sim: &'s Sim, queries: &'s dyn Queries) -> Battle<'s> {
-        let lists = Lists { features: &sim.features, signals: &sim.signals, start_spots: &sim.start_spots, priority_targets: sim.priority_targets() };
+        let lists = Lists { features: &sim.features, start_spots: &sim.start_spots, priority_targets: sim.priority_targets() };
         Battle::new(&self.catalogue, &self.snapshot, lists, queries)
     }
 }
 
-/// The simulation answering a computer player's questions.
+/// The simulation answering a computer player's questions, as player `eyes`'s side may ask them
+/// (none: everything, for a test's look inside): about units, what a player sees of those in sight
+/// (its own side's and the enemy's: [`SimQueries::known`]), what only their owners know about its
+/// own side's ([`SimQueries::ours`]), a mission's rules about those it sees or senses on radar or
+/// sonar ([`SimQueries::sensed`]); about sight, its own side's alone. Asked after anything else, it
+/// answers as for nothing there.
 pub(crate) struct SimQueries<'a> {
     pub(crate) sim: &'a Sim,
+    pub(crate) eyes: Option<u8>,
+}
+
+impl<'a> SimQueries<'a> {
+    /// The unit, if `eyes`'s side sees it (its own and its allies' always).
+    fn known(&self, unit: UnitId) -> Option<&'a ta_sim::Unit> {
+        let u = self.sim.unit(unit)?;
+        self.eyes.is_none_or(|me| self.sim.seen_by(u, me) == Seen::Visible).then_some(u)
+    }
+
+    /// The unit, if `eyes`'s side sees it or has it on radar or sonar.
+    fn sensed(&self, unit: UnitId) -> Option<&'a ta_sim::Unit> {
+        let u = self.sim.unit(unit)?;
+        self.eyes.is_none_or(|me| self.sim.seen_by(u, me) != Seen::Hidden).then_some(u)
+    }
+
+    /// The unit, if it is of `eyes`'s side (its own or an ally's).
+    fn ours(&self, unit: UnitId) -> Option<&'a ta_sim::Unit> {
+        let u = self.sim.unit(unit)?;
+        self.eyes.is_none_or(|me| self.sim.allied(me, u.owner)).then_some(u)
+    }
+
+    /// Whether `player` is of `eyes`'s side (whose sight it may ask after).
+    fn our_side(&self, player: u8) -> bool {
+        self.eyes.is_none_or(|me| self.sim.allied(me, player))
+    }
 }
 
 impl SkirmishAi {
@@ -74,8 +107,8 @@ impl SkirmishAi {
     /// A computer player of a persona ([`Persona::Random`]: one drawn from the game's seed).
     pub fn with_persona(player: u8, sim: &Sim, difficulty: Difficulty, persona: Persona) -> SkirmishAi {
         let mut window = Window::default();
-        let queries = SimQueries { sim };
-        window.take(sim);
+        let queries = SimQueries { sim, eyes: Some(player) };
+        window.take(sim, Some(player));
         let mut ai = SkirmishAi::start(player, &window.battle(sim, &queries), difficulty, persona);
         ai.window = Some(window);
         ai
@@ -88,8 +121,8 @@ impl SkirmishAi {
             return Vec::new();
         }
         let mut window = self.window.take().unwrap_or_default();
-        let queries = SimQueries { sim };
-        window.take(sim);
+        let queries = SimQueries { sim, eyes: Some(self.player) };
+        window.take(sim, Some(self.player));
         let out = self.think_on(&window.battle(sim, &queries));
         self.window = Some(window);
         out.into_iter().map(to_sim).collect()
@@ -100,8 +133,8 @@ impl DutyOfficer {
     /// An officer for `player`, with nobody on duty yet.
     pub fn new(player: u8, sim: &Sim) -> DutyOfficer {
         let mut window = Window::default();
-        let queries = SimQueries { sim };
-        window.take(sim);
+        let queries = SimQueries { sim, eyes: Some(player) };
+        window.take(sim, Some(player));
         let mut officer = DutyOfficer::start(player, &window.battle(sim, &queries));
         officer.ai.window = Some(window);
         officer
@@ -118,8 +151,8 @@ impl DutyOfficer {
     /// finished and able to serve; how many were put back.
     pub fn import(&mut self, sim: &Sim, bytes: &[u8]) -> usize {
         let mut window = self.ai.window.take().unwrap_or_default();
-        let queries = SimQueries { sim };
-        window.take(sim);
+        let queries = SimQueries { sim, eyes: Some(self.player()) };
+        window.take(sim, Some(self.player()));
         let put = self.import_on(&window.battle(sim, &queries), bytes);
         self.ai.window = Some(window);
         put
@@ -137,8 +170,8 @@ impl DutyOfficer {
             return Vec::new();
         }
         let mut window = self.ai.window.take().unwrap_or_default();
-        let queries = SimQueries { sim };
-        window.take(sim);
+        let queries = SimQueries { sim, eyes: Some(self.player()) };
+        window.take(sim, Some(self.player()));
         let out = self.think_on(&window.battle(sim, &queries));
         self.ai.window = Some(window);
         out.into_iter().map(to_sim).collect()
@@ -336,8 +369,11 @@ fn feature_def(f: &ta_data::FeatureDef) -> FeatureDef {
 
 // ---- The snapshot -------------------------------------------------------------------------
 
-/// Takes what changes in `sim` into `s`, keeping its buffers.
-fn take_snapshot(s: &mut Snapshot, sim: &Sim) {
+/// Takes what changes in `sim` into `s`, keeping its buffers: as player `eyes` sees it (its own
+/// units and its allies', the enemy's in sight as a player sees them, those on radar alone as
+/// contacts; its side's signals; no enemy's economy), or all of it.
+fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
+    let enemy = |owner: u8| eyes.is_some_and(|me| sim.is_enemy(me, owner));
     s.tick = sim.tick;
     s.seed = sim.seed;
     s.wind = sim.wind;
@@ -347,7 +383,8 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim) {
     s.map = MapFigures { width: sim.world.width, height: sim.world.height, sea_level: sim.world.sea_level, metal_world: sim.world.metal_world() };
     s.players.truncate(sim.players.len());
     for (k, p) in sim.players.iter().enumerate() {
-        let player = Player { index: p.index, team: p.team, start: p.start, economy: economy(&p.economy), defeated: p.defeated };
+        let economy = if enemy(p.index) { Economy::default() } else { economy(&p.economy) };
+        let player = Player { index: p.index, team: p.team, start: p.start, economy, defeated: p.defeated };
         match s.players.get_mut(k) {
             Some(slot) => *slot = player,
             None => s.players.push(player),
@@ -355,13 +392,37 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim) {
     }
     let slots = sim.unit_slots();
     s.units.truncate(slots.len());
+    s.contacts.clear();
     for (k, slot) in slots.iter().enumerate() {
-        match (s.units.get_mut(k), slot) {
+        // An enemy's: in sight, what a player sees of it; on radar alone, a contact (not once
+        // dead: its blip goes); else nothing.
+        let (shown, partly) = match slot {
+            Some(u) if enemy(u.owner) => match sim.seen_by(u, eyes.unwrap_or_default()) {
+                Seen::Visible => (Some(u), true),
+                Seen::Radar => {
+                    if !u.dead {
+                        s.contacts.push(Contact { id: u.id, owner: u.owner, pos: u.pos, carried: u.carried_by.is_some() });
+                    }
+                    (None, false)
+                }
+                Seen::Hidden => (None, false),
+            },
+            u => (u.as_ref(), false),
+        };
+        match (s.units.get_mut(k), shown) {
             (Some(Some(mirror)), Some(u)) => fill_unit(mirror, u),
-            (Some(mirror), from) => *mirror = from.as_ref().map(new_unit),
-            (None, from) => s.units.push(from.as_ref().map(new_unit)),
+            (Some(mirror), from) => *mirror = from.map(new_unit),
+            (None, from) => s.units.push(from.map(new_unit)),
+        }
+        if partly && let Some(Some(m)) = s.units.get_mut(k) {
+            hide_unseen(m);
+            // (Its cargo: the units hanging from it, in sight with it, not those stowed inside.)
+            let me = eyes.unwrap_or_default();
+            m.cargo.retain(|&c| sim.unit(c).is_some_and(|c| sim.seen_by(c, me) == Seen::Visible));
         }
     }
+    s.signals.clear();
+    s.signals.extend(sim.signals.iter().filter(|g| !enemy(g.player)).copied());
     s.launches.clear();
     s.launches.extend(
         sim.projectiles
@@ -369,6 +430,29 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim) {
             .filter(|p| !p.dead && sim.weapon_types.get(p.weapon).nuclear_launch())
             .map(|p| Launch { owner_player: p.owner_player, weapon: p.weapon, pos: p.pos }),
     );
+}
+
+/// Of an enemy's unit in sight, what a player does not see: its orders and where they lead, its
+/// factory's queue and rally points, its missiles in stock, its fire and move states, its weapons'
+/// aims, its self-destruct timer, whoever drives it, what its neighbours give it.
+/// Takes from an enemy's unit in sight what a player cannot see of it (empty, none, zero).
+fn hide_unseen(m: &mut Unit) {
+    m.orders.clear();
+    m.path_goal = None;
+    m.move_request = None;
+    m.path_partial = false;
+    m.factory_queue.clear();
+    m.rally.clear();
+    m.stockpile = 0;
+    m.stockpile_progress = Fx::ZERO;
+    m.fire_state = 0;
+    m.move_state = 0;
+    for w in &mut m.weapons {
+        w.target = None;
+    }
+    m.self_destruct_at = None;
+    m.direct_control = None;
+    m.adjacency = None;
 }
 
 fn economy(e: &ta_sim::unit::Economy) -> Economy {
@@ -600,19 +684,43 @@ impl Queries for SimQueries<'_> {
     }
 
     fn flags_at(&self, slot: u8, pos: FxVec3) -> u8 {
+        if self.eyes.is_some_and(|me| self.sim.vision_slot(me) != slot) {
+            return 0;
+        }
         self.sim.vision.flags_at(slot, pos)
     }
 
     fn seen_by(&self, unit: UnitId, player: u8) -> Seen {
+        if !self.our_side(player) {
+            return Seen::Hidden;
+        }
         self.sim.unit(unit).map_or(Seen::Hidden, |u| self.sim.seen_by(u, player))
     }
 
     fn in_sight(&self, player: u8, pos: FxVec3) -> bool {
-        self.sim.in_sight(player, pos)
+        self.our_side(player) && self.sim.in_sight(player, pos)
+    }
+
+    fn enemy_centre(&self, player: u8, buildings: bool) -> Option<FxVec3> {
+        if !self.our_side(player) {
+            return None;
+        }
+        let sim = self.sim;
+        let pts: Vec<FxVec3> = sim
+            .units()
+            .filter(|u| sim.is_enemy(player, u.owner) && !sim.ai_ignores(u.id))
+            .filter(|u| !buildings || sim.unit_type(u).locomotion == ta_sim::Locomotion::Static)
+            .map(|u| u.pos)
+            .collect();
+        (!pts.is_empty()).then(|| {
+            let n = pts.len() as i64;
+            let sum = pts.iter().fold(FxVec3::ZERO, |a, &p| a + p);
+            FxVec3::new(sum.x / n, Fx::ZERO, sum.z / n)
+        })
     }
 
     fn explored(&self, player: u8, pos: FxVec3) -> bool {
-        self.sim.explored(player, pos)
+        self.our_side(player) && self.sim.explored(player, pos)
     }
 
     fn is_allowed(&self, type_id: usize) -> bool {
@@ -620,18 +728,21 @@ impl Queries for SimQueries<'_> {
     }
 
     fn ai_ignores(&self, unit: UnitId) -> bool {
-        self.sim.ai_ignores(unit)
+        self.sensed(unit).is_some() && self.sim.ai_ignores(unit)
     }
 
     fn runs_mission_script(&self, unit: UnitId) -> bool {
-        self.sim.runs_mission_script(unit)
+        self.sensed(unit).is_some() && self.sim.runs_mission_script(unit)
     }
 
     fn is_priority_target(&self, unit: UnitId) -> bool {
-        self.sim.is_priority_target(unit)
+        self.sensed(unit).is_some() && self.sim.is_priority_target(unit)
     }
 
     fn build_priority(&self, player: u8) -> Vec<usize> {
+        if !self.our_side(player) {
+            return Vec::new();
+        }
         self.sim.build_priority(player).collect()
     }
 
@@ -648,7 +759,10 @@ impl Queries for SimQueries<'_> {
     }
 
     fn placement_error_without(&self, type_id: usize, pos: FxVec3, gone: UnitId) -> Option<PlacementError> {
-        self.sim.placement_error_without(type_id, pos, gone)
+        match self.ours(gone) {
+            Some(_) => self.sim.placement_error_without(type_id, pos, gone),
+            None => self.sim.placement_error(type_id, pos),
+        }
     }
 
     fn reclaim_value(&self, def: usize) -> (Fx, Fx) {
@@ -656,19 +770,19 @@ impl Queries for SimQueries<'_> {
     }
 
     fn next_upgrade(&self, unit: UnitId) -> Option<usize> {
-        self.sim.unit(unit).and_then(|u| self.sim.next_upgrade(u))
+        self.ours(unit).and_then(|u| self.sim.next_upgrade(u))
     }
 
     fn self_work_progress(&self, unit: UnitId) -> Option<(SelfJob, Fx)> {
-        self.sim.unit(unit).and_then(|u| self.sim.self_work_progress(u))
+        self.ours(unit).and_then(|u| self.sim.self_work_progress(u))
     }
 
     fn room_to_become(&self, unit: UnitId, to: usize) -> bool {
-        self.sim.room_to_become(unit, to)
+        self.ours(unit).is_some() && self.sim.room_to_become(unit, to)
     }
 
     fn enhancement_fit(&self, unit: UnitId, index: u16) -> EnhancementFit {
-        self.sim.unit(unit).map_or(EnhancementFit::No, |u| match self.sim.enhancement_fit(u, index) {
+        self.ours(unit).map_or(EnhancementFit::No, |u| match self.sim.enhancement_fit(u, index) {
             ta_sim::EnhancementFit::Free { replaces } => EnhancementFit::Free { replaces },
             ta_sim::EnhancementFit::Installed => EnhancementFit::Installed,
             ta_sim::EnhancementFit::Installing => EnhancementFit::Installing,
@@ -678,30 +792,30 @@ impl Queries for SimQueries<'_> {
     }
 
     fn adjacency_bonus(&self, giver: usize, receiver: UnitId) -> ([Fx; ta_ai_api::ADJACENCY_AFFECTS], u8) {
-        self.sim.unit(receiver).map_or(([Fx::ZERO; ta_ai_api::ADJACENCY_AFFECTS], 0), |u| self.sim.adjacency_bonus(giver, u))
+        self.ours(receiver).map_or(([Fx::ZERO; ta_ai_api::ADJACENCY_AFFECTS], 0), |u| self.sim.adjacency_bonus(giver, u))
     }
 
     fn can_toggle(&self, unit: UnitId) -> bool {
-        self.sim.unit(unit).is_some_and(|u| self.sim.can_toggle(u))
+        self.ours(unit).is_some_and(|u| self.sim.can_toggle(u))
     }
 
     fn unit_flows(&self, unit: UnitId) -> UnitFlows {
-        self.sim.unit(unit).map_or_else(UnitFlows::default, |u| {
+        self.ours(unit).map_or_else(UnitFlows::default, |u| {
             let f = self.sim.unit_flows(u);
             UnitFlows { metal_make: f.metal_make, metal_use: f.metal_use, energy_make: f.energy_make, energy_use: f.energy_use }
         })
     }
 
     fn stands_still(&self, unit: UnitId) -> bool {
-        self.sim.unit(unit).is_some_and(|u| self.sim.stands_still(u))
+        self.known(unit).is_some_and(|u| self.sim.stands_still(u))
     }
 
     fn being_taken_apart(&self, unit: UnitId) -> bool {
-        self.sim.unit(unit).is_some_and(|u| self.sim.being_taken_apart(u))
+        self.known(unit).is_some_and(|u| self.sim.being_taken_apart(u))
     }
 
     fn submerged(&self, unit: UnitId) -> bool {
-        self.sim.unit(unit).is_some_and(|u| self.sim.submerged(u))
+        self.known(unit).is_some_and(|u| self.sim.submerged(u))
     }
 
     fn submerged_at(&self, type_id: usize, pos: FxVec3) -> bool {
@@ -709,7 +823,7 @@ impl Queries for SimQueries<'_> {
     }
 
     fn in_water(&self, unit: UnitId) -> bool {
-        self.sim.unit(unit).is_some_and(|u| self.sim.in_water(u))
+        self.known(unit).is_some_and(|u| self.sim.in_water(u))
     }
 
     fn in_water_at(&self, type_id: usize, pos: FxVec3) -> bool {
@@ -729,14 +843,14 @@ pub(crate) fn w(sim: &Sim) -> Battle<'_> {
         static LAST: std::cell::RefCell<Window> = std::cell::RefCell::new(Window::default());
     }
     let window: &mut Window = Box::leak(Box::new(LAST.with(|last| last.borrow().clone())));
-    window.take(sim);
+    window.take(sim, None);
     LAST.with(|last| {
         let mut last = last.borrow_mut();
         last.made_from = window.made_from.clone();
         last.catalogue = window.catalogue.clone();
     });
     let window: &Window = window;
-    let queries: &SimQueries = Box::leak(Box::new(SimQueries { sim }));
+    let queries: &SimQueries = Box::leak(Box::new(SimQueries { sim, eyes: None }));
     window.battle(sim, queries)
 }
 
