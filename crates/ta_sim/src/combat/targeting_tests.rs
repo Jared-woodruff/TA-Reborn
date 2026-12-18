@@ -712,10 +712,12 @@ fn a_unit_let_go_fires_nothing_on_an_aim_from_before_it_packed() {
 /// A gun on `name` whose script times its reload, as TA: Escalation's missile trucks do (their
 /// missiles reload in an eighth of a second, "script timed" to two): AimPrimary answers yes only
 /// once it is loaded (static 0, checked every tenth of a second), and FirePrimary unloads it for
-/// two seconds. Its shots, a list of ticks, over `seconds`.
-fn shots_of_a_script_timed_gun(name: &str, weapon: &str, seconds: u64) -> Vec<u64> {
+/// two seconds. Its shots, a list of ticks, over `seconds`: firing of its own accord, or `driven`
+/// ahead by its player, the trigger held and the sight swaying a little (its aim another every
+/// tick).
+fn shots_of_a_script_timed_gun(name: &str, weapon: &str, seconds: u64, driven: bool) -> Vec<u64> {
     use ta_formats::cob::{CobFunction, CobScript, op};
-    let mut sim = game_of(&[(name, &format!("Weapon1={weapon};")), ("TARGET", "Category=TARGET;")]);
+    let mut sim = game_of(&[(name, &format!("CanMove=1; MaxVelocity=1; Weapon1={weapon};")), ("TARGET", "Category=TARGET;")]);
     let mut script = CobScript { pieces: vec!["base".into()], static_var_count: 1, ..Default::default() };
     let mut function = |name: &str, code: &dyn Fn(u32) -> Vec<u32>| {
         let at = script.code.len() as u32;
@@ -739,7 +741,9 @@ fn shots_of_a_script_timed_gun(name: &str, weapon: &str, seconds: u64) -> Vec<u6
     sim.vision.set_all(0, crate::vision::LOS);
     let mut shots = Vec::new();
     for tick in 0..30 * seconds {
-        sim.step(&[]);
+        let input = crate::DirectInput { throttle: 100, turn: 0, course: None, heading: (tick as i32 % 60 - 30).abs() * 10, pitch: 0, fire: true };
+        let drive = driven.then_some(crate::Command::DirectControl { player: 0, unit: gun, input: Some(input) });
+        sim.step(drive.as_slice());
         shots.extend(sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gun)).map(|_| tick));
     }
     shots
@@ -749,12 +753,14 @@ fn shots_of_a_script_timed_gun(name: &str, weapon: &str, seconds: u64) -> Vec<u6
 /// as TA's engine has it: a script that holds that answer back until it has reloaded times the
 /// weapon. (Its earlier yes counted on: a gun reloading in a tenth of a second, "script timed" to
 /// two, fired every few ticks, as TA: Escalation's missile trucks did, 2,000 missiles a Slasher in
-/// a battle.)
+/// a battle.) Driven on the move as well, its aim another every tick.
 #[test]
 fn a_script_that_holds_its_aim_until_it_has_reloaded_times_its_weapon() {
-    let shots = shots_of_a_script_timed_gun("TRUCK", "LASER", 12);
-    assert!((5..=7).contains(&shots.len()), "a shot every two seconds or so, its script's, not its tenth of a second's reload: {shots:?}");
-    assert!(shots.windows(2).all(|w| w[1] - w[0] >= 60), "never sooner than the script has reloaded: {shots:?}");
+    for driven in [false, true] {
+        let shots = shots_of_a_script_timed_gun("TRUCK", "LASER", 12, driven);
+        assert!((5..=7).contains(&shots.len()), "driven {driven}: a shot every two seconds or so, its script's, not its tenth of a second's reload: {shots:?}");
+        assert!(shots.windows(2).all(|w| w[1] - w[0] >= 60), "driven {driven}: never sooner than the script has reloaded: {shots:?}");
+    }
 }
 
 /// A burst's shots go on the one aim, as in TA, at its own pace (`burstrate`, a tenth of a
@@ -763,7 +769,7 @@ fn a_script_that_holds_its_aim_until_it_has_reloaded_times_its_weapon() {
 /// fire function reloads it two seconds after the burst's first shot).
 #[test]
 fn a_burst_fires_whole_on_one_aim_and_the_next_waits_for_another() {
-    let shots = shots_of_a_script_timed_gun("BURSTER", "BURSTGUN", 12);
+    let shots = shots_of_a_script_timed_gun("BURSTER", "BURSTGUN", 12, false);
     assert!(shots.len() % 3 == 0 && (15..=21).contains(&shots.len()), "whole bursts of three, one every two seconds or so: {shots:?}");
     for burst in shots.chunks(3) {
         assert!(burst.windows(2).all(|w| (3..=4).contains(&(w[1] - w[0]))), "a burst's shots a tenth of a second apart: {shots:?}");

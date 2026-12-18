@@ -76,6 +76,9 @@
   keys of the same name do.
 
 ### Fixed
+- A unit you drive from the first-person view goes on firing on the move. With an enemy under the
+  sight it fired once and then held its fire until it stood still, also the units that fire on the
+  move by themselves.
 - A key can be changed to one with Ctrl, Alt or Shift (issue #246). The wait for the new key ended
   as the first of them went down, so Ctrl+R was kept as Ctrl and Ctrl, which the game did not know:
   the action went back to its default. The wait now shows what is held and goes on to the key, and

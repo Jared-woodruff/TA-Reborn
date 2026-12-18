@@ -498,3 +498,70 @@ fn a_click_waits_for_the_shots_price() {
     drive(&mut sim, id, STILL, 3);
     assert_eq!(shots(&mut sim, id).len(), 1, "fired once the energy came, once");
 }
+
+/// A driven unit goes on firing on the enemy under its sight on the move, as it does standing and
+/// as it does by itself: going past it, the bearing changes every tick, and going up to it (below
+/// the gun) the pitch alone, and the script is asked to aim again each time. Each shot waits for
+/// the script's answer to a new aim: asked anew every tick before the turn it waited for was done,
+/// it never gave one, and after the first shot the unit fired no more until it stood still.
+#[test]
+fn a_driven_unit_goes_on_firing_on_an_enemy_on_the_move() {
+    use crate::cob::CobProgram;
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    // The turret's speed in angle units a second, and what the script answers.
+    for (speed, answer) in [(4_000, 1), (16_000, 1), (200_000, 1), (16_000, 0)] {
+        for (ahead, at) in [(false, (500, 500)), (true, (300, 700))] {
+            let data = data_of(&[
+                unit("DRIVER", "CanMove=1; MaxVelocity=1; Acceleration=1; BrakeRate=1; TurnRate=1000; Weapon1=GUN;"),
+                unit("TARGET", "MaxDamage=1000000;"),
+                weapon_file("GUN", "range=600; turret=1; reloadtime=0.5;"),
+            ]);
+            let mut sim = sim_of(data, 2);
+            sim.los_enabled = false;
+            let kind = sim.types.id("DRIVER").unwrap();
+            let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+            let model = Arc::make_mut(&mut ty.model);
+            model.pieces = vec![crate::defs::PieceDef { name: "turret".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO }];
+            model.height = Fx::from_int(80);
+            ty.model_to_cob = vec![Some(0)];
+            // TA's way to aim: an older aim ended, the turret turned to the heading and waited for.
+            let script = CobScript {
+                pieces: vec!["turret".into()],
+                functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
+                code: vec![
+                    op::CREATE_LOCAL, op::CREATE_LOCAL,
+                    op::PUSH_CONSTANT, 2, op::SIGNAL,
+                    op::PUSH_CONSTANT, 2, op::SET_SIGNAL_MASK,
+                    op::PUSH_CONSTANT, speed, op::PUSH_LOCAL, 0, op::TURN, 0, 1,
+                    op::WAIT_TURN, 0, 1, op::PUSH_CONSTANT, answer, op::RETURN,
+                ],
+                ..Default::default()
+            };
+            ty.script = Some(Arc::new(CobProgram::new(script, &["turret".into()])));
+            let id = put(&mut sim, "DRIVER", 0, 300, 300);
+            let enemy = put(&mut sim, "TARGET", 1, at.0, at.1);
+            let mut fired = [0; 2];
+            for (moving, fired) in fired.iter_mut().enumerate() {
+                for tick in 0..150 {
+                    // The sight kept on the enemy, the trigger held.
+                    let u = sim.unit(id).unwrap();
+                    let from = u.model_pos(sim.unit_type(u)) + FxVec3::new(Fx::ZERO, sim.unit_type(u).model.height / 2, Fx::ZERO);
+                    let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
+                    let input = DirectInput { throttle: moving as i8 * 100, heading: crate::fixed::heading_of(to), pitch: crate::fixed::atan2(to.y, to.length_xz()), fire: true, ..STILL };
+                    drive(&mut sim, id, input, 1);
+                    assert_eq!(sim.unit(id).unwrap().weapons[0].target, Some(Target::Unit(enemy)));
+                    let shots = shots(&mut sim, id).len();
+                    // (The turret coming round at first, and the way gathered.)
+                    if tick >= 60 { *fired += shots; }
+                }
+            }
+            let case = format!("turret {speed}, answer {answer}, towards it {ahead}: {fired:?} shots standing and moving");
+            assert!(sim.unit(id).unwrap().pos.z > Fx::from_int(430), "on the move: {case}");
+            if answer == 0 {
+                assert_eq!(fired, [0, 0], "refused: {case}");
+            } else {
+                assert!(fired[0] >= 5 && fired[1] + 1 >= fired[0], "{case}");
+            }
+        }
+    }
+}

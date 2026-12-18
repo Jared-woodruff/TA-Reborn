@@ -962,17 +962,20 @@ impl Sim {
             if ty.weapon_arcs[slot].is_some_and(|arc| !arc.holds(heading)) {
                 continue;
             }
-            let traversing = self.unit(id).and_then(|unit| unit.cob.as_ref()).is_some_and(|script| script.waiting_for_turn(ThreadTag::Aim(slot as u16)));
+            // (An answer come this tick counts though the gun is asked on at once, its target or its
+            // unit on the move: that new aim is not one to wait for.)
+            let tag = ThreadTag::Aim(slot as u16);
+            let answering = self.unit(id).and_then(|unit| unit.cob.as_ref()).is_some_and(|script| script.waiting_for_turn(tag) || script.has_result(tag));
             let aimed = self.aim_weapon(id, slot, heading, pitch);
             let Some(unit) = self.unit(id) else { return };
-            let waiting = unit.cob.as_ref().is_some_and(|script| script.is_running(ThreadTag::Aim(slot as u16)));
+            let waiting = unit.cob.as_ref().is_some_and(|script| script.is_running(tag));
             let state = unit.weapons[slot];
             let ready = state.ready();
             // (A click holds the trigger for a tick: the burst it began fires whole, not a round a
             // pull, the rest of it after the next pull with no reload between.)
             let trigger = input.fire || pulled || state.burst_left > 0;
             let aligned = weapon.def.turret || heading.abs() <= weapon.tolerance.max(500);
-            if trigger && takes && aimed && ready && (!waiting || traversing) && aligned && !unit.packing_to_go() {
+            if trigger && takes && aimed && ready && (!waiting || answering) && aligned && !unit.packing_to_go() {
                 fired |= self.fire(id, slot, weapon, target, point, pitch);
             }
         }
@@ -1051,7 +1054,9 @@ impl Sim {
     /// Pending deployment finishes before another aim is started; the script's own
     /// signals cancel older threads, and only the newest answer updates readiness.
     /// (Driven, it is asked again whenever the sight moves, so that the gun follows the mouse at
-    /// its script's own pace.)
+    /// its script's own pace. But an answer it needs is let come: each shot waits for one to a new
+    /// aim, and an aim whose turn is done this tick is left to give it. Asked again every tick, as
+    /// when its unit or its target moves, it never answered, and the gun fired no more.)
     fn aim_weapon(&mut self, id: UnitId, slot: usize, heading: i32, pitch: i32) -> bool {
         let Some(u) = self.unit(id) else { return false };
         let tag = ThreadTag::Aim(slot as u16);
@@ -1082,7 +1087,8 @@ impl Sim {
                 let since = tick.saturating_sub(ws.last_aim_tick);
                 let newest = c.is_running(tag);
                 let ask = if direct {
-                    let tracking = drift > 0 && since >= 1 && (!newest || c.waiting_for_turn(tag));
+                    let answers = !ws.aimed && c.turn_wait_ends(tag);
+                    let tracking = drift > 0 && since >= 1 && (!newest || c.waiting_for_turn(tag) && !answers);
                     !ws.aim_asked || tracking || !newest && answered.is_none() && since >= 15
                 } else if newest || c.is_running(ThreadTag::OldAim(slot as u16)) {
                     // An aim unanswered for long (its target gone, or waiting on something
