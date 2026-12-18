@@ -251,10 +251,32 @@ fn cranelift_and_pulley_decide_the_same() {
                 for (sim, commands) in sims.iter_mut().zip(&turn) {
                     sim.step(commands);
                 }
-                if sims[0].tick % 30 == 0 {
+                if sims[0].tick.is_multiple_of(30) {
                     assert_eq!(sims[0].checksum(), sims[1].checksum(), "{name}: tick {}", sims[0].tick);
                 }
             }
+        }
+    });
+}
+
+/// What the starter kit, the largest module here, takes to compile on each backend and to start
+/// on the made-up battle (`--ignored --nocapture`: a measure, not a check).
+#[test]
+#[ignore = "a measure"]
+fn the_starters_compile_and_start_times() {
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let starter = modules.get("starter");
+        let sim = common::synthetic(2, 21);
+        for backend in [Backend::Cranelift, Backend::Pulley] {
+            // (A fresh engine: none of its compiled components kept.)
+            let engine = Engine::new(backend).unwrap();
+            let t = std::time::Instant::now();
+            engine.load(&starter).unwrap();
+            let compiled = t.elapsed();
+            let t = std::time::Instant::now();
+            ModuleAi::new(&engine, &starter, 0, &[], &sim).unwrap();
+            println!("the starter kit ({} bytes) on {backend:?}: compiled in {:.0} ms, started in {:.1} ms", starter.len(), compiled.as_secs_f64() * 1000.0, t.elapsed().as_secs_f64() * 1000.0);
         }
     });
 }

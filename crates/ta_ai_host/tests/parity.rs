@@ -148,7 +148,7 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
             }
         }
         theirs.take_events();
-        if ours.tick % 30 == 0 {
+        if ours.tick.is_multiple_of(30) {
             assert_eq!(ours.checksum(), theirs.checksum(), "{label}: the battles parted by tick {}", ours.tick);
             played.checksums += 1;
         }
