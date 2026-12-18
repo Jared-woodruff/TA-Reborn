@@ -210,8 +210,8 @@ pub const PULL_TICKS: u64 = 18;
 /// before letting the trigger go fires it: a second ([`DirectControl::charge`]).
 pub const CHARGE_TICKS: u32 = 30;
 
-/// Ticks such a weapon takes to load after a driven Commander's shot, for a player who has it cool
-/// down ([`DirectInput::cooldown`]): three seconds, where TA's D-gun loads in about one.
+/// Ticks such a weapon takes to load after a driven Commander's shot: three seconds, where TA's
+/// D-gun loads in about one (ordered to fire, it still does).
 pub const COOLDOWN_TICKS: u32 = 90;
 
 /// A driven unit's second trigger (the right mouse button): the second of two weapons, or of
@@ -225,15 +225,12 @@ pub enum AltTrigger {
     /// Let go by the player: a weapon that charged fires. (Apart from `Off`, which the view sends
     /// when the trigger is taken from the player, their window left or the unit let go.)
     Released,
-    /// Held by a player who wants no charge (the D-GUN REQUIRES CHARGE setting off): a weapon that
-    /// would charge fires at once, as any other.
-    Fire,
 }
 
 impl AltTrigger {
-    /// Whether it is held, to charge or to fire.
+    /// Whether it is held.
     pub fn down(self) -> bool {
-        matches!(self, AltTrigger::Held | AltTrigger::Fire)
+        matches!(self, AltTrigger::Held)
     }
 }
 
@@ -243,7 +240,7 @@ pub enum AltFire {
     /// Fires at once, and on while it is held.
     Trigger,
     /// Charges while it is held and fires as it is let go, charged ([`CHARGE_TICKS`]): a Commander's
-    /// (unless its player wants none: [`AltTrigger::Fire`]). Without the energy for the shot it does
+    /// D-gun, cooling down after its shot ([`COOLDOWN_TICKS`]). Without the energy for the shot it does
     /// not charge, and a charge under way is lost.
     Charge,
 }
@@ -270,9 +267,6 @@ pub struct DirectInput {
     pub fire: bool,
     /// The second trigger.
     pub alt: AltTrigger,
-    /// A weapon that charges cools down after its shot ([`COOLDOWN_TICKS`]; the D-GUN COOLDOWN
-    /// setting).
-    pub cooldown: bool,
     /// How high over the unit's place the sight's line passes it ([`DirectInput::EYE`]ths of a world
     /// pixel): the player looks from over the guns, and what is on the sight is on this line, not on
     /// one from a gun. None: the guns' own lines are taken for it.
@@ -311,19 +305,6 @@ struct DirectInputV140 {
     fire: bool,
 }
 
-/// [`DirectInput`] as simulation 141 laid it out: without its cooldown.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct DirectInputV141 {
-    throttle: i8,
-    turn: i8,
-    course: Option<i32>,
-    heading: i32,
-    pitch: i32,
-    fire: bool,
-    alt: AltTrigger,
-    eye: Option<i32>,
-}
-
 /// How a record lays out its commands' [`DirectInput`]s ([`with_input_layout`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InputLayout {
@@ -331,8 +312,6 @@ pub enum InputLayout {
     BeforeCourse,
     /// Simulations 113 to 140: no second trigger, nor height of the sight.
     BeforeAlt,
-    /// Simulation 141: no cooldown.
-    BeforeCooldown,
     #[default]
     Today,
 }
@@ -355,15 +334,12 @@ pub fn with_input_layout<R>(layout: InputLayout, f: impl FnOnce() -> R) -> R {
 
 /// `Command::DirectControl`'s input, laid out as [`with_input_layout`] says.
 pub(crate) mod input_layout {
-    use super::{AltTrigger, DirectInput, DirectInputV112, DirectInputV140, DirectInputV141, INPUT_LAYOUT, InputLayout};
+    use super::{AltTrigger, DirectInput, DirectInputV112, DirectInputV140, INPUT_LAYOUT, InputLayout};
     use serde::{Deserialize, Serialize};
 
     pub fn serialize<S: serde::Serializer>(input: &Option<DirectInput>, serializer: S) -> Result<S::Ok, S::Error> {
         match INPUT_LAYOUT.get() {
             InputLayout::Today => input.serialize(serializer),
-            InputLayout::BeforeCooldown => input
-                .map(|i| DirectInputV141 { throttle: i.throttle, turn: i.turn, course: i.course, heading: i.heading, pitch: i.pitch, fire: i.fire, alt: i.alt, eye: i.eye })
-                .serialize(serializer),
             InputLayout::BeforeAlt => input
                 .map(|i| DirectInputV140 { throttle: i.throttle, turn: i.turn, course: i.course, heading: i.heading, pitch: i.pitch, fire: i.fire })
                 .serialize(serializer),
@@ -376,17 +352,13 @@ pub(crate) mod input_layout {
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<DirectInput>, D::Error> {
         match INPUT_LAYOUT.get() {
             InputLayout::Today => Option::deserialize(deserializer),
-            InputLayout::BeforeCooldown => {
-                let old = Option::<DirectInputV141>::deserialize(deserializer)?;
-                Ok(old.map(|o| DirectInput { throttle: o.throttle, turn: o.turn, course: o.course, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: o.alt, cooldown: false, eye: o.eye }))
-            }
             InputLayout::BeforeAlt => {
                 let old = Option::<DirectInputV140>::deserialize(deserializer)?;
-                Ok(old.map(|o| DirectInput { throttle: o.throttle, turn: o.turn, course: o.course, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, cooldown: false, eye: None }))
+                Ok(old.map(|o| DirectInput { throttle: o.throttle, turn: o.turn, course: o.course, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, eye: None }))
             }
             InputLayout::BeforeCourse => {
                 let old = Option::<DirectInputV112>::deserialize(deserializer)?;
-                Ok(old.map(|o| DirectInput { throttle: o.throttle.signum() * DirectInput::FULL, turn: o.turn, course: None, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, cooldown: false, eye: None }))
+                Ok(old.map(|o| DirectInput { throttle: o.throttle.signum() * DirectInput::FULL, turn: o.turn, course: None, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, eye: None }))
             }
         }
     }

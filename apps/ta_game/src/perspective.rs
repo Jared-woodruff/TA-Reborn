@@ -458,10 +458,6 @@ pub struct Perspective {
     ready: bool,
     /// How a unit taken control of is driven, and how the mouse looks round (the settings').
     pub driving: ta_config::Driving,
-    /// A Commander's D-gun charges before it fires (the D-GUN REQUIRES CHARGE setting).
-    pub dgun_charge: bool,
-    /// And cools down after its shot (the D-GUN COOLDOWN setting).
-    pub dgun_cooldown: bool,
     pub look_sensitivity: f32,
     pub invert_look: bool,
     /// The driven unit goes astern: kept while a pad's stick is swept round its side, so that the
@@ -613,8 +609,6 @@ impl Perspective {
             driving: ta_config::Driving::WhereYouLook,
             look_sensitivity: 1.0,
             invert_look: false,
-            dgun_charge: true,
-            dgun_cooldown: true,
             astern: false,
             reduced_motion: false,
             minimalist: false,
@@ -1125,12 +1119,7 @@ impl Perspective {
             pitch: angle(self.look_pitch).clamp(-16384, 16384),
             fire: capture.fire || self.fire_pending || game.keys.key_held(input, "ride_fire") || input.pad_right_bumper(),
             alt: alt_trigger(self.sent.is_some_and(|(last, _)| last.alt.down()), self.alt_pending || capture.alt, self.alt_released, capture.alt || alt_held),
-            cooldown: self.dgun_cooldown,
             eye: self.sight_height(game),
-        };
-        let command = match command.alt {
-            ta_sim::AltTrigger::Held if !self.dgun_charge => ta_sim::DirectInput { alt: ta_sim::AltTrigger::Fire, ..command },
-            _ => command,
         };
         // (Pressed and let go since the last input: held for this one, let go with the next.)
         self.alt_released &= self.alt_pending && command.alt.down();
@@ -1478,7 +1467,7 @@ impl Perspective {
                 return None;
             }
             // (A driven Commander's D-gun cools down for longer than it loads.)
-            let cools = self.controlling && self.dgun_cooldown && w.command_fire && s != 0 && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
+            let cools = self.controlling && w.command_fire && s != 0 && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
             let full = if cools { w.reload_ticks.max(ta_sim::COOLDOWN_TICKS) } else { w.reload_ticks.max(1) } as f32;
             Some(WeaponState {
                 slot: s,
@@ -1938,7 +1927,7 @@ mod tests {
     /// from), and never so seldom that the battle lets the unit go.
     #[test]
     fn driving_sends_input_as_it_changes_and_once_a_second() {
-        let still = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 100, pitch: 0, fire: false, alt: ta_sim::AltTrigger::Off, cooldown: false, eye: None };
+        let still = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 100, pitch: 0, fire: false, alt: ta_sim::AltTrigger::Off, eye: None };
         assert!(send_input(None, still, 7), "the first goes at once");
         let keep = ta_sim::DIRECT_CONTROL_TICKS / 3;
         let sent = Some((still, 10));

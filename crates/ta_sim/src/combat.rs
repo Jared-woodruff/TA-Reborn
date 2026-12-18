@@ -16,7 +16,7 @@ use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
-use crate::unit::{AltFire, AltTrigger, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
+use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
 use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
@@ -932,8 +932,8 @@ impl Sim {
         // The second trigger, held and pulled likewise.
         let [main_slots, alt_slots] = self.trigger_slots(ty, &slots);
         let manual = self.alt_fire(id) == Some(AltFire::Charge);
-        // (Charged for, unless its player wants no charge.)
-        let charges = manual && input.alt != AltTrigger::Fire;
+        // (Charged for: a Commander's D-gun.)
+        let charges = manual;
         let alt_held = input.alt.down();
         let alt_pulled = control.alt_pull.is_some_and(|until| self.tick < until);
         let mut alt_fired = false;
@@ -948,7 +948,7 @@ impl Sim {
             // (Not without the energy for the shot, nor while it cools down.)
             let energy = self.players[owner as usize].economy.energy;
             let paid = (0..MAX_WEAPONS).filter(|&slot| alt_slots[slot]).filter_map(|slot| slots[slot]).any(|w| energy >= self.shot_energy(id, weapons.get(w)));
-            let cool = !input.cooldown || (0..MAX_WEAPONS).all(|slot| !alt_slots[slot] || unit.weapons[slot].reload == 0);
+            let cool = (0..MAX_WEAPONS).all(|slot| !alt_slots[slot] || unit.weapons[slot].reload == 0);
             if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) {
                 control.charge = if paid && cool { (control.charge + 1).min(CHARGE_TICKS) } else { 0 };
             }
@@ -1031,7 +1031,7 @@ impl Sim {
             if trigger && takes && aimed && ready && (!waiting || answering) && aligned && !unit.packing_to_go() {
                 let shot = self.fire(id, slot, weapon, target, point, pitch);
                 alt_fired |= shot && alt_triggered;
-                if shot && alt && manual && input.cooldown
+                if shot && alt && manual
                     && let Some(unit) = self.unit_mut(id)
                 {
                     let state = &mut unit.weapons[slot];

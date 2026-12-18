@@ -44,7 +44,7 @@ impl Sim {
         // it is let go, charged (`direct_weapons` counts the charge), and not let go it is given up.
         let (last, charge, alt_pull) = unit.direct_control.map_or((AltTrigger::Off, 0, None), |control| (control.input.alt, control.charge, control.alt_pull));
         let pulls = match (self.alt_fire(id), input.alt) {
-            (Some(AltFire::Trigger), AltTrigger::Held) | (Some(_), AltTrigger::Fire) => !last.down(),
+            (Some(AltFire::Trigger), AltTrigger::Held) => !last.down(),
             (Some(AltFire::Charge), AltTrigger::Released) => last == AltTrigger::Held && charge >= CHARGE_TICKS,
             _ => false,
         };

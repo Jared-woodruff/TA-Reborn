@@ -5087,8 +5087,6 @@ impl State {
         p.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // (How the player drives and looks round, as the options have it now.)
         p.driving = self.settings.gameplay.driving;
-        p.dgun_charge = self.settings.gameplay.dgun_charge;
-        p.dgun_cooldown = self.settings.gameplay.dgun_cooldown;
         p.look_sensitivity = self.settings.gameplay.look_sensitivity;
         p.invert_look = self.settings.gameplay.invert_look;
         // (A pad in use: its buttons are the ones hinted.)

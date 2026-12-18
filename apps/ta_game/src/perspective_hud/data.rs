@@ -274,7 +274,7 @@ impl Readouts {
         let energy = game.sim.players.get(u.owner as usize).map_or(0.0, |pl| pl.economy.energy.to_f32());
         // (Each weapon's own cost: a mod's unit may carry two fired on command.)
         let slots = u.weapon_slots(ty);
-        let charges = u.direct_control.is_some() && p.dgun_charge && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
+        let charges = u.direct_control.is_some() && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
         let charge = u.direct_control.filter(|control| control.charge > 0).map(|control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32);
         let weapons = p
             .weapons(game)

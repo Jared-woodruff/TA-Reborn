@@ -19,14 +19,14 @@
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
   D-gun on the right and its laser on the left.
-- A Commander you drive charges its D-gun: hold the right button for a second and release to fire;
-  let go sooner and nothing is fired or spent, and without the energy for the shot it does not
-  charge (the D-gun's name turns red, and asking for it then blinks it and sounds the Commander's
-  refusal). A ring round the sight and the D-gun's bar fill as it charges, and it hums, higher as it
-  fills. The D-gun then takes three seconds to load again, and a beep tells when it is ready, cooled
-  down and with the energy for a shot. Both can be turned off under Controls, Riding in a unit: with
-  D-GUN REQUIRES CHARGE off it fires as you press, and with D-GUN COOLDOWN off it loads in about a
-  second, as it does on an order.
+- Balance, first person only: a Commander you drive charges its D-gun and cools it down. Hold the
+  right button for a second and release to fire; let go sooner and nothing is fired or spent, and
+  without the energy for the shot it does not charge (the D-gun's name turns red, and asking for it
+  then blinks it and sounds the Commander's refusal). A ring round the sight and the D-gun's bar
+  fill as it charges, and it hums, higher as it fills. The D-gun then takes three seconds to load
+  again, where TA's loads in about one, and a beep tells when it is ready, cooled down and with the
+  energy for a shot. The same for every player in a battle, and no setting turns it off. A
+  Commander ordered to D-gun from the battle's view fires and loads as in TA.
 
 ### Changed
 - The computer players read a battle through a window of their own, which shows them only what

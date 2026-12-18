@@ -144,7 +144,7 @@ fn original_land_units_driven_past_an_enemy_go_on_firing() {
                 let u = sim.unit(unit).unwrap();
                 let from = u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO);
                 let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
-                let input = crate::DirectInput { throttle: moving as i8 * 100, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire: true, alt: crate::AltTrigger::Off, cooldown: false, eye: None };
+                let input = crate::DirectInput { throttle: moving as i8 * 100, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire: true, alt: crate::AltTrigger::Off, eye: None };
                 sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
                 *fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit: u, weapon, .. } if *u == unit && *weapon == w.id)).count();
             }
@@ -205,7 +205,7 @@ fn original_units_second_trigger_fires_their_d_guns_and_second_weapons() {
                 let from = u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO);
                 let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
                 let alt = if tick < held { AltTrigger::Held } else if tick == held { AltTrigger::Released } else { AltTrigger::Off };
-                let input = DirectInput { throttle, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire, alt, cooldown: false, eye: None };
+                let input = DirectInput { throttle, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire, alt, eye: None };
                 sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
                 for e in sim.take_events() {
                     if let SimEvent::WeaponFired { unit: u, weapon, .. } = e && u == unit { fired.push((tick, weapon)); }
@@ -257,7 +257,7 @@ fn original_guns_driven_come_onto_the_sights_line_past_their_range() {
             let (mut last, mut over) = (std::collections::BTreeMap::new(), f32::MIN);
             for _ in 0..200 {
                 let alt = if t.def.is_commander { AltTrigger::Off } else { AltTrigger::Held };
-                let input = DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch, fire: true, alt, cooldown: false, eye: Some(eye as i32 * DirectInput::EYE) };
+                let input = DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch, fire: true, alt, eye: Some(eye as i32 * DirectInput::EYE) };
                 sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
                 for p in &sim.projectiles {
                     let w = sim.weapon_types.get(p.weapon);
@@ -297,7 +297,7 @@ fn a_driven_commanders_laser_flies_no_farther_than_it_sees() {
         let (mut most, mut ttl, mut blasts) = (Fx::ZERO, 0, 0);
         for tick in 0..120 {
             let commands = if driven {
-                vec![Command::DirectControl { player: 0, unit, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 600, fire: true, alt: AltTrigger::Off, cooldown: false, eye: Some(45 * DirectInput::EYE) }) }]
+                vec![Command::DirectControl { player: 0, unit, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 600, fire: true, alt: AltTrigger::Off, eye: Some(45 * DirectInput::EYE) }) }]
             } else if tick == 0 {
                 vec![Command::Order { player: 0, units: vec![unit], order: crate::Order::Attack(crate::Target::Ground(FxVec3::from_ints(1000, 60, 1190))), queue: false }]
             } else {
@@ -348,7 +348,7 @@ fn original_guns_driven_strike_the_ground_under_the_sight() {
                 let surface = sim.world.height_at(at.x, at.z).max(sim.world.sea_level);
                 let over = at.y + Fx::from_int(eye) - surface;
                 let pitch = atan2(-over, Fx::from_int(range * share / 10));
-                sim.step(&[Command::DirectControl { player: 0, unit, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch, fire: true, alt: crate::AltTrigger::Off, cooldown: false, eye: Some(eye as i32 * DirectInput::EYE) }) }]);
+                sim.step(&[Command::DirectControl { player: 0, unit, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch, fire: true, alt: crate::AltTrigger::Off, eye: Some(eye as i32 * DirectInput::EYE) }) }]);
                 struck.extend(sim.take_events().into_iter().filter_map(|e| match e {
                     SimEvent::Explosion { weapon, pos, .. } if weapon == w => Some((pos.x - at.x, pos.z - at.z)),
                     _ => None,

@@ -1691,7 +1691,7 @@ number = 1
         use ta_sim::{AltTrigger, Command, DirectInput, FxVec3};
         let (dir, mut audio, mut sim) = sounding();
         let gunner = sim.spawn_unit(7, 0, FxVec3::from_ints(200, 0, 200), 0, true).unwrap();
-        let drive = |alt| Command::DirectControl { player: 0, unit: gunner, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: -2000, fire: false, alt, cooldown: false, eye: None }) };
+        let drive = |alt| Command::DirectControl { player: 0, unit: gunner, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: -2000, fire: false, alt, eye: None }) };
         step(&mut sim, &mut audio, 2, &[drive(AltTrigger::Off)]);
         started(&mut audio);
         step(&mut sim, &mut audio, 10, &[drive(AltTrigger::Held)]);
