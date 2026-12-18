@@ -1124,8 +1124,7 @@ impl Sim {
             let complete = u.is_complete();
             // Nanoframes only reveal their immediate surroundings.
             let sight = if complete { u.sight(t).to_int() } else { t.sight.to_int().min(t.radius.to_int() * 2) };
-            // (The eye: about the unit's size above where it stands, flies or floats.)
-            let eye = pos.y.to_int() + (t.radius.to_int() + 8).clamp(16, 72);
+            let eye = pos.y.to_int() + Self::eye_lift(t);
             sensors.push(Sensor { player, pos, radius: sight.max(t.radius.to_int() + 16), flag: vision::LOS, eye });
             if !self.sensors_active(u) {
                 continue;
@@ -2934,8 +2933,7 @@ impl Sim {
         }
         let target_pos = tu.pos;
         let u = self.unit(id).unwrap();
-        let reach = t.build_distance + t.radius;
-        if Self::distance_to_footprint(u.pos, target_pos, tt.footprint) > reach {
+        if !self.in_build_range(u, target_pos, tt.footprint) {
             if u.path_goal.is_none() && u.move_request == Some(target_pos) || t.locomotion == Locomotion::Static {
                 self.give_up(id, Self::work_key(true, target.slot));
                 done(self);
@@ -3192,7 +3190,8 @@ impl Sim {
     }
 
     /// Something useful for a patrolling builder close to its route: a friendly nanoframe
-    /// to help finish, a damaged friendly unit, then a feature worth reclaiming.
+    /// to help finish, a damaged friendly unit, then a feature worth reclaiming. (In sight, for
+    /// one that needs a clear line to its work: `build_line_clear`.)
     fn patrol_work(&mut self, id: UnitId, t: &UnitType) -> Option<Order> {
         let u = self.unit(id)?;
         let (pos, owner) = (u.pos, u.owner);
@@ -3216,7 +3215,7 @@ impl Sim {
                 continue;
             };
             let d = (o.pos - pos).xz().length_sq_raw();
-            if d <= (range.0 as i128).pow(2) && best.is_none_or(|(br, bd, bid)| (rank, d, o.id) < (br, bd, bid)) {
+            if d <= (range.0 as i128).pow(2) && best.is_none_or(|(br, bd, bid)| (rank, d, o.id) < (br, bd, bid)) && self.build_line_clear(t, pos, o.pos, ot.footprint) {
                 best = Some((rank, d, o.id));
             }
         }
@@ -3245,7 +3244,7 @@ impl Sim {
             // (Not what its file says is taken by order alone: the dragon's teeth it put up itself.)
             let def = &self.data.features[f.def];
             let (metal, energy) = self.reclaim_value(f.def);
-            if def.reclaimable && def.auto_reclaimable && (metal > Fx::ZERO || energy > Fx::ZERO) && best_feature.is_none_or(|(bd, _)| d < bd) {
+            if def.reclaimable && def.auto_reclaimable && (metal > Fx::ZERO || energy > Fx::ZERO) && best_feature.is_none_or(|(bd, _)| d < bd) && self.build_line_clear(t, pos, f.pos, (def.footprint_x, def.footprint_z)) {
                 best_feature = Some((d, i));
             }
         }
@@ -3279,8 +3278,7 @@ impl Sim {
                 let reachable = t.locomotion != Locomotion::Static || {
                     let wu = self.unit(w).unwrap();
                     let wt = self.types.get(wu.type_id);
-                    let u = self.unit(id).unwrap();
-                    Self::distance_to_footprint(u.pos, wu.pos, wt.footprint) <= t.build_distance + t.radius
+                    self.in_build_range(self.unit(id).unwrap(), wu.pos, wt.footprint)
                 };
                 if reachable {
                     if let Some(u) = self.unit_mut(id) {
@@ -4002,10 +4000,40 @@ impl Sim {
         FxVec3::new(dx, Fx::ZERO, dz).length_xz()
     }
 
-    /// Whether the builder can reach this footprint with its nano-lathe.
+    /// The point of a footprint (`fp` cells about `center`) nearest to `p` across the ground.
+    fn nearest_in_footprint(p: FxVec3, center: FxVec3, fp: (u32, u32)) -> FxVec3 {
+        let hx = Fx::from_int(fp.0 as i64 * CELL) / 2;
+        let hz = Fx::from_int(fp.1 as i64 * CELL) / 2;
+        FxVec3::new(p.x.clamp(center.x - hx, center.x + hx), center.y, p.z.clamp(center.z - hz, center.z + hz))
+    }
+
+    /// How far over where a unit stands, flies or floats it looks out from: about its size. (Its
+    /// sight over hills, `set_true_sight`, and its clear line to its work, `build_line_clear`.)
+    fn eye_lift(t: &UnitType) -> i64 {
+        (t.radius.to_int() + 8).clamp(16, 72)
+    }
+
+    /// Whether a builder of type `t` at `from` has a clear line to its work on the footprint
+    /// `footprint` about `pos` (a site, a frame, a unit, a feature): always, but for one that needs
+    /// one (`UnitType::build_line_of_sight`: Supreme Commander's, whose reach goes over hills), which
+    /// has it where the ground is not in the way from its eye to a unit's height over the middle of
+    /// the footprint, or over its point nearest the builder. One in the air looks down on its work.
+    pub fn build_line_clear(&self, t: &UnitType, from: FxVec3, pos: FxVec3, footprint: (u32, u32)) -> bool {
+        if !t.build_line_of_sight || t.locomotion == Locomotion::Air {
+            return true;
+        }
+        let eye = FxVec3::new(from.x, from.y + Fx::from_int(Self::eye_lift(t)), from.z);
+        // (Over the ground there or the water over it, or where the work stands over them: an
+        // aircraft on a pad.)
+        let raised = |p: FxVec3| FxVec3::new(p.x, self.world.height_at(p.x, p.z).max(self.world.sea_level).max(pos.y) + Fx::from_int(vision::TARGET_HEIGHT), p.z);
+        self.world.line_over_ground(eye, raised(pos)) || self.world.line_over_ground(eye, raised(Self::nearest_in_footprint(from, pos, footprint)))
+    }
+
+    /// Whether the builder can reach this footprint with its nano-lathe: within its reach and,
+    /// where it needs one, with a clear line to it ([`Sim::build_line_clear`]).
     pub fn in_build_range(&self, builder: &Unit, pos: FxVec3, footprint: (u32, u32)) -> bool {
         let t = self.unit_type(builder);
-        Self::distance_to_footprint(builder.pos, pos, footprint) <= t.build_distance + t.radius
+        Self::distance_to_footprint(builder.pos, pos, footprint) <= t.build_distance + t.radius && self.build_line_clear(t, builder.pos, pos, footprint)
     }
 
     /// A work order's arrival square must fit inside its actual work range. A square
@@ -4020,6 +4048,15 @@ impl Sim {
         let Some(u) = self.unit(id) else { return };
         let (from, factory) = (u.pos, u.factory);
         let spec = self.move_specs[t.id];
+        // One that needs a clear line to its work goes for the work itself, not for a square
+        // round it, part of which may lie behind a hill: on its way it stops to work as soon as
+        // it has the work within its reach and in sight, and where its way ends with the ground
+        // still in the way, the work is out of its reach.
+        if t.build_line_of_sight {
+            let aim = self.aim(t, spec, from, factory, pos, 0);
+            self.plan_way(id, t, spec, pos, 0, factory, aim, false);
+            return;
+        }
         let mut aim = self.aim(t, spec, from, factory, pos, 1);
         let centre = self.world.anchor_to_pos(aim.goal, t.footprint);
         aim.goal_pos = centre;
@@ -4075,6 +4112,14 @@ impl Sim {
                 if let Some(u) = self.unit_mut(id) {
                     u.build = Some(BuildJob { target: frame, started: false });
                 }
+            } else if u.path_goal.is_none() && u.move_request == Some(at) && Self::distance_to_footprint(u.pos, at, bt.footprint) <= reach {
+                // Within its reach at the end of its way to it, the ground still in the way (one
+                // that needs a clear line to its work goes for the work itself, `move_to_work`).
+                self.events.push(SimEvent::OrderFailed { unit: id, reason: "can't reach the build site" });
+                if let Some(u) = self.unit_mut(id) {
+                    u.orders.pop_front();
+                    u.move_request = None;
+                }
             } else if u.path_goal.is_none() || u.stuck_ticks > 60 || u.move_request.is_none_or(|m| !m.within_xz(at, Fx::from_int(CELL * 4))) {
                 self.move_to_work(id, t, at, bt.footprint);
             }
@@ -4082,9 +4127,12 @@ impl Sim {
         }
         let u = self.unit(id).unwrap();
         let gap = Self::distance_to_footprint(u.pos, site, bt.footprint);
-        if gap > reach {
-            if u.path_goal.is_none() && u.move_request == Some(site) && gap > reach + Fx::from_int(32) {
-                // Already at the closest reachable point: the site is out of reach.
+        // (Within the reach of one that needs a clear line to its work, the ground in the way: it
+        // goes on for the site, `move_to_work`, and builds once it has it in sight.)
+        let hidden = gap <= reach && !self.build_line_clear(t, u.pos, site, bt.footprint);
+        if gap > reach || hidden {
+            if u.path_goal.is_none() && u.move_request == Some(site) && (hidden || gap > reach + Fx::from_int(32)) {
+                // Already at the closest reachable point: the site is out of reach (or of sight).
                 self.events.push(SimEvent::OrderFailed { unit: id, reason: "can't reach the build site" });
                 if let Some(u) = self.unit_mut(id) {
                     u.orders.pop_front();
@@ -4324,8 +4372,7 @@ impl Sim {
         let def = &self.data.features[f.def];
         let fp = (def.footprint_x, def.footprint_z);
         let u = self.unit(id).unwrap();
-        let reach = t.build_distance + t.radius;
-        if Self::distance_to_footprint(u.pos, f.pos, fp) > reach {
+        if !self.in_build_range(u, f.pos, fp) {
             if u.path_goal.is_none() && u.move_request == Some(f.pos) || t.locomotion == Locomotion::Static {
                 // Already at the closest reachable point: the feature is out of reach. (And, where it
                 // was clearing a building's site, the building's order ends with it: the site cannot
@@ -4427,8 +4474,7 @@ impl Sim {
         let tt = types.get(tu.type_id);
         let (target_pos, work, saved) = (tu.pos, tu.build_work, tu.metal_saved);
         let u = self.unit(id).unwrap();
-        let reach = t.build_distance + t.radius;
-        if Self::distance_to_footprint(u.pos, target_pos, tt.footprint) > reach {
+        if !self.in_build_range(u, target_pos, tt.footprint) {
             if u.path_goal.is_none() && u.move_request == Some(target_pos) || t.locomotion == Locomotion::Static {
                 self.give_up(id, Self::work_key(true, target.slot));
                 done(self);
@@ -4653,8 +4699,7 @@ impl Sim {
         let def = &self.data.features[f.def];
         let fp = (def.footprint_x, def.footprint_z);
         let u = self.unit(id).unwrap();
-        let reach = t.build_distance + t.radius;
-        if Self::distance_to_footprint(u.pos, f.pos, fp) > reach {
+        if !self.in_build_range(u, f.pos, fp) {
             if u.path_goal.is_none() && u.move_request == Some(f.pos) || t.locomotion == Locomotion::Static {
                 self.give_up(id, Self::work_key(false, index as u32));
                 done(self);
@@ -4837,8 +4882,7 @@ impl Sim {
         }
         let target_pos = tu.pos;
         let u = self.unit(id).unwrap();
-        let reach = t.build_distance + t.radius;
-        if Self::distance_to_footprint(u.pos, target_pos, tt.footprint) > reach {
+        if !self.in_build_range(u, target_pos, tt.footprint) {
             if u.path_goal.is_none() && u.move_request == Some(target_pos) || t.locomotion == Locomotion::Static {
                 // Closest reachable point reached (or can't move) and still out of range.
                 self.give_up(id, Self::work_key(true, target.slot));

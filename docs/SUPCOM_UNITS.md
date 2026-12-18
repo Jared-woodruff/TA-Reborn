@@ -568,7 +568,12 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   Engineering Station), which add it to its menu (below); a factory builds units (the
   buildings its lists name are its own upgrades, in place). A building FA makes only by
   upgrading the one below (no builder's lists reach it: the tech 2 and 3 factories) is on no
-  builder's menu: it is made by upgrading, as in FA. An engineering station (the Kennel, the
+  builder's menu: it is made by upgrading, as in FA. A builder's reach is its
+  `Economy.MaxBuildDistance` at 32 px an ogrid (the commanders' 10 ogrids, 320 px, five times TA's
+  Commander's), and every builder works only on what it has a clear line to over the ground
+  (`BuildLineOfSight`, docs/MODDING.md): within its reach, a hill or ridge in the way sends it on
+  for its work until it has it in sight (the Commander had built through The Pass's ridge). An
+  engineering station (the Kennel, the
   Hive: `ENGINEERSTATION`) works round it by itself whenever it has no orders, as Forged Alliance's
   do (`DefaultMissionType=AssistPatrol`, docs/MODDING.md): it helps build what its player is
   putting up within its reach (a frame, a factory's unit, a building upgrading in place), else
