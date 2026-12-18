@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ta_data::{GameData, MapInfo};
 use ta_formats::tdf;
 use ta_formats::tnt::TntMap;
-use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, UnitTypes};
+use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, Target, UnitTypes};
 
 fn sim_on(map_name: &str) -> Option<Sim> {
     let install = ta_vfs::install::discover(None).ok()?;
@@ -42,6 +42,28 @@ fn across_a_hill(sim: &Sim, len: i64, rise: i64) -> Option<(FxVec3, FxVec3)> {
         }
     }
     None
+}
+
+/// The question computer players ask before an attack order (`Sim::clear_shot`): no clear shot
+/// over the hill, at the enemy behind it or at the ground there; a clear one in the open.
+#[test]
+fn a_shot_over_a_hill_is_not_clear() {
+    let Some(mut sim) = sim_on("Painted Desert") else {
+        eprintln!("TA install not found; skipping");
+        return;
+    };
+    let (a, b) = across_a_hill(&sim, 220, 40).expect("a hill with low ground both sides");
+    let (tank_t, foe_t) = (sim.types.id("ARMSTUMP").unwrap(), sim.types.id("CORAK").unwrap());
+    let tank = sim.spawn_unit(tank_t, 0, a, 16384, true).unwrap();
+    let hidden = sim.spawn_unit(foe_t, 1, b, -16384, true).unwrap();
+    let open = sim.spawn_unit(foe_t, 1, a + FxVec3::from_ints(0, 0, 150), 0, true).unwrap();
+    sim.step(&[Command::SetStates { player: 0, units: vec![tank], fire: Some(0), movement: Some(0) }]);
+    let ground = |p: FxVec3| Target::Ground(FxVec3::new(p.x, sim.world.height_at(p.x, p.z), p.z));
+    let clear = |target| sim.clear_shot(sim.unit(tank).unwrap(), target);
+    assert!(!clear(Target::Unit(hidden)), "the enemy behind the hill");
+    assert!(!clear(ground(b)), "the ground behind the hill");
+    assert!(clear(Target::Unit(open)), "the enemy in the open");
+    assert!(clear(ground(sim.unit(open).unwrap().pos)), "the ground in the open");
 }
 
 #[test]

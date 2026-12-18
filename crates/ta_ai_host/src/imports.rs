@@ -587,6 +587,20 @@ impl queries::Host for Host {
         Ok(self.queries().in_water_at(t, place(pos)))
     }
 
+    fn clear_shot(&mut self, u: wit::UnitId, target: wit::Target) -> wasmtime::Result<bool> {
+        let u = unit(u);
+        // (A place taken as every question takes one: no further off than a map reaches.)
+        let target = match target {
+            wit::Target::Ground(p) => api::Target::Ground(place(p)),
+            other => to_api::target(other),
+        };
+        // (Charged the ground it looks at, before it looks: nothing past the call where the answer
+        // is false at once, as for a unit its side does not see.)
+        let queries = self.queries();
+        self.charge(CALL.saturating_add(queries.clear_shot_work(u, target)))?;
+        Ok(queries.clear_shot(u, target))
+    }
+
     fn keeps_to_own_targets(&mut self, type_id: u32, slot: u32, weapon: u32, target_type: u32, owner: u8) -> wasmtime::Result<bool> {
         self.charge(CALL)?;
         let (t, s, w, target) = (self.unit_type(type_id)?, self.weapon_slot(slot)?, self.weapon_type(weapon)?, self.unit_type(target_type)?);

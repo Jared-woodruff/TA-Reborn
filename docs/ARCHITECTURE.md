@@ -1952,8 +1952,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   side's alone; about units, what a player sees of those in sight (standing still, under water,
   being taken apart), what only an owner knows (what a unit makes and uses, what it could become,
   the enhancements that fit it, its adjacency bonuses, what its place would take) of its own side's
-  alone, and a mission's rules of those it sees or senses; about anything else, as for nothing
-  there. What it may read past the fog of war, as a player learns it too: the map's start spots and
+  alone, a clear shot (`Sim::clear_shot`: the check automatic targeting makes before it fires, read
+  alone) from its own side's units at places and at units in sight, and a mission's rules of those
+  it sees or senses; about anything else, as for nothing there. What it may read past the fog of war, as a player learns it too: the map's start spots and
   the setup's starts, every feature (trees, rocks, wrecks), strategic missiles launched
   (`launches`: every player hears one), whether a building fits and the ground's occupants and
   regions (as a builder finds out by trying), who is out of the game; and, for missions without
@@ -2376,8 +2377,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Metal Heck; its heaviest start 10,748,244 and 1,007,364; `tests/parity.rs`,
   `the_heaviest_thinks`). Each import is charged before it works: a call, plus the cells a
   search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
-  simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`) or the
-  answer's length. A way's blockers are the exception, charged what their searches look at as
+  simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`), the ground a
+  clear shot looks at (a look every 16 px of the way for each of the unit's weapons,
+  `SimQueries::clear_shot_work`; nothing past the call where it may not ask), or the answer's
+  length. A way's blockers are the exception, charged what their searches look at as
   they look (`Sim::way_blockers_within`, which stops where the allowance ends, its answer
   otherwise the same). Cells and places further than 2^13 cells off are taken at that distance
   (no overflow, no answer changes). Memory 512 MiB all told, however many memories, and 2^20

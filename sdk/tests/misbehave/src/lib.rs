@@ -2,11 +2,12 @@
 //! (`crates/ta_ai_host/tests`): `mode` is what it does, from tick `at` on (0: at once); until
 //! then, and with `mode=echo`, it reads the battle through and orders its units to where that
 //! leads (the same on every engine, or the tests say otherwise). With `mode=deep`, its calls nest
-//! `depth` deep each think.
+//! `depth` deep each think. With `mode=shot`, it asks whether its unit `from` has a clear shot at
+//! each of `targets` ([`shots`]) and logs the answers.
 
 use std::hint::black_box;
 
-use ta_reborn_ai::{Battle, Command, ComputerPlayer, FxVec3, Options, Order, UnitId, log};
+use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Options, Order, Target, UnitId, log};
 
 struct Misbehave {
     player: u8,
@@ -14,6 +15,8 @@ struct Misbehave {
     at: u64,
     depth: u64,
     digest: u64,
+    /// With `mode=shot`: its unit and the targets it asks after.
+    shots: Option<(UnitId, Vec<Target>)>,
 }
 
 impl ComputerPlayer for Misbehave {
@@ -27,7 +30,8 @@ impl ComputerPlayer for Misbehave {
         if mode == "init-endless" {
             endless();
         }
-        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325 };
+        let shots = if mode == "shot" { Some(shots(options, battle)?) } else { None };
+        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots };
         me.read(battle);
         Ok(me)
     }
@@ -70,6 +74,18 @@ impl ComputerPlayer for Misbehave {
                 loop {
                     self.digest ^= battle.world.nearest_in_component(&spec, u32::MAX, (-1_000_000, -1_000_000), i32::MAX).map_or(0, |c| c.0 as u64);
                 }
+            }
+            "shot" => {
+                let (from, targets) = self.shots.as_ref().expect("its shots");
+                match battle.units().find(|u| u.id == *from) {
+                    Some(u) => {
+                        for (k, &target) in targets.iter().enumerate() {
+                            log::info!("clear shot {k}: {}", battle.clear_shot(u, target));
+                        }
+                    }
+                    None => log::info!("clear shot: no unit {}.{} of its own", from.slot, from.generation),
+                }
+                Vec::new()
             }
             "other-player" => vec![Command::Order { player: self.player ^ 1, units: mine, order: Order::Stop, queue: false }],
             "bad-type" => vec![Command::Order { player: self.player, units: mine, order: Order::Build { type_id: 1_000_000, pos: FxVec3::ZERO }, queue: false }],
@@ -125,6 +141,32 @@ impl Misbehave {
         let to = FxVec3::from_ints((self.digest % 1024) as i64, 0, (self.digest >> 32) as i64 % 1024);
         vec![Command::Order { player: self.player, units: mine, order: Order::Move(to), queue: false }]
     }
+}
+
+/// `mode=shot`'s questions, from its options: `from`, a unit as `<slot>.<generation>`, and
+/// `targets`, split by `;`: `unit:<slot>.<generation>`, `ground:<x>,<z>` (on the ground there) or
+/// `projectile:<id>`.
+fn shots(options: &Options, battle: &Battle) -> Result<(UnitId, Vec<Target>), String> {
+    fn number<T: std::str::FromStr>(s: &str) -> Result<T, String> {
+        s.parse().map_err(|_| format!("not a number: {s}"))
+    }
+    fn unit(s: &str) -> Result<UnitId, String> {
+        let (slot, generation) = s.split_once('.').ok_or_else(|| format!("not a unit: {s}"))?;
+        Ok(UnitId { slot: number(slot)?, generation: number(generation)? })
+    }
+    let from = unit(options.get("from").ok_or("no unit to ask from")?)?;
+    let target = |t: &str| match t.split_once(':') {
+        Some(("unit", u)) => unit(u).map(Target::Unit),
+        Some(("ground", at)) => {
+            let (x, z) = at.split_once(',').ok_or_else(|| format!("not a place: {at}"))?;
+            let (x, z) = (Fx::from_int(number(x)?), Fx::from_int(number(z)?));
+            Ok(Target::Ground(FxVec3::new(x, battle.world.height_at(x, z), z)))
+        }
+        Some(("projectile", p)) => number(p).map(Target::Projectile),
+        _ => Err(format!("not a target: {t}")),
+    };
+    let targets = options.get("targets").unwrap_or_default().split(';').filter(|t| !t.is_empty()).map(target).collect::<Result<_, _>>()?;
+    Ok((from, targets))
 }
 
 /// Calls nested `n` deep, each keeping a little across the call (so that none can be made a loop).

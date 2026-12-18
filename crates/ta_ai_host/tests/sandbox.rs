@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use ta_ai::{Difficulty, Persona, SkirmishAi};
 use ta_ai_host::{Backend, Computer, Engine, Failure, ModuleAi};
-use ta_sim::Sim;
+use ta_sim::{FxVec3, Sim};
 
 fn engine(backend: Backend) -> &'static Engine {
     static CRANELIFT: OnceLock<Engine> = OnceLock::new();
@@ -237,6 +237,67 @@ fn a_chatty_module_is_cut_short_and_plays_on() {
         let lines = lines().clone();
         let first = lines.iter().position(|l| l.starts_with("player 0: line 0 of tick")).expect("its first line");
         assert!(lines[first..].iter().any(|l| l.contains("(9936 more lines)")), "the rest counted");
+    });
+}
+
+/// The line-of-fire question through the contract: a module's answers are the game's own as its
+/// side may know them (the ground in the way over the hill, none in the open, an enemy it sees),
+/// and false for an enemy it does not see and for a projectile that is not there.
+#[test]
+fn a_module_asks_whether_the_ground_would_stop_a_shot() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let module = modules.get("misbehave");
+        let mut sim = common::synthetic(2, 3);
+        let raider = sim.types.id("RAIDER").unwrap();
+        // (In a stretch of level ground west of the hill in the middle (cells 16 to 31 east, 64
+        // to 79 south), an enemy raider in sight; the enemy Commander far off, out of it.)
+        let cell = |x: i64, z: i64| FxVec3::from_ints(x * 16 + 8, 0, z * 16 + 8);
+        let ours = sim.spawn_unit(raider, 0, cell(24, 64), 0, true).unwrap();
+        let seen = sim.spawn_unit(raider, 1, cell(24, 76), 0, true).unwrap();
+        let unseen = sim.units().find(|u| u.owner == 1 && u.id != seen).expect("the enemy Commander").id;
+        let units = vec![ours, seen, unseen];
+        sim.step(&[
+            ta_sim::Command::SetStates { player: 0, units: vec![ours], fire: Some(0), movement: Some(0) },
+            ta_sim::Command::SetStates { player: 1, units: vec![seen, unseen], fire: Some(0), movement: Some(0) },
+        ]);
+        let id = |u: ta_sim::UnitId| format!("{}.{}", u.slot, u.generation);
+        let (west, east) = (cell(24, 72), cell(104, 64));
+        let targets = [
+            ta_sim::Target::Ground(FxVec3::new(east.x, sim.world.height_at(east.x, east.z), east.z)),
+            ta_sim::Target::Ground(FxVec3::new(west.x, sim.world.height_at(west.x, west.z), west.z)),
+            ta_sim::Target::Unit(seen),
+            ta_sim::Target::Unit(unseen),
+            ta_sim::Target::Projectile(7),
+        ];
+        let asked = format!(
+            "unit:{};unit:{};ground:{},{};ground:{},{};projectile:7",
+            id(seen),
+            id(unseen),
+            east.x.to_int(),
+            east.z.to_int(),
+            west.x.to_int(),
+            west.z.to_int()
+        );
+        // (The module asks after them in its own order: the units, the places, the projectile.)
+        let order = [2, 3, 0, 1, 4];
+        let opts = options(&[("mode", "shot"), ("from", &id(ours)), ("targets", &asked)]);
+        let mut ai = ModuleAi::new(engine(Backend::Cranelift), &module, 0, &opts, &sim).unwrap();
+        while ai.thinks() == 0 {
+            assert!(ai.think(&sim).unwrap().is_empty());
+            if ai.thinks() == 0 {
+                sim.step(&[]);
+            }
+        }
+        let theirs = ta_ai::native::SimQueries { sim: &sim, eyes: Some(0) };
+        let answers: Vec<bool> = targets.iter().map(|&t| ta_ai_api::Queries::clear_shot(&theirs, ours, t)).collect();
+        assert_eq!(answers, [false, true, true, false, false], "the battle is not as the test expects: {units:?}");
+        let lines = lines().clone();
+        for (k, &t) in order.iter().enumerate() {
+            let said = format!("player 0: clear shot {k}: {}", answers[t]);
+            assert!(lines.iter().any(|l| *l == said), "{said:?} in {lines:?}");
+        }
     });
 }
 
