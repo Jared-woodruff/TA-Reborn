@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Build menus list an advanced building after its standard one: the construction ships had the Adv.
+  Shipyard before the Shipyard. The classic interface keeps TA's pages as they are.
+- A unit that starts a mission with a foot on a cliff walks off it. In the Core campaign's second
+  mission, Vermin, one of the Peewees in the north-east corner never moved: every step it tried was
+  refused. A unit stuck where it can't stand is now set on the nearest ground it can, as one stuck
+  in a factory's walls already was.
+
 ## 1.1.5 — 2026-12-18
 
 Far more can be given a key of your own, turning and moving the view among them, and buildings
@@ -119,8 +129,6 @@ replays recorded with it still play, but may turn out differently.
   as the first of them went down, so Ctrl+R was kept as Ctrl and Ctrl, which the game did not know:
   the action went back to its default. The wait now shows what is held and goes on to the key, and
   takes Ctrl+C, Ctrl+X and Ctrl+V too, which copy, cut and paste elsewhere.
-- Build menus list an advanced building after its standard one: the construction ships had the Adv.
-  Shipyard before the Shipyard. The classic interface keeps TA's pages as they are.
 - The green worlds' shrubs no longer stand in the way of units and buildings (issue #240). Their
   files leave out whether they do, and TA takes that for no, as it does with its metal deposits and
   steam vents; TA Reborn took it for yes, and on Wretched Ridges, which has 7,576 of them, there was

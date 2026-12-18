@@ -353,7 +353,9 @@ pub const RECORD_VERSION: u32 = 49;
 /// factions', whose reach goes over hills) works on nothing with a hill or ridge in the way: it
 /// goes on for its work until it has it in sight, and gives up what it has not in sight where its
 /// way ends (it had built over the mountains of TA's small maps, The Pass's ridge among them).
-pub const SIMULATION_VERSION: u32 = 139;
+/// 140: a unit that stands where it can't and gets nowhere from there is set on the nearest
+/// cell it can stand on, as one stuck in a factory's walls is.
+pub const SIMULATION_VERSION: u32 = 140;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

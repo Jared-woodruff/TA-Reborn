@@ -3996,3 +3996,22 @@ fn placing_without_a_building_frees_its_cells_alone() {
     assert_eq!(sim.placement_error_without(big, at, old), Some(PlacementError::Occupied), "the new one is in the way");
     assert_eq!(sim.placement_error_without(big, at, new), None);
 }
+
+/// A unit standing with a foot on a slope too steep for it (placed so by a mission, at the foot of a
+/// cliff) and sent away walks off it: every step from there was refused, and it stood for good.
+#[test]
+fn a_unit_with_a_foot_on_a_cliff_walks_off_it() {
+    let data = data_of(&[unit("KBOT", "CanMove=1; MaxVelocity=1.8; Acceleration=0.5; TurnRate=3000; TEDClass=KBOT; FootprintX=2; FootprintZ=2; MaxSlope=15;")]);
+    // A cliff along the north, rising from 57 to 224 over four cells.
+    let mut map = flat_map();
+    for z in 0..64 {
+        let h = match z { 0..=15 => 224, 16 => 201, 17 => 164, 18 => 127, 19 => 92, _ => 57 };
+        for x in 0..64 { map.heights[z * 64 + x] = h; }
+    }
+    let mut sim = sim_on_map(data, 1, &map);
+    let kbot = sim.spawn_unit(0, 0, FxVec3::from_ints(503, 57, 334), 0, true).unwrap();
+    sim.step(&[Command::Order { player: 0, units: vec![kbot], order: Order::Move(FxVec3::from_ints(503, 57, 900)), queue: false }]);
+    for _ in 0..300 { sim.step(&[]); }
+    let at = sim.unit(kbot).unwrap().pos;
+    assert!(at.z > Fx::from_int(700), "{at:?}");
+}

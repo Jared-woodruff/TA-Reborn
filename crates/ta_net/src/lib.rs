@@ -144,7 +144,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 143: simulation 137, builders clear their sites, shrubs are no obstacles.
 /// 144: simulation 138, driven units fire on the move.
 /// 145: simulation 139, builders that need a clear line to their work.
-pub const PROTOCOL: u32 = 145;
+/// 146: simulation 140, units stuck where they can't stand are set free.
+pub const PROTOCOL: u32 = 146;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
