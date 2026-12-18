@@ -883,3 +883,34 @@ straight escaped quotes. Straight apostrophes, as the validator's other strings.
 | strings (a language file's entries) / placeholders in braces | stringhe / segnaposto tra parentesi graffe |
 | "English" = "Translation" (the schematic) | "Testo inglese" = "Traduzione" |
 | the switches no_air … / a whole number | gli interruttori no_air … / un numero intero |
+
+## I giocatori computer delle mod (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is un giocatore computer (pl. giocatori computer, as everywhere); TA Reborn's
+own are "quelli di TA Reborn", one of them "il giocatore computer di TA Reborn". Its WebAssembly module
+is il suo modulo, a component of the contract un componente, the computer players' contract (the WIT
+interface) il contratto dei giocatori computer, the kit (the SDK) il kit, its sandbox la sua sandbox
+(f.), the game's engine il motore del gioco; build (compile) is compilare ("Compilalo con ta-tools ai
+build", "Compilalo in modalità release"). A seat is un posto (as Posto libero), a computer's seat il
+posto di un computer. An option is un'opzione, its choices le scelte, its default il valore
+predefinito, an id un identificativo (as the scenarios' findings); battles' records are le partite
+salvate e i replay. Give it…: Dagli for a computer player, Dalle for an option or a choice. The
+battle's notice is "{player} ha smesso di giocare: {why}. Al suo posto subentra il giocatore computer
+di TA Reborn.": {player} is "IA (TA42)", feminine, so each {why} is a clause with avere and no
+participle to agree ("non ha potuto avviarsi", "ha avuto un guasto"). The tools, the code and the
+folder ai stay as written: "la cartella ai della mod", ta-tools ai build, wit-component,
+wasm32-unknown-unknown, relaxed SIMD, WASI, export_computer_player!, [[computer_player]]. Straight
+apostrophes, as the validator's other strings.
+
+| English | Italiano |
+|---|---|
+| computer player / computer players (a mod's) | giocatore computer / giocatori computer |
+| COMPUTER PLAYER / COMPUTER PLAYERS (the mod card's chip) | GIOCATORE COMPUTER / GIOCATORI COMPUTER |
+| module (WebAssembly) / component / the computer players' contract | modulo / componente / il contratto dei giocatori computer |
+| kit (the SDK) / sandbox / the game's engine | kit / sandbox (f.) / il motore del gioco |
+| seat / a computer's seat | posto / il posto di un computer |
+| option / choice / default / id | opzione / scelta / valore predefinito / identificativo |
+| letters (a to z), digits, hyphens and underscores | lettere dalla a alla z, cifre, trattini e trattini bassi |
+| the mod's ai folder | la cartella ai della mod |
+| {player} stopped (the battle's notice) | {player} ha smesso di giocare |
+| TA Reborn's own (computer players) | quelli di TA Reborn |

@@ -3,13 +3,15 @@
 Computer players for TA Reborn, made as mods. A computer player is a WebAssembly component the
 game runs in a sandbox, in lockstep on every computer in the battle: on its turn (every 15 ticks,
 half a second of the battle, the players' turns spread over them) it reads the battle as its side
-sees it and gives its orders, as the game's own computer players do.
+sees it and gives its orders, as the game's own computer players do. A mod names it in its
+`mod.toml`, and the game offers it for every computer's seat of a skirmish or a multiplayer
+battle (docs/MODDING.md, "Computer players of a mod's own").
 
 | Folder | What | Licence |
 |---|---|---|
 | `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types, the turn), `queries` (the ground, sight, the rules, building, units) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
-| `examples/simple/` | A small computer player: builds extractors, power and a factory, sends its tanks in waves (`wave=n`) | MIT OR Apache-2.0 |
+| `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
 | `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
 | `tests/misbehave/` | A module that misbehaves as its options say, for the game's tests | MIT OR Apache-2.0 |
 
@@ -38,21 +40,39 @@ as it starts (its catalogue of unit, weapon and feature types, the map through i
 may refuse to play, with a reason; `think` gives the turn's orders, every one of them the
 player's own.
 
-## Building and trying one
+## Making, building and trying one
+
+`ta-tools`, which ships with the game, makes a project and builds it, with Rust and its
+WebAssembly target installed (<https://rustup.rs>, then `rustup target add
+wasm32-unknown-unknown`):
 
 ```
-rustup target add wasm32-unknown-unknown
-cd sdk
-cargo build --release
+ta-tools ai new my-ai --name "My AI"
+ta-tools ai build my-ai
+ta-tools soak --mod my-ai/mod --ai my-ai
 ```
 
-`.cargo/config.toml` builds for `wasm32-unknown-unknown`, with an 8 MiB stack in the module's
-memory. The game runs components: make the module one with the `wit-component` crate, as the
-game's repository does with
-`cargo run -p ta_ai_host --example componentize -- <module.wasm> <component.wasm>`. Then, for
-now behind a developer's switch, `TA_AI_MODULE=<component.wasm>[:k=v,k=v]` makes every computer
-player of a battle the module (`TA_AI_MODULE_PLAYERS=1,2`: those players), its options those
-after the colon, with the slot's `difficulty` and `persona` unless they name their own:
+`ai new` makes a folder holding a Rust project (`Cargo.toml`, `src/lib.rs`: the example, or with
+`--from starter` the starter kit), its own copy of this kit (`kit/`, with the lock file the game
+builds it with) and the mod it plays in (`mod/mod.toml`, naming the computer player and its
+options). `ai build` builds it for WebAssembly, makes the module a component of the contract
+(with the `wit-component` crate: no other tool needed), loads it as the game does and writes it
+into the mod (`mod/ai/<name>.wasm`). `soak` plays a battle with it against the game's own
+computer player, with no window, tells how it went (its thinks, how long they took, how much of
+their allowances they used) and plays it again to prove it plays the same. Then install the mod
+(copy `mod/` into the game's mods folder, or `ta-tools mod pack my-ai/mod` for a package) and
+choose it for a seat on the skirmish page or in a multiplayer lobby.
+
+A project made from the example is yours to license as you like (the kit is MIT OR Apache-2.0);
+one made from the starter kit is the game's own computer player changed, and so GPL-3.0-or-later.
+
+In the game's repository, `cargo build --release` in `sdk/` builds the kit, the example, the
+starter kit and the test module (`.cargo/config.toml` builds for `wasm32-unknown-unknown`, with
+an 8 MiB stack in the module's memory), and `cargo run -p ta_ai_host --example componentize --
+<module.wasm> <component.wasm>` makes one a component. `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
+makes every computer player of a `--map` battle that module (`TA_AI_MODULE_PLAYERS=1,2`: those
+players), its options those after the colon, with the slot's `difficulty` and `persona` unless
+they name their own:
 
 ```
 TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Coast To Coast"

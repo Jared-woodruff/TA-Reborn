@@ -959,3 +959,29 @@ WETTER).
 | An hour of its own / ITS HOUR / Where a player's is TA's day (map editor) | Eigene Uhrzeit / UHRZEIT / Für Spieler mit TA-Licht |
 | OTHERS / The others: {names} (SOUNDTRACK's other soundtracks) | ANDERE / Die anderen: {names} |
 | LANGUAGES (the mod report's figure) | SPRACHEN |
+
+## Computer players of a mod's own (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is ein Computerspieler (er). The reasons a stopped one is given are clauses on
+er after the colon, lower case ("er hat zu lange nachgedacht", "sein Modul ist keines, das das Spiel
+ausführen kann"); the notice names it "Der Computerspieler {player} wurde angehalten: {why}.", since
+{player} is "KI (…)" (feminine). Its WebAssembly module is das Modul, the component die Komponente, the
+computer players' contract (the WIT the game runs) der Schnittstellenvertrag der Computerspieler, the
+kit (the SDK in sdk/) das Entwicklerkit, its sandbox die Sandbox, the game's engine (wasmtime) die
+Engine des Spiels. Its options are Optionen (ihr), an option's choices Wahlmöglichkeiten (ihr), a
+default der Standardwert; an id eine ID. "the mod's ai folder" is "der Ordner ai der Mod" (ai the
+folder's name). Build it = Baue es; "Build it against …" = "Baue es gegen …".
+
+| English | Deutsch |
+|---|---|
+| computer player (a mod's) / COMPUTER PLAYER, COMPUTER PLAYERS (tags) | Computerspieler / COMPUTERSPIELER (both) |
+| module / component / the computer players' contract / the kit | Modul / Komponente / Schnittstellenvertrag der Computerspieler / Entwicklerkit |
+| sandbox / the game's engine | Sandbox / die Engine des Spiels |
+| option / choice / default (a computer player's) | Option / Wahlmöglichkeit / Standardwert |
+| a computer's seat / the computer seats | der Platz eines Computers / die Plätze der Computer |
+| it is not offered / Offered for … (HOW TA REBORN PLAYS IT) | Er wird nicht angeboten / Wählbar für … |
+| battles' records (saved games and replays) | Spielstände und Replays |
+| threads / relaxed SIMD / 64-bit memories / for release | Threads / relaxed SIMD / 64-Bit-Speicher / im Release-Modus |
+| ({most} bytes) | ({most} Byte) |
+| Computer players of its own: {names} | Eigene Computerspieler: {names} |
+| written as one table, [{key}], where a list is wanted, [[{key}]] | als einzelne Tabelle geschrieben, [{key}], wo eine Liste davon erwartet wird, [[{key}]] |

@@ -557,7 +557,7 @@ fn holds(ui: &mut Ui, own: &Own) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // (Its files the checks read: a mod's music and pictures are not.)
-        let kinds = [(n("UNITS"), own.units), (n("WEAPONS"), own.weapons), (n("FEATURES"), own.features), (n("MAPS"), own.maps), (n("SOUNDS"), own.sounds), (n("LANGUAGES"), own.translations.len() as u64), (n("FILES CHECKED"), own.files)];
+        let kinds = [(n("UNITS"), own.units), (n("WEAPONS"), own.weapons), (n("FEATURES"), own.features), (n("MAPS"), own.maps), (n("SOUNDS"), own.sounds), (n("LANGUAGES"), own.translations.len() as u64), (n("COMPUTER PLAYERS"), own.computer_players), (n("FILES CHECKED"), own.files)];
         for (label, count) in kinds.into_iter().filter(|&(label, count)| count > 0 || label == "FILES CHECKED") {
             let figure = widgets::galley(ui, RichText::new(grouped(count)).font(display(22.0)).color(TEXT_BRIGHT));
             let word = widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));

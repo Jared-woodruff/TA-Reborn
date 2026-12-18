@@ -742,7 +742,7 @@ units = []
                 start: fx(starts[i]),
                 metal: Fx::ZERO,
                 energy: Fx::ZERO,
-                ai: matches!(s.controller, Controller::Ai(..)),
+                ai: s.controller.is_computer(),
             })
             .collect();
         let mut sim = Sim::new(assets.types.clone(), assets.data.for_map(vfs, &setup.map), &map, &info, 0, &players, setup.seed);

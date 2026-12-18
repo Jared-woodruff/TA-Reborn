@@ -32,14 +32,17 @@ pub fn learn(mods: &[&ModInfo]) {
 }
 
 /// A mod's name and description as its own `lang/<code>.toml` translates them, by the English its
-/// manifest has (none for a mod that is an archive: its folder is not one).
+/// manifest has, and its computer players' names and descriptions (none for a mod that is an
+/// archive: its folder is not one).
 fn own_words(info: &ModInfo, code: &str) -> HashMap<String, &'static str> {
     if info.kind != ModKind::Directory {
         return HashMap::new();
     }
     let translated = ta_data::lang::of_mod(&info.path, code);
+    let computers = info.manifest.computer_players.iter().flat_map(|p| [p.name.trim(), p.description.trim()]);
     [info.manifest.name.trim(), info.manifest.description.trim()]
         .into_iter()
+        .chain(computers)
         .filter(|english| !english.is_empty())
         .filter_map(|english| translated.get(english).map(|words| (english.to_string(), kept(words))))
         .collect()
@@ -50,6 +53,12 @@ fn own_words(info: &ModInfo, code: &str) -> HashMap<String, &'static str> {
 pub fn translated(id: &str, english: &str) -> Option<&'static str> {
     let guard = WORDS.read().ok()?;
     guard.as_ref()?.get(id)?.get(english.trim()).copied()
+}
+
+/// Words of mod `id`'s own (a computer player's name or description), as it puts them in the
+/// language in use (as its manifest has them where it does not).
+pub fn own<'a>(id: &str, english: &'a str) -> &'a str {
+    translated(id, english).unwrap_or(english)
 }
 
 /// A mod's name, as it puts it in the language in use (as its manifest has it where it does not).

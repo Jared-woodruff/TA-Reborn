@@ -854,3 +854,28 @@ the value in parentheses, "лінією (line) або сіткою (grid)", "с�
 | slash (in a scenario's id) | скісна риска (/) |
 | placeholders in braces | заповнювачі у фігурних дужках |
 | a language file / named for the language {code} | мовний файл / названо за мовою {code} |
+
+## Комп'ютерні гравці модів (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is комп'ютерний гравець. The reasons a stopped one is given are clauses on він
+after the colon, lower case ("він думав надто довго", "у ньому стався збій"); the notice opens
+"Комп'ютерного гравця {player} зупинено" ({player} is "ШІ (…)"). Its WebAssembly module is модуль, the
+component компонент, the computer players' contract (the WIT the game runs) контракт комп'ютерних
+гравців, the kit (the SDK in sdk/) набір розробника, its sandbox пісочниця, the game's engine рушій гри.
+Its options are параметри, an option's choices варіанти (gen. варіанта), a default типове значення; an id
+ідентифікатор. {path} opening a sentence gets "Файл {path} …". Build it = Зберіть його; "Build it against
+…" = "Зберіть його, використовуючи …".
+
+| English | Українська |
+|---|---|
+| computer player (a mod's) / COMPUTER PLAYER / COMPUTER PLAYERS (tags) | комп'ютерний гравець / КОМП'ЮТЕРНИЙ ГРАВЕЦЬ / КОМП'ЮТЕРНІ ГРАВЦІ |
+| module / component / the computer players' contract / the kit | модуль / компонент / контракт комп'ютерних гравців / набір розробника |
+| sandbox / the game's engine | пісочниця / рушій гри |
+| option / choice / default (a computer player's) | параметр / варіант / типове значення |
+| a computer's seat / the computer seats | місце комп'ютера / місця комп'ютерів |
+| it is not offered | (цей гравець) не пропонується |
+| battles' records (saved games and replays) | збережені ігри й повтори |
+| threads / relaxed SIMD / 64-bit memories / for release | потоки / relaxed SIMD / 64-бітна пам'ять / у режимі release |
+| ({most} bytes) | ({most} Б) |
+| Computer players of its own: {names} | Власні комп'ютерні гравці: {names} |
+| written as one table, [{key}], where a list is wanted, [[{key}]] | записано однією таблицею, [{key}], а потрібен список таблиць, [[{key}]] |

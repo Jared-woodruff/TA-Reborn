@@ -789,3 +789,26 @@ it skips a track: 游戏会跳过它.
 | "English" = "Translation" (the format a language file is written in) | `"英文原文" = "译文"` |
 | LANGUAGES (IN THIS MOD's tile) / strings by language | 语言 / 各语言的字符串数 |
 | a scenario's position / the formation deposits; in a line or a grid | 位置 / deposits 队形；排成一行（line）或网格（grid） |
+
+## Computer players of a mod's own (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is 电脑玩家 (the chips COMPUTER PLAYER and COMPUTER PLAYERS both 电脑玩家);
+TA Reborn's own is TA Reborn 自带的电脑玩家 (as TA Reborn 自带的预设). An option's choices are 可选值,
+kept apart from 选项 (the option itself). The reasons a computer player stopped ({why} in
+{player} 已停止运行：{why}。) are short clauses without 。. "Not offered" is 不会提供此电脑玩家. Tool
+names, file names and keys stay as written, spaced from the Chinese; the folder is ai 文件夹.
+
+| English | 简体中文 |
+|---|---|
+| module / component (WebAssembly) | 模块 (never 模组, the mod) / 组件 |
+| the computer players' contract (the WIT the game runs) / the contract's function | 电脑玩家契约 / 契约规定的函数 |
+| seat (a player's place in a skirmish or a lobby) | 位置 |
+| sandbox | 沙盒 |
+| the kit (the SDK) / macro | 开发工具包 / 宏 |
+| build (compile) / build for release | 构建 / 以 release 模式构建 |
+| import / export (a module's) | 导入 / 导出 |
+| threads / 64-bit memories | 线程 / 64 位内存 |
+| option / its choices / default | 选项 / 可选值 / 默认值 |
+| an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 由 1 到 32 个字母（a 到 z）、数字、连字符和下划线组成的 ID |
+| on every computer alike (the machines a battle is played on) | 在每台电脑上都一样 |
+| Computer players of its own: {names} | 自有电脑玩家：{names} |

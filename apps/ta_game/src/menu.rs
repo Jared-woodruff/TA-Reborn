@@ -67,6 +67,8 @@ enum SlotKind {
     AiEasy,
     AiNormal,
     AiHard,
+    /// A computer player a mod brings (the seat's `computer` says which).
+    ModAi,
 }
 
 impl SlotKind {
@@ -78,20 +80,21 @@ impl SlotKind {
             SlotKind::AiEasy => "easy",
             SlotKind::AiNormal => "normal",
             SlotKind::AiHard => "hard",
+            SlotKind::ModAi => "mod",
         }
     }
 
     fn from_key(key: &str) -> Option<SlotKind> {
-        [SlotKind::Closed, SlotKind::Human, SlotKind::AiEasy, SlotKind::AiNormal, SlotKind::AiHard].into_iter().find(|k| k.key() == key)
+        [SlotKind::Closed, SlotKind::Human, SlotKind::AiEasy, SlotKind::AiNormal, SlotKind::AiHard, SlotKind::ModAi].into_iter().find(|k| k.key() == key)
     }
 
     /// Who plays the seat, as its drop-down names them (a computer's difficulty is chosen under
-    /// it).
+    /// it; a mod's computer player goes by its own name, [`Slot::label`]).
     fn label(self) -> &'static str {
         match self {
             SlotKind::Closed => t("Closed"),
             SlotKind::Human => t("You"),
-            SlotKind::AiEasy | SlotKind::AiNormal | SlotKind::AiHard => t("Computer"),
+            SlotKind::AiEasy | SlotKind::AiNormal | SlotKind::AiHard | SlotKind::ModAi => t("Computer"),
         }
     }
 
@@ -101,7 +104,7 @@ impl SlotKind {
             SlotKind::AiEasy => Some(ta_ai::Difficulty::Easy),
             SlotKind::AiNormal => Some(ta_ai::Difficulty::Normal),
             SlotKind::AiHard => Some(ta_ai::Difficulty::Hard),
-            SlotKind::Closed | SlotKind::Human => None,
+            SlotKind::Closed | SlotKind::Human | SlotKind::ModAi => None,
         }
     }
 
@@ -123,6 +126,24 @@ struct Slot {
     persona: ta_ai::Persona,
     /// Its computer player's bonus (a computer's seat).
     bonus: ta_sim::AiBonus,
+    /// The mod's computer player playing it (a seat of the kind `ModAi`): which, and the choices
+    /// made for its options (its bonus is the seat's).
+    computer: Option<crate::setup::ModComputer>,
+}
+
+impl Slot {
+    /// Who plays it, as its drop-down names them: a mod's computer player by its name.
+    fn label(&self) -> String {
+        match (&self.computer, self.kind) {
+            (Some(m), SlotKind::ModAi) => ta_ui::i18n::td(&m.name).to_string(),
+            _ => self.kind.label().to_string(),
+        }
+    }
+
+    /// Whether `offered` plays it.
+    fn played_by(&self, offered: &crate::mod_ai::Offered) -> bool {
+        self.kind == SlotKind::ModAi && self.computer.as_ref().is_some_and(|m| offered.is(m))
+    }
 }
 
 /// Gives every open seat of `seats` a colour of its own: two players of one colour cannot be
@@ -172,6 +193,14 @@ struct KeptSlot {
     /// other number: none).
     #[serde(default)]
     bonus: u8,
+    /// A mod's computer player (the kind `mod`): its mod's id, its own id among the mod's and the
+    /// choices made for its options, by the option's id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    mod_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    computer: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    options: Vec<(String, String)>,
 }
 
 // (One action a frame at most: the size difference between its variants costs nothing.)
@@ -708,10 +737,10 @@ impl Menu {
             selected_map: default_map,
             map_choice: Default::default(),
             slots: vec![
-                Slot { kind: SlotKind::Human, side: 0, color: 0, team: 0, persona: Default::default(), bonus: Default::default() },
-                Slot { kind: SlotKind::AiNormal, side: 1, color: 1, team: 1, persona: Default::default(), bonus: Default::default() },
-                Slot { kind: SlotKind::Closed, side: 0, color: 2, team: 2, persona: Default::default(), bonus: Default::default() },
-                Slot { kind: SlotKind::Closed, side: 1, color: 3, team: 3, persona: Default::default(), bonus: Default::default() },
+                Slot { kind: SlotKind::Human, side: 0, color: 0, team: 0, persona: Default::default(), bonus: Default::default(), computer: None },
+                Slot { kind: SlotKind::AiNormal, side: 1, color: 1, team: 1, persona: Default::default(), bonus: Default::default(), computer: None },
+                Slot { kind: SlotKind::Closed, side: 0, color: 2, team: 2, persona: Default::default(), bonus: Default::default(), computer: None },
+                Slot { kind: SlotKind::Closed, side: 1, color: 3, team: 3, persona: Default::default(), bonus: Default::default(), computer: None },
             ],
             // A new series of games every session (the computer players draw from it).
             seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64),
@@ -1806,7 +1835,9 @@ impl Menu {
                     // computer's difficulty and persona on a line of their own under it, its
                     // bonus on the next.)
                     let kinds = [SlotKind::Human, SlotKind::AiNormal, SlotKind::Closed];
-                    let kind_width = w::combo_width(ui, kinds.map(SlotKind::label), 112.0);
+                    // (The computer players the mods in play bring, after TA Reborn's own.)
+                    let offered = crate::mod_ai::on_offer(assets);
+                    let kind_width = w::combo_width(ui, kinds.map(SlotKind::label).into_iter().map(String::from).chain(offered.iter().map(|o| o.name())), 112.0).min(220.0);
                     let persona_width = persona_width(ui);
                     let side_width = w::combo_width(ui, sides.iter().map(|s| s.label.clone()), 84.0);
                     let team_width = w::combo_width(ui, (1..=5u8).map(|n| tf("Team {n}", &[("n", &n)])), 86.0);
@@ -1821,7 +1852,7 @@ impl Menu {
                             let painter = ui.painter();
                             painter.rect(badge, CornerRadius::same(2), if open { PANEL_HI } else { INSET }, Stroke::new(1.0, if open { team_color(slot.color) } else { LINE }), StrokeKind::Inside);
                             painter.text(badge.center(), Align2::CENTER_CENTER, format!("{}", n + 1), strong(13.0), if open { TEXT_BRIGHT } else { STEEL_DIM });
-                            egui::ComboBox::from_id_salt(("kind", n)).selected_text(slot.kind.label()).width(kind_width).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("kind", n)).selected_text(slot.label()).width(kind_width).show_ui(ui, |ui| {
                                 for k in kinds {
                                     if n == 0 && k == SlotKind::Closed {
                                         continue;
@@ -1831,6 +1862,13 @@ impl Menu {
                                     let chosen = slot.kind == k || slot.kind.difficulty().is_some() && k.difficulty().is_some();
                                     if ui.selectable_label(chosen, k.label()).clicked() && !chosen {
                                         slot.kind = k;
+                                    }
+                                }
+                                for offered in offered {
+                                    let chosen = slot.played_by(offered);
+                                    if ui.selectable_label(chosen, offered.name()).on_hover_text(offered.hint()).clicked() && !chosen {
+                                        slot.kind = SlotKind::ModAi;
+                                        slot.computer = Some(offered.seat());
                                     }
                                 }
                             });
@@ -1874,6 +1912,23 @@ impl Menu {
                             });
                             ui.add_space(4.0);
                         }
+                        // A mod's computer player's options, where TA Reborn's has its difficulty
+                        // and persona; its bonus under them.
+                        if slot.kind == SlotKind::ModAi {
+                            let indent = 26.0 + ui.spacing().item_spacing.x;
+                            let own = offered.iter().find(|o| slot.played_by(o));
+                            if let (Some(own), Some(computer)) = (own, slot.computer.as_mut()) {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(indent);
+                                    crate::mod_ai::options_choice(ui, ("skirmish_mod_ai", n), &own.player, &mut computer.options);
+                                });
+                            }
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                bonus_choice(ui, &mut slot.bonus);
+                            });
+                            ui.add_space(4.0);
+                        }
                     }
                     if opened.is_some() {
                         let shown = self.slots.len().min(max_players.max(2));
@@ -1888,8 +1943,8 @@ impl Menu {
                         let color = (0..10u8).find(|c| !self.slots.iter().filter(playing).any(|s| s.color == *c)).unwrap_or(0);
                         let team = (0..10u8).find(|t| !self.slots.iter().filter(playing).any(|s| s.team == *t)).unwrap_or(0);
                         match closed {
-                            Some(seat) => self.slots[seat] = Slot { kind: SlotKind::AiNormal, side: seat % 2, color, team, persona: Default::default(), bonus: Default::default() },
-                            None => self.slots.push(Slot { kind: SlotKind::AiNormal, side: self.slots.len() % 2, color, team, persona: Default::default(), bonus: Default::default() }),
+                            Some(seat) => self.slots[seat] = Slot { kind: SlotKind::AiNormal, side: seat % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: None },
+                            None => self.slots.push(Slot { kind: SlotKind::AiNormal, side: self.slots.len() % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: None }),
                         }
                     }
                     ui.add_space(4.0);
@@ -1986,7 +2041,20 @@ impl Menu {
             slots: self
                 .slots
                 .iter()
-                .map(|s| KeptSlot { kind: s.kind.key().to_string(), side: sides.get(s.side).map_or_else(String::new, |c| c.key.clone()), color: s.color, team: s.team, persona: s.persona.key().to_string(), bonus: s.bonus.percent() })
+                .map(|s| {
+                    let computer = s.computer.as_ref().filter(|_| s.kind == SlotKind::ModAi);
+                    KeptSlot {
+                        kind: s.kind.key().to_string(),
+                        side: sides.get(s.side).map_or_else(String::new, |c| c.key.clone()),
+                        color: s.color,
+                        team: s.team,
+                        persona: s.persona.key().to_string(),
+                        bonus: s.bonus.percent(),
+                        mod_id: computer.map_or_else(String::new, |m| m.mod_id.clone()),
+                        computer: computer.map_or_else(String::new, |m| m.id.clone()),
+                        options: computer.map_or_else(Vec::new, |m| m.options.clone()),
+                    }
+                })
                 .collect(),
             rules: Some(self.rules.clone()),
         };
@@ -2020,11 +2088,19 @@ impl Menu {
             .iter()
             .take(10)
             .filter_map(|k| {
-                let kind = SlotKind::from_key(&k.kind)?;
+                let mut kind = SlotKind::from_key(&k.kind)?;
                 let side = sides.iter().position(|s| s.key.eq_ignore_ascii_case(&k.side)).unwrap_or(0);
                 let persona = ta_ai::Persona::from_key(&k.persona).unwrap_or_default();
                 let bonus = ta_sim::AiBonus::from_percent(k.bonus).unwrap_or_default();
-                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus })
+                // (A mod's computer player, with the choices kept for its options: TA Reborn's own,
+                // normal, in its place when its mod is no longer on, or brings it no more.)
+                let computer = (kind == SlotKind::ModAi).then(|| crate::mod_ai::on_offer(assets).iter().find(|o| o.mod_id == k.mod_id && o.player.id == k.computer)).flatten()
+                    .map(|o| crate::setup::ModComputer { options: o.player.settle(&k.options), ..o.seat() });
+                if kind == SlotKind::ModAi && computer.is_none() {
+                    log::info!("the skirmish kept from last time had the computer player {:?} of the mod {:?}, not on offer now: TA Reborn's own plays its seat", k.computer, k.mod_id);
+                    kind = SlotKind::AiNormal;
+                }
+                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus, computer })
             })
             .collect();
         // (One of them the player's, at most, and the first.)
@@ -2061,12 +2137,18 @@ impl Menu {
         let mut players = Vec::new();
         let mut local = None;
         for slot in self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed) {
-            let controller = match slot.kind {
-                SlotKind::Human => {
+            let controller = match (slot.kind, &slot.computer) {
+                (SlotKind::Human, _) => {
                     local = Some(players.len() as u8);
                     Controller::Human
                 }
-                kind => Controller::Ai(kind.difficulty().unwrap_or(ta_ai::Difficulty::Normal), slot.persona, slot.bonus),
+                // (A mod's computer player: the choices made for each of its options, in its order.)
+                (SlotKind::ModAi, Some(m)) => {
+                    let own = crate::mod_ai::on_offer(assets).iter().find(|o| o.is(m));
+                    let options = own.map_or_else(|| m.options.clone(), |o| o.player.settle(&m.options));
+                    Controller::ModAi(crate::setup::ModComputer { options, bonus: slot.bonus, ..m.clone() })
+                }
+                (kind, _) => Controller::Ai(kind.difficulty().unwrap_or(ta_ai::Difficulty::Normal), slot.persona, slot.bonus),
             };
             let side = sides[slot.side.min(sides.len() - 1)].key.clone();
             players.push(SlotSetup { side, color: slot.color, controller, start: players.len(), team: slot.team, name: String::new() });

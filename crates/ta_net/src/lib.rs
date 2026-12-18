@@ -147,7 +147,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 146: simulation 140, units stuck where they can't stand are set free.
 /// 147: simulation 141, a driven unit's second trigger and the height of its sight
 /// (`DirectInput::alt`, `eye`).
-pub const PROTOCOL: u32 = 147;
+/// 148: a seat for a computer player a mod brings (`SlotKind::ModAi`).
+pub const PROTOCOL: u32 = 148;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -403,15 +404,31 @@ pub enum SlotKind {
     Ai { difficulty: u8, persona: u8, bonus: ta_sim::AiBonus },
     /// Nobody plays here and nobody may sit here (the host closed it).
     Closed,
+    /// A computer player a mod brings (its `mod.toml`'s `[[computer_player]]`): the mod's id, the
+    /// computer player's id, its name as the mod gives it (in English: what each peer shows when
+    /// its own mods do not name it), the choices made for its options (by the option's id) and its
+    /// bonus. Every peer plays with the same mods (their data hashes match), so every peer finds
+    /// the same module.
+    ModAi { mod_id: String, id: String, name: String, options: Vec<(String, String)>, bonus: ta_sim::AiBonus },
 }
 
 /// How many personas a computer player's seat may carry (`ta_ai::Persona::ALL`'s length).
 pub const PERSONAS: u8 = 7;
+/// The longest mod id, computer player id, name, option id and choice id a mod's computer
+/// player's seat carries, in bytes (a mod's id is up to 64 letters of any script, four bytes at
+/// most each), and the most options it carries.
+pub const MOD_AI_TEXT_MAX: usize = 256;
+pub const MOD_AI_OPTIONS_MAX: usize = 8;
 
 impl SlotKind {
     /// Whether the slot is a player in the battle (a person or a computer).
     pub fn plays(&self) -> bool {
-        matches!(self, SlotKind::Human { .. } | SlotKind::Ai { .. })
+        matches!(self, SlotKind::Human { .. } | SlotKind::Ai { .. } | SlotKind::ModAi { .. })
+    }
+
+    /// Whether a computer plays the slot (TA Reborn's or a mod's).
+    pub fn computer(&self) -> bool {
+        matches!(self, SlotKind::Ai { .. } | SlotKind::ModAi { .. })
     }
 }
 

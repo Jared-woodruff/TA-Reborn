@@ -3,9 +3,18 @@
 ## Unreleased
 
 ### Added
-- A kit for writing computer players as mods (`sdk/`), with an example and the game's own computer
-  player to start from. The game runs them in a sandbox, in step on every computer, and its own
-  computer player takes over from one that fails; choosing them for a battle comes next.
+- Computer players from mods. A mod can bring computer players of its own, and the skirmish page
+  and the multiplayer lobby offer them for any computer's seat after TA Reborn's own, with their
+  options and an income and build power bonus. Each runs in a sandbox, sees only what its side
+  sees, and plays in step on every computer. If one fails, TA Reborn's own computer player takes
+  over its side, and everyone is told which failed and why. Saved games and replays keep them. The
+  launcher marks mods that bring one and lists them in the mod's details, and the mod check reads
+  their modules as the game runs them.
+- For modders: a kit for writing computer players (`sdk/`, MIT OR Apache-2.0), with an example and
+  the game's own computer player to start from. `ta-tools ai new` makes a project with its mod,
+  `ta-tools ai build` builds it into the mod, and `ta-tools soak --ai` plays a battle with it and
+  says how long its turns took, how much of their limits they used, and whether it plays the same
+  twice. See "Computer players of a mod's own" in docs/MODDING.md.
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's

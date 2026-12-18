@@ -21,6 +21,8 @@ serde.workspace = true
 # Scenarios', soundtracks' and mutator presets' files (`scenario`, `soundtrack`, `mutators`),
 # and mods' translations of the game's data (`lang`), in the interface's language files' format.
 toml.workspace = true
+# The modules of mods' computer players, read as the game's engine would (`validation::computers`).
+wasmparser.workspace = true
 
 [dev-dependencies]
 serde_json = { workspace = true }

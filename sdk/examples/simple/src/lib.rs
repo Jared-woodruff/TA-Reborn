@@ -1,7 +1,8 @@
 //! A small, complete computer player for TA Reborn, to read before writing one's own.
 //!
-//! Its Commander and constructors put up extractors on the deposits nearest home, power when
-//! energy runs short, and a factory; the factory turns out a constructor or two, then armed units;
+//! Its Commander and constructors put up two extractors on the deposits nearest home, then a
+//! factory, then more extractors, and power whenever energy runs short (steady power before wind,
+//! which comes and goes); the factory turns out a constructor or two, then armed units;
 //! once enough stand ready, they fight their way to the farthest start spot, and the next wave
 //! gathers. Every order goes through the battle's own rules: the simulation refuses what a unit
 //! cannot do, so a computer player need not be sure, only sensible.
@@ -24,8 +25,18 @@ fn extractor(t: &UnitType) -> bool {
     t.extracts_metal > Fx::ZERO && t.locomotion == Locomotion::Static
 }
 
+/// The energy it makes a tick whatever the wind, less what it uses (TA writes a solar collector's
+/// as a use below nothing, and a radar tower uses what it makes).
+fn steady_energy(t: &UnitType) -> Fx {
+    t.energy_make - t.energy_use
+}
+
 fn power(t: &UnitType) -> bool {
-    (t.energy_make > Fx::ZERO || t.wind_generator > Fx::ZERO) && t.locomotion == Locomotion::Static && t.weapons.iter().all(Option::is_none)
+    (steady_energy(t) > Fx::ZERO || t.wind_generator > Fx::ZERO) && t.locomotion == Locomotion::Static && t.weapons.iter().all(Option::is_none)
+}
+
+fn steady_power(t: &UnitType) -> bool {
+    power(t) && steady_energy(t) > Fx::ZERO
 }
 
 fn factory(t: &UnitType) -> bool {
@@ -57,22 +68,26 @@ impl ComputerPlayer for Simple {
         let economy = &battle.players[me as usize].economy;
         let short_of_energy = economy.energy < economy.energy_capacity / 4 || economy.energy_income < economy.energy_expense;
         let has_factory = mine.iter().any(|u| factory(battle.unit_type(u)));
+        let extractors = mine.iter().filter(|u| extractor(battle.unit_type(u))).count();
 
-        // Builders with nothing to do: power, a deposit, a factory, else power again.
+        // Builders with nothing to do: power when short of it, a factory once two extractors stand
+        // (or are going up), a deposit, a factory where no deposit is left, else power again.
         for u in mine.iter().filter(|u| u.is_complete() && u.orders.is_empty()) {
             let t = battle.unit_type(u);
             if !(t.def.is_commander || constructor(t)) {
                 continue;
             }
             let pick = |want: fn(&UnitType) -> bool| t.ai_build_options.iter().copied().find(|&o| want(battle.types.get(o)));
-            let job = if short_of_energy {
-                pick(power).and_then(|o| self.site(battle, o, u.pos).map(|at| (o, at)))
-            } else {
-                pick(extractor).and_then(|o| self.deposit_for(battle, o).map(|at| (o, at)))
-            };
+            // (Power that makes energy all the time, as a solar collector does, before wind.)
+            let power = || pick(steady_power).or_else(|| pick(power));
+            let power_job = || power().and_then(|o| self.site(battle, o, u.pos).map(|at| (o, at)));
+            let factory_job = || (!has_factory).then(|| pick(factory)).flatten().and_then(|o| self.site(battle, o, self.home).map(|at| (o, at)));
+            let job = if short_of_energy { power_job() } else { None };
             let job = job
-                .or_else(|| (!has_factory).then(|| pick(factory)).flatten().and_then(|o| self.site(battle, o, self.home).map(|at| (o, at))))
-                .or_else(|| pick(power).and_then(|o| self.site(battle, o, u.pos).map(|at| (o, at))));
+                .or_else(|| if extractors >= 2 { factory_job() } else { None })
+                .or_else(|| pick(extractor).and_then(|o| self.deposit_for(battle, o).map(|at| (o, at))))
+                .or_else(factory_job)
+                .or_else(power_job);
             if let Some((type_id, pos)) = job {
                 out.push(Command::Order { player: me, units: vec![u.id], order: Order::Build { type_id, pos }, queue: false });
             }

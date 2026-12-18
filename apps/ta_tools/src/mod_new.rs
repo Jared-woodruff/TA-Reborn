@@ -39,7 +39,7 @@ pub fn run(dir: &Path, id: Option<String>, name: Option<String>) -> Result<()> {
 
 /// An id made from a name: its letters and digits in lower case, other runs of characters one
 /// hyphen (`"My Naval Mod 2"` is `my-naval-mod-2`).
-fn id_of(name: &str) -> String {
+pub(crate) fn id_of(name: &str) -> String {
     let mut id = String::new();
     for c in name.chars() {
         if c.is_alphanumeric() {

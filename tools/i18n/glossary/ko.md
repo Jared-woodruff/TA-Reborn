@@ -897,3 +897,28 @@ words start 2, centre…), with a noun before a particle that changes ({key} 항
 | placeholder (in braces) / string (a translated text) / LANGUAGES (the report's tile) | 자리 표시자 / 문자열 / 언어 |
 | "English" = "Translation" (a lang file's line, as an example) | "영어" = "번역" |
 | as TA has it (a mutator's value, as without it) | TA 원작의 값대로 |
+
+## Computer players of a mod's own (`mod_ai.rs`, `pages/mods.rs`, `validation/computers.rs`, `presentation.rs`)
+
+A mod's computer player is 컴퓨터 플레이어 (the chips COMPUTER PLAYER and COMPUTER PLAYERS both
+컴퓨터 플레이어); TA Reborn's own is TA Reborn 자체 컴퓨터 플레이어 (as 자체 진영). The notice
+"{player} stopped: {why}." is {player} 님이 작동을 멈췄습니다: {why}. as the other player notices,
+the reasons polite sentences without a full stop. "Not offered" (in a seat's list) is 선택 목록에
+나오지 않습니다, kept apart from 선택지 (an option's choices). The check's notes follow the mod.toml
+notes (two sentences, 하세요; {path} 파일은, {name} 항목을, {name} 함수를); tool names, file names and
+keys stay as written, the folder is ai 폴더.
+
+| English | 한국어 |
+|---|---|
+| module / component (WebAssembly) | 모듈 / 컴포넌트 |
+| the computer players' contract (the WIT the game runs) / the contract's function | 컴퓨터 플레이어 계약 / 계약에 정의된 함수 |
+| seat (a player's place in a skirmish or a lobby) | 자리 (as 빈자리, 자리 추가) |
+| sandbox | 샌드박스 |
+| the kit (the SDK) / macro | 개발 키트 / 매크로 |
+| build (compile) / build for release | 빌드 / 릴리스 모드로 빌드 |
+| import / export (a module's) | 가져오기 / 내보내기 (as the editor's) |
+| threads / 64-bit memories | 스레드 / 64비트 메모리 |
+| option / its choices / default | 옵션 / 선택지 / 기본값 |
+| an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 영문자(a~z), 숫자, 하이픈, 밑줄로 이루어진 1~32자의 ID |
+| on every computer alike (the machines a battle is played on) | 모든 컴퓨터에서 똑같이 |
+| Computer players of its own: {names} | 자체 컴퓨터 플레이어: {names} |

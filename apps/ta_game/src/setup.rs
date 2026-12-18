@@ -31,9 +31,10 @@ pub struct Assets {
 
 impl Assets {
     /// What multiplayer peers must match on: the game data without its maps (the lobby checks
-    /// the battle's map on its own), so a map pack one player has keeps nobody out.
+    /// the battle's map on its own), so a map pack one player has keeps nobody out, and what a
+    /// battle goes by of the mods' computer players (`record_mods::InPlay::network_hash`).
     pub fn network_hash(&self) -> u64 {
-        self.compatibility.network()
+        self.mods.network_hash(self.compatibility.network(), &self.vfs)
     }
 
     /// What a record of `setup` made now is checked against: the shared rules, its map and
@@ -132,13 +133,68 @@ pub fn resolve_side<'a>(data: &'a ta_data::GameData, key: &'a str) -> (&'a str, 
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Controller {
     Human,
     /// A computer player: its difficulty, its persona (how it plays; `Persona::Random` is drawn
     /// from the game's seed as the battle starts, the same on every machine) and its bonus (its
     /// income and build power so much more; a skirmish's alone, see [`GameSetup::bonus_of`]).
     Ai(ta_ai::Difficulty, ta_ai::Persona, ta_sim::AiBonus),
+    /// A computer player a mod brings (record version 50; skirmishes and multiplayer battles).
+    ModAi(ModComputer),
+}
+
+/// A computer player of a mod's (its `mod.toml`'s `[[computer_player]]`), as a battle's setup
+/// names it. Its module is the mod's own file: the mods a battle is played with are recorded with
+/// it, with their content digests (a record opened with other mods asks first), and the players of
+/// a multiplayer battle play with the same mods (their data hashes are the same), so every computer
+/// of a battle runs the same module.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModComputer {
+    /// The mod's id.
+    pub mod_id: String,
+    /// The computer player's id among the mod's.
+    pub id: String,
+    /// Its name as the mod gave it (in English, cut to [`ModComputer::TEXT_MAX`] bytes; shown
+    /// through `td`): what a record shows of it read without the mod.
+    pub name: String,
+    /// The choices made for its options, by the option's id (each option of its own, in its
+    /// order, when the battle starts; at most `ComputerPlayer::OPTIONS_MAX`).
+    #[serde(deserialize_with = "ta_sim::serde_limits::vector::<_, _, 8>")]
+    pub options: Vec<(String, String)>,
+    /// Its bonus, as a computer player of TA Reborn's has it.
+    pub bonus: ta_sim::AiBonus,
+}
+
+impl ModComputer {
+    /// The longest mod id, computer player id, name, option id and choice id a setup carries, in
+    /// bytes (a mod's id is up to 64 letters of any script, four bytes at most each; the others
+    /// are a manifest's, a name cut to fit: [`ModComputer::cut`]). As `ta_net::MOD_AI_TEXT_MAX`.
+    pub const TEXT_MAX: usize = 256;
+
+    /// `text` cut to [`ModComputer::TEXT_MAX`] bytes, at a letter's edge (a name: ids are within it).
+    pub fn cut(text: &str) -> String {
+        let mut end = text.len().min(Self::TEXT_MAX);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text[..end].to_string()
+    }
+
+    /// Whether its parts are within what a setup may carry.
+    pub fn sound(&self) -> bool {
+        let short = |text: &str| text.len() <= Self::TEXT_MAX;
+        !self.mod_id.is_empty() && !self.id.is_empty() && short(&self.mod_id) && short(&self.id) && short(&self.name)
+            && self.options.len() <= ta_vfs::mods::ComputerPlayer::OPTIONS_MAX && self.options.iter().all(|(option, choice)| short(option) && short(choice))
+    }
+
+    /// The mod's computer player it names, among the mods in play, when it is there and the
+    /// game may offer it.
+    pub fn find<'a>(&self, mods: &'a [ta_vfs::mods::ModInfo]) -> Option<(&'a ta_vfs::mods::ModInfo, &'a ta_vfs::mods::ComputerPlayer)> {
+        let info = mods.iter().find(|m| m.manifest.id == self.mod_id)?;
+        let player = info.manifest.computer_players.iter().find(|p| p.id == self.id && p.complete())?;
+        Some((info, player))
+    }
 }
 
 impl Controller {
@@ -149,11 +205,17 @@ impl Controller {
     }
 
     /// Its bonus as set up (off for a person).
-    pub fn bonus(self) -> ta_sim::AiBonus {
+    pub fn bonus(&self) -> ta_sim::AiBonus {
         match self {
-            Controller::Ai(_, _, bonus) => bonus,
+            Controller::Ai(_, _, bonus) => *bonus,
+            Controller::ModAi(m) => m.bonus,
             Controller::Human => ta_sim::AiBonus::Off,
         }
+    }
+
+    /// A computer player, TA Reborn's or a mod's.
+    pub fn is_computer(&self) -> bool {
+        !matches!(self, Controller::Human)
     }
 }
 
@@ -236,11 +298,13 @@ impl From<ControllerV46> for Controller {
     }
 }
 
-impl From<Controller> for ControllerV46 {
-    fn from(c: Controller) -> ControllerV46 {
+impl From<&Controller> for ControllerV46 {
+    fn from(c: &Controller) -> ControllerV46 {
         match c {
             Controller::Human => ControllerV46::Human,
-            Controller::Ai(d, _, _) => ControllerV46::Ai(d),
+            Controller::Ai(d, _, _) => ControllerV46::Ai(*d),
+            // (A record of version 46 or before has none: it is only ever written back as it was.)
+            Controller::ModAi(_) => ControllerV46::Ai(ta_ai::Difficulty::Normal),
         }
     }
 }
@@ -262,11 +326,13 @@ impl From<ControllerV47> for Controller {
     }
 }
 
-impl From<Controller> for ControllerV47 {
-    fn from(c: Controller) -> ControllerV47 {
+impl From<&Controller> for ControllerV47 {
+    fn from(c: &Controller) -> ControllerV47 {
         match c {
             Controller::Human => ControllerV47::Human,
-            Controller::Ai(d, persona, _) => ControllerV47::Ai(d, persona),
+            Controller::Ai(d, persona, _) => ControllerV47::Ai(*d, *persona),
+            // (A record of version 47 has none: it is only ever written back as it was.)
+            Controller::ModAi(_) => ControllerV47::Ai(ta_ai::Difficulty::Normal, ta_ai::Persona::Balanced),
         }
     }
 }
@@ -303,7 +369,7 @@ impl From<SlotSetupV46> for SlotSetup {
 
 impl From<&SlotSetup> for SlotSetupV46 {
     fn from(s: &SlotSetup) -> SlotSetupV46 {
-        SlotSetupV46 { side: s.side.clone(), color: s.color, controller: s.controller.into(), start: s.start, team: s.team, name: s.name.clone() }
+        SlotSetupV46 { side: s.side.clone(), color: s.color, controller: (&s.controller).into(), start: s.start, team: s.team, name: s.name.clone() }
     }
 }
 
@@ -326,7 +392,7 @@ impl From<SlotSetupV47> for SlotSetup {
 
 impl From<&SlotSetup> for SlotSetupV47 {
     fn from(s: &SlotSetup) -> SlotSetupV47 {
-        SlotSetupV47 { side: s.side.clone(), color: s.color, controller: s.controller.into(), start: s.start, team: s.team, name: s.name.clone() }
+        SlotSetupV47 { side: s.side.clone(), color: s.color, controller: (&s.controller).into(), start: s.start, team: s.team, name: s.name.clone() }
     }
 }
 
@@ -714,6 +780,7 @@ impl GameSetup {
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!((1..=ta_sim::unit::MAX_PLAYERS).contains(&self.players.len()), "invalid player count");
         anyhow::ensure!(self.local_player.is_none_or(|p| (p as usize) < self.players.len()), "invalid local player");
+        anyhow::ensure!(self.players.iter().all(|p| !matches!(&p.controller, Controller::ModAi(m) if !m.sound())), "invalid computer player of a mod's");
         Ok(())
     }
 
@@ -733,26 +800,28 @@ impl GameSetup {
     }
 
     /// The computer players playing with a bonus, as the interface lists them: each one's
-    /// difficulty and bonus in seat order, those alike counted once ("Hard +50% ×2, Normal
-    /// +25%"); None when none has one.
+    /// difficulty (a mod's computer player: its name) and bonus in seat order, those alike counted
+    /// once ("Hard +50% ×2, Normal +25%"); None when none has one.
     pub fn bonus_words(&self) -> Option<String> {
-        let mut alike: Vec<((ta_ai::Difficulty, ta_sim::AiBonus), usize)> = Vec::new();
+        let mut alike: Vec<(String, usize)> = Vec::new();
         for (i, p) in self.players.iter().enumerate() {
-            let (Controller::Ai(difficulty, _, _), bonus) = (p.controller, self.bonus_of(i)) else { continue };
+            let bonus = self.bonus_of(i);
             if !bonus.any() {
                 continue;
             }
-            match alike.iter_mut().find(|(level, _)| *level == (difficulty, bonus)) {
+            let level = match &p.controller {
+                Controller::Ai(difficulty, _, _) => level_words(*difficulty, bonus),
+                Controller::ModAi(m) => crate::mod_ai::level_words(m, bonus),
+                Controller::Human => continue,
+            };
+            match alike.iter_mut().find(|(words, _)| *words == level) {
                 Some((_, count)) => *count += 1,
-                None => alike.push(((difficulty, bonus), 1)),
+                None => alike.push((level, 1)),
             }
         }
         let words: Vec<String> = alike
             .into_iter()
-            .map(|((difficulty, bonus), count)| {
-                let level = level_words(difficulty, bonus);
-                if count > 1 { ta_ui::i18n::tf("{level} ×{n}", &[("level", &level), ("n", &count)]) } else { level }
-            })
+            .map(|(level, count)| if count > 1 { ta_ui::i18n::tf("{level} ×{n}", &[("level", &level), ("n", &count)]) } else { level })
             .collect();
         (!words.is_empty()).then(|| words.join(", "))
     }
@@ -1022,6 +1091,29 @@ impl MapEntry {
 mod tests {
     use super::*;
 
+    /// A mod's computer player's seat holds to what the wire and the records carry: the same most
+    /// bytes and options as `ta_net`'s and the manifest's, a mod's id of the most letters within
+    /// them, a long name cut at a letter's edge; its bonus said after its name.
+    #[test]
+    fn a_mods_computer_player_fits_what_setups_carry() {
+        assert_eq!(ModComputer::TEXT_MAX, ta_net::MOD_AI_TEXT_MAX);
+        assert_eq!(ta_vfs::mods::ComputerPlayer::OPTIONS_MAX, ta_net::MOD_AI_OPTIONS_MAX);
+        assert_eq!(ta_vfs::mods::ComputerPlayer::OPTIONS_MAX, 8, "a setup's options are read with a limit of 8 (`serde_limits::vector::<_, _, 8>`)");
+        assert!(ta_vfs::mods::MOST_ID_LETTERS * 4 <= ModComputer::TEXT_MAX);
+        assert!(ta_vfs::mods::ComputerPlayer::ID_MAX <= ModComputer::TEXT_MAX);
+        let name = "\u{20ac}".repeat(100);
+        let cut = ModComputer::cut(&name);
+        assert_eq!(cut.len(), 255, "three bytes a letter: 85 of them");
+        assert!(name.starts_with(&cut));
+        let m = ModComputer { mod_id: "ta42ai".into(), id: "ta42".into(), name: cut, options: Vec::new(), bonus: ta_sim::AiBonus::Plus50 };
+        assert!(m.sound());
+        assert!(!ModComputer { mod_id: String::new(), ..m.clone() }.sound());
+        assert!(!ModComputer { name: "n".repeat(ModComputer::TEXT_MAX + 1), ..m.clone() }.sound());
+        let mut setup = GameSetup::duel("bonus words");
+        setup.players[1].controller = Controller::ModAi(ModComputer { name: "TA42".into(), ..m });
+        assert_eq!(setup.bonus_words().as_deref(), Some("TA42 +50%"));
+    }
+
     /// QUICK BATTLE: the player on their commander's side, in its colour; the opponents asked for
     /// (as many as the map has room for) on the other side, allied, each in a colour of its own,
     /// at the difficulty and with the bonus asked for; everyone's start drawn from the seed, the
@@ -1033,11 +1125,11 @@ mod tests {
         let quick = QuickBattle { side: "core".into(), opponents: 2, difficulty: ta_ai::Difficulty::Hard, bonus: ta_sim::AiBonus::Plus50, seed: 77 };
         let setup = quick.setup("Twin Lakes", &sides, 4, &spots);
         let me = &setup.players[0];
-        assert_eq!((me.side.as_str(), me.color, me.controller, me.team), ("CORE", 1, Controller::Human, 0));
+        assert_eq!((me.side.as_str(), me.color, me.controller.clone(), me.team), ("CORE", 1, Controller::Human, 0));
         assert_eq!(setup.local_player, Some(0));
         assert_eq!(setup.players.len(), 3);
         for them in &setup.players[1..] {
-            assert_eq!((them.side.as_str(), them.controller, them.team), ("ARM", Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced, ta_sim::AiBonus::Plus50), 1));
+            assert_eq!((them.side.as_str(), them.controller.clone(), them.team), ("ARM", Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Balanced, ta_sim::AiBonus::Plus50), 1));
             assert_ne!(them.color, me.color);
         }
         // (Every opponent's bonus, none for the player.)

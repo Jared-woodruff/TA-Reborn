@@ -85,6 +85,150 @@ pub struct ModManifest {
     /// The colours (and pictures and font) its battles' interface is drawn in ([`Theme`]).
     #[serde(default, skip_serializing_if = "Theme::is_empty")]
     pub theme: Theme,
+    /// Computer players of the mod's own (`[[computer_player]]`), offered for the computer seats
+    /// of skirmishes and multiplayer battles beside TA Reborn's own ([`ComputerPlayer`]).
+    #[serde(default, rename = "computer_player", deserialize_with = "manifest::loose_computer_players", skip_serializing_if = "Vec::is_empty")]
+    pub computer_players: Vec<ComputerPlayer>,
+}
+
+/// A computer player a mod brings (`[[computer_player]]` in its `mod.toml`): a WebAssembly
+/// component of the computer players' contract (the kit's `sdk/wit`), run in TA Reborn's sandbox
+/// on every computer of a battle. Read leniently: what is missing or of another kind is left
+/// empty (the mod's check tells it, and the game offers none that is incomplete:
+/// [`ComputerPlayer::complete`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ComputerPlayer {
+    /// Its id among the mod's computer players: a battle's setup names it by the mod's id and
+    /// this (letters, digits, `-` and `_`).
+    pub id: String,
+    /// Its name, as the seats show it (the mod's `lang/` translate it); its id when not given.
+    pub name: String,
+    /// What it plays like, shown with its name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The module, named from the mod's folder as its pictures are: `ai/<name>.wasm`.
+    pub module: String,
+    /// What a player chooses for it, each given to the module as it starts (in this order).
+    #[serde(rename = "option", skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ComputerOption>,
+}
+
+/// Something a player chooses for a mod's computer player (`[[computer_player.option]]`): its
+/// difficulty, its style... Given to the module by its id, with the id of the choice made.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ComputerOption {
+    pub id: String,
+    /// Its name, as the seats show it (the mod's `lang/` translate it); its id when not given.
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// What may be chosen: a string each (its id and name alike), or `{ id = "..", name = ".." }`.
+    pub choices: Vec<ComputerChoice>,
+    /// The id of the choice a seat starts with (the first when it is none of them).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub default: String,
+}
+
+/// One of a [`ComputerOption`]'s choices.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ComputerChoice {
+    pub id: String,
+    /// Its name, as the seats show it; its id when not given.
+    pub name: String,
+}
+
+impl ComputerPlayer {
+    /// The longest id a computer player, an option or a choice may have, in bytes.
+    pub const ID_MAX: usize = 32;
+    /// The most options a computer player may have, and choices an option.
+    pub const OPTIONS_MAX: usize = 8;
+    pub const CHOICES_MAX: usize = 32;
+    /// The largest module a computer player may have, in bytes.
+    pub const MODULE_MAX: u64 = 64 << 20;
+
+    /// Whether `id` may name a computer player, an option or a choice: not empty, short, of
+    /// letters, digits, `-` and `_` (they travel in battles' setups and saved games).
+    pub fn valid_id(id: &str) -> bool {
+        !id.is_empty() && id.len() <= Self::ID_MAX && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    /// Whether the game may offer it: its id and its module's place are sound, and each of its
+    /// options has an id of its own and choices, each of an id of its own (what the mod's check
+    /// reports beyond that, a module that is missing or no component, shows when a battle starts:
+    /// the game's own plays in its place).
+    pub fn complete(&self) -> bool {
+        let unique = |ids: Vec<&str>| ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id));
+        Self::valid_id(&self.id) && module_place(&self.module).is_some() && self.options.len() <= Self::OPTIONS_MAX
+            && unique(self.options.iter().map(|o| o.id.as_str()).collect())
+            && self.options.iter().all(|o| Self::valid_id(&o.id) && !o.choices.is_empty() && o.choices.len() <= Self::CHOICES_MAX
+                && o.choices.iter().all(|c| Self::valid_id(&c.id)) && unique(o.choices.iter().map(|c| c.id.as_str()).collect()))
+    }
+
+    /// The module's path in the mod's content (`ai/<name>.wasm`, in lower case), when it is one.
+    pub fn module_path(&self) -> Option<String> {
+        module_place(&self.module)
+    }
+
+    /// The choices a seat starts with: each option's default (its first choice when the default
+    /// is none of them), by the option's id, in the options' order.
+    pub fn defaults(&self) -> Vec<(String, String)> {
+        self.options.iter().filter_map(|o| Some((o.id.clone(), o.default_choice()?.id.clone()))).collect()
+    }
+
+    /// `chosen` made whole: each option's choice from it when it is one of the option's, else
+    /// the option's default; in the options' order, nothing for an option it does not have.
+    pub fn settle(&self, chosen: &[(String, String)]) -> Vec<(String, String)> {
+        self.options.iter().filter_map(|o| {
+            let given = chosen.iter().find(|(id, _)| *id == o.id).map(|(_, choice)| choice);
+            let choice = given.and_then(|c| o.choices.iter().find(|x| x.id == *c)).or_else(|| o.default_choice())?;
+            Some((o.id.clone(), choice.id.clone()))
+        }).collect()
+    }
+}
+
+impl ComputerOption {
+    /// The choice a seat starts with: its default, else its first.
+    pub fn default_choice(&self) -> Option<&ComputerChoice> {
+        self.choices.iter().find(|c| c.id == self.default).or_else(|| self.choices.first())
+    }
+}
+
+/// A computer player's module, as its manifest names it, as a path of the mod's content: under
+/// `ai/` (a folder an install keeps), a `.wasm` file, no way out of the folder.
+fn module_place(module: &str) -> Option<String> {
+    let path = crate::normalize(module.trim());
+    let name = path.strip_prefix("ai/")?;
+    let fine = name.ends_with(".wasm") && name.len() > ".wasm".len() && name.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    fine.then_some(path)
+}
+
+/// What of a mod's computer players a battle goes by, laid out for a digest: each one's id, its
+/// module's place, and its options' ids, choices and the choice a seat starts with, in order
+/// (enough to tell which are complete, which module a seat starts and how its options settle;
+/// not their names and descriptions, shown alone). Two copies of a mod alike in their files but
+/// not in this would start another module for a seat, or settle its options otherwise: the
+/// digest records keep of a mod ([`content_digest`]) takes it in, and so does what multiplayer
+/// peers compare (the game's `network_hash`).
+pub fn computer_players_identity(players: &[ComputerPlayer]) -> Vec<u8> {
+    fn put(out: &mut Vec<u8>, text: &str) {
+        out.extend((text.len() as u64).to_le_bytes());
+        out.extend(text.as_bytes());
+    }
+    let mut out = (players.len() as u64).to_le_bytes().to_vec();
+    for p in players {
+        put(&mut out, &p.id);
+        put(&mut out, &p.module_path().unwrap_or_default());
+        out.extend((p.options.len() as u64).to_le_bytes());
+        for o in &p.options {
+            put(&mut out, &o.id);
+            put(&mut out, o.default_choice().map_or("", |c| c.id.as_str()));
+            out.extend((o.choices.len() as u64).to_le_bytes());
+            for c in &o.choices {
+                put(&mut out, &c.id);
+            }
+        }
+    }
+    out
 }
 
 /// A mod's interface theme: the colours the game's HUD is drawn in, in battles played with the
@@ -1136,8 +1280,10 @@ pub fn resolve_load_order<'a>(enabled: &[String], available: &'a [ModInfo]) -> R
 /// its manifest renames, and of the original game's archives it replaces, when it replaces any
 /// (its archives of their names, those it says it replaces: [`replaced_claims`]). An update or an
 /// edited file the game reads gives another; the same files, wherever installed, the same; its
-/// documents, pictures and programs, edited or added, none. (The first 16 bytes of a SHA-256: a
-/// few hundred megabytes of mod take a fraction of a second.)
+/// documents, pictures and programs, edited or added, none. Of its manifest, what its computer
+/// players' battles go by, when it brings any ([`computer_players_identity`]: their modules are
+/// among its files). (The first 16 bytes of a SHA-256: a few hundred megabytes of mod take a
+/// fraction of a second.)
 pub fn content_digest(m: &ModInfo) -> std::io::Result<[u8; 16]> {
     content_digests(m).map(|(now, _)| now)
 }
@@ -1179,6 +1325,13 @@ pub fn content_digests(m: &ModInfo) -> std::io::Result<([u8; 16], [u8; 16])> {
                 feed(hash, name);
             }
         }
+    }
+    // (The same as before for a mod that brings none: records made with it still know it.)
+    if !m.manifest.computer_players.is_empty() {
+        let identity = computer_players_identity(&m.manifest.computer_players);
+        now.update(b"computer players\0");
+        now.update((identity.len() as u64).to_le_bytes());
+        now.update(&identity);
     }
     now.update((files.iter().filter(|(name, _)| read(name)).count() as u64).to_le_bytes());
     before.update((files.len() as u64).to_le_bytes());
@@ -1234,7 +1387,8 @@ fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
 /// not need it. Told by its files' names, nothing read; a folder that cannot be looked through
 /// gives something, as far as anyone can tell.
 pub fn gives_battle_nothing(m: &ModInfo) -> bool {
-    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() {
+    // (Computer players are in its digest, a module or none: [`computer_players_identity`].)
+    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() || !m.manifest.computer_players.is_empty() {
         return false;
     }
     // (With no folder renamed, the game reads only the archives at its top and the files in TA's
@@ -1576,6 +1730,20 @@ mod tests {
         std::fs::write(a.path.join("units/Thumbs.db"), b"pictures").unwrap();
         let (unchanged, after) = content_digests(&a).unwrap();
         assert_eq!(digest, unchanged, "documents and the system's files are no other copy");
+        // (Its computer players: what a battle goes by is another copy, their words are not.)
+        let manifest = std::fs::read_to_string(a.path.join("mod.toml")).unwrap();
+        let with = |player: &str| {
+            std::fs::write(a.path.join("mod.toml"), format!("{manifest}{player}")).unwrap();
+            content_digest(&read_mod(&a.path).unwrap().unwrap()).unwrap()
+        };
+        let player = "[[computer_player]]\nid = \"x\"\nname = \"X\"\nmodule = \"ai/x.wasm\"\n[[computer_player.option]]\nid = \"level\"\nchoices = [\"low\", \"high\"]\n";
+        let brings = with(player);
+        assert_ne!(digest, brings, "a computer player more");
+        assert_eq!(brings, with(&player.replace("name = \"X\"", "name = \"Ex\"")), "its name is shown alone");
+        assert_ne!(brings, with(&player.replace("ai/x.wasm", "ai/y.wasm")), "another module");
+        assert_ne!(brings, with(&format!("{player}default = \"high\"\n")), "another choice to start with");
+        assert_ne!(brings, with(&player.replace("\"low\", \"high\"", "\"low\", \"mid\", \"high\"")), "another choice");
+        assert_eq!(digest, with(""), "none, as before");
         assert_ne!(before, after, "by the rule records were made with before, they were");
         // (A menu theme's list and pictures, TA Reborn's own `menus/`: no part of a battle.)
         std::fs::create_dir_all(a.path.join("menus/supcom/pictures")).unwrap();
@@ -1644,7 +1812,9 @@ mod tests {
         let archive = make("archive", &[("lang/de.toml", "[strings]\n"), ("pack.ufo", "archive bytes")], "");
         let renamed = make("renamed", &[("lang/de.toml", "[strings]\n")], "[rename]\nunitsm = \"units\"\n");
         let replacing = make("replacing", &[("lang/de.toml", "[strings]\n")], "replaces = [\"rev31.gp3\"]\n");
-        for m in [&unit, &deep, &archive, &renamed, &replacing] {
+        // (A computer player named, its module missing: still a seat it offers.)
+        let player = make("player", &[("lang/de.toml", "[strings]\n")], "[[computer_player]]\nid = \"bot\"\nmodule = \"ai/bot.wasm\"\n");
+        for m in [&unit, &deep, &archive, &renamed, &replacing, &player] {
             assert!(!gives_battle_nothing(m), "{}", m.manifest.id);
             assert_ne!(content_digest(m).unwrap(), nothing, "{}", m.manifest.id);
         }

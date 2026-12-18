@@ -192,7 +192,7 @@ impl Engine {
         // (A module as the compiler leaves it: version 1, where a component is a layer above.)
         if bytes.starts_with(b"\0asm") && bytes.get(4..8) == Some(&[1, 0, 0, 0]) {
             return Err(Failure::Load(
-                "a WebAssembly module, not a component of the contract: make it one (`cargo run -p ta_ai_host --example componentize -- <module> <component>`)".into(),
+                "a WebAssembly module, not a component of the contract: make it one (`ta-tools ai build` builds a computer player's project and does)".into(),
             ));
         }
         let counted = stack::count_frames(bytes, stack::STACK_SLOTS)
@@ -287,6 +287,11 @@ impl ModuleAi {
     /// The game's work the last call left of its allowance.
     pub fn work_left(&self) -> i64 {
         self.store.data().work_left()
+    }
+
+    /// The memory it holds, all its memories together, in bytes.
+    pub fn memory(&self) -> usize {
+        self.store.data().memory()
     }
 
     /// A think's commands, checked and made the simulation's.

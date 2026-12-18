@@ -1323,8 +1323,10 @@ mounts from the mod as installed (a folder's archives and loose files at any dep
 `mod.toml` and links; an archive mod's archive) by lower-case path, size and content, the
 folders its manifest renames, and, when it replaces any of the original game's archives, their
 names (`mods::replaced_claims`: its archives named like one TA's releases install, those its
-manifest's `replaces` names, those its known installation removed): another copy (an update, an
-edited unit) has another, the same files anywhere the same. A mod that replaces none has the
+manifest's `replaces` names, those its known installation removed), and, when it brings computer
+players, what a battle goes by of them in its `mod.toml` (`mods::computer_players_identity`: each
+one's id, module and options' ids, choices and the choice a seat starts with; not their names):
+another copy (an update, an edited unit) has another, the same files anywhere the same. A mod that replaces none has the
 digest it had before mods replaced archives; one that does (TA: Enhanced) has another, so a
 record made with it before reads as made with other files of it. A record of 46 without the
 trailer, or with one that does not parse exactly, is rejected; older records name no mods and are checked by their data hash alone. The

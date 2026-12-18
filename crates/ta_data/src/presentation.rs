@@ -229,6 +229,9 @@ pub fn manifest_keys(dir: &Path, layer: &str) -> Vec<Issue> {
             ManifestNoteKind::OneForList => (Severity::Info, "manifest.one_for_list",
                 enf("mod.toml's {key} is one text where a list is wanted: TA Reborn reads it as a list of that one, but older TA Reborns leave the whole mod out for it.", [("key", key)]),
                 en("Write it as a list, in square brackets: tags = [\"units\"].")),
+            ManifestNoteKind::OneTableForList => (Severity::Info, "manifest.one_table_for_list",
+                enf("mod.toml's {key} is written as one table, [{key}], where a list of them is wanted, [[{key}]]: TA Reborn reads it as a list of that one.", [("key", key)]),
+                en("Write its line with double square brackets: [[computer_player]].")),
         };
         issues.push(Issue {
             severity, code: code.into(), path: "mod.toml".into(), line: u32::try_from(note.line).ok(), layer: layer.into(),

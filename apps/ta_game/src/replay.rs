@@ -117,7 +117,8 @@ impl<'de> Visitor<'de> for RecordSeed {
         let data_hash = field!();
         // (Before version 42 a Conquest battle's setup had no reinforcements, before 43 the
         // rules no mutators, before 47 the computer players no personas, before 48 no bonuses,
-        // before 49 a Conquest battle's aircraft came with the rest: read as it was.)
+        // before 49 a Conquest battle's aircraft came with the rest: read as it was. 49 is 50's
+        // layout without a mod's computer player.)
         let setup: GameSetup = if version < 42 {
             let legacy: crate::setup::LegacySetup = field!();
             legacy.into()
@@ -134,7 +135,11 @@ impl<'de> Visitor<'de> for RecordSeed {
             let legacy: crate::setup::SetupV48 = field!();
             legacy.into()
         } else {
-            field!()
+            let setup: GameSetup = field!();
+            if version < 50 && setup.players.iter().any(|p| matches!(p.controller, crate::setup::Controller::ModAi(_))) {
+                return Err(A::Error::custom("a mod's computer player in a record from before version 50"));
+            }
+            setup
         };
         setup.validate().map_err(A::Error::custom)?;
         // (From version 44 the constructors' duties, a few bytes the officer reads: bounded before they are.)
@@ -1183,6 +1188,41 @@ mod tests {
         let read = Record::decode(&current.encode().unwrap()).unwrap();
         assert_eq!(read.version, VERSION);
         assert_eq!(read.setup.conquest.unwrap().aircraft_at, 300);
+    }
+
+    /// Records keep a mod's computer player from version 50 on: which it is (its mod's id, its own,
+    /// its name), the choices made for its options and its bonus. One in a record of an earlier
+    /// version is refused, as a damaged record is (none was ever written), and so is one larger
+    /// than a setup may carry.
+    #[test]
+    fn records_keep_a_mods_computer_player_from_version_50() {
+        use crate::setup::{Controller, ModComputer};
+        let m = ModComputer {
+            mod_id: "ta42ai".into(), id: "ta42".into(), name: "TA42".into(),
+            options: vec![("difficulty".into(), "hard".into()), ("persona".into(), "rush".into())], bonus: ta_sim::AiBonus::Plus25,
+        };
+        let mut setup = GameSetup::duel("a mod's computer player");
+        setup.players[1].controller = Controller::ModAi(m.clone());
+        let mut current = Record::new(RecordKind::Replay, 123, Vec::new(), setup.clone(), Vec::new(), 0, "a mod's".into());
+        current.saved_at = 1_761_000_000;
+        let bytes = current.encode().unwrap();
+        let read = Record::decode(&bytes).unwrap();
+        assert_eq!(read.version, VERSION);
+        assert_eq!(read.setup.players[1].controller, Controller::ModAi(m.clone()));
+        assert_eq!(read.setup.bonus_of(1), ta_sim::AiBonus::Plus25);
+        // (Version 49 knew none.)
+        let mut older = bytes.clone();
+        older[..4].copy_from_slice(&49u32.to_le_bytes());
+        assert!(Record::decode(&older).is_err(), "a mod's computer player in a record of version 49");
+        // (Nor more than a setup may carry: a name past the most bytes, more than eight options.)
+        let mut long = m.clone();
+        long.name = "n".repeat(ModComputer::TEXT_MAX + 1);
+        setup.players[1].controller = Controller::ModAi(long);
+        assert!(Record::decode(&Record::new(RecordKind::Replay, 123, Vec::new(), setup.clone(), Vec::new(), 0, "long".into()).encode().unwrap()).is_err());
+        let mut many = m;
+        many.options = (0..=ta_vfs::mods::ComputerPlayer::OPTIONS_MAX).map(|i| (format!("o{i}"), "a".to_string())).collect();
+        setup.players[1].controller = Controller::ModAi(many);
+        assert!(Record::decode(&Record::new(RecordKind::Replay, 123, Vec::new(), setup, Vec::new(), 0, "many".into()).encode().unwrap()).is_err());
     }
 
     #[test]

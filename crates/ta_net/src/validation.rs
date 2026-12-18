@@ -94,6 +94,11 @@ fn valid_slots(slots: &[crate::LobbySlot], spectators: &[(u8, String)]) -> bool 
             crate::SlotKind::Human { peer, name } => name.len() <= 128 && peers.insert(*peer),
             // (Its bonus is one of the four, or the message would not have been read.)
             crate::SlotKind::Ai { difficulty, persona, .. } => *difficulty <= 2 && *persona < crate::PERSONAS,
+            crate::SlotKind::ModAi { mod_id, id, name, options, .. } => {
+                let short = |text: &str| text.len() <= crate::MOD_AI_TEXT_MAX;
+                !mod_id.is_empty() && !id.is_empty() && short(mod_id) && short(id) && short(name)
+                    && options.len() <= crate::MOD_AI_OPTIONS_MAX && options.iter().all(|(option, choice)| short(option) && short(choice))
+            }
             crate::SlotKind::Open | crate::SlotKind::Closed => true,
         }
     }) && spectators.iter().all(|(peer, name)| name.len() <= 128 && peers.insert(*peer))
@@ -216,6 +221,15 @@ mod tests {
         assert!(host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 2, persona: crate::PERSONAS - 1, bonus: ta_sim::AiBonus::Plus100 }, 0)], vec![])), "the last persona");
         assert!(!host_message(&lobby(vec![slot(SlotKind::Ai { difficulty: 1, persona: crate::PERSONAS, bonus: Default::default() }, 0)], vec![])), "no persona past the last");
         assert_eq!(crate::PERSONAS as usize, ta_ai::Persona::ALL.len(), "the wire's count is the computer players'");
+        // A mod's computer player: its ids named, its words and options within bounds.
+        let modded = |mod_id: &str, id: &str, options: Vec<(String, String)>| slot(SlotKind::ModAi { mod_id: mod_id.into(), id: id.into(), name: "TA42".into(), options, bonus: ta_sim::AiBonus::Plus25 }, 0);
+        let choice = |o: &str, c: &str| (o.to_string(), c.to_string());
+        assert!(host_message(&lobby(vec![modded("ta42", "ta42", vec![choice("difficulty", "hard")])], vec![])));
+        assert!(!host_message(&lobby(vec![modded("", "ta42", vec![])], vec![])), "no mod");
+        assert!(!host_message(&lobby(vec![modded("ta42", "", vec![])], vec![])), "no computer player");
+        assert!(!host_message(&lobby(vec![modded(&"m".repeat(crate::MOD_AI_TEXT_MAX + 1), "ta42", vec![])], vec![])), "a mod's id too long");
+        assert!(!host_message(&lobby(vec![modded("ta42", "ta42", vec![choice("x", &"c".repeat(crate::MOD_AI_TEXT_MAX + 1))])], vec![])), "a choice too long");
+        assert!(!host_message(&lobby(vec![modded("ta42", "ta42", (0..=crate::MOD_AI_OPTIONS_MAX).map(|i| choice(&i.to_string(), "a")).collect())], vec![])), "too many options");
         assert!(!host_message(&lobby(vec![LobbySlot { color: 10, ..human(0, 0) }], vec![])), "colour out of range");
         assert!(!host_message(&lobby(vec![LobbySlot { side: "X".repeat(129), ..human(0, 0) }], vec![])), "side's name too long");
         assert!(!host_message(&lobby(vec![human(0, 0)], (0..33).map(|p| (p + 1, String::new())).collect())), "thirty-three watching");

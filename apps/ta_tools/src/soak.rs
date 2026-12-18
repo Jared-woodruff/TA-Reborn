@@ -10,14 +10,22 @@
 //! simulation or of a computer player is caught, and told with the tick it happened at and what
 //! the battle was doing.
 //!
+//! A mod's computer player may play ([`Asked`]: `--ai`, `--against`): it plays in its sandbox
+//! as the game runs it, its thinks timed and what they used of their allowances measured
+//! ([`Measures`]), and the battle is played twice, to prove it plays the same each time, as
+//! multiplayer needs ([`Twice`]).
+//!
 //! Exit codes: 0 the battle played to its end; 1 it could not start (an error, from `main`);
 //! 2 it played but something went wrong ([`problems`]); 3 the simulation or a computer player
 //! crashed.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::Result;
 use serde::Serialize;
@@ -32,6 +40,177 @@ pub struct Options {
     pub seed: u64,
     pub json: bool,
     pub details: bool,
+    /// A mod's computer player for the even players (P0, P2...): `--ai`.
+    pub ai: Option<Asked>,
+    /// Who plays the odd players (P1, P3...): `--against` (none: the game's own at `difficulty`).
+    pub against: Option<Against>,
+    /// How many players: the sides go round them, and the even and odd players' computer players.
+    pub players: usize,
+    /// Played once, though a mod's computer player plays (else twice, to prove it plays the same).
+    pub once: bool,
+}
+
+/// A mod's computer player asked for: `<id>` or `<mod id>/<id>`, with its options after a colon
+/// (`ta42:difficulty=hard,zones=on`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub mod_id: Option<String>,
+    pub id: String,
+    pub options: Vec<(String, String)>,
+}
+
+impl Asked {
+    pub fn parse(text: &str) -> Result<Asked> {
+        let (name, options) = text.split_once(':').unwrap_or((text, ""));
+        let (mod_id, id) = match name.rsplit_once('/') {
+            Some((m, id)) => (Some(m.trim().to_string()).filter(|m| !m.is_empty()), id.trim()),
+            None => (None, name.trim()),
+        };
+        anyhow::ensure!(!id.is_empty(), "{text:?}: a computer player's id (its [[computer_player]]'s in the mod's mod.toml), or <mod id>/<id>, then its options: ta42:difficulty=hard");
+        let options = options
+            .split(',')
+            .filter(|o| !o.trim().is_empty())
+            .map(|o| {
+                let (k, v) = o.split_once('=').ok_or_else(|| anyhow::anyhow!("{o:?} is no option of a computer player: <option>=<choice>, as ta42:difficulty=hard"))?;
+                Ok((k.trim().to_string(), v.trim().to_string()))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Asked { mod_id, id: id.to_string(), options })
+    }
+}
+
+/// Who plays the odd players: the game's own computer player at a level, or a mod's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Against {
+    Own(ta_ai::Difficulty),
+    Mod(Asked),
+}
+
+impl Against {
+    pub fn parse(text: &str) -> Result<Against> {
+        Ok(match text.trim().to_ascii_lowercase().as_str() {
+            "easy" => Against::Own(ta_ai::Difficulty::Easy),
+            "normal" => Against::Own(ta_ai::Difficulty::Normal),
+            "hard" => Against::Own(ta_ai::Difficulty::Hard),
+            _ => Against::Mod(Asked::parse(text)?),
+        })
+    }
+}
+
+/// A mod's computer player found in the mods given: its mod, its manifest's entry, its module
+/// and its options, made whole.
+struct Found {
+    mod_id: String,
+    player: ta_vfs::mods::ComputerPlayer,
+    module: Vec<u8>,
+    options: Vec<(String, String)>,
+}
+
+impl Found {
+    /// `<mod id>/<id>`, as the report names it.
+    fn label(&self) -> String {
+        format!("{}/{}", self.mod_id, self.player.id)
+    }
+}
+
+/// The computer player `asked` among the mods `given` (as mounted: each its own layer), its
+/// options checked against those it has.
+fn find(asked: &Asked, given: &[ta_vfs::mods::ModInfo], vfs: &ta_vfs::Vfs) -> Result<Found> {
+    let all: Vec<(&ta_vfs::mods::ModInfo, &ta_vfs::mods::ComputerPlayer)> = given.iter().flat_map(|m| m.manifest.computer_players.iter().map(move |p| (m, p))).collect();
+    let named: Vec<String> = all.iter().map(|(m, p)| format!("{}/{}", m.manifest.id, p.id)).collect();
+    let matching: Vec<_> = all.iter().filter(|(m, p)| p.id == asked.id && asked.mod_id.as_ref().is_none_or(|id| *id == m.manifest.id)).collect();
+    let (info, player) = match matching.as_slice() {
+        [one] => **one,
+        [] if named.is_empty() => anyhow::bail!("no mod given has a computer player: give the mod with --mod <its folder>, its mod.toml naming one ([[computer_player]])"),
+        [] => anyhow::bail!("no computer player {} in the mods given; theirs: {}", asked.id, named.join(", ")),
+        _ => anyhow::bail!("more than one mod has a computer player {}: name it with its mod's id, as {}", asked.id, named.iter().filter(|n| n.ends_with(&format!("/{}", asked.id))).cloned().collect::<Vec<_>>().join(" or ")),
+    };
+    let label = format!("{}/{}", info.manifest.id, player.id);
+    anyhow::ensure!(player.complete(), "{label}: the game would not offer it (`ta-tools validate-mod` says why)");
+    let path = player.module_path().ok_or_else(|| anyhow::anyhow!("{label}: its module is no ai/<name>.wasm"))?;
+    let module = vfs.read_layer(&info.manifest.id, &path).map_err(|_| anyhow::anyhow!("{label}: its module, {path}, is not in the mod (`ta-tools ai build` makes it)"))?;
+    for (option, choice) in &asked.options {
+        let Some(o) = player.options.iter().find(|o| o.id == *option) else {
+            let theirs: Vec<&str> = player.options.iter().map(|o| o.id.as_str()).collect();
+            anyhow::bail!("{label} has no option {option}{}", if theirs.is_empty() { String::from(" (it has none)") } else { format!("; its options: {}", theirs.join(", ")) });
+        };
+        anyhow::ensure!(o.choices.iter().any(|c| c.id == *choice), "{label}: {choice} is not one of {option}'s choices: {}", o.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "));
+    }
+    Ok(Found { mod_id: info.manifest.id.clone(), options: player.settle(&asked.options), player: player.clone(), module })
+}
+
+/// How a mod's computer player played: its thinks, how long they took on this computer, what
+/// they used of their allowances, the memory it held, and why it stopped, if it did.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Measures {
+    pub player: u8,
+    /// `<mod id>/<id>`, its name, and its options as it played.
+    pub computer: String,
+    pub name: String,
+    pub options: Vec<(String, String)>,
+    /// The turns it thought on, and their time on this computer, in seconds: all told, and the
+    /// longest.
+    pub thinks: u64,
+    pub think_seconds: f64,
+    pub longest_think: f64,
+    /// The fuel its thinks burned all told, and the most a think did, of `fuel_allowed`.
+    pub fuel: u64,
+    pub most_fuel: u64,
+    pub fuel_allowed: u64,
+    /// The most of the game's work a think asked for, of `work_allowed`.
+    pub most_work: i64,
+    pub work_allowed: i64,
+    /// The most memory it held, in bytes, of `memory_allowed`.
+    pub most_memory: u64,
+    pub memory_allowed: u64,
+    /// When it stopped (the tick) and why: the game's own played on in its place.
+    pub stopped: Option<(u64, String)>,
+}
+
+/// A mod's computer player in its sandbox, as the game runs it, measured as it plays.
+struct Sandboxed {
+    computer: ta_ai_host::Computer,
+    measures: Rc<RefCell<Measures>>,
+}
+
+impl ta_ai::soak::Thinker for Sandboxed {
+    fn think(&mut self, sim: &ta_sim::Sim) -> Vec<ta_sim::Command> {
+        use ta_ai_host::Computer;
+        let (playing, before) = match &self.computer {
+            Computer::Module { ai, stand_in } => (stand_in.is_none(), ai.thinks()),
+            Computer::BuiltIn(_) => (false, 0),
+        };
+        let started = Instant::now();
+        let commands = self.computer.think(sim);
+        let took = started.elapsed().as_secs_f64();
+        if let (true, Computer::Module { ai, .. }) = (playing, &self.computer)
+            && ai.thinks() > before
+        {
+            let mut m = self.measures.borrow_mut();
+            m.thinks += 1;
+            m.think_seconds += took;
+            m.longest_think = m.longest_think.max(took);
+            m.most_memory = m.most_memory.max(ai.memory() as u64);
+            match ai.failure() {
+                Some(failure) => m.stopped = Some((sim.tick, failure.to_string())),
+                None => {
+                    let fuel = ta_ai_host::THINK_FUEL.saturating_sub(ai.fuel_left());
+                    m.fuel += fuel;
+                    m.most_fuel = m.most_fuel.max(fuel);
+                    m.most_work = m.most_work.max(ta_ai_host::THINK_WORK - ai.work_left());
+                }
+            }
+        }
+        commands
+    }
+}
+
+/// Whether the battle played the same the second time: the simulation's checksum compared every
+/// second of battle, and the tick by which they parted, if they did.
+#[derive(Clone, Debug, Serialize)]
+pub struct Twice {
+    pub same: bool,
+    pub parted_by: Option<u64>,
 }
 
 /// The exit codes ([`run`]'s): see the module's documentation.
@@ -136,6 +315,9 @@ struct Output<'a> {
     /// The units the mods define (or define again), by name.
     mod_units: Vec<String>,
     report: Option<&'a Report>,
+    /// The mods' computer players that played, and whether the battle played the same twice.
+    computers: &'a [Measures],
+    twice: Option<&'a Twice>,
     crash: Option<&'a Crash>,
     script_faults: Vec<Logged>,
     logged: Vec<Logged>,
@@ -156,6 +338,7 @@ struct ModLine {
 /// Plays the battle and tells it: its exit code (an error when it could not start).
 pub fn run(options: &Options) -> Result<i32> {
     anyhow::ensure!((1..=240).contains(&options.minutes), "--minutes: 1 to 240");
+    anyhow::ensure!((2..=10).contains(&options.players), "--players: 2 to 10");
     let install = crate::find_install()?;
     let given = crate::given_mods()?;
     let ids: Vec<String> = given.iter().map(|m| m.manifest.id.clone()).collect();
@@ -169,34 +352,83 @@ pub fn run(options: &Options) -> Result<i32> {
     let vfs = mounted.vfs;
     let mods: Vec<ModLine> = order.iter().filter_map(|id| given.iter().find(|m| m.manifest.id == *id)).map(|m| ModLine { id: m.manifest.id.clone(), name: m.manifest.name.clone(), version: m.manifest.version.clone() }).collect();
     let mod_units = mod_units(&vfs, &order);
+    // (The mods' computer players asked for, found in the mods given: the even players', then
+    // the odd players'.)
+    let even = options.ai.as_ref().map(|asked| find(asked, &given, &vfs)).transpose()?;
+    let odd = match &options.against {
+        Some(Against::Mod(asked)) => Some(find(asked, &given, &vfs)?),
+        _ => None,
+    };
+    let own_odd = match &options.against {
+        Some(Against::Own(level)) => *level,
+        _ => options.difficulty,
+    };
+    let seats: Vec<(usize, &Found)> = (0..options.players).filter_map(|p| if p % 2 == 0 { even.as_ref() } else { odd.as_ref() }.map(|found| (p, found))).collect();
     let setup = Setup {
         map: options.map.clone(),
         minutes: options.minutes,
         sides: options.sides.clone(),
+        players: options.players,
         seed: options.seed,
-        difficulty: [options.difficulty; 2],
+        difficulty: [options.difficulty, own_odd],
         ..Setup::default()
     };
     if !options.json {
         eprintln!("Playing {} of battle on {}…", counted(options.minutes as usize, "minute", "minutes"), options.map);
     }
-    let played = play(&vfs, setup, options);
+    let twice = !seats.is_empty() && !options.once;
+    let (played, computers, checksums) = play(&vfs, setup.clone(), options.json, options.details, &seats, twice);
     let (report, crash) = match played {
         Played::Ended(report) => (Some(report), None),
         Played::Crashed(report, crash) => (report, Some(crash)),
         Played::NotStarted(error) => anyhow::bail!("{error}"),
     };
     let collected = std::mem::take(&mut *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    // (Played again, unwatched, its checksums compared with the first's.)
+    let twice = (twice && crash.is_none()).then(|| {
+        if !options.json {
+            eprintln!("Playing it again, to prove it plays the same…");
+        }
+        let (again, _, checksums_again) = play(&vfs, setup, options.json, false, &seats, true);
+        drop(std::mem::take(&mut *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
+        let parted = checksums.iter().zip(&checksums_again).position(|(a, b)| a != b);
+        let ended = matches!(again, Played::Ended(_)) && checksums.len() == checksums_again.len();
+        Twice { same: parted.is_none() && ended, parted_by: parted.map(|i| (i as u64 + 1) * CHECKED_EVERY) }
+    });
     let (script_faults, logged): (Vec<Logged>, Vec<Logged>) = collected.lines.into_iter().partition(Logged::script_fault);
-    let problems = report.as_ref().map(|r| problems(r, collected.stopped)).unwrap_or_default();
+    let mut problems = report.as_ref().map(|r| problems(r, collected.stopped)).unwrap_or_default();
+    problems.extend(computer_problems(&computers, twice.as_ref()));
     let exit_code = if crash.is_some() { CRASHED } else if problems.is_empty() { PLAYED } else { PROBLEMS };
     if options.json {
-        let output = Output { exit_code, mods, mod_units: mod_units.into_iter().collect(), report: report.as_ref(), crash: crash.as_ref(), script_faults, logged, lines_not_kept: collected.not_kept, stopped_scripts: collected.stopped, problems };
+        let output = Output { exit_code, mods, mod_units: mod_units.into_iter().collect(), report: report.as_ref(), computers: &computers, twice: twice.as_ref(), crash: crash.as_ref(), script_faults, logged, lines_not_kept: collected.not_kept, stopped_scripts: collected.stopped, problems };
         println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
-        print!("{}", told(options, &mods, &mod_units, report.as_ref(), crash.as_ref(), &script_faults, &logged, collected.not_kept, &problems, exit_code));
+        print!("{}", told(options, &mods, &mod_units, report.as_ref(), &computers, twice.as_ref(), crash.as_ref(), &script_faults, &logged, collected.not_kept, &problems, exit_code));
     }
     Ok(exit_code)
+}
+
+/// How often the battle's state is compared when it is played twice, in ticks (a second of battle).
+const CHECKED_EVERY: u64 = 30;
+
+/// What went wrong with the mods' computer players: one that stopped, and a battle that played
+/// otherwise the second time.
+fn computer_problems(computers: &[Measures], twice: Option<&Twice>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for m in computers {
+        if let Some((tick, why)) = &m.stopped {
+            problems.push(format!("P{}'s computer player {} stopped at {}: it {why} (the game's own played on in its place)", m.player, m.computer, clock(*tick)));
+        }
+    }
+    match twice {
+        Some(Twice { same: false, parted_by: Some(tick) }) => problems.push(format!(
+            "the battle played otherwise the second time, by {}: a computer player of the mods decides otherwise from one playing to the next (in multiplayer, the battle would fall out of step)",
+            clock(*tick)
+        )),
+        Some(Twice { same: false, parted_by: None }) => problems.push("the second playing did not end as the first did".to_string()),
+        _ => {}
+    }
+    problems
 }
 
 /// How the battle went.
@@ -208,57 +440,97 @@ enum Played {
     NotStarted(String),
 }
 
-/// Sets the battle up and plays it to its end, what the game logs collected, a panic caught.
-fn play(vfs: &ta_vfs::Vfs, setup: Setup, options: &Options) -> Played {
+/// Sets the battle up and plays it to its end, what the game logs collected, a panic caught: the
+/// mods' computer players `seats` seated in their sandboxes (measured), and with `checked` the
+/// simulation's checksum every [`CHECKED_EVERY`] ticks.
+fn play(vfs: &ta_vfs::Vfs, setup: Setup, json: bool, details: bool, seats: &[(usize, &Found)], checked: bool) -> (Played, Vec<Measures>, Vec<u64>) {
     let catcher = Catcher::install();
     TICK.store(SETTING_UP, Ordering::Relaxed);
     *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Collected::default();
     COLLECTING.store(true, Ordering::Relaxed);
-    let (json, details) = (options.json, options.details);
     let mut out = |line: &str| {
         if details {
             if json { eprintln!("{line}") } else { println!("{line}") }
         }
     };
+    let mut measures: Vec<Rc<RefCell<Measures>>> = Vec::new();
+    let mut checksums = Vec::new();
     let played = match catcher.run(|| Battle::new(vfs, setup, &mut out)) {
         Err(message) => Played::Crashed(None, Crash { tick: None, doing: "setting_up".into(), player: None, message }),
         Ok(Err(error)) => Played::NotStarted(error.to_string()),
-        Ok(Ok(mut battle)) => {
-            let mut crashed = None;
-            // (`TA_SOAK_CRASH_AT=<tick>`: a crash there on purpose, to try what a crash tells.)
-            let crash_at: Option<u64> = std::env::var("TA_SOAK_CRASH_AT").ok().and_then(|v| v.parse().ok());
-            loop {
-                TICK.store(battle.played(), Ordering::Relaxed);
-                let on_purpose = crash_at == Some(battle.played());
-                match catcher.run(|| {
-                    assert!(!on_purpose, "a crash on purpose (TA_SOAK_CRASH_AT)");
-                    battle.tick(&mut out)
-                }) {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(message) => {
-                        let (doing, player) = doing(battle.phase());
-                        crashed = Some(Crash { tick: Some(battle.now()), doing, player, message });
-                        break;
-                    }
-                }
-            }
-            // (What is known so far, should telling its end crash.)
-            let so_far = catcher.run(|| battle.so_far()).ok();
-            match crashed {
-                Some(crash) => Played::Crashed(so_far, crash),
-                None => {
-                    let now = battle.now();
-                    match catcher.run(move || battle.finish(&mut out)) {
-                        Ok(report) => Played::Ended(report),
-                        Err(message) => Played::Crashed(so_far, Crash { tick: Some(now), doing: "telling".into(), player: None, message }),
-                    }
-                }
-            }
-        }
+        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &mut measures) {
+            Err(error) => Played::NotStarted(error),
+            Ok(()) => played(&catcher, battle, &mut out, checked.then_some(&mut checksums)),
+        },
     };
     COLLECTING.store(false, Ordering::Relaxed);
-    played
+    (played, measures.into_iter().map(|m| m.borrow().clone()).collect(), checksums)
+}
+
+/// Seats the mods' computer players `seats` in the battle, each in its sandbox, as the game
+/// starts them: why one could not start, if one could not.
+fn seat(battle: &mut Battle, seats: &[(usize, &Found)], measures: &mut Vec<Rc<RefCell<Measures>>>) -> Result<(), String> {
+    for &(p, found) in seats {
+        let (computer, failure) = ta_ai_host::Computer::module(ta_ai_host::Engine::shared(), &found.module, p as u8, &found.options, battle.sim());
+        if let Some(failure) = failure {
+            return Err(format!("P{p}'s computer player {} {failure}", found.label()));
+        }
+        let m = Rc::new(RefCell::new(Measures {
+            player: p as u8,
+            computer: found.label(),
+            name: found.player.name.clone(),
+            options: found.options.clone(),
+            fuel_allowed: ta_ai_host::THINK_FUEL,
+            work_allowed: ta_ai_host::THINK_WORK,
+            memory_allowed: ta_ai_host::MAX_MEMORY as u64,
+            ..Measures::default()
+        }));
+        battle.play_with(p, &found.label(), Box::new(Sandboxed { computer, measures: m.clone() }));
+        measures.push(m);
+    }
+    Ok(())
+}
+
+/// Plays the battle set up to its end, a panic caught; the checksums every [`CHECKED_EVERY`]
+/// ticks into `checksums`, if given.
+fn played(catcher: &Catcher, mut battle: Battle, out: &mut dyn FnMut(&str), mut checksums: Option<&mut Vec<u64>>) -> Played {
+    let mut crashed = None;
+    // (`TA_SOAK_CRASH_AT=<tick>`: a crash there on purpose, to try what a crash tells.)
+    let crash_at: Option<u64> = std::env::var("TA_SOAK_CRASH_AT").ok().and_then(|v| v.parse().ok());
+    loop {
+        TICK.store(battle.played(), Ordering::Relaxed);
+        let on_purpose = crash_at == Some(battle.played());
+        match catcher.run(|| {
+            assert!(!on_purpose, "a crash on purpose (TA_SOAK_CRASH_AT)");
+            battle.tick(out)
+        }) {
+            Ok(true) => {
+                if let Some(checksums) = checksums.as_deref_mut()
+                    && battle.played() % CHECKED_EVERY == 0
+                {
+                    checksums.push(battle.sim().checksum());
+                }
+            }
+            Ok(false) => break,
+            Err(message) => {
+                let (doing, player) = doing(battle.phase());
+                crashed = Some(Crash { tick: Some(battle.now()), doing, player, message });
+                break;
+            }
+        }
+    }
+    // (What is known so far, should telling its end crash.)
+    let so_far = catcher.run(|| battle.so_far()).ok();
+    match crashed {
+        Some(crash) => Played::Crashed(so_far, crash),
+        None => {
+            let now = battle.now();
+            match catcher.run(move || battle.finish(out)) {
+                Ok(report) => Played::Ended(report),
+                Err(message) => Played::Crashed(so_far, Crash { tick: Some(now), doing: "telling".into(), player: None, message }),
+            }
+        }
+    }
 }
 
 /// The hook a panic is caught by while the battle plays (in place of the one printing it): its
@@ -352,11 +624,12 @@ pub fn problems(report: &Report, stopped_scripts: u64) -> Vec<String> {
 
 /// The report as text.
 #[allow(clippy::too_many_arguments)]
-fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, report: Option<&Report>, crash: Option<&Crash>, script_faults: &[Logged], logged: &[Logged], not_kept: u64, problems: &[String], exit_code: i32) -> String {
+fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, report: Option<&Report>, computers: &[Measures], twice: Option<&Twice>, crash: Option<&Crash>, script_faults: &[Logged], logged: &[Logged], not_kept: u64, problems: &[String], exit_code: i32) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     let minutes = counted(options.minutes as usize, "minute", "minutes");
-    let _ = writeln!(s, "TA Reborn soak: {}, {minutes}, seed {}, {:?}", options.map, options.seed, options.difficulty);
+    let players = if options.players == 2 { String::new() } else { format!(", {} players", options.players) };
+    let _ = writeln!(s, "TA Reborn soak: {}, {minutes}{players}, seed {}, {:?}", options.map, options.seed, options.difficulty);
     if mods.is_empty() {
         let _ = writeln!(s, "No mods: the original game and TA Reborn's own content.");
     } else {
@@ -379,7 +652,7 @@ fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, repor
     }
     if let Some(report) = report {
         let real = report.ticks as f64 / 30.0;
-        let _ = writeln!(s, "{}", report.players.iter().map(|p| format!("P{} {} {:?}", p.player, p.side, p.difficulty)).collect::<Vec<_>>().join(" vs "));
+        let _ = writeln!(s, "{}", report.players.iter().map(|p| format!("P{} {} {}", p.player, p.side, played_by(p))).collect::<Vec<_>>().join(" vs "));
         let _ = writeln!(s, "Played {} of battle in {:.1} s ({:.0}x real time).", clock(report.ticks), report.seconds, real / report.seconds.max(1e-6));
         let _ = writeln!(s, "\nResult: {}", result(report));
         for p in &report.players {
@@ -392,6 +665,24 @@ fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, repor
             let sides: Vec<&str> = report.players.iter().map(|p| p.side.as_str()).collect::<BTreeSet<_>>().into_iter().collect();
             let _ = writeln!(s, "\nThe mods' units no menu of {} offers (a builder's menu names them: docs/MODDING.md, \"Build menus\"): {}", sides.join(" or "), nowhere.join(", "));
         }
+    }
+    if !computers.is_empty() {
+        let _ = writeln!(s, "\nThe mods' computer players (in their sandboxes, as the game runs them):");
+        for m in computers {
+            s.push_str(&computer(m));
+        }
+    }
+    match twice {
+        Some(Twice { same: true, .. }) => {
+            let _ = writeln!(s, "\nPlayed twice: the same battle both times, compared every second of battle (as multiplayer needs).");
+        }
+        Some(Twice { parted_by: Some(tick), .. }) => {
+            let _ = writeln!(s, "\nPlayed twice: the battles parted by {}.", clock(*tick));
+        }
+        Some(_) => {
+            let _ = writeln!(s, "\nPlayed twice: the second playing did not end as the first did.");
+        }
+        None => {}
     }
     if !script_faults.is_empty() {
         let _ = writeln!(s, "\nScript faults (the simulation's log does not name the unit; `ta-tools cob scripts/<unit>.cob` shows a script):");
@@ -420,6 +711,43 @@ fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, repor
         _ => "the battle crashed",
     };
     let _ = writeln!(s, "\nExit code {exit_code}: {verdict}.");
+    s
+}
+
+/// Who played a player: a mod's computer player, by its `<mod id>/<id>`, else the game's own at
+/// its level.
+fn played_by(p: &PlayerReport) -> String {
+    p.computer.clone().unwrap_or_else(|| format!("{:?}", p.difficulty))
+}
+
+/// A mod's computer player's part of the report.
+fn computer(m: &Measures) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let options: Vec<String> = m.options.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let options = if options.is_empty() { String::new() } else { format!(", {}", options.join(",")) };
+    let _ = writeln!(s, "  P{} {} ({}{options}):", m.player, m.computer, m.name);
+    let share = |used: f64, allowed: f64| if allowed > 0.0 { used * 100.0 / allowed } else { 0.0 };
+    if m.thinks > 0 {
+        let average = m.think_seconds * 1000.0 / m.thinks as f64;
+        let _ = writeln!(s, "    {} thinks, {average:.1} ms each on average and {:.1} ms at most on this computer.", thousands(m.thinks as i64), m.longest_think * 1000.0);
+        let fuel = share(m.most_fuel as f64, m.fuel_allowed as f64);
+        let work = share(m.most_work as f64, m.work_allowed as f64);
+        let memory = m.most_memory as f64 / (1 << 20) as f64;
+        let _ = writeln!(
+            s,
+            "    Of a think's allowances, at most {fuel:.0}% of its fuel ({} of {}) and {work:.0}% of the game's work; {memory:.0} MiB of memory at most (of {}).",
+            thousands(m.most_fuel as i64),
+            thousands(m.fuel_allowed as i64),
+            m.memory_allowed >> 20
+        );
+        if fuel > 50.0 || work > 50.0 || m.most_memory * 2 > m.memory_allowed {
+            let _ = writeln!(s, "    Over half an allowance: a bigger battle (more units, a larger map, a longer one) may take it past, and stop it.");
+        }
+    }
+    if let Some((tick, why)) = &m.stopped {
+        let _ = writeln!(s, "    Stopped at {}: it {why}. The game's own computer player played on in its place.", clock(*tick));
+    }
     s
 }
 
@@ -452,7 +780,7 @@ fn player(report: &Report, p: &PlayerReport, mod_units: &BTreeSet<String>, with_
     use std::fmt::Write as _;
     let mut s = String::new();
     let index = p.player as usize;
-    let _ = writeln!(s, "\nP{} {} ({:?}){}:", p.player, p.side, p.difficulty, match p.defeated_at { Some(m) => format!(", beaten by minute {}", m + 1), None => String::new() });
+    let _ = writeln!(s, "\nP{} {} ({}){}:", p.player, p.side, played_by(p), match p.defeated_at { Some(m) => format!(", beaten by minute {}", m + 1), None => String::new() });
     let incomes: Vec<String> = report.income.iter().filter(|at| [5, 10, 20, 30].contains(&at.minute)).filter_map(|at| Some(format!("{:.1} metal and {:.0} energy a second at minute {}", at.metal.get(index)?, at.energy.get(index)?, at.minute))).collect();
     let made = format!("made {} metal and {} energy in all", thousands(p.metal_made as i64), thousands(p.energy_made as i64));
     let _ = writeln!(s, "  Income: {}{made}.", if incomes.is_empty() { String::new() } else { format!("{}; ", incomes.join("; ")) });
@@ -556,6 +884,7 @@ mod tests {
             experimentals: Vec::new(),
             short_of_metal: None,
             short_of_energy: None,
+            computer: None,
         }
     }
 
@@ -625,21 +954,21 @@ mod tests {
     /// the exit code.
     #[test]
     fn the_report_reads_for_a_mods_maker() {
-        let options = Options { map: "Mossvale".into(), minutes: 12, sides: Vec::new(), difficulty: ta_ai::Difficulty::Normal, seed: 7, json: false, details: false };
+        let options = Options { map: "Mossvale".into(), minutes: 12, sides: Vec::new(), difficulty: ta_ai::Difficulty::Normal, seed: 7, json: false, details: false, ai: None, against: None, players: 2, once: false };
         let mut played = report(12, [1, 0]);
         played.players[0].built.insert("SPRINTER".into(), 4);
         played.players[0].offered = vec!["SPRINTER".into()];
         let mods = [ModLine { id: "starter".into(), name: "Starter".into(), version: "0.1".into() }];
         let units: BTreeSet<String> = ["SPRINTER".to_string(), "LOST".to_string()].into();
         let found = problems(&played, 0);
-        let text = told(&options, &mods, &units, Some(&played), None, &[], &[], 3, &found, PROBLEMS);
+        let text = told(&options, &mods, &units, Some(&played), &[], None, None, &[], &[], 3, &found, PROBLEMS);
         for part in ["3 more lines logged, not kept: only the first 200 kinds of line are.", "Mods, in load order: Starter 0.1 (starter); 2 units of theirs.", "P0 (ARM) is ahead on points (what each owns at its cost, Commanders left out): P0 10, P1 5.", "The mods' units built: SPRINTER 4.", "no menu of ARM or CORE offers", ": LOST", "P1 (CORE) never finished a factory", "Exit code 2"] {
             assert!(text.contains(part), "{part:?} in:\n{text}");
         }
         // (Only the side whose menus offer them is told of the mods' units it built.)
         assert_eq!(text.matches("The mods' units built").count(), 1, "{text}");
         let crash = Crash { tick: Some(3600), doing: "thinking".into(), player: Some(1), message: "index out of bounds at crates/ta_ai/src/lib.rs:1".into() };
-        let text = told(&options, &[], &BTreeSet::new(), None, Some(&crash), &[], &[], 0, &[], CRASHED);
+        let text = told(&options, &[], &BTreeSet::new(), None, &[], None, Some(&crash), &[], &[], 0, &[], CRASHED);
         assert!(text.contains("crashed at tick 3600 (2:00), while computer player P1 chose its orders") && text.contains("Exit code 3"), "{text}");
     }
 
@@ -670,6 +999,45 @@ mod tests {
         assert_eq!(mod_units(&vfs, &["starter".to_string()]), BTreeSet::from(["SPRINTER".to_string()]));
         assert!(mod_units(&vfs, &[]).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A mod's computer player is asked for by its id, or its mod's id and its, with its options
+    /// after a colon; `--against` is a level of the game's own, or one of them.
+    #[test]
+    fn a_mods_computer_player_is_asked_for_by_its_id_and_options() {
+        let asked = |mod_id: Option<&str>, id: &str, options: &[(&str, &str)]| Asked { mod_id: mod_id.map(str::to_string), id: id.into(), options: options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        assert_eq!(Asked::parse("ta42").unwrap(), asked(None, "ta42", &[]));
+        assert_eq!(Asked::parse("ta42ai/ta42:difficulty=hard, zones=on").unwrap(), asked(Some("ta42ai"), "ta42", &[("difficulty", "hard"), ("zones", "on")]));
+        assert_eq!(Asked::parse("ta42:").unwrap(), asked(None, "ta42", &[]));
+        for wrong in ["", ":difficulty=hard", "ta42:hard", "ta42ai/"] {
+            assert!(Asked::parse(wrong).is_err(), "{wrong:?}");
+        }
+        assert_eq!(Against::parse("Hard").unwrap(), Against::Own(ta_ai::Difficulty::Hard));
+        assert_eq!(Against::parse("ta42:difficulty=easy").unwrap(), Against::Mod(asked(None, "ta42", &[("difficulty", "easy")])));
+    }
+
+    /// A mod's computer player that stopped, and a battle that played otherwise the second time,
+    /// are problems; the report tells its thinks and what they used of their allowances.
+    #[test]
+    fn a_mods_computer_player_is_told_and_its_troubles_are_problems() {
+        let mut m = Measures {
+            player: 0, computer: "ta42ai/ta42".into(), name: "TA42".into(), options: vec![("difficulty".into(), "hard".into())],
+            thinks: 1440, think_seconds: 2.88, longest_think: 0.0352, fuel: 1440 * 100_000_000, most_fuel: 600_000_000, fuel_allowed: ta_ai_host::THINK_FUEL,
+            most_work: 1_000_000, work_allowed: ta_ai_host::THINK_WORK, most_memory: 48 << 20, memory_allowed: ta_ai_host::MAX_MEMORY as u64, stopped: None,
+        };
+        let same = Twice { same: true, parted_by: None };
+        assert!(computer_problems(std::slice::from_ref(&m), Some(&same)).is_empty());
+        let text = computer(&m);
+        for part in ["P0 ta42ai/ta42 (TA42, difficulty=hard):", "1,440 thinks, 2.0 ms each on average and 35.2 ms at most", "at most 60% of its fuel (600,000,000 of 1,000,000,000) and 2% of the game's work; 48 MiB of memory at most (of 512)", "Over half an allowance"] {
+            assert!(text.contains(part), "{part:?} in:\n{text}");
+        }
+        m.stopped = Some((9360, "thought for too long".into()));
+        let parted = Twice { same: false, parted_by: Some(3600) };
+        let problems = computer_problems(std::slice::from_ref(&m), Some(&parted));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].starts_with("P0's computer player ta42ai/ta42 stopped at 5:12: it thought for too long"), "{problems:?}");
+        assert!(problems[1].contains("by 2:00"), "{problems:?}");
+        assert!(computer(&m).contains("Stopped at 5:12: it thought for too long. The game's own computer player played on in its place."));
     }
 
     #[test]

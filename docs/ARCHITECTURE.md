@@ -2421,12 +2421,35 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Pulley; its frames counted first, about 30 ms of it) and starts in a millisecond
   (`the_starters_compile_and_start_times`, `--ignored`); wasmtime and the counting add about
   13.5 MiB to the game's executable.
-* In the game, for now behind a developer's switch: `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
-  (`TA_AI_MODULE_PLAYERS=1,2`), `apps/ta_game/src/game/computers.rs`; `Game.ais` holds
+* In the game: a mod names its computer players in its `mod.toml` (`[[computer_player]]`:
+  `ta_vfs::mods::ComputerPlayer`, its id, name, description, module under `ai/` and options, each
+  with its choices; `complete()` is what the game offers, `settle` what a seat's choices come to).
+  `apps/ta_game/src/mod_ai.rs` lists those of the mods on (`offered`), words them and their
+  options for the seats, and starts their modules as a battle starts (`start`: the module read
+  from its mod's own layer, `Computer::module`); a seat is `setup::Controller::ModAi(ModComputer)`
+  (the mod's and the player's ids, its name, the choices made, its bonus), on the wire
+  `SlotKind::ModAi` (`ta_net::PROTOCOL` 148, its texts held to 256 bytes and 8 options), in records
+  from `RECORD_VERSION` 50. Every computer of a battle starts the same modules from the same mods
+  (the lobby's data hash covers `ai/`), and so stops them at the same think; the game says which
+  stopped, and why, to every player (`Game::tell_stopped_computers`). A saved game starts them
+  again and plays the battle over to where it was saved; a replay keeps their orders and runs
+  none. The skirmish page and the lobby offer them after the game's own levels (`menu.rs`'s
+  `SlotKind::ModAi`, `lobby/page.rs`); QUICK BATTLE, the campaign, scenarios, Conquest and the
+  duty officer keep the game's own. The mod check reads their modules as the engine would
+  (`ta_data::validation::computers`, wasmparser with the engine's features: a component,
+  importing the contract's interfaces of its version alone, exporting `init` and `think`;
+  `the_mod_check_reads_the_kits_modules_as_the_game_runs_them` holds it to the engine on the
+  kit's modules). `ta-tools ai new` writes a project (the kit's crates, its lock file and its
+  example or starter kit, built into `ta-tools` by `apps/ta_tools/build.rs`, with manifests that
+  stand alone), `ai build` builds and componentizes it into its mod, and `soak --ai` plays a mod's
+  computer player in its sandbox through `ta_ai::soak::Thinker`, twice, comparing checksums.
+  A developer's switch also runs any module: `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
+  (`TA_AI_MODULE_PLAYERS=1,2`), `apps/ta_game/src/game/computers.rs`. `Game.ais` holds
   `ta_ai_host::Computer`s (the game's own, or a module with its stand-in), which every loop that
-  thinks (live, fast-forward, catch-up) asks alike. The battle's copies (highlights, the
-  benchmark's, the replay scan's) copy the game's own computer players only: a module cannot be
-  copied.
+  thinks (live, fast-forward, catch-up) asks alike; a replay that keeps every order
+  (`full_commands`) runs no module (`Game::leave_modules_out`): their orders are in it. The
+  battle's copies (highlights, the benchmark's, the replay scan's) copy the game's own computer
+  players only: a module cannot be copied.
 * Tests: `cargo test -p ta_ai_host` (they build the kit for `wasm32-unknown-unknown` into
   `target/ai-modules`, skipped where the target is not installed unless
   `TA_AI_MODULES_REQUIRED=1`, as CI sets it); `cargo test --release -p ta_ai_host --test parity
@@ -4133,7 +4156,10 @@ where the units go (`hud/domain.rs`, below).
   others hear that someone left rather than that a connection failed.
 * **Handshake**: `Hello { name, protocol, data_hash, reconnect, password }` — the host rejects
   peers with a different protocol version or game-data fingerprint
-  (`ta_data::Compatibility::network`, `Assets::network_hash`), unauthenticated joins after the
+  (`ta_data::Compatibility::network`, `Assets::network_hash`; with the mods' computer players
+  when any brings one, `record_mods::InPlay::network_hash`: what a battle goes by of each from
+  its `mod.toml`, `ta_vfs::mods::computer_players_identity`, and its module as `mod_ai::start`
+  reads it, so copies alike in their files but not there do not play together), unauthenticated joins after the
   game started, and newcomers without the lobby's password when it has one
   (`Host::set_password`; players coming back with their credential need none). `Reject` carries
   a `Refusal` (version, data, started, credential, name, password), which the joining player's
@@ -4276,7 +4302,8 @@ where the units go (`hud/domain.rs`, below).
   minutes of AI play, identical checksums) and two real game processes:
   `--host 7890 --auto-start 2 --net-check-tick 1200` / `--join 127.0.0.1:7890 --net-check-tick 1200`
   (`TA_NET_AIS=2` on the host adds two hard computer players, whose orders every machine
-  derives)
+  derives; `TA_NET_MOD_AIS=<mod id>/<id>[:k=v,...];...` mods' computer players, every machine
+  running their modules, the mods on in every process)
   (add a third process with `--watch` to check a spectator). `crates/ta_net/tests/hostile_commands.rs`
   has a guest and the host send commands of every kind with any values (others' units, made-up
   types, places off the map, others' players, cheats) through the real session over real data:

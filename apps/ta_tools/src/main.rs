@@ -19,6 +19,7 @@ mod supcom_menus;
 mod supcom_music;
 mod supcom_units;
 mod zip;
+mod ai;
 
 #[derive(Parser)]
 #[command(
@@ -68,6 +69,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ModCmd,
     },
+    /// Make a computer player of a mod's own (`ai new`), or build one into its mod (`ai build`)
+    Ai {
+        #[command(subcommand)]
+        cmd: AiCmd,
+    },
     /// Play computer players against each other with mods on, and tell how the battle went
     ///
     /// A battle of two computer players on the game's data, played as fast as the computer
@@ -76,11 +82,18 @@ enum Cmd {
     /// and those its menus offer that it never built, its factories' idle time, its shortages of
     /// metal and energy, and what the game logged (script faults among it).
     ///
+    /// A mod's own computer player may play (`--ai`, `--against`): in its sandbox, as the game
+    /// runs it, its thinks timed and what they use of their allowances (fuel, the game's work,
+    /// memory) told; the battle is then played twice, to prove it plays the same each time, as
+    /// multiplayer needs (`--once`: played once).
+    ///
     /// Exits 0 when the battle played to its end; 1 when it could not start (no TA install, a
-    /// mod that does not read, mods the game would not load together, no such map or side); 2 when it
-    /// played but something went wrong (a side never finished a factory in a battle of three
-    /// minutes or more, scripts the simulation had to stop, a unit destroyed or finished twice);
-    /// 3 when the simulation or a computer player crashed.
+    /// mod that does not read, mods the game would not load together, no such map or side, a
+    /// mod's computer player that does not start); 2 when it played but something went wrong (a
+    /// side never finished a factory in a battle of three minutes or more, scripts the
+    /// simulation had to stop, a unit destroyed or finished twice, a mod's computer player that
+    /// stopped, a battle played otherwise the second time); 3 when the simulation or a computer
+    /// player crashed.
     Soak {
         /// The map, by name (default: Mossvale, one of TA Reborn's own maps).
         #[arg(long, default_value = "Mossvale")]
@@ -104,6 +117,21 @@ enum Cmd {
         /// Also print the battle as it goes, as the soak test does (for tuning).
         #[arg(long)]
         details: bool,
+        /// A mod's computer player plays P0 (and P2...): its id in its mod's mod.toml, or
+        /// `<mod id>/<id>`, with its options after a colon (`ta42:difficulty=hard,zones=on`).
+        #[arg(long, value_name = "ID[:OPTION=CHOICE,...]")]
+        ai: Option<String>,
+        /// Who plays P1 (and P3...): `easy`, `normal` or `hard` (the game's own), or a mod's
+        /// computer player as `--ai` names one. Default: the game's own at `--difficulty`.
+        #[arg(long, value_name = "LEVEL|ID[:OPTION=CHOICE,...]")]
+        against: Option<String>,
+        /// How many players, 2 to 10 (the map must have as many start positions): the sides,
+        /// and `--ai` and `--against`, take turns round them.
+        #[arg(long, default_value_t = 2)]
+        players: usize,
+        /// Play the battle once, though a mod's computer player plays.
+        #[arg(long)]
+        once: bool,
     },
     /// Install a downloaded mod package (zip, rar, 7z) into a mods folder, as the launcher does
     ///
@@ -281,6 +309,40 @@ enum Cmd {
         /// Target triple the programs are built for.
         #[arg(long, default_value = "x86_64-pc-windows-msvc")]
         target: String,
+    },
+}
+
+/// What `ta-tools ai` does.
+#[derive(Subcommand)]
+enum AiCmd {
+    /// Make a new computer player's project, with the mod it plays in
+    ///
+    /// A Rust crate (`src/lib.rs`) on the computer players' kit (`kit/`, in the project: the
+    /// contract and the crates it builds on), from the kit's example, a small and complete
+    /// computer player, or from the starter kit, TA Reborn's own computer player; and its mod
+    /// (`mod/mod.toml`), naming it and its options. The folder must be new, or empty.
+    New {
+        folder: PathBuf,
+        /// What it starts from: the kit's example (MIT OR Apache-2.0, as the kit), or the starter
+        /// kit (the game's own computer player: GPL-3.0-or-later, as the game).
+        #[arg(long, value_enum, default_value_t = ai::Start::Example)]
+        from: ai::Start,
+        /// Its mod's id (default: made from its name); its computer player's id is made from it.
+        #[arg(long)]
+        id: Option<String>,
+        /// Its name (default: the folder's).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Build a computer player's project into its mod
+    ///
+    /// Builds the crate for WebAssembly (`cargo build --release`: Rust and its target,
+    /// `rustup target add wasm32-unknown-unknown`), makes the module a component of the
+    /// computer players' contract, loads it as the game does, and writes it where the mod's
+    /// mod.toml names it (`mod/ai/<name>.wasm`).
+    Build {
+        /// The project's folder, as `ai new` made it.
+        folder: PathBuf,
     },
 }
 
@@ -589,6 +651,10 @@ fn check_mod(path: &Path) -> Result<ta_data::validation::Report> {
     if opened {
         report.issues.extend(ta_vfs::mods::replaced_archives(&install, &[&module]).iter().map(|archive| validation::replaced_archive(&layer, archive)));
     }
+    // (Its computer players, as the launcher checks them: in the mod's files, mounted.)
+    if opened {
+        validation::computers::check(&mut report, &module.manifest, &layer, &vfs);
+    }
     // (How it presents itself in the launcher, its pictures and links: notes, as the launcher's.)
     if path.is_dir() {
         report.issues.extend(ta_data::presentation::check(path, &module.manifest, &layer, Some(&ta_data::side_names(&vfs))));
@@ -602,7 +668,8 @@ fn check_mod(path: &Path) -> Result<ta_data::validation::Report> {
 
 /// `ta-tools i18n mod`: see [`Cmd::I18n`]. The mod mounted as the game mounts it, over the
 /// original game and the mods given with `--mod` (those it needs), and its texts read as the
-/// game shows them: by the file each comes from, its manifest's name and description first.
+/// game shows them: by the file each comes from, its manifest's words first (its name and
+/// description, its computer players').
 fn i18n_mod(folder: &Path, all: bool) -> Result<()> {
     let module = ta_vfs::mods::read_mod(folder).map_err(|e| anyhow::anyhow!("the game leaves this mod out: {e}"))?
         .with_context(|| format!("{} is no mod's folder", folder.display()))?;
@@ -620,7 +687,19 @@ fn i18n_mod(folder: &Path, all: bool) -> Result<()> {
     mounted.mods.map_err(|e| anyhow::anyhow!("{e}"))?;
     let own = layer(&module);
     let texts = ta_data::lang::data_texts(&mounted.vfs);
-    let manifest: Vec<String> = [module.manifest.name.trim(), module.manifest.description.trim()].into_iter().filter(|t| !t.is_empty()).map(str::to_string).collect();
+    // (Its manifest's words: its name and description, and its computer players' names,
+    // descriptions, options and choices, as the seats show them; not those of no letters, as a
+    // choice "8".)
+    let computers = module.manifest.computer_players.iter().flat_map(|p| {
+        [p.name.as_str(), p.description.as_str()].into_iter().chain(p.options.iter().flat_map(|o| [o.name.as_str(), o.description.as_str()].into_iter().chain(o.choices.iter().map(|c| c.name.as_str()))))
+    });
+    let manifest: Vec<String> = [module.manifest.name.as_str(), module.manifest.description.as_str()]
+        .into_iter()
+        .chain(computers)
+        .map(str::trim)
+        .filter(|t| t.chars().any(char::is_alphabetic))
+        .map(str::to_string)
+        .collect();
     let mut shown: std::collections::BTreeSet<String> = texts.iter().map(|t| t.text.clone()).collect();
     shown.extend(manifest.iter().cloned());
     // (Each text once: under the first file that has it.)
@@ -775,8 +854,12 @@ fn main() -> Result<()> {
         Cmd::ModInstall { package, mods_dir, id, name } => mod_install(&package, &mods_dir, id, name)?,
         Cmd::Mod { cmd: ModCmd::New { folder, id, name } } | Cmd::ModNew { folder, id, name } => mod_new::run(&folder, id, name)?,
         Cmd::Mod { cmd: ModCmd::Pack { folder, out, force } } => mod_pack::run(&folder, out.as_deref(), force)?,
-        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details } => {
-            let code = soak::run(&soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details })?;
+        Cmd::Ai { cmd: AiCmd::New { folder, from, id, name } } => ai::new(&folder, from, id, name)?,
+        Cmd::Ai { cmd: AiCmd::Build { folder } } => ai::build(&folder)?,
+        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, once } => {
+            let ai = ai.as_deref().map(soak::Asked::parse).transpose()?;
+            let against = against.as_deref().map(soak::Against::parse).transpose()?;
+            let code = soak::run(&soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, once })?;
             if code != 0 { std::process::exit(code); }
         }
         Cmd::Brand { out } => brand::run(&out)?,

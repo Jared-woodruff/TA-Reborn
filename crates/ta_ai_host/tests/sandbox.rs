@@ -348,3 +348,42 @@ fn the_starters_compile_and_start_times() {
         }
     });
 }
+
+/// The mod check (`ta_data::validation::computers`, what the launcher and `ta-tools validate-mod`
+/// tell of a mod's computer players) reads the kit's modules as the game runs them: each a
+/// component of the contract, as the game loads it; the module as the compiler leaves it, and a
+/// component of another contract, refused by both.
+#[test]
+fn the_mod_check_reads_the_kits_modules_as_the_game_runs_them() {
+    use ta_data::validation::computers::{Problem, inspect};
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        for name in ["simple", "starter", "misbehave"] {
+            let component = modules.get(name);
+            assert_eq!(inspect(&component), Ok(()), "{name}");
+            Engine::shared().load(&component).unwrap_or_else(|f| panic!("{name}: {f}"));
+            let core = modules.core(name);
+            assert_eq!(inspect(&core), Err(Problem::Module), "{name}");
+            assert!(Engine::shared().load(&core).is_err(), "{name}");
+        }
+        // (Another contract: the kit's own, its package renamed, which the game cannot start.)
+        let simple = modules.core("simple");
+        assert!(String::from_utf8_lossy(&simple).contains("ta-reborn:computer-player"), "the module names its contract");
+        let other = replace(&simple, b"ta-reborn:computer-player", b"ta-reborn:computer-plaier");
+        let component = wit_component::ComponentEncoder::default().module(&other).unwrap().validate(true).encode().unwrap();
+        assert!(matches!(inspect(&component), Err(Problem::Imports(_))), "{:?}", inspect(&component));
+        assert!(ModuleAi::new(Engine::shared(), &component, 0, &[], &common::synthetic(2, 21)).is_err());
+    });
+}
+
+/// `bytes` with every `from` written as `to` (of its length).
+fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let mut out = bytes.to_vec();
+    let mut at = 0;
+    while let Some(i) = out[at..].windows(from.len()).position(|w| w == from) {
+        out[at + i..at + i + to.len()].copy_from_slice(to);
+        at += i + to.len();
+    }
+    out
+}
