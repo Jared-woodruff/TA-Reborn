@@ -21,12 +21,15 @@ pub(super) fn hud(pen: &Pen, view: &View, p: &Perspective, rd: &Readouts, now: f
     // (Through the magnified sight, its own cross-hairs are the reticle.)
     if p.zoom > 0 {
         sight::readiness(&pen, c, 60.0, p, rd, now, true);
+        sight::elevation(&pen, c, 92.0, rd);
         return vec![Rect::from_center_size(c, Vec2::splat(pen.s(160.0)))];
     }
     reticle(&pen, c);
     sight::readiness(&pen, c, 40.0, p, rd, now, true);
+    sight::elevation(&pen, c, 84.0, rd);
     twist(&pen, rd, c);
-    vec![Rect::from_min_max(c - vec2(pen.s(72.0), pen.s(62.0)), c + vec2(pen.s(72.0), pen.s(TWIST_RADIUS + 14.0)))]
+    let left = if rd.lob.is_some() { 128.0 } else { 72.0 };
+    vec![Rect::from_min_max(c - vec2(pen.s(left), pen.s(62.0)), c + vec2(pen.s(72.0), pen.s(TWIST_RADIUS + 14.0)))]
 }
 
 /// The reticle: a ring with a pip, ticks outside it and brackets either side.

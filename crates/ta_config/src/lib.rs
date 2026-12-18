@@ -355,7 +355,10 @@ pub const RECORD_VERSION: u32 = 49;
 /// way ends (it had built over the mountains of TA's small maps, The Pass's ridge among them).
 /// 140: a unit that stands where it can't and gets nowhere from there is set on the nearest
 /// cell it can stand on, as one stuck in a factory's walls is.
-pub const SIMULATION_VERSION: u32 = 140;
+/// 141: a driven unit's second trigger (`DirectInput::alt`): the second of two weapons, of more the
+/// one unlike the rest, a Commander's D-gun; and its shells lobbed at the place under its sight, its
+/// guns firing at what is on the sight's own line (`DirectInput::eye`).
+pub const SIMULATION_VERSION: u32 = 141;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

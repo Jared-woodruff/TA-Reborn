@@ -274,7 +274,7 @@ fn remote_viewing_waits_while_its_unit_is_driven() {
     sim.step(&[Command::Order { player: 0, units: vec![seer], order: Order::RemoteView(place), queue: false }]);
     run(&mut sim, 30);
     assert!(sim.in_sight(0, place), "viewing");
-    let input = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false };
+    let input = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false, alt: ta_sim::AltTrigger::Off, eye: None };
     sim.step(&[Command::DirectControl { player: 0, unit: seer, input: Some(input) }]);
     assert!(sim.unit(seer).unwrap().direct_control.is_some(), "driven");
     let energy = sim.players[0].economy.energy;

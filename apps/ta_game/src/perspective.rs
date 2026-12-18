@@ -377,7 +377,7 @@ pub struct HudState {
     /// A walker's armour by section.
     pub armour: Armour,
     /// Where the view's keys stand while they show (`perspective_hud`'s `hints`): since when they
-    /// show, and which of their places they took then.
+    /// show, and how far down the picture their card stood then.
     pub keys_at: std::cell::Cell<Option<(f64, usize)>>,
     /// Since when the view has been leaving (interface seconds): what is written over it fades as
     /// the camera climbs out (`perspective_hud`).
@@ -441,6 +441,8 @@ pub struct Perspective {
     /// A click since the last input went (a shot, however short the click: the battle holds the
     /// trigger pulled until a gun still coming round to the sight comes on, `DirectControl::pull`).
     fire_pending: bool,
+    /// The second trigger (the right mouse button, a pad's B) pressed since the last input went.
+    alt_pending: bool,
     /// How a unit taken control of is driven, and how the mouse looks round (the settings').
     pub driving: ta_config::Driving,
     pub look_sensitivity: f32,
@@ -584,6 +586,7 @@ impl Perspective {
             keys_again: None,
             sent: None,
             fire_pending: false,
+            alt_pending: false,
             driving: ta_config::Driving::WhereYouLook,
             look_sensitivity: 1.0,
             invert_look: false,
@@ -1033,6 +1036,7 @@ impl Perspective {
         }
         self.sent = None;
         self.fire_pending = false;
+        self.alt_pending = false;
         self.astern = false;
     }
 
@@ -1048,6 +1052,7 @@ impl Perspective {
             return;
         }
         self.fire_pending |= game.keys.key_pressed(input, "ride_fire") || input.pad_struck(gilrs::Button::RightTrigger);
+        self.alt_pending |= game.keys.key_pressed(input, "ride_alt_fire");
         let tick = game.sim.tick;
         if self.sent.is_some_and(|(_, at)| at == tick) {
             return;
@@ -1073,7 +1078,11 @@ impl Perspective {
             heading: angle(self.look_yaw),
             pitch: angle(self.look_pitch).clamp(-16384, 16384),
             fire: capture.fire || self.fire_pending || game.keys.key_held(input, "ride_fire") || input.pad_right_bumper(),
+            // (A press goes as held at least once, however short.)
+            alt: if self.alt_pending || capture.alt || game.keys.key_held(input, "ride_alt_fire") { ta_sim::AltTrigger::Held } else { ta_sim::AltTrigger::Off },
+            eye: self.sight_height(game),
         };
+        self.alt_pending = false;
         if !send_input(self.sent, command, tick) {
             return;
         }
@@ -1081,6 +1090,18 @@ impl Perspective {
         self.controlling = true;
         self.sent = Some((command, tick));
         self.fire_pending = false;
+    }
+
+    /// How high over the unit the view's line passes it, as its input tells it (`DirectInput::eye`),
+    /// from the seat or from behind the unit. (As last sent while it is within a pixel: the head of
+    /// a walker bobs.)
+    fn sight_height(&self, game: &Game) -> Option<i32> {
+        self.last_eye?;
+        let at = game.scene.unit_position(self.unit, game.alpha())?;
+        let height = height_over(self.eye, self.view_dir(), at);
+        let told = (height * ta_sim::DirectInput::EYE as f32).round().clamp(-ta_sim::DirectInput::EYE_MOST as f32, ta_sim::DirectInput::EYE_MOST as f32) as i32;
+        let last = self.sent.and_then(|(input, _)| input.eye);
+        Some(last.filter(|last| (last - told).abs() <= ta_sim::DirectInput::EYE).unwrap_or(told))
     }
 
     /// Puts the eye in the unit as it is drawn this frame, looking where the view looks.
@@ -1357,13 +1378,16 @@ impl Perspective {
     /// The unit's weapons, for the instruments: those that read the same (their name, reach and
     /// reload, fired on command or not) in several of its places once, with how many it carries,
     /// as its F1 page has them (a mod's units carry up to eight: the Fatboy's four Gauss cannons
-    /// are one row, "Gauss Cannon x4"). The first loaded of them stands for them all.
+    /// are one row, "Gauss Cannon x4"). The first loaded of them stands for them all. Not those that
+    /// two triggers fire, one each (`Sim::trigger_slots`): the Millennium's two guns, each on its own
+    /// button, have a row each.
     pub fn weapons(&self, game: &Game) -> Vec<WeaponState> {
         let Some(u) = game.sim.unit(self.unit) else { return Vec::new() };
         let t = game.sim.unit_type(u);
         let slots = u.weapon_slots(t);
         // (Not a range circle drawn with a weapon, TA: Escalation's: it never fires.)
         let has_normal = slots.iter().flatten().map(|&w| game.sim.weapon_types.get(w)).any(|w| !w.command_fire && !w.def.range_ring());
+        let [_, second] = game.sim.trigger_slots(t, &slots);
         let each = (0..ta_data::unit::MAX_WEAPONS).filter_map(|s| {
             let w = game.sim.weapon_types.get(slots[s]?);
             if w.def.range_ring() {
@@ -1380,6 +1404,7 @@ impl Perspective {
                 range: w.range.to_f32(),
                 reload: full / ta_sim::cob::TICKS_PER_SECOND as f32,
                 manual: w.command_fire && s != 0 && has_normal,
+                second: second[s],
             })
         });
         let mut out: Vec<WeaponState> = Vec::new();
@@ -1436,12 +1461,14 @@ pub struct WeaponState {
     pub reload: f32,
     /// Fired only when ordered to (the Commander's D-gun beside its laser).
     pub manual: bool,
+    /// Fired by the second trigger, driven (`Sim::trigger_slots`).
+    pub second: bool,
 }
 
 impl WeaponState {
     /// Whether `other` reads the same on the instruments: shown once, with their number.
     fn reads_as(&self, other: &WeaponState) -> bool {
-        self.name == other.name && self.range == other.range && self.reload == other.reload && self.manual == other.manual
+        self.name == other.name && self.range == other.range && self.reload == other.reload && self.manual == other.manual && self.second == other.second
     }
 
     /// Stands for `other` too: loaded when either is, as far along as the one nearer.
@@ -1650,6 +1677,14 @@ fn slerp_dir(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     glam::Quat::IDENTITY.slerp(q, t) * a
 }
 
+/// How high over `at` the line from `eye` along `way` passes it, at its nearest across the ground
+/// (looking steeply up or down, the eye's own height).
+fn height_over(eye: Vec3, way: Vec3, at: Vec3) -> f32 {
+    let flat = way.x * way.x + way.z * way.z;
+    let along = if flat > 0.05 { ((at.x - eye.x) * way.x + (at.z - eye.z) * way.z) / flat } else { 0.0 };
+    eye.y + way.y * along - at.y
+}
+
 /// The most lines of a unit's model drawn beside the sight ([`Perspective::load_wireframe`]).
 const WIREFRAME_MOST: usize = 1200;
 
@@ -1660,10 +1695,10 @@ fn send_input(sent: Option<(ta_sim::DirectInput, u64)>, input: ta_sim::DirectInp
     sent.is_none_or(|(last, at)| last != input || tick.saturating_sub(at) >= ta_sim::DIRECT_CONTROL_TICKS / 3)
 }
 
-/// `TA_PERSPECTIVE_CONTROL=take|drive|back|left|right|fire` (several, comma-separated): for
+/// `TA_PERSPECTIVE_CONTROL=take|drive|back|left|right|fire|alt` (several, comma-separated): for
 /// captures, the view takes control of its unit as it goes in (`take`; the rest take it too),
-/// its keys held: W (`drive`), S (`back`), A (`left`), D (`right`), its trigger (`fire`). Read
-/// once.
+/// its keys held: W (`drive`), S (`back`), A (`left`), D (`right`), its trigger (`fire`), its
+/// second trigger (`alt`). Read once.
 #[derive(Clone, Copy, Default)]
 struct CaptureControl {
     take: bool,
@@ -1672,6 +1707,7 @@ struct CaptureControl {
     left: bool,
     right: bool,
     fire: bool,
+    alt: bool,
 }
 
 fn capture_control() -> CaptureControl {
@@ -1679,8 +1715,8 @@ fn capture_control() -> CaptureControl {
     *ASKED.get_or_init(|| {
         let words = std::env::var("TA_PERSPECTIVE_CONTROL").unwrap_or_default().to_ascii_lowercase();
         let has = |word: &str| words.split(',').any(|w| w.trim() == word);
-        let (drive, back, left, right, fire) = (has("drive"), has("back"), has("left"), has("right"), has("fire"));
-        CaptureControl { take: has("take") || drive || back || left || right || fire, drive, back, left, right, fire }
+        let (drive, back, left, right, fire, alt) = (has("drive"), has("back"), has("left"), has("right"), has("fire"), has("alt"));
+        CaptureControl { take: has("take") || drive || back || left || right || fire || alt, drive, back, left, right, fire, alt }
     })
 }
 
@@ -1769,12 +1805,20 @@ fn aim_direction(yaw: f32, pitch: f32) -> Vec3 {
 mod tests {
     use super::*;
 
+    /// Two guns alike are one row, "x2", on one trigger; on two (the Millennium's), a row each.
+    #[test]
+    fn guns_alike_share_a_row_only_on_one_trigger() {
+        let gun = |slot: usize, second| WeaponState { slot, slots: 1 << slot, count: 1, name: "Heavy Cannon".into(), left: 0.0, ready: true, range: 900.0, reload: 3.0, manual: false, second };
+        assert!(gun(0, false).reads_as(&gun(1, false)));
+        assert!(!gun(0, false).reads_as(&gun(1, true)));
+    }
+
     /// A driven unit's input goes to the battle as it changes, and once a second while it does not:
     /// not every tick (a command a tick swelled the battle's record, which saved games are made
     /// from), and never so seldom that the battle lets the unit go.
     #[test]
     fn driving_sends_input_as_it_changes_and_once_a_second() {
-        let still = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 100, pitch: 0, fire: false };
+        let still = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 100, pitch: 0, fire: false, alt: ta_sim::AltTrigger::Off, eye: None };
         assert!(send_input(None, still, 7), "the first goes at once");
         let keep = ta_sim::DIRECT_CONTROL_TICKS / 3;
         let sent = Some((still, 10));
@@ -1789,9 +1833,20 @@ mod tests {
             ta_sim::DirectInput { heading: 101, ..still },
             ta_sim::DirectInput { pitch: -5, ..still },
             ta_sim::DirectInput { fire: true, ..still },
+            ta_sim::DirectInput { alt: ta_sim::AltTrigger::Held, ..still },
         ] {
             assert!(send_input(sent, changed, 11), "{changed:?} goes at once");
         }
+    }
+
+    /// The sight's line passes the unit as high as it lies there, from the seat or from far behind.
+    #[test]
+    fn the_sights_line_is_told_by_its_height_over_the_unit() {
+        let at = Vec3::new(100.0, 10.0, 100.0);
+        assert_eq!(height_over(Vec3::new(100.0, 40.0, 100.0), Vec3::new(0.0, -0.1, 1.0).normalize(), at), 30.0);
+        let behind = height_over(Vec3::new(100.0, 90.0, 0.0), Vec3::new(0.0, -0.5, 1.0).normalize(), at);
+        assert!((behind - 30.0).abs() < 1e-3, "{behind}");
+        assert_eq!(height_over(Vec3::new(90.0, 40.0, 90.0), Vec3::NEG_Y, at), 30.0);
     }
 
     #[test]

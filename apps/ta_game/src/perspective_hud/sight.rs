@@ -181,6 +181,29 @@ pub(super) fn readiness(pen: &Pen, c: Pos2, r: f32, p: &Perspective, rd: &Readou
     }
 }
 
+/// How a cannon is raised to lob its shell onto what is on the sight: a scale upright beside the
+/// reticle's middle `c`, `x` units to its left, filled from its foot (along the line of sight) to a
+/// caret at the gun's rise, in degrees beside it; its head is the rise that carries a shell to the
+/// end of its range. Looking farther than that, it is full and red: the shell falls short. Nothing
+/// for a unit without a cannon, or that the player does not drive.
+pub(super) fn elevation(pen: &Pen, c: Pos2, x: f32, rd: &Readouts) {
+    let Some(lob) = rd.lob else { return };
+    const HALF: f32 = 38.0;
+    let at = |dx: f32, share: f32| c + vec2(-pen.s(x + dx), pen.s(HALF - 2.0 * HALF * share));
+    let dim = PHOSPHOR.gamma_multiply(0.7);
+    pen.line(at(0.0, 0.0), at(0.0, 1.0), 1.6, dim);
+    for quarter in 0..=4 {
+        let long = if quarter % 4 == 0 { 8.0 } else { 4.0 };
+        let share = quarter as f32 / 4.0;
+        pen.line(at(0.0, share), at(-long, share), 1.5, dim);
+    }
+    let colour = if lob.short { RED } else { AMBER_BRIGHT };
+    pen.line(at(0.0, 0.0), at(0.0, lob.share), 3.4, colour);
+    let tip = at(2.5, lob.share);
+    pen.fill(vec![tip, tip + vec2(-pen.s(9.0), -pen.s(5.0)), tip + vec2(-pen.s(9.0), pen.s(5.0))], colour);
+    pen.text(tip - vec2(pen.s(13.0), 0.0), Align2::RIGHT_CENTER, format!("{}°", lob.degrees.round() as i32), 13.0, colour);
+}
+
 // ---- The target and the other units in view -----------------------------------------------------
 
 /// A unit's box on the screen (points): its foot's middle `at`, `radius` across and `height`

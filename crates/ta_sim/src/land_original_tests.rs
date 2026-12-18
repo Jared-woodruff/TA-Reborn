@@ -144,7 +144,7 @@ fn original_land_units_driven_past_an_enemy_go_on_firing() {
                 let u = sim.unit(unit).unwrap();
                 let from = u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO);
                 let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
-                let input = crate::DirectInput { throttle: moving as i8 * 100, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire: true };
+                let input = crate::DirectInput { throttle: moving as i8 * 100, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire: true, alt: crate::AltTrigger::Off, eye: None };
                 sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
                 *fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit: u, weapon, .. } if *u == unit && *weapon == w.id)).count();
             }
@@ -156,4 +156,162 @@ fn original_land_units_driven_past_an_enemy_go_on_firing() {
     }
     println!("{checked} units, held their fire: {held:?}");
     assert!(checked > 0 && held.is_empty(), "held their fire on the move: {held:?}");
+}
+
+/// The second trigger with the original units' own scripts: every land unit and ship with more than
+/// one weapon fires each by one of the two triggers alone, on the enemy under its sight, standing and
+/// on the move: each Commander its D-gun by the second, the Krogoth its Annihilator, the anti-air
+/// ships their flak.
+#[test]
+fn original_units_second_trigger_fires_their_d_guns_and_second_weapons() {
+    use crate::{AltTrigger, DirectInput};
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let players = ["ARM", "CORE"].map(|side| PlayerSetup { side: side.into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false });
+    let (mut commanders, mut others) = (0, 0);
+    for t in types.types.iter().filter(|t| matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval)) {
+        let wet = t.locomotion == Locomotion::Naval;
+        for (throttle, fire) in [(0, false), (0, true), (100, false), (100, true)] {
+            let (sea_level, y) = if wet { (150, 150) } else { (0, 60) };
+            let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level, heights: vec![60; 128 * 128], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 128], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+            let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+            sim.los_enabled = false;
+            let unit = sim.spawn_unit(t.id, 0, FxVec3::from_ints(600, y, 600), 0, true).unwrap();
+            if sim.alt_fire(unit).is_none() { break }
+            let enemy = sim.spawn_unit(types.id(if wet { "CORCRUS" } else { "CORRAID" }).unwrap(), 1, FxVec3::from_ints(600, y, 720), 0, true).unwrap();
+            sim.unit_mut(enemy).unwrap().fire_state = 0;
+            let first = sim.weapon_types.get(t.weapons[0].unwrap()).id;
+            let [main, alt] = sim.trigger_slots(t, &t.weapons).map(|slots| (0..slots.len()).filter(|&slot| slots[slot]).map(|slot| t.weapons[slot].unwrap()).collect::<Vec<_>>());
+            match t.name.as_str() {
+                "CORKROG" => assert_eq!((t.weapons[0], t.weapons[2], t.weapons[1]), (Some(main[0]), Some(main[1]), Some(alt[0]))),
+                "ARMAAS" | "CORARCH" => assert_eq!((t.weapons[0], t.weapons[1], t.weapons[2]), (Some(main[0]), Some(main[1]), Some(alt[0]))),
+                _ => assert!(main.len() == 1 && alt.len() == 1, "{}", t.name),
+            }
+            // (Flak does not fire at a ship.)
+            if alt.iter().all(|&w| sim.weapon_types.get(w).def.to_air_weapon) { others += 1; break; }
+            let mut fired = Vec::new();
+            let held = 240;
+            // (Long enough for a rocket ship to load again.)
+            let after = 420;
+            for tick in 0..held + after {
+                sim.players[0].economy.energy = Fx::from_int(50_000);
+                let at = sim.unit(unit).unwrap().pos;
+                let u = sim.unit_mut(enemy).unwrap();
+                // (It keeps pace, swaying to and fro across the sight. No shot of theirs but a D-gun's
+                // kills it.)
+                u.health = Fx::from_int(1_000_000);
+                let sway = if throttle == 0 { 0 } else { (tick as i64 % 120 - 60).abs() - 30 };
+                u.pos = FxVec3::new(at.x + Fx::from_int(sway), u.pos.y, at.z + Fx::from_int(120));
+                let u = sim.unit(unit).unwrap();
+                let from = u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO);
+                let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
+                let alt = if tick < held { AltTrigger::Held } else { AltTrigger::Off };
+                let input = DirectInput { throttle, turn: 0, course: None, heading: crate::fixed::heading_of(to), pitch: atan2(to.y, to.length_xz()), fire, alt, eye: None };
+                sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
+                for e in sim.take_events() {
+                    if let SimEvent::WeaponFired { unit: u, weapon, .. } = e && u == unit { fired.push((tick, weapon)); }
+                }
+                if sim.unit(enemy).is_none_or(|u| u.dead) { break; }
+            }
+            let alive = sim.unit(enemy).is_some_and(|u| !u.dead);
+            let case = format!("{} throttle {throttle} trigger {fire} ({held} ticks held): {:?}", t.name, fired.iter().map(|&(tick, w)| (tick, sim.weapon_types.get(w).name.as_str())).collect::<Vec<_>>());
+            let same = t.weapons.iter().flatten().skip(1).any(|&w| w == first);
+            assert!(fired.iter().any(|&(_, w)| alt.contains(&w)), "its other weapons: {case}");
+            if !fire && !same { assert!(fired.iter().all(|&(_, w)| alt.contains(&w)), "those alone: {case}"); }
+            // (A burst begun as the second trigger was let go runs out first. Not where a D-gun's shot
+            // killed the enemy.)
+            if !same && alive {
+                let late: Vec<_> = fired.iter().filter(|&&(tick, _)| tick > held + 30).collect();
+                assert!(late.iter().all(|&&(_, w)| main.contains(&w)) && late.is_empty() != fire, "the trigger: its own alone: {case}");
+            }
+            others += 1;
+            if t.def.is_commander { commanders += 1; }
+        }
+    }
+    println!("{commanders} Commanders' cases, {others} others'");
+    assert!(commanders >= 8 && others >= 40, "{commanders} Commanders' cases, {others} others'");
+}
+
+/// Where the sight of the player driving looks past the ground within range, the straight shots of
+/// the original units still go to what it is on, as far as they fly, or up to the sight's line
+/// there, never over it (the Commander's laser, the Warrior's EMG ran some way under it all along).
+#[test]
+fn original_guns_driven_come_onto_the_sights_line_past_their_range() {
+    use crate::{AltTrigger, DirectInput, Trajectory};
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let players = ["ARM"].map(|side| PlayerSetup { side: side.into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::from_int(5_000), ai: false });
+    for (name, eye) in [("ARMCOM", 45), ("CORCOM", 45), ("ARMWAR", 30), ("ARMPW", 25), ("CORAK", 25), ("ARMFLASH", 20)] {
+        let t = types.get(types.id(name).unwrap());
+        let range = t.weapons.iter().flatten().map(|&w| data.weapons[w].range).filter(|&r| r < 250.0).fold(0.0, f64::max);
+        // (The last: at the ground a fifth past the range.)
+        let past = atan2(Fx::from_int(-eye), Fx::from_f64(range * 1.2));
+        for pitch in [0, 1500, past] {
+            let map = ta_formats::tnt::TntMap { width: 256, height: 256, sea_level: 0, heights: vec![60; 256 * 256], features: vec![ta_formats::tnt::FEATURE_NONE; 256 * 256], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+            let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+            let unit = sim.spawn_unit(t.id, 0, FxVec3::from_ints(1000, 60, 1000), 0, true).unwrap();
+            let at = sim.unit(unit).unwrap().pos;
+            // How far under the sight's line each shot was last seen, and the most any was over it.
+            let (mut last, mut over) = (std::collections::BTreeMap::new(), f32::MIN);
+            for _ in 0..200 {
+                let alt = if t.def.is_commander { AltTrigger::Off } else { AltTrigger::Held };
+                let input = DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch, fire: true, alt, eye: Some(eye as i32 * DirectInput::EYE) };
+                sim.step(&[Command::DirectControl { player: 0, unit, input: Some(input) }]);
+                for p in &sim.projectiles {
+                    let w = sim.weapon_types.get(p.weapon);
+                    if w.trajectory == Trajectory::Straight {
+                        let out = (p.pos - at).length_xz();
+                        let line = at.y + Fx::from_int(eye) + out * crate::fixed::sin(pitch) / crate::fixed::cos(pitch);
+                        let under = (line - p.pos.y).to_f32();
+                        over = over.max(-under);
+                        last.insert(p.id, (under, p.age + 1 >= p.ttl || pitch == past && out > w.range));
+                    }
+                }
+            }
+            let ends: Vec<f32> = last.values().filter(|(_, ended)| *ended).map(|&(under, _)| under).collect();
+            println!("{name} at {pitch}: {ends:?}, over it by {over}");
+            assert!(!ends.is_empty(), "{name} at {pitch}");
+            // (The EMGs scatter: they are on the line between them.)
+            let mean = ends.iter().sum::<f32>() / ends.len() as f32;
+            assert!(mean.abs() < 4.0 && over < 12.0 && ends.iter().all(|under| under.abs() < 12.0), "{name} at {pitch}: {ends:?}, over it by {over}");
+        }
+    }
+}
+
+/// The guns of the original units that lob their shells (the Crusader, the Millennium, the Warrior)
+/// and those that fire straight (the Skeeter's laser) strike the ground under the sight of the
+/// player who drives them, near and far, the eye high over the gun.
+#[test]
+fn original_guns_driven_strike_the_ground_under_the_sight() {
+    use crate::DirectInput;
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let players = ["ARM"].map(|side| PlayerSetup { side: side.into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::from_int(5_000), ai: false });
+    for (name, eye) in [("ARMROY", 60), ("CORROY", 60), ("ARMBATS", 90), ("CORCRUS", 80), ("ARMWAR", 30), ("CORAMPH", 30), ("ARMBULL", 25), ("ARMPT", 40), ("ARMCOM", 45)] {
+        let t = types.get(types.id(name).unwrap());
+        let wet = t.locomotion == Locomotion::Naval;
+        let (sea_level, y) = if wet { (150, 150) } else { (0, 60) };
+        for share in [4, 6, 8] {
+            let map = ta_formats::tnt::TntMap { width: 256, height: 256, sea_level, heights: vec![60; 256 * 256], features: vec![ta_formats::tnt::FEATURE_NONE; 256 * 256], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+            let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+            let unit = sim.spawn_unit(t.id, 0, FxVec3::from_ints(1000, y, 1000), 0, true).unwrap();
+            let w = t.weapons[0].unwrap();
+            let range = sim.weapon_types.get(w).range.to_int();
+            let mut struck = Vec::new();
+            for _ in 0..400 {
+                let at = sim.unit(unit).unwrap().pos;
+                let surface = sim.world.height_at(at.x, at.z).max(sim.world.sea_level);
+                let over = at.y + Fx::from_int(eye) - surface;
+                let pitch = atan2(-over, Fx::from_int(range * share / 10));
+                sim.step(&[Command::DirectControl { player: 0, unit, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch, fire: true, alt: crate::AltTrigger::Off, eye: Some(eye as i32 * DirectInput::EYE) }) }]);
+                struck.extend(sim.take_events().into_iter().filter_map(|e| match e {
+                    SimEvent::Explosion { weapon, pos, .. } if weapon == w => Some((pos.x - at.x, pos.z - at.z)),
+                    _ => None,
+                }));
+            }
+            let case = format!("{name}, the sight {} away: {:?}", range * share / 10, struck.iter().map(|(x, z)| (x.to_int(), z.to_int())).collect::<Vec<_>>());
+            println!("{case}");
+            assert!(!struck.is_empty(), "{case}");
+            // (Its guns scatter a little.)
+            let near = Fx::from_int(12 + range * share / 10 / 12);
+            assert!(struck.iter().all(|&(x, z)| x.abs() <= near && (z - Fx::from_int(range * share / 10)).abs() <= near), "{case}");
+        }
+    }
 }

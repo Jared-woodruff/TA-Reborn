@@ -6546,6 +6546,9 @@ impl Sim {
                 mix(control.input.heading as i64);
                 mix(control.input.pitch as i64);
                 mix(control.input.fire as i64);
+                mix(control.input.alt as i64);
+                mix(control.input.eye.map_or(i64::MIN, i64::from));
+                mix(control.alt_pull.map_or(-1, |tick| tick as i64));
             }
             mix(u.build_progress.0);
             mix(u.build_work as i64);

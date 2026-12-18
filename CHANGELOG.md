@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
+  Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
+  right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
+  D-gun on the right and its laser on the left.
+
+### Changed
+- The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
+  each thing to do beside its key or button, in place of the row of keys across its middle.
+
 ### Fixed
 - Build menus list an advanced building after its standard one: the construction ships had the Adv.
   Shipyard before the Shipyard. The classic interface keeps TA's pages as they are.
@@ -9,6 +19,15 @@
   mission, Vermin, one of the Peewees in the north-east corner never moved: every step it tried was
   refused. A unit stuck where it can't stand is now set on the nearest ground it can, as one stuck
   in a factory's walls already was.
+- The guns of a unit you drive strike what the crosshair is on. With no enemy under it, a cannon's
+  shell set off straight along the line of sight and dropped far short, worst on the destroyers,
+  cruisers and battleships, and every gun lower than your eye fired low, most of all the short ones
+  such as the Commander's laser and the Warrior's EMG. Shells are now lobbed to land on the spot
+  (looking beyond their range, they go to the end of it), and the other shots meet the crosshair. A
+  scale beside a cannon's crosshair shows how far the gun is raised, full at the end of its range,
+  and red beyond it.
+- A shot that flies out of your sight fades out over half a second, with its glow and its light. It
+  vanished at once at the edge of the fog of war.
 
 ## 1.1.5 — 2026-12-18
 

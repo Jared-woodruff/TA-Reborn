@@ -37,7 +37,9 @@ pub(super) fn sight(pen: &Pen, view: &View, window: &Window, p: &Perspective, ga
     gun_cue(&pen, view, p);
     let ring = if own { 58.0 } else { 70.0 };
     sight::readiness(&pen, c, ring, p, rd, now, false);
-    let mut room = vec![Rect::from_min_max(c - vec2(pen.s(100.0), pen.s(ring + 22.0)), c + vec2(pen.s(100.0), pen.s(if own { ring + 22.0 } else { 134.0 })))];
+    sight::elevation(&pen, c, 112.0, rd);
+    let left = if rd.lob.is_some() { 160.0 } else { 100.0 };
+    let mut room = vec![Rect::from_min_max(c - vec2(pen.s(left), pen.s(ring + 22.0)), c + vec2(pen.s(100.0), pen.s(if own { ring + 22.0 } else { 134.0 })))];
     // Beside it: the hull under the turret, or a ship's gun director, its figures and all inside
     // the window (a bridge's sill stands close under the middle of the view).
     let beside = c + vec2(pen.s(170.0), pen.s(82.0));
