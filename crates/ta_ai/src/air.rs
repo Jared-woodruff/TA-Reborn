@@ -51,7 +51,7 @@ impl SkirmishAi {
     /// too), and while enemy aircraft threaten, the parts of our economy short of it, worth most
     /// first (`air_exposed`), and the posts of our mobile anti-aircraft (`aa_posts`: the rally
     /// point, then the three most exposed of them).
-    pub(crate) fn plan_air_cover(&mut self, sim: &Sim, s: &Survey) {
+    pub(crate) fn plan_air_cover(&mut self, sim: &Battle, s: &Survey) {
         self.own_aa.clear();
         for u in &s.own {
             if self.info[u.type_id].role == Role::AntiAir {
@@ -74,7 +74,7 @@ impl SkirmishAi {
     /// makers three times their cost, factories twice, storage and silos once), twice where it was
     /// raided from the air lately; those within `RAID_NEAR` of each other one part, at its worthiest
     /// building; parts worth less than `EXPOSED_WORTH` left out.
-    pub(crate) fn exposed_to_air(&self, sim: &Sim, s: &Survey) -> Vec<(FxVec3, i64)> {
+    pub(crate) fn exposed_to_air(&self, sim: &Battle, s: &Survey) -> Vec<(FxVec3, i64)> {
         let need = self.air_cover_wanted(s.now);
         // (Where, what it is all worth, its worthiest building's worth.)
         let mut parts: Vec<(FxVec3, i64, i64)> = Vec::new();
@@ -151,7 +151,7 @@ impl SkirmishAi {
     /// A site for an anti-aircraft building of type `a`: beside the part of our economy most
     /// exposed from the air (`air_exposed`: the first three with none planned near them, within
     /// `reach` of home), towards the enemy, clear of the enemy's guns, where the builder gets to.
-    pub(crate) fn aa_site(&self, sim: &Sim, b: &Unit, a: usize, reach: Option<i64>, plan: &Plan) -> Option<FxVec3> {
+    pub(crate) fn aa_site(&self, sim: &Battle, b: &Unit, a: usize, reach: Option<i64>, plan: &Plan) -> Option<FxVec3> {
         let r = fx(sim.types.get(a).radius.to_int() + 16);
         let ok = |p: FxVec3| plan.free(p, r) && self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, a);
         let parts = self
@@ -171,7 +171,7 @@ impl SkirmishAi {
     /// Under a heavy threat from the air, an anti-aircraft building beside an extractor about to
     /// go up where our cover does not reach (none planned near it either, and fewer than
     /// `aa_towers_wanted` of ours): put up after it.
-    pub(crate) fn aa_beside(&self, sim: &Sim, s: &Survey, b: &Unit, mex: FxVec3, plan: &Plan) -> Option<(usize, FxVec3)> {
+    pub(crate) fn aa_beside(&self, sim: &Battle, s: &Survey, b: &Unit, mex: FxVec3, plan: &Plan) -> Option<(usize, FxVec3)> {
         if !self.air_heavy(s.now) || self.own_aa.at(mex) > 0 || plan.aa.iter().any(|q| q.within_xz(mex, fx(RAID_NEAR))) {
             return None;
         }
@@ -190,7 +190,7 @@ impl SkirmishAi {
     /// with no aircraft about), the rally point where it cannot get there; in the air, fighters
     /// patrol between home and the parts of our economy most exposed (once on patrol they keep to
     /// it).
-    pub(crate) fn post_anti_air(&self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn post_anti_air(&self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let rally = self.rally;
         let posts = if self.aa_posts.is_empty() { vec![rally] } else { self.aa_posts.clone() };

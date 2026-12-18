@@ -44,19 +44,19 @@ fn the_commander_installs_its_engineering_suite_once_the_economy_allows() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     // At the start: not yet (the economy is not the tech climb's).
     let mut out = Vec::new();
-    ai.run_enhancements(&sim, &ai.survey(&sim), &mut out);
-    assert!(enhancements_ordered(&out).is_empty(), "{out:?}");
+    ai.run_enhancements(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(enhancements_ordered(&sim_cmds(&out)).is_empty(), "{out:?}");
     // Ten minutes in, metal to spare: the first suite, not the one past it.
     rich(&mut sim, 10);
     let mut out = Vec::new();
-    ai.run_enhancements(&sim, &ai.survey(&sim), &mut out);
-    assert_eq!(enhancements_ordered(&out), [(commander, 0)]);
+    ai.run_enhancements(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert_eq!(enhancements_ordered(&sim_cmds(&out)), [(commander, 0)]);
     // Installed (its work under way, then done): one at a time, and the deeper suite waits for a
     // factory of tech 2 (or riches).
-    sim.step(&out);
+    sim.step(&sim_cmds(&out));
     let mut out = Vec::new();
-    ai.run_enhancements(&sim, &ai.survey(&sim), &mut out);
-    assert!(enhancements_ordered(&out).is_empty(), "one at a time: {out:?}");
+    ai.run_enhancements(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(enhancements_ordered(&sim_cmds(&out)).is_empty(), "one at a time: {out:?}");
     for _ in 0..400 {
         rich(&mut sim, 10);
         sim.step(&[]);
@@ -65,10 +65,10 @@ fn the_commander_installs_its_engineering_suite_once_the_economy_allows() {
     let factory = sim.types.id("FACTORY").unwrap();
     assert!(sim.build_options(commander).contains(&factory), "its menu grown");
     let mut out = Vec::new();
-    ai.run_enhancements(&sim, &ai.survey(&sim), &mut out);
-    let s = ai.survey(&sim);
+    ai.run_enhancements(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    let s = ai.survey(&w(&sim));
     if s.factory_tier < 2 && !(ai.metal_avg > Fx::from_ratio(5, 10) && s.m_inc >= fx(ai.p.tech_income * 2)) {
-        assert!(enhancements_ordered(&out).is_empty(), "the deeper suite later: {out:?}");
+        assert!(enhancements_ordered(&sim_cmds(&out)).is_empty(), "the deeper suite later: {out:?}");
     }
 }
 
@@ -80,6 +80,6 @@ fn a_commander_without_enhancements_installs_none() {
     rich(&mut sim, 20);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.run_enhancements(&sim, &ai.survey(&sim), &mut out);
+    ai.run_enhancements(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(out.is_empty(), "{out:?}");
 }

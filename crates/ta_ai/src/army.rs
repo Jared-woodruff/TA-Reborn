@@ -34,7 +34,7 @@ impl SkirmishAi {
     // ---- Army ---------------------------------------------------------------------------------
 
     /// Enemy raiders near our buildings or base, grouped: (position, strength).
-    pub(crate) fn threats(&self, sim: &Sim, s: &Survey) -> Vec<(FxVec3, i64)> {
+    pub(crate) fn threats(&self, sim: &Battle, s: &Survey) -> Vec<(FxVec3, i64)> {
         let mut clusters: Vec<(FxVec3, i64)> = Vec::new();
         for e in &s.enemies {
             let i = &self.info[e.type_id];
@@ -60,7 +60,7 @@ impl SkirmishAi {
         clusters
     }
 
-    pub(crate) fn run_army(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_army(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
         self.attacking.retain(|&id| sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
@@ -358,7 +358,7 @@ impl SkirmishAi {
     /// Badly hurt units leave the fight for the rally point, where a builder mends them (TA
     /// repairs cost nothing, and a unit saved is one not rebuilt); back in service once
     /// nearly whole again.
-    pub(crate) fn run_repairs(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_repairs(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
         let rally = self.rally;
@@ -432,7 +432,7 @@ impl SkirmishAi {
     /// the enemy the most firepower per point of damage, until enough guns are on it for a
     /// quick kill, then the next one. (Left to themselves units shoot whatever is nearest,
     /// spreading their fire, and every enemy keeps shooting to the last moment.)
-    pub(crate) fn focus_fire(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn focus_fire(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let targets: Vec<(&Unit, i64)> = s
             .enemies
@@ -537,7 +537,7 @@ impl SkirmishAi {
     /// Where the next wave goes: a mission's priority target, else the known enemy building
     /// nearest our base that the wave can reach, else a deposit the enemy mines, else their
     /// start position.
-    pub(crate) fn pick_target(&self, sim: &Sim, army: &[&Unit]) -> Option<FxVec3> {
+    pub(crate) fn pick_target(&self, sim: &Battle, army: &[&Unit]) -> Option<FxVec3> {
         let probe = army.iter().max_by_key(|u| (self.info[u.type_id].cost, u.id.slot))?;
         let strength: i64 = army.iter().map(|u| self.info[u.type_id].cost).sum();
         let forced = army.len() >= self.p.army_cap * 3 / 4;
@@ -550,7 +550,7 @@ impl SkirmishAi {
     /// buildings of them we have seen, that the army can get at: "free units looking for
     /// something to attack head for that unit first", says TA's editor (Miniement Landing's
     /// Shipyard).
-    pub(crate) fn priority_target(&self, sim: &Sim, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
+    pub(crate) fn priority_target(&self, sim: &Battle, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
         let me = self.player;
         // (In sight, where it is; else where we saw it, if we did: one destroyed out of our
         // sight is still a target until we look.)
@@ -574,7 +574,7 @@ impl SkirmishAi {
     /// What ends the game, nearest first: a mission's priority targets, the enemy's
     /// factories we know of, a Commander still alive, the deposits they mine, any building of
     /// theirs we have seen, their starts; not places our army just found empty.
-    pub(crate) fn finishing_target(&self, sim: &Sim, army: &[&Unit]) -> Option<FxVec3> {
+    pub(crate) fn finishing_target(&self, sim: &Battle, army: &[&Unit]) -> Option<FxVec3> {
         let probe = army.iter().max_by_key(|u| (self.info[u.type_id].cost, u.id.slot))?;
         let from = army.iter().fold(FxVec3::ZERO, |a, u| a + u.pos);
         let from = FxVec3::new(from.x / army.len() as i64, Fx::ZERO, from.z / army.len() as i64);
@@ -658,7 +658,7 @@ impl SkirmishAi {
 
     /// The best enemy building for a force of `strength` to hit: worth the most, closest,
     /// and guarded by less than two thirds of that strength (unless `forced`).
-    pub(crate) fn weak_target(&self, sim: &Sim, from: FxVec3, probe: &Unit, strength: i64, forced: bool) -> Option<FxVec3> {
+    pub(crate) fn weak_target(&self, sim: &Battle, from: FxVec3, probe: &Unit, strength: i64, forced: bool) -> Option<FxVec3> {
         let mut cands: Vec<(i64, u32, FxVec3)> = Vec::new();
         for &(id, p, t, _) in &self.enemy_buildings {
             let value = self.target_value(t);
@@ -672,7 +672,7 @@ impl SkirmishAi {
         cands.into_iter().take(8).map(|(_, _, p)| p).find(|&p| self.unit_reaches(sim, probe, p))
     }
 
-    pub(crate) fn nearest_target(&self, sim: &Sim, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
+    pub(crate) fn nearest_target(&self, sim: &Battle, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
         let mut known: Vec<(i128, u32, FxVec3)> = self.enemy_buildings.iter().map(|(id, p, _, _)| ((*p - from).xz().length_sq_raw(), id.slot, *p)).collect();
         known.sort_unstable_by_key(|&(d, slot, _)| (d, slot));
         for &(_, _, p) in known.iter().take(10) {
@@ -697,7 +697,7 @@ impl SkirmishAi {
     /// best building and the valuable ones around it in one sortie, then home. Each strike
     /// is accounted for (worth destroyed against planes lost); when strikes stop paying,
     /// no planes are built for a while.
-    pub(crate) fn run_air(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_air(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         self.account_air_strike(sim, s);
         // (No strikes in a ceasefire: the planes wait at home.)
@@ -788,7 +788,7 @@ impl SkirmishAi {
 
     /// Approach a remembered position before attacking an unseen unit. The simulation
     /// drops unit-target orders without sensor contact, so the approach must stand alone.
-    fn air_attack(&self, sim: &Sim, planes: &[UnitId], target: UnitId, at: FxVec3, queue: bool, out: &mut Vec<Command>) {
+    fn air_attack(&self, sim: &Battle, planes: &[UnitId], target: UnitId, at: FxVec3, queue: bool, out: &mut Vec<Command>) {
         let hidden = sim.unit(target).is_none_or(|u| u.dead || sim.seen_by(u, self.player) == Seen::Hidden);
         if hidden {
             out.push(Command::Order { player: self.player, units: planes.to_vec(), order: Order::Move(at), queue });
@@ -799,7 +799,7 @@ impl SkirmishAi {
     /// How many bombers a strike on the enemy Commander at `at` takes: six, and one more for
     /// each 1,500 worth of anti-aircraft cover seen round it (not counting the Commander's own
     /// weapons, which reach up too), twelve at most.
-    pub(crate) fn commander_strike_size(&self, _sim: &Sim, _commander: UnitId, at: FxVec3) -> usize {
+    pub(crate) fn commander_strike_size(&self, _sim: &Battle, _commander: UnitId, at: FxVec3) -> usize {
         let own = self.info[self.enemy_commander_type].worth;
         let cover = (self.enemy_aa.at(at) - own).max(0);
         (6 + cover / 1500).min(12) as usize
@@ -808,7 +808,7 @@ impl SkirmishAi {
     /// The scout plane of an island war: once there is one (built by an air plant, see
     /// `run_factories`), while the enemy Commander is unseen for two minutes it flies a loop
     /// round the enemy starts, nearest first, far enough out to keep clear of their towers.
-    fn run_scout(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    fn run_scout(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         if self.scout.is_some_and(|id| sim.unit(id).is_none_or(|u| u.dead || u.owner != self.player)) {
             self.scout = None;
         }
@@ -828,7 +828,7 @@ impl SkirmishAi {
         for b in bases.into_iter().take(3) {
             for i in 0..6 {
                 let a = i * 65536 / 6;
-                let p = FxVec3::new((b.x + ta_sim::fixed::cos(a) * 520).clamp(mx, (w - mx).max(mx)), Fx::ZERO, (b.z + ta_sim::fixed::sin(a) * 520).clamp(mz, (h - mz).max(mz)));
+                let p = FxVec3::new((b.x + ta_ai_api::fixed::cos(a) * 520).clamp(mx, (w - mx).max(mx)), Fx::ZERO, (b.z + ta_ai_api::fixed::sin(a) * 520).clamp(mz, (h - mz).max(mz)));
                 out.push(Command::Order { player: self.player, units: vec![scout.id], order: Order::Move(p), queue: k > 0 });
                 k += 1;
             }
@@ -841,7 +841,7 @@ impl SkirmishAi {
     /// ours, else the fastest of our army at home that gets to one of them by land (the
     /// factories make one for it: see `run_factories`), else a plane at home (an island war).
     /// One lost, another is sent a minute and a half later.
-    pub(crate) fn run_scouting(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_scouting(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let unknown: Vec<FxVec3> = self.enemy_bases.iter().zip(&self.enemy_base_seen).filter(|&(_, &seen)| !seen).map(|(&p, _)| p).collect();
         if let Some(id) = self.ground_scout
@@ -913,12 +913,12 @@ impl SkirmishAi {
 
     /// A sweep over the map's parts out of our sight now: the centres of a 6×6 grid not in
     /// view, nearest first from `from` (eight at most).
-    fn hunt_points(&self, sim: &Sim, from: FxVec3) -> Vec<FxVec3> {
+    fn hunt_points(&self, sim: &Battle, from: FxVec3) -> Vec<FxVec3> {
         let slot = sim.vision_slot(self.player);
         let (w, h) = sim.world.size_px();
         let mut left: Vec<FxVec3> = (0..36)
             .map(|k| FxVec3::new(w * (2 * (k % 6) + 1) / 12, Fx::ZERO, h * (2 * (k / 6) + 1) / 12))
-            .filter(|&p| sim.vision.flags_at(slot, p) & ta_sim::vision::LOS == 0)
+            .filter(|&p| sim.vision.flags_at(slot, p) & ta_ai_api::vision::LOS == 0)
             .collect();
         let mut tour = Vec::new();
         let mut at = from;
@@ -934,7 +934,7 @@ impl SkirmishAi {
 
     /// The target and up to four more valuable buildings within 350 px of it that have no
     /// more anti-aircraft cover than it (the sortie takes them in turn), with their cost.
-    fn air_cluster(&self, _sim: &Sim, first: UnitId) -> Vec<(UnitId, i64)> {
+    fn air_cluster(&self, _sim: &Battle, first: UnitId) -> Vec<(UnitId, i64)> {
         let Some(&(_, at, first_type, _)) = self.enemy_buildings.iter().find(|b| b.0 == first) else { return Vec::new() };
         let cover = self.enemy_aa.at(at);
         let mut near: Vec<(i64, UnitId, i64)> = self
@@ -952,7 +952,7 @@ impl SkirmishAi {
     /// the worth of the targets destroyed and of the planes lost go into the ledger (older
     /// strikes count half), and planes are not built for five minutes when the ledger shows
     /// them losing more than twice what they destroy.
-    fn account_air_strike(&mut self, sim: &Sim, s: &Survey) {
+    fn account_air_strike(&mut self, sim: &Battle, s: &Survey) {
         let Some(strike) = &self.air_strike else { return };
         let alive: Vec<&Unit> = strike.planes.iter().filter_map(|&(id, _)| sim.unit(id)).filter(|u| !u.dead && u.owner == self.player).collect();
         let done = alive.iter().all(|u| u.orders.is_empty() || u.pos.within_xz(self.base, fx(900)) && !u.orders.iter().any(|o| matches!(o, Order::Attack(_))));
@@ -972,7 +972,7 @@ impl SkirmishAi {
         self.air_strike = None;
     }
 
-    pub(crate) fn pick_air_target(&self, sim: &Sim) -> Option<UnitId> {
+    pub(crate) fn pick_air_target(&self, sim: &Battle) -> Option<UnitId> {
         // A mission's priority targets first, the nearest of those we have seen.
         let first = sim
             .priority_targets()
@@ -1009,7 +1009,7 @@ impl SkirmishAi {
 
     // ---- Commander -------------------------------------------------------------------------
 
-    pub(crate) fn run_commander(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_commander(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let Some(c) = s.commander else { return };
         let me = self.player;
         let ct = sim.unit_type(c);
@@ -1077,7 +1077,7 @@ impl SkirmishAi {
     /// Salvos big enough to get through the anti-missile cover over the most valuable target; a
     /// look at the enemy's bases when a silo holds missiles and we know of nothing in its reach
     /// (`send_recon`).
-    pub(crate) fn run_silos(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_silos(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         // (None in a ceasefire: a missile launched late in one would come down after it.)
         if s.ceasefire {
             return;
@@ -1102,7 +1102,7 @@ impl SkirmishAi {
             if need > have && s.now % MINUTE < THINK_TICKS {
                 log::debug!("{} min: P{}'s {} holds {have} missiles, {need} wanted to get through at ({}, {})", s.minutes, self.player, t.name, target.x.to_int(), target.z.to_int());
             }
-            if need <= have || silo.stockpile >= ta_sim::combat::MAX_STOCKPILE {
+            if need <= have || silo.stockpile >= ta_ai_api::MAX_STOCKPILE {
                 for i in 0..need.min(have) {
                     out.push(Command::Order { player: self.player, units: vec![silo.id], order: Order::ManualFire(Target::Ground(target)), queue: i > 0 });
                 }
@@ -1118,7 +1118,7 @@ impl SkirmishAi {
     /// A plane flies round the nearest of the enemy's bases (those seen first), far enough out to
     /// keep off their towers' fire, and comes home; once in two minutes at most. The plane: a
     /// scout of ours, else the fastest idle one at home, else an idle air transport.
-    pub(crate) fn send_recon(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn send_recon(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         if self.last_recon.is_some_and(|t| s.now < t + 2 * MINUTE) || self.enemy_bases.is_empty() {
             return;
         }
@@ -1152,7 +1152,7 @@ impl SkirmishAi {
         for (_, b) in bases.into_iter().take(2) {
             for i in 0..6 {
                 let a = i * 65536 / 6;
-                let p = FxVec3::new((b.x + ta_sim::fixed::cos(a) * 520).clamp(mx, (w - mx).max(mx)), Fx::ZERO, (b.z + ta_sim::fixed::sin(a) * 520).clamp(mz, (h - mz).max(mz)));
+                let p = FxVec3::new((b.x + ta_ai_api::fixed::cos(a) * 520).clamp(mx, (w - mx).max(mx)), Fx::ZERO, (b.z + ta_ai_api::fixed::sin(a) * 520).clamp(mz, (h - mz).max(mz)));
                 out.push(Command::Order { player: self.player, units: vec![plane.id], order: Order::Move(p), queue: k > 0 });
                 k += 1;
             }
@@ -1172,9 +1172,9 @@ impl SkirmishAi {
     /// base, any of it worth one; another (a tactical missile) strikes buildings alone, by what
     /// their loss costs the enemy (`strike_value`: its defences and strategic weapons first), and
     /// goes on nothing worth less than it costs (never on a wall).
-    pub(crate) fn pick_nuke_target(&self, sim: &Sim, from: FxVec3, weapon: &ta_sim::WeaponType, have: u32) -> Option<(FxVec3, u32)> {
+    pub(crate) fn pick_nuke_target(&self, sim: &Battle, from: FxVec3, weapon: &ta_ai_api::WeaponType, have: u32) -> Option<(FxVec3, u32)> {
         let (range, aoe, classes) = (weapon.range, weapon.aoe_radius.max(fx(64)), weapon.def.targetable_classes());
-        let strategic = classes & ta_sim::STRATEGIC_CLASS != 0;
+        let strategic = classes & ta_ai_api::STRATEGIC_CLASS != 0;
         let worth = if strategic { 0 } else { (weapon.metal_per_shot + weapon.energy_per_shot / 60).to_int().max(1) };
         let me = self.player;
         let value = |u: &Unit| self.info[u.type_id].cost;

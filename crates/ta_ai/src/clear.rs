@@ -60,7 +60,7 @@ impl SkirmishAi {
     /// Our units' ways, looked at: wreckage gone (reclaimed, broken up) or long in nobody's way
     /// forgotten (its gunners going on where they were going); and every two seconds the way of
     /// a unit stopping short or stalled searched, what closes it kept.
-    pub(crate) fn find_blockers(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn find_blockers(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let (now, me) = (s.now, self.player);
         let mut done: Vec<Blocker> = Vec::new();
         self.blockers.retain(|b| {
@@ -176,7 +176,7 @@ impl SkirmishAi {
     /// helping at a factory), then one whose job has not begun, the nearest that can get there;
     /// the Commander when it is near, in good health and the place is safe. Not into a fight (no
     /// armed enemy seen near the wreck).
-    pub(crate) fn send_clearers(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn send_clearers(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let ordered = ordered_units(out);
         let mut taken: Vec<UnitId> = Vec::new();
@@ -223,7 +223,7 @@ impl SkirmishAi {
     /// The army fires on wreckage in its way that no constructor will clear soon: the nearest
     /// few of its armed surface units but the scouts (each then goes on where it was going once
     /// the wreck is gone: see `find_blockers`).
-    pub(crate) fn fire_on_blockers(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn fire_on_blockers(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let ordered = ordered_units(out);
         // (A unit fires on one wreck at a time.)

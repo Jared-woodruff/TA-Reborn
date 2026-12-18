@@ -2,7 +2,9 @@
 //!
 //! The AI is a deterministic virtual player: it reads only simulation state, iterates in
 //! slot order, uses fixed-point math and its own seeded RNG, and emits the same
-//! [`Command`]s a human would. Every machine in a lockstep game can therefore run it and
+//! [`Command`]s a human would. It reads the battle through `ta_ai_api` alone (a [`Battle`] on
+//! its turn); the feature `native` (on by default) runs it over the game's own simulation
+//! (`SkirmishAi::think(&Sim)`: `native.rs`), with the duty officer and `soak`. Every machine in a lockstep game can therefore run it and
 //! reach identical decisions. New replays retain those decisions in their command stream;
 //! legacy replays regenerate them. Playback still advances the AI's internal state so a
 //! saved game can resume, discarding replacement orders when historical AI orders exist.
@@ -36,9 +38,12 @@ mod enhance;
 mod info;
 mod map;
 mod mobile;
+#[cfg(feature = "native")]
+mod native;
 mod navy;
 mod projects;
 mod shields;
+#[cfg(feature = "native")]
 pub mod soak;
 mod toggle;
 mod transport;
@@ -59,10 +64,10 @@ use std::cmp::Reverse;
 
 use info::{ROLES, Role, TypeInfo};
 use map::{Deposit, Grid, Vent};
-use ta_sim::fixed::{heading_of, heading_vector};
-use ta_sim::rng::Rng;
-use ta_sim::world::{Occupant, World};
-use ta_sim::{Command, Fx, FxVec3, Locomotion, Order, Seen, SignalKind, Sim, Target, Unit, UnitId};
+use ta_ai_api::fixed::{heading_of, heading_vector};
+use ta_ai_api::rng::Rng;
+use ta_ai_api::world::{Occupant, World};
+use ta_ai_api::{Command, Fx, FxVec3, Locomotion, Order, Seen, SignalKind, Battle, Target, Unit, UnitId};
 
 pub use ally::Answer;
 pub use duty::{Duty, DutyEvent, DutyOfficer, DutyStatus, IdleReason, MAX_SAVED_BYTES};
@@ -76,7 +81,7 @@ const REACH_KNOWN: usize = 1 << 16;
 struct ReachKnown(std::cell::RefCell<rustc_hash::FxHashMap<ReachQuestion, bool>>);
 
 /// A movement class, a region of it and a cell.
-type ReachQuestion = (ta_sim::world::MoveSpec, ta_sim::world::Region, (i32, i32));
+type ReachQuestion = (ta_ai_api::world::MoveSpec, ta_ai_api::world::Region, (i32, i32));
 
 impl Clone for ReachKnown {
     fn clone(&self) -> ReachKnown {
@@ -794,6 +799,10 @@ pub struct SkirmishAi {
     /// in power more, beyond that (TA: Escalation's 13 at tier 1, 18 at tier 2, 24 at tier 3). `energy_want`
     /// keeps the power up with it.
     energy_per_metal: [i64; 4],
+    /// The battle as it reads it over the game's own simulation (`native.rs`): the catalogue made
+    /// once, the snapshot's buffers kept from turn to turn (a copy starts without).
+    #[cfg(feature = "native")]
+    window: Option<native::Window>,
 }
 
 /// One think's view of our forces and the enemy's.
@@ -993,7 +1002,7 @@ fn fx(v: i64) -> Fx {
 /// Units already given orders during this think, before the simulation applies them.
 fn ordered_units(out: &[Command]) -> rustc_hash::FxHashSet<UnitId> {
     out.iter().filter_map(|c| match c {
-        Command::Order { units, .. } | Command::Formation { units, .. } => Some(units),
+        Command::Order { units, .. } => Some(units),
         _ => None,
     }).flatten().copied().collect()
 }
@@ -1001,7 +1010,7 @@ fn ordered_units(out: &[Command]) -> rustc_hash::FxHashSet<UnitId> {
 /// How near a point `n` units sent there together count as there: 320 px; under the rule
 /// "modern movement" more for more of them, as their formation stands wider (40 px for each of
 /// the square root of their number: a hundred reach 720 px out).
-fn gathered_within(sim: &Sim, n: usize) -> Fx {
+fn gathered_within(sim: &Battle, n: usize) -> Fx {
     fx(if sim.group_formations { 320 + 40 * (n as u64).isqrt() as i64 } else { 320 })
 }
 
@@ -1023,7 +1032,7 @@ fn segment_near(a: FxVec3, b: FxVec3, p: FxVec3, r: Fx) -> bool {
 /// below's). Not the experimentals: projects of their own, their energy budgeted apart
 /// (`SkirmishAi::energy_within_budget`); TA: Escalation's bosses of its tiers 4 and 5, counted in
 /// tier 3, would have its tier 3 army cost some 115 energy to the metal, its others 20 or so.
-fn energy_per_metal(sim: &Sim, info: &[TypeInfo], reachable: &[bool]) -> [i64; 4] {
+fn energy_per_metal(sim: &Battle, info: &[TypeInfo], reachable: &[bool]) -> [i64; 4] {
     let mut sums = [(0i64, 0i64); 4];
     for (t, i) in info.iter().enumerate() {
         if !reachable[t] || i.role != Role::Combat || i.commander || i.experimental {
@@ -1107,12 +1116,9 @@ impl SkirmishAi {
         true
     }
 
-    pub fn new(player: u8, sim: &Sim, difficulty: Difficulty) -> SkirmishAi {
-        SkirmishAi::with_persona(player, sim, difficulty, Persona::Balanced)
-    }
-
-    /// A computer player of a persona ([`Persona::Random`]: one drawn from the game's seed).
-    pub fn with_persona(player: u8, sim: &Sim, difficulty: Difficulty, persona: Persona) -> SkirmishAi {
+    /// A computer player of a persona ([`Persona::Random`]: one drawn from the game's seed), for
+    /// the battle as it stands.
+    pub fn start(player: u8, sim: &Battle, difficulty: Difficulty, persona: Persona) -> SkirmishAi {
         let persona = persona.resolve(sim.seed, player);
         // Home is the commander, else (missions) the middle of our buildings or units.
         let centroid = |mine: bool, static_only: bool| {
@@ -1142,7 +1148,7 @@ impl SkirmishAi {
         // the middle of the enemy's buildings, else its units.
         let taken = |p: FxVec3| p.within_xz(base, fx(START_NEAR)) || allies.iter().any(|a| p.within_xz(a.1, fx(START_NEAR)));
         let mut enemy_bases: Vec<FxVec3> = Vec::new();
-        for &p in &sim.start_spots {
+        for &p in sim.start_spots {
             if !taken(p) && !enemy_bases.iter().any(|b| b.within_xz(p, fx(START_NEAR))) {
                 enemy_bases.push(p);
             }
@@ -1191,7 +1197,7 @@ impl SkirmishAi {
         log::debug!("P{player}: energy per metal of our army by tier {energy_per_metal:?}");
         // Which movement classes get from our start to the nearest enemy start.
         let enemy = enemy_bases.iter().copied().min_by_key(|p| ((*p - base).xz().length_sq_raw(), p.x.0, p.z.0));
-        let mut by_spec: Vec<(ta_sim::world::MoveSpec, bool)> = Vec::new();
+        let mut by_spec: Vec<(ta_ai_api::world::MoveSpec, bool)> = Vec::new();
         let crosses: Vec<bool> = info
             .iter()
             .map(|i| match (i.spec, enemy) {
@@ -1338,18 +1344,23 @@ impl SkirmishAi {
             last_recon: None,
             experimentals_reachable,
             energy_per_metal,
+            #[cfg(feature = "native")]
+            window: None,
         }
     }
 
+    /// Whether `player` thinks on this tick: players take turns spread evenly over the cycle
+    /// (`players` of them), and the defeated think no more.
+    pub fn turn(player: u8, tick: u64, players: usize, defeated: bool) -> bool {
+        let phase = player as u64 * THINK_TICKS / players.max(1) as u64;
+        (tick + phase).is_multiple_of(THINK_TICKS) && !defeated
+    }
+
     /// Returns this tick's commands.
-    pub fn think(&mut self, sim: &Sim) -> Vec<Command> {
+    pub fn think_on(&mut self, sim: &Battle) -> Vec<Command> {
         let mut out = Vec::new();
         // Players take turns spread evenly over the cycle (none sees the others' moves sooner).
-        let phase = self.player as u64 * THINK_TICKS / sim.players.len().max(1) as u64;
-        if !(sim.tick + phase).is_multiple_of(THINK_TICKS) {
-            return out;
-        }
-        if sim.players.get(self.player as usize).is_none_or(|p| p.defeated) {
+        if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), sim.players.get(self.player as usize).is_none_or(|p| p.defeated)) {
             return out;
         }
         let s = self.survey(sim);
@@ -1399,7 +1410,7 @@ impl SkirmishAi {
     /// Doomsday Machine and the Annihilator on hold fire (`NoAutoFire=1`, `StandingFireOrder=0`)
     /// for the player to set going; a computer player sets its own going as a player would. (Not
     /// its silos, bombers, crawling bombs or snipers: its orders send those.)
-    fn arm_defenses(&self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    fn arm_defenses(&self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let holding: Vec<UnitId> = s
             .own
             .iter()
@@ -1424,13 +1435,13 @@ impl SkirmishAi {
     /// Units under script control, aboard a transport or driven by their owner (the first-person
     /// view's `Command::DirectControl`, which takes no orders until it is let go) retain their own
     /// orders.
-    fn can_command(sim: &Sim, u: &Unit) -> bool {
+    fn can_command(sim: &Battle, u: &Unit) -> bool {
         // (A drone keeps by the unit it guards: `Unit::drone_of`.)
         !u.dead && u.is_complete() && u.carried_by.is_none() && u.direct_control.is_none() && u.drone_of.is_none() && !sim.runs_mission_script(u.id)
             && !matches!(u.orders.front(), Some(Order::Wait(_) | Order::WaitAttacked(_) | Order::AttackType(_) | Order::SetStates { .. } | Order::Patrol(_)))
     }
 
-    fn survey<'a>(&self, sim: &'a Sim) -> Survey<'a> {
+    fn survey<'a>(&self, sim: &Battle<'a>) -> Survey<'a> {
         let now = sim.tick;
         let eco = &sim.players[self.player as usize].economy;
         let mut s = Survey {
@@ -1621,7 +1632,7 @@ impl SkirmishAi {
 
     /// A factory that turns out advanced constructors (a real tech step, unlike a hover
     /// plant tagged LEVEL2).
-    fn advanced_factory(&self, sim: &Sim, type_id: usize) -> bool {
+    fn advanced_factory(&self, sim: &Battle, type_id: usize) -> bool {
         self.info[type_id].role == Role::Factory
             && sim.types.get(type_id).ai_build_options.iter().any(|&o| {
                 let i = &self.info[o];
@@ -1634,7 +1645,7 @@ impl SkirmishAi {
     /// one that turns out none, 0 for what is no factory. TA's factories come in two tiers
     /// (no factory of TA's makes a constructor past tech 2), the Supreme Commander factions'
     /// in three.
-    fn factory_tier(&self, sim: &Sim, type_id: usize) -> u8 {
+    fn factory_tier(&self, sim: &Battle, type_id: usize) -> u8 {
         if self.info[type_id].role != Role::Factory {
             return 0;
         }
@@ -1648,7 +1659,7 @@ impl SkirmishAi {
             .unwrap_or(1)
     }
 
-    fn remember(&mut self, sim: &Sim, s: &Survey) {
+    fn remember(&mut self, sim: &Battle, s: &Survey) {
         let now = s.now;
         let eco = &sim.players[self.player as usize].economy;
         let frac = |v: Fx, cap: Fx| if cap > Fx::ZERO { (v / cap).clamp(Fx::ZERO, Fx::ONE) } else { Fx::ZERO };
@@ -1792,7 +1803,7 @@ impl SkirmishAi {
         // Every player is told of a nuclear launch (the game's "Nuclear launch detected!", wherever
         // the silo stands): an enemy's tells us it has a strategic silo, seen or not. (Computer
         // allies that never saw the enemy's silo put up no cover and went on being nuked.)
-        if !self.enemy_silo && sim.projectiles.iter().any(|p| !p.dead && sim.is_enemy(self.player, p.owner_player) && sim.weapon_types.get(p.weapon).nuclear_launch()) {
+        if !self.enemy_silo && sim.launches.iter().any(|p| sim.is_enemy(self.player, p.owner_player)) {
             log::debug!("{} min: P{} hears of an enemy's nuclear launch", s.minutes, self.player);
             self.enemy_silo = true;
         }
@@ -1947,7 +1958,7 @@ impl SkirmishAi {
     /// quarry, the deposits they held free. And their bases are no longer theirs: an enemy's is
     /// no target, and no ground of theirs; an ally's no claim on the metal round it. (The last
     /// enemy base is kept: the battle is over then anyway.)
-    fn forget_defeated(&mut self, sim: &Sim) {
+    fn forget_defeated(&mut self, sim: &Battle) {
         let out = |owner: u8| sim.players.get(owner as usize).is_some_and(|p| p.defeated);
         let known = self.enemy_buildings.len();
         self.enemy_buildings.retain(|b| !out(b.3));
@@ -1993,7 +2004,7 @@ impl SkirmishAi {
         }
     }
 
-    fn clamp_to_map(sim: &Sim, p: FxVec3) -> FxVec3 {
+    fn clamp_to_map(sim: &Battle, p: FxVec3) -> FxVec3 {
         let (w, h) = sim.world.size_px();
         let mx = fx(48).min(w / 2);
         let mz = fx(48).min(h / 2);
@@ -2001,7 +2012,7 @@ impl SkirmishAi {
     }
 
     /// A point around the base in a zone, `radius` (plus a little) from the centre.
-    fn zone_point(&mut self, sim: &Sim, zone: Zone, radius: i64) -> FxVec3 {
+    fn zone_point(&mut self, sim: &Battle, zone: Zone, radius: i64) -> FxVec3 {
         let front = heading_of(self.front_dir());
         let (centre, spread) = match zone {
             Zone::Back => (front + 32768, 13000),
@@ -2014,7 +2025,7 @@ impl SkirmishAi {
     }
 
     /// Picks the rally point: in front of the base, on ground our units can reach.
-    fn choose_rally(&mut self, sim: &Sim, s: &Survey) {
+    fn choose_rally(&mut self, sim: &Battle, s: &Survey) {
         let d = match self.nearest_enemy_base(self.base) {
             Some(e) => dist(e, self.base),
             None => 0,
@@ -2073,7 +2084,7 @@ impl SkirmishAi {
     /// buildings keep a free lane around them (so the base stays walkable and nobody gets
     /// boxed in), stay out of factory exits and off metal deposits and vents; factories
     /// need an open exit themselves.
-    fn find_site(&self, sim: &Sim, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+    fn find_site(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
         let t = sim.types.get(type_id);
         let fp = t.footprint;
         let centre = World::pos_to_anchor(near, fp);
@@ -2134,7 +2145,7 @@ impl SkirmishAi {
 
     /// Whether the ground in front of a new factory (units leave southwards) is open, and
     /// stays so (no deposit or vent an extractor or plant would later go on).
-    fn exit_open(&self, sim: &Sim, t: &ta_sim::UnitType, pos: FxVec3) -> bool {
+    fn exit_open(&self, sim: &Battle, t: &ta_ai_api::UnitType, pos: FxVec3) -> bool {
         let lane = Self::exit_lane(pos, t.footprint, 0);
         let inside = |p: FxVec3| {
             let (x, z) = (p.x.to_int(), p.z.to_int());
@@ -2160,7 +2171,7 @@ impl SkirmishAi {
 
     /// No building (or map edge) within `LANE` cells of a footprint: vehicles are three
     /// cells wide, and a base with narrower gaps traps its own constructors.
-    fn lane_free(sim: &Sim, anchor: (i32, i32), fp: (u32, u32)) -> bool {
+    fn lane_free(sim: &Battle, anchor: (i32, i32), fp: (u32, u32)) -> bool {
         const LANE: i32 = 3;
         let o = World::footprint_origin(anchor, fp);
         let (w, h) = (fp.0 as i32, fp.1 as i32);
@@ -2181,12 +2192,12 @@ impl SkirmishAi {
     }
 
     /// Cells of slack a builder needs around a site to work on it.
-    fn build_slack(sim: &Sim, b: &Unit, type_id: usize) -> i32 {
+    fn build_slack(sim: &Battle, b: &Unit, type_id: usize) -> i32 {
         let t = sim.types.get(type_id);
         (sim.unit_type(b).build_distance.to_int() / 16) as i32 + (t.footprint.0.max(t.footprint.1) as i32 + 1) / 2 + 1
     }
 
-    fn builder_reaches(&self, sim: &Sim, b: &Unit, site: FxVec3, type_id: usize) -> bool {
+    fn builder_reaches(&self, sim: &Battle, b: &Unit, site: FxVec3, type_id: usize) -> bool {
         match self.info[b.type_id].spec {
             None => true,
             Some(spec) => map::can_reach(&sim.world, &spec, b.pos, site, Self::build_slack(sim, b, type_id)),
@@ -2195,7 +2206,7 @@ impl SkirmishAi {
 
     /// Whether a unit can get to a point (6 cells off at most). The answers are kept: the
     /// ground's regions never change, and an army of thousands asks about the same few points.
-    fn unit_reaches(&self, sim: &Sim, u: &Unit, to: FxVec3) -> bool {
+    fn unit_reaches(&self, sim: &Battle, u: &Unit, to: FxVec3) -> bool {
         let Some(spec) = self.info[u.type_id].spec else { return true };
         let region = map::region_at(&sim.world, &spec, u.pos);
         if region == 0 {
@@ -2216,7 +2227,7 @@ impl SkirmishAi {
 
     /// A site for a building in a zone around the base, reachable by the builder, not
     /// planned for something else, not under fire.
-    fn place(&mut self, sim: &Sim, b: &Unit, type_id: usize, zone: Zone, radius: i64, plan: &Plan) -> Option<FxVec3> {
+    fn place(&mut self, sim: &Battle, b: &Unit, type_id: usize, zone: Zone, radius: i64, plan: &Plan) -> Option<FxVec3> {
         if self.place_failed.iter().any(|&(t, until)| t == type_id && sim.tick < until) {
             return None;
         }
@@ -2276,7 +2287,7 @@ impl SkirmishAi {
     /// there, seen or remembered, is dropped (a base too, gone); an enemy factory far from
     /// every one is a base of theirs found. The last one is kept whatever we see (the enemy is
     /// somewhere: see `run_scouting`). Whether anything changed.
-    fn update_bases(&mut self, sim: &Sim, s: &Survey) -> bool {
+    fn update_bases(&mut self, sim: &Battle, s: &Survey) -> bool {
         let me = self.player;
         let mut changed = false;
         for k in 0..self.enemy_bases.len() {
@@ -2333,9 +2344,9 @@ impl SkirmishAi {
     /// The plans made against the enemy's bases made again, as they change: which units get
     /// to the nearest by land, whether this is an island war, and what each factory's units
     /// and ships reach (found again as asked).
-    fn replan(&mut self, sim: &Sim) {
+    fn replan(&mut self, sim: &Battle) {
         let Some(enemy) = self.nearest_enemy_base(self.base) else { return };
-        let mut by_spec: Vec<(ta_sim::world::MoveSpec, bool)> = Vec::new();
+        let mut by_spec: Vec<(ta_ai_api::world::MoveSpec, bool)> = Vec::new();
         let base = self.base;
         self.crosses = self
             .info

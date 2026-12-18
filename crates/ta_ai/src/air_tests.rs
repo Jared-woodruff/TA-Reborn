@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
-use ta_sim::{PlayerSetup, UnitTypes};
+use ta_sim::{Command, PlayerSetup, Sim, UnitTypes};
 
 use super::*;
+use crate::native::{sim_cmds, w};
 
 /// The units on a flat map 2,560 px across, two players, starts at (400, 400) and (2200, 2200),
 /// ten minutes in, everything in sight, our income twenty metal a second.
@@ -95,9 +96,9 @@ fn at_home(sim: &mut Sim) -> SkirmishAi {
 
 /// A think's look round: what is seen remembered, the cover from the air planned.
 fn look(ai: &mut SkirmishAi, sim: &Sim) {
-    let s = ai.survey(sim);
-    ai.remember(sim, &s);
-    ai.plan_air_cover(sim, &s);
+    let s = ai.survey(&w(sim));
+    ai.remember(&w(sim), &s);
+    ai.plan_air_cover(&w(sim), &s);
 }
 
 /// The anti-aircraft wanted grows with the armed aircraft the enemy shows (a tower and two vehicles
@@ -109,19 +110,19 @@ fn anti_aircraft_grows_with_the_bombers_seen_and_fades() {
     let mut sim = fixture();
     let mut ai = at_home(&mut sim);
     look(&mut ai, &sim);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(!ai.air_threat(s.now));
     assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (0, 0), "nothing seen, nothing wanted");
     let bombers: Vec<UnitId> = (0..2).map(|k| put(&mut sim, "BOMBER", 1, 1500 + 40 * k, 1500)).collect();
     look(&mut ai, &sim);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert_eq!(ai.air_pressure(s.now), 2);
     assert!(ai.air_threat(s.now) && !ai.air_heavy(s.now), "two bombers: a light threat");
     let light = (ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s));
     assert_eq!(light, (1, 2));
     let more: Vec<UnitId> = (2..8).map(|k| put(&mut sim, "BOMBER", 1, 1500 + 40 * k, 1500)).collect();
     look(&mut ai, &sim);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert_eq!(ai.air_pressure(s.now), 8);
     assert!(ai.air_heavy(s.now), "eight bombers: a heavy threat");
     let heavy = (ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s));
@@ -141,7 +142,7 @@ fn anti_aircraft_grows_with_the_bombers_seen_and_fades() {
     let mut ai = at_home(&mut sim);
     put(&mut sim, "AIRPLANT", 1, 2100, 2100);
     look(&mut ai, &sim);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(ai.air_threat(s.now) && !ai.air_heavy(s.now));
     assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (1, 1));
 }
@@ -154,12 +155,12 @@ fn aircraft_expected_are_a_threat_from_when_told() {
     let mut ai = at_home(&mut sim);
     ai.expect_aircraft(sim.tick + MINUTE);
     look(&mut ai, &sim);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(!ai.air_threat(s.now), "not before");
     assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (0, 0));
     sim.tick += MINUTE;
     look(&mut ai, &sim);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(ai.air_threat(s.now) && !ai.air_heavy(s.now));
     assert_eq!((ai.aa_towers_wanted(&s), ai.aa_units_wanted(&s)), (1, 1));
 }
@@ -174,14 +175,14 @@ fn remembered_anti_aircraft_still_keeps_the_bombers_off() {
     let open = put(&mut sim, "EXTRACTOR", 1, 2200, 1000);
     let mut ai = at_home(&mut sim);
     look(&mut ai, &sim);
-    assert_eq!(ai.pick_air_target(&sim), Some(open), "in sight: the extractor away from the tower");
+    assert_eq!(ai.pick_air_target(&w(&sim)), Some(open), "in sight: the extractor away from the tower");
     // Out of sight now, remembered where they stand.
     sim.los_enabled = true;
     sim.vision.rebuild(&[]);
     look(&mut ai, &sim);
-    assert!(ai.survey(&sim).enemies.is_empty() && ai.enemy_buildings.iter().any(|b| b.0 == covered));
+    assert!(ai.survey(&w(&sim)).enemies.is_empty() && ai.enemy_buildings.iter().any(|b| b.0 == covered));
     assert!(ai.enemy_aa.at(FxVec3::from_ints(1400, 0, 1400)) > 0, "the tower's cover is remembered");
-    assert_eq!(ai.pick_air_target(&sim), Some(open), "out of sight: still the one away from the tower");
+    assert_eq!(ai.pick_air_target(&w(&sim)), Some(open), "out of sight: still the one away from the tower");
 }
 
 /// Hurt with armed enemy aircraft over it: a raid from the air, and the threat heavy, however few
@@ -236,17 +237,17 @@ fn anti_aircraft_goes_where_the_economy_is_exposed() {
     look(&mut ai, &sim);
     let field = FxVec3::from_ints(1230, 0, 430);
     assert!(ai.air_exposed.first().is_some_and(|&(p, _)| p.within_xz(field, fx(RAID_NEAR))), "the field first: {:?}", ai.air_exposed);
-    let s = ai.survey(&sim);
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    let Some(Task::Build(t, site)) = ai.aa_task(&sim, &s, b, &opts, &plan) else { panic!("anti-aircraft wanted") };
+    let s = ai.survey(&w(&sim));
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    let Some(Task::Build(t, site)) = ai.aa_task(&w(&sim), &s, b, &opts, &plan) else { panic!("anti-aircraft wanted") };
     assert_eq!(t, id(&sim, "AATOWER"));
     assert!(site.within_xz(field, fx(250)), "by the field: {site:?}");
     // The other builder, the same think: by the next part, the base's power.
-    ai.give_task(&sim, &s, b, Task::Build(t, site), true, &mut plan, &mut Vec::new());
-    let o = sim.unit(other).unwrap();
-    let Some(Task::Build(_, second)) = ai.aa_task(&sim, &s, o, &opts, &plan) else { panic!("more anti-aircraft wanted") };
+    ai.give_task(&w(&sim), &s, b, Task::Build(t, site), true, &mut plan, &mut Vec::new());
+    let o = w(&sim).unit(other).unwrap();
+    let Some(Task::Build(_, second)) = ai.aa_task(&w(&sim), &s, o, &opts, &plan) else { panic!("more anti-aircraft wanted") };
     assert!(!second.within_xz(field, fx(RAID_NEAR)) && second.within_xz(FxVec3::from_ints(320, 0, 320), fx(300)), "by the base's power: {second:?}");
     // Built, the field is covered: no longer exposed.
     sim.spawn_unit(t, 0, site, 0, true).unwrap();
@@ -266,9 +267,9 @@ fn under_bombers_anti_aircraft_comes_before_more_extractors() {
     put(&mut sim, "FACTORY", 0, 600, 300);
     look(&mut ai, &sim);
     let task = |ai: &mut SkirmishAi, sim: &Sim| {
-        let s = ai.survey(sim);
-        let (mut plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
-        match ai.builder_task(sim, &s, sim.unit(builder).unwrap(), &mut plan) {
+        let s = ai.survey(&w(sim));
+        let (mut plan, _) = ai.start_builders(&w(sim), &s, &mut Vec::new());
+        match ai.builder_task(&w(sim), &s, w(&sim).unit(builder).unwrap(), &mut plan) {
             Some(Task::Build(t, _) | Task::ReclaimBuild(_, t, _)) => Some(t),
             _ => None,
         }
@@ -280,14 +281,14 @@ fn under_bombers_anti_aircraft_comes_before_more_extractors() {
     look(&mut ai, &sim);
     assert_eq!(task(&mut ai, &sim), Some(id(&sim, "AATOWER")), "bombers about: anti-aircraft first");
     // An extractor put up where no cover reaches: a tower beside it, after it.
-    let s = ai.survey(&sim);
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
+    let s = ai.survey(&w(&sim));
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
     let mex = sim.snap_to_grid(id(&sim, "EXTRACTOR"), FxVec3::from_ints(1400, 0, 900));
     let mut out = Vec::new();
-    ai.give_task(&sim, &s, b, Task::Build(id(&sim, "EXTRACTOR"), mex), true, &mut plan, &mut out);
+    ai.give_task(&w(&sim), &s, b, Task::Build(id(&sim, "EXTRACTOR"), mex), true, &mut plan, &mut out);
     let aa = id(&sim, "AATOWER");
-    assert!(out.iter().any(|c| matches!(c, Command::Order { order: Order::Build { type_id, pos }, queue: true, .. } if *type_id == aa && pos.within_xz(mex, fx(160)))), "{out:?}");
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Build { type_id, pos }, queue: true, .. } if *type_id == aa && pos.within_xz(mex, fx(160)))), "{out:?}");
 }
 
 /// Idle mobile anti-aircraft waits at the posts over the parts of our economy most exposed (the
@@ -308,14 +309,14 @@ fn mobile_anti_aircraft_is_posted_and_fighters_patrol() {
     let field = FxVec3::from_ints(1630, 0, 430);
     assert!(ai.aa_posts.len() >= 2 && ai.aa_posts[0] == ai.rally && ai.aa_posts.iter().any(|p| p.within_xz(field, fx(RAID_NEAR))), "{:?}", ai.aa_posts);
     let mut out = Vec::new();
-    ai.post_anti_air(&sim, &ai.survey(&sim), &mut out);
+    ai.post_anti_air(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let sent_to_field: usize = out.iter().filter_map(|c| match c {
-        Command::Order { units, order: Order::Move(p), .. } if p.within_xz(field, fx(RAID_NEAR)) => Some(units.iter().filter(|u| vehicles.contains(u)).count()),
+        ta_ai_api::Command::Order { units, order: Order::Move(p), .. } if p.within_xz(field, fx(RAID_NEAR)) => Some(units.iter().filter(|u| vehicles.contains(u)).count()),
         _ => None,
     }).sum();
     assert!(sent_to_field >= 1, "vehicles to the field: {out:?}");
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Patrol(_), .. } if units == &vec![fighter])), "the fighter patrols: {out:?}");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Move(_), .. } if units.contains(&fighter))));
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Patrol(_), .. } if units == &vec![fighter])), "the fighter patrols: {out:?}");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Move(_), .. } if units.contains(&fighter))));
 }
 
 /// The Commander out of the base under a tower of the enemy's it sees, or hit with no armed unit of
@@ -331,14 +332,14 @@ fn the_commander_gets_away_from_guns_it_cannot_fight() {
     let home = |out: &[Command]| out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Move(p), .. } if units == &vec![commander] && p.within_xz(FxVec3::from_ints(400, 0, 400), fx(32))));
     look(&mut ai, &sim);
     let mut out = Vec::new();
-    ai.run_commander(&sim, &ai.survey(&sim), &mut out);
-    assert!(!home(&out), "nothing about: it stays at its work");
+    ai.run_commander(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(!home(&sim_cmds(&out)), "nothing about: it stays at its work");
     // A tower of theirs that reaches it.
     let tower = put(&mut sim, "TOWER", 1, 1550, 400);
     look(&mut ai, &sim);
     let mut out = Vec::new();
-    ai.run_commander(&sim, &ai.survey(&sim), &mut out);
-    assert!(home(&out), "under a tower: home ({out:?})");
+    ai.run_commander(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(home(&sim_cmds(&out)), "under a tower: home ({out:?})");
     assert!(sim.tick < ai.retreat_until);
     // Hit with nothing armed of theirs in sight about it (a gun out of sight, bombers).
     sim.remove_unit(tower);
@@ -346,14 +347,14 @@ fn the_commander_gets_away_from_guns_it_cannot_fight() {
     look(&mut ai, &sim);
     ai.commander_hit = Some(sim.tick);
     let mut out = Vec::new();
-    ai.run_commander(&sim, &ai.survey(&sim), &mut out);
-    assert!(home(&out), "hit by what it cannot see: home ({out:?})");
+    ai.run_commander(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(home(&sim_cmds(&out)), "hit by what it cannot see: home ({out:?})");
     // Hit in a fight with tanks it sees: it stays.
     ai.retreat_until = 0;
     put(&mut sim, "TANK", 1, 1500, 420);
     look(&mut ai, &sim);
     ai.commander_hit = Some(sim.tick);
     let mut out = Vec::new();
-    ai.run_commander(&sim, &ai.survey(&sim), &mut out);
-    assert!(!home(&out), "in a fight it sees: it stays ({out:?})");
+    ai.run_commander(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(!home(&sim_cmds(&out)), "in a fight it sees: it stays ({out:?})");
 }

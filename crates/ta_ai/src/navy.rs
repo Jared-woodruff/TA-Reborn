@@ -5,7 +5,7 @@
 //! than what drove it off, and ships finished meanwhile join a push that is going well.
 
 use rustc_hash::FxHashSet;
-use ta_sim::world::{CELL, MoveSpec};
+use ta_ai_api::world::{CELL, MoveSpec};
 
 use super::*;
 
@@ -34,7 +34,7 @@ impl SkirmishAi {
     /// data without looking up a hidden live target: of the weapons that reach it where it
     /// stands (the simulation's `Sim::submerged_at` and `Sim::in_water_at`) and take an attack
     /// order on it (not a second weapon keeping to its own targets: `Sim::keeps_to_own_targets`).
-    pub(crate) fn ground_target_range(&self, sim: &Sim, attacker: &Unit, target: usize, pos: FxVec3) -> Option<Fx> {
+    pub(crate) fn ground_target_range(&self, sim: &Battle, attacker: &Unit, target: usize, pos: FxVec3) -> Option<Fx> {
         let (wet, submerged) = (sim.in_water_at(target, pos), sim.submerged_at(target, pos));
         let t = sim.unit_type(attacker);
         t.weapons.iter().enumerate().filter_map(|(slot, w)| Some((slot, sim.weapon_types.get((*w)?)))).filter(|&(slot, w)| {
@@ -47,7 +47,7 @@ impl SkirmishAi {
 
     /// Open water for the yard's usable products, in their respective seas and
     /// outside the planned yard. Both large footprints and deep drafts count.
-    fn naval_post(&self, sim: &Sim, yard: usize, site: FxVec3) -> Option<FxVec3> {
+    fn naval_post(&self, sim: &Battle, yard: usize, site: FxVec3) -> Option<FxVec3> {
         let t = sim.types.get(yard);
         let mut specs = Vec::new();
         for &o in t.ai_build_options.iter().filter(|&&o| sim.is_allowed(o) && self.info[o].kind == Locomotion::Naval) {
@@ -77,7 +77,7 @@ impl SkirmishAi {
     }
 
     /// Whether any warship this yard builds can get within gun range of an enemy base.
-    pub(crate) fn yard_reaches(&self, sim: &Sim, yard: usize, site: FxVec3) -> bool {
+    pub(crate) fn yard_reaches(&self, sim: &Battle, yard: usize, site: FxVec3) -> bool {
         let mut specs: Vec<(MoveSpec, i64, i64)> = Vec::new();
         for &o in sim.types.get(yard).ai_build_options.iter().filter(|&&o| sim.is_allowed(o)) {
             let i = &self.info[o];
@@ -100,7 +100,7 @@ impl SkirmishAi {
     }
 
     /// The distance field of the sea a ship sails in (see `prepare_reaches`).
-    pub(crate) fn reach_of(&self, sim: &Sim, u: &Unit) -> Option<&map::Reach> {
+    pub(crate) fn reach_of(&self, sim: &Battle, u: &Unit) -> Option<&map::Reach> {
         let spec = self.info[u.type_id].spec?;
         let region = map::region_at(&sim.world, &spec, u.pos);
         self.reaches.iter().find(|r| r.spec == spec && r.region == region)
@@ -108,7 +108,7 @@ impl SkirmishAi {
 
     /// Distance fields (and the enemy's nearest coast) for the seas our ships sail in, one
     /// per movement class and sea, made the first time a ship of it needs one.
-    pub(crate) fn prepare_reaches(&mut self, sim: &Sim, ships: &[&Unit]) {
+    pub(crate) fn prepare_reaches(&mut self, sim: &Battle, ships: &[&Unit]) {
         for u in ships {
             let Some(spec) = self.info[u.type_id].spec else { continue };
             let region = map::region_at(&sim.world, &spec, u.pos);
@@ -126,7 +126,7 @@ impl SkirmishAi {
     }
 
     /// Whether a ship can get within gun range of `to`.
-    pub(crate) fn ship_reaches(&self, sim: &Sim, u: &Unit, to: FxVec3) -> bool {
+    pub(crate) fn ship_reaches(&self, sim: &Battle, u: &Unit, to: FxVec3) -> bool {
         let i = &self.info[u.type_id];
         let slack = Self::gun_slack(i.range);
         match self.reach_of(sim, u) {
@@ -137,7 +137,7 @@ impl SkirmishAi {
 
     /// The water nearest an enemy start that a ship can get to, nearest `from` first, not
     /// where a fleet lately found nothing.
-    fn enemy_coast(&self, sim: &Sim, probe: &Unit, from: FxVec3) -> Option<FxVec3> {
+    fn enemy_coast(&self, sim: &Battle, probe: &Unit, from: FxVec3) -> Option<FxVec3> {
         let r = self.reach_of(sim, probe)?;
         let gone = |c: FxVec3| self.cleared.iter().chain(self.fleet_avoid.iter()).any(|(p, _)| p.within_xz(c, fx(400)));
         r.coast.iter().filter_map(|&(_, c)| c).filter(|&c| !gone(c)).min_by_key(|c| (dist(from, *c), c.x.0, c.z.0))
@@ -146,7 +146,7 @@ impl SkirmishAi {
     /// Looks for a shipyard site near home once the game is under way (again a minute later
     /// when none was found, a few times), for a builder of ours that has a shipyard to put up:
     /// the Commander, else any other (while none has, again a minute later, no try counted).
-    pub(crate) fn plan_navy(&mut self, sim: &Sim, s: &Survey) {
+    pub(crate) fn plan_navy(&mut self, sim: &Battle, s: &Survey) {
         if self.naval.is_some() || self.naval_tries >= NAVAL_TRIES || s.minutes < 1 || self.naval_checked > 0 && s.now < self.naval_checked + MINUTE {
             return;
         }
@@ -176,7 +176,7 @@ impl SkirmishAi {
 
     /// A shipyard, when the sea reaches the enemy: soon when our land army cannot get at
     /// the enemy, else once the economy has grown (not on Easy).
-    pub(crate) fn shipyard_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
+    pub(crate) fn shipyard_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
         let n = self.naval.clone()?;
         let yards = s.kinds.iter().filter(|&&k| k == Locomotion::Naval).count();
         if !n.reaches || yards >= 3 || plan.pending[Role::Factory as usize] > 0 || !b.ai_build_options(sim.unit_type(b)).contains(&n.yard) {
@@ -224,7 +224,7 @@ impl SkirmishAi {
     /// within gun range of the water worth the most for the least defence and distance
     /// (extractors under water, tidal plants, coastal factories...), else other enemy units
     /// there, else the enemy's coast (to find what stands there).
-    fn naval_target(&self, sim: &Sim, s: &Survey, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
+    fn naval_target(&self, sim: &Battle, s: &Survey, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
         let avoided = |p: FxVec3| self.fleet_avoid.iter().any(|(q, _)| q.within_xz(p, fx(450)));
         let best = |v: Vec<(i64, u32, FxVec3, usize)>| v.into_iter().filter(|&(_, _, p, t)| !avoided(p) && self.ship_reaches(sim, probe, p) && self.ground_target_range(sim, probe, t, p).is_some()).min_by_key(|&(score, slot, _, _)| (score, slot)).map(|(_, _, p, _)| p);
         let ships = s.enemies.iter().filter(|e| e.is_complete() && self.info[e.type_id].kind == Locomotion::Naval && e.pos.within_xz(from, fx(2000))).map(|e| (dist(from, e.pos), e.id.slot, e.pos, e.type_id)).collect();
@@ -237,7 +237,7 @@ impl SkirmishAi {
     /// The fleet: meets enemy warships in our waters, strikes once it is strong enough, keeps
     /// pushing along the coast (joined by new ships), falls back when outgunned, and waits
     /// off the yard.
-    pub(crate) fn run_navy(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_navy(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
         let repairing: FxHashSet<_> = self.repairing.iter().map(|r| r.0).collect();

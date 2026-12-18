@@ -6,7 +6,7 @@
 
 use std::cmp::Reverse;
 
-use ta_sim::{Command, Fx, Locomotion, Order, Sim, Unit};
+use ta_ai_api::{Command, Fx, Locomotion, Order, Battle, Unit};
 
 use super::info::Role;
 use super::{SkirmishAi, Survey, dist, fx, ordered_units};
@@ -17,7 +17,7 @@ fn upgrading(u: &Unit) -> bool {
 }
 
 /// The metal still to pay on a unit's upgrade under way (all of it, told and not yet begun).
-fn metal_left(sim: &Sim, u: &Unit) -> i64 {
+fn metal_left(sim: &Battle, u: &Unit) -> i64 {
     let Some(Order::Upgrade(to)) = u.orders.front() else { return 0 };
     let done = sim.self_work_progress(u).map_or(Fx::ZERO, |(_, p)| p);
     (sim.types.get(*to).cost_metal * (Fx::ONE - done.clamp(Fx::ZERO, Fx::ONE))).to_int()
@@ -34,7 +34,7 @@ impl SkirmishAi {
     /// Whether one of our factories can be upgraded into a factory of a higher tier than any we
     /// have: the tiers are climbed so, not by building the next tier's factory (see
     /// `builder_task`).
-    pub(crate) fn climbs_by_upgrading(&self, sim: &Sim, s: &Survey) -> bool {
+    pub(crate) fn climbs_by_upgrading(&self, sim: &Battle, s: &Survey) -> bool {
         s.factories.iter().any(|f| {
             f.work_rate(sim.unit_type(f)) > 0
                 && sim.next_upgrade(f).is_some_and(|to| self.factory_tier(sim, to) > s.factory_tier && sim.room_to_become(f.id, to))
@@ -43,7 +43,7 @@ impl SkirmishAi {
 
     /// This think's upgrades: a factory up a tier, more factories when rich, extractors where it
     /// pays. Each given to a unit not told anything else this think.
-    pub(crate) fn run_upgrades_in_place(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_upgrades_in_place(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         // (TA's own units upgrade into nothing: done at once, as before.)
         if !s.own.iter().any(|u| sim.types.get(u.type_id).upgrades_to.is_some()) {
             return;

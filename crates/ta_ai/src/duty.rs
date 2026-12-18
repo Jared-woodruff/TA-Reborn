@@ -201,10 +201,10 @@ pub struct DutyOfficer {
 
 impl DutyOfficer {
     /// An officer for `player`, with nobody on duty yet.
-    pub fn new(player: u8, sim: &Sim) -> DutyOfficer {
+    pub fn start(player: u8, sim: &Battle) -> DutyOfficer {
         // (Hard's economy: two power plants and two extractor upgrades at once; the rest of what
         // sets the levels apart is the computer players' alone.)
-        let mut ai = SkirmishAi::new(player, sim, Difficulty::Hard);
+        let mut ai = SkirmishAi::start(player, sim, Difficulty::Hard, Persona::Balanced);
         ai.helper = true;
         // (Metal makers, which only the player switches off again, in moderation.)
         ai.tweak("max_makers", 10);
@@ -219,7 +219,7 @@ impl DutyOfficer {
 
     /// Whether a unit can take a duty: a constructor that moves (factories and nano towers
     /// cannot).
-    pub fn can_serve(sim: &Sim, unit: &Unit) -> bool {
+    pub fn serves(sim: &Battle, unit: &Unit) -> bool {
         let t = sim.unit_type(unit);
         t.is_builder && t.locomotion != Locomotion::Static
     }
@@ -274,6 +274,16 @@ impl DutyOfficer {
         self.duties.is_empty()
     }
 
+    /// What is kept of units on duty (fresh, their status, since when idle, whether told) kept to
+    /// those still on one.
+    pub(crate) fn keep_to_duties(&mut self) {
+        let duties = &self.duties;
+        self.fresh.retain(|id| duties.contains_key(id));
+        self.status.retain(|id, _| duties.contains_key(id));
+        self.idle_since.retain(|id, _| duties.contains_key(id));
+        self.told.retain(|id| duties.contains_key(id));
+    }
+
     /// What the officer did on its own since the last call, for the game to tell the player.
     pub fn take_events(&mut self) -> Vec<DutyEvent> {
         std::mem::take(&mut self.events)
@@ -301,7 +311,7 @@ impl DutyOfficer {
     /// Puts back the duties [`DutyOfficer::export`] wrote, on the units of ours that are still there,
     /// finished and able to serve; how many were put back. Bytes that make no sense put back none:
     /// a battle is never lost for want of its duties.
-    pub fn import(&mut self, sim: &Sim, bytes: &[u8]) -> usize {
+    pub fn import_on(&mut self, sim: &Battle, bytes: &[u8]) -> usize {
         let me = self.ai.player;
         let Some((&SAVED_FORMAT, rest)) = bytes.split_first() else { return 0 };
         let Some((count, mut rest)) = rest.split_first_chunk::<4>().map(|(count, rest)| (u32::from_le_bytes(*count) as usize, rest)) else { return 0 };
@@ -311,7 +321,7 @@ impl DutyOfficer {
             rest = more;
             let id = UnitId { slot: u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]), generation: u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]) };
             let Some(duty) = Duty::from_code(entry[8]) else { continue };
-            if sim.unit(id).is_some_and(|u| !u.dead && u.owner == me && u.is_complete() && Self::can_serve(sim, u)) {
+            if sim.unit(id).is_some_and(|u| !u.dead && u.owner == me && u.is_complete() && Self::serves(sim, u)) {
                 self.set(id, Some(duty));
                 put += 1;
             }
@@ -321,20 +331,15 @@ impl DutyOfficer {
 
     /// This tick's orders for the units on duty (and for no one else). Like the computer players
     /// it thinks every `THINK_TICKS` ticks, on the simulation's state alone.
-    pub fn think(&mut self, sim: &Sim) -> Vec<Command> {
+    pub fn think_on(&mut self, sim: &Battle) -> Vec<Command> {
         let mut out = Vec::new();
         let me = self.ai.player;
-        let phase = me as u64 * THINK_TICKS / sim.players.len().max(1) as u64;
-        if !(sim.tick + phase).is_multiple_of(THINK_TICKS) {
+        if !SkirmishAi::turn(me, sim.tick, sim.players.len(), false) {
             return out;
         }
         // Units lost, given away (or taken) and no longer finished leave their duty.
-        self.duties.retain(|&id, _| sim.unit(id).is_some_and(|u| !u.dead && u.owner == me && u.is_complete() && Self::can_serve(sim, u)));
-        let duties = &self.duties;
-        self.fresh.retain(|id| duties.contains_key(id));
-        self.status.retain(|id, _| duties.contains_key(id));
-        self.idle_since.retain(|id, _| duties.contains_key(id));
-        self.told.retain(|id| duties.contains_key(id));
+        self.duties.retain(|&id, _| sim.unit(id).is_some_and(|u| !u.dead && u.owner == me && u.is_complete() && Self::serves(sim, u)));
+        self.keep_to_duties();
         if self.duties.is_empty() || sim.players.get(me as usize).is_none_or(|p| p.defeated) {
             return out;
         }
@@ -406,7 +411,7 @@ impl DutyOfficer {
     /// The middle of the player's base: of the finished economy buildings within reach of
     /// where they started, once there are a few, else that start. (A Commander far afield, or
     /// dead, makes no difference to where "near the base" is.)
-    fn rehome(&mut self, sim: &Sim) {
+    fn rehome(&mut self, sim: &Battle) {
         let me = self.ai.player;
         let start = sim.players.get(me as usize).map(|p| p.start).filter(|&p| p != FxVec3::ZERO);
         let anchor = start.unwrap_or(self.ai.base);
@@ -427,7 +432,7 @@ impl DutyOfficer {
 impl SkirmishAi {
     /// The orders for every constructor on duty that is free for a new job: as a computer
     /// player's builders are sent out, but each by its own duty's rules.
-    pub(crate) fn run_duties(&mut self, sim: &Sim, s: &Survey, duties: &BTreeMap<UnitId, Duty>, fresh: &mut BTreeSet<UnitId>, status: &mut BTreeMap<UnitId, DutyStatus>, out: &mut Vec<Command>) {
+    pub(crate) fn run_duties(&mut self, sim: &Battle, s: &Survey, duties: &BTreeMap<UnitId, Duty>, fresh: &mut BTreeSet<UnitId>, status: &mut BTreeMap<UnitId, DutyStatus>, out: &mut Vec<Command>) {
         let mine: Vec<(&Unit, Duty)> = s.builders.iter().copied().filter_map(|b| duties.get(&b.id).map(|&d| (b, d))).collect();
         if mine.is_empty() {
             return;
@@ -520,7 +525,7 @@ impl SkirmishAi {
     }
 
     /// Why a builder on a duty found nothing to do (for the player to be told): looked at only then.
-    fn idle_why(&mut self, duty: Duty, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> IdleReason {
+    fn idle_why(&mut self, duty: Duty, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> IdleReason {
         // (Away from home with no way back: another island, walled in, or told lately that it could not get there.
         // A ship is not stranded by the base standing on land: it never could get there.)
         let ship = self.info[b.type_id].kind == Locomotion::Naval;
@@ -577,7 +582,7 @@ impl SkirmishAi {
 
     /// Whether a free metal deposit is within an economy builder's reach: not taken, not lately lost,
     /// not deep in enemy land or under fire, explored, and where a builder of its kind can go.
-    fn deposit_in_reach(&self, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> bool {
+    fn deposit_in_reach(&self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> bool {
         let far = self.economy_far(s, b, plan);
         let walker = !self.expander(b.type_id) && !self.info[b.type_id].commander && self.info[b.type_id].kind == Locomotion::Ground;
         self.deposits.iter().any(|d| {
@@ -593,7 +598,7 @@ impl SkirmishAi {
 
     /// Whether an advanced constructor on the economy duty has small extractors of ours in its reach
     /// to put better ones in place of (`upgrade_candidates`), whatever the income.
-    fn upgrade_in_reach(&self, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> bool {
+    fn upgrade_in_reach(&self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> bool {
         if !sim.unit_type(b).def.can_reclaim {
             return false;
         }
@@ -603,7 +608,7 @@ impl SkirmishAi {
     }
 
     /// The next job for a constructor on a duty.
-    fn duty_task(&mut self, duty: Duty, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    fn duty_task(&mut self, duty: Duty, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         match duty {
             Duty::Economy => self.economy_duty(sim, s, b, plan),
             Duty::Repair => self.repair_duty(sim, s, b, plan),
@@ -614,7 +619,7 @@ impl SkirmishAi {
 
     /// What a builder can put up, for where it works: all of it (extractors and power may stand
     /// on land or in water, whichever suits the site) and the part for its own element.
-    fn duty_options(&self, sim: &Sim, b: &Unit) -> (Vec<usize>, Vec<usize>) {
+    fn duty_options(&self, sim: &Battle, b: &Unit) -> (Vec<usize>, Vec<usize>) {
         let naval = self.info[b.type_id].kind == Locomotion::Naval;
         let all: Vec<usize> = b.build_options(sim.unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o)).collect();
         let own = all.iter().copied().filter(|&o| self.info[o].land != naval).collect();
@@ -631,7 +636,7 @@ impl SkirmishAi {
     /// (an advanced constructor's costly mines once the income can pay for them); more power when
     /// it runs short; an advanced constructor's better extractors in place of small ones of ours;
     /// metal makers with power to spare; else home.
-    fn economy_duty(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    fn economy_duty(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         let (all_opts, opts) = self.duty_options(sim, b);
         let t2 = self.info[b.type_id].tech >= 2;
         let Ledger { e_low, e_crit, metal_starved, power_spare, .. } = self.ledger(s);
@@ -684,7 +689,7 @@ impl SkirmishAi {
     }
 
     /// Mends the most damaged of ours near the base; else a hand with what is unfinished.
-    fn repair_duty(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    fn repair_duty(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         if let Some(t) = self.mend_task(sim, s, b, plan) {
             return Some(t);
         }
@@ -692,7 +697,7 @@ impl SkirmishAi {
     }
 
     /// Reclaims wrecks, then rocks and trees; else home.
-    fn reclaim_duty(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    fn reclaim_duty(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         if !sim.unit_type(b).def.can_reclaim {
             return self.lend_a_hand(sim, s, b, plan, false);
         }
@@ -711,7 +716,7 @@ impl SkirmishAi {
 
     /// Towers where the base faces the enemy, anti-aircraft once planes have shown themselves, guard
     /// towers at outlying extractors; else a hand with what is unfinished.
-    fn defence_duty(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    fn defence_duty(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         let (_, opts) = self.duty_options(sim, b);
         // Only what the economy can pay for within a minute (the stores and what comes in): a
         // tower it cannot afford would hold up everything else that is being built, and the
@@ -735,7 +740,7 @@ impl SkirmishAi {
     /// What a builder does with no work of its duty's own: finishes our unfinished buildings near
     /// it, helps a factory that is busy (with metal enough to feed it), clears the base's trees and
     /// rocks (`clear`: when metal is short), else heads home.
-    fn lend_a_hand(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan, clear: bool) -> Option<Task> {
+    fn lend_a_hand(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan, clear: bool) -> Option<Task> {
         let reach = self.duty_reach(b);
         if let Some(t) = self.finish_task(sim, s, b, reach) {
             return Some(t);
@@ -752,7 +757,7 @@ impl SkirmishAi {
     /// Home, for a constructor with nothing to do away from it: if it can get there, and not
     /// again at once when it lately could not (walled in, or on another island: it would be told
     /// every beat for ever).
-    fn go_home(&self, sim: &Sim, s: &Survey, b: &Unit) -> Option<Task> {
+    fn go_home(&self, sim: &Battle, s: &Survey, b: &Unit) -> Option<Task> {
         if !b.orders.is_empty() || b.pos.within_xz(self.base, fx(400)) {
             return None;
         }
@@ -765,7 +770,7 @@ impl SkirmishAi {
     /// A constructor with armed enemies close by gets away from them, and holds back a few
     /// seconds after: whether it is being kept out of harm's way this think (the Commander is
     /// handed back to the player instead: see `DutyOfficer::think`).
-    fn keep_away(&mut self, sim: &Sim, s: &Survey, b: &Unit, out: &mut Vec<Command>) -> bool {
+    fn keep_away(&mut self, sim: &Battle, s: &Survey, b: &Unit, out: &mut Vec<Command>) -> bool {
         let air = self.info[b.type_id].kind == Locomotion::Air;
         let threats: Vec<FxVec3> = s
             .enemies
@@ -835,7 +840,7 @@ impl SkirmishAi {
     }
 
     /// The places a task takes a builder to (none for a hand at a factory).
-    fn task_places(sim: &Sim, ai: &SkirmishAi, t: &Task) -> Vec<FxVec3> {
+    fn task_places(sim: &Battle, ai: &SkirmishAi, t: &Task) -> Vec<FxVec3> {
         match t {
             Task::Build(_, p) => vec![*p],
             Task::ReclaimBuild(f, _, p) => sim.features.get(*f).map(|f| f.pos).into_iter().chain([*p]).collect(),
@@ -850,7 +855,7 @@ impl SkirmishAi {
     /// Whether the way to a task's places keeps clear of the guns of the armed enemy buildings and
     /// units known (a straight line, looked at every few cells): a builder already within their
     /// reach is let go whichever way it likes (its way out is `keep_away`'s business).
-    fn route_safe(&self, sim: &Sim, b: &Unit, t: &Task) -> bool {
+    fn route_safe(&self, sim: &Battle, b: &Unit, t: &Task) -> bool {
         if self.threat.at(b.pos) > 0 {
             return true;
         }
@@ -889,7 +894,7 @@ impl SkirmishAi {
     /// The most damaged building or unit of ours near the base and the builder, to repair:
     /// the lowest health first (a Commander or a costly building before a cheap one at about the
     /// same), not one that moves (it would be chased), is under fire or is already being mended.
-    fn mend_task(&self, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
+    fn mend_task(&self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
         let reach = self.duty_reach(b);
         let mut cands: Vec<(i64, UnitId, FxVec3)> = Vec::new();
         for u in &s.own {
@@ -923,7 +928,7 @@ impl SkirmishAi {
     /// vent) worth taking apart near the base: metal counting four times energy, the nearer the
     /// better, the ones in the base's way first; none that another builder is already at, that has
     /// been found out of reach, that lies where an enemy covers it or has not been explored.
-    fn scrap_task(&self, sim: &Sim, b: &Unit, plan: &mut Plan, metal_full: bool, energy_full: bool) -> Option<Task> {
+    fn scrap_task(&self, sim: &Battle, b: &Unit, plan: &mut Plan, metal_full: bool, energy_full: bool) -> Option<Task> {
         let me = self.player;
         // (The Commander stays closer to home than the others, and no one goes off into the enemy's ground.)
         let range = if self.info[b.type_id].commander { COMMANDER_REACH } else { SCRAP_RANGE };

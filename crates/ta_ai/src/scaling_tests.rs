@@ -79,10 +79,10 @@ fn a_plant_for_water_of_no_depth_is_no_plant_for_dry_land() {
     assert!(!ai.info[id(&sim, "WATERPOWER")].land, "water at least 0 deep: none on dry ground");
     assert!(ai.info[id(&sim, "POWER")].land);
     assert!(ai.info[id(&sim, "WADER")].land, "units that move as before");
-    let s = ai.survey(&sim);
-    let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
+    let s = ai.survey(&w(&sim));
+    let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
     let opts = [id(&sim, "WATERPOWER"), id(&sim, "POWER")];
-    let task = ai.energy_task(&sim, &s, sim.unit(builder).unwrap(), &opts, &plan);
+    let task = ai.energy_task(&w(&sim), &s, w(&sim).unit(builder).unwrap(), &opts, &plan);
     assert!(matches!(task, Some(Task::Build(t, _)) if t == id(&sim, "POWER")), "the plant dry land takes: {task:?}");
 }
 
@@ -96,11 +96,11 @@ fn the_next_best_plant_goes_up_where_the_best_finds_no_room() {
     );
     let builder = put(&mut sim, "BUILDER", 400, 400);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
-    let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
+    let s = ai.survey(&w(&sim));
+    let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
     let opts = [id(&sim, "BIGPOWER"), id(&sim, "POWER")];
-    assert_eq!(ai.best_generator(&sim, &s, &opts), Some(id(&sim, "BIGPOWER")));
-    let task = ai.energy_task(&sim, &s, sim.unit(builder).unwrap(), &opts, &plan);
+    assert_eq!(ai.best_generator(&w(&sim), &s, &opts), Some(id(&sim, "BIGPOWER")));
+    let task = ai.energy_task(&w(&sim), &s, w(&sim).unit(builder).unwrap(), &opts, &plan);
     assert!(matches!(task, Some(Task::Build(t, _)) if t == id(&sim, "POWER")), "{task:?}");
 }
 
@@ -126,18 +126,18 @@ fn factories_on_dry_land_send_out_no_ships() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert!(ai.info[floater].value > ai.info[tank].value, "the better unit by far");
     let mut out = Vec::new();
-    ai.run_factories(&sim, &ai.survey(&sim), &mut out);
+    ai.run_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let made = |f: UnitId| -> Vec<usize> {
         out.iter()
             .filter_map(|c| match c {
-                Command::Produce { factory, type_id, .. } if *factory == f => Some(*type_id),
+                ta_ai_api::Command::Produce { factory, type_id, .. } if *factory == f => Some(*type_id),
                 _ => None,
             })
             .collect()
     };
     assert_eq!(made(lab), vec![tank]);
-    assert!(!ai.launches_ships(&sim, lab_type) && ai.launches_ships(&sim, yard), "a yard in the water launches what sails");
-    assert!(ai.exit_open(&sim, sim.types.get(lab_type), FxVec3::from_ints(900, 60, 900)), "open ground: the tank drives out");
+    assert!(!ai.launches_ships(&w(&sim), lab_type) && ai.launches_ships(&w(&sim), yard), "a yard in the water launches what sails");
+    assert!(ai.exit_open(&w(&sim), w(&sim).types.get(lab_type), FxVec3::from_ints(900, 60, 900)), "open ground: the tank drives out");
 }
 
 /// Builders help a factory of a higher tier before a nearer one of a lower (two helpers a tier
@@ -155,12 +155,12 @@ fn builders_help_the_higher_tier_first() {
         Command::Produce { player: 0, factory: fact2, type_id: tank, count: 5 },
     ]);
     let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
-    assert_eq!(ai.factory_to_help(&sim, &s, sim.unit(helpers[0]).unwrap(), i64::MAX), Some(fact2), "farther, a tier higher");
+    let s = ai.survey(&w(&sim));
+    assert_eq!(ai.factory_to_help(&w(&sim), &s, w(&sim).unit(helpers[0]).unwrap(), i64::MAX), Some(fact2), "farther, a tier higher");
     // Two at it already: the next goes to the nearer one.
     sim.step(&[Command::Order { player: 0, units: vec![helpers[1], helpers[2]], order: Order::Guard(fact2), queue: false }]);
-    let s = ai.survey(&sim);
-    assert_eq!(ai.factory_to_help(&sim, &s, sim.unit(helpers[0]).unwrap(), i64::MAX), Some(fact1));
+    let s = ai.survey(&w(&sim));
+    assert_eq!(ai.factory_to_help(&w(&sim), &s, w(&sim).unit(helpers[0]).unwrap(), i64::MAX), Some(fact1));
 }
 
 /// A metal maker is chosen by what it takes from the store, its upkeep less the energy it makes
@@ -184,9 +184,9 @@ fn metal_makers_are_chosen_by_what_they_take_from_the_store() {
     let (maker, genmaker) = (id(&sim, "MAKER"), id(&sim, "GENMAKER"));
     let opts = [maker, genmaker];
     let choose = |ai: &mut SkirmishAi, sim: &Sim| {
-        let s = ai.survey(sim);
-        let (plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
-        ai.maker_task(sim, &s, sim.unit(builder).unwrap(), &opts, &plan, false)
+        let s = ai.survey(&w(sim));
+        let (plan, _) = ai.start_builders(&w(sim), &s, &mut Vec::new());
+        ai.maker_task(&w(sim), &s, w(&sim).unit(builder).unwrap(), &opts, &plan, false)
     };
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert_eq!(ai.info[genmaker].role, Role::MetalMaker);
@@ -235,9 +235,9 @@ fn a_factorys_own_army_is_no_experimental_however_dear() {
     }
     // Ten minutes in, long before the level's experimentals: the lab makes its army.
     let mut out = Vec::new();
-    ai.run_factories(&sim, &ai.survey(&sim), &mut out);
+    ai.run_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let heavy = id(&sim, "HEAVY");
-    assert!(out.iter().any(|c| matches!(c, Command::Produce { factory, type_id, .. } if *factory == lab && *type_id == heavy)), "{out:?}");
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Produce { factory, type_id, .. } if *factory == lab && *type_id == heavy)), "{out:?}");
 }
 
 /// Once an advanced factory of ours stands, the factories the economy adds as it grows are
@@ -270,11 +270,11 @@ fn the_factories_added_as_the_economy_grows_are_advanced_once_one_stands() {
         }
         let builder = put(&mut sim, "BUILD1", 500, 500);
         let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-        let s = ai.survey(&sim);
-        let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-        let b = sim.unit(builder).unwrap();
-        let opts = sim.unit_type(b).ai_build_options.clone();
-        match ai.growth_factory_task(&sim, &s, b, &opts, &plan) {
+        let s = ai.survey(&w(&sim));
+        let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+        let b = w(&sim).unit(builder).unwrap();
+        let opts = w(&sim).unit_type(b).ai_build_options.clone();
+        match ai.growth_factory_task(&w(&sim), &s, b, &opts, &plan) {
             Some(Task::Build(t, _)) => Some(sim.types.get(t).name.clone()),
             _ => None,
         }

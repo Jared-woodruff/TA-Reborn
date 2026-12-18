@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
-use ta_sim::{PlayerSetup, UnitTypes};
+use ta_sim::{PlayerSetup, Sim, UnitTypes};
 
 use super::*;
+use crate::native::w;
 
 /// A constructor (BUILD) whose options hold a shield generator (GEN, a dome of 400 px at 200 energy
 /// a second) and a tower; a factory (FACT), a tower (TOWER); a flat map, two players, `minutes` in.
@@ -71,11 +72,11 @@ fn put(sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64) -> UnitId {
 
 /// The shield generator a constructor of ours would put up now, and where, if any.
 fn shield(ai: &mut SkirmishAi, sim: &Sim, builder: UnitId) -> Option<(usize, FxVec3)> {
-    let s = ai.survey(sim);
-    let (plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    match ai.shield_task(sim, &s, b, &opts, &plan) {
+    let s = ai.survey(&w(sim));
+    let (plan, _) = ai.start_builders(&w(sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    match ai.shield_task(&w(sim), &s, b, &opts, &plan) {
         Some(Task::Build(t, at)) => Some((t, at)),
         _ => None,
     }
@@ -125,8 +126,8 @@ fn an_enemy_dome_guards_what_is_under_it() {
     let under = put(&mut sim, "FACT", 1, 2100, 2000);
     let away = put(&mut sim, "FACT", 1, 2000, 2800);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
-    ai.remember(&sim, &s);
+    let s = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &s);
     let at = |u: UnitId| sim.unit(u).unwrap().pos;
     let generator = sim.types.id("GEN").unwrap();
     assert_eq!(ai.dome_guard(at(under)), ai.info[generator].cost * 2);

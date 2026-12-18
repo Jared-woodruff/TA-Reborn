@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
-use ta_sim::{PlayerSetup, UnitTypes};
+use ta_sim::{Command, PlayerSetup, Sim, UnitTypes};
 
 use super::*;
+use crate::native::{sim_cmds, w};
 
 /// The units: an advanced constructor (BUILD2) that puts up extractors, power, a mixed factory
 /// (FACT2: TANK1 of the first tier, cheap and good for its price, TANK2 of the second), a nuclear
@@ -168,11 +169,11 @@ fn put(sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64) -> UnitId {
 
 /// The project an advanced constructor of ours would take up now, if any.
 fn project(ai: &mut SkirmishAi, sim: &Sim, builder: UnitId) -> Option<usize> {
-    let s = ai.survey(sim);
-    let (plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    match ai.project_task(sim, &s, b, &opts, &plan) {
+    let s = ai.survey(&w(sim));
+    let (plan, _) = ai.start_builders(&w(sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    match ai.project_task(&w(sim), &s, b, &opts, &plan) {
         Some(Task::Build(t, _)) => Some(t),
         _ => None,
     }
@@ -215,7 +216,7 @@ fn the_big_projects_come_in_turn_on_a_grown_economy() {
     assert_eq!(project(&mut ai, &sim, builder), None, "Easy takes up no big projects");
     // ...but anti-nuclear cover once it has seen a silo of the enemy's.
     put(&mut sim, "SILO", 1, 2000, 2000);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert_eq!(project(&mut ai, &sim, builder), Some(id(&sim, "ANTI")));
 }
 
@@ -231,13 +232,13 @@ fn long_range_guns_shell_what_we_know_of_the_enemys_base() {
     let beside = put(&mut sim, "FACT2", 1, 1640, 1640);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     sim.tick = 30 * MINUTE + 10 * SECOND - sim.tick % (10 * SECOND);
-    let s = ai.survey(&sim);
-    ai.remember(&sim, &s);
+    let s = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &s);
     let mut out = Vec::new();
-    ai.run_long_guns(&sim, &ai.survey(&sim), &mut out);
+    ai.run_long_guns(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let at = |u: UnitId| sim.unit(u).unwrap().pos;
-    assert!(matches!(out.as_slice(), [Command::Order { units, order: Order::Attack(Target::Ground(p)), .. }] if units == &vec![gun] && *p == at(near)), "shells the factory in reach: {out:?}");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { order: Order::Attack(Target::Ground(p)), .. } if *p == at(far) || *p == at(beside))), "not out of reach, not beside our own");
+    assert!(matches!(out.as_slice(), [ta_ai_api::Command::Order { units, order: Order::Attack(Target::Ground(p)), .. }] if units == &vec![gun] && *p == at(near)), "shells the factory in reach: {out:?}");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Attack(Target::Ground(p)), .. } if *p == at(far) || *p == at(beside))), "not out of reach, not beside our own");
     let _ = ours;
 }
 
@@ -251,8 +252,8 @@ fn production_leans_to_the_top_tier_on_a_grown_economy() {
     let (tank1, tank2) = (id(&sim, "TANK1"), id(&sim, "TANK2"));
     let count = |sim: &Sim, d: Difficulty| {
         let mut ai = SkirmishAi::new(0, sim, d);
-        let s = ai.survey(sim);
-        (0..100).filter(|_| ai.pick_combat(sim, &s, factory, &opts) == Some(tank2)).count()
+        let s = ai.survey(&w(sim));
+        (0..100).filter(|_| ai.pick_combat(&w(sim), &s, factory, &opts) == Some(tank2)).count()
     };
     let rich = count(&sim, Difficulty::Hard);
     sim.players[0].economy.metal_income = fx(5);
@@ -272,12 +273,12 @@ fn experimentals_wait_for_their_minute() {
     let builder_opts = vec![id(&sim, "BIGBOT")];
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     assert!(ai.info[id(&sim, "BIGBOT")].experimental);
-    let s = ai.survey(&sim);
-    assert_eq!(ai.pick_combat(&sim, &s, id(&sim, "FACT2"), &builder_opts), None, "not ten minutes in");
+    let s = ai.survey(&w(&sim));
+    assert_eq!(ai.pick_combat(&w(&sim), &s, id(&sim, "FACT2"), &builder_opts), None, "not ten minutes in");
     let sim = tech_fixture(30);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    let s = ai.survey(&sim);
-    assert_eq!(ai.pick_combat(&sim, &s, id(&sim, "FACT2"), &builder_opts), Some(id(&sim, "BIGBOT")));
+    let s = ai.survey(&w(&sim));
+    assert_eq!(ai.pick_combat(&w(&sim), &s, id(&sim, "FACT2"), &builder_opts), Some(id(&sim, "BIGBOT")));
 }
 
 /// The personas shape the tuning, whatever the level: a rusher attacks sooner with less, a turtle
@@ -325,29 +326,29 @@ fn more_advanced_factories_come_by_upgrading_where_a_factory_upgrades() {
     let lab = put(&mut sim, "FACT1", 0, 700, 400);
     let builder = put(&mut sim, "BUILD1", 0, 550, 600);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert_eq!((s.adv_factories, ai.adv_factories_wanted(&s)), (1, 2), "one more advanced factory wanted");
     // The constructor builds none...
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    assert!(ai.more_adv_factory_task(&sim, &s, b, &opts, &plan, true).is_none(), "not built: FACT1 upgrades into it");
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    assert!(ai.more_adv_factory_task(&w(&sim), &s, b, &opts, &plan, true).is_none(), "not built: FACT1 upgrades into it");
     plan.tech = false;
     // ...the first-tier factory is upgraded.
     let mut out = Vec::new();
-    ai.run_upgrades_in_place(&sim, &s, &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Upgrade(to), .. } if units == &vec![lab] && *to == id(&sim, "FACT2"))), "{out:?}");
+    ai.run_upgrades_in_place(&w(&sim), &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Upgrade(to), .. } if units == &vec![lab] && *to == id(&sim, "FACT2"))), "{out:?}");
     // Where nothing upgrades into one, it is built as before.
     let mut sim = tech_fixture(30);
     sim.players[0].economy.metal_income = fx(60);
     put(&mut sim, "FACT2", 0, 400, 400);
     let builder = put(&mut sim, "BUILD1", 0, 550, 600);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
-    let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    assert!(matches!(ai.more_adv_factory_task(&sim, &s, b, &opts, &plan, true), Some(Task::Build(t, _)) if t == id(&sim, "FACT2")));
+    let s = ai.survey(&w(&sim));
+    let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    assert!(matches!(ai.more_adv_factory_task(&w(&sim), &s, b, &opts, &plan, true), Some(Task::Build(t, _)) if t == id(&sim, "FACT2")));
 }
 
 /// With long-range guns of two reaches on offer, the cheapest that has a site within its reach of
@@ -367,14 +368,14 @@ fn the_cheapest_long_range_gun_that_reaches_is_put_up() {
     ai.enemy_base_owners = vec![1];
     let (short, long) = (id(&sim, "MIDGUN"), id(&sim, "BIGGUN"));
     assert!(ai.info[short].long_range && ai.info[short].cost < ai.info[long].cost);
-    let s = ai.survey(&sim);
-    let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    let task = ai.long_gun_task(&sim, &s, b, &opts, &plan);
+    let s = ai.survey(&w(&sim));
+    let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    let task = ai.long_gun_task(&w(&sim), &s, b, &opts, &plan);
     assert!(matches!(task, Some(Task::Build(t, _)) if t == long), "the long one: {task:?}");
     assert!(ai.place_failed.iter().any(|&(t, _)| t == short) && !ai.place_failed.iter().any(|&(t, _)| t == long), "the short one rests");
-    let task = ai.long_gun_task(&sim, &s, b, &opts, &plan);
+    let task = ai.long_gun_task(&w(&sim), &s, b, &opts, &plan);
     assert!(matches!(task, Some(Task::Build(t, _)) if t == long), "again the long one: {task:?}");
 }
 
@@ -426,14 +427,14 @@ fn cover_answers_the_missiles_of_the_launchers_seen() {
         let second = put(&mut sim, "BUILD2", 0, 500, 500);
         let mut ai = SkirmishAi::new(0, &sim, d);
         put(&mut sim, "TACSILO", 1, 2000, 600);
-        ai.remember(&sim, &ai.survey(&sim));
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
         assert!(ai.enemy_tactical.is_some() && !ai.enemy_silo);
         assert_eq!(project(&mut ai, &sim, second), Some(id(&sim, "TMD")), "{d:?}: a tactical defence against a tactical launcher");
         let mut sim = late_fixture(12);
         let second = put(&mut sim, "BUILD2", 0, 500, 500);
         let mut ai = SkirmishAi::new(0, &sim, d);
         put(&mut sim, "SILO", 1, 2000, 600);
-        ai.remember(&sim, &ai.survey(&sim));
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
         assert!(ai.enemy_silo && ai.enemy_tactical.is_none());
         assert_eq!(project(&mut ai, &sim, second), Some(id(&sim, "ANTI")), "{d:?}: anti-nuclear cover against a strategic silo");
     }
@@ -476,13 +477,13 @@ fn a_nuclear_launch_heard_calls_for_cover() {
         let mut ai = SkirmishAi::new(0, &sim, d);
         launch(&mut sim, ours, 0, FxVec3::from_ints(2200, 60, 400));
         economy(&mut sim);
-        ai.remember(&sim, &ai.survey(&sim));
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
         assert!(!ai.enemy_silo, "{d:?}: our own launch tells us nothing of the enemy's silos");
         assert_eq!(project(&mut ai, &sim, builder), None, "{d:?}: no cover unasked");
         launch(&mut sim, theirs, 1, FxVec3::from_ints(400, 60, 400));
         economy(&mut sim);
         assert_ne!(sim.seen_by(sim.unit(theirs).unwrap(), 0), Seen::Visible, "the enemy's silo stays out of sight");
-        ai.remember(&sim, &ai.survey(&sim));
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
         assert!(ai.enemy_silo, "{d:?}: the enemy's launch heard");
         assert_eq!(project(&mut ai, &sim, builder), Some(id(&sim, "ANTI")), "{d:?}: anti-nuclear cover once an enemy's launch is heard");
     }
@@ -490,10 +491,10 @@ fn a_nuclear_launch_heard_calls_for_cover() {
 
 /// The job an idle constructor of ours would take up now, if any.
 fn job(ai: &mut SkirmishAi, sim: &Sim, builder: UnitId) -> Option<usize> {
-    let s = ai.survey(sim);
-    let (mut plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    match ai.builder_task(sim, &s, b, &mut plan) {
+    let s = ai.survey(&w(sim));
+    let (mut plan, _) = ai.start_builders(&w(sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    match ai.builder_task(&w(sim), &s, b, &mut plan) {
         Some(Task::Build(t, _)) => Some(t),
         _ => None,
     }
@@ -540,10 +541,10 @@ fn factories_stand_for_cover_against_missiles_known() {
     sim.players[0].economy.metal_income = fx(5);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     ai.metal_avg = Fx::from_ratio(5, 100);
-    let s = ai.survey(&sim);
-    assert!(ai.standing_for_projects(&sim, &s).is_empty(), "no missiles known: none stand");
+    let s = ai.survey(&w(&sim));
+    assert!(ai.standing_for_projects(&w(&sim), &s).is_empty(), "no missiles known: none stand");
     ai.enemy_silo = true;
-    assert_eq!(ai.standing_for_projects(&sim, &s).len(), 1, "missiles known: a third of the three");
+    assert_eq!(ai.standing_for_projects(&w(&sim), &s).len(), 1, "missiles known: a third of the three");
 }
 
 /// A tactical missile goes at the buildings that matter (a tower before a store of about its
@@ -557,10 +558,10 @@ fn tactical_missiles_strike_defences_and_strategic_ones_the_richest_cluster() {
         put(&mut sim, "TANK1", 1, 1400 + (k % 4) * 30, 1900 + (k / 4) * 30);
     }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    ai.remember(&sim, &ai.survey(&sim));
-    let weapon = |name: &str| sim.weapon_types.types.iter().find(|w| w.def.name == name).unwrap().clone();
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+    let weapon = |name: &str| w(&sim).weapon_types.types.iter().find(|w| w.def.name == name).unwrap().clone();
     let at = |u: UnitId| sim.unit(u).unwrap().pos;
-    let (target, need) = ai.pick_nuke_target(&sim, FxVec3::from_ints(400, 0, 400), &weapon("CRUISE"), 1).unwrap();
+    let (target, need) = ai.pick_nuke_target(&w(&sim), FxVec3::from_ints(400, 0, 400), &weapon("CRUISE"), 1).unwrap();
     assert!(target.within_xz(at(tower), fx(8)) && need == 1, "the tower: {target:?}");
     let _ = store;
 }
@@ -569,7 +570,7 @@ fn tactical_missiles_strike_defences_and_strategic_ones_the_richest_cluster() {
 /// fixture's factories have no scripts to open their yards, and the survey is told so by hand.
 fn in_yard<'a>(s: &mut Survey<'a>, sim: &'a Sim, unit: UnitId, factory: UnitId) {
     s.nanoframes.retain(|n| n.id != unit);
-    s.yard_projects.push((sim.unit(unit).unwrap(), factory));
+    s.yard_projects.push((w(&sim).unit(unit).unwrap(), factory));
 }
 
 /// An experimental in a factory's yard (TA's Krogoth in its Gantry) is a project: idle constructors
@@ -582,29 +583,29 @@ fn an_experimental_in_a_factory_yard_gets_hands() {
     let bot = sim.spawn_unit(id(&sim, "BIGBOT"), 0, FxVec3::from_ints(1000, 60, 1500), 0, false).unwrap();
     let builders: Vec<UnitId> = (0..12).map(|k| put(&mut sim, "BUILD1", 0, 500 + (k % 4) * 40, 1100 + (k / 4) * 40)).collect();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let mut s = ai.survey(&sim);
+    let mut s = ai.survey(&w(&sim));
     in_yard(&mut s, &sim, bot, factory);
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
     let mut hands = 0;
     let mut out = Vec::new();
     for &b in &builders {
-        let bu = sim.unit(b).unwrap();
-        if let Some(task) = ai.help_project_task(&sim, &s, bu, &plan) {
+        let bu = w(&sim).unit(b).unwrap();
+        if let Some(task) = ai.help_project_task(&w(&sim), &s, bu, &plan) {
             assert!(matches!(task, Task::Guard(f) if f == factory), "{task:?}");
             hands += 1;
-            ai.give_task(&sim, &s, bu, task, false, &mut plan, &mut out);
+            ai.give_task(&w(&sim), &s, bu, task, false, &mut plan, &mut out);
         }
     }
     // (Normal's three, and six more for a build time of 380,000.)
     assert_eq!(hands, 9, "as many hands as it wants");
-    sim.step(&out);
-    let mut s = ai.survey(&sim);
+    sim.step(&sim_cmds(&out));
+    let mut s = ai.survey(&w(&sim));
     in_yard(&mut s, &sim, bot, factory);
-    let (plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let first = sim.unit(builders[0]).unwrap();
+    let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let first = w(&sim).unit(builders[0]).unwrap();
     assert!(matches!(first.orders.front(), Some(Order::Guard(_) | Order::Repair(_))), "{:?}", first.orders.front());
     if matches!(first.orders.front(), Some(Order::Guard(_))) {
-        assert!(matches!(ai.help_project_task(&sim, &s, first, &plan), Some(Task::Guard(f)) if f == factory), "kept at it");
+        assert!(matches!(ai.help_project_task(&w(&sim), &s, first, &plan), Some(Task::Guard(f)) if f == factory), "kept at it");
     }
 }
 
@@ -625,11 +626,11 @@ fn a_factory_of_experimentals_builds_at_the_army_cap() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert!(ai.info[id(&sim, "FACTX")].experimental_factory);
     assert!(ai.tweak("army_cap", 4) && ai.tweak("builders_cap", 0));
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     let mut out = Vec::new();
-    ai.run_factories(&sim, &s, &mut out);
+    ai.run_factories(&w(&sim), &s, &mut out);
     let produced = |f: UnitId| out.iter().filter_map(|c| match c {
-        Command::Produce { factory, type_id, count, .. } if *factory == f && *count > 0 => Some(*type_id),
+        ta_ai_api::Command::Produce { factory, type_id, count, .. } if *factory == f && *count > 0 => Some(*type_id),
         _ => None,
     }).collect::<Vec<usize>>();
     assert_eq!(produced(x), vec![id(&sim, "BIGBOT")], "the experimental at the cap");
@@ -654,23 +655,23 @@ fn factories_stand_while_an_experimental_is_saved_for() {
     }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     ai.metal_avg = Fx::from_ratio(5, 100);
-    let mut s = ai.survey(&sim);
+    let mut s = ai.survey(&w(&sim));
     // Nothing saved for yet (the silo's metal is soon paid): none stand.
     s.nanoframes.retain(|n| n.id != bot);
     assert!(s.nanoframes.iter().any(|n| ai.info[n.type_id].strategic_silo()));
-    assert!(ai.standing_for_projects(&sim, &s).is_empty());
+    assert!(ai.standing_for_projects(&w(&sim), &s).is_empty());
     in_yard(&mut s, &sim, bot, x);
-    let standing = ai.standing_for_projects(&sim, &s);
+    let standing = ai.standing_for_projects(&w(&sim), &s);
     // (A third of the four ordinary factories, the lowest tier's.)
     assert_eq!(standing.len(), 1, "{standing:?}");
     assert!(standing.iter().all(|f| low.contains(f)) && !standing.contains(&x) && !standing.contains(&high));
     // Metal enough: none stand.
     ai.metal_avg = Fx::from_ratio(5, 10);
-    assert!(ai.standing_for_projects(&sim, &s).is_empty());
+    assert!(ai.standing_for_projects(&w(&sim), &s).is_empty());
     // The enemy's army stronger than ours: none stand.
     ai.metal_avg = Fx::from_ratio(5, 100);
     ai.enemy_army = vec![(UnitId { slot: 9999, generation: 1 }, 100_000, s.now, false, 1)];
-    assert!(ai.standing_for_projects(&sim, &s).is_empty());
+    assert!(ai.standing_for_projects(&w(&sim), &s).is_empty());
 }
 
 /// A support commander (armed, costly, tagged of the first tier, building all a tech 3 engineer
@@ -682,7 +683,7 @@ fn support_commanders_are_constructors_of_the_third_tier() {
     let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     let scu = &ai.info[id(&sim, "SCU")];
     assert!(scu.role == Role::Builder && !scu.experimental && scu.tech == 3 && scu.builds_strategic, "{scu:?}");
-    assert!(ai.advanced_factory(&sim, id(&sim, "GATE")) && ai.factory_tier(&sim, id(&sim, "GATE")) == 3);
+    assert!(ai.advanced_factory(&w(&sim), id(&sim, "GATE")) && ai.factory_tier(&w(&sim), id(&sim, "GATE")) == 3);
     assert_eq!(ai.info[id(&sim, "BUILD1")].tech, 1, "an ordinary constructor keeps its tier");
     assert!(ai.info[id(&sim, "BUILD3")].builds_strategic && !ai.info[id(&sim, "BUILD2")].builds_strategic);
     assert!(ai.info[id(&sim, "BIGBOT")].experimental, "an armed unit of its cost that builds nothing is one");
@@ -708,15 +709,15 @@ fn a_strategic_silos_first_missile_is_saved_for() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert_eq!(ai.info[id(&sim, "SILO")].missile_cost, (12_000, 1_350_000));
     ai.metal_avg = Fx::from_ratio(5, 100);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(s.silo_draw > 0 && s.first_missiles == 1, "its missiles' draw is wanted in power");
-    assert_eq!(ai.standing_for_projects(&sim, &s).len(), 1, "a share stand for its first missile");
+    assert_eq!(ai.standing_for_projects(&w(&sim), &s).len(), 1, "a share stand for its first missile");
     assert_eq!(project(&mut ai, &sim, third), None, "the next project waits for the first missile");
     // Its first missile in stock: none stand for the next, and the projects go on (the factory of
     // experimentals, here).
     sim.grant_stockpile(silo, 1);
-    let s = ai.survey(&sim);
-    assert!(ai.standing_for_projects(&sim, &s).is_empty());
+    let s = ai.survey(&w(&sim));
+    assert!(ai.standing_for_projects(&w(&sim), &s).is_empty());
     assert_eq!(project(&mut ai, &sim, third), Some(id(&sim, "FACTX")));
     // A silo whose missile costs less than two minutes of our income: none stand for it.
     let mut sim = late_fixture(40);
@@ -729,8 +730,8 @@ fn a_strategic_silos_first_missile_is_saved_for() {
     }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     ai.metal_avg = Fx::from_ratio(5, 100);
-    let s = ai.survey(&sim);
-    assert!(ai.standing_for_projects(&sim, &s).is_empty());
+    let s = ai.survey(&w(&sim));
+    assert!(ai.standing_for_projects(&w(&sim), &s).is_empty());
 }
 
 /// Three tiers of factories climbed in place, as the Supreme Commander factions' are (FACT1 into FACT2
@@ -776,10 +777,10 @@ fn climb_fixture(minutes: u64, ext2_metal: u32) -> Sim {
 /// This think's upgrades in place: (unit, into what).
 fn upgrades(ai: &mut SkirmishAi, sim: &Sim) -> Vec<(UnitId, usize)> {
     let mut out = Vec::new();
-    ai.run_upgrades_in_place(sim, &ai.survey(sim), &mut out);
+    ai.run_upgrades_in_place(&w(sim), &ai.survey(&w(sim)), &mut out);
     out.into_iter()
         .filter_map(|c| match c {
-            Command::Order { units, order: Order::Upgrade(to), .. } => Some((units[0], to)),
+            ta_ai_api::Command::Order { units, order: Order::Upgrade(to), .. } => Some((units[0], to)),
             _ => None,
         })
         .collect()
@@ -834,22 +835,22 @@ fn a_factory_that_climbs_leaves_the_metal_to_the_top_tier() {
     put(&mut sim, "TANK1", 0, 600, 600);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     ai.metal_avg = Fx::from_ratio(1, 10);
-    let s = ai.survey(&sim);
-    let top_tier = ai.working_top_tier(&sim, &s);
+    let s = ai.survey(&w(&sim));
+    let top_tier = ai.working_top_tier(&w(&sim), &s);
     assert_eq!(top_tier, 3);
-    assert!(ai.leaves_metal_to_top_tier(&sim, sim.unit(first).unwrap(), top_tier));
-    assert!(!ai.leaves_metal_to_top_tier(&sim, sim.unit(lab).unwrap(), top_tier), "one that upgrades into nothing makes its army");
+    assert!(ai.leaves_metal_to_top_tier(&w(&sim), w(&sim).unit(first).unwrap(), top_tier));
+    assert!(!ai.leaves_metal_to_top_tier(&w(&sim), w(&sim).unit(lab).unwrap(), top_tier), "one that upgrades into nothing makes its army");
     let mut out = Vec::new();
-    ai.run_factories(&sim, &s, &mut out);
+    ai.run_factories(&w(&sim), &s, &mut out);
     let made = |out: &[Command], f: UnitId| out.iter().filter_map(|c| match c {
         Command::Produce { factory, type_id, .. } if *factory == f => Some(*type_id),
         _ => None,
     }).collect::<Vec<usize>>();
-    assert!(made(&out, first).is_empty(), "FACT1 leaves the metal: {:?}", made(&out, first));
-    assert!(!made(&out, top).is_empty(), "the top tier's factory makes its army");
+    assert!(made(&sim_cmds(&out), first).is_empty(), "FACT1 leaves the metal: {:?}", made(&sim_cmds(&out), first));
+    assert!(!made(&sim_cmds(&out), top).is_empty(), "the top tier's factory makes its army");
     // Metal piling up: it makes its own again.
     ai.metal_avg = Fx::from_ratio(5, 10);
-    assert!(!ai.leaves_metal_to_top_tier(&sim, sim.unit(first).unwrap(), top_tier));
+    assert!(!ai.leaves_metal_to_top_tier(&w(&sim), w(&sim).unit(first).unwrap(), top_tier));
     // The top tier's only factory upgrading: what is at work below makes its army.
     let mut sim = climb_fixture(20, 500);
     let top = put(&mut sim, "FACT2", 0, 400, 400);
@@ -857,9 +858,9 @@ fn a_factory_that_climbs_leaves_the_metal_to_the_top_tier() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     sim.step(&[Command::Order { player: 0, units: vec![top], order: Order::Upgrade(id(&sim, "FACT3")), queue: false }]);
     ai.metal_avg = Fx::from_ratio(1, 10);
-    let s = ai.survey(&sim);
-    assert_eq!(ai.working_top_tier(&sim, &s), 1, "the factory upgrading is not at work");
-    assert!(!ai.leaves_metal_to_top_tier(&sim, sim.unit(first).unwrap(), ai.working_top_tier(&sim, &s)));
+    let s = ai.survey(&w(&sim));
+    assert_eq!(ai.working_top_tier(&w(&sim), &s), 1, "the factory upgrading is not at work");
+    assert!(!ai.leaves_metal_to_top_tier(&w(&sim), w(&sim).unit(first).unwrap(), ai.working_top_tier(&w(&sim), &s)));
 }
 
 /// Artillery (lobbing its shells from afar: rated by its reach, it is the best of what FACT1 offers)
@@ -873,8 +874,8 @@ fn artillery_is_held_to_its_share() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert!(ai.info[arty].artillery && !ai.info[id(&sim, "TANK1")].artillery);
     let picks = |ai: &mut SkirmishAi, sim: &Sim| {
-        let s = ai.survey(sim);
-        (0..100).filter(|_| ai.pick_combat(sim, &s, fact1, &opts) == Some(arty)).count()
+        let s = ai.survey(&w(sim));
+        (0..100).filter(|_| ai.pick_combat(&w(sim), &s, fact1, &opts) == Some(arty)).count()
     };
     for k in 0..6 {
         put(&mut sim, "TANK1", 0, 500 + 30 * k, 500);
@@ -920,17 +921,17 @@ fn a_silo_with_nothing_known_sends_a_plane_to_look() {
     ai.enemy_bases = vec![FxVec3::from_ints(2200, 0, 400)];
     ai.enemy_base_seen = vec![true];
     ai.enemy_base_owners = vec![1];
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(s.planes.iter().any(|p| p.id == plane));
     let mut out = Vec::new();
-    ai.run_silos(&sim, &s, &mut out);
+    ai.run_silos(&w(&sim), &s, &mut out);
     let looks = |out: &[Command]| out.iter().filter(|c| matches!(c, Command::Order { units, order: Order::Move(_), .. } if units == &vec![plane])).count();
-    assert!(looks(&out) >= 6, "a loop round the enemy's base: {out:?}");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { order: Order::ManualFire(_), .. })));
+    assert!(looks(&sim_cmds(&out)) >= 6, "a loop round the enemy's base: {out:?}");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::ManualFire(_), .. })));
     // Not again at once.
     let mut again = Vec::new();
-    ai.run_silos(&sim, &s, &mut again);
-    assert_eq!(looks(&again), 0);
+    ai.run_silos(&w(&sim), &s, &mut again);
+    assert_eq!(looks(&sim_cmds(&again)), 0);
     // A building of theirs known in its reach: a launch, no flight.
     let mut sim = late_fixture(40);
     let silo = put(&mut sim, "SILO", 0, 400, 1500);
@@ -938,9 +939,9 @@ fn a_silo_with_nothing_known_sends_a_plane_to_look() {
     put(&mut sim, "PLANE", 0, 500, 500);
     put(&mut sim, "TOWER", 1, 2200, 400);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     let mut out = Vec::new();
-    ai.run_silos(&sim, &ai.survey(&sim), &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::ManualFire(_), .. } if units == &vec![silo])), "{out:?}");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { order: Order::Move(_), .. })));
+    ai.run_silos(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::ManualFire(_), .. } if units == &vec![silo])), "{out:?}");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Move(_), .. })));
 }

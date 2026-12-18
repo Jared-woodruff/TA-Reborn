@@ -39,15 +39,15 @@ fn a_plant_goes_up_beside_a_factory_it_helps() {
     let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
     sim.step(&[]);
     let ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     let plant = sim.types.id("PLANT").unwrap();
-    let site = ai.plant_beside_factory(&sim, &s, sim.unit(builder).unwrap(), plant, &Plan::default()).expect("a site beside it");
+    let site = ai.plant_beside_factory(&w(&sim), &s, w(&sim).unit(builder).unwrap(), plant, &Plan::default()).expect("a site beside it");
     let (taken, given) = sim.adjacency_preview(plant, site, 0);
     assert!(taken.is_none());
     assert_eq!(given.iter().map(|&(id, _)| id).collect::<Vec<_>>(), [factory], "touching the factory, its bonus reaching it");
     // Not a plant that gives nothing.
     let extractor = sim.types.id("EXTRACTOR").unwrap();
-    assert!(ai.plant_beside_factory(&sim, &s, sim.unit(builder).unwrap(), extractor, &Plan::default()).is_none());
+    assert!(ai.plant_beside_factory(&w(&sim), &s, w(&sim).unit(builder).unwrap(), extractor, &Plan::default()).is_none());
 }
 
 /// Storage goes up touching a rich extractor (its metal pays for it soon), none beside a poor one.
@@ -67,11 +67,11 @@ fn storage_goes_beside_an_extractor_where_it_pays() {
         sim.step(&[]);
     }
     let ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     // (The types added to the data after it was read are no menu's: offered by hand.)
     let store = sim.types.id("STORE").unwrap();
     let opts = vec![store, extractor];
-    let task = ai.storage_beside_task(&sim, &s, sim.unit(builder).unwrap(), &opts, &Plan::default());
+    let task = ai.storage_beside_task(&w(&sim), &s, w(&sim).unit(builder).unwrap(), &opts, &Plan::default());
     let Some(Task::Build(t, site)) = task else { panic!("storage beside it: {task:?}") };
     assert_eq!(t, store);
     assert_eq!(sim.adjacency_preview(store, site, 0).1.iter().map(|&(id, _)| id).collect::<Vec<_>>(), [rich]);
@@ -81,6 +81,6 @@ fn storage_goes_beside_an_extractor_where_it_pays() {
     let builder = sim2.spawn_unit(sim2.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
     sim2.step(&[]);
     let ai = SkirmishAi::new(0, &sim2, Difficulty::Hard);
-    let s = ai.survey(&sim2);
-    assert!(ai.storage_beside_task(&sim2, &s, sim2.unit(builder).unwrap(), &opts, &Plan::default()).is_none());
+    let s = ai.survey(&w(&sim2));
+    assert!(ai.storage_beside_task(&w(&sim2), &s, w(&sim2).unit(builder).unwrap(), &opts, &Plan::default()).is_none());
 }

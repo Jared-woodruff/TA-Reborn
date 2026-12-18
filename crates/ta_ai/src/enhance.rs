@@ -6,7 +6,7 @@
 //! One at a time, out of danger, into a slot that is empty or holds the one it builds on (never
 //! taking out another). TA's own commanders have none: nothing here happens in its games.
 
-use ta_sim::{Command, EnhancementFit as Fit, Fx, Order, Sim, Unit};
+use ta_ai_api::{Command, EnhancementFit as Fit, Fx, Order, Battle, Unit};
 
 use super::{SkirmishAi, Survey, fx, ordered_units};
 
@@ -27,7 +27,7 @@ enum Want {
 
 impl SkirmishAi {
     /// What `index` of the commander's type is to us, if anything.
-    fn want_of(&self, sim: &Sim, c: &Unit, index: u16) -> Option<Want> {
+    fn want_of(&self, sim: &Battle, c: &Unit, index: u16) -> Option<Want> {
         let t = sim.unit_type(c);
         let e = t.enhancements.get(index as usize)?;
         if !e.build_options.is_empty() {
@@ -55,7 +55,7 @@ impl SkirmishAi {
     /// This think's enhancement for our commander, if one is due: standing at home, nothing else
     /// under way, the economy as the tiers' climb asks for the suites, a little later for a gun,
     /// rich for armour.
-    pub(crate) fn run_enhancements(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_enhancements(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let Some(c) = s.commander else { return };
         let t = sim.unit_type(c);
         if t.enhancements.is_empty()

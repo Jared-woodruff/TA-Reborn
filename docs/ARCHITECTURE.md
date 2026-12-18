@@ -24,7 +24,9 @@ crates/
                 `Queries` the simulation answers, together a `Battle` under `Sim`'s names; the
                 ids, orders, signals, features and grid arithmetic ta_sim uses and re-exports
   ta_sim        deterministic simulation (fixed point, COB VM, pathfinding, combat, economy)
-  ta_ai         deterministic skirmish AI (emits the same commands as a human); `soak`, a
+  ta_ai         deterministic skirmish AI (emits the same commands as a human), reading only a
+                `ta_ai_api::Battle`; its default feature `native` reads one from ta_sim's `Sim`
+                (`native.rs`: `SkirmishAi::think(&Sim)`, the duty officer's) and adds `soak`, a
                 battle of computer players and its measures (the soak test's, `ta-tools soak`'s)
   ta_net        lockstep multiplayer: TCP transport, lobby protocol, tick bundles, desync checks
   ta_render     wgpu renderer (terrain, water, units, sprites, beams, lights, shadows, fog of war, HDR/bloom)

@@ -3968,6 +3968,7 @@ dependencies = [
  "log",
  "rustc-hash 2.1.3",
  "serde",
+ "ta_ai_api",
  "ta_data",
  "ta_formats",
  "ta_sim",

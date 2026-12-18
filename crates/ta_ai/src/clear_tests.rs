@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tnt::{FEATURE_NONE, FEATURE_VOID, TntMap};
-use ta_sim::{PlayerSetup, UnitTypes};
+use ta_sim::{Command, PlayerSetup, Sim, UnitTypes};
 
 use super::*;
+use crate::native::w;
 
 /// A 64 × 64-cell map, open to the west (x below 24) and the east (x from 40), void between but
 /// for a pass six cells wide (z 28 to 33), shut by three wrecks across its middle (x 30 and 31).
@@ -123,9 +124,9 @@ fn the_scout_is_not_drafted_to_fire_on_the_wreckage() {
     let goal = FxVec3::from_ints(56 * 16, 60, 30 * 16);
     ai.blockers.push(clear::Blocker { feature: f, pos: sim.features[f].pos, goal, found: 0, seen: 0, builder: None, gunners: Vec::new() });
     let mut out = Vec::new();
-    ai.fire_on_blockers(&sim, &ai.survey(&sim), &mut out);
+    ai.fire_on_blockers(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let gunners: Vec<UnitId> = out.iter().filter_map(|c| match c {
-        Command::Order { units, order: Order::Attack(Target::Ground(_)), .. } => Some(units.clone()),
+        ta_ai_api::Command::Order { units, order: Order::Attack(Target::Ground(_)), .. } => Some(units.clone()),
         _ => None,
     }).flatten().collect();
     assert!(!gunners.is_empty(), "the army fires on it: {out:?}");
