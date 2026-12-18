@@ -658,6 +658,32 @@ impl PieceSurface {
     }
 }
 
+/// How far a vehicle (on wheels or tracks: not a walker, nor what stands level) is drawn raised
+/// over where the battle stands it: as far as its model, standing as its script leaves it once
+/// built, hangs below its origin (none, as most, that do not). TA drew a unit over the ground,
+/// whatever of it lay below: the Weasel's wheels go 5.5 below its origin, and drawn in the ground
+/// they were lost in it, the hull on the grass, where TA showed them whole.
+fn ride_height(t: &UnitType, bounds: &[Option<PieceBounds>], pose: &[Mat4], m: &ta_formats::model3do::Model3do) -> Option<f32> {
+    if t.locomotion != Locomotion::Ground || t.level() || feet::walks(t) {
+        return None;
+    }
+    let lowest = bounds
+        .iter()
+        .zip(pose)
+        .zip(&m.pieces)
+        .filter(|((b, at), p)| b.is_some() && **at != Mat4::ZERO && !feet::is_effect(&p.name))
+        .flat_map(|((b, at), _)| {
+            let b = b.as_ref().unwrap();
+            (0..8).map(move |k| {
+                let corner = Vec3::new(if k & 1 == 0 { b.min.x } else { b.max.x }, if k & 2 == 0 { b.min.y } else { b.max.y }, if k & 4 == 0 { b.min.z } else { b.max.z });
+                at.transform_point3(corner).y
+            })
+        })
+        .fold(f32::INFINITY, f32::min);
+    // (Within a unit of the ground, as drawn: nothing to see.)
+    (lowest < -1.0 && lowest.is_finite()).then_some(-lowest)
+}
+
 impl PieceBounds {
     /// Every piece's bounds (model space has z negated, as the renderer loads it).
     pub(crate) fn of(m: &ta_formats::model3do::Model3do) -> Vec<Option<PieceBounds>> {
@@ -720,6 +746,9 @@ pub struct Scene {
     /// Big walkers the ground no longer tilts (without `Upright=1`) → their legs, which bring
     /// their feet to the ground (see [`footing`]).
     footing: HashMap<usize, std::sync::Arc<Vec<footing::Leg>>>,
+    /// Vehicles whose models hang below where they stand → how far they are drawn raised
+    /// ([`ride_height`]).
+    ride: HashMap<usize, f32>,
     /// Loaded once per unit type, shared by its thrown debris instead of copied per fragment.
     surfaces: HashMap<usize, Vec<Option<std::sync::Arc<PieceSurface>>>>,
     /// Perspective: the unit seen from inside and the eye; its pieces the eye is in, or within
@@ -876,6 +905,9 @@ impl Scene {
             if let Some(clips) = work::Clips::of(&anims) {
                 self.work.insert(t.id, std::sync::Arc::new(clips));
             }
+        }
+        if let Some(lift) = ride_height(t, &PieceBounds::of(m), &still::standing_pose(t), m) {
+            self.ride.insert(t.id, lift);
         }
         if t.locomotion == Locomotion::Ground {
             // (The walkers' feet, for their prints: what their scripts hide once they
@@ -1037,6 +1069,7 @@ impl Scene {
         let models = &self.models;
         let enemy_models = &self.enemy_models;
         let work = &self.work;
+        let ride = &self.ride;
         let skin_viewer = self.skin_viewer;
         let tick = sim.tick;
         let ground = Ground::of(&sim.world);
@@ -1045,7 +1078,8 @@ impl Scene {
             let t = sim.types.get(u.type_id);
             // (A building on land stands on its pad: the drawn ground levelled at its base.)
             let padded = levels_ground(sim, u, t);
-            let pose = if padded { Pose::of(u) } else { Pose::of(u).on_drawn_ground(&ground, t) };
+            let mut pose = if padded { Pose::of(u) } else { Pose::of(u).on_drawn_ground(&ground, t) };
+            pose.pos.y += ride.get(&u.type_id).copied().unwrap_or(0.0);
             let new = visual.is_none();
             let lit = lights_target(sim, u);
             let v = visual.get_or_insert_with(|| Visual {
@@ -1694,6 +1728,64 @@ mod tests {
         let data = ta_data::GameData::load(&vfs);
         std::fs::remove_dir_all(&dir).ok();
         data
+    }
+
+    /// A vehicle whose model hangs below where it stands (the Weasel's wheels) is drawn raised by
+    /// as much, its muzzle's flash, hidden, aside; a walker (its legs set by its script), a
+    /// building and a vehicle standing on its origin are not.
+    #[test]
+    fn a_vehicle_hanging_below_where_it_stands_is_drawn_raised() {
+        let unit = |name: &str, keys: &str| (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nMaxDamage=100;\nBuildTime=100;\nFootprintX=2;\nFootprintZ=2;\n{keys}\n}}\n"));
+        let files = [unit("WHEELS", "TEDClass=TANK;\nBMcode=1;\nMaxVelocity=2;"), unit("LEGS", "TEDClass=KBOT;\nBMcode=1;\nMaxVelocity=2;"), unit("TOWER", "TEDClass=FORT;")];
+        let data = data_of(&files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
+        let types = ta_sim::UnitTypes::compile(&data, &|_| None);
+        let one = ta_formats::model3do::FIXED_ONE;
+        let at = |y: f32| [0, (y * one) as i32, 0];
+        let piece = |name: &str, low: f32, high: f32| ta_formats::model3do::Piece {
+            name: name.into(),
+            vertices: vec![[-(4.0 * one) as i32, (low * one) as i32, 0], at(high), [(4.0 * one) as i32, (low * one) as i32, (3.0 * one) as i32]],
+            primitives: vec![ta_formats::model3do::Primitive { color_index: 0, indices: vec![0, 1, 2], texture: None }],
+            parent: None,
+            offset: [0; 3],
+            selection_primitive: None,
+            children: Vec::new(),
+        };
+        let weasel = ta_formats::model3do::Model3do { pieces: vec![piece("base", -5.5, 10.75), piece("flare", -20.0, -18.0)] };
+        let upright = ta_formats::model3do::Model3do { pieces: vec![piece("base", 0.0, 12.0)] };
+        let ride = |name: &str, m: &ta_formats::model3do::Model3do| ride_height(types.get(types.id(name).unwrap()), &PieceBounds::of(m), &vec![Mat4::IDENTITY; m.pieces.len()], m);
+        assert_eq!(ride("WHEELS", &weasel), Some(5.5), "raised to stand on its wheels, the flash aside");
+        assert_eq!(ride("WHEELS", &upright), None);
+        assert_eq!(ride("LEGS", &weasel), None, "a walker's legs are its script's");
+        assert_eq!(ride("TOWER", &weasel), None, "a building is set in the ground as it is");
+        // (Hidden by its script once built, a piece hangs nowhere.)
+        let hidden = [Mat4::IDENTITY, Mat4::ZERO];
+        let low = ta_formats::model3do::Model3do { pieces: vec![piece("base", 0.0, 12.0), piece("tracks", -6.0, 0.0)] };
+        assert_eq!(ride_height(types.get(types.id("WHEELS").unwrap()), &PieceBounds::of(&low), &hidden, &low), None);
+    }
+
+    /// The vehicles of the install (and of the mod `TA_TEST_MOD=<mod folder>` mounted over it)
+    /// drawn raised, and how far: of TA's own, the Weasel alone (`cargo test --release -p ta_game
+    /// --bin ta-reborn scene::tests::vehicles_drawn_raised -- --ignored --nocapture`).
+    #[test]
+    #[ignore = "reads the install"]
+    fn vehicles_drawn_raised() {
+        let Ok(install) = ta_vfs::install::discover(None) else { return };
+        let module = std::env::var("TA_TEST_MOD").ok().map(|dir| ta_vfs::mods::read_mod(std::path::Path::new(&dir)).unwrap().expect("a mod's folder"));
+        let mounted = ta_vfs::mods::mount(Some(&install.root), ta_vfs::builtin_dir().as_deref(), &module.iter().collect::<Vec<_>>(), &|m| m.manifest.id.clone());
+        let vfs = mounted.vfs;
+        let data = ta_data::GameData::load(&vfs);
+        let types = ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p));
+        let mut raised = Vec::new();
+        for t in &types.types {
+            let Some(m) = vfs.read_opt(&format!("objects3d/{}.3do", t.def.object.to_ascii_lowercase())).and_then(|b| ta_formats::model3do::Model3do::parse(&b).ok()) else { continue };
+            if let Some(lift) = ride_height(t, &PieceBounds::of(&m), &still::standing_pose(t), &m) {
+                println!("{:<10} {lift:.1}", t.name);
+                raised.push(t.name.clone());
+            }
+        }
+        if module.is_none() {
+            assert_eq!(raised, ["CORFAV"], "of TA's own vehicles, the Weasel alone hangs below where it stands");
+        }
     }
 
     /// Quality comparisons restore a snapshot from before the battle. A later hit must not
