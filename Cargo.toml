@@ -22,6 +22,7 @@ ta_fixed = { path = "crates/ta_fixed" }
 ta_ai_api = { path = "crates/ta_ai_api" }
 ta_sim = { path = "crates/ta_sim" }
 ta_ai = { path = "crates/ta_ai" }
+ta_ai_host = { path = "crates/ta_ai_host" }
 ta_render = { path = "crates/ta_render" }
 ta_config = { path = "crates/ta_config" }
 ta_net = { path = "crates/ta_net" }
@@ -80,6 +81,15 @@ md-5 = "0.10"
 sha2 = "0.10"
 # Icons and version information of the Windows executables (build scripts).
 embed-resource = "3.0"
+
+# Computer players made as mods: WebAssembly modules run in a sandbox (wasmtime's long-term support
+# release; 49 and later need a newer Rust). No WASI, no threads, no async: the module sees the
+# battle and nothing else. Cranelift compiles a module; Pulley, its interpreter, runs one where
+# Cranelift cannot (TA_AI_PULLEY=1 tries it).
+wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "component-model", "runtime", "std", "pulley", "parallel-compilation"] }
+# Makes a module a component (tools and tests: a module's build gives a core module and the
+# contract it was built for). The version wasmtime's wasmparser pairs with.
+wit-component = "=0.254.2"
 
 [profile.dev]
 opt-level = 1

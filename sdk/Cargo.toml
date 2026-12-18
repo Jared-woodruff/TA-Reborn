@@ -1,0 +1,31 @@
+# The modders' kit for TA Reborn's computer players: a workspace of its own, its modules built
+# for WebAssembly (`cargo build --release`, wasm32-unknown-unknown: `.cargo/config.toml`), apart
+# from the game's.
+[workspace]
+resolver = "3"
+members = ["ta-reborn-ai"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["TA Reborn contributors"]
+# The kit and its example: under either licence, as its user chooses. The starter kit is the
+# game's own computer player, and so the game's licence (`starter/Cargo.toml`).
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+ta-reborn-ai = { path = "ta-reborn-ai" }
+ta_ai_api = { path = "../crates/ta_ai_api" }
+wit-bindgen = { version = "=0.60.0", default-features = false, features = ["macros", "realloc", "std"] }
+log = "0.4"
+
+# A module as it ships: small and quick, a panic stopping it (the game takes its place).
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "debuginfo"

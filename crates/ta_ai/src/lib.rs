@@ -38,8 +38,11 @@ mod enhance;
 mod info;
 mod map;
 mod mobile;
+/// The computer players over the game's own simulation, and the window they read it through:
+/// public for the game's host of computer players made as mods (`ta_ai_host`), which shows them
+/// the battle through the same window and answers their questions as these are answered.
 #[cfg(feature = "native")]
-mod native;
+pub mod native;
 mod navy;
 mod projects;
 mod shields;

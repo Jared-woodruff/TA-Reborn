@@ -1,0 +1,23 @@
+[package]
+name = "ta_ai_host"
+description = "Computer players made as mods for TA Reborn: WebAssembly modules run in a sandbox, in lockstep"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ta_ai.workspace = true
+ta_ai_api.workspace = true
+ta_sim.workspace = true
+wasmtime.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+# Modules built for the tests are made components as the game's tools make them.
+wit-component.workspace = true
+# The tests' battles: the game's data and maps (a synthetic one, or the installed game's).
+ta_data.workspace = true
+ta_formats.workspace = true
+ta_vfs.workspace = true

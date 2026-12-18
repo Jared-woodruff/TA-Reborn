@@ -1,0 +1,7 @@
+# Computer players are WebAssembly modules: built for wasm32-unknown-unknown by default here,
+# with room on their own stack (8 MiB in the module's memory) for deep searches.
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608"]

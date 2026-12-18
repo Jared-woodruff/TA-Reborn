@@ -27,9 +27,10 @@ const _: () = assert!(ta_ai_api::MAX_STOCKPILE == ta_sim::combat::MAX_STOCKPILE)
 const _: () = assert!(ta_ai_api::ADJACENCY_AFFECTS == ta_sim::unit::ADJACENCY_AFFECTS);
 
 /// A computer player's view of the simulation: the catalogue, and the snapshot's buffers kept from
-/// turn to turn (so a turn's snapshot allocates little).
+/// turn to turn (so a turn's snapshot allocates little). The game's computer players read the
+/// battle through it, and so do those made as mods (`ta_ai_host`): the same battle either way.
 #[derive(Default)]
-pub(crate) struct Window {
+pub struct Window {
     /// The simulation's tables the catalogue was made from (held, so a table put in their place is
     /// never taken for them: a test's types changed, say).
     made_from: Option<(Arc<ta_sim::UnitTypes>, Arc<ta_sim::WeaponTypes>, Arc<ta_data::GameData>)>,
@@ -47,7 +48,7 @@ impl Clone for Window {
 impl Window {
     /// Takes the battle as `sim` has it now, as player `eyes` sees it (none: the whole battle, for
     /// a test's look inside); the catalogue made again if its tables are others.
-    pub(crate) fn take(&mut self, sim: &Sim, eyes: Option<u8>) {
+    pub fn take(&mut self, sim: &Sim, eyes: Option<u8>) {
         let fresh = self.made_from.as_ref().is_some_and(|(t, w, d)| Arc::ptr_eq(t, &sim.types) && Arc::ptr_eq(w, &sim.weapon_types) && Arc::ptr_eq(d, &sim.data));
         if !fresh {
             self.catalogue = Arc::new(catalogue(&sim.types, &sim.weapon_types, &sim.data));
@@ -57,9 +58,20 @@ impl Window {
     }
 
     /// The battle last taken from `sim`, its queries answered by `queries`.
-    pub(crate) fn battle<'s>(&'s self, sim: &'s Sim, queries: &'s dyn Queries) -> Battle<'s> {
+    pub fn battle<'s>(&'s self, sim: &'s Sim, queries: &'s dyn Queries) -> Battle<'s> {
         let lists = Lists { features: &sim.features, start_spots: &sim.start_spots, priority_targets: sim.priority_targets() };
         Battle::new(&self.catalogue, &self.snapshot, lists, queries)
+    }
+
+    /// The catalogue last made (empty before the first [`Window::take`]).
+    pub fn catalogue(&self) -> &Arc<Catalogue> {
+        &self.catalogue
+    }
+
+    /// The snapshot last taken. (The battle's lists, its features, start spots and priority
+    /// targets, are `sim`'s own: [`Window::battle`] borrows them.)
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
     }
 }
 
@@ -69,9 +81,9 @@ impl Window {
 /// own side's ([`SimQueries::ours`]), a mission's rules about those it sees or senses on radar or
 /// sonar ([`SimQueries::sensed`]); about sight, its own side's alone. Asked after anything else, it
 /// answers as for nothing there.
-pub(crate) struct SimQueries<'a> {
-    pub(crate) sim: &'a Sim,
-    pub(crate) eyes: Option<u8>,
+pub struct SimQueries<'a> {
+    pub sim: &'a Sim,
+    pub eyes: Option<u8>,
 }
 
 impl<'a> SimQueries<'a> {
@@ -179,7 +191,7 @@ impl DutyOfficer {
 }
 
 /// A computer player's command as the simulation takes it.
-pub(crate) fn to_sim(c: Command) -> ta_sim::Command {
+pub fn to_sim(c: Command) -> ta_sim::Command {
     match c {
         Command::Order { player, units, order, queue } => ta_sim::Command::Order { player, units, order, queue },
         Command::Produce { player, factory, type_id, count } => ta_sim::Command::Produce { player, factory, type_id, count },
