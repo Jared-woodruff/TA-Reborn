@@ -50,11 +50,11 @@ pub const fn inputs_before_course(simulation_version: u32) -> bool {
     simulation_version < 113
 }
 
-/// Records made by a simulation before 140 lay out a driven unit's input without its second trigger
+/// Records made by a simulation before 141 lay out a driven unit's input without its second trigger
 /// (`ta_sim::DirectInput::alt`) and the height of its sight (`eye`): version 49 did not change when
 /// it took them.
 pub const fn inputs_before_alt(simulation_version: u32) -> bool {
-    simulation_version < 140
+    simulation_version < 141
 }
 
 pub fn simulation_compatible(version: u32, metadata: Option<&RecordMetadata>) -> bool {

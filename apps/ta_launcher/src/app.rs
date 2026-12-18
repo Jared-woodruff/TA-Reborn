@@ -5682,11 +5682,16 @@ name = \"{}\"
         app.skins.shutdown();
         assert!(app.switch_profile(&second.id));
         frame(&ctx, &mut app, RawInput::default());
+        // (The frame began reading the commander's career on a thread of its own, which takes the
+        // profiles' lock file: it is waited for, or it could make that file again in the folder
+        // being deleted below, as it did on a busy test runner.)
+        app.profiles.settle_career();
         assert_eq!(app.config.gameplay.menu_theme, ta_config::MenuTheme::Reborn);
         assert_eq!(app.config.audio.soundtrack, ta_config::Soundtrack::TotalAnnihilation);
         app.skins.shutdown();
         assert!(app.switch_profile(&first.id));
         frame(&ctx, &mut app, RawInput::default());
+        app.profiles.settle_career();
         assert_eq!(app.config.gameplay.menu_theme, ta_config::MenuTheme::Reborn);
         app.skins.shutdown();
         drop((ctx, app));

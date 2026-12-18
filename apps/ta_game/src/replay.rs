@@ -1004,11 +1004,11 @@ mod tests {
         assert_eq!(read(&body(&today), ta_config::SIMULATION_VERSION).ticks, today);
     }
 
-    /// A record of simulations 113 to 139 lays a driven unit's input out without its second trigger
+    /// A record of simulations 113 to 140 lays a driven unit's input out without its second trigger
     /// and the height of its sight: read so, the trigger not held, and written again as it was laid
     /// out. Today's keep them.
     #[test]
-    fn records_before_simulation_140_read_their_driven_units_without_the_second_trigger() {
+    fn records_before_simulation_141_read_their_driven_units_without_the_second_trigger() {
         use serde::ser::SerializeStructVariant;
         let unit = ta_sim::UnitId { slot: 3, generation: 1 };
         let drive = |input| Command::DirectControl { player: 0, unit, input };
@@ -1035,7 +1035,7 @@ mod tests {
         };
         let input = ta_sim::DirectInput { throttle: 50, turn: 0, course: Some(4096), heading: 1000, pitch: -200, fire: true, alt: ta_sim::AltTrigger::Off, eye: None };
         let old = body(&vec![(5u64, vec![Drive(index, unit)]), (6, vec![Drive(index, unit)])]);
-        for simulation in [113, 139] {
+        for simulation in [113, 139, 140] {
             let record = read(&old, simulation);
             assert_eq!(record.ticks, vec![(5, vec![drive(Some(input))]), (6, vec![drive(Some(input))])]);
             assert_eq!(bincode::serialize(&record).unwrap(), old, "written again as it was laid out");

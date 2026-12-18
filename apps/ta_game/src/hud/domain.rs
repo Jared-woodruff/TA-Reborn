@@ -66,11 +66,29 @@ impl Domain {
 
 /// Puts a builder's `options` in the order its modern build menu lists them: land first, then what
 /// goes on both, then the sea's, then aircraft, each group in the order the menu had (TA's: its
-/// pages' and its download entries', `GameData::build_menus`). Nothing else orders a menu: neither
-/// the player nor a mod has a way to.
+/// pages' and its download entries', `GameData::build_menus`), but for an advanced building, which
+/// comes after the one it is the advanced kind of (TA's construction ships have the Adv. Shipyard
+/// before the Shipyard). Nothing else orders a menu: neither the player nor a mod has a way to.
 pub(crate) fn menu_order(types: &UnitTypes, classes: &[MoveClass], options: &mut [usize]) {
     // (A stable sort: each group keeps the menu's order.)
     options.sort_by_key(|&o| Domain::of(types.get(o), classes));
+    let name = |o: usize| types.get(o).def.display_name.trim();
+    let advanced: Vec<usize> = options.iter().copied().filter(|&o| advanced_of(name(o)).is_some()).collect();
+    for o in advanced {
+        let standard = advanced_of(name(o)).and_then(|standard| options.iter().position(|&s| name(s).eq_ignore_ascii_case(standard)));
+        if let (Some(at), Some(after)) = (options.iter().position(|&a| a == o), standard)
+            && at < after
+        {
+            // (Right after it, those between moving up.)
+            options[at..=after].rotate_left(1);
+        }
+    }
+}
+
+/// The name of what a unit named `name` is the advanced kind of ("Adv. Shipyard", "Advanced Radar
+/// Tower"), as the game's data names them; none if its name does not say it is.
+fn advanced_of(name: &str) -> Option<&str> {
+    ["Adv. ", "Advanced "].iter().find_map(|kind| name.get(..kind.len()).filter(|start| start.eq_ignore_ascii_case(kind)).map(|_| name[kind.len()..].trim()))
 }
 
 /// The grounds: `tools/hud/grounds.py` draws them, side by side in the order of [`Domain::ALL`],
@@ -339,6 +357,14 @@ mod tests {
         }
     }
 
+    /// What a name says it is the advanced kind of.
+    #[test]
+    fn advanced_kinds_are_told_by_their_names() {
+        assert_eq!(advanced_of("Adv. Shipyard"), Some("Shipyard"));
+        assert_eq!(advanced_of("ADVANCED Radar Tower"), Some("Radar Tower"));
+        assert_eq!([advanced_of("Shipyard"), advanced_of("Adventurer"), advanced_of("")], [None; 3]);
+    }
+
     /// TA's own menus, ordered: the construction hovercraft's plants with the hovercraft platform
     /// before the shipyard, the construction ship's defences with the light laser tower first, the
     /// advanced K-bot lab's amphibians (the crawling bomb, the Pelican and the decoy Commander)
@@ -359,6 +385,17 @@ mod tests {
         };
         use super::super::Purpose;
         assert_eq!(menu("ARMCH", Some(Purpose::Factories)), ["ARMLAB", "ARMVP", "ARMAP", "ARMHP", "ARMSY"]);
+        assert_eq!(menu("ARMCS", Some(Purpose::Factories)), ["ARMSY", "ARMASY"], "the advanced one after, where TA has it first");
+        assert_eq!(menu("CORCS", Some(Purpose::Factories)), ["CORSY", "CORASY"]);
+        for b in types.types.iter() {
+            let menu = menu(&b.name, None);
+            let name = |o: &String| types.by_name(o).unwrap().def.display_name.clone();
+            for (i, o) in menu.iter().enumerate() {
+                let advanced = name(o);
+                let Some(standard) = advanced_of(&advanced) else { continue };
+                assert!(menu[i..].iter().all(|s| !name(s).eq_ignore_ascii_case(standard)), "{}: {advanced} before {standard}", b.name);
+            }
+        }
         assert_eq!(menu("ARMCS", Some(Purpose::Defence)), ["ARMLLT", "ARMTL", "ARMFRT", "ARMFHLT", "ARMFDRAG"]);
         assert_eq!(menu("ARMCOM", Some(Purpose::Economy)), ["ARMSOLAR", "ARMWIN", "ARMESTOR", "ARMMSTOR", "ARMMEX", "ARMMAKR", "ARMTIDE", "ARMUWES", "ARMUWMS", "ARMUWMEX", "ARMFMKR"], "already land first");
         assert_eq!(

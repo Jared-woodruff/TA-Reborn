@@ -1637,3 +1637,24 @@ fn a_hero_returns_with_its_units_under_a_mods_own_name_plays() {
     }
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// Vermin (Core, 2): of the four Peewees in the north-east corner sent south on patrol, the one
+/// placed with a foot on the cliff behind them walks off it with the rest. It stood there for good,
+/// turning to go and never taking a step.
+#[test]
+fn a_unit_placed_against_a_cliff_walks_off_it() {
+    let Some(Loaded { mut sim, .. }) = load("CC02.ota", "Normal") else {
+        eprintln!("TA install not found; skipping");
+        return;
+    };
+    let mut ais = computer_players(&sim);
+    let corner: Vec<_> = sim.units().filter(|u| sim.unit_type(u).name == "ARMPW" && u.pos.x.to_int() > 2400 && u.pos.z.to_int() < 700).map(|u| (u.id, u.pos)).collect();
+    assert_eq!(corner.len(), 4);
+    for _ in 0..300 {
+        tick(&mut sim, &mut ais, &[]);
+    }
+    for (id, from) in corner {
+        let at = sim.unit(id).unwrap().pos;
+        assert!(at.z - from.z > Fx::from_int(200), "{id:?} from {from:?} at {at:?}");
+    }
+}

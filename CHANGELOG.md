@@ -3,6 +3,47 @@
 ## Unreleased
 
 ### Added
+- Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
+  Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
+  right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
+  D-gun on the right and its laser on the left.
+
+### Changed
+- The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
+  each thing to do beside its key or button, in place of the row of keys across its middle.
+
+### Fixed
+- Build menus list an advanced building after its standard one: the construction ships had the Adv.
+  Shipyard before the Shipyard. The classic interface keeps TA's pages as they are.
+- A unit that starts a mission with a foot on a cliff walks off it. In the Core campaign's second
+  mission, Vermin, one of the Peewees in the north-east corner never moved: every step it tried was
+  refused. A unit stuck where it can't stand is now set on the nearest ground it can, as one stuck
+  in a factory's walls already was.
+- The guns of a unit you drive strike what the crosshair is on. With no enemy under it, a cannon's
+  shell set off straight along the line of sight and dropped far short, worst on the destroyers,
+  cruisers and battleships, and every gun lower than your eye fired low, most of all the short ones
+  such as the Commander's laser and the Warrior's EMG. Shells are now lobbed to land on the spot
+  (looking beyond their range, they go to the end of it), and the other shots meet the crosshair. A
+  scale beside a cannon's crosshair shows how far the gun is raised, full at the end of its range,
+  and red beyond it.
+- A shot that flies out of your sight fades out over half a second, with its glow and its light. It
+  vanished at once at the edge of the fog of war.
+
+## 1.1.5 — 2026-12-18
+
+Far more can be given a key of your own, turning and moving the view among them, and buildings
+can be planned over trees, rocks and wrecks, which the constructor reclaims first. On a Mac, two
+fingers on the trackpad pan the battlefield, and spreading or pinching them zooms. Supreme
+Commander's factions play closer to Forged Alliance: their shots leave the barrels, legs and
+landing gear fold in flight, the Fatboy fires only the guns that face its target and builds standing
+still, units far off are painted as in Forged Alliance, and builders no longer build through hills;
+the launcher offers to UPDATE the factions. Hits throw their sparks on the way the shot was going, a
+big blast's shockwave rolls out as a front of dust, and the speed keys gain a 1.25× step. Mods can
+set the way each piece's shots leave, how far a weapon turns, factories that build only standing
+still and builders that need a clear line to their work. Games saved with 1.1.4 can't be resumed;
+replays recorded with it still play, but may turn out differently.
+
+### Added
 - Far more can be given a key of the player's own (issue #246), in the options' and the launcher's
   CONTROLS. Turning the view, which took holding the right mouse button, and moving it can each go
   on any key or another mouse button, those at its side too, and the view can be turned and zoomed
@@ -49,14 +90,8 @@
   front as `SlavedToBodyArcRange<n>` says. A weapon may spare its own unit its blasts,
   `noselfdamage=1`, let its shots pass through friendly units, `collidefriendly=0`, and be fired
   from the water alone, `firesfromland=0`. TA's units give none of them and play as before.
-- Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
-  Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
-  right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
-  D-gun on the right and its laser on the left.
 
 ### Changed
-- The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
-  each thing to do beside its key or button, in place of the row of keys across its middle.
 - The sea of clouds beyond the map takes a little of the map's own colour: the ground below bounces
   its hue back into the clouds overhead, strongest under the map and fading out past its edges, so
   the backdrop belongs to the world it lies under — ice pools white-blue, lava warm — by day and,
@@ -80,6 +115,14 @@
   aircraft with the Commander.
 - The numeric keypad's digits select the control groups and its Enter opens the chat, as the main
   keys of the same name do.
+- The launcher's pages share one width and margin: Maps, Mods and Skins take the whole width,
+  Play, Benchmark, Profile and About a centred column and Settings a narrower one, where a wide
+  screen had shown empty bands. The Maps page shows the map's picture first and large, with QUICK
+  BATTLE beside SET UP SKIRMISH; a mod without a picture gets a plate with its initials; a list
+  with nothing in it says so on a plate of its own; and the profile's overview reads as a service
+  record, its XP BY SOURCE a lit gauge beside the latest battles. A failed update or install turns
+  its card red and says so first, and the notices stand over the footer, never over a page's last
+  rows.
 
 ### Fixed
 - Supreme Commander's builders no longer build through hills and mountains. Their reach is five
@@ -98,13 +141,6 @@
   on small maps such as The Pass, where the view stops before the units turn into icons, and every
   far model was a little wrong. The import's units say UPDATE: update them to have it. A far model
   whose paint is still being read shows the near model in its place, not a flat colour.
-- The guns of a unit you drive strike what the crosshair is on. With no enemy under it, a cannon's
-  shell set off straight along the line of sight and dropped far short, worst on the destroyers,
-  cruisers and battleships, and every gun lower than your eye fired low, most of all the short ones
-  such as the Commander's laser and the Warrior's EMG. Shells are now lobbed to land on the spot
-  (looking beyond their range, they go to the end of it), and the other shots meet the crosshair. A
-  scale beside a cannon's crosshair shows how far the gun is raised, full at the end of its range,
-  and red beyond it.
 - A unit you drive from the first-person view goes on firing on the move. With an enemy under the
   sight it fired once and then held its fire until it stood still, also the units that fire on the
   move by themselves.
@@ -112,8 +148,6 @@
   as the first of them went down, so Ctrl+R was kept as Ctrl and Ctrl, which the game did not know:
   the action went back to its default. The wait now shows what is held and goes on to the key, and
   takes Ctrl+C, Ctrl+X and Ctrl+V too, which copy, cut and paste elsewhere.
-- A shot that flies out of your sight fades out over half a second, with its glow and its light. It
-  vanished at once at the edge of the fog of war.
 - The green worlds' shrubs no longer stand in the way of units and buildings (issue #240). Their
   files leave out whether they do, and TA takes that for no, as it does with its metal deposits and
   steam vents; TA Reborn took it for yes, and on Wretched Ridges, which has 7,576 of them, there was

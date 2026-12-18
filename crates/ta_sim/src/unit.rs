@@ -390,10 +390,10 @@ struct DirectInputV112 {
     fire: bool,
 }
 
-/// [`DirectInput`] as simulations 113 to 139 laid it out: without its second trigger, nor the height
+/// [`DirectInput`] as simulations 113 to 140 laid it out: without its second trigger, nor the height
 /// of its sight.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct DirectInputV139 {
+struct DirectInputV140 {
     throttle: i8,
     turn: i8,
     course: Option<i32>,
@@ -407,7 +407,7 @@ struct DirectInputV139 {
 pub enum InputLayout {
     /// Before simulation 113: no course, the throttle a whole step.
     BeforeCourse,
-    /// Simulations 113 to 139: no second trigger, nor height of the sight.
+    /// Simulations 113 to 140: no second trigger, nor height of the sight.
     BeforeAlt,
     #[default]
     Today,
@@ -431,14 +431,14 @@ pub fn with_input_layout<R>(layout: InputLayout, f: impl FnOnce() -> R) -> R {
 
 /// `Command::DirectControl`'s input, laid out as [`with_input_layout`] says.
 pub(crate) mod input_layout {
-    use super::{AltTrigger, DirectInput, DirectInputV112, DirectInputV139, INPUT_LAYOUT, InputLayout};
+    use super::{AltTrigger, DirectInput, DirectInputV112, DirectInputV140, INPUT_LAYOUT, InputLayout};
     use serde::{Deserialize, Serialize};
 
     pub fn serialize<S: serde::Serializer>(input: &Option<DirectInput>, serializer: S) -> Result<S::Ok, S::Error> {
         match INPUT_LAYOUT.get() {
             InputLayout::Today => input.serialize(serializer),
             InputLayout::BeforeAlt => input
-                .map(|i| DirectInputV139 { throttle: i.throttle, turn: i.turn, course: i.course, heading: i.heading, pitch: i.pitch, fire: i.fire })
+                .map(|i| DirectInputV140 { throttle: i.throttle, turn: i.turn, course: i.course, heading: i.heading, pitch: i.pitch, fire: i.fire })
                 .serialize(serializer),
             InputLayout::BeforeCourse => input
                 .map(|i| DirectInputV112 { throttle: i.throttle.signum(), turn: i.turn, heading: i.heading, pitch: i.pitch, fire: i.fire })
@@ -450,7 +450,7 @@ pub(crate) mod input_layout {
         match INPUT_LAYOUT.get() {
             InputLayout::Today => Option::deserialize(deserializer),
             InputLayout::BeforeAlt => {
-                let old = Option::<DirectInputV139>::deserialize(deserializer)?;
+                let old = Option::<DirectInputV140>::deserialize(deserializer)?;
                 Ok(old.map(|o| DirectInput { throttle: o.throttle, turn: o.turn, course: o.course, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, eye: None }))
             }
             InputLayout::BeforeCourse => {
