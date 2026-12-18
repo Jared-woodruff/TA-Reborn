@@ -4,29 +4,20 @@
 
 fn emit_build_info() {
     let repo = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
-    // Build again when HEAD moves: a new commit, another branch checked out.
-    let git = repo.join(".git");
-    if git.is_dir() {
-        let head = git.join("HEAD");
-        println!("cargo:rerun-if-changed={}", head.display());
-        if let Some(branch) = std::fs::read_to_string(&head).ok().as_deref().and_then(|h| h.strip_prefix("ref: ")) {
-            let r = git.join(branch.trim());
-            if r.exists() {
-                println!("cargo:rerun-if-changed={}", r.display());
-            }
-        }
-        let packed = git.join("packed-refs");
-        if packed.exists() {
-            println!("cargo:rerun-if-changed={}", packed.display());
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git").args(args).current_dir(&repo).output().ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    // Build again when HEAD moves: a new commit, another branch checked out. (Git says where the
+    // files are that tell: a worktree's own HEAD is not where its branches are, and its `.git` is
+    // a file.)
+    let branch = git(&["symbolic-ref", "--quiet", "HEAD"]);
+    for file in ["HEAD", "packed-refs"].into_iter().chain(branch.as_deref()) {
+        let path = git(&["rev-parse", "--git-path", file]).map(|path| repo.join(path));
+        if let Some(path) = path.filter(|path| path.exists()) {
+            println!("cargo:rerun-if-changed={}", path.display());
         }
     }
-    let commit = std::process::Command::new("git")
-        .args(["rev-parse", "--short=9", "HEAD"])
-        .current_dir(&repo)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
+    let commit = git(&["rev-parse", "--short=9", "HEAD"]).unwrap_or_default();
     println!("cargo:rustc-env=TA_BUILD_COMMIT={commit}");
 }

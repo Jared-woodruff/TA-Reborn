@@ -113,7 +113,7 @@ fn draw_minimalist(ctx: &egui::Context, health: f32, p: &Perspective, game: &Gam
     glass_radar(&painter, radar, p, game, now);
     // (Over the radar, clear of the sight and the unit's picture beside it; else under the hull's
     // bar and the tag that says the unit is driven.)
-    hints(&painter, rect, p, (now - p.hud.entered) as f32, game, now, KeysRoom { above: Some(radar.top() - 12.0 * u), high: bar.bottom() + 60.0 * u, avoid: &sight, across: rect, alpha: 1.0 });
+    hints(&painter, rect, p, (now - p.hud.entered) as f32, game, now, KeysRoom { avoid: &sight, across: rect, alpha: 1.0 });
 }
 
 /// The unit of what is lettered over the picture, outside the sight (the keys, the heading, the
@@ -309,7 +309,6 @@ pub fn draw(p: &Perspective, ctx: &egui::Context, game: &Game, camera: &Camera, 
     });
     // (The keys keep off the sight; else they stand under the top of the window and what is
     // written along it.)
-    let high = heading_end.map_or(f32::MIN, |end| end + pen.s(14.0)).max(tag.map_or(f32::MIN, |t| t.bottom() + pen.s(10.0))).max(window.rect.top() + pen.s(14.0));
     // (Off the target's line too; and from behind the unit, off the unit itself.)
     room.extend(target);
     if p.chase
@@ -317,7 +316,7 @@ pub fn draw(p: &Perspective, ctx: &egui::Context, game: &Game, camera: &Camera, 
     {
         room.extend(sight::unit_box(&view, game, u, at, &mut Vec::new()));
     }
-    let keys = hints(&top, rect, p, since, game, now, KeysRoom { above: None, high, avoid: &room, across: window.rect, alpha: on });
+    let keys = hints(&top, rect, p, since, game, now, KeysRoom { avoid: &room, across: window.rect, alpha: on });
     // (The message keeps off everything else written low in the window.)
     room.extend(chevrons);
     room.extend(tag);
@@ -1936,13 +1935,10 @@ fn boot(painter: &Painter, rect: Rect, p: &Perspective, since: f32, side: &str, 
     painter.text(at, Align2::CENTER_CENTER, shown, font, fade(PHOSPHOR, a));
 }
 
-/// Where the view's keys may stand ([`hints`]): low, ending over `above` (the minimalist view's
-/// radar) or on the glass's lower part, and else from `high` down (under the window's top and
-/// what is written along it), clear of `avoid` (the sight's marks) and inside `across` (the
-/// window), all in points; and how far they have come on (`alpha`: the view's leaving).
+/// Where the view's keys may stand ([`hints`]): at the left of `across` (the window), clear of
+/// `avoid` (the sight's marks), in points; and how far they have come on (`alpha`: the view's
+/// leaving).
 struct KeysRoom<'a> {
-    above: Option<f32>,
-    high: f32,
     avoid: &'a [Rect],
     across: Rect,
     alpha: f32,
@@ -1950,7 +1946,8 @@ struct KeysRoom<'a> {
 
 /// The view's keys, shown for a few seconds once the link's message has gone (it stands where they
 /// do), and again for a while when the player takes control of the unit or lets it go: riding in
-/// one of their own that they may drive, E among them; driving, the keys that drive it.
+/// one of their own that they may drive, the key that takes control among them; driving, the keys
+/// that drive it: a card of them at the left of the picture, each with its key as the player has it.
 /// `TA_PERSPECTIVE_HINTS=0` leaves them out, for captures; a benchmark's ride has none: nothing
 /// there takes them. Low on the glass where they leave the sight's marks clear, else in one row
 /// there, else high in the window (a gun house's slit, a ship's bridge, a Krogoth's cab and an
@@ -1967,101 +1964,110 @@ fn hints(painter: &Painter, rect: Rect, p: &Perspective, since: f32, game: &Game
     // (A pixel of a 1080-line picture.)
     let u = lettering(rect);
     let toggled = p.keys_again.filter(|&at| (0.0..TOGGLED_FOR).contains(&((now - at) as f32)));
-    let a = match toggled {
+    // (How far it has come on, and how far it has yet to go: it comes on a row at a time and goes
+    // all together.)
+    let (coming, going) = match toggled {
         Some(at) => {
             let t = (now - at) as f32;
-            (t / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - (TOGGLED_FOR - 1.5)) / 1.5).clamp(0.0, 1.0))
+            ((t / 0.3).clamp(0.0, 1.0), 1.0 - ((t - (TOGGLED_FOR - 1.5)) / 1.5).clamp(0.0, 1.0))
         }
-        None if (FROM..TO).contains(&since) => ((since - FROM) / 0.5).clamp(0.0, 1.0) * (1.0 - ((since - (TO - 1.5)) / 1.5).clamp(0.0, 1.0)),
+        None if (FROM..TO).contains(&since) => (((since - FROM) / 0.5).clamp(0.0, 1.0), 1.0 - ((since - (TO - 1.5)) / 1.5).clamp(0.0, 1.0)),
         None => return None,
-    } * place.alpha.min(1.0);
-    // (A pad's buttons while it is what the player is using.)
-    let tank = p.driving == ta_config::Driving::Tank;
-    let text = match (p.pad, p.controlling, p.may_control(game)) {
-        (false, true, _) if tank => t("W S DRIVES · A D TURNS · CLICK FIRES · E LETS GO · ESC LEAVES"),
-        (false, true, _) => t("W A S D MOVE · MOUSE AIMS · CLICK FIRES · E LETS GO · ESC LEAVES"),
-        (false, false, true) => t("MOUSE LOOKS ROUND · WHEEL ZOOM · V VIEW · N NIGHT · E TAKES CONTROL · ESC LEAVES"),
-        (false, false, false) => t("MOUSE LOOKS ROUND · WHEEL ZOOM · V VIEW · N NIGHT · ESC LEAVES"),
-        (true, true, _) if tank => t("LEFT STICK DRIVES · RIGHT STICK AIMS · RB FIRES · Y LETS GO · START LEAVES"),
-        (true, true, _) => t("LEFT STICK MOVES · RIGHT STICK AIMS · RB FIRES · Y LETS GO · START LEAVES"),
-        (true, false, true) => t("RIGHT STICK LOOKS ROUND · LT RT ZOOM · X VIEW · LB NIGHT · Y TAKES CONTROL · START LEAVES"),
-        (true, false, false) => t("RIGHT STICK LOOKS ROUND · LT RT ZOOM · X VIEW · LB NIGHT · START LEAVES"),
     };
-    // Each key on a plate of its own ("V VIEW"), in rows centred across the picture; they come up
-    // one after another.
-    let chips: Vec<_> = text.split(" · ").map(|s| painter.layout_no_wrap(s.trim().to_string(), mono(14.0 * u), AMBER)).collect();
-    let (pad, gap, row_gap) = (vec2(11.0, 5.0) * u, 8.0 * u, 7.0 * u);
-    let wide = |i: usize| chips[i].size().x + 2.0 * pad.x;
-    let h = chips.first().map_or(16.0 * u, |g| g.size().y) + 2.0 * pad.y;
-    // In rows no wider than `room`, as many as it takes, as evenly filled as they can be (no word
-    // left on its own).
-    let lay = |room: f32| {
-        let total: f32 = (0..chips.len()).map(|i| wide(i) + gap).sum::<f32>() - gap;
-        let target = (total / (total / room).ceil().max(1.0)).min(room);
-        let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
-        let mut used = 0.0;
-        for i in 0..chips.len() {
-            let w = wide(i);
-            if used > 0.0 && (used + gap + w > room || used + gap + w / 2.0 > target) {
-                rows.push(Vec::new());
-                used = 0.0;
-            }
-            used += if used > 0.0 { gap } else { 0.0 } + w;
-            if let Some(r) = rows.last_mut() {
-                r.push(i);
-            }
-        }
-        rows
-    };
-    let row_width = |row: &[usize]| row.iter().map(|&i| wide(i)).sum::<f32>() + gap * row.len().saturating_sub(1) as f32;
-    let tall = |rows: &[Vec<usize>]| rows.len() as f32 * (h + row_gap) - row_gap;
-    // Low: ending over `above`, else round two thirds of the way down; in a modelled cockpit over
-    // its sill (where the dashboard stands higher, a ship's bridge's, they lay over its lamps).
-    let sill = p.sill_y.filter(|_| p.model.is_some() && !p.minimalist && p.seat > 0.02 && !p.chase && p.zoom == 0).map(|y| y / painter.ctx().pixels_per_point());
-    let low = |tall: f32| {
-        let y = place.above.map_or(rect.top() + rect.height() * 0.66 - tall / 2.0, |bottom| bottom - tall);
-        match sill {
-            Some(sill) => y.min(sill - 12.0 * u - tall).max(rect.top() + rect.height() * 0.4),
-            None => y,
-        }
-    };
-    // (In rows no wider than the middle of the picture, in proportion to its height; else in one
-    // row across the window.)
-    let compact = lay((rect.height() * 0.53).max(440.0 * u).min(rect.width() * 0.82));
-    let one_row = lay((place.across.width() - 32.0 * u).max(1.0));
-    let block = |rows: &[Vec<usize>], y: f32| {
-        let width = rows.iter().map(|r| row_width(r)).fold(0.0, f32::max);
-        Rect::from_min_size(pos2(rect.center().x - width / 2.0, y), vec2(width, tall(rows)))
-    };
-    let candidates = [(compact.clone(), low(tall(&compact))), (one_row.clone(), low(tall(&one_row))), (compact.clone(), place.high)];
-    let clear = |r: Rect| !place.avoid.iter().any(|a| a.intersects(r));
-    // (Where they stood since they came up, so that they do not jump about as the marks move.)
+    let going = going * place.alpha.min(1.0);
+    let a = coming * going;
+    let rows = controls(&game.keys, p.pad, p.controlling, p.may_control(game), p.driving == ta_config::Driving::Tank, if p.controlling { game.sim.alt_fire(p.unit) } else { None });
+    // A small card at the left of the picture: CONTROLS over each thing to do and its key, the
+    // rows coming up one after another.
+    let (title, label, key) = (mono(15.0 * u), mono(13.0 * u), mono(14.0 * u));
+    // (Laid out uncoloured: each line drawn in its colour faded as the card is.)
+    let laid: Vec<_> = rows.iter().map(|(what, keys)| (painter.layout_no_wrap(what.to_string(), label.clone(), Color32::PLACEHOLDER), painter.layout_no_wrap(keys.clone(), key.clone(), Color32::PLACEHOLDER))).collect();
+    let heading = painter.layout_no_wrap(t("CONTROLS").to_string(), title, Color32::PLACEHOLDER);
+    let (pad, line, between) = (vec2(14.0, 11.0) * u, 21.0 * u, 26.0 * u);
+    let names = laid.iter().map(|(what, _)| what.size().x).fold(0.0, f32::max);
+    let keys = laid.iter().map(|(_, keys)| keys.size().x).fold(0.0, f32::max);
+    let size = vec2((names + between + keys).max(heading.size().x) + 2.0 * pad.x, heading.size().y + 8.0 * u + line * laid.len() as f32 + 2.0 * pad.y);
+    // (Where it stood since it came up: it does not jump about as the marks move. The first place
+    // down the left from a third of the way that is clear of them.)
     let shown_since = toggled.unwrap_or(p.hud.entered + FROM as f64);
-    let choice = match p.hud.keys_at.get() {
-        Some((at, choice)) if at == shown_since => choice,
+    let left = place.across.left().max(rect.left()) + 28.0 * u;
+    let top = match p.hud.keys_at.get() {
+        Some((at, y)) if at == shown_since => y as f32,
         _ => {
-            let choice = candidates.iter().position(|(rows, y)| clear(block(rows, *y))).unwrap_or(0);
-            p.hud.keys_at.set(Some((shown_since, choice)));
-            choice
+            let first = rect.top() + rect.height() * 0.3;
+            let last = rect.bottom() - size.y - 24.0 * u;
+            let clear = |y: f32| !place.avoid.iter().any(|r| r.intersects(Rect::from_min_size(pos2(left, y), size)));
+            let y = (0..12).map(|k| first + (last - first).max(0.0) * k as f32 / 11.0).find(|&y| clear(y)).unwrap_or(first);
+            p.hud.keys_at.set(Some((shown_since, y.max(0.0) as usize)));
+            y
         }
     };
-    let (rows, mut y) = (&candidates[choice].0, candidates[choice].1);
-    let mut room = Rect::NOTHING;
-    for row in rows {
-        let mut x = rect.center().x - row_width(row) / 2.0;
-        for &i in row {
-            let g = &chips[i];
-            let k = (a * 4.0 - i as f32 * 0.25).clamp(0.0, 1.0).min(a);
-            let chip = Rect::from_min_size(pos2(x, y), vec2(wide(i), h));
-            painter.rect_filled(chip, 3.0 * u, Color32::from_black_alpha((175.0 * k) as u8));
-            painter.rect_stroke(chip, 3.0 * u, egui::Stroke::new(u.max(1.0), fade(AMBER, 0.45 * k)), egui::StrokeKind::Inside);
-            painter.galley(chip.min + pad, g.clone(), fade(AMBER, k));
-            room = room.union(chip);
-            x += chip.width() + gap;
-        }
-        y += h + row_gap;
+    let card = Rect::from_min_size(pos2(left, top), size);
+    painter.rect_filled(card, 4.0 * u, Color32::from_black_alpha((185.0 * a) as u8));
+    painter.rect_stroke(card, 4.0 * u, egui::Stroke::new(u.max(1.0), fade(AMBER, 0.5 * a)), egui::StrokeKind::Inside);
+    painter.galley(card.min + pad, heading, fade(AMBER_BRIGHT, a));
+    let mut y = card.top() + pad.y + 8.0 * u + line;
+    for (i, (what, keys)) in laid.into_iter().enumerate() {
+        let k = (coming * 4.0 - i as f32 * 0.2).clamp(0.0, 1.0).min(coming) * going;
+        let mid = y + line * 0.5;
+        painter.galley(pos2(card.left() + pad.x, mid - what.size().y / 2.0), what, fade(PHOSPHOR, 0.85 * k));
+        painter.galley(pos2(card.right() - pad.x - keys.size().x, mid - keys.size().y / 2.0), keys, fade(AMBER_BRIGHT, k));
+        y += line;
     }
-    Some(room)
+    Some(card)
+}
+
+/// The view's controls as its card lists them: what to do and its key or button as the player has
+/// bound it (`keys`; one with none left out), for a pad (`pad`), driving the unit (`controlling`) or
+/// looking out of it (taking it over too, where `may_control`), with a tank's controls (`tank`);
+/// driving, its second trigger's (`alt`).
+fn controls(keys: &crate::keys::Bindings, pad: bool, controlling: bool, may_control: bool, tank: bool, alt: Option<ta_sim::AltFire>) -> Vec<(&'static str, String)> {
+    let key = |action: &str| shown_key(keys, action);
+    // (Several actions' keys on one line: those bound.)
+    let all = |actions: &[&str]| Some(actions.iter().filter_map(|a| key(a)).collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty());
+    let mut rows: Vec<(&'static str, Option<String>)> = Vec::new();
+    if controlling {
+        match (pad, tank) {
+            (false, false) => rows.push((t("MOVE AROUND"), all(&["ride_forward", "ride_left", "ride_back", "ride_right"]))),
+            (false, true) => rows.extend([(t("DRIVE"), all(&["ride_forward", "ride_back"])), (t("TURN"), all(&["ride_left", "ride_right"]))]),
+            (true, false) => rows.push((t("MOVE AROUND"), Some(t("LEFT STICK").into()))),
+            (true, true) => rows.push((t("DRIVE"), Some(t("LEFT STICK").into()))),
+        }
+        rows.push((t("AIM"), Some(if pad { t("RIGHT STICK") } else { t("MOUSE") }.into())));
+        rows.push(match (pad, alt.and(key("ride_alt_fire"))) {
+            (false, Some(second)) => (t("WEAPONS"), key("ride_fire").map(|first| format!("{first} / {second}"))),
+            (false, None) => (if alt.is_some() { t("WEAPONS") } else { t("WEAPON") }, key("ride_fire")),
+            (true, _) if alt.is_some() => (t("WEAPONS"), Some("RB / B".into())),
+            (true, _) => (t("WEAPON"), Some("RB".into())),
+        });
+    } else {
+        rows.push((t("LOOK AROUND"), Some(if pad { t("RIGHT STICK") } else { t("MOUSE") }.into())));
+    }
+    rows.push((t("ZOOM"), Some(if pad { "LT / RT" } else { t("WHEEL") }.into())));
+    rows.push((t("EXTERNAL CAMERA"), if pad { Some("X".into()) } else { key("ride_behind") }));
+    rows.push((t("NIGHT VISION"), if pad { Some("LB".into()) } else { key("ride_night") }));
+    let control = if pad { Some("Y".into()) } else { key("ride_control") };
+    if controlling {
+        rows.push((t("RELEASE CONTROL"), control));
+    } else if may_control {
+        rows.push((t("TAKE CONTROL"), control));
+    }
+    rows.push((t("EXIT VIEW"), Some(if pad { "START" } else { "ESC" }.into())));
+    rows.into_iter().filter_map(|(what, keys)| Some((what, keys?))).collect()
+}
+
+/// An action's key as the controls card shows it, if it has one: a mouse button as LMB, RMB or MMB
+/// (after Ctrl, Alt or Shift held with it), any other key as the settings write it.
+fn shown_key(keys: &crate::keys::Bindings, action: &str) -> Option<String> {
+    let chord = keys.config().chord(action).filter(|_| keys.has(action))?;
+    let button = match chord.key {
+        "MouseLeft" => "LMB",
+        "MouseRight" => "RMB",
+        "MouseMiddle" => "MMB",
+        _ => return Some(ta_ui::i18n::upper(&keys.text(action))),
+    };
+    let written = chord.to_string();
+    Some(format!("{}{button}", ta_ui::i18n::upper(&written[..written.len() - chord.key.len()])))
 }
 
 /// The unit is gone: the picture breaks up into static, and the link is lost; all of it going
@@ -2158,6 +2164,31 @@ fn hash(mut x: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The controls card: each thing to do with its key, the weapons' buttons as the unit has them,
+    /// taking control only where the player may, a pad's buttons for a pad.
+    #[test]
+    fn the_controls_card_lists_each_thing_to_do_with_its_key() {
+        use ta_sim::AltFire::Trigger;
+        let standard = crate::keys::Bindings::from_config(&ta_config::keys::Keys::default());
+        let lines = |rows: Vec<(&str, String)>| rows.into_iter().map(|(what, key)| format!("{what}: {key}")).collect::<Vec<_>>();
+        let card = |keys: &crate::keys::Bindings, pad, controlling, may, tank, alt| lines(controls(keys, pad, controlling, may, tank, alt));
+        assert_eq!(card(&standard, false, true, true, false, Some(Trigger)), ["MOVE AROUND: W A S D", "AIM: MOUSE", "WEAPONS: LMB / RMB", "ZOOM: WHEEL", "EXTERNAL CAMERA: V", "NIGHT VISION: N", "RELEASE CONTROL: E", "EXIT VIEW: ESC"]);
+        assert!(card(&standard, false, true, true, false, None).contains(&"WEAPON: LMB".to_string()));
+        assert_eq!(card(&standard, false, true, true, true, None)[..2], ["DRIVE: W S", "TURN: A D"]);
+        assert_eq!(card(&standard, false, false, true, false, None), ["LOOK AROUND: MOUSE", "ZOOM: WHEEL", "EXTERNAL CAMERA: V", "NIGHT VISION: N", "TAKE CONTROL: E", "EXIT VIEW: ESC"]);
+        assert!(!card(&standard, false, false, false, false, None).iter().any(|row| row.starts_with("TAKE")));
+        assert_eq!(card(&standard, true, true, true, false, Some(Trigger))[..3], ["MOVE AROUND: LEFT STICK", "AIM: RIGHT STICK", "WEAPONS: RB / B"]);
+        // The player's own keys; one they took away, not there.
+        let mut config = ta_config::keys::Keys::default();
+        for (action, key) in [("ride_forward", "Up"), ("ride_alt_fire", "Shift+MouseLeft"), ("ride_behind", "F4"), ("ride_night", "")] {
+            config.set(action, key);
+        }
+        let own = card(&crate::keys::Bindings::from_config(&config), false, true, true, false, Some(Trigger));
+        assert_eq!(own[..3], ["MOVE AROUND: UP A S D", "AIM: MOUSE", "WEAPONS: LMB / SHIFT+LMB"], "{own:?}");
+        assert!(own.contains(&"EXTERNAL CAMERA: F4".to_string()) && !own.iter().any(|row| row.starts_with("NIGHT")), "{own:?}");
+    }
+
 
     #[test]
     fn minimalist_health_and_radar_stay_centered_inside_the_view() {

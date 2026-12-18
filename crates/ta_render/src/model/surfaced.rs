@@ -516,6 +516,12 @@ impl SurfaceTextures {
         self.plain.capacity as u64 * layer_bytes(SIDE, self.compressed) + self.fine_array.capacity as u64 * layer_bytes(FINE_SIDE, self.compressed)
     }
 
+    /// Whether each of `slots` has its paint in the arrays (a model of theirs drawn painted, not
+    /// in its colours on average).
+    pub(super) fn painted(&self, slots: &[u32]) -> bool {
+        slots.iter().all(|&slot| self.entries.get(slot as usize).is_some_and(|e| e.words.is_some()))
+    }
+
     /// Whether every material asked for is in the arrays or given up (none on the way).
     pub fn settled(&self) -> bool {
         self.ready.is_empty() && self.entries.iter().all(|e| !e.asked || e.words.is_some() || e.failed)
@@ -695,6 +701,28 @@ impl ModelLibrary {
         self.far_roles.get(id as usize).copied().unwrap_or(0)
     }
 
+    /// The model drawn for `original` ([`ModelLibrary::detail_for`]'s choice), and the lighter one
+    /// waiting for its paint if any. Supreme Commander's far models have paint of their own, which
+    /// the workers enlarge as they read it (tens of milliseconds a texture): while a lighter
+    /// model's paint is on the way (`painted`, by model), a model whose own paint is in is drawn
+    /// as itself, not in its colours on average, the lighter one's paint asked for. (One not
+    /// painted yet either, as when an army is first seen far off, is drawn as the lighter one:
+    /// only its paint is read.)
+    pub(super) fn drawn_for(&self, original: ModelId, root: glam::Mat4, camera: Option<&crate::camera::Camera>, reborn: bool, was_far: Option<bool>, painted: &[bool]) -> (ModelId, Option<ModelId>) {
+        let chosen = self.detail_for(original, root, camera, reborn, was_far);
+        let is_painted = |id: ModelId| painted.get(id as usize).copied().unwrap_or(false);
+        if chosen != original && self.far_role(chosen) == FAR_IS && !is_painted(chosen) && is_painted(original) {
+            (original, Some(chosen))
+        } else {
+            (chosen, None)
+        }
+    }
+
+    /// Each model with a lighter one for far off, and that lighter one (in no fixed order).
+    pub(super) fn far_pairs(&self) -> impl Iterator<Item = (ModelId, ModelId)> + '_ {
+        self.far.iter().map(|(&near, &far)| (near, far))
+    }
+
     /// The material slots a model with a surface paints with (none for any other).
     pub(super) fn surface_slots(&self, id: ModelId) -> &[u32] {
         self.surfaced.get(&id).map_or(&[], Vec::as_slice)
@@ -792,10 +820,12 @@ mod tests {
         };
         paint.want(a);
         paint.want(b);
+        assert!(!paint.painted(&[a]), "on the way");
         settle(&mut paint);
         assert_eq!(paint.counts(), (2, 1));
         let fine = if compressed { [FINE, 0, 1] } else { [0, 1, 2] };
         assert_eq!((paint.entries[a as usize].words, paint.entries[b as usize].failed), (Some(fine), true));
+        assert_eq!((paint.painted(&[a]), paint.painted(&[a, b]), paint.painted(&[])), (true, false, true), "painted: in the arrays");
         let step = (GROWTH_BYTES / layer_bytes(SIDE, compressed)) as u32;
         assert_eq!(paint.plain.capacity, step, "room for a step of layers");
         assert_eq!(paint.fine_array.capacity, if compressed { (GROWTH_BYTES / layer_bytes(FINE_SIDE, true)) as u32 } else { 0 });
@@ -1060,6 +1090,18 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
         assert_eq!(library.detail_for(near, root, Some(&camera), false, Some(false)), far, "under 42: far off");
         camera.zoom = 50.0 / (2.0 * info.radius.max(info.height * 0.5));
         assert_eq!(library.detail_for(near, root, Some(&camera), false, Some(true)), near, "over 48: as itself");
+        // Its far paint on the way: drawn as itself while its own paint is in, the lighter one
+        // asked for; as the lighter one once that one's paint is in, or when neither's is.
+        camera.zoom = 0.2;
+        let painted = |ids: &[ModelId]| (0..library.models.len() as ModelId).map(|id| ids.contains(&id)).collect::<Vec<_>>();
+        assert_eq!(library.drawn_for(near, root, Some(&camera), false, None, &painted(&[near])), (near, Some(far)), "its far paint on the way");
+        assert_eq!(library.drawn_for(near, root, Some(&camera), false, None, &painted(&[near, far])), (far, None), "its far paint in");
+        assert_eq!(library.drawn_for(near, root, Some(&camera), false, None, &painted(&[])), (far, None), "neither's in");
+        assert_eq!(library.drawn_for(near, root, Some(&camera), false, None, &[]), (far, None), "nothing known");
+        camera.zoom = 40.0;
+        assert_eq!(library.drawn_for(near, root, Some(&camera), false, None, &painted(&[near])), (near, None), "close up");
+        let pairs: Vec<_> = library.far_pairs().collect();
+        assert_eq!(pairs, [(near, far)]);
     }
 
     /// Polygons naming no material: one naming a TA texture painted with it, laid on as TA lays

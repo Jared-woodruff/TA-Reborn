@@ -87,8 +87,12 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// (`noselfdamage`: the bombers caught in their own bombs, the Fatboy in its torpedoes), shots
 /// pass through friends as the blueprints say (`collidefriendly=0`: shells no longer burst on the
 /// unit beside the gun), and the amphibious units' torpedoes wait for the water (`firesfromland=0`:
-/// the Fatboy's fired into the ground beside it on dry land).
-pub const VERSION: u32 = 26;
+/// the Fatboy's fired into the ground beside it on dry land); 27: the far models painted as Forged
+/// Alliance paints them, with their own level's paint at its own size (laid out for its own small
+/// textures: the Triad far off was a dark square on the near paint), files named without a folder
+/// read in the blueprint's own; 28: the builders work only on what they have a clear line to
+/// over the ground (`BuildLineOfSight`: the Commander had built through The Pass's ridge).
+pub const VERSION: u32 = 28;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -287,6 +291,9 @@ struct Read {
     mesh: Mesh,
     paint: [Option<Vec<u8>>; 3],
     far: Option<Mesh>,
+    /// The far level's own paint, as `paint`: none where it has no far mesh, or where it names the
+    /// near colour map (it is painted with the near paint then).
+    far_paint: Option<[Option<Vec<u8>>; 3]>,
     walk: Option<sca::Animation>,
     deaths: Vec<sca::Animation>,
     /// What it plays as it works ([`work::clips`]): those the game has.
@@ -314,6 +321,10 @@ fn read(files: &Files, u: &UnitBlueprint, upgrades: bool) -> std::result::Result
     let far = match u.display.lods.get(1) {
         Some(lod1) => get(&lod1.mesh)?.and_then(|b| scm::parse(&b).ok()),
         None => None,
+    };
+    let far_paint = match u.display.lods.get(1) {
+        Some(lod1) if far.is_some() && lod1.albedo != lod0.albedo => Some([get(&lod1.albedo)?, get(&lod1.specular)?, get(&lod1.normals)?]),
+        _ => None,
     };
     let animation = |path: &str| -> std::result::Result<Option<sca::Animation>, String> { Ok(get(path)?.and_then(|b| sca::parse(&b).ok())) };
     let walk = match &u.display.walk {
@@ -350,7 +361,35 @@ fn read(files: &Files, u: &UnitBlueprint, upgrades: bool) -> std::result::Result
         Some(p) => get(&p)?,
         None => None,
     };
-    Ok(Read { mesh, paint, far, walk, deaths, work, unpacks, states, icon, frame })
+    Ok(Read { mesh, paint, far, far_paint, walk, deaths, work, unpacks, states, icon, frame })
+}
+
+/// A level of detail's paint, its material named `name` and its files
+/// `textures/supcom/<name>_<kind>.dds`, from its colour, specular and normal maps as the game has
+/// them (`sources`) and its `shader`: each texture made the surface's (as large as Forged Alliance
+/// paints it: the near level's 512 to 1024 texels a side, a far level's its own side,
+/// `as_painted`), or a plain one where it has none; the colour map as bright as Forged Alliance
+/// lights it (by its shader); the Seraphim's team colour moved from their albedo's alpha into the
+/// specular map's, glowing as their ramp of light does; the colour map then BC1 (its alpha not
+/// drawn: half the bytes). `Err` where the team colour cannot be moved.
+fn level_paint(name: &str, sources: &[Option<Vec<u8>>; 3], shader: &str, as_painted: bool) -> Result<(Material, Vec<(String, Vec<u8>)>)> {
+    let (texture, plain): (fn(&[u8]) -> Result<Vec<u8>>, fn([u8; 4]) -> Vec<u8>) =
+        if as_painted { (textures::texture_as_painted, textures::plain_as_painted) } else { (textures::texture, textures::plain) };
+    let mut paint: Vec<(String, Vec<u8>)> = Vec::new();
+    for ((kind, stand_in), source) in [("albedo", textures::PLAIN_ALBEDO), ("specteam", textures::PLAIN_SPECULAR), ("normals", textures::PLAIN_NORMALS)].into_iter().zip(sources) {
+        let bytes = match source {
+            Some(b) => texture(b).unwrap_or_else(|_| plain(stand_in)),
+            None => plain(stand_in),
+        };
+        let bytes = if kind == "albedo" && source.is_some() { textures::brightened(&bytes, textures::paint_gain(shader)) } else { bytes };
+        paint.push((format!("textures/supcom/{name}_{kind}.dds"), bytes));
+    }
+    if shader.eq_ignore_ascii_case("seraphim") {
+        paint[1].1 = textures::team_from_alpha(&paint[1].1, &paint[0].1, textures::SERAPHIM_GLOW)?;
+    }
+    let material = Material { name: name.to_string(), albedo: paint[0].0.clone(), specular: paint[1].0.clone(), normals: paint[2].0.clone(), mean: textures::mean(&paint[0].1) };
+    paint[0].1 = textures::opaque(&paint[0].1);
+    Ok((material, paint))
 }
 
 /// One unit's files: its model with its surface and its model for far off, its paint, its build
@@ -377,38 +416,38 @@ fn unit(files: &Files, u: &UnitBlueprint, extra: &units::Extra, extra_weapons: &
     let fitted = footprint.map(|f| UnitBlueprint { footprint: Some(f), ..u.clone() });
     let u = fitted.as_ref().unwrap_or(u);
     let name = u.id.to_ascii_lowercase();
-    // Its paint: each texture made the surface's (as large as Forged Alliance paints it, 512 to
-    // 1024 texels a side), or a plain one where it has none; the colour map as bright as Forged
-    // Alliance lights it (by its shader); the Seraphim's team colour moved from their albedo's
-    // alpha into the specular map's, glowing as their ramp of light does; the colour map then BC1
-    // (its alpha not drawn: half the bytes).
-    let mut paint: Vec<(String, Vec<u8>)> = Vec::new();
-    for ((kind, plain), source) in [("albedo", textures::PLAIN_ALBEDO), ("specteam", textures::PLAIN_SPECULAR), ("normals", textures::PLAIN_NORMALS)].into_iter().zip(&read.paint) {
-        let bytes = match source {
-            Some(b) => textures::texture(b).unwrap_or_else(|_| textures::plain(plain)),
-            None => textures::plain(plain),
-        };
-        let bytes = if kind == "albedo" && source.is_some() { textures::brightened(&bytes, textures::paint_gain(&lod0.shader)) } else { bytes };
-        paint.push((format!("textures/supcom/{name}_{kind}.dds"), bytes));
-    }
-    if lod0.shader.eq_ignore_ascii_case("seraphim") {
-        match textures::team_from_alpha(&paint[1].1, &paint[0].1, textures::SERAPHIM_GLOW) {
-            Ok(both) => paint[1].1 = both,
-            Err(e) => return Ok(Err(format!("{}: {e}", lod0.specular))),
-        }
-    }
-    let material = Material { name: name.clone(), albedo: paint[0].0.clone(), specular: paint[1].0.clone(), normals: paint[2].0.clone(), mean: textures::mean(&paint[0].1) };
-    paint[0].1 = textures::opaque(&paint[0].1);
+    let (material, paint) = match level_paint(&name, &read.paint, &lod0.shader, false) {
+        Ok(made) => made,
+        Err(e) => return Ok(Err(format!("{}: {e}", lod0.specular))),
+    };
     let mut near = match model::convert_leaving_out(mesh, u.display.uniform_scale, material.clone(), &floats) {
         Ok(m) => m,
         Err(why) => return Ok(Err(format!("{}: {why}", lod0.mesh))),
     };
-    // (A far model that cannot be written is left out: the near one draws far off too.)
-    let far = read.far.as_ref().and_then(|far_mesh| model::convert_onto_leaving_out(far_mesh, mesh, &near, u.display.uniform_scale, material, &floats).ok());
+    // Far off, its second level of detail, painted as Forged Alliance paints it: with that level's
+    // own paint (nearly every unit's, laid out for its own small textures: the Triad's on the near
+    // paint was a dark square), or the near paint where it names the near colour map. One without
+    // a colour map of its own, or that cannot be written, is left out: the near model draws far
+    // off too.
+    let far = read.far.as_ref().and_then(|far_mesh| {
+        let (far_material, far_paint) = match &read.far_paint {
+            None => (material.clone(), Vec::new()),
+            Some(sources) if sources[0].is_some() => {
+                let shader = u.display.lods.get(1).map(|l| l.shader.as_str()).filter(|s| !s.is_empty()).unwrap_or(&lod0.shader);
+                level_paint(&format!("{name}_lod1"), sources, shader, true).ok()?
+            }
+            Some(_) => return None,
+        };
+        let model = model::convert_onto_leaving_out(far_mesh, mesh, &near, u.display.uniform_scale, far_material, &floats).ok()?;
+        Some((model, far_paint))
+    });
     for (path, bytes) in &paint {
         put(path, bytes)?;
     }
-    if let Some(far) = far {
+    if let Some((far, far_paint)) = far {
+        for (path, bytes) in &far_paint {
+            put(path, bytes)?;
+        }
         let far_name = format!("{name}_lod1");
         put(&format!("objects3d/{far_name}.3do"), &far.model.to_bytes())?;
         put(&format!("objects3d/{far_name}.surface"), &far.surface.to_bytes())?;
@@ -1035,8 +1074,88 @@ mod tests {
         assert!(glowing * 100 >= marked * 95, "{glowing} of {marked} marked texels glowing");
     }
 
+    /// A far model is painted with its own level's paint, as Forged Alliance paints it: the Triad's
+    /// far mesh, laid out for its own small textures, drawn with the near paint was a dark square.
+    /// Its paint keeps its own size (64, not enlarged to 512), named without a folder as the
+    /// blueprints name it; a far level naming the near colour map is painted with the near paint
+    /// (nothing more written); one with no colour map of its own is left out (the near model draws
+    /// far off too).
+    #[test]
+    fn far_models_are_painted_with_their_own_levels_paint() {
+        use ta_formats::dds;
+        use ta_formats::surface::Surface;
+        let dir = crate::tests::Temp::new("make-far");
+        let mesh = crate::scm::tests::tank();
+        let tank = |lods: &str| blueprint("'MOBILE', 'LAND', 'TECH1', 'BUILTBYTIER1FACTORY'", &format!("Physics = {{ MotionType = 'RULEUMT_Land', MaxSpeed = 3, TurnRate = 90 }}, Display = {{ UniformScale = 0.05, Mesh = {{ LODs = {{ {{ }}, {lods} }} }} }}"));
+        // (One colour all over, 64 texels a side, uncompressed: blue, green and red in the file.)
+        let solid = |rgb: [u8; 3]| {
+            let mut file = dds::header(64, 64, 1, None);
+            file.extend(std::iter::repeat_n([rgb[2], rgb[1], rgb[0], 255], 64 * 64).flatten());
+            file
+        };
+        let (own, shared, none) = (
+            tank("{ AlbedoName = 'uel0201_lod1_albedo.dds', SpecularName = 'UEL0201_lod1_SpecTeam.dds' }"),
+            tank("{ AlbedoName = '/Units/UEL0202/UEL0202_Albedo.dds' }"),
+            tank("{ }"),
+        );
+        let (grey, red, spec) = (solid([100, 100, 100]), solid([200, 30, 20]), solid([0, 64, 0]));
+        let mut entries: Vec<(&str, &[u8], bool)> = vec![
+            ("units/UEL0201/UEL0201_unit.bp", own.as_bytes(), false),
+            ("units/UEL0201/UEL0201_lod1_Albedo.dds", &red, false),
+            ("units/UEL0201/UEL0201_lod1_SpecTeam.dds", &spec, false),
+            ("units/UEL0202/UEL0202_unit.bp", shared.as_bytes(), false),
+            ("units/UEL0203/UEL0203_unit.bp", none.as_bytes(), false),
+        ];
+        let meshes: Vec<(String, String, String)> = ["UEL0201", "UEL0202", "UEL0203"].iter().map(|id| (format!("units/{id}/{id}_lod0.scm"), format!("units/{id}/{id}_lod1.scm"), format!("units/{id}/{id}_albedo.dds"))).collect();
+        for (near, far, albedo) in &meshes {
+            entries.extend([(near.as_str(), mesh.as_slice(), false), (far.as_str(), mesh.as_slice(), false), (albedo.as_str(), grey.as_slice(), false)]);
+        }
+        std::fs::write(dir.0.join("units.scd"), crate::scd::tests::zip(&entries)).unwrap();
+        let files = Files::of(Vec::new(), vec![crate::scd::Scd::open(&dir.0.join("units.scd")).unwrap()]);
+        let units: Vec<UnitBlueprint> = crate::unit::catalogue(&files).unwrap();
+        let run = || {
+            let mut written: std::collections::BTreeMap<String, Vec<u8>> = Default::default();
+            let made = make(&files, &units, None, None, "test", &mut |path, bytes| {
+                written.insert(path.to_string(), bytes.to_vec());
+                Ok(())
+            }, &mut |_, _| true).unwrap();
+            assert_eq!((made.units, made.skipped.len()), (3, 0), "{:?}", made.skipped);
+            written
+        };
+        let written = run();
+        assert!(written == run(), "made again, the same bytes");
+        let surface = |path: &str| Surface::parse(&written[path]).unwrap_or_else(|e| panic!("{path}: {e}"));
+        // Its own: the far model's surface names its own paint, written at its own size, its
+        // colour the far level's (not the near grey); a plain normal map where it has none.
+        assert_eq!(surface("objects3d/uel0201.surface").far, "uel0201_lod1");
+        assert_eq!(surface("objects3d/uel0201.surface").materials[0].albedo, "textures/supcom/uel0201_albedo.dds");
+        let far = surface("objects3d/uel0201_lod1.surface");
+        let names = |m: &ta_formats::surface::Material| [m.albedo.clone(), m.specular.clone(), m.normals.clone()];
+        assert_eq!(names(&far.materials[0]), ["textures/supcom/uel0201_lod1_albedo.dds", "textures/supcom/uel0201_lod1_specteam.dds", "textures/supcom/uel0201_lod1_normals.dds"]);
+        let side = |path: &str| {
+            let h = dds::Header::parse(&written[path]).unwrap();
+            assert_eq!(h.levels_held(&written[path]), h.levels, "{path}: every level");
+            (h.width, h.format)
+        };
+        assert_eq!(side("textures/supcom/uel0201_lod1_albedo.dds"), (64, dds::Format::Dxt1));
+        assert_eq!(side("textures/supcom/uel0201_lod1_specteam.dds"), (64, dds::Format::Dxt5));
+        assert_eq!(side("textures/supcom/uel0201_lod1_normals.dds"), (4, dds::Format::Dxt5), "a stand-in");
+        assert_eq!(side("textures/supcom/uel0201_albedo.dds"), (512, dds::Format::Dxt1), "the near paint as it was");
+        let colour = dds::decode(&written["textures/supcom/uel0201_lod1_albedo.dds"], 0).unwrap().rgba[0];
+        assert!(colour[0].abs_diff(200) <= 8 && colour[1].abs_diff(30) <= 8 && colour[2].abs_diff(20) <= 8, "{colour:?}");
+        let mean = far.materials[0].mean;
+        assert!(mean[0].abs_diff(200) <= 8 && mean[1].abs_diff(30) <= 8 && mean[2].abs_diff(20) <= 8, "drawn in its own colour while its paint is read: {mean:?}");
+        // The near colour map's: the near paint, nothing more.
+        assert_eq!(surface("objects3d/uel0202.surface").far, "uel0202_lod1");
+        assert_eq!(names(&surface("objects3d/uel0202_lod1.surface").materials[0]), names(&surface("objects3d/uel0202.surface").materials[0]));
+        assert!(!written.keys().any(|p| p.contains("uel0202_lod1_")), "{:?}", written.keys().filter(|p| p.contains("uel0202")).collect::<Vec<_>>());
+        // No colour map of its own: no far model.
+        assert!(!written.contains_key("objects3d/uel0203_lod1.3do") && !written.keys().any(|p| p.contains("uel0203_lod1")));
+        assert_eq!(surface("objects3d/uel0203.surface").far, "");
+    }
+
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "82665319602caaa53e078b73d1ae84fc3bf972001fe5e4515fb9fcb47553d32c";
+    const EXPECTED: &str = "bd1a915717d0b36b0e271a405f2e7cf3977f1eb6900b4b18b08416fcb7f3cc65";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

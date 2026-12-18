@@ -364,6 +364,9 @@ pub struct Effects {
     /// between them as it is drawn between those ticks (a missile turning over after its climb
     /// turned in steps of 6°, two frames each).
     flight_dirs: HashMap<u32, (u64, Vec3, Vec3)>,
+    /// How much of each shot in flight the viewer sees (1: in sight), and when that was told: one
+    /// gone into the fog of war fades out ([`shot_shown`]).
+    shots_shown: rustc_hash::FxHashMap<u32, (f32, f32)>,
     glow: SpriteId,
     /// A snowflake: a small soft white mote.
     flake: SpriteId,
@@ -510,6 +513,7 @@ impl Effects {
         self.volley = None;
         self.trail_timer.clear();
         self.flight_dirs.clear();
+        self.shots_shown.clear();
         self.additive.clear();
         self.smoke_sprites.clear();
         self.beams.clear();
@@ -717,6 +721,7 @@ impl Effects {
             weapon_models,
             mods,
             flight_dirs: HashMap::new(),
+            shots_shown: Default::default(),
             glow,
             flake,
             smoke,
@@ -780,6 +785,11 @@ impl Effects {
             firework_due: Default::default(),
             volley: None,
         }
+    }
+
+    /// How much of the shot `id` the viewer sees this frame, 0 to 1 (see `shots_shown`).
+    fn shown(&self, id: u32) -> f32 {
+        self.shots_shown.get(&id).map_or(0.0, |&(shown, _)| shown)
     }
 
     fn rand(&mut self) -> f32 {
@@ -1007,10 +1017,12 @@ impl Effects {
             self.lights.push(ta_render::PointLight::new(l.pos.to_array(), l.color.map(|c| c * fade), l.radius));
         }
         for p in in_flight(sim, alpha) {
-            if self.viewer.is_some_and(|pl| !sim.in_sight(pl, p.pos)) {
+            let shown = self.shown(p.id);
+            if shown <= 0.0 {
                 continue;
             }
             let w = &sim.weapon_types.types[p.weapon];
+            let (heat, lights) = (self.heat.len(), self.lights.len());
             let pos = Vec3::from_array(p.prev_pos.to_f32()).lerp(Vec3::from_array(p.pos.to_f32()), alpha) + self.shift(p.id, now);
             // (The air shimmers over the hottest of them.)
             match w.def.render_type {
@@ -1044,9 +1056,15 @@ impl Effects {
                 RenderType::Flame => ([3.0, 1.4, 0.4], 70.0),
                 RenderType::Shell | RenderType::Point => ([1.6, 1.0, 0.45], 40.0 * shell_size(w).powf(0.7)),
                 RenderType::Model if w.def.smoke_trail => ([2.0, 1.2, 0.5], 50.0),
-                _ => continue,
+                _ => ([0.0; 3], 0.0),
             };
-            self.lights.push(ta_render::PointLight::new(pos.to_array(), color, radius));
+            if radius > 0.0 {
+                self.lights.push(ta_render::PointLight::new(pos.to_array(), color, radius));
+            }
+            if shown < 1.0 {
+                self.heat[heat..].iter_mut().for_each(|h| h.2 *= shown);
+                self.lights[lights..].iter_mut().for_each(|l| l.color = l.color.map(|c| c * shown));
+            }
         }
         // Burning units: their firelight, flickering.
         for &(p, size, k) in &self.unit_fires {
@@ -1718,13 +1736,21 @@ impl Effects {
             self.additive.push(SpriteInstance::new(a.pos.to_array(), frames[i]).scale(a.scale).brightness(a.brightness).cover(0.85));
         }
 
+        // How much of each shot is seen: those gone out of sight fade.
+        let mut shown = rustc_hash::FxHashMap::default();
+        for p in in_flight(sim, alpha) {
+            let seen = self.viewer.is_none_or(|pl| sim.in_sight(pl, p.pos));
+            shown.insert(p.id, (shot_shown(self.shots_shown.get(&p.id).copied(), seen, now), now));
+        }
+        self.shots_shown = shown;
+
         // The lightning bolts in sight, each with how many crowd it (see `BoltLook`): their
         // middles in cells as wide as the crowding reach, each counting those in its cell and the
         // eight round it.
         self.bolts.clear();
         let middles: Vec<(u32, u32, Vec3)> = in_flight(sim, alpha)
             .filter(|p| matches!(sim.weapon_types.types[p.weapon].def.render_type, RenderType::Lightning))
-            .filter(|p| !self.viewer.is_some_and(|pl| !sim.in_sight(pl, p.pos)))
+            .filter(|p| self.shown(p.id) > 0.0)
             .map(|p| (p.id, p.age / 2, (bolt_start(p) + Vec3::from_array(p.pos.to_f32())) * 0.5))
             .collect();
         if !middles.is_empty() {
@@ -1766,10 +1792,13 @@ impl Effects {
             }
             let turning = flight.1;
             let w = &sim.weapon_types.types[p.weapon];
-            // (Out of sight, only a side's own missiles a defence shoots at, and its interceptors.)
-            if self.viewer.is_some_and(|pl| !sim.in_sight(pl, p.pos) && !(crate::game::nuclear::strategic(w) && sim.allied(pl, p.owner_player))) {
+            // (Out of sight, once it has faded, only a side's own missiles a defence shoots at, and
+            // its interceptors.)
+            let shown = if self.viewer.is_some_and(|pl| crate::game::nuclear::strategic(w) && sim.allied(pl, p.owner_player)) { 1.0 } else { self.shown(p.id) };
+            if shown <= 0.0 {
                 continue;
             }
+            let drawn = (self.additive.len(), self.beams.len(), self.model_matrices.len());
             let prev = Vec3::from_array(p.prev_pos.to_f32());
             let cur = Vec3::from_array(p.pos.to_f32());
             // (Drawn from the muzzle drawn at first: `set_off_shots`.)
@@ -1779,7 +1808,9 @@ impl Effects {
             let tint = weapon_color(w, sim);
             let look = &w.def.look;
             // (A mod's trail along its flight, and where it ends should it end in smoke.)
-            self.mod_flight(sim, p, pos, vel * 30.0, now, dt);
+            if shown >= 1.0 {
+                self.mod_flight(sim, p, pos, vel * 30.0, now, dt);
+            }
             match w.def.render_type {
                 RenderType::Laser => {
                     // A bolt: a white-hot core in a glow of its colour (TA's `color2`, the heavy
@@ -1872,7 +1903,10 @@ impl Effects {
                         // puff as often as its `smokedelay` says (TA's 0.1 s: every 0.04 s).
                         let climbing = w.vlaunch && p.age < w.launch_ticks;
                         let smoke = self.missile_flame(p.id, pos + dir * tail, dir, girth, climbing, now, dt);
-                        trails.push((p.id, smoke, mods::smoke_pace(w.def.smoke_delay)));
+                        // (Fading, it smokes less and less.)
+                        if shown >= 1.0 || self.rand() < shown {
+                            trails.push((p.id, smoke, mods::smoke_pace(w.def.smoke_delay)));
+                        }
                     }
                 }
                 RenderType::Flame => {
@@ -1899,6 +1933,12 @@ impl Effects {
                     let tail = (20.0 * size).min(travelled(p, alpha));
                     self.beams.push(BeamInstance::new(pos.to_array(), (pos - dir * tail).to_array(), 4.0 * size, streak, 0.7).tapered(2.0 * size, 1.0));
                 }
+            }
+            if shown < 1.0 {
+                fade_drawn(&mut self.additive[drawn.0..], &mut self.beams[drawn.1..], shown);
+                // (Models are solid: a missile's dwindles.)
+                let dwindled = Mat4::from_translation(pos) * Mat4::from_scale(Vec3::splat(shown)) * Mat4::from_translation(-pos);
+                self.model_matrices[drawn.2..].iter_mut().flatten().for_each(|m| *m = dwindled * *m);
             }
         }
         self.mod_landed(sim, &flying, now);
@@ -2009,6 +2049,24 @@ impl Effects {
     }
 }
 
+/// Seconds a shot that flies out of the viewer's sight takes to fade out.
+const SHOT_FADE: f32 = 0.5;
+
+/// How much of a shot is seen `now`, 0 to 1: all of it in sight (`seen`); out of it, less and less
+/// than when last told (`last`: how much, and when), and nothing of one that was never in sight.
+fn shot_shown(last: Option<(f32, f32)>, seen: bool, now: f32) -> f32 {
+    if seen {
+        return 1.0;
+    }
+    last.map_or(0.0, |(shown, at)| (shown - (now - at).max(0.0) / SHOT_FADE).max(0.0))
+}
+
+/// What a shot drew, as faint as it is seen (`shown`).
+fn fade_drawn(sprites: &mut [SpriteInstance], beams: &mut [BeamInstance], shown: f32) {
+    for s in sprites { s.params[0] *= shown; }
+    for b in beams { b.color[3] *= shown; }
+}
+
 /// Apply at submission, so effects already alive also respond to the preference.
 fn soften_flashes(sprites: &mut [SpriteInstance], beams: &mut [BeamInstance], lights: &mut [ta_render::PointLight]) {
     for s in sprites { s.params[2] *= 0.2; }
@@ -2019,6 +2077,31 @@ fn soften_flashes(sprites: &mut [SpriteInstance], beams: &mut [BeamInstance], li
 #[cfg(test)]
 mod accessibility_tests {
     use super::*;
+
+    /// A shot that flies into the fog fades out over half a second, sooner back in sight is whole
+    /// again, and one never in sight is not shown; the clock stopped, or back in a replay, it
+    /// does not fade.
+    #[test]
+    fn a_shot_fades_out_as_it_leaves_sight() {
+        assert_eq!(shot_shown(None, false, 3.0), 0.0, "never seen");
+        assert_eq!(shot_shown(None, true, 3.0), 1.0);
+        let mut last = (1.0, 3.0);
+        let mut levels = Vec::new();
+        for frame in 1..=40 {
+            let now = 3.0 + frame as f32 / 60.0;
+            last = (shot_shown(Some(last), false, now), now);
+            levels.push(last.0);
+        }
+        assert!(levels.windows(2).all(|w| w[1] < w[0] || w[0] == 0.0), "{levels:?}");
+        assert!((levels[14] - 0.5).abs() < 0.01 && levels[28] > 0.0 && levels[31] == 0.0, "{levels:?}");
+        assert_eq!(shot_shown(Some((0.4, 3.0)), true, 3.1), 1.0, "back in sight");
+        assert_eq!(shot_shown(Some((0.4, 3.0)), false, 3.0), 0.4);
+        assert_eq!(shot_shown(Some((0.4, 3.0)), false, 1.0), 0.4);
+        let mut sprites = [SpriteInstance::new([0.0; 3], SpriteId(1)).alpha(0.8)];
+        let mut beams = [BeamInstance::new([0.0; 3], [1.0; 3], 6.0, [5.0, 2.0, 1.0], 0.6)];
+        fade_drawn(&mut sprites, &mut beams, 0.5);
+        assert_eq!((sprites[0].params[0], beams[0].color[3]), (0.4, 0.3));
+    }
 
     #[test]
     fn reduced_flashes_keep_effect_locations_and_coverage() {

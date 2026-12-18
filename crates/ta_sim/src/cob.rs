@@ -166,6 +166,13 @@ impl PieceAnim {
         !matches!(self.turns[axis], Motion::Idle)
     }
 
+    /// Whether its turn about `axis` is done once its animation next advances.
+    fn turn_ends(&self, axis: usize) -> bool {
+        let mut next = self.clone();
+        next.advance();
+        !next.is_turning(axis)
+    }
+
     pub fn turn_speed(&self, axis: usize) -> Option<i32> {
         match self.turns.get(axis)? {
             Motion::Turn { speed, .. } => Some(*speed),
@@ -370,6 +377,19 @@ impl CobInstance {
 
     pub(crate) fn waiting_for_turn(&self, tag: ThreadTag) -> bool {
         self.threads.iter().any(|thread| !thread.dead && thread.tag == tag && matches!(thread.wait, Wait::Turn(_, _)))
+    }
+
+    /// Whether the turn a thread with `tag` waits for is done this tick (the scripts run after the
+    /// weapons: `Sim::run_scripts`), the thread going on then.
+    pub(crate) fn turn_wait_ends(&self, tag: ThreadTag) -> bool {
+        self.threads.iter().any(|thread| {
+            !thread.dead && thread.tag == tag && matches!(thread.wait, Wait::Turn(piece, axis) if self.pieces.get(piece as usize).is_none_or(|p| p.turn_ends(axis as usize)))
+        })
+    }
+
+    /// Whether a thread with `tag` has finished, its result not taken yet ([`CobInstance::take_result`]).
+    pub(crate) fn has_result(&self, tag: ThreadTag) -> bool {
+        self.finished.iter().any(|(t, _)| *t == tag)
     }
 
     /// Removes and returns the result of the most recent finished thread with `tag`.

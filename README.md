@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="https://img.shields.io/badge/release-1.1.4-d8b456?style=flat-square&labelColor=1f1e1a" alt="Release 1.1.4"></a>
+  <a href="https://github.com/Jared-woodruff/TA-Reborn/releases/latest"><img src="https://img.shields.io/badge/release-1.1.5-d8b456?style=flat-square&labelColor=1f1e1a" alt="Release 1.1.5"></a>
   <img src="https://img.shields.io/badge/windows%20%C2%B7%20macOS%20%C2%B7%20linux-x64%20%C2%B7%20ARM64-9e998a?style=flat-square&labelColor=1f1e1a" alt="Windows, macOS and Linux, x64 and ARM64">
   <img src="https://img.shields.io/badge/built%20in-rust-9e998a?style=flat-square&labelColor=1f1e1a&logo=rust&logoColor=e2deb6" alt="Built in Rust">
   <a href="#credits"><img src="https://img.shields.io/badge/licence-GPL%20v3-e2deb6?style=flat-square&labelColor=1f1e1a" alt="GNU GPL v3 licence"></a>
@@ -249,7 +249,8 @@ climbs back out.
 **Then take the controls.** In one of your own ground units, hovercraft or ships, press **E** and
 it is yours to drive. It goes where you look: W ahead, A and D to either side, S backs away still
 facing what you look at. The mouse aims its guns, which come round to the sight at their own speed,
-and a click fires them. E again hands it back to its orders.
+and a click fires them. The right button fires a unit's other weapon, such as a destroyer's depth
+charges, a Krogoth's Annihilator or a Commander's D-gun. E again hands the unit back to its orders.
 
 <p align="center">
   <img src="docs/media/drive.webp" alt="Taking the controls of a Core Goliath at sunset on a red canyon floor: IN CONTROL on the vision port, the tank rolls on where its driver looks and its heavy cannon fires on the sight, Arm tanks bursting apart ahead under the mesas while the dials, radar and gun panel glow below" width="100%">
@@ -283,7 +284,8 @@ and a click fires them. E again hands it back to its orders.
   where the sight is, with the weapons that would fire there if ordered to, the guns lifting for an
   enemy's range. Its orders wait meanwhile, and a unit in a formation leaves it. Options, Controls has the look's
   sensitivity, an inverted look and tank controls. On a controller the right stick looks and aims,
-  the left drives as gently as it is pushed, Y takes control and lets it go, and RB or A fires.
+  the left drives as gently as it is pushed, Y takes control and lets it go, RB or A fires,
+  and B is the right click.
 - **Yours, an ally's, or anyone's**: ride along with an ally's unit, or any unit in a replay or as a
   spectator. You hear the battle from inside the hull, the glass cracks as it wears, the cabin lamp
   stutters as the hull fails, and a unit lost takes its signal with it.
@@ -369,8 +371,9 @@ over the battle; watching a replay, it becomes a caster's console.
   whole battle, your control groups, factories and allies (SHARE, GIVE), and the battle's events
   with LOOK. An alarm sounds when your Commander is under attack or a nuke is launched, and a larger
   screen shows more rather than the same larger.
-- Rebindable keys, left- or right-button orders, gamepads (the Steam Deck's too), colour-blind
-  colours, interface scaling and reduced motion ([accessibility guide](docs/ACCESSIBILITY.md)).
+- Rebindable keys, with Ctrl, Alt and Shift, and mouse buttons too (those that turn and move the view
+  among them), left- or right-button orders, gamepads (the Steam Deck's too), colour-blind colours,
+  interface scaling and reduced motion ([accessibility guide](docs/ACCESSIBILITY.md)).
 
 </details>
 
@@ -785,7 +788,7 @@ credits name everyone who made the game, read from your install.
 
 > [!NOTE]
 > This page shows the current development build. The latest release is
-> [1.1.4](https://github.com/Jared-woodruff/TA-Reborn/releases/latest); [CHANGELOG.md](CHANGELOG.md)
+> [1.1.5](https://github.com/Jared-woodruff/TA-Reborn/releases/latest); [CHANGELOG.md](CHANGELOG.md)
 > says what each release brought.
 
 Settings, mods, skins and downloads live in `%APPDATA%\TA Reborn` (each commander's own below

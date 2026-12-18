@@ -3,6 +3,56 @@
 ## Unreleased
 
 ### Added
+- Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
+  Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
+  right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
+  D-gun on the right and its laser on the left.
+
+### Changed
+- The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
+  each thing to do beside its key or button, in place of the row of keys across its middle.
+
+### Fixed
+- Build menus list an advanced building after its standard one: the construction ships had the Adv.
+  Shipyard before the Shipyard. The classic interface keeps TA's pages as they are.
+- A unit that starts a mission with a foot on a cliff walks off it. In the Core campaign's second
+  mission, Vermin, one of the Peewees in the north-east corner never moved: every step it tried was
+  refused. A unit stuck where it can't stand is now set on the nearest ground it can, as one stuck
+  in a factory's walls already was.
+- The guns of a unit you drive strike what the crosshair is on. With no enemy under it, a cannon's
+  shell set off straight along the line of sight and dropped far short, worst on the destroyers,
+  cruisers and battleships, and every gun lower than your eye fired low, most of all the short ones
+  such as the Commander's laser and the Warrior's EMG. Shells are now lobbed to land on the spot
+  (looking beyond their range, they go to the end of it), and the other shots meet the crosshair. A
+  scale beside a cannon's crosshair shows how far the gun is raised, full at the end of its range,
+  and red beyond it.
+- A shot that flies out of your sight fades out over half a second, with its glow and its light. It
+  vanished at once at the edge of the fog of war.
+
+## 1.1.5 — 2026-12-18
+
+Far more can be given a key of your own, turning and moving the view among them, and buildings
+can be planned over trees, rocks and wrecks, which the constructor reclaims first. On a Mac, two
+fingers on the trackpad pan the battlefield, and spreading or pinching them zooms. Supreme
+Commander's factions play closer to Forged Alliance: their shots leave the barrels, legs and
+landing gear fold in flight, the Fatboy fires only the guns that face its target and builds standing
+still, units far off are painted as in Forged Alliance, and builders no longer build through hills;
+the launcher offers to UPDATE the factions. Hits throw their sparks on the way the shot was going, a
+big blast's shockwave rolls out as a front of dust, and the speed keys gain a 1.25× step. Mods can
+set the way each piece's shots leave, how far a weapon turns, factories that build only standing
+still and builders that need a clear line to their work. Games saved with 1.1.4 can't be resumed;
+replays recorded with it still play, but may turn out differently.
+
+### Added
+- Far more can be given a key of the player's own (issue #246), in the options' and the launcher's
+  CONTROLS. Turning the view, which took holding the right mouse button, and moving it can each go
+  on any key or another mouse button, those at its side too, and the view can be turned and zoomed
+  by keys alone. The control groups, the camera positions, the radial menu's middle click, photo
+  mode's H and the keys for riding in a unit (taking control, driving, firing, its sight, its
+  views) can be changed as well. An action can be left without a key, and goes back to its default
+  with one click. The keys are listed by kind, and what else uses the same one is said under it.
+  The controls reference, the tips, the tutorial, the cockpit and photo mode name the keys as the
+  player has them.
 - Buildings can be planned over trees, rocks and wrecks (issue #240): the constructor goes there,
   reclaims what is in the way, the nearest first, and then builds. It is ordinary reclaiming, at the
   same pace and for the same metal and energy. While a building is placed, the cells its constructor
@@ -12,7 +62,9 @@
   rock on it. Dragon's teeth and fortification walls are never cleared away unasked: a site with one
   on it is refused, as is one with anything on it that cannot be reclaimed.
 - On a Mac, slide two fingers across the trackpad to pan the battlefield. Spread them to
-  zoom in at the pointer and pinch to zoom out. Command-scroll and the mouse wheel zoom too.
+  zoom in at the pointer and pinch to zoom out. Command-scroll and the mouse wheel zoom too,
+  a wheel with smooth scrolling among them. A Magic Mouse pans as the trackpad does, and zooms
+  with Command.
 - Weapon hits read as pierced from a direction: a hit throws a narrow jet of sparks from where it
   struck on along the way its shot was flying, as if the shot passed through, and its wide shower
   of sparks thins to half, so a burst points the way the shot went rather than spraying like
@@ -61,8 +113,41 @@
   when the aircraft come, and the battle says when they have. Veteran aircraft still on their way
   when a battle ends go back to the reserve, and games saved before this version keep their
   aircraft with the Commander.
+- The numeric keypad's digits select the control groups and its Enter opens the chat, as the main
+  keys of the same name do.
+- The launcher's pages share one width and margin: Maps, Mods and Skins take the whole width,
+  Play, Benchmark, Profile and About a centred column and Settings a narrower one, where a wide
+  screen had shown empty bands. The Maps page shows the map's picture first and large, with QUICK
+  BATTLE beside SET UP SKIRMISH; a mod without a picture gets a plate with its initials; a list
+  with nothing in it says so on a plate of its own; and the profile's overview reads as a service
+  record, its XP BY SOURCE a lit gauge beside the latest battles. A failed update or install turns
+  its card red and says so first, and the notices stand over the footer, never over a page's last
+  rows.
 
 ### Fixed
+- Supreme Commander's builders no longer build through hills and mountains. Their reach is five
+  times TA's, so on TA's maps it went over the ground between them and the site: on The Pass the
+  Commander put up a building on the far side of the ridge from where it stood. They now work only
+  on what they have a clear line to over the ground: with a hill or ridge in the way they walk on,
+  round it if they must, and start once they can see the site. A site they cannot see from
+  anywhere they can get to (on a plateau they cannot climb) is given up, as one out of reach is.
+  It goes for building, repairing, reclaiming and capturing alike, and the engineering stations
+  leave alone what the ground hides from them. TA's builders work as before. The import's units
+  say UPDATE: update them to have it. Mods can give their own builders the rule with
+  `BuildLineOfSight=1` (docs/MODDING.md).
+- Supreme Commander's units far off are painted as Forged Alliance paints them. Its units have a
+  lighter model for far off with paint of its own, laid out for that paint, but TA Reborn painted
+  them with the near model's: the UEF Triad became a dark square once zoomed out, most often seen
+  on small maps such as The Pass, where the view stops before the units turn into icons, and every
+  far model was a little wrong. The import's units say UPDATE: update them to have it. A far model
+  whose paint is still being read shows the near model in its place, not a flat colour.
+- A unit you drive from the first-person view goes on firing on the move. With an enemy under the
+  sight it fired once and then held its fire until it stood still, also the units that fire on the
+  move by themselves.
+- A key can be changed to one with Ctrl, Alt or Shift (issue #246). The wait for the new key ended
+  as the first of them went down, so Ctrl+R was kept as Ctrl and Ctrl, which the game did not know:
+  the action went back to its default. The wait now shows what is held and goes on to the key, and
+  takes Ctrl+C, Ctrl+X and Ctrl+V too, which copy, cut and paste elsewhere.
 - The green worlds' shrubs no longer stand in the way of units and buildings (issue #240). Their
   files leave out whether they do, and TA takes that for no, as it does with its metal deposits and
   steam vents; TA Reborn took it for yes, and on Wretched Ridges, which has 7,576 of them, there was
@@ -110,6 +195,13 @@
   own unit any more and their shots pass through friendly units, as in Forged Alliance: the
   bombers of every faction took the blast of their own bombs, and shells burst on the tank beside
   the gun. The amphibious units fire their torpedoes only in the water.
+- On a Mac, opening or closing the companion screen no longer leaves the battle display black.
+  It keeps to its display when that changes resolution, leaves the menu bar clear while the
+  battle is in a window, and begins its page below a MacBook's camera housing.
+- Long words on small plates and buttons shrink until they fit before they are cut short with "…",
+  in the menus and the launcher alike. The space between their letters kept its width as they
+  shrank, so some were cut though a smaller size would have done, mostly on Linux and macOS, whose
+  lettering is a little wider.
 - The launcher's card for a new version shows the release's summary as words: it began with
   the release's name between asterisks, as its notes mark it bold. Its progress rail runs the
   width of the card, with the cross that cancels the download level with the rail rather than

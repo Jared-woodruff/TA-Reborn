@@ -26,7 +26,7 @@ fn possession_adjusts_elevation_for_a_visible_enemy_under_the_sight() {
     let u = sim.unit(driver).unwrap();
     let from = u.model_pos(sim.unit_type(u)) + FxVec3::new(Fx::ZERO, sim.unit_type(u).model.height / 2, Fx::ZERO);
     let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
-    let input = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: atan2(to.y, to.length_xz()), fire: true };
+    let input = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: atan2(to.y, to.length_xz()), fire: true, alt: crate::AltTrigger::Off, eye: None };
     sim.step(&[Command::DirectControl { player: 0, unit: driver, input: Some(input) }]);
     let state = sim.unit(driver).unwrap().weapons[0];
     assert_eq!(state.target, Some(Target::Unit(enemy)));
@@ -62,7 +62,7 @@ fn possession_tracks_continuous_mouse_aim_without_pausing_or_exceeding_script_sp
     };
     ty.script = Some(Arc::new(CobProgram::new(script, &["gun".into()])));
     let id = sim.spawn_unit(kind, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
-    let idle = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false };
+    let idle = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false, alt: crate::AltTrigger::Off, eye: None };
     for _ in 0..3 { sim.step(&[Command::DirectControl { player: 0, unit: id, input: Some(idle) }]); }
     let mut previous = 0;
     let mut fired = false;
@@ -99,7 +99,7 @@ fn possession_aim_does_not_follow_a_decorative_muzzle_axis() {
     let id = sim.spawn_unit(kind, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
     sim.unit_mut(id).unwrap().cob.as_mut().unwrap().pieces[0].rotation[1] = 4096;
     sim.unit_mut(id).unwrap().cob.as_mut().unwrap().pieces[0].rotation[0] = 16384;
-    let input = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: true };
+    let input = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: true, alt: crate::AltTrigger::Off, eye: None };
     let mut shot = None;
     for _ in 0..5 {
         sim.step(&[Command::DirectControl { player: 0, unit: id, input: Some(input) }]);
@@ -127,7 +127,7 @@ fn possession_waits_for_scripted_aim_and_obeys_a_refusal() {
         };
         Arc::get_mut(&mut sim.types).unwrap().types[kind].script = Some(Arc::new(CobProgram::new(script, &[])));
         let unit = sim.spawn_unit(kind, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
-        let input = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: true };
+        let input = crate::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: true, alt: crate::AltTrigger::Off, eye: None };
         let command = Command::DirectControl { player: 0, unit, input: Some(input) };
         for _ in 0..29 {
             sim.step(&[command.clone()]);
@@ -3995,4 +3995,23 @@ fn placing_without_a_building_frees_its_cells_alone() {
     assert!(sim.unit(old).is_none());
     assert_eq!(sim.placement_error_without(big, at, old), Some(PlacementError::Occupied), "the new one is in the way");
     assert_eq!(sim.placement_error_without(big, at, new), None);
+}
+
+/// A unit standing with a foot on a slope too steep for it (placed so by a mission, at the foot of a
+/// cliff) and sent away walks off it: every step from there was refused, and it stood for good.
+#[test]
+fn a_unit_with_a_foot_on_a_cliff_walks_off_it() {
+    let data = data_of(&[unit("KBOT", "CanMove=1; MaxVelocity=1.8; Acceleration=0.5; TurnRate=3000; TEDClass=KBOT; FootprintX=2; FootprintZ=2; MaxSlope=15;")]);
+    // A cliff along the north, rising from 57 to 224 over four cells.
+    let mut map = flat_map();
+    for z in 0..64 {
+        let h = match z { 0..=15 => 224, 16 => 201, 17 => 164, 18 => 127, 19 => 92, _ => 57 };
+        for x in 0..64 { map.heights[z * 64 + x] = h; }
+    }
+    let mut sim = sim_on_map(data, 1, &map);
+    let kbot = sim.spawn_unit(0, 0, FxVec3::from_ints(503, 57, 334), 0, true).unwrap();
+    sim.step(&[Command::Order { player: 0, units: vec![kbot], order: Order::Move(FxVec3::from_ints(503, 57, 900)), queue: false }]);
+    for _ in 0..300 { sim.step(&[]); }
+    let at = sim.unit(kbot).unwrap().pos;
+    assert!(at.z > Fx::from_int(700), "{at:?}");
 }

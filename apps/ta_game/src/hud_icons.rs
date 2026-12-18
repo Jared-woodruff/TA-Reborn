@@ -150,7 +150,8 @@ pub fn order_button(ui: &mut Ui, glyph: Glyph, active: bool, key: &str, width: f
 }
 
 /// A key as a small keycap centred at `at`: its last key bright, the modifiers before it small
-/// ("ALT F"), within `room` points (the modifiers go first when there is not room for them).
+/// ("ALT F"), within `room` points. They go closer and smaller where they need more ("CTRL R"), and
+/// where that is not enough a "+" stands for them: Ctrl+Alt+R is not R.
 fn keycap(painter: &Painter, at: Pos2, key: &str, lit: bool, room: f32) {
     let mut parts: Vec<String> = key.split('+').map(|p| p.trim().to_uppercase()).filter(|p| !p.is_empty()).collect();
     let Some(last) = parts.pop() else { return };
@@ -163,18 +164,25 @@ fn keycap(painter: &Painter, at: Pos2, key: &str, lit: bool, room: f32) {
     let bright = if lit { retinted(Color32::from_rgb(255, 238, 180), AMBER_BRIGHT, p.accent_bright) } else { retinted(Color32::from_rgb(222, 214, 188), CREAM, p.button_text) };
     // (The modifier in a size and tone to read at a glance: Alt+F is not F.)
     let dim = if lit { retinted(Color32::from_rgb(226, 200, 128), AMBER, p.accent) } else { retinted(Color32::from_rgb(192, 184, 160), CREAM, p.button_text) };
-    let main = painter.layout_no_wrap(last, strong(9.5), bright);
-    let mods = (!parts.is_empty()).then(|| painter.layout_no_wrap(parts.join(" "), strong(7.5), dim));
-    let gap = 2.0;
-    let width = |m: Option<&std::sync::Arc<egui::Galley>>| main.size().x + m.map_or(0.0, |m| m.size().x + gap) + 6.0;
-    let mods = mods.filter(|m| width(Some(m)) <= room);
-    let w = width(mods.as_ref()).max(14.0);
+    // The modifiers' lettering and the key's, the gap between them and the room at the two ends, the
+    // largest first.
+    const CAPS: [[f32; 4]; 3] = [[7.5, 9.5, 2.0, 6.0], [6.75, 9.5, 1.5, 4.0], [6.0, 9.0, 1.0, 3.0]];
+    let laid_out = |mods: &str, [small, large, gap, ends]: [f32; 4]| {
+        let main = painter.layout_no_wrap(last.clone(), strong(large), bright);
+        let mods = (!mods.is_empty()).then(|| painter.layout_no_wrap(mods.to_string(), strong(small), dim));
+        let lettering = main.size().x + mods.as_ref().map_or(0.0, |m| m.size().x + gap);
+        (main, mods, gap, lettering, lettering + ends)
+    };
+    let written = parts.join(" ");
+    let (main, mods, gap, lettering, width) =
+        CAPS.into_iter().map(|sizes| laid_out(&written, sizes)).find(|(.., width)| *width <= room).unwrap_or_else(|| laid_out(if written.is_empty() { "" } else { "+" }, CAPS[0]));
+    let w = width.max(14.0);
     let cap = Rect::from_center_size(at, vec2(w, 11.0));
     // A dark recess with a lighter lip below, as a key sunk into the plate.
     painter.rect_filled(cap.translate(vec2(0.0, 1.0)), 2.5, Color32::from_white_alpha(14));
     painter.rect_filled(cap, 2.5, if lit { retinted(Color32::from_rgb(52, 42, 18), AMBER_DEEP, p.accent_deep) } else { Color32::from_black_alpha(150) });
     painter.rect_stroke(cap, 2.5, egui::Stroke::new(1.0, Color32::from_black_alpha(200)), egui::StrokeKind::Inside);
-    let mut x = cap.left() + (w - (width(mods.as_ref()) - 6.0)) / 2.0;
+    let mut x = cap.left() + (w - lettering) / 2.0;
     if let Some(m) = mods {
         let (mw, mh) = (m.size().x, m.size().y);
         painter.galley(pos2(x, cap.center().y - mh / 2.0 + 0.5), m, dim);
@@ -338,6 +346,44 @@ mod tests {
         })
         .drop_without_applying_deltas();
         set_battle_palette(Palette::REBORN);
+    }
+
+    /// An order's key is never shown as another: without room for its modifiers they are smaller,
+    /// and at the last a "+" (Attack on Ctrl+R read "R", which is Repair's).
+    #[test]
+    fn a_keycap_keeps_its_modifiers() {
+        let ctx = Context::default();
+        crate::theme::install_compact(&ctx);
+        // (What it says, and how wide its cap is.)
+        let drawn = |key: &str, room: f32| {
+            let mut out = ctx.run_ui(Default::default(), |ui| keycap(ui.painter(), pos2(100.0, 100.0), key, false, room));
+            out.textures_delta.clear();
+            let mut said = Vec::new();
+            let mut wide = 0.0_f32;
+            for clipped in &out.shapes {
+                match &clipped.shape {
+                    egui::Shape::Text(text) => said.push(text.galley.text().to_string()),
+                    egui::Shape::Rect(cap) => wide = wide.max(cap.rect.width()),
+                    _ => {}
+                }
+            }
+            (said.join(" "), wide)
+        };
+        // (The least room a tile of the order grid has: six to a row 200 points wide.)
+        let least = ((200.0 - 5.0 * 4.0) / 6.0_f32).floor() - 3.0;
+        for room in [least, 36.0, 60.0] {
+            assert_eq!(drawn("R", room).0, "R");
+            for key in ["Alt+F", "Ctrl+R", "Shift+F12", "Ctrl+Alt+Shift+R"] {
+                let (said, wide) = drawn(key, room);
+                let (mods, last) = said.rsplit_once(' ').unwrap_or_else(|| panic!("{key} reads {said:?} in {room} points"));
+                assert!(key.to_uppercase().ends_with(last) && (mods == "+" || key.to_uppercase().replace('+', " ").starts_with(mods)), "{key} reads {said:?}");
+                assert!(wide <= room + 3.0, "{key} in {room} points: {wide}");
+            }
+        }
+        assert_eq!(drawn("Ctrl+R", 36.0).0, "CTRL R");
+        assert_eq!(drawn("Ctrl+Alt+Shift+R", 36.0).0, "+ R");
+        // (A key of many letters has no cap: the tile's hint names it.)
+        assert_eq!(drawn("PageUp", 60.0).0, "");
     }
 
     #[test]

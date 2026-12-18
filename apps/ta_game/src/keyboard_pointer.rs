@@ -15,7 +15,6 @@ pub const RESERVED: &[KeyCode] = &[
     KeyCode::ArrowLeft,
     KeyCode::ArrowRight,
     KeyCode::Enter,
-    KeyCode::NumpadEnter,
     KeyCode::End,
     KeyCode::Home,
     KeyCode::PageUp,
@@ -63,7 +62,7 @@ impl KeyboardPointer {
         (frame.left, frame.right) = self.taps(if active {
             // A traversal first jumps the camera; do not click the old location in that frame.
             let traversing = input.pressed(KeyCode::Tab) || input.pressed(KeyCode::Backspace);
-            let select = !traversing && (input.pressed(KeyCode::Enter) || input.pressed(KeyCode::NumpadEnter));
+            let select = !traversing && input.pressed(KeyCode::Enter);
             let order_key = !traversing && input.pressed(KeyCode::End);
             [select || order_key && order == ta_config::OrderButton::Left, order_key && order == ta_config::OrderButton::Right]
         } else {
@@ -182,7 +181,8 @@ fn cycle<T: Copy + Ord>(sorted: &[T], last: Option<T>, reverse: bool) -> Option<
 }
 
 pub fn hint(ctx: &egui::Context, view: egui::Rect, keys: &ta_config::Keys) {
-    let text = ta_ui::i18n::tf("Keyboard pointer · {key}: off", &[("key", &keys.get("keyboard_pointer"))]);
+    use ta_ui::i18n::n;
+    let line = |words| crate::keys::parts(words, keys).join(" · ");
     let width = view.width().min(350.0).max(160.0) - 20.0;
     // The HUD's free view excludes both the modern command deck and the classic bottom
     // bar. Keep the persistent hint below the transient notices at the top of the battle.
@@ -191,9 +191,8 @@ pub fn hint(ctx: &egui::Context, view: egui::Rect, keys: &ta_config::Keys) {
         |ui| {
             egui::Frame::new().fill(egui::Color32::from_black_alpha(225)).inner_margin(8.0).show(ui, |ui| {
                 ui.set_max_width(width);
-                ui.add(egui::Label::new(egui::RichText::new(text).color(egui::Color32::WHITE)).wrap());
-                let help = ta_ui::i18n::tf("Arrows: pointer · Enter: select · End: order · {help}: help", &[("help", &keys.get("help"))]);
-                ui.add(egui::Label::new(help).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(line(n("Keyboard pointer · {keyboard_pointer}: off"))).color(egui::Color32::WHITE)).wrap());
+                ui.add(egui::Label::new(line(n("Arrows: pointer · Enter: select · End: order · {help}: help"))).wrap());
             });
         },
     );

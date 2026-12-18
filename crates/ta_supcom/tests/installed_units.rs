@@ -307,12 +307,22 @@ fn the_mod_is_made_the_same_twice() {
     let palette = ta_palette();
     // (Its sounds too, from the copy's own banks.)
     let sounds = ta_vfs::install::find_dir_ci(&game.root, "sounds");
-    let run = || {
+    // (And the paint each surface names, the far models' their own: by surface.)
+    let mut named: Vec<(String, String)> = Vec::new();
+    let mut run = || {
         let mut out: Vec<(String, usize, u64)> = Vec::new();
         let made = make::make(&files, &units, palette.as_ref(), sounds.as_deref(), "test", &mut |path, bytes| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             bytes.hash(&mut h);
             out.push((path.to_string(), bytes.len(), h.finish()));
+            if path.ends_with(".surface") {
+                let surface = ta_formats::surface::Surface::parse(bytes).unwrap();
+                for m in &surface.materials {
+                    for texture in [&m.albedo, &m.specular, &m.normals] {
+                        named.push((path.to_string(), texture.clone()));
+                    }
+                }
+            }
             Ok(())
         }, &mut |_, _| true)
         .unwrap();
@@ -334,6 +344,15 @@ fn the_mod_is_made_the_same_twice() {
     for path in ["gamedata/sidedata_supcom.tdf", "download/supcom_uef.tdf", "features/corpses/supcom_cybran.tdf", "weapons/supcom_seraphim.tdf", "mod.toml"] {
         assert!(first.iter().any(|(p, ..)| p == path), "{path}");
     }
+    // Every texture a surface names is made, and nearly every far model has paint of its own (as
+    // Forged Alliance's far levels have: on the near paint, the Triad's was a dark square).
+    let written: std::collections::BTreeSet<&str> = first.iter().map(|(p, ..)| p.as_str()).collect();
+    let missing: Vec<_> = named.iter().filter(|(_, t)| !written.contains(t.as_str())).collect();
+    assert!(missing.is_empty(), "textures named and not made: {:?}", &missing[..missing.len().min(8)]);
+    let far: std::collections::BTreeSet<&str> = named.iter().filter(|(s, _)| s.ends_with("_lod1.surface")).map(|(s, _)| s.as_str()).collect();
+    let own = far.iter().filter(|s| named.iter().any(|(n, t)| n == *s && t.contains("_lod1_"))).count();
+    eprintln!("{} far models, {own} with paint of their own", far.len());
+    assert!(own * 10 >= far.len() * 9, "{own} of {} far models with paint of their own", far.len());
     // (The four sides' emblems in the classic interface, made in TA's palette where TA is found.)
     if palette.is_some() {
         assert!(first.iter().any(|(p, ..)| *p == ta_supcom::factions::emblem::path()), "the emblems");

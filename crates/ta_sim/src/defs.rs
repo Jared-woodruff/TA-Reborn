@@ -310,6 +310,9 @@ pub struct UnitType {
     /// its unit waits on it while it goes, and one that walks or drives builds nothing on the sea
     /// bed (`sim/mobile_factory.rs`).
     pub build_standing: bool,
+    /// A builder whose nano-lathe works only on what it has a clear line to over the ground
+    /// (`BuildLineOfSight=1`, Supreme Commander's): `Sim::build_line_clear`.
+    pub build_line_of_sight: bool,
     /// Its speed's share on land and in the water (`LandSpeedMultiplier`, `WaterSpeedMultiplier`;
     /// one, its whole speed, where none is given): `Sim::top_speed`.
     pub land_speed: Fx,
@@ -997,6 +1000,7 @@ impl UnitTypes {
                 build_piece,
                 launch_directions,
                 build_standing: mobile_factory && u.build_standing,
+                build_line_of_sight: u.build_line_of_sight,
                 land_speed: u.land_speed.map_or(Fx::ONE, speed_share),
                 water_speed: u.water_speed.map_or(Fx::ONE, speed_share),
                 big_walker,

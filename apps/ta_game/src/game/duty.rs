@@ -116,11 +116,10 @@ impl Game {
         if duty.eligible == 0 {
             return None;
         }
-        let key = self.keys.text("duty");
         let (label, tip) = match duty.shared {
-            Some(d) => (t(label(d)).to_string(), format!("{}\n{}", tf("{duty} duty ({key})", &[("duty", &t(label(d))), ("key", &key)]), t(blurb(d)))),
-            None if duty.on_duty > 0 => (t("DUTIES").to_string(), tf("Duties ({key}): the selected constructors are on different duties", &[("key", &key)])),
-            None => (t("DUTY").to_string(), tf("Duty ({key}): send the constructors to work by themselves: the economy, repairs, reclaiming or defence. Any order you give takes them off duty.", &[("key", &key)])),
+            Some(d) => (t(label(d)).to_string(), format!("{}\n{}", self.keys.tip_with(n("{duty} duty ({key})"), "duty", &[("duty", &t(label(d)))]), t(blurb(d)))),
+            None if duty.on_duty > 0 => (t("DUTIES").to_string(), self.keys.tip(n("Duties ({key}): the selected constructors are on different duties"), "duty")),
+            None => (t("DUTY").to_string(), self.keys.tip(n("Duty ({key}): send the constructors to work by themselves: the economy, repairs, reclaiming or defence. Any order you give takes them off duty."), "duty")),
         };
         Some(Control { label, tip, lit: duty.on_duty > 0 })
     }
@@ -341,7 +340,7 @@ mod tests {
         assert!(commanded(&Command::SetStates { player: 0, units: vec![a], fire: Some(0), movement: None }).is_empty());
         assert!(commanded(&Command::SetActive { player: 0, units: vec![a], on: false }).is_empty());
         assert!(commanded(&Command::Resign { player: 0 }).is_empty());
-        let drive = ta_sim::DirectInput { throttle: 100, turn: 0, course: None, heading: 0, pitch: 0, fire: false };
+        let drive = ta_sim::DirectInput { throttle: 100, turn: 0, course: None, heading: 0, pitch: 0, fire: false, alt: ta_sim::AltTrigger::Off, eye: None };
         assert!(commanded(&Command::DirectControl { player: 0, unit: a, input: Some(drive) }).is_empty(), "driven, its duty waits");
     }
 

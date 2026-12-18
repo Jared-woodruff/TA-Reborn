@@ -156,14 +156,17 @@ impl Editor {
         self.problems = problems;
     }
 
-    /// The keys and the mouse's buttons, all of them.
-    pub(super) fn help_page(&mut self, ctx: &egui::Context, room: ERect) {
+    /// The keys and the mouse's buttons, all of them: the view's as the player has them (it moves as
+    /// a battle's does), the editor's own.
+    pub(super) fn help_page(&mut self, ctx: &egui::Context, room: ERect, bindings: &ta_config::Keys) {
         let page = Panel::new("KEYS AND MOUSE").subtitle("EVERYTHING THE EDITOR ANSWERS TO").width(680.0).exit(Exit::Close);
+        const SCROLL: &str = "{scroll_up}/{scroll_left}/{scroll_down}/{scroll_right}";
+        let scroll = if crate::keys::any_changed(SCROLL, bindings) { SCROLL } else { n("Arrows") };
         let groups: [(&str, &[(&str, &str)]); 4] = [
             (n("THE VIEW"), &[
-                (n("Right-drag"), n("Turn the view round")),
-                (n("Middle-drag"), n("Move the view")),
-                (n("Arrows"), n("Move the view")),
+                ("{turn_view}", n("Turn the view round")),
+                ("{drag_view}", n("Move the view")),
+                (scroll, n("Move the view")),
                 (n("Wheel"), n("Zoom in and out")),
                 ("Home", n("The whole map in view")),
                 ("G", n("The tiles' grid")),
@@ -198,9 +201,10 @@ impl Editor {
                 for (k, (title, keys)) in groups.iter().enumerate() {
                     let ui = &mut cols[k % 2];
                     panel::section(ui, title);
-                    for (key, what) in keys.iter() {
+                    for (key, what) in keys.iter().filter(|(key, _)| crate::keys::any_bound(key, bindings)) {
                         ui.horizontal(|ui| {
-                            let cap = w::galley(ui, RichText::new(t(key)).font(strong(11.5)));
+                            let key = crate::keys::fill(key, bindings, ta_config::OrderButton::Right);
+                            let cap = w::galley(ui, RichText::new(key).font(strong(11.5)));
                             let (rect, _) = ui.allocate_exact_size(vec2(cap.size().x.max(18.0) + 12.0, 20.0), Sense::hover());
                             ui.painter().rect(rect, CornerRadius::same(2), INSET, Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
                             ui.painter().galley(rect.center() - cap.size() / 2.0, cap, TEXT_BRIGHT);

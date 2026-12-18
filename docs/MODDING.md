@@ -1020,6 +1020,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
 | `MobileFactory`, `BuildPiece`, `BuildStanding` | A unit | [Logistics](#logistics) |
 | `LandSpeedMultiplier`, `WaterSpeedMultiplier` | A unit | [Units, weapons and features](#units-weapons-and-features) |
+| `BuildLineOfSight` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
 | `FiringArc<n>`, `SlavedToBody<n>`, `SlavedToBodyArcRange<n>` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `noselfdamage`, `collidefriendly`, `firesfromland` | A weapon | [Units, weapons and features](#units-weapons-and-features) |
@@ -1051,6 +1052,19 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   players too, and keeps its ground until it is. A feature that leaves another in the way when
   reclaimed (`featurereclamate`) is cleared with what it leaves, up to eight of them one after
   another; one that turns into itself again never clears, and bars the site.
+- **A builder's line to its work.** `BuildLineOfSight=1` makes a builder work only on what it has
+  a clear line to over the ground: from its eye (about its size over where it stands) to a unit's
+  height over the middle of what it works on, or over the point of it nearest the builder. Hills
+  and ridges are in the way; water, units, buildings and trees are not. Within its reach
+  (`BuildDistance`) with the ground in the way, it goes on for its work, round a ridge if it must,
+  and starts as soon as it has it in sight; where its way ends with the ground still in the way,
+  the order is given up as one out of reach is. It goes for building, helping to build, repairing,
+  reclaiming, resurrecting and capturing alike. One that finds its own work round itself
+  (`DefaultMissionType=AssistPatrol` or `RepairPatrol`: an engineering station) or cannot move
+  leaves such work alone, one on patrol passes it by, and one that flies looks down on its work:
+  the key changes nothing for it. The Supreme Commander factions' builders have it: their reach, five times TA's, went over the
+  hills of TA's maps (their Commander built through The Pass's ridge). Without it, a builder works
+  on anything within its reach, as TA's do.
 - **Speed by where it is.** `LandSpeedMultiplier=` and `WaterSpeedMultiplier=` (shares of its
   `MaxVelocity`; none given, 1: its whole) set a unit's top speed on land and in the water: in the
   water where there is water under it and its waterline is at or under the surface (a walker or a
@@ -1484,7 +1498,8 @@ Supreme Commander's units are painted so. The format is in [FORMATS.md](FORMATS.
 - A surface may name a lighter model drawn in its place far off (`far`), of the same pieces in the
   same order (the mod check says when it has not): under 48 pixels across on the screen, though a
   model drawn as itself a moment before stays so down to 42 (no swapping back and forth as the
-  camera shakes or a walker bobs).
+  camera shakes or a walker bobs). Its own surface names its paint, which may be smaller than the
+  near model's: while that is being read, the near model is drawn in its place.
 - Models with surfaces take no skins, liveries or Reborn's plates and bolts: their paint is their
   own, in either art style. Enhanced Classic lights it as Supreme Commander does (the specular
   map's green a broad, cool sheen); Reborn finishes it as it finishes TA's paint (greys without

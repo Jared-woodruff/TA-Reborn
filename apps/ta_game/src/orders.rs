@@ -3,7 +3,7 @@
 //! orders (the plate, the radial menu), so that they never differ.
 
 use ta_sim::UnitId;
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{n, t, tf};
 
 use crate::game::{CommandMode, Game};
 use crate::hud_icons::Glyph;
@@ -44,17 +44,20 @@ pub struct Def {
 impl Def {
     /// Its key as the player has it bound.
     pub fn key(&self, game: &Game) -> String {
-        game.keys.text(self.action).to_string()
+        game.keys.text_or(self.action, "")
     }
 
     /// Its name, key and what it does, for the pointer.
     pub fn tip(&self, game: &Game) -> String {
-        let key = self.key(game);
+        let named = |name: &str| game.keys.with_key(name, self.action);
         match self.kind {
-            Kind::Stop => format!("{} ({key})", t("Stop")),
-            Kind::Mode(mode) => format!("{} ({key}): {}", t(mode.label_for(game)), t(mode.hint_for(game))),
-            Kind::Perspective(_) => format!("{} ({key}): {}", t("Perspective"), t("See through its eyes as it goes on with its orders. In your own ground units, hovercraft and ships, E takes the controls. Escape leaves.")),
-            Kind::Upgrade => upgrade_tip(game, &key),
+            Kind::Stop => named(t("Stop")),
+            Kind::Mode(mode) => format!("{}: {}", named(t(mode.label_for(game))), t(mode.hint_for(game))),
+            Kind::Perspective(_) => {
+                let what = n("See through its eyes as it goes on with its orders. In your own ground units, hovercraft and ships, {ride_control} takes the controls. Escape leaves.");
+                format!("{}: {}", named(t("Perspective")), crate::keys::fill(what, game.keys.config(), game.order_button))
+            }
+            Kind::Upgrade => upgrade_tip(game),
         }
     }
 }
@@ -103,14 +106,14 @@ fn upgrade_step(sim: &ta_sim::Sim, type_id: usize) -> Option<&'static str> {
     before.checked_sub(1).and_then(|i| STEPS.get(i).copied())
 }
 
-pub fn upgrade_tip(game: &Game, key: &str) -> String {
-    let Some((to, count)) = game.upgrade_offer() else { return format!("{} ({key})", t("Upgrade")) };
+pub fn upgrade_tip(game: &Game) -> String {
+    let Some((to, count)) = game.upgrade_offer() else { return game.keys.with_key(t("Upgrade"), "upgrade") };
     let sim = &game.sim;
     let kind = sim.types.get(to);
     let from = game.selection.iter().filter_map(|&id| sim.unit(id)).find(|u| game.upgrade_step(u, false) == Some(to)).map(|u| sim.unit_type(u));
     let name = upgrade_name(sim, from.map_or(to, |f| f.id), to);
     let secs = from.filter(|f| f.worker_rate > ta_sim::Fx::ZERO).map_or(0.0, |f| (kind.build_time / f.worker_rate).to_f32() / 30.0);
-    let mut lines = vec![tf("Upgrade ({key}): into {name}", &[("key", &key), ("name", &name)])];
+    let mut lines = vec![game.keys.tip_with(n("Upgrade ({key}): into {name}"), "upgrade", &[("name", &name)])];
     lines.push(tf(
         "Metal {metal}  ·  Energy {energy}  ·  {duration} on its own build power",
         &[("metal", &format!("{:.0}", kind.cost_metal.to_f32())), ("energy", &format!("{:.0}", kind.cost_energy.to_f32())), ("duration", &crate::hud::duration(secs))],

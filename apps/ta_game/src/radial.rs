@@ -145,9 +145,8 @@ impl Entry {
 
     /// Its key: the action it is bound to, as the player has it.
     fn keyed(mut self, game: &Game, action: &'static str) -> Entry {
-        let key = game.keys.text(action).to_string();
         self.action = Some(action);
-        self.key = (!key.is_empty()).then_some(key);
+        self.key = game.keys.has(action).then(|| game.keys.text(action));
         self
     }
 
@@ -735,15 +734,14 @@ fn cloak_entry(game: &Game) -> Entry {
         let ty = game.sim.unit_type(u);
         (format!("{:.0}", ty.def.cloak_cost), format!("{:.0}", ty.def.cloak_cost_moving.max(ty.def.cloak_cost)))
     });
-    let key = game.keys.text("cloak");
-    let args: [(&str, &dyn std::fmt::Display); 3] = [("key", &key), ("cost", &cost), ("moving", &moving)];
-    let hint = if on { tf("Cloaked ({key}): click to show yourself. Cloaking costs {cost} energy/s ({moving} while moving)", &args) } else { tf("Visible ({key}): click to cloak, for {cost} energy/s ({moving} while moving)", &args) };
+    let words = if on { n("Cloaked ({key}): click to show yourself. Cloaking costs {cost} energy/s ({moving} while moving)") } else { n("Visible ({key}): click to cloak, for {cost} energy/s ({moving} while moving)") };
+    let hint = game.keys.tip_with(words, "cloak", &[("cost", &cost), ("moving", &moving)]);
     Entry::new(Id::Cloak, glyph, label, hint).keyed(game, "cloak").lit(on)
 }
 
 fn power_entry(game: &Game) -> Entry {
     let power = game.selection_power().unwrap_or(crate::game::Power::Off);
-    let (label, hint) = crate::hud::power_words(power, &game.keys.text("on_off"));
+    let (label, hint) = crate::hud::power_words(power, &game.keys);
     Entry::new(Id::Power, Glyph::Power, label, hint).keyed(game, "on_off").lit(power == crate::game::Power::On)
 }
 
@@ -786,7 +784,7 @@ fn destruct_entry(game: &Game) -> Entry {
     if counting {
         Entry::new(Id::Destruct, Glyph::SelfDestruct, t("CANCEL"), t("Counting down: click to cancel")).keyed(game, "self_destruct").danger()
     } else {
-        let hint = tf("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel", &[("key", &game.keys.text("self_destruct"))]);
+        let hint = game.keys.tip(n("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel"), "self_destruct");
         Entry::new(Id::Open(Menu::Confirm), Glyph::SelfDestruct, t("SELF-DESTRUCT"), hint).keyed(game, "self_destruct").danger().opening()
     }
 }
@@ -797,7 +795,7 @@ fn info_entry(game: &Game) -> Entry {
 
 /// The ring that asks once more before the unit blows itself up.
 fn confirm_ring(game: &Game) -> Vec<Entry> {
-    let hint = tf("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel", &[("key", &game.keys.text("self_destruct"))]);
+    let hint = game.keys.tip(n("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel"), "self_destruct");
     vec![
         Entry::new(Id::Open(Menu::Main), Glyph::Cancel, t("CANCEL"), t("Keep it")),
         Entry::new(Id::Destruct, Glyph::SelfDestruct, t("SELF-DESTRUCT"), hint).danger(),
@@ -1071,6 +1069,9 @@ impl Game {
                 if !radial.back() {
                     radial.close(None);
                 }
+            } else if self.keys.key_pressed(input, "radial_menu") {
+                // (The key that opened it.)
+                radial.close(None);
             } else if let Some(i) = entries.iter().position(|e| !e.disabled && e.action.is_some_and(|a| self.keys.pressed(input, a))) {
                 self.radial_pick(&mut radial, &entries, i, input.modifiers.shift_key(), false);
             } else if input.pad_pan.length() >= STICK && !entries.is_empty() {

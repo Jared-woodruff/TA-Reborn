@@ -47,7 +47,7 @@ const SHOTS: usize = 4;
 const THUMB: u32 = 192;
 const THUMB_GAP: f32 = 6.0;
 /// The panel's keys, under its button.
-const KEYS: &str = n("F12 takes a photo · H hides this panel · Esc returns");
+const KEYS: &str = n("{screenshot} takes a photo · {photo_hide} hides this panel · Esc returns");
 /// The battle in slow motion: its speed.
 const SLOW: f32 = 0.15;
 /// The lens: its field of view, vertical degrees (a long lens to a wide one).
@@ -572,8 +572,8 @@ impl PhotoMode {
 
     /// Draws the panel and the marks over the picture. `window`: the window's size in pixels;
     /// `battle_hours`: the battle's own time of day (none: TA's light); `multiplayer`: the
-    /// battle goes on meanwhile.
-    pub fn draw(&mut self, ctx: &egui::Context, camera: &Camera, window: (u32, u32), battle_hours: Option<f32>, multiplayer: bool) {
+    /// battle goes on meanwhile; `keys`: the player's, for the panel to name.
+    pub fn draw(&mut self, ctx: &egui::Context, camera: &Camera, window: (u32, u32), battle_hours: Option<f32>, multiplayer: bool, keys: &ta_config::Keys) {
         let now = ctx.input(|i| i.time);
         self.poll(ctx, now);
         if self.notice.as_ref().is_some_and(|n| now - n.2 > NOTICE_TIME) {
@@ -582,7 +582,8 @@ impl PhotoMode {
         self.marks(ctx, camera, now);
         if self.hide_panel {
             panel::strip(ctx, "photo_hint", Align2::CENTER_BOTTOM, vec2(0.0, -18.0), |ui| {
-                ui.label(RichText::new(t("PHOTO MODE · H shows the panel · F12 takes a photo · Esc returns")).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+                let words = crate::keys::parts(n("PHOTO MODE · {photo_hide} shows the panel · {screenshot} takes a photo · Esc returns"), keys).join(" · ");
+                ui.label(RichText::new(words).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
             });
             if let Some((text, _, _)) = &self.notice {
                 let text = text.clone();
@@ -607,11 +608,12 @@ impl PhotoMode {
             // height (a photo's row, its notice come and go) is laid out again, so the panel
             // never runs past the screen's foot and the body takes no more room than it has.
             let footer_id = Id::new("photo_footer_height");
-            let height = ctx.data(|d| d.get_temp::<f32>(footer_id)).unwrap_or_else(|| footer_height(ctx));
+            let words = crate::keys::parts(KEYS, keys).join(" · ");
+            let height = ctx.data(|d| d.get_temp::<f32>(footer_id)).unwrap_or_else(|| footer_height(ctx, &words));
             // (The footer has the shots and the notice to itself meanwhile.)
             let (shots, notice) = (std::mem::take(&mut self.shots), self.notice.take());
             let response = page.show_with_footer(ui, height, |ui| self.controls(ui, camera, window, battle_hours, multiplayer, now), |ui| {
-                let laid = ui.scope(|ui| footer(ui, &shots, notice.as_ref()));
+                let laid = ui.scope(|ui| footer(ui, &words, &shots, notice.as_ref()));
                 let laid_height = laid.response.rect.height();
                 if (laid_height - height).abs() > 0.5 {
                     ui.ctx().data_mut(|d| d.insert_temp(footer_id, laid_height));
@@ -875,8 +877,8 @@ impl PhotoMode {
 
 /// The footer's height as photo mode opens: the button and its keys (on as many lines as their
 /// translation takes), no photos yet. (Its first pass's: after that it is measured.)
-fn footer_height(ctx: &egui::Context) -> f32 {
-    let keys = ctx.fonts_mut(|f| f.layout(t(KEYS).to_string(), body(12.0), STEEL_DIM, WIDTH).size().y);
+fn footer_height(ctx: &egui::Context, keys: &str) -> f32 {
+    let keys = ctx.fonts_mut(|f| f.layout(keys.to_string(), body(12.0), STEEL_DIM, WIDTH).size().y);
     // (The panel's item spacing, `ta_ui::theme::roomy`'s, between the two.)
     44.0 + 7.0 + space::XS + keys
 }
@@ -884,11 +886,11 @@ fn footer_height(ctx: &egui::Context) -> f32 {
 /// The panel's footer: TAKE PHOTO (true when clicked), its keys, the last photos taken (newest
 /// first, a click away from their folder) and the notice of the last one saved beside OPEN
 /// FOLDER. Kept low: what it takes on a short screen, the body above it loses (the looks).
-fn footer(ui: &mut egui::Ui, shots: &[Shot], notice: Option<&(String, Option<PathBuf>, f64)>) -> bool {
+fn footer(ui: &mut egui::Ui, keys: &str, shots: &[Shot], notice: Option<&(String, Option<PathBuf>, f64)>) -> bool {
     let busy = shots.iter().any(|s| s.saving.is_some());
     let take = panel::hero_button(ui, "TAKE PHOTO", vec2(ui.available_width(), 44.0), !busy).clicked();
     ui.add_space(space::XS);
-    ui.add(egui::Label::new(RichText::new(t(KEYS)).font(body(12.0)).color(STEEL_DIM)).wrap());
+    ui.add(egui::Label::new(RichText::new(keys).font(body(12.0)).color(STEEL_DIM)).wrap());
     if !shots.is_empty() {
         ui.add_space(space::S);
         ui.horizontal(|ui| {
@@ -1436,7 +1438,7 @@ mod tests {
         let mut shapes = Vec::new();
         for frame in 0..6 {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(f64::from(frame) / 30.0), ..Default::default() };
-            let mut output = ctx.run_ui(raw, |ui| photo.draw(ui.ctx(), &camera, (1024, 600), None, false));
+            let mut output = ctx.run_ui(raw, |ui| photo.draw(ui.ctx(), &camera, (1024, 600), None, false, &ta_config::Keys::default()));
             shapes = std::mem::take(&mut output.shapes);
             output.drop_without_applying_deltas();
         }

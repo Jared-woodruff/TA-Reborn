@@ -255,13 +255,21 @@ Each unit's first level of detail becomes `objects3d/<id>.3do` with its surface
   them (4 in the far models). A triangle straddling the texture's edge cannot be, and is left as
   it is: 162 (59 in the far models), at most a few hundredths of a model's surface.
 - **Pictures:** a unit's build picture (`unitpics/<id>.pcx`, 64 × 64, 24-bit) is its icon (`textures/ui/common/icons/units/<id>_icon.dds`, every unit has one) laid over the frame of its kind (`land_up.dds`, `amph_`, `air_`, `sea_`, by `General.Icon`), both over the dark grey of a build menu's panel as their alphas say (the frame's rounded corners and rim are see-through, white in its texels), as Forged Alliance's build buttons show it: all 357 within a step of the game's own icon over its frame. `--preview <dir>` draws a sheet of them a faction. Both interfaces show these pictures for these units (the modern one draws TA's units' portraits from their models instead): a portrait drawn before its model's paint was read stayed a dark silhouette in the build menu, and portraits drawn elsewhere (the unit viewer, a cockpit's screen) now wait for their paint.
-- **Far off:** the second level of detail (332 units; 717,000 vertices in all against 107,000)
+- **Far off:** the second level of detail (339 units; 717,000 vertices in all against 107,000)
   keeps a few bones of the first's skeleton, its root renamed `lod1_<id>`: it is laid onto the
-  first's pieces (a bone the piece of its name, or of the nearest of its parents with one), painted
-  with the first's paint, as `objects3d/<id>_lod1.3do`, which the first's surface names `far`.
+  first's pieces (a bone the piece of its name, or of the nearest of its parents with one), as
+  `objects3d/<id>_lod1.3do`, which the first's surface names `far`. It is painted as Forged
+  Alliance paints it, with its own level's paint (`<id>_lod1_albedo.dds` and the rest in nearly
+  every blueprint, named without a folder: the blueprint's own), its far texture coordinates laid
+  out for that paint alone: on the first's paint, as up to version 26, the Triad far off was a
+  dark square, and every far model a little wrong. That paint keeps its own side (64 to 512,
+  `textures::texture_as_painted`), the game enlarging it as it reads it; a far level naming the
+  first's colour map is painted with the first's paint, and one with no colour map of its own is
+  left out (the first model drawn far off too).
 
-The 357 units' models come to 56 MB and their paint to 615 MB (375 MB before version 10, every
-texture at 512), made in about twelve seconds.
+The 367 units' models come to 66 MB and their paint to 681 MB (375 MB before version 10, every
+texture at 512; 27 MB of it the far models' own since version 27), made with their sounds in about
+twenty seconds.
 
 ## Gameplay
 
@@ -560,7 +568,12 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   Engineering Station), which add it to its menu (below); a factory builds units (the
   buildings its lists name are its own upgrades, in place). A building FA makes only by
   upgrading the one below (no builder's lists reach it: the tech 2 and 3 factories) is on no
-  builder's menu: it is made by upgrading, as in FA. An engineering station (the Kennel, the
+  builder's menu: it is made by upgrading, as in FA. A builder's reach is its
+  `Economy.MaxBuildDistance` at 32 px an ogrid (the commanders' 10 ogrids, 320 px, five times TA's
+  Commander's), and every builder works only on what it has a clear line to over the ground
+  (`BuildLineOfSight`, docs/MODDING.md): within its reach, a hill or ridge in the way sends it on
+  for its work until it has it in sight (the Commander had built through The Pass's ridge). An
+  engineering station (the Kennel, the
   Hive: `ENGINEERSTATION`) works round it by itself whenever it has no orders, as Forged Alliance's
   do (`DefaultMissionType=AssistPatrol`, docs/MODDING.md): it helps build what its player is
   putting up within its reach (a frame, a factory's unit, a building upgrading in place), else

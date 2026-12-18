@@ -16,7 +16,7 @@ use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
-use crate::unit::{Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
+use crate::unit::{DirectInput, Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
 use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
@@ -42,6 +42,8 @@ fn weapon_function(t: &crate::defs::UnitType, f: WeaponFunction, slot: usize) ->
 pub(crate) const FAN_SPACING: Fx = Fx::from_int(48);
 /// Ticks between target searches for an idle weapon.
 const RETARGET_TICKS: u64 = 8;
+/// Ticks before a driven unit's weapon is loaded that its aim is left to itself (`Sim::direct_weapons`).
+const AIM_AHEAD: u32 = 5;
 /// How far past its bombs' lead (where they must be let go to land on a target: 460 to 565 px for
 /// TA's bombers) a bomber on patrol or attack-move looks for targets its side sees (px): far enough
 /// to line up on one ahead, near its way.
@@ -199,6 +201,12 @@ impl UnitGrid {
             }
         }
     }
+}
+
+/// A point on a driven unit's sight's line: over `unit`, as high as its player's eye passes it
+/// (`DirectInput::eye`), or, not told, its gun's at `from`.
+fn eye_line(unit: &Unit, input: &DirectInput, from: FxVec3) -> FxVec3 {
+    input.eye.map_or(from, |eye| unit.pos + FxVec3::new(Fx::ZERO, Fx::from_ratio(i64::from(eye), i64::from(DirectInput::EYE)), Fx::ZERO))
 }
 
 /// Collision sphere of a unit: centre and radius.
@@ -904,9 +912,9 @@ impl Sim {
     /// [`crate::unit::PULL_TICKS`] at the most (`DirectControl::pull`). A weapon that would not
     /// fire on that place by order ([`Sim::takes_order`]: a torpedo out of the water, a weapon
     /// naming its only targets) aims with the sight and holds its fire; nothing fires while the
-    /// unit's script packs it up to go, as in `update_weapons`. Missiles kept in stock,
-    /// interceptors and the weapons fired only on order (the Commander's D-gun), unless one is the
-    /// unit's first, are left out: they are not the trigger's.
+    /// unit's script packs it up to go, as in `update_weapons`. Missiles kept in stock and
+    /// interceptors are left out. Which of the two triggers fires a weapon, [`Sim::trigger_slots`]
+    /// says. The second's fires at once and while it is held.
     fn direct_weapons(&mut self, id: UnitId, types: &crate::defs::UnitTypes, weapons: &crate::defs::WeaponTypes) {
         let Some(unit) = self.unit(id) else { return };
         let Some(control) = unit.direct_control else { return };
@@ -920,6 +928,18 @@ impl Sim {
         // until it lapses.
         let pulled = control.pull.is_some_and(|until| self.tick < until);
         let mut fired = false;
+        // The second trigger, held and pulled likewise.
+        let [main_slots, alt_slots] = self.trigger_slots(ty, &slots);
+        let alt_held = input.alt.down();
+        let alt_pulled = control.alt_pull.is_some_and(|until| self.tick < until);
+        let mut alt_fired = false;
+        // A weapon whose trigger is held is aimed before the rest, which wait for its answer, and
+        // again as it is about to fire: guns on one turret may break off each other's aims (the
+        // Gimp's two, by one signal), and the one not fired kept the other from firing.
+        let wanted: [bool; MAX_WEAPONS] = std::array::from_fn(|slot| main_slots[slot] && (input.fire || pulled) || alt_slots[slot] && (alt_held || alt_pulled));
+        let pending = (0..MAX_WEAPONS).any(|slot| {
+            wanted[slot] && (!unit.weapons[slot].aimed || unit.weapons[slot].reload <= AIM_AHEAD) && slots[slot].is_some_and(|w| self.weapon_can_fire_from(unit, weapons.get(w)))
+        });
         for slot in 0..MAX_WEAPONS {
             // (An empty slot's reload runs on too, for the weapon a toggle puts back.)
             let Some(weapon) = slots[slot] else {
@@ -935,15 +955,32 @@ impl Sim {
                 state.burst_timer = state.burst_timer.saturating_sub(1);
             }
             let Some(unit) = self.unit(id) else { return };
-            if weapon.command_fire && slot != 0 || weapon.def.stockpile || weapon.def.interceptor || !self.weapon_can_fire_from(unit, weapon) { continue; }
+            if weapon.def.stockpile || weapon.def.interceptor || !self.weapon_can_fire_from(unit, weapon) { continue; }
+            let (main, alt) = (main_slots[slot], alt_slots[slot]);
+            // (One fired only on order aims while the second trigger is held or pulled, and goes
+            // back to rest after, as when a target is lost. The others follow the sight.)
+            if weapon.command_fire && !main && !(alt && (alt_held || alt_pulled || unit.weapons[slot].burst_left > 0)) {
+                if unit.weapons[slot].target.is_some() {
+                    if let Some(unit) = self.unit_mut(id) { unit.retarget(slot, None); }
+                    if ty.callins.target_cleared { self.start_script(id, "TargetCleared", &[slot as i32 + 1]); }
+                }
+                continue;
+            }
             let body_heading = unit.heading;
             let from = self.aim_from_point(id, slot);
             let direction = rotate_y(rotate_x(FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE), -pitch), input.heading);
-            let assisted = self.direct_aim_target(id, from, direction, weapon);
+            // (What is on the sight is on the eye's line, not on the gun's beside it: from a gun lower
+            // than the eye, a line as steep met the ground far short of the sight.)
+            let sight = self.unit(id).map_or(from, |unit| eye_line(unit, &input, from));
+            let assisted = self.direct_aim_target(id, from, sight, direction, weapon);
             let (target, point, pitch, takes) = match assisted {
                 Some((target, point, pitch)) => (target, point, pitch, true),
                 None => {
-                    let point = self.sight_point(from, direction, input.heading, weapon.range);
+                    let (point, over) = self.sight_point(sight, direction, input.heading, weapon);
+                    // (Fired to strike that place, a shell in its arc: along the sight's line it fell
+                    // short. With none on the sight, looking over the ground, a shell still goes to
+                    // the end of its range, the rest to what the sight is on farther off.)
+                    let pitch = if weapon.torpedo { pitch } else { self.sight_pitch(weapon, from, point, over).unwrap_or(pitch) };
                     (Target::Ground(point), point, pitch, self.takes_order(ty, slot, weapon, Target::Ground(point), owner))
                 }
             };
@@ -958,39 +995,50 @@ impl Sim {
                 if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) { control.aim_piece = piece; }
             }
             if let Some(unit) = self.unit_mut(id) { unit.weapons[slot].target = Some(target); }
+            if pending && !wanted[slot] && self.unit(id).is_some_and(|unit| unit.weapons[slot].burst_left == 0) { continue; }
             // (Out of its arc, `FiringArc<n>`, it neither aims nor fires: the hull turned brings it round.)
             if ty.weapon_arcs[slot].is_some_and(|arc| !arc.holds(heading)) {
                 continue;
             }
-            let traversing = self.unit(id).and_then(|unit| unit.cob.as_ref()).is_some_and(|script| script.waiting_for_turn(ThreadTag::Aim(slot as u16)));
+            // (An answer come this tick counts though the gun is asked on at once, its target or its
+            // unit on the move: that new aim is not one to wait for.)
+            let tag = ThreadTag::Aim(slot as u16);
+            let answering = self.unit(id).and_then(|unit| unit.cob.as_ref()).is_some_and(|script| script.waiting_for_turn(tag) || script.has_result(tag));
             let aimed = self.aim_weapon(id, slot, heading, pitch);
             let Some(unit) = self.unit(id) else { return };
-            let waiting = unit.cob.as_ref().is_some_and(|script| script.is_running(ThreadTag::Aim(slot as u16)));
+            let waiting = unit.cob.as_ref().is_some_and(|script| script.is_running(tag));
             let state = unit.weapons[slot];
             let ready = state.ready();
             // (A click holds the trigger for a tick: the burst it began fires whole, not a round a
             // pull, the rest of it after the next pull with no reload between.)
-            let trigger = input.fire || pulled || state.burst_left > 0;
+            let triggered = main && (input.fire || pulled);
+            let alt_triggered = alt && (alt_pulled || alt_held);
+            let trigger = triggered || alt_triggered || state.burst_left > 0;
             let aligned = weapon.def.turret || heading.abs() <= weapon.tolerance.max(500);
-            if trigger && takes && aimed && ready && (!waiting || traversing) && aligned && !unit.packing_to_go() {
-                fired |= self.fire(id, slot, weapon, target, point, pitch);
+            if trigger && takes && aimed && ready && (!waiting || answering) && aligned && !unit.packing_to_go() {
+                let shot = self.fire(id, slot, weapon, target, point, pitch);
+                alt_fired |= shot && alt_triggered;
+                fired |= shot && main && (triggered || !alt_triggered);
             }
         }
-        if (fired || !pulled)
-            && let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut())
-        {
-            control.pull = None;
+        if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) {
+            if fired || !pulled {
+                control.pull = None;
+            }
+            if alt_fired || !alt_pulled {
+                control.alt_pull = None;
+            }
         }
     }
 
-    /// The enemy a driven unit's sight lies on: the nearest along the sight from `from`, within the
-    /// weapon's range, that its player sees (not on radar alone), the weapon may take on and has a
+    /// The enemy a driven unit's sight lies on: the nearest along the sight, from `sight`, within the
+    /// weapon's range of the gun at `from`, that its player sees (not on radar alone), the weapon may take on and has a
     /// clear line of fire to, within its hit sphere and a little more (wider farther off); with
     /// where to aim at it and the pitch to fire at to hit it (a shell's arc, not the sight's line).
     /// Only the enemies in the grid's cells within reach are looked at, the nearest across the
     /// ground first, and what it takes to see and to hit one is asked only of one nearer along the
     /// sight than the best so far.
-    fn direct_aim_target(&mut self, shooter: UnitId, from: FxVec3, direction: FxVec3, weapon: &WeaponType) -> Option<(Target, FxVec3, i32)> {
+    fn direct_aim_target(&mut self, shooter: UnitId, from: FxVec3, sight: FxVec3, direction: FxVec3, weapon: &WeaponType) -> Option<(Target, FxVec3, i32)> {
         let owner = self.unit(shooter)?.owner;
         let mut near = std::mem::take(&mut self.scratch);
         self.grid.query_owned(from, weapon.range + self.types.collision_reach, self.enemy_mask(owner), &mut near);
@@ -1003,10 +1051,11 @@ impl Sim {
             let to = point - from;
             let radius = hit_sphere(unit, self).1;
             if to.length_xz() > weapon.range + radius || to.length_xz() < weapon.min_range { continue; }
-            let along = to.dot(direction);
+            let across = point - sight;
+            let along = across.dot(direction);
             if along <= Fx::ZERO || best.is_some_and(|(nearest, id, ..)| (along, unit.id) >= (nearest, id)) { continue; }
             let tolerance = radius + Fx::from_int(12) + along / 128;
-            if (to - direction.scale(along)).length() > tolerance { continue; }
+            if (across - direction.scale(along)).length() > tolerance { continue; }
             if self.seen_by(unit, owner) != crate::Seen::Visible || !self.can_engage(weapon, unit) { continue; }
             let Some(pitch) = self.launch_pitch(weapon, to) else { continue };
             if !self.line_of_fire_clear(from, point, weapon, pitch) { continue; }
@@ -1016,33 +1065,56 @@ impl Sim {
         best.map(|(_, _, target, point, pitch)| (target, point, pitch))
     }
 
-    /// The place a driven unit's sight looks at for a weapon of `range`, with no enemy under it:
+    /// The place a driven unit's sight looks at for the weapon `w`, with no enemy under it:
     /// where the sight from `from` along `direction` (its heading `heading`) first meets the ground,
-    /// or the water from above it, within that range across the ground (as TA measures a weapon's
-    /// range); looking over the ground there (level, up, or down a falling slope), the ground or the
-    /// water at that range ahead along its heading. (The point at the sight's range in the air,
-    /// guided missiles circled it and burst in the air.)
-    fn sight_point(&self, from: FxVec3, direction: FxVec3, heading: i32, range: Fx) -> FxVec3 {
+    /// or the water from above it, within the weapon's range across the ground (as TA measures a
+    /// weapon's range); looking over the ground there (level, up, or down a falling slope), the
+    /// ground or the water at that range ahead along its heading. And then, for a shot that runs
+    /// on past its range (all but a shell), where to send it: where the sight meets the ground as
+    /// far as it flies, or the sight's end there. (Guided missiles given a point in the air for
+    /// their target circled it and burst there: the place on the ground stays theirs.)
+    fn sight_point(&self, from: FxVec3, direction: FxVec3, heading: i32, w: &WeaponType) -> (FxVec3, Option<FxVec3>) {
+        // (Looking steeply up or down, as far along as four ranges at most.)
+        let end = |range: Fx| from + direction.scale(range / direction.length_xz().max(Fx::from_ratio(1, 4)));
+        if let Some(p) = self.sight_meets(from, end(w.range)) {
+            return (p, None);
+        }
+        let p = from + heading_vector(heading).scale(w.range);
+        let p = FxVec3::new(p.x, self.world.height_at(p.x, p.z).max(self.world.sea_level), p.z);
+        let over = (w.trajectory != Trajectory::Ballistic).then(|| {
+            let end = end((w.velocity * Fx::from_int(i64::from(w.flight_ticks))).clamp(w.range, w.range * 2));
+            self.sight_meets(from, end).unwrap_or(end)
+        });
+        (p, over)
+    }
+
+    /// Where a sight from `from` to `end` first meets the ground, or the water from above it. (One
+    /// that sets off under the ground, from a gun low on a slope, meets none there: it would fire at
+    /// its own feet.)
+    fn sight_meets(&self, from: FxVec3, end: FxVec3) -> Option<FxVec3> {
         let (world, sea) = (&self.world, self.world.sea_level);
-        // (Looking steeply up or down, as far along as four ranges at most. A sight that sets off
-        // under the ground, from a gun low on a slope, meets none there: it would fire at its own
-        // feet.)
-        let end = from + direction.scale(range / direction.length_xz().max(Fx::from_ratio(1, 4)));
         let ground = ground_entry(world, from, end).filter(|&share| share > Fx::ZERO);
         let wet = (from.y > sea && end.y < sea).then(|| (from.y - sea) / (from.y - end.y));
         match (ground, wet) {
             (Some(g), w) if w.is_none_or(|w| g <= w) => {
                 let p = from + (end - from).scale(g);
-                FxVec3::new(p.x, world.height_at(p.x, p.z), p.z)
+                Some(FxVec3::new(p.x, world.height_at(p.x, p.z), p.z))
             }
             (_, Some(w)) => {
                 let p = from + (end - from).scale(w);
-                FxVec3::new(p.x, sea, p.z)
+                Some(FxVec3::new(p.x, sea, p.z))
             }
-            _ => {
-                let p = from + heading_vector(heading).scale(range);
-                FxVec3::new(p.x, world.height_at(p.x, p.z).max(sea), p.z)
-            }
+            _ => None,
+        }
+    }
+
+    /// The pitch a driven unit's gun at `from` fires at to strike `point`, or `over`, straight on
+    /// past it (both [`Sim::sight_point`]'s): as steep as the sight from under the eye, a shot ran
+    /// below the sight all the way.
+    fn sight_pitch(&self, w: &WeaponType, from: FxVec3, point: FxVec3, over: Option<FxVec3>) -> Option<i32> {
+        match over {
+            Some(over) => Some(atan2(over.y - from.y, (over - from).length_xz().max(Fx::ONE))),
+            None => self.launch_pitch(w, point - from),
         }
     }
 
@@ -1051,7 +1123,9 @@ impl Sim {
     /// Pending deployment finishes before another aim is started; the script's own
     /// signals cancel older threads, and only the newest answer updates readiness.
     /// (Driven, it is asked again whenever the sight moves, so that the gun follows the mouse at
-    /// its script's own pace.)
+    /// its script's own pace. But an answer it needs is let come: each shot waits for one to a new
+    /// aim, and an aim whose turn is done this tick is left to give it. Asked again every tick, as
+    /// when its unit or its target moves, it never answered, and the gun fired no more.)
     fn aim_weapon(&mut self, id: UnitId, slot: usize, heading: i32, pitch: i32) -> bool {
         let Some(u) = self.unit(id) else { return false };
         let tag = ThreadTag::Aim(slot as u16);
@@ -1082,7 +1156,8 @@ impl Sim {
                 let since = tick.saturating_sub(ws.last_aim_tick);
                 let newest = c.is_running(tag);
                 let ask = if direct {
-                    let tracking = drift > 0 && since >= 1 && (!newest || c.waiting_for_turn(tag));
+                    let answers = !ws.aimed && c.turn_wait_ends(tag);
+                    let tracking = drift > 0 && since >= 1 && (!newest || c.waiting_for_turn(tag) && !answers);
                     !ws.aim_asked || tracking || !newest && answered.is_none() && since >= 15
                 } else if newest || c.is_running(ThreadTag::OldAim(slot as u16)) {
                     // An aim unanswered for long (its target gone, or waiting on something
@@ -1788,15 +1863,23 @@ impl Sim {
         let (unit_heading, unit_speed) = (u.heading, u.speed);
         // Re-solve the launch angle from the actual muzzle (the aim-from piece differs). A torpedo
         // fired under the water sets off for its target's depth (`projectiles::torpedo_aim`).
+        // (Driven, it goes as it was aimed: at the place on the sight, or at what the sight is on
+        // past its range.)
+        let over = u.direct_control.filter(|_| !w.torpedo && matches!(target, Target::Ground(_))).and_then(|control| {
+            let input = control.input;
+            let direction = rotate_y(rotate_x(FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE), -input.pitch), input.heading);
+            self.sight_point(eye_line(u, &input, muzzle), direction, input.heading, w).1
+        });
         let pitch = if let Some(way) = launch {
             atan2(way.y, way.length_xz())
-        } else if u.direct_control.is_some() && matches!(target, Target::Ground(_)) {
+        } else if w.torpedo && u.direct_control.is_some_and(|control| control.input.pitch == pitch) && matches!(target, Target::Ground(_)) {
+            // (Straight on where the sight points, at no place on it.)
             pitch
         } else if w.torpedo && muzzle.y < self.world.sea_level {
             let to = projectiles::torpedo_aim(tp - muzzle);
             atan2(to.y, to.length_xz().max(Fx::ONE))
         } else {
-            self.launch_pitch(w, tp - muzzle).unwrap_or(pitch)
+            self.sight_pitch(w, muzzle, tp, over).unwrap_or(pitch)
         };
 
         // Direction: heading to the target plus accuracy error; launch pitch as solved.
@@ -1809,7 +1892,7 @@ impl Sim {
         // (A way out straight up has no heading of its own: it takes its target's.)
         let heading = match launch {
             Some(way) if !way.x.is_zero() || !way.z.is_zero() => heading_of(way),
-            _ => heading_of(tp - muzzle),
+            _ => heading_of(over.unwrap_or(tp) - muzzle),
         } + err_h;
         let dir = match w.trajectory {
             Trajectory::Dropped => FxVec3::ZERO,

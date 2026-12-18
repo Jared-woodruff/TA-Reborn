@@ -519,13 +519,12 @@ pub struct Game {
     pub pings: Vec<crate::signals::Ping>,
     pub signal_wheel: Option<crate::signals::Wheel>,
     /// The radial menu of a unit while one is open (see `radial.rs`), whether the setting has it
-    /// on and how the right button opens it, when the right button went down (held on a unit of
-    /// ours, it opens the menu) and where the middle one did (a click on one opens it too).
+    /// on and how the right button opens it, and when the right button went down (held on a unit
+    /// of ours, it opens the menu).
     pub radial: Option<crate::radial::Radial>,
     pub radial_enabled: bool,
     pub radial_opens: ta_config::RadialOpens,
     right_held_since: Option<std::time::Instant>,
-    middle_press: Option<Vec2>,
     /// Orders just given, acknowledged where they go (see [`OrderMark`]).
     pub order_marks: Vec<OrderMark>,
     /// The group moves given lately: the point clicked and the units sent there, each to its
@@ -1084,7 +1083,6 @@ impl Game {
             radial_enabled: true,
             radial_opens: ta_config::RadialOpens::default(),
             right_held_since: None,
-            middle_press: None,
             order_marks: Vec::new(),
             move_groups: Vec::new(),
             last_order: None,
@@ -1987,7 +1985,7 @@ impl Game {
                     self.attacked(at, now, Some(*player));
                     if attack_is_news(&mut self.last_ally_notice, at, now) {
                         let who = self.player_label(*player);
-                        let key = self.keys.text("last_alert");
+                        let key = self.keys.text_or("last_alert", "Backspace");
                         post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("{player} is under attack ({key} to look)", &[("player", &who), ("key", &key)]), 3.0, Tone::Note, Some(Link::Place(at)));
                     }
                 }
@@ -2053,7 +2051,7 @@ impl Game {
                     && self.sim.allied(*owner, self.local_player)
                 {
                     let at = Vec3::from_array(pos.to_f32());
-                    let key = self.keys.text("last_alert");
+                    let key = self.keys.text_or("last_alert", "Backspace");
                     let words = if *units == 1 {
                         ta_ui::i18n::tf("Reinforcements: a unit has arrived ({key} to look)", &[("key", &key)])
                     } else {
@@ -2070,7 +2068,7 @@ impl Game {
                 {
                     let n = self.sim.mission.as_ref().map_or(0, |m| m.waves_sent);
                     let at = Vec3::from_array(pos.to_f32());
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Wave {n}: {units} enemy units incoming ({key} to look)", &[("n", &n), ("units", units), ("key", &self.keys.text("last_alert"))]), 5.0, Tone::Note, Some(Link::Place(at)));
+                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Wave {n}: {units} enemy units incoming ({key} to look)", &[("n", &n), ("units", units), ("key", &self.keys.text_or("last_alert", "Backspace"))]), 5.0, Tone::Note, Some(Link::Place(at)));
                     self.attacked(at, now, None);
                     self.push_alert(at, now);
                 }
@@ -2352,7 +2350,6 @@ impl Game {
         self.drag_start = None;
         self.right_press = None;
         self.right_held_since = None;
-        self.middle_press = None;
         self.radial = None;
         self.formation = None;
         self.drag_rect = None;
@@ -2536,27 +2533,11 @@ impl Game {
             self.self_destruct_selection();
         }
         // Control groups.
-        const DIGITS: [KeyCode; 10] = [
-            KeyCode::Digit0,
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-            KeyCode::Digit7,
-            KeyCode::Digit8,
-            KeyCode::Digit9,
-        ];
-        for (g, key) in DIGITS.iter().enumerate() {
-            if !input.pressed(*key) {
-                continue;
-            }
-            let modifiers = input.key_pressed_modifiers(*key);
-            if modifiers.control_key() {
+        for (g, (select, make)) in crate::keys::GROUPS.into_iter().enumerate() {
+            if self.keys.key_pressed(input, make) {
                 self.assign_group(g);
-            } else {
-                self.recall_group(g, modifiers.shift_key() || self.demo_shift, false);
+            } else if self.keys.key_pressed(input, select) {
+                self.recall_group(g, self.keys.shifted(input, select) || self.demo_shift, false);
             }
         }
         if self.keys.pressed(input, "idle_builder") {
@@ -2609,12 +2590,12 @@ impl Game {
         }
         // Upgrade in place (with Shift: the step after those queued).
         if self.keys.pressed(input, "upgrade") && !self.selection.is_empty() && !self.spectator {
-            self.upgrade_selection(input.modifiers.shift_key() || self.demo_shift);
+            self.upgrade_selection(self.keys.shifted(input, "upgrade") || self.demo_shift);
         }
         // Enter: chat to everyone (Shift+Enter: to our allies); a + line is one of TA's
         // commands or a cheat code.
         if self.keys.pressed(input, "chat") {
-            self.open_chat(input.modifiers.shift_key());
+            self.open_chat(self.keys.shifted(input, "chat"));
         }
         if self.keys.pressed(input, "cheats") && !self.spectator {
             if self.cheats_available() {
@@ -2657,7 +2638,7 @@ impl Game {
             self.selection = self.sim.units().filter(|u| u.owner == self.local_player && u.is_complete() && u.carried_by.is_none() && types.contains(&u.type_id)).map(|u| u.id).collect();
         }
         // Ctrl+S: everything of ours on the screen (Ctrl+Shift+S is the quick save).
-        if self.keys.pressed(input, "select_on_screen") && !self.keys.pressed(input, "quick_save") && !self.spectator {
+        if self.keys.pressed(input, "select_on_screen") && !self.spectator {
             let alpha = self.alpha();
             let vp = camera.viewport;
             self.selection = self
@@ -2678,7 +2659,7 @@ impl Game {
         if !self.spectator {
             for (action, category) in SELECT_CATEGORIES {
                 if self.keys.pressed(input, action) {
-                    self.select_category(category, shift);
+                    self.select_category(category, self.keys.shifted(input, action) || self.demo_shift);
                 }
             }
             for (i, key) in LETTERS.iter().enumerate() {
@@ -2705,8 +2686,6 @@ impl Game {
             self.drag_rect = None;
             self.area = None;
             self.area_start = None;
-            // (A middle click is the battlefield's only if it is let go there too.)
-            self.middle_press = None;
             return;
         }
         // A box being dragged keeps to the battlefield.
@@ -2726,10 +2705,11 @@ impl Game {
             });
 
         // Ctrl with the order button: a drag draws a formation (the selection spreads out along
-        // the line); a click attacks whatever is there, ours included, or the ground (TA's force
-        // fire).
+        // the line; not where the player has the view turned or moved by it); a click attacks
+        // whatever is there, ours included, or the ground (TA's force fire).
         if input.button_pressed(order_button)
             && input.button_pressed_modifiers(order_button).control_key()
+            && !self.keys.view_drags_with_ctrl_and(order_button)
             && !self.selection.is_empty()
             && self.placement.is_none()
             && (!left_orders || self.command_mode.is_none())
@@ -2951,15 +2931,10 @@ impl Game {
             self.drag_start = None;
         }
 
-        // Middle button: a click (let go where it went down) on one of our units opens its radial
-        // menu, whichever way the right button opens it; nothing else answers a middle click (a
-        // middle-drag pans the view). Not over an order waiting for its click, a building being
-        // placed or a formation being drawn.
-        if input.button_pressed(MouseButtonId::Middle) {
-            self.middle_press = Some(mouse);
-        }
-        if input.button_released(MouseButtonId::Middle)
-            && self.middle_press.take().is_some_and(|p| (p - mouse).length() < DRAG_THRESHOLD)
+        // Its own key (a click of the middle button, whose drag moves the view) on one of our units
+        // opens its radial menu, whichever way the right button opens it. Not over an order waiting
+        // for its click, a building being placed or a formation being drawn.
+        if self.keys.key_pressed(input, "radial_menu")
             && self.formation.is_none()
             && self.placement.is_none()
             && self.command_mode.is_none()
@@ -2974,9 +2949,10 @@ impl Game {
         // units, where the click would not give an order, it opens the unit's radial menu
         // (`radial.rs`: nothing selected, or the unit in the selection, or always with left-button
         // orders; never when the setting keeps the menu to a hold); so does holding the button
-        // there, the pointer still, in every case. A right-drag orbits the camera instead
-        // (`Input::right_dragged`: once it has gone further than a click's few pixels, so a click
-        // giving an order never turns the view), and a drag is never a click.
+        // there, the pointer still, in every case. A right-drag turns the view instead
+        // (`Input::dragged`: once it has gone further than a click's few pixels, so a click giving
+        // an order never turns it), and is never a click; where the player has the view turned by
+        // something else, the button gives its order wherever it is let go of.
         if input.button_pressed(MouseButtonId::Right) {
             self.right_press = Some(mouse);
             self.right_held_since = Some(std::time::Instant::now());
@@ -2994,14 +2970,15 @@ impl Game {
             self.right_held_since = None;
             return;
         }
+        let drags = self.keys.view_drags_with(MouseButtonId::Right, input.down_modifiers(MouseButtonId::Right));
         let right_click = input.button_released(MouseButtonId::Right)
-            && self.right_press.take().is_some_and(|p| (p - mouse).length() < DRAG_THRESHOLD)
-            && !input.right_dragged();
+            && self.right_press.take().is_some_and(|p| !drags || (p - mouse).length() < DRAG_THRESHOLD && !input.dragged(MouseButtonId::Right));
         if input.button_released(MouseButtonId::Right) {
             self.right_held_since = None;
         }
         if right_click {
-            let shift = input.button_released_modifiers(MouseButtonId::Right).shift_key() || self.demo_shift;
+            let released = input.button_released_modifiers(MouseButtonId::Right);
+            let shift = released.shift_key() || self.demo_shift;
             if self.placement.is_some() {
                 self.placement = None;
                 // (Shift: the placing ends and the order goes on the end of the queue as well, as
@@ -3010,6 +2987,9 @@ impl Game {
                 if shift && !left_orders {
                     self.context_order(true);
                 }
+            } else if !left_orders && released.control_key() && !self.spectator && self.command_mode.is_none() && self.selection_armed() {
+                // (Ctrl with it, where a drag of the two is the view's and draws no formation.)
+                self.force_fire_at_cursor(shift);
             } else if let Some(id) = self.radial_for_click() {
                 self.open_radial(id, mouse, false);
             } else if !left_orders {
@@ -3511,8 +3491,8 @@ impl Game {
             self.set_pace(Some(paused), None);
             changed = Some(PaceChange::Paused(paused));
         }
-        let faster = self.keys.pressed(input, "faster") || input.pressed(KeyCode::NumpadAdd);
-        let slower = self.keys.pressed(input, "slower") || input.pressed(KeyCode::NumpadSubtract);
+        let faster = self.keys.pressed(input, "faster");
+        let slower = self.keys.pressed(input, "slower");
         if faster || slower {
             let speed = step_speed(self.speed, faster);
             self.set_pace(None, Some(speed));
@@ -3567,7 +3547,7 @@ impl Game {
     pub fn units_attacked(&mut self, at: Vec3, unit: UnitId, now: f32) {
         self.push_alert(at, now);
         self.attacked(at, now, None);
-        let key = self.keys.text("last_alert");
+        let key = self.keys.text_or("last_alert", "Backspace");
         let commander = self.sim.unit(unit).is_some_and(|u| self.sim.unit_type(u).def.is_commander);
         if commander {
             post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("YOUR COMMANDER IS UNDER ATTACK ({key} to look)", &[("key", &key)]), 6.0, Tone::Trouble, Some(Link::Unit(unit)));

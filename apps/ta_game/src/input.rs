@@ -36,6 +36,9 @@ pub struct Input {
     pub wheel: f32,
     /// Camera displacement in physical screen pixels, accumulated between frames.
     pub trackpad_pan: Vec2,
+    /// A touch surface's scrolling is under way ([`Self::camera_gesture`]).
+    #[cfg(any(target_os = "macos", test))]
+    touch_scroll: bool,
     /// The keyboard's modifiers and a gamepad's bumpers together.
     pub modifiers: winit::keyboard::ModifiersState,
     kb_modifiers: winit::keyboard::ModifiersState,
@@ -50,10 +53,17 @@ pub struct Input {
     /// when it leaves).
     pub cursor_inside: bool,
     pad_actions: HashSet<&'static str>,
-    /// Where the right button last went down (the pointer as that frame ended), and whether it
-    /// has since gone, held, further than a click's few pixels from there (`right_dragged`).
-    right_down: Option<Vec2>,
-    right_drag: bool,
+    /// The buttons held, as each went down ([`Self::dragged`]).
+    downs: HashMap<MouseButtonId, Down>,
+}
+
+/// A button gone down: where (the pointer as that frame ended) and with which modifiers, and
+/// whether the pointer has since gone further than a click's few pixels from there.
+#[derive(Clone, Copy, Debug)]
+struct Down {
+    at: Vec2,
+    modifiers: ModifiersState,
+    dragged: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -64,16 +74,46 @@ pub enum MouseButtonId {
     Other(u16),
 }
 
+impl MouseButtonId {
+    /// The two at a mouse's side.
+    pub const BACK: MouseButtonId = MouseButtonId::Other(3);
+    pub const FORWARD: MouseButtonId = MouseButtonId::Other(4);
+}
+
 impl From<MouseButton> for MouseButtonId {
     fn from(b: MouseButton) -> Self {
         match b {
             MouseButton::Left => MouseButtonId::Left,
             MouseButton::Right => MouseButtonId::Right,
             MouseButton::Middle => MouseButtonId::Middle,
-            MouseButton::Back => MouseButtonId::Other(3),
-            MouseButton::Forward => MouseButtonId::Other(4),
+            MouseButton::Back => MouseButtonId::BACK,
+            MouseButton::Forward => MouseButtonId::FORWARD,
             MouseButton::Other(n) => MouseButtonId::Other(n),
         }
+    }
+}
+
+/// A numpad's key as the main one of its name: the settings cannot tell the two apart (egui names
+/// them alike), so a binding on one is on both.
+pub fn main_key(code: KeyCode) -> KeyCode {
+    use KeyCode::*;
+    match code {
+        Numpad0 => Digit0,
+        Numpad1 => Digit1,
+        Numpad2 => Digit2,
+        Numpad3 => Digit3,
+        Numpad4 => Digit4,
+        Numpad5 => Digit5,
+        Numpad6 => Digit6,
+        Numpad7 => Digit7,
+        Numpad8 => Digit8,
+        Numpad9 => Digit9,
+        NumpadEnter => Enter,
+        NumpadDivide => Slash,
+        NumpadSubtract => Minus,
+        NumpadAdd | NumpadEqual => Equal,
+        NumpadDecimal | NumpadComma => Period,
+        code => code,
     }
 }
 
@@ -112,10 +152,25 @@ impl Input {
 
     /// macOS delivers two-finger scrolling (including momentum) in physical pixels.
     /// Leave ordinary wheel notches and Command-scroll to the usual zoom handler.
+    ///
+    /// A mouse whose driver smooths its wheel sends pixels too, and is to zoom as any wheel. It is
+    /// told apart by the gesture: macOS marks where a touch surface's scrolling begins and ends (a
+    /// trackpad's, a Magic Mouse's; their momentum's as well), a wheel's it does not. So this is to
+    /// be told of every scroll, though the battle view is not `free` to take it: one begun over a
+    /// panel goes on over the battle.
     #[cfg(any(target_os = "macos", test))]
-    pub fn camera_gesture(&mut self, event: &WindowEvent) -> bool {
+    pub fn camera_gesture(&mut self, event: &WindowEvent, free: bool) -> bool {
+        use winit::event::TouchPhase;
+        let mut touch = self.touch_scroll;
+        if let WindowEvent::MouseWheel { phase, .. } = event {
+            touch |= *phase == TouchPhase::Started;
+            self.touch_scroll = touch && !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        }
+        if !free {
+            return false;
+        }
         match event {
-            WindowEvent::MouseWheel { delta: MouseScrollDelta::PixelDelta(p), .. } if !self.modifiers.super_key() => {
+            WindowEvent::MouseWheel { delta: MouseScrollDelta::PixelDelta(p), .. } if touch && !self.modifiers.super_key() => {
                 // The delta moves the map. Move the camera the other way, as for a middle drag.
                 self.trackpad_pan -= Vec2::new(p.x as f32, p.y as f32);
             }
@@ -136,6 +191,7 @@ impl Input {
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    let code = main_key(code);
                     match event.state {
                         ElementState::Pressed if !ui_wants_keyboard => {
                             if self.held.insert(code) {
@@ -167,8 +223,11 @@ impl Input {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let b = MouseButtonId::from(*button);
+                // (The interface has no use for the buttons at a mouse's side: over it too, they
+                // are whatever the player made of them, as the keys are.)
+                let side = matches!(b, MouseButtonId::Other(_));
                 match state {
-                    ElementState::Pressed if !ui_wants_pointer => {
+                    ElementState::Pressed if !ui_wants_pointer || side => {
                         self.buttons_held.insert(b);
                         self.buttons_pressed.insert(b);
                         self.pressed_modifiers.insert(b, self.modifiers);
@@ -236,11 +295,39 @@ impl Input {
         self.claimed.extend(keys.iter().copied());
     }
 
+    /// A button's press or click of this frame, done with: nothing else answers it.
+    pub fn claim_button(&mut self, button: MouseButtonId) {
+        self.buttons_pressed.remove(&button);
+        self.buttons_released.remove(&button);
+    }
+
+    /// Everything pressed, clicked or struck this frame, done with: the settings wait for a key,
+    /// which is theirs. What is held stays so (a key's repeats are no press of it once they have
+    /// it).
+    pub fn claim_presses(&mut self) {
+        self.pressed.clear();
+        self.buttons_pressed.clear();
+        self.buttons_released.clear();
+        self.pad_actions.clear();
+        self.pad_buttons.clear();
+    }
+
     /// Presses a key for this frame (scripted checks).
     pub fn press(&mut self, key: KeyCode) {
         self.pressed.insert(key);
         self.held.insert(key);
         self.key_modifiers.insert(key, self.modifiers);
+    }
+
+    /// The keyboard's modifiers held from now on (scripted checks).
+    pub fn script_modifiers(&mut self, held: ModifiersState) {
+        self.kb_modifiers = held;
+        self.modifiers = held | self.pad_modifiers;
+    }
+
+    /// Lets go of a key (scripted checks).
+    pub fn release(&mut self, key: KeyCode) {
+        self.held.remove(&key);
     }
 
     /// The keys pressed this frame.
@@ -260,21 +347,27 @@ impl Input {
         self.buttons_released.contains(&b)
     }
 
-    /// The right button, since it last went down, has gone further than a click's few pixels
-    /// (`DRAG_THRESHOLD`) from where it did: a drag, which turns the 3D view
-    /// (`App::update_camera`) and never gives a click's order when the button comes up, even
-    /// back where it began (players giving orders with the right button found every click
-    /// turned the view a little). Kept here, not by the battle, so that every view whose camera
-    /// turns sees it (photo mode and the map editor too, which take no orders). Never in the
-    /// frame the button goes down.
-    pub fn right_dragged(&self) -> bool {
-        !self.buttons_pressed.contains(&MouseButtonId::Right)
-            && (self.right_drag || self.right_down.is_some_and(|at| (self.mouse - at).length() >= DRAG_THRESHOLD))
+    /// The button, since it went down, has gone further than a click's few pixels
+    /// (`DRAG_THRESHOLD`) from where it did: a drag, which may turn the 3D view
+    /// (`App::update_camera`) and is no click when it comes up, even back where it began (players
+    /// giving orders with the right button found every click turned the view a little). Kept here,
+    /// not by the battle, so that every view whose camera turns sees it (photo mode and the map
+    /// editor too, which take no orders). Never in the frame the button goes down.
+    pub fn dragged(&self, b: MouseButtonId) -> bool {
+        !self.buttons_pressed.contains(&b) && self.downs.get(&b).is_some_and(|down| down.dragged || (self.mouse - down.at).length() >= DRAG_THRESHOLD)
     }
 
-    /// The right button is held and dragged (`right_dragged`): the 3D view turns with it.
-    pub fn right_dragging(&self) -> bool {
-        self.button_held(MouseButtonId::Right) && self.right_dragged()
+    /// The button came up this frame, a click ([`Self::dragged`]): the modifiers it went down with.
+    pub fn clicked(&self, b: MouseButtonId) -> Option<ModifiersState> {
+        (self.button_released(b) && !self.dragged(b)).then(|| self.down_modifiers(b))
+    }
+
+    /// The modifiers a button went down with, held since or let go of this frame.
+    pub fn down_modifiers(&self, b: MouseButtonId) -> ModifiersState {
+        match self.downs.get(&b) {
+            Some(down) if !self.button_pressed(b) => down.modifiers,
+            _ => self.button_pressed_modifiers(b),
+        }
     }
 
     /// Modifiers when this button was pressed/released, falling back to the current
@@ -382,15 +475,17 @@ impl Input {
 
     /// Clears per-frame edge state; call at the end of each frame.
     pub fn end_frame(&mut self) {
-        // (The right button's drag, `right_dragged`: where it went down, and whether it has gone
-        // far enough from there, as the frames saw the pointer: scripted input moves it without
-        // window events.)
-        if self.buttons_pressed.contains(&MouseButtonId::Right) {
-            self.right_down = Some(self.mouse);
-            self.right_drag = false;
-        } else if self.right_dragging() {
-            self.right_drag = true;
+        // (The buttons' drags, `dragged`: where each went down, and whether it has gone far enough
+        // from there, as the frames saw the pointer: scripted input moves it without window
+        // events.)
+        for &b in &self.buttons_pressed {
+            self.downs.insert(b, Down { at: self.mouse, modifiers: self.button_pressed_modifiers(b), dragged: false });
         }
+        let (mouse, held) = (self.mouse, &self.buttons_held);
+        self.downs.retain(|b, down| {
+            down.dragged |= (mouse - down.at).length() >= DRAG_THRESHOLD;
+            held.contains(b)
+        });
         self.claimed.clear();
         self.pad_actions.clear();
         self.pad_buttons.clear();
@@ -490,15 +585,25 @@ mod tests {
     }
 
     fn scroll(delta: MouseScrollDelta) -> WindowEvent {
-        WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta, phase: TouchPhase::Moved }
+        scroll_phase(delta, TouchPhase::Moved)
+    }
+
+    fn scroll_phase(delta: MouseScrollDelta, phase: TouchPhase) -> WindowEvent {
+        WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta, phase }
+    }
+
+    /// As macOS sends them, precise: where a touch gesture (or its momentum) begins or ends.
+    fn touch(phase: TouchPhase) -> WindowEvent {
+        scroll_phase(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)), phase)
     }
 
     #[test]
     fn trackpad_scroll_drags_the_map_in_both_axes_without_zoom_or_button_events() {
         let mut input = Input::default();
         let drag = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(24.5, -12.0)));
+        assert!(input.camera_gesture(&touch(TouchPhase::Started), true));
         for _ in 0..2 {
-            if !input.camera_gesture(&drag) { input.on_event(&drag, false, false); }
+            if !input.camera_gesture(&drag, true) { input.on_event(&drag, false, false); }
         }
         assert_eq!(input.wheel, 0.0);
         assert_eq!(input.trackpad_pan, Vec2::new(-49.0, 24.0));
@@ -506,26 +611,66 @@ mod tests {
         assert_eq!(input.mouse_delta, Vec2::ZERO);
         input.end_frame();
         assert_eq!(input.trackpad_pan, Vec2::ZERO);
-        input.camera_gesture(&drag);
+        input.camera_gesture(&drag, true);
         input.on_event(&WindowEvent::Focused(false), false, false);
         assert_eq!(input.trackpad_pan, Vec2::ZERO);
+    }
+
+    /// A mouse whose driver smooths its wheel sends pixels as a trackpad does, but no beginning
+    /// or end of a gesture: it zooms, as it did, and goes on doing so after a trackpad was used.
+    #[test]
+    fn a_mouse_with_smooth_scrolling_zooms_as_any_wheel() {
+        let mut input = Input::default();
+        let turn = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 60.0)));
+        let turned = |input: &mut Input| {
+            input.end_frame();
+            if !input.camera_gesture(&turn, true) { input.on_event(&turn, false, false); }
+            (input.wheel, input.trackpad_pan)
+        };
+        assert_eq!(turned(&mut input), (1.0, Vec2::ZERO), "a mouse's");
+        input.camera_gesture(&touch(TouchPhase::Started), true);
+        assert_eq!(turned(&mut input), (0.0, Vec2::new(0.0, -60.0)), "the fingers on the trackpad");
+        input.camera_gesture(&touch(TouchPhase::Ended), true);
+        input.camera_gesture(&touch(TouchPhase::Started), true);
+        assert_eq!(turned(&mut input), (0.0, Vec2::new(0.0, -60.0)), "its momentum, the fingers gone");
+        input.camera_gesture(&touch(TouchPhase::Ended), true);
+        assert_eq!(turned(&mut input), (1.0, Vec2::ZERO), "the mouse again");
+        input.camera_gesture(&touch(TouchPhase::Started), true);
+        input.camera_gesture(&touch(TouchPhase::Cancelled), true);
+        assert_eq!(turned(&mut input), (1.0, Vec2::ZERO), "fingers laid on the trackpad and lifted");
+    }
+
+    /// A touch gesture begun over a panel, which takes it, pans the battle once the pointer is
+    /// over that: it never turns into a zoom half way.
+    #[test]
+    fn a_trackpad_gesture_begun_over_a_panel_pans_the_battle_after_it() {
+        let mut input = Input::default();
+        let drag = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(10.0, 0.0)));
+        assert!(!input.camera_gesture(&touch(TouchPhase::Started), false));
+        assert!(!input.camera_gesture(&drag, false), "the panel's");
+        assert_eq!(input.trackpad_pan, Vec2::ZERO);
+        assert!(input.camera_gesture(&drag, true));
+        assert_eq!(input.trackpad_pan, Vec2::new(-10.0, 0.0));
+        assert!(!input.camera_gesture(&touch(TouchPhase::Ended), false), "ended over a panel");
+        assert!(!input.camera_gesture(&drag, true), "and over with");
     }
 
     #[test]
     fn pinch_zooms_and_wheel_or_command_scroll_keep_their_zoom() {
         let mut input = Input::default();
         let pinch = |delta| WindowEvent::PinchGesture { device_id: DeviceId::dummy(), delta, phase: TouchPhase::Moved };
-        assert!(input.camera_gesture(&pinch(0.2)));
+        assert!(input.camera_gesture(&pinch(0.2), true));
         assert!((Input::WHEEL_ZOOM.powf(input.wheel) - 0.2_f32.exp()).abs() < 1e-5);
-        input.camera_gesture(&pinch(f64::NAN));
-        input.camera_gesture(&pinch(-0.2));
+        input.camera_gesture(&pinch(f64::NAN), true);
+        input.camera_gesture(&pinch(-0.2), true);
         assert!(input.wheel.abs() < 1e-5);
         let wheel = scroll(MouseScrollDelta::LineDelta(0.0, 2.0));
-        assert!(!input.camera_gesture(&wheel));
+        assert!(!input.camera_gesture(&wheel, true));
         input.on_event(&wheel, false, false);
         input.modifiers = ModifiersState::SUPER;
         let precise = scroll(MouseScrollDelta::PixelDelta(PhysicalPosition::new(3.0, 60.0)));
-        assert!(!input.camera_gesture(&precise));
+        assert!(!input.camera_gesture(&touch(TouchPhase::Started), true));
+        assert!(!input.camera_gesture(&precise, true));
         input.on_event(&precise, false, false);
         assert_eq!(input.wheel, 3.0);
         assert_eq!(input.trackpad_pan, Vec2::ZERO);
@@ -576,71 +721,110 @@ mod tests {
 
     #[test]
     fn quick_keyboard_chords_keep_the_modifiers_of_the_press() {
-        let plain = crate::keys::Binding::parse("A").unwrap();
-        let chord = crate::keys::Binding::parse("Ctrl+A").unwrap();
+        // (A attacks and Ctrl+A selects everything.)
+        let keys = crate::keys::Bindings::from_config(&Default::default());
+        let (plain, chord) = ("attack", "select_all");
         let mut input = Input::default();
         modifiers(&mut input, ModifiersState::CONTROL);
         input.press(KeyCode::KeyA);
         modifiers(&mut input, ModifiersState::empty());
         input.apply_pad(&crate::gamepad::PadFrame::default(), false);
-        assert!(chord.pressed(&input), "releasing Ctrl before redraw must not lose Ctrl+A");
-        assert!(!plain.pressed(&input), "Ctrl+A must not become a plain A command");
-        assert!(plain.held(&input) && !chord.held(&input), "holds follow the current modifiers");
+        assert!(keys.pressed(&input, chord), "releasing Ctrl before redraw must not lose Ctrl+A");
+        assert!(!keys.pressed(&input, plain), "Ctrl+A must not become a plain A command");
+        assert!(keys.held(&input, plain) && !keys.held(&input, chord), "holds follow the current modifiers");
         input.end_frame();
         input.press(KeyCode::KeyA);
         modifiers(&mut input, ModifiersState::CONTROL);
-        assert!(plain.pressed(&input), "a later Ctrl press must not change an earlier A");
-        assert!(!chord.pressed(&input));
+        assert!(keys.pressed(&input, plain), "a later Ctrl press must not change an earlier A");
+        assert!(!keys.pressed(&input, chord));
+    }
+
+    /// The buttons at a mouse's side are the game's over the interface too, as the keys are.
+    #[test]
+    fn side_buttons_reach_the_game_over_a_panel() {
+        let mut input = Input::default();
+        for button in [MouseButton::Back, MouseButton::Middle, MouseButton::Left] {
+            mouse_event(&mut input, button, ElementState::Pressed, true);
+        }
+        assert_eq!(input.buttons_pressed, HashSet::from([MouseButtonId::BACK]));
+        input.end_frame();
+        mouse_event(&mut input, MouseButton::Back, ElementState::Released, true);
+        assert!(input.clicked(MouseButtonId::BACK).is_some());
+    }
+
+    /// A key the settings are given is no shortcut of the game's, nor are its repeats.
+    #[test]
+    fn a_press_the_settings_take_is_not_the_games() {
+        let mut input = Input::default();
+        input.press(KeyCode::F10);
+        mouse_event(&mut input, MouseButton::Middle, ElementState::Pressed, false);
+        input.apply_pad(&crate::gamepad::PadFrame { actions: vec!["stop"], struck: vec![gilrs::Button::North], ..Default::default() }, false);
+        input.claim_presses();
+        assert!(!input.pressed(KeyCode::F10) && input.held(KeyCode::F10));
+        assert!(!input.button_pressed(MouseButtonId::Middle) && !input.pad_action("stop") && !input.pad_struck(gilrs::Button::North));
+        input.end_frame();
+        mouse_event(&mut input, MouseButton::Middle, ElementState::Released, false);
+        input.claim_button(MouseButtonId::Middle);
+        assert_eq!(input.clicked(MouseButtonId::Middle), None);
     }
 
     #[test]
-    fn only_a_right_drag_past_a_clicks_few_pixels_turns_the_view() {
+    fn a_drag_is_further_than_a_clicks_few_pixels() {
+        use MouseButtonId::{Left, Right};
         let mut input = Input { mouse: Vec2::new(500.0, 400.0), ..Default::default() };
         let moved = |input: &mut Input, x: f32| {
             let p = PhysicalPosition::new(f64::from(x), 400.0);
             input.on_event(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: p }, false, false);
         };
         // A click whose pointer shakes by 4 px: never a drag, not even as it comes up.
+        modifiers(&mut input, ModifiersState::ALT);
         mouse_event(&mut input, MouseButton::Right, ElementState::Pressed, false);
-        assert!(!input.right_dragging(), "not in the frame it goes down");
+        assert!(!input.dragged(Right), "not in the frame it goes down");
         input.end_frame();
+        modifiers(&mut input, ModifiersState::empty());
         moved(&mut input, 504.0);
-        assert!(!input.right_dragging(), "a click's few pixels do not turn the view");
+        assert!(!input.dragged(Right), "a click's few pixels");
+        assert_eq!(input.clicked(Right), None, "not yet let go of");
         input.end_frame();
         mouse_event(&mut input, MouseButton::Right, ElementState::Released, false);
-        assert!(input.button_released(MouseButtonId::Right) && !input.right_dragged(), "a click");
+        assert_eq!(input.clicked(Right), Some(ModifiersState::ALT), "a click, with what it went down with");
         input.end_frame();
         // A drag of 40 px: dragging, and still a drag back where it began and as it comes up.
         mouse_event(&mut input, MouseButton::Right, ElementState::Pressed, false);
-        assert!(!input.right_dragging(), "a new press starts afresh");
+        assert!(!input.dragged(Right), "a new press starts afresh");
         input.end_frame();
         moved(&mut input, 544.0);
-        assert!(input.right_dragging(), "a drag turns the view");
+        assert!(input.dragged(Right) && !input.dragged(Left), "a drag, and of no other button");
         input.end_frame();
         moved(&mut input, 504.0);
-        assert!(input.right_dragging(), "still a drag, back where it began");
+        assert!(input.dragged(Right), "still a drag, back where it began");
         input.end_frame();
         mouse_event(&mut input, MouseButton::Right, ElementState::Released, false);
-        assert!(input.right_dragged() && !input.right_dragging(), "a drag's release: no click, and the view still");
+        assert!(input.button_released(Right) && input.dragged(Right) && input.clicked(Right).is_none(), "a drag's release is no click");
         input.end_frame();
+        assert!(!input.dragged(Right), "over with");
         // Moved and let go between two frames: a drag all the same.
         mouse_event(&mut input, MouseButton::Right, ElementState::Pressed, false);
         input.end_frame();
         moved(&mut input, 560.0);
         mouse_event(&mut input, MouseButton::Right, ElementState::Released, false);
-        assert!(input.right_dragged(), "let go far from where it went down");
+        assert!(input.dragged(Right), "let go far from where it went down");
         input.end_frame();
         // A scripted click, down and up in one frame, wherever the pointer was set: a click.
         input.mouse = Vec2::new(100.0, 100.0);
-        input.buttons_pressed.insert(MouseButtonId::Right);
-        input.buttons_released.insert(MouseButtonId::Right);
-        assert!(!input.right_dragged(), "a click in one frame");
+        input.modifiers = ModifiersState::SHIFT;
+        input.buttons_pressed.insert(Right);
+        input.buttons_released.insert(Right);
+        assert_eq!(input.clicked(Right), Some(ModifiersState::SHIFT), "a click in one frame");
         input.end_frame();
-        // The left button never drags the view round.
+        // Two buttons at once, each by itself.
         mouse_event(&mut input, MouseButton::Left, ElementState::Pressed, false);
         input.end_frame();
         moved(&mut input, 700.0);
-        assert!(!input.right_dragging());
+        mouse_event(&mut input, MouseButton::Right, ElementState::Pressed, false);
+        input.end_frame();
+        mouse_event(&mut input, MouseButton::Right, ElementState::Released, false);
+        assert!(input.dragged(Left) && input.clicked(Right).is_some());
     }
 
     #[test]
@@ -788,24 +972,27 @@ mod tests {
 
     #[test]
     fn loading_cancellation_uses_fresh_edges_and_drops_unfocused_keys() {
-        let quit = crate::keys::Binding::parse("Ctrl+Q").unwrap();
+        let mut keys = ta_config::Keys::default();
+        keys.set("quit", "Ctrl+Q");
+        let keys = crate::keys::Bindings::from_config(&keys);
+        let quit = |input: &Input| keys.pressed(input, "quit");
         let mut input = Input::default();
         input.press(KeyCode::KeyQ);
-        assert!(!quit.pressed(&input));
+        assert!(!quit(&input));
         input.end_frame(); // loading checks and retires edges after every window event
         input.held.remove(&KeyCode::KeyQ); // Q released before Ctrl
         input.benchmark_event(&WindowEvent::ModifiersChanged(ModifiersState::CONTROL.into()));
-        assert!(!quit.pressed(&input), "a later modifier must not revive an old key press");
+        assert!(!quit(&input), "a later modifier must not revive an old key press");
         input.end_frame();
         input.press(KeyCode::KeyQ);
-        assert!(quit.pressed(&input), "a fresh quit key still cancels with Ctrl held");
+        assert!(quit(&input), "a fresh quit key still cancels with Ctrl held");
 
         assert!(!input.benchmark_event(&WindowEvent::Focused(false)), "focus still reaches the window handler");
         assert!(!input.held(KeyCode::KeyQ) && !input.pressed(KeyCode::KeyQ));
         assert!(input.modifiers.is_empty());
         assert!(!input.benchmark_event(&WindowEvent::Focused(true)));
         input.press(KeyCode::KeyQ);
-        assert!(!quit.pressed(&input), "Ctrl released outside the window must not stick");
+        assert!(!quit(&input), "Ctrl released outside the window must not stick");
         input.end_frame();
         input.apply_pad(&crate::gamepad::PadFrame::default(), false);
         assert!(input.modifiers.is_empty(), "the saved keyboard modifiers were cleared too");

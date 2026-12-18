@@ -3,11 +3,11 @@
 //! a flat map.
 
 use super::*;
-use crate::DirectInput;
+use crate::{AltTrigger, DirectInput};
 use crate::unit::DirectControl;
 
 /// No throttle, no turn, the sight level and due south (heading 0), the trigger let go.
-const STILL: DirectInput = DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false };
+const STILL: DirectInput = DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false, alt: crate::AltTrigger::Off, eye: None };
 
 fn drive(sim: &mut Sim, unit: UnitId, input: DirectInput, ticks: usize) {
     for _ in 0..ticks {
@@ -279,7 +279,7 @@ fn letting_go_puts_the_turrets_back_to_rest() {
 fn in_the_crowd_a_driven_unit_moves_with_its_way_and_fights_only_what_it_aims_at() {
     let data = data_of(&[unit("TANK", "CanMove=1; MaxVelocity=2; FootprintX=1; FootprintZ=1;")]);
     let mut sim = sim_of(data, 2);
-    let driven = |input| DirectControl { aim_piece: None, player: 0, input, expires: u64::MAX, pull: None };
+    let driven = |input| DirectControl { aim_piece: None, player: 0, input, expires: u64::MAX, pull: None, alt_pull: None };
     let (a, b) = (put(&mut sim, "TANK", 0, 500, 300), put(&mut sim, "TANK", 0, 500, 300));
     let body = sim.unit_type(sim.unit(a).unwrap()).radius * 4 / 5;
     // Overlapping by 2 px: `a` driven ahead, `b` standing idle.
@@ -497,4 +497,163 @@ fn a_click_waits_for_the_shots_price() {
     sim.players[0].economy.energy = Fx::from_int(1_000);
     drive(&mut sim, id, STILL, 3);
     assert_eq!(shots(&mut sim, id).len(), 1, "fired once the energy came, once");
+}
+
+/// A driven unit goes on firing on the enemy under its sight on the move, as it does standing and
+/// as it does by itself: going past it, the bearing changes every tick, and going up to it (below
+/// the gun) the pitch alone, and the script is asked to aim again each time. Each shot waits for
+/// the script's answer to a new aim: asked anew every tick before the turn it waited for was done,
+/// it never gave one, and after the first shot the unit fired no more until it stood still.
+#[test]
+fn a_driven_unit_goes_on_firing_on_an_enemy_on_the_move() {
+    use crate::cob::CobProgram;
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    // The turret's speed in angle units a second, and what the script answers.
+    for (speed, answer) in [(4_000, 1), (16_000, 1), (200_000, 1), (16_000, 0)] {
+        for (ahead, at) in [(false, (500, 500)), (true, (300, 700))] {
+            let data = data_of(&[
+                unit("DRIVER", "CanMove=1; MaxVelocity=1; Acceleration=1; BrakeRate=1; TurnRate=1000; Weapon1=GUN;"),
+                unit("TARGET", "MaxDamage=1000000;"),
+                weapon_file("GUN", "range=600; turret=1; reloadtime=0.5;"),
+            ]);
+            let mut sim = sim_of(data, 2);
+            sim.los_enabled = false;
+            let kind = sim.types.id("DRIVER").unwrap();
+            let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+            let model = Arc::make_mut(&mut ty.model);
+            model.pieces = vec![crate::defs::PieceDef { name: "turret".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO }];
+            model.height = Fx::from_int(80);
+            ty.model_to_cob = vec![Some(0)];
+            // TA's way to aim: an older aim ended, the turret turned to the heading and waited for.
+            let script = CobScript {
+                pieces: vec!["turret".into()],
+                functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
+                code: vec![
+                    op::CREATE_LOCAL, op::CREATE_LOCAL,
+                    op::PUSH_CONSTANT, 2, op::SIGNAL,
+                    op::PUSH_CONSTANT, 2, op::SET_SIGNAL_MASK,
+                    op::PUSH_CONSTANT, speed, op::PUSH_LOCAL, 0, op::TURN, 0, 1,
+                    op::WAIT_TURN, 0, 1, op::PUSH_CONSTANT, answer, op::RETURN,
+                ],
+                ..Default::default()
+            };
+            ty.script = Some(Arc::new(CobProgram::new(script, &["turret".into()])));
+            let id = put(&mut sim, "DRIVER", 0, 300, 300);
+            let enemy = put(&mut sim, "TARGET", 1, at.0, at.1);
+            let mut fired = [0; 2];
+            for (moving, fired) in fired.iter_mut().enumerate() {
+                for tick in 0..150 {
+                    // The sight kept on the enemy, the trigger held.
+                    let u = sim.unit(id).unwrap();
+                    let from = u.model_pos(sim.unit_type(u)) + FxVec3::new(Fx::ZERO, sim.unit_type(u).model.height / 2, Fx::ZERO);
+                    let to = sim.target_point(Target::Unit(enemy)).unwrap() - from;
+                    let input = DirectInput { throttle: moving as i8 * 100, heading: crate::fixed::heading_of(to), pitch: crate::fixed::atan2(to.y, to.length_xz()), fire: true, ..STILL };
+                    drive(&mut sim, id, input, 1);
+                    assert_eq!(sim.unit(id).unwrap().weapons[0].target, Some(Target::Unit(enemy)));
+                    let shots = shots(&mut sim, id).len();
+                    // (The turret coming round at first, and the way gathered.)
+                    if tick >= 60 { *fired += shots; }
+                }
+            }
+            let case = format!("turret {speed}, answer {answer}, towards it {ahead}: {fired:?} shots standing and moving");
+            assert!(sim.unit(id).unwrap().pos.z > Fx::from_int(430), "on the move: {case}");
+            if answer == 0 {
+                assert_eq!(fired, [0, 0], "refused: {case}");
+            } else {
+                assert!(fired[0] >= 5 && fired[1] + 1 >= fired[0], "{case}");
+            }
+        }
+    }
+}
+
+/// The shots of each of `unit`'s weapons, by name, while it is driven with `input` for `ticks`.
+fn fired(sim: &mut Sim, unit: UnitId, input: DirectInput, ticks: usize) -> Vec<String> {
+    sim.take_events();
+    drive(sim, unit, input, ticks);
+    shots(sim, unit).into_iter().map(|(w, _)| sim.weapon_types.get(w).name.clone()).collect()
+}
+
+/// A Commander's second trigger fires its D-gun as it is pressed, a click once, and on while it is
+/// held as the D-gun loads; the trigger fires its laser alone, and the second trigger not its laser.
+#[test]
+fn a_commanders_second_trigger_fires_its_d_gun() {
+    let data = data_of(&[
+        unit("COM", "Commander=1; CanDgun=1; CanMove=1; MaxVelocity=1; Weapon1=LASER; Weapon3=DGUN;"),
+        weapon_file("LASER", "turret=1;"),
+        weapon_file("DGUN", "range=250; turret=1; commandfire=1; energypershot=400; reloadtime=1;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let id = put(&mut sim, "COM", 0, 300, 300);
+    assert_eq!(sim.alt_fire(id), Some(crate::AltFire::Trigger));
+    sim.players[0].economy.energy = Fx::from_int(5_000);
+    let held = DirectInput { alt: AltTrigger::Held, ..STILL };
+    let click = [fired(&mut sim, id, held, 1), fired(&mut sim, id, STILL, 60)].concat();
+    assert_eq!(click, ["DGUN"], "a click: once");
+    let on = fired(&mut sim, id, held, 100);
+    assert!(on.len() >= 2 && on.iter().all(|w| w == "DGUN"), "held: {on:?}");
+    drive(&mut sim, id, STILL, 60);
+    assert!(sim.unit(id).unwrap().weapons[2].target.is_none(), "its D-gun back at rest");
+    let lasers = fired(&mut sim, id, DirectInput { fire: true, ..STILL }, 40);
+    assert!(!lasers.is_empty() && lasers.iter().all(|w| w == "LASER"), "{lasers:?}");
+}
+
+/// Of a unit's two weapons each trigger fires one: the trigger the first, the second trigger the
+/// other, at once and on while it is held, a click once, both held both, the same two guns as well. Of
+/// more, the second trigger fires a manual-fire one, or else the one unlike the first that loads
+/// slowest, with its like, and the trigger the rest. A unit with
+/// one weapon to fire has no second trigger, and fires it with the trigger.
+#[test]
+fn each_trigger_fires_one_of_two_weapons() {
+    let data = data_of(&[
+        unit("SHIP", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Weapon2=CHARGE;"),
+        unit("MODDED", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Weapon2=CHARGE; Weapon3=SPECIAL;"),
+        unit("TRIO", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Weapon2=SLOW; Weapon3=FLAK;"),
+        unit("RACKS", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Weapon2=GUN; Weapon3=FLAK;"),
+        unit("TWIN", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Weapon2=GUN;"),
+        unit("GAP", "CanMove=1; MaxVelocity=1; Weapon1=STOCK; Weapon2=GUN; Weapon3=CHARGE;"),
+        unit("TANK", "CanMove=1; MaxVelocity=1; Weapon1=GUN;"),
+        unit("KEEPER", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Weapon2=STOCK;"),
+        weapon_file("GUN", "turret=1; reloadtime=0.5;"),
+        weapon_file("CHARGE", "turret=1; reloadtime=0.5;"),
+        weapon_file("SPECIAL", "turret=1; reloadtime=0.5; commandfire=1;"),
+        weapon_file("FLAK", "turret=1; reloadtime=0.4;"),
+        weapon_file("SLOW", "turret=1; reloadtime=1;"),
+        weapon_file("STOCK", "turret=1; stockpile=1;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let (trigger, alt) = (DirectInput { fire: true, ..STILL }, DirectInput { alt: AltTrigger::Held, ..STILL });
+    let kinds = |shots: Vec<String>| shots.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+    let ship = put(&mut sim, "SHIP", 0, 300, 300);
+    assert_eq!(sim.alt_fire(ship), Some(crate::AltFire::Trigger));
+    let on = fired(&mut sim, ship, alt, 60);
+    assert!(on.len() >= 3 && on.iter().all(|w| w == "CHARGE"), "held: {on:?}");
+    drive(&mut sim, ship, STILL, 30);
+    let click = [fired(&mut sim, ship, alt, 1), fired(&mut sim, ship, STILL, 1), fired(&mut sim, ship, STILL, 40)].concat();
+    assert_eq!(click, ["CHARGE"], "a click: once");
+    assert_eq!(kinds(fired(&mut sim, ship, trigger, 40)), ["GUN"], "the trigger: the first alone");
+    assert_eq!(kinds(fired(&mut sim, ship, DirectInput { fire: true, ..alt }, 40)), ["CHARGE", "GUN"], "both held: both");
+    let trio = put(&mut sim, "TRIO", 0, 300, 500);
+    assert_eq!(kinds(fired(&mut sim, trio, trigger, 40)), ["FLAK", "GUN"]);
+    assert_eq!(kinds(fired(&mut sim, trio, alt, 40)), ["SLOW"]);
+    let racks = put(&mut sim, "RACKS", 0, 500, 500);
+    assert_eq!(kinds(fired(&mut sim, racks, trigger, 40)), ["GUN"]);
+    assert_eq!(kinds(fired(&mut sim, racks, alt, 40)), ["FLAK"]);
+    let twin = put(&mut sim, "TWIN", 0, 500, 700);
+    let each = [trigger, alt, DirectInput { fire: true, ..alt }].map(|input| {
+        drive(&mut sim, twin, STILL, 30);
+        fired(&mut sim, twin, input, 1).len()
+    });
+    assert_eq!(each, [1, 1, 2], "one of the two a trigger");
+    let gap = put(&mut sim, "GAP", 0, 300, 700);
+    assert_eq!(kinds(fired(&mut sim, gap, trigger, 40)), ["GUN"], "of the two that fire, the first");
+    assert_eq!(kinds(fired(&mut sim, gap, alt, 40)), ["CHARGE"]);
+    let modded = put(&mut sim, "MODDED", 0, 500, 300);
+    assert_eq!(kinds(fired(&mut sim, modded, alt, 40)), ["SPECIAL"]);
+    assert_eq!(kinds(fired(&mut sim, modded, trigger, 40)), ["CHARGE", "GUN"]);
+    for name in ["TANK", "KEEPER"] {
+        let id = put(&mut sim, name, 0, 700, 300);
+        assert_eq!(sim.alt_fire(id), None, "{name}");
+        assert!(fired(&mut sim, id, alt, 40).is_empty(), "{name}");
+        assert_eq!(kinds(fired(&mut sim, id, trigger, 40)), ["GUN"], "{name}");
+    }
 }

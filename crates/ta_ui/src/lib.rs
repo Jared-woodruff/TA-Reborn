@@ -7,7 +7,8 @@
 //! custom-painted pieces (buttons, cards, switches, segmented selectors...);
 //! [`panel`] the window chrome for pages and modal dialogs, with their transitions;
 //! [`scroll`] scroll areas with a thumb in sight and their contents fading at a cut edge;
-//! [`settings`] the settings screen the game and the launcher share; [`sound`] the
+//! [`settings`] the settings screen the game and the launcher share; [`keys`] the game's keys
+//! as they are named, and the wait for a new one; [`sound`] the
 //! interface sounds widgets ask for; [`motion`] whether idle animations run or hold still.
 
 pub mod badges;
@@ -16,6 +17,7 @@ pub mod credits;
 pub mod faction;
 pub mod i18n;
 pub mod icon;
+pub mod keys;
 pub mod loading;
 pub mod metal;
 pub mod motion;

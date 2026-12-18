@@ -333,7 +333,7 @@ pub const LESSONS: [Lesson; 5] = [
             Step::new(n("Your Kbot Lab has built a squad of Peewees. Drag a box around them with the left mouse button to select them all."), Check::CombatSelected(4))
                 .aim(Aim::Squad)
                 .hint(n("Press the left button on open ground beside the squad, hold it, drag the box over them all and let go.")),
-            Step::new(n("Press Ctrl+1 to make them group 1. Pressing 1 selects them again from anywhere; pressing it twice brings the camera to them."), Check::Grouped)
+            Step::new(n("Press {make_group_1} to make them group 1. Pressing {group_1} selects them again from anywhere; pressing it twice brings the camera to them."), Check::Grouped)
                 .hint(n("Hold Ctrl and press 1 while the squad is selected.")),
             Step::new(
                 n("The enemy has an outpost at the marked place. Fight is attack-move: units walk there and take on whatever they meet on the way. Press {fight}, then click near the outpost."),
@@ -341,7 +341,7 @@ pub const LESSONS: [Lesson; 5] = [
             )
             .marker(Marker::Outpost)
             .aim(Aim::Order("fight"))
-            .hint(n("Select the squad first (press 1). Then press {fight}, or the Fight button among the orders, and click on the ground by the marked ring.")),
+            .hint(n("Select the squad first (press {group_1}). Then press {fight}, or the Fight button among the orders, and click on the ground by the marked ring.")),
             Step::new(
                 n("Destroy every building of the outpost. Its laser tower hits hard: keep the squad together, and queue reinforcements at the lab if you need them."),
                 Check::OutpostGone,
@@ -1117,7 +1117,7 @@ impl Tutorial {
                     Classic::Text(classic) if self.classic => classic,
                     _ => step.text,
                 };
-                let text = crate::keys::fill(words, game.keys.config(), game.order_button);
+                let text = crate::keys::fill(words_for(words, game.keys.config()), game.keys.config(), game.order_button);
                 ui.add(egui::Label::new(RichText::new(text).font(body(14.5)).color(if done { GREEN } else { TEXT_BRIGHT })).wrap());
                 if !done && let Some(count) = self.count(game) {
                     ui.add_space(6.0);
@@ -1126,7 +1126,7 @@ impl Tutorial {
                 if !done && !step.hint.is_empty() && self.stuck_for >= HINT_AFTER {
                     ui.add_space(8.0);
                     ui.label(w::caption(n("HINT")).color(AMBER_DIM));
-                    let hint = crate::keys::fill(step.hint, game.keys.config(), game.order_button);
+                    let hint = crate::keys::fill(words_for(step.hint, game.keys.config()), game.keys.config(), game.order_button);
                     ui.add(egui::Label::new(RichText::new(hint).font(body(13.5)).color(TEXT)).wrap());
                 }
                 ui.add_space(10.0);
@@ -1172,6 +1172,21 @@ impl Tutorial {
     }
 }
 
+/// The lessons' lines that say keys in words of their own (as they are spoken), and what takes
+/// their place once the player has given one of those keys' actions another.
+const REBOUND: &[(&str, &str)] = &[
+    (
+        "Look around. The arrow keys, the screen edges or dragging with the middle button scroll; the mouse wheel zooms towards the cursor, and dragging with the right button turns the view.",
+        n("Look around. To scroll: {scroll_up}, {scroll_left}, {scroll_down}, {scroll_right}, the screen edges, or {drag_view}. To turn the view: {turn_view}. The mouse wheel zooms towards the cursor."),
+    ),
+    ("Hold Ctrl and press 1 while the squad is selected.", n("Press {make_group_1} while the squad is selected.")),
+];
+
+/// A line of a lesson for the player's keys: its own words, or those of [`REBOUND`].
+fn words_for<'a>(words: &'a str, keys: &ta_config::Keys) -> &'a str {
+    REBOUND.iter().find(|(line, own)| *line == words && crate::keys::any_changed(own, keys)).map_or(words, |(_, own)| own)
+}
+
 /// The clip of a line said in the language in use, else in English (`tools/voice/tutorial.py`
 /// makes them): named by its English words with the keys and mouse buttons filled in, so a line
 /// reworded, or one with a key the player rebound, has none and is not heard.
@@ -1185,7 +1200,7 @@ pub fn voice_path(vfs: &ta_vfs::Vfs, words: &str, keys: &ta_config::Keys, order_
 /// A line's clip's name: the start of the SHA-256 of its English words with the keys filled in.
 fn clip_id(words: &str, keys: &ta_config::Keys, order_button: ta_config::OrderButton) -> String {
     use sha2::Digest;
-    let english = crate::keys::fill_english(words, keys, order_button);
+    let english = crate::keys::fill_english(words_for(words, keys), keys, order_button);
     sha2::Sha256::digest(english.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
@@ -1439,12 +1454,34 @@ mod tests {
                 _ => "",
             };
             for words in [step.text, step.hint, classic] {
+                assert_eq!(crate::keys::unknown(words).next(), None, "{words}");
                 assert!(!crate::keys::fill(words, &keys, ta_config::OrderButton::Right).contains('{'), "{words}");
             }
         }
         keys.set("fight", "Ctrl+G");
         let step = LESSONS.iter().flat_map(|l| l.steps).find(|s| s.text.contains("{fight}")).unwrap();
         assert!(crate::keys::fill(step.text, &keys, ta_config::OrderButton::Right).contains("Press Ctrl+G, then click"));
+    }
+
+    /// The lines spoken with their keys in words of their own have others for a player whose keys
+    /// those are not (and then no clip).
+    #[test]
+    fn lines_with_keys_in_their_words_have_others() {
+        let said = |line: &str, keys: &ta_config::Keys| crate::keys::fill_english(words_for(line, keys), keys, ta_config::OrderButton::Right);
+        let own = ta_config::Keys::default();
+        for (line, other) in REBOUND {
+            assert!(LESSONS.iter().flat_map(|l| l.steps).any(|step| step.text == *line || step.hint == *line), "no lesson says: {line}");
+            assert_eq!(crate::keys::unknown(other).next(), None, "{other}");
+            assert_eq!(said(line, &own), *line);
+        }
+        let mut keys = ta_config::Keys::default();
+        keys.set("turn_view", "Mouse4");
+        let [look, group] = [REBOUND[0].0, REBOUND[1].0];
+        assert_eq!(said(look, &keys), "Look around. To scroll: Up, Left, Down, Right, the screen edges, or Middle-drag. To turn the view: Mouse 4 and move the mouse. The mouse wheel zooms towards the cursor.");
+        assert_eq!(said(group, &keys), group, "its keys are what they were");
+        assert_ne!(clip_id(look, &keys, ta_config::OrderButton::Right), clip_id(look, &own, ta_config::OrderButton::Right));
+        keys.set("make_group_1", "Alt+1");
+        assert_eq!(said(group, &keys), "Press Alt+1 while the squad is selected.");
     }
 
     /// What the guide points at is named as the game knows it, and only steps that can be done

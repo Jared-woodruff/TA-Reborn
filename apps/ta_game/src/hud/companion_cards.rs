@@ -134,10 +134,10 @@ fn menu_card(ui: &mut egui::Ui, screen: Rect, key: &str, filling: &str, every_ba
     let sketch_size = vec2(sketch_width, (sketch_width * 0.56).min(220.0));
     // What it says, laid out where it has room: beside the sketch, or under it.
     let facts_room = if stacked { sketch_width } else { (room - 2.0 * PAD - sketch_width - GAP - 8.0).min(420.0) };
-    let sentence = tf("{key} opens and closes this screen", &[("key", &key)]);
+    let sentence = if key.is_empty() { t(ta_ui::keys::NONE).to_string() } else { tf("{key} opens and closes this screen", &[("key", &key)]) };
     // (The key on a cap of its own where the sentence leads with it, the rest of the sentence
     // after it; else the sentence as it is.)
-    let (cap, rest) = match sentence.strip_prefix(key) {
+    let (cap, rest) = match sentence.strip_prefix(key).filter(|_| !key.is_empty()) {
         Some(rest) => (Some(p.layout_no_wrap(key.to_string(), strong(13.0), pal().button_text)), rest.trim_start().to_string()),
         None => (None, sentence.clone()),
     };

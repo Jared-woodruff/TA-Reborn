@@ -38,8 +38,9 @@ impl Sim {
     }
 
     /// An idle builder that repairs round itself: the nearest damaged unit of its side or an
-    /// ally's (finished, not carried, not being taken apart) whose footprint is within its reach,
-    /// its order to mend it put first.
+    /// ally's (finished, not carried, not being taken apart) whose footprint is within its reach
+    /// (and in sight, where it needs a clear line to its work: `build_line_clear`), its order to
+    /// mend it put first.
     pub(super) fn repair_round(&mut self, id: UnitId, t: &UnitType) {
         if !(self.tick + id.slot as u64).is_multiple_of(LOOK_EVERY) {
             return;
@@ -60,7 +61,7 @@ impl Sim {
                 continue;
             }
             let d = Self::distance_to_footprint(pos, o.pos, ot.footprint);
-            if d <= reach && best.is_none_or(|(bd, bs, _)| (d, o.id.slot) < (bd, bs)) {
+            if d <= reach && best.is_none_or(|(bd, bs, _)| (d, o.id.slot) < (bd, bs)) && self.build_line_clear(t, pos, o.pos, ot.footprint) {
                 best = Some((d, o.id.slot, o.id));
             }
         }
@@ -88,7 +89,8 @@ impl Sim {
     /// put first among its orders: the nearest of its player's units unfinished or upgrading in
     /// place (not one its side is taking apart), else the nearest damaged unit of its side or an
     /// ally's (finished, not carried), else the nearest wreck worth reclaiming. Only what is within
-    /// its reach now, by the measure its order keeps to (`distance_to_footprint`): what went out of
+    /// its reach now, by the measure its order keeps to (`distance_to_footprint`, and a clear line
+    /// to it where it needs one, `build_line_clear`: Supreme Commander's): what went out of
     /// it, given up (`give_up`, its `unreachable` kept for builders on patrol, which pass it by on
     /// their way), is found again once it comes back, and a unit born in its slot is no stranger.
     pub(super) fn work_round(&mut self, id: UnitId, t: &UnitType) {
@@ -117,7 +119,7 @@ impl Sim {
                 continue;
             };
             let d = Self::distance_to_footprint(pos, o.pos, ot.footprint);
-            if d <= reach && best.is_none_or(|(br, bd, bs, _)| (rank, d, o.id.slot) < (br, bd, bs)) {
+            if d <= reach && best.is_none_or(|(br, bd, bs, _)| (rank, d, o.id.slot) < (br, bd, bs)) && self.build_line_clear(t, pos, o.pos, ot.footprint) {
                 best = Some((rank, d, o.id.slot, o.id));
             }
         }
@@ -135,8 +137,9 @@ impl Sim {
                     if !f.alive || !self.is_wreckage(f.def) || !def.reclaimable || !def.auto_reclaimable || self.reclaim_value(f.def).0 <= Fx::ZERO {
                         continue;
                     }
-                    let d = Self::distance_to_footprint(pos, f.pos, (def.footprint_x, def.footprint_z));
-                    if d <= reach && best.is_none_or(|(bd, bi)| (d, i) < (bd, bi)) {
+                    let fp = (def.footprint_x, def.footprint_z);
+                    let d = Self::distance_to_footprint(pos, f.pos, fp);
+                    if d <= reach && best.is_none_or(|(bd, bi)| (d, i) < (bd, bi)) && self.build_line_clear(t, pos, f.pos, fp) {
                         best = Some((d, i));
                     }
                 }
