@@ -1874,6 +1874,26 @@ fn ta42ai_uses_profile_limits_and_faithful_caps_while_legacy_does_not() {
     sim.step(&[]);
     let s = ta42ai.survey(&sim);
     assert!(ta42ai.build_allowed(&s, extractor), "below the limit the type is offered again");
+
+    // TA42AI's engineer and combat drops need air transports; retail profiles such as
+    // DEFAULT and AirBattle ban the Atlas and Valkyrie. The exemption must cover any
+    // air-capable transport by its properties, while ordinary unit limits still apply.
+    let transport_sim = fixture_edit(|data| {
+        let bomber = data.unit_id("BOMBER").unwrap();
+        data.units[bomber].transport_capacity = 1;
+    });
+    let bomber = transport_sim.types.id("BOMBER").unwrap();
+    let tank = transport_sim.types.id("TANK").unwrap();
+    let transport_units = ProfileUnits {
+        names: transport_sim.types.types.iter().map(|t| t.def.name.as_str()).collect(),
+        categories: transport_sim.types.types.iter().map(|t| t.def.category.as_str()).collect(),
+    };
+    let transport_tables = AiProfile::parse("plan any\nLimit BOMBER 0\nLimit TANK 0\n").tables(AiDifficulty::Medium, &transport_units);
+    let mut transport_ai = SkirmishAi::with_persona(0, &transport_sim, Difficulty::Normal, Persona::Ta42Ai);
+    transport_ai.apply_profile_limits(&transport_tables);
+    let s = transport_ai.survey(&transport_sim);
+    assert!(transport_ai.build_allowed(&s, bomber), "TA42AI ignores a profile ban on air transports");
+    assert!(!transport_ai.build_allowed(&s, tank), "other profile bans still apply");
 }
 
 #[test]

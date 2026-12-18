@@ -1208,12 +1208,17 @@ impl SkirmishAi {
 
     /// Applies the map's retail AI profile limits to a TA42AI brain. Limits cap how many units
     /// of one type may stand (0 bans, -1 unlimited); legacy personas ignore the profile.
+    /// Air transports stay unlimited: TA42AI's engineer and combat drops need them, while
+    /// retail profiles commonly ban the Atlas and Valkyrie (DEFAULT and AirBattle both do).
     pub fn apply_profile_limits(&mut self, tables: &ta_data::ai_profile::AiProfileTables) {
         if !self.ta42ai.ta42ai {
             return;
         }
         let n = self.limits.len().min(tables.limits.len());
-        self.limits[..n].copy_from_slice(&tables.limits[..n]);
+        for i in 0..n {
+            let air_transport = self.info.get(i).is_some_and(|t| t.kind == Locomotion::Air && t.transport > 0);
+            self.limits[i] = if air_transport { -1 } else { tables.limits[i] };
+        }
     }
 
     /// Whether a profile limit allows another unit of this type to stand.
