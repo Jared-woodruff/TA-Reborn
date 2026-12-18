@@ -8,24 +8,16 @@ use ta_formats::tnt::{FEATURE_VOID, TntMap};
 use crate::defs::{Locomotion, UnitType};
 use crate::fixed::{Fx, FxVec3};
 
-pub const CELL: i64 = 16;
+pub use ta_ai_api::world::{CELL, MoveSpec, Occupant, PlacementError, Region};
 
-/// A connected region of a movement class (see [`World::component`]); 0 is none. Maps have
-/// at most 2^28 cells, so labels never run out.
-pub type Region = u32;
-
-/// Terrain constraints of a movement type; unit types sharing one share passability data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MoveSpec {
-    pub footprint: (u32, u32),
-    pub max_slope: i32,
-    pub max_depth: i32,
-    pub min_depth: i32,
-    pub hover: bool,
+/// The movement type of a unit type (`MoveSpec` itself is `ta_ai_api`'s: the computer players
+/// read it too).
+pub trait MoveSpecExt {
+    fn for_type(t: &UnitType, classes: &[ta_data::MoveClass]) -> MoveSpec;
 }
 
-impl MoveSpec {
-    pub fn for_type(t: &UnitType, classes: &[ta_data::MoveClass]) -> MoveSpec {
+impl MoveSpecExt for MoveSpec {
+    fn for_type(t: &UnitType, classes: &[ta_data::MoveClass]) -> MoveSpec {
         let (max_slope, max_depth, min_depth) = match t.move_class.and_then(|c| classes.get(c)) {
             Some(mc) => (mc.max_slope, mc.max_water_depth, mc.min_water_depth),
             None => (t.def.max_slope, t.def.max_water_depth, t.def.min_water_depth),
@@ -42,25 +34,11 @@ impl MoveSpec {
             hover,
         }
     }
-
-    fn terrain_key(&self) -> (i32, i32, i32, bool) {
-        (self.max_slope, self.max_depth, self.min_depth, self.hover)
-    }
 }
 
-/// Reasons a building cannot be placed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlacementError {
-    OutOfBounds,
-    Occupied,
-    Feature,
-    TooDeep,
-    NeedsWater,
-    TooSteep,
-    /// Geothermal plants must stand on a vent.
-    NeedsGeothermal,
-    /// Extractors must cover a metal deposit (on a metal world, anywhere).
-    NeedsMetal,
+/// What of a movement type its terrain passability depends on (all but its footprint).
+fn terrain_key(spec: &MoveSpec) -> (i32, i32, i32, bool) {
+    (spec.max_slope, spec.max_depth, spec.min_depth, spec.hover)
 }
 
 /// What a cell of a building's site is to the building ([`crate::Sim::placement_cells`]), from the
@@ -122,16 +100,6 @@ pub struct OccupancyChange {
 /// Changes to the occupants kept (see [`World::changes_since`]): a distance field further
 /// behind than this is built again rather than brought up to date.
 const CHANGES_KEPT: usize = 4096;
-
-/// What occupies a cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Occupant {
-    Free,
-    /// A building (unit slot).
-    Unit(u32),
-    /// A blocking feature (feature slot).
-    Feature(u32),
-}
 
 /// The map's cells. What never changes after the map is set up (the terrain, the regions
 /// and passability computed from it) is shared between copies (`Arc`), so a copy of the
@@ -213,7 +181,7 @@ impl World {
     }
 
     pub fn size_px(&self) -> (Fx, Fx) {
-        (Fx::from_int(self.width as i64 * CELL), Fx::from_int(self.height as i64 * CELL))
+        ta_ai_api::world::size_px(self.width, self.height)
     }
 
     #[inline]
@@ -228,7 +196,7 @@ impl World {
 
     #[inline]
     pub fn cell_of(pos: FxVec3) -> (i32, i32) {
-        ((pos.x.0 >> 20) as i32, (pos.z.0 >> 20) as i32) // 16.16 / 16 px
+        ta_ai_api::world::cell_of(pos)
     }
 
     /// Height of the grid vertex (cx, cz), clamped to the map (matches the render mesh).
@@ -391,11 +359,11 @@ impl World {
         use rayon::prelude::*;
         let mut terrain: Vec<MoveSpec> = Vec::new();
         for s in specs {
-            if !self.terrain_ok.contains_key(&s.terrain_key()) && !terrain.iter().any(|t| t.terrain_key() == s.terrain_key()) {
+            if !self.terrain_ok.contains_key(&terrain_key(s)) && !terrain.iter().any(|t| terrain_key(t) == terrain_key(s)) {
                 terrain.push(*s);
             }
         }
-        let bits: Vec<_> = terrain.par_iter().map(|s| (s.terrain_key(), Arc::new(self.terrain_bits(s)))).collect();
+        let bits: Vec<_> = terrain.par_iter().map(|s| (terrain_key(s), Arc::new(self.terrain_bits(s)))).collect();
         self.terrain_ok.extend(bits);
         let mut todo: Vec<MoveSpec> = Vec::new();
         for s in specs {
@@ -414,7 +382,7 @@ impl World {
     /// two sliding-window counts of unsuitable cells; the map's outside counts as unsuitable.
     fn terrain_open(&self, spec: &MoveSpec) -> Vec<bool> {
         let (w, h) = (self.width as usize, self.height as usize);
-        let Some(bits) = self.terrain_ok.get(&spec.terrain_key()) else { return vec![false; w * h] };
+        let Some(bits) = self.terrain_ok.get(&terrain_key(spec)) else { return vec![false; w * h] };
         let bad = |i: usize| bits[i >> 6] & (1 << (i & 63)) == 0;
         let (fx, fz) = (spec.footprint.0 as i64, spec.footprint.1 as i64);
         // Unsuitable cells in each anchor's footprint columns...
@@ -557,7 +525,7 @@ impl World {
 
     #[cfg(test)]
     fn prepare_terrain(&mut self, spec: &MoveSpec) {
-        let key = spec.terrain_key();
+        let key = terrain_key(spec);
         if !self.terrain_ok.contains_key(&key) {
             let bits = self.terrain_bits(spec);
             self.terrain_ok.insert(key, Arc::new(bits));
@@ -590,7 +558,7 @@ impl World {
     /// Top-left cell of a footprint centred at an anchor cell.
     #[inline]
     pub fn footprint_origin(anchor: (i32, i32), fp: (u32, u32)) -> (i32, i32) {
-        (anchor.0 - fp.0 as i32 / 2, anchor.1 - fp.1 as i32 / 2)
+        ta_ai_api::world::footprint_origin(anchor, fp)
     }
 
     /// Can a unit of this spec stand with its footprint anchored at `anchor`?
@@ -745,7 +713,7 @@ impl World {
     /// Terrain-only passability (ignores buildings), used to decide whether a goal is
     /// reachable at all.
     pub fn terrain_passable(&self, spec: &MoveSpec, anchor: (i32, i32)) -> bool {
-        let Some(bits) = self.terrain_ok.get(&spec.terrain_key()) else { return false };
+        let Some(bits) = self.terrain_ok.get(&terrain_key(spec)) else { return false };
         let (x0, z0) = Self::footprint_origin(anchor, spec.footprint);
         (z0..z0 + spec.footprint.1 as i32).all(|z| (x0..x0 + spec.footprint.0 as i32).all(|x| self.terrain_bit(bits, x, z)))
     }
@@ -1002,9 +970,7 @@ impl World {
 
     /// Anchor cell for a unit centred at `pos` with footprint `fp` (inverse of anchor_to_pos).
     pub fn pos_to_anchor(pos: FxVec3, fp: (u32, u32)) -> (i32, i32) {
-        let x0 = ((pos.x - Fx::from_int(fp.0 as i64 * CELL) / 2).round_int()).div_euclid(CELL) as i32;
-        let z0 = ((pos.z - Fx::from_int(fp.1 as i64 * CELL) / 2).round_int()).div_euclid(CELL) as i32;
-        (x0 + fp.0 as i32 / 2, z0 + fp.1 as i32 / 2)
+        ta_ai_api::world::pos_to_anchor(pos, fp)
     }
 }
 

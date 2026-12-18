@@ -14,7 +14,7 @@
 //! is called off. Transports and passengers are told apart by their properties (capacity,
 //! what a transport can carry, where a unit can go), never by name, so mods work.
 
-use ta_sim::world::{CELL, MoveSpec, Region};
+use ta_ai_api::world::{CELL, MoveSpec, Region};
 
 use super::*;
 
@@ -84,7 +84,7 @@ impl SkirmishAi {
 
     /// Transport room wanted (units carried at once): none while our land units can get at
     /// the enemy by themselves (or early on); else some, more for a bigger stranded army.
-    pub(crate) fn want_transports(&mut self, sim: &Sim, s: &Survey) -> usize {
+    pub(crate) fn want_transports(&mut self, sim: &Battle, s: &Survey) -> usize {
         if s.minutes < 5 {
             return 0;
         }
@@ -106,7 +106,7 @@ impl SkirmishAi {
     /// most of them, fastest, per cost. Aircraft go anywhere; hovercraft and ships only
     /// where they suit (their movement class gets from home to the enemy, or the sea does),
     /// and only when no air transport is on offer or air lifts were shot down lately.
-    pub(crate) fn pick_transport(&self, sim: &Sim, s: &Survey, opts: &[usize]) -> Option<usize> {
+    pub(crate) fn pick_transport(&self, sim: &Battle, s: &Survey, opts: &[usize]) -> Option<usize> {
         // What needs carrying: our stranded units, else what our land factories make.
         let mut cargo: Vec<usize> = s.army.iter().filter(|u| self.stranded(u)).map(|u| u.type_id).collect();
         if cargo.is_empty() {
@@ -132,12 +132,12 @@ impl SkirmishAi {
     }
 
     /// Where idle air transports wait: behind the base, away from raiders.
-    fn transport_pad(&self, sim: &Sim) -> FxVec3 {
+    fn transport_pad(&self, sim: &Battle) -> FxVec3 {
         Self::clamp_to_map(sim, self.base - self.front_dir().scale(fx(160)))
     }
 
     /// How transport `t` gets about.
-    pub(crate) fn way(&self, sim: &Sim, t: &Unit) -> Way {
+    pub(crate) fn way(&self, sim: &Battle, t: &Unit) -> Way {
         let i = &self.info[t.type_id];
         match (i.kind, i.spec) {
             (Locomotion::Hover | Locomotion::Naval, Some(spec)) => {
@@ -177,7 +177,7 @@ impl SkirmishAi {
 
     /// Where a transport goes back to between loads: air transports to their pad, ships off
     /// the yard, hovercraft to the rally point.
-    fn transport_home(&self, sim: &Sim, t: &Unit) -> FxVec3 {
+    fn transport_home(&self, sim: &Battle, t: &Unit) -> FxVec3 {
         match self.info[t.type_id].kind {
             Locomotion::Air => self.transport_pad(sim),
             Locomotion::Naval => self.naval.as_ref().map_or(t.pos, |n| n.post),
@@ -201,7 +201,7 @@ impl SkirmishAi {
     /// side the transports come from (`from`), away from towers and enemy units, and for
     /// aircraft from anti-aircraft cover on the way and at the spot; for a surface transport,
     /// where it can come close enough to set them down.
-    pub(crate) fn landing_zone(&self, sim: &Sim, target: FxVec3, spec: &MoveSpec, from: FxVec3, way: &Way, off: i64) -> Option<FxVec3> {
+    pub(crate) fn landing_zone(&self, sim: &Battle, target: FxVec3, spec: &MoveSpec, from: FxVec3, way: &Way, off: i64) -> Option<FxVec3> {
         let region = map::region_at(&sim.world, spec, target);
         if region == 0 {
             return None;
@@ -250,7 +250,7 @@ impl SkirmishAi {
     /// no enemy building on land at all, an enemy start (to be looked at first); knowing only
     /// of ones too well defended, nothing yet. Also whether the target is one we have seen.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn lift_target(&self, sim: &Sim, spec: &MoveSpec, near: FxVec3, from: FxVec3, strength: i64, finish: bool, way: &Way) -> Option<(FxVec3, FxVec3, bool)> {
+    pub(crate) fn lift_target(&self, sim: &Battle, spec: &MoveSpec, near: FxVec3, from: FxVec3, strength: i64, finish: bool, way: &Way) -> Option<(FxVec3, FxVec3, bool)> {
         let sites = if *way == Way::Air { self.aa_sites() } else { Vec::new() };
         let takes = |defence: i64| if finish { defence <= strength } else { defence * 3 <= strength * 2 };
         let mut cands: Vec<(i64, u32, FxVec3)> = Vec::new();
@@ -289,7 +289,7 @@ impl SkirmishAi {
 
     /// The landing zone of the current lift for a movement class and a transport way
     /// (looked for once per pair).
-    fn zone_for(&mut self, sim: &Sim, spec: MoveSpec, way: Way) -> Option<FxVec3> {
+    fn zone_for(&mut self, sim: &Battle, spec: MoveSpec, way: Way) -> Option<FxVec3> {
         let lift = self.lift.as_ref()?;
         if let Some(&(_, _, p)) = lift.zones.iter().find(|(s, w, _)| *s == spec && *w == way) {
             return p;
@@ -304,7 +304,7 @@ impl SkirmishAi {
         lz
     }
 
-    pub(crate) fn run_transports(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_transports(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
         self.landed.retain(|&id| sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
@@ -623,12 +623,12 @@ impl SkirmishAi {
 
     /// Whether an enemy building still stands near a lift's target (or it is an enemy start
     /// nobody has found empty yet).
-    fn target_standing(&self, _sim: &Sim, target: FxVec3) -> bool {
+    fn target_standing(&self, _sim: &Battle, target: FxVec3) -> bool {
         self.enemy_buildings.iter().any(|(_, p, _, _)| p.within_xz(target, fx(250)))
             || self.enemy_bases.iter().any(|b| b.within_xz(target, fx(64))) && !self.cleared.iter().any(|(c, _)| c.within_xz(target, fx(300)))
     }
 
-    fn landed_centre(&self, sim: &Sim) -> Option<FxVec3> {
+    fn landed_centre(&self, sim: &Battle) -> Option<FxVec3> {
         let group: Vec<FxVec3> = self.landed.iter().filter_map(|&id| sim.unit(id)).map(|u| u.pos).collect();
         let n = group.len() as i64;
         (n > 0).then(|| {
@@ -639,7 +639,7 @@ impl SkirmishAi {
 
     /// Units set down across the water: idle ones go for the next target they can reach
     /// from where they stand (what ends the game when we are far stronger).
-    fn push_landed(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    fn push_landed(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let group: Vec<&Unit> = self.landed.iter().filter_map(|&id| sim.unit(id)).collect();
         let idle: Vec<&Unit> = group.iter().copied().filter(|u| u.orders.is_empty()).collect();

@@ -34,9 +34,9 @@ fn a_ship_reserved_for_repairs_is_not_reassigned_to_defence() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     ai.repairing.push((reserved, 0));
     let mut out = Vec::new();
-    ai.run_navy(&sim, &ai.survey(&sim), &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, .. } if units.contains(&other))), "the available ship should still defend");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, .. } if units.contains(&reserved))), "fleet orders must not overwrite a repair retreat");
+    ai.run_navy(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, .. } if units.contains(&other))), "the available ship should still defend");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, .. } if units.contains(&reserved))), "fleet orders must not overwrite a repair retreat");
 }
 
 #[test]
@@ -52,9 +52,9 @@ fn a_torpedo_fleet_does_not_commit_to_bombarding_dry_buildings() {
     let post = FxVec3::from_ints(200, 120, 300);
     ai.naval = Some(crate::navy::Naval { yard: sim.types.id("FACTORY").unwrap(), site: post, post, reaches: true });
     let mut out = Vec::new();
-    ai.run_navy(&sim, &ai.survey(&sim), &mut out);
+    ai.run_navy(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(!out.is_empty(), "the fleet should still scout or gather");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { order: Order::Fight(p), .. } if *p == at)), "torpedoes cannot justify a dry-land bombardment");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Fight(p), .. } if *p == at)), "torpedoes cannot justify a dry-land bombardment");
 }
 
 #[test]
@@ -64,9 +64,9 @@ fn a_torpedo_only_shipyard_cannot_justify_attacking_a_dry_base() {
     let yard = sim.types.id("FACTORY").unwrap();
     let site = FxVec3::from_ints(300, 120, 300);
     ai.enemy_bases = vec![FxVec3::from_ints(820, 150, 300)];
-    assert!(!ai.yard_reaches(&sim, yard, site), "torpedo range cannot justify a shipyard for inland bombardment");
+    assert!(!ai.yard_reaches(&w(&sim), yard, site), "torpedo range cannot justify a shipyard for inland bombardment");
     ai.enemy_bases = vec![FxVec3::from_ints(600, 120, 300)];
-    assert!(ai.yard_reaches(&sim, yard, site), "the same yard can still fight at a water base");
+    assert!(ai.yard_reaches(&w(&sim), yard, site), "the same yard can still fight at a water base");
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn the_naval_waiting_post_is_reachable_open_water_off_the_shipyard() {
     sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, setups[0].start, 0, true).unwrap();
     sim.tick = MINUTE;
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.plan_navy(&sim, &ai.survey(&sim));
+    ai.plan_navy(&w(&sim), &ai.survey(&w(&sim)));
     let plan = ai.naval.as_ref().expect("a builder can build the shipyard along this coast");
     for name in ["TANK", "BOMBER"] {
         let spec = sim.move_spec(sim.types.id(name).unwrap());
@@ -133,7 +133,7 @@ fn a_shipyard_is_planned_by_a_constructor_when_the_commander_has_none() {
     sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(260, 150, 650), 0, true).unwrap();
     sim.tick = MINUTE;
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.plan_navy(&sim, &ai.survey(&sim));
+    ai.plan_navy(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.naval.is_some(), "the constructor's shipyard is planned");
 }
 
@@ -147,11 +147,11 @@ fn looks_for_a_shipyard_with_no_builder_about_use_up_no_tries() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     for minute in 1..=4 {
         sim.tick = minute * MINUTE;
-        ai.plan_navy(&sim, &ai.survey(&sim));
+        ai.plan_navy(&w(&sim), &ai.survey(&w(&sim)));
     }
     assert!(ai.naval.is_none(), "nobody to build it");
     sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(260, 150, 650), 0, true).unwrap();
     sim.tick = 5 * MINUTE;
-    ai.plan_navy(&sim, &ai.survey(&sim));
+    ai.plan_navy(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.naval.is_some(), "a constructor at last: the shipyard is planned");
 }

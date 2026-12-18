@@ -65,6 +65,11 @@ jobs:
       - name: Check every workspace target
         run: cargo +1.95.0 check --workspace --all-targets --locked
 
+      # The computer players without the simulation: what a computer player of a mod's builds
+      # on (ta_ai_api), with the built-in one read through it alone.
+      - name: Check the computer players without the simulation
+        run: cargo +1.95.0 check -p ta_ai --no-default-features --locked
+
       - name: Test coverage checks
         run: python -m unittest discover -s tools/qa/tests -v
 

@@ -22,16 +22,7 @@ use crate::world::World;
 
 use super::Sim;
 
-/// One of an air transport's slots, compiled: the model piece its passenger hangs from, its class,
-/// the piece's place at rest (in the model, its heading 0), and the slots that may not be held with
-/// it (the larger slots it is under, and the smaller under it).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Slot {
-    pub piece: usize,
-    pub class: u32,
-    pub rest: FxVec3,
-    pub overlaps: Vec<u8>,
-}
+pub use ta_ai_api::catalogue::{Slot, slot_for, slots_fit};
 
 /// A model's pieces' places at rest (each its parents' offsets and its own).
 fn rest_places(model: &ModelDef) -> Vec<FxVec3> {
@@ -83,13 +74,6 @@ pub(crate) fn compile_slots(u: &ta_data::UnitDef, model: &ModelDef, locomotion: 
     slots
 }
 
-/// The slot a passenger of `class` takes, with `taken` held: the first free one of its class in
-/// the list's order, else of the smallest larger class with one free. None: no room.
-pub fn slot_for(slots: &[Slot], taken: &[u8], class: u32) -> Option<u8> {
-    let free = |k: usize| !taken.contains(&(k as u8)) && slots[k].overlaps.iter().all(|o| !taken.contains(o));
-    (0..slots.len()).filter(|&k| slots[k].class >= class && free(k)).min_by_key(|&k| (slots[k].class, k)).map(|k| k as u8)
-}
-
 /// How many passengers of the smallest class (1) the slots carry at once, filled in order.
 pub(crate) fn slot_capacity(slots: &[Slot]) -> u32 {
     let mut taken: Vec<u8> = Vec::new();
@@ -109,15 +93,7 @@ impl UnitType {
     /// transport without slots: no more of them than it carries). What the computer players ask
     /// before sending passengers to one.
     pub fn fits(&self, classes: &[u32]) -> bool {
-        if !self.has_slots() {
-            return classes.len() as u32 <= self.transport_capacity;
-        }
-        let mut taken: Vec<u8> = Vec::with_capacity(classes.len());
-        for &class in classes {
-            let Some(s) = slot_for(&self.transport_slots, &taken, class) else { return false };
-            taken.push(s);
-        }
-        true
+        slots_fit(&self.transport_slots, self.transport_capacity, classes)
     }
 }
 

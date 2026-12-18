@@ -33,7 +33,7 @@ impl SkirmishAi {
     /// two minutes of our metal income, by the most valuable of our factories and defences under no
     /// dome of ours (finished or going up), near enough that its dome takes it in (its middle well
     /// under the dome: the blasts outside spare it), or by the next of them where there is no room.
-    pub(crate) fn shield_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn shield_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if s.minutes < SHIELD_MINUTE || s.m_inc < fx(SHIELD_INCOME) || plan.shields > 0 {
             return None;
         }

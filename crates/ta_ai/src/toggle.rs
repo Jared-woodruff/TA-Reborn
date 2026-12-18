@@ -6,13 +6,13 @@
 //! and keeping what it has with nothing about. TA's own units have none: nothing here happens in its
 //! games.
 
-use ta_sim::{Command, Fx, Locomotion, Sim, Unit};
+use ta_ai_api::{Command, Fx, Locomotion, Battle, Unit};
 
 use super::{SECOND, SkirmishAi, Survey, THINK_TICKS};
 
 impl SkirmishAi {
     /// This think's toggles, where they are due (every two seconds).
-    pub(crate) fn run_toggles(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_toggles(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         if s.now % (2 * SECOND) >= THINK_TICKS {
             return;
         }
@@ -56,7 +56,7 @@ impl SkirmishAi {
     }
 
     /// What weapons `slots` of `u` would do a second to the enemies it sees within their reach.
-    fn toggle_worth(&self, sim: &Sim, s: &Survey, u: &Unit, slots: &[Option<usize>]) -> i64 {
+    fn toggle_worth(&self, sim: &Battle, s: &Survey, u: &Unit, slots: &[Option<usize>]) -> i64 {
         let mut worth = 0i64;
         for w in slots.iter().flatten().map(|&w| sim.weapon_types.get(w)) {
             if w.command_fire || w.def.stockpile || w.def.interceptor || w.default_damage <= Fx::ZERO {

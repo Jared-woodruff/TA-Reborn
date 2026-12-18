@@ -47,11 +47,11 @@ const GIFT_ENERGY: i64 = 3000;
 impl SkirmishAi {
     /// Our allies' signals given since we last thought: what they ask stands for a while
     /// (`run_army` acts on it); resources asked for are sent at once, from what we can spare.
-    pub(crate) fn hear_allies(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn hear_allies(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let me = self.player;
         let from = self.signals_from;
         self.signals_from = sim.signals.iter().map(|g| g.tick + 1).max().unwrap_or(from).max(from);
-        let fresh: Vec<ta_sim::Signal> = sim
+        let fresh: Vec<ta_ai_api::Signal> = sim
             .signals
             .iter()
             .filter(|g| g.tick >= from && g.player != me && sim.allied(g.player, me) && sim.players.get(g.player as usize).is_some_and(|p| !p.defeated))
@@ -114,7 +114,7 @@ impl SkirmishAi {
 
     /// A wave goes in at `target`: if that is where an ally asked, they hear it now; else, a
     /// wave worth it, our allies are called to it (at most every two minutes).
-    pub(crate) fn answer_attack(&mut self, sim: &Sim, now: u64, target: FxVec3, strength: i64, out: &mut Vec<Command>) {
+    pub(crate) fn answer_attack(&mut self, sim: &Battle, now: u64, target: FxVec3, strength: i64, out: &mut Vec<Command>) {
         if let Some(r) = self.requests.attack.as_mut().filter(|r| r.at == target) {
             // (Where an ally asked: told once; never asked of them again, which renewed their
             // ask of us, and theirs ours, for the rest of the game.)
@@ -132,7 +132,7 @@ impl SkirmishAi {
 
     /// Raiders at our base, or among our buildings, too strong for what we have at home: our
     /// allies are called to defend it (at most once a minute).
-    pub(crate) fn call_for_help(&mut self, sim: &Sim, now: u64, at: FxVec3, strength: i64, home: i64, out: &mut Vec<Command>) {
+    pub(crate) fn call_for_help(&mut self, sim: &Battle, now: u64, at: FxVec3, strength: i64, home: i64, out: &mut Vec<Command>) {
         let ours = at.within_xz(self.base, fx(1100)) || self.presence.around(at, 300) > 0;
         if strength * 5 > home * 4 && strength >= CALL_HELP_WORTH && ours && self.has_allies(sim) && self.help_called.is_none_or(|t| now >= t + MINUTE) {
             self.help_called = Some(now);
@@ -141,7 +141,7 @@ impl SkirmishAi {
     }
 
     /// Whether an ally is still in the game.
-    pub(crate) fn has_allies(&self, sim: &Sim) -> bool {
+    pub(crate) fn has_allies(&self, sim: &Battle) -> bool {
         sim.players.iter().any(|p| p.index != self.player && !p.defeated && sim.allied(p.index, self.player))
     }
 

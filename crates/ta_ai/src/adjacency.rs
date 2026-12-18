@@ -5,8 +5,8 @@
 //! makes pays for it within [`PAYBACK`]. TA's own units give nothing: nothing here happens in its
 //! games.
 
-use ta_sim::world::{Occupant, World};
-use ta_sim::{AdjacencyAffect, Fx, FxVec3, Sim, Unit, UnitId};
+use ta_ai_api::world::{Occupant, World};
+use ta_ai_api::{AdjacencyAffect, Fx, FxVec3, Battle, Unit, UnitId};
 
 use super::info::Role;
 use super::{Plan, SkirmishAi, Survey, Task, dist, fx};
@@ -19,7 +19,7 @@ const PAYBACK: i64 = 480;
 /// A footprint: its top-left cell and the cell past its bottom-right (x0, z0, x1, z1).
 type Bounds = (i32, i32, i32, i32);
 
-fn bounds_of(sim: &Sim, type_id: usize, pos: FxVec3) -> Bounds {
+fn bounds_of(sim: &Battle, type_id: usize, pos: FxVec3) -> Bounds {
     let fp = sim.types.get(type_id).footprint;
     let (x, z) = World::footprint_origin(World::pos_to_anchor(pos, fp), fp);
     (x, z, x + fp.0 as i32, z + fp.1 as i32)
@@ -44,7 +44,7 @@ impl SkirmishAi {
     /// and vents, out of a factory's way out, reachable, not planned for something else or under
     /// fire, and with the lane round the block it makes with `target` (and what touches that
     /// already) kept free.
-    pub(crate) fn site_beside(&self, sim: &Sim, b: &Unit, type_id: usize, target: &Unit, plan: &Plan) -> Option<FxVec3> {
+    pub(crate) fn site_beside(&self, sim: &Battle, b: &Unit, type_id: usize, target: &Unit, plan: &Plan) -> Option<FxVec3> {
         let t = sim.types.get(type_id);
         let fp = t.footprint;
         let now = bounds_of(sim, target.type_id, target.pos);
@@ -112,7 +112,7 @@ impl SkirmishAi {
 
     /// [`SkirmishAi::lane_free`] with the buildings of `block` (one it is put beside, and those
     /// beside that) allowed in the lane: the block keeps the lane round it.
-    fn lane_free_beside(sim: &Sim, anchor: (i32, i32), fp: (u32, u32), block: &[u32]) -> bool {
+    fn lane_free_beside(sim: &Battle, anchor: (i32, i32), fp: (u32, u32), block: &[u32]) -> bool {
         const LANE: i32 = 3;
         let o = World::footprint_origin(anchor, fp);
         let (w, h) = (fp.0 as i32, fp.1 as i32);
@@ -135,7 +135,7 @@ impl SkirmishAi {
     /// A power plant of type `g` beside a factory of ours its bonuses reach (what building costs
     /// it), the factory nearest the builder first: none where none does, or no site beside one is
     /// found near the builder.
-    pub(crate) fn plant_beside_factory(&self, sim: &Sim, s: &Survey, b: &Unit, g: usize, plan: &Plan) -> Option<FxVec3> {
+    pub(crate) fn plant_beside_factory(&self, sim: &Battle, s: &Survey, b: &Unit, g: usize, plan: &Plan) -> Option<FxVec3> {
         if sim.types.get(g).adjacency.is_empty() {
             return None;
         }
@@ -149,7 +149,7 @@ impl SkirmishAi {
     /// plants' power: Forged Alliance's storage round them), where what it raises pays for it
     /// within [`PAYBACK`] (metal and a sixtieth of the energy, as the computer players weigh a
     /// price): the best of them, near home and out of danger.
-    pub(crate) fn storage_beside_task(&self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn storage_beside_task(&self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let stores: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].role == Role::Storage && !sim.types.get(o).adjacency.is_empty()).collect();
         if stores.is_empty() {
             return None;
@@ -189,7 +189,7 @@ impl SkirmishAi {
 
 /// Whether a building takes no more neighbours' bonuses (as many as its size class holds give
 /// it some already).
-fn full(sim: &Sim, u: &Unit) -> bool {
+fn full(sim: &Battle, u: &Unit) -> bool {
     let most = sim.types.get(u.type_id).adjacency_size as usize;
     most > 0 && u.adjacency.as_ref().is_some_and(|a| a.from.len() >= most)
 }

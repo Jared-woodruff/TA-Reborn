@@ -44,18 +44,18 @@ fn a_factory_that_moves_makes_the_best_unit_it_can_pay_for() {
     sim.step(&[]);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     assert!(ai.info[sim.unit(mover).unwrap().type_id].mobile_factory);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(s.army.iter().any(|u| u.id == mover), "it fights with the army");
     let mut out = Vec::new();
-    ai.run_mobile_factories(&sim, &s, &mut out);
+    ai.run_mobile_factories(&w(&sim), &s, &mut out);
     let tank = sim.types.id("TANK").unwrap();
-    assert!(matches!(out.as_slice(), [Command::Produce { factory, type_id, count: 1, .. }] if *factory == mover && *type_id == tank), "the tank it can pay for, not the heavy one: {out:?}");
+    assert!(matches!(out.as_slice(), [ta_ai_api::Command::Produce { factory, type_id, count: 1, .. }] if *factory == mover && *type_id == tank), "the tank it can pay for, not the heavy one: {out:?}");
     // Making it on itself, it is given nothing more.
-    sim.step(&out);
+    sim.step(&sim_cmds(&out));
     sim.step(&[]);
     assert!(sim.unit(mover).unwrap().build.is_some(), "making it on itself");
     let mut more = Vec::new();
-    ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut more);
+    ai.run_mobile_factories(&w(&sim), &ai.survey(&w(&sim)), &mut more);
     assert!(more.is_empty(), "nothing more while it makes one: {more:?}");
 }
 
@@ -84,9 +84,9 @@ fn a_factory_that_moves_prefers_higher_combat_value_over_lowest_type_id() {
     sim.step(&[]);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut out);
+    ai.run_mobile_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let high = sim.types.id("TANK").unwrap().max(sim.types.id("BOMBER").unwrap());
-    assert!(matches!(out.as_slice(), [Command::Produce { factory, type_id, count: 1, .. }] if *factory == mover && *type_id == high), "expected higher-value unit ({high}), got {out:?}");
+    assert!(matches!(out.as_slice(), [ta_ai_api::Command::Produce { factory, type_id, count: 1, .. }] if *factory == mover && *type_id == high), "expected higher-value unit ({high}), got {out:?}");
 }
 
 /// One that builds only standing is no part of the army: it is sent to its place to build, given
@@ -102,31 +102,31 @@ fn one_that_builds_standing_is_parked_to_build() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     assert!(ai.info[sim.unit(mover).unwrap().type_id].build_standing);
     let out = {
-        let s = ai.survey(&sim);
+        let s = ai.survey(&w(&sim));
         assert!(!s.army.iter().any(|u| u.id == mover), "no part of the army");
         let mut out = Vec::new();
-        ai.run_mobile_factories(&sim, &s, &mut out);
+        ai.run_mobile_factories(&w(&sim), &s, &mut out);
         out
     };
     let post = ai.factory_posts.iter().find(|f| f.id == mover).map(|f| f.at).expect("a place to build");
     assert!(!sim.unit(mover).unwrap().pos.within_xz(post, fx(64)), "away from it: {post:?}");
-    assert!(matches!(out.as_slice(), [Command::Order { units, order: Order::Move(p), queue: false, .. }] if units.as_slice() == [mover] && *p == post), "sent there first, nothing to make yet: {out:?}");
-    sim.step(&out);
+    assert!(matches!(out.as_slice(), [ta_ai_api::Command::Order { units, order: Order::Move(p), queue: false, .. }] if units.as_slice() == [mover] && *p == post), "sent there first, nothing to make yet: {out:?}");
+    sim.step(&sim_cmds(&out));
     let tank = sim.types.id("TANK").unwrap();
     let mut produced = false;
     for _ in 0..30 * 60 {
         let out = {
-            let s = ai.survey(&sim);
+            let s = ai.survey(&w(&sim));
             let mut out = Vec::new();
-            ai.run_mobile_factories(&sim, &s, &mut out);
+            ai.run_mobile_factories(&w(&sim), &s, &mut out);
             out
         };
         let u = sim.unit(mover).unwrap();
         let there = u.pos.within_xz(post, fx(64)) && sim.stands_still(u);
-        let making = out.iter().any(|c| matches!(c, Command::Produce { factory, type_id, .. } if *factory == mover && *type_id == tank));
+        let making = out.iter().any(|c| matches!(c, ta_ai_api::Command::Produce { factory, type_id, .. } if *factory == mover && *type_id == tank));
         assert!(there || !making, "nothing to make on its way: {:?}", u.pos);
-        assert!(!out.iter().any(|c| matches!(c, Command::Order { units, .. } if units.contains(&mover))), "sent once: {out:?}");
-        sim.step(&out);
+        assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, .. } if units.contains(&mover))), "sent once: {out:?}");
+        sim.step(&sim_cmds(&out));
         if making {
             produced = true;
             break;
@@ -167,17 +167,17 @@ fn one_that_builds_standing_is_parked_on_dry_land() {
     ai.rally = FxVec3::from_ints(600, 0, 300);
     let room = sim.unit_type(sim.unit(mover).unwrap()).radius + fx(AT_POST);
     let mut out = Vec::new();
-    ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut out);
+    ai.run_mobile_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let post = ai.factory_posts.iter().find(|f| f.id == mover).map(|f| f.at).expect("a place to build");
-    assert!(dry_round(&sim, post, room), "on dry land: {post:?}");
+    assert!(dry_round(&w(&sim), post, room), "on dry land: {post:?}");
     assert!(post.x < fx(384) && post.x > fx(150), "at home's edge towards the enemy: {post:?}");
-    assert!(matches!(out.as_slice(), [Command::Order { units, order: Order::Move(p), .. }] if units.as_slice() == [mover] && *p == post), "sent there: {out:?}");
-    sim.step(&out);
+    assert!(matches!(out.as_slice(), [ta_ai_api::Command::Order { units, order: Order::Move(p), .. }] if units.as_slice() == [mover] && *p == post), "sent there: {out:?}");
+    sim.step(&sim_cmds(&out));
     let mut made = false;
     for _ in 0..30 * 60 {
         let mut out = Vec::new();
-        ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut out);
-        sim.step(&out);
+        ai.run_mobile_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+        sim.step(&sim_cmds(&out));
         for e in sim.take_events() {
             assert!(!matches!(e, SimEvent::OrderFailed { unit, .. } if unit == mover), "it never stands in the sea with work: {e:?}");
         }
@@ -203,7 +203,7 @@ fn one_that_builds_standing_stopped_short_builds_where_it_stands() {
     sim.step(&[]);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut out);
+    ai.run_mobile_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     let post = ai.factory_posts.iter().find(|f| f.id == mover).map(|f| f.at).expect("a place to build");
     // (Its place walled round by our own buildings, a square 256 px across.)
     let extractor = sim.types.id("EXTRACTOR").unwrap();
@@ -213,18 +213,18 @@ fn one_that_builds_standing_stopped_short_builds_where_it_stands() {
             let _ = sim.spawn_unit(extractor, 0, FxVec3::from_ints(wx, 60, wz), 0, true);
         }
     }
-    sim.step(&out);
+    sim.step(&sim_cmds(&out));
     let tank = sim.types.id("TANK").unwrap();
     let mut made_at = None;
     for _ in 0..30 * 90 {
         let mut out = Vec::new();
-        ai.run_mobile_factories(&sim, &ai.survey(&sim), &mut out);
+        ai.run_mobile_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
         let u = sim.unit(mover).unwrap();
-        if out.iter().any(|c| matches!(c, Command::Produce { factory, type_id, .. } if *factory == mover && *type_id == tank)) {
+        if out.iter().any(|c| matches!(c, ta_ai_api::Command::Produce { factory, type_id, .. } if *factory == mover && *type_id == tank)) {
             made_at = Some(u.pos);
         }
-        assert!(!out.iter().any(|c| matches!(c, Command::Order { order: Order::Move(p), .. } if *p == post)) || made_at.is_none(), "not sent there again: {out:?}");
-        sim.step(&out);
+        assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Move(p), .. } if *p == post)) || made_at.is_none(), "not sent there again: {out:?}");
+        sim.step(&sim_cmds(&out));
         if made_at.is_some() {
             break;
         }

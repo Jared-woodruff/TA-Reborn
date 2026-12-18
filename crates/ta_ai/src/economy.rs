@@ -60,7 +60,7 @@ impl SkirmishAi {
     /// (construction comes first), back on when it holds enough again (a big store need not
     /// fill up first: a healthy bank will do). By what the store holds now: on a windy map
     /// it fills and empties within seconds, and a gust missed is power thrown away.
-    pub(crate) fn run_makers(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_makers(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         if s.makers == 0 {
             return;
         }
@@ -89,7 +89,7 @@ impl SkirmishAi {
         }
     }
 
-    pub(crate) fn run_builders(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_builders(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         self.lanes = s.own.iter().filter(|u| self.info[u.type_id].role == Role::Factory).map(|u| Self::exit_lane(u.pos, sim.unit_type(u).footprint, u.heading)).collect();
         self.reserve_tech_site(sim, s);
         if s.now % (20 * SECOND) < THINK_TICKS {
@@ -137,7 +137,7 @@ impl SkirmishAi {
     /// the orders the builders carry), the failures and refusals noted, and the extractor
     /// upgrades under way. The builders just told to build the better extractor come back
     /// (theirs is the job now).
-    pub(crate) fn start_builders(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) -> (Plan, Vec<UnitId>) {
+    pub(crate) fn start_builders(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) -> (Plan, Vec<UnitId>) {
         self.place_failed.retain(|&(_, until)| s.now < until);
         let mut plan = Plan::default();
         for b in &s.builders {
@@ -212,7 +212,7 @@ impl SkirmishAi {
     /// Gives a builder its job: the orders for it, and the notes the next think reads them by
     /// (`towers`: an extractor put up far out also gets a guard tower, once it has been raided).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn give_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, task: Task, towers: bool, plan: &mut Plan, out: &mut Vec<Command>) {
+    pub(crate) fn give_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, task: Task, towers: bool, plan: &mut Plan, out: &mut Vec<Command>) {
         let me = self.player;
         let order = |order: Order, queue: bool| Command::Order { player: me, units: vec![b.id], order, queue };
         match task {
@@ -310,7 +310,7 @@ impl SkirmishAi {
     /// Builders idle again within a few thinks of a build order had it refused (a site the
     /// simulation finds unreachable though our map said otherwise): remember the site as
     /// failed so it is not ordered again and again.
-    fn note_refused_builds(&mut self, sim: &Sim, s: &Survey) {
+    fn note_refused_builds(&mut self, sim: &Battle, s: &Survey) {
         const WINDOW: u64 = 3 * THINK_TICKS;
         let me = self.player;
         self.refusals.retain(|&(_, t, _)| s.now < t + 90 * SECOND);
@@ -511,7 +511,7 @@ impl SkirmishAi {
 
     /// The next job for an idle builder. Economy first: extractors, power and factories,
     /// then tech, defences, metal makers and strategic buildings; otherwise help.
-    pub(crate) fn builder_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    pub(crate) fn builder_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         let bi = self.info[b.type_id].clone();
         // Buildings for where the builder works (land, or water for ships); extractors and
         // power may be either, whichever suits the site (underwater deposits, tides).
@@ -814,7 +814,7 @@ impl SkirmishAi {
     /// with few helpers already (they spread over the factories instead of crowding the
     /// nearest one), of a higher tier sooner (`HANDS_PER_TIER`: the better units are where more
     /// hands count most; TA: Escalation's tier 3 labs, alone, turn out a unit a minute or so).
-    pub(crate) fn factory_to_help(&self, sim: &Sim, s: &Survey, b: &Unit, max_dist: i64) -> Option<UnitId> {
+    pub(crate) fn factory_to_help(&self, sim: &Battle, s: &Survey, b: &Unit, max_dist: i64) -> Option<UnitId> {
         s.factories
             .iter()
             .filter(|f| (!f.factory_queue.is_empty() || matches!(f.orders.front(), Some(Order::Upgrade(_)))) && dist(f.pos, b.pos) < max_dist && self.unit_reaches(sim, b, f.pos))
@@ -828,7 +828,7 @@ impl SkirmishAi {
 
     /// Energy storage once the economy is big, or sooner when the store keeps brimming: wind
     /// and tides come in gusts, and the store holds what can't be used at once.
-    pub(crate) fn storage_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn storage_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let wanted = if s.minutes >= 4 && self.brimming > Fx::from_ratio(2, 10) {
             (1 + s.minutes as usize / 12).min(3)
         } else if s.minutes >= 8 && s.e_inc >= fx(250) && self.energy_avg > Fx::from_ratio(7, 10) {
@@ -847,7 +847,7 @@ impl SkirmishAi {
     /// Blocking trees and rocks around our factories and the base centre: vehicles need
     /// room to get out and about (and reclaiming them pays a little). Not dragon's teeth and the
     /// like, which nobody takes unasked.
-    pub(crate) fn find_clutter(&mut self, sim: &Sim, s: &Survey) {
+    pub(crate) fn find_clutter(&mut self, sim: &Battle, s: &Survey) {
         let factories: Vec<FxVec3> = s.own.iter().filter(|u| self.info[u.type_id].role == Role::Factory).map(|u| u.pos).collect();
         self.clutter.clear();
         for (i, f) in sim.features.iter().enumerate() {
@@ -864,7 +864,7 @@ impl SkirmishAi {
         }
     }
 
-    pub(crate) fn clear_task(&mut self, sim: &Sim, b: &Unit, plan: &mut Plan) -> Option<Task> {
+    pub(crate) fn clear_task(&mut self, sim: &Battle, b: &Unit, plan: &mut Plan) -> Option<Task> {
         if !sim.unit_type(b).def.can_reclaim {
             return None;
         }
@@ -885,7 +885,7 @@ impl SkirmishAi {
 
     /// Metal lying about while we are starved of it: the richest wreck near home that no one
     /// is reclaiming yet and no enemy covers.
-    pub(crate) fn wreck_task(&self, sim: &Sim, b: &Unit, plan: &Plan) -> Option<Task> {
+    pub(crate) fn wreck_task(&self, sim: &Battle, b: &Unit, plan: &Plan) -> Option<Task> {
         if !sim.unit_type(b).def.can_reclaim {
             return None;
         }
@@ -918,7 +918,7 @@ impl SkirmishAi {
         })
     }
 
-    pub(crate) fn extractor_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>, plan: &Plan) -> Option<Task> {
+    pub(crate) fn extractor_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>, plan: &Plan) -> Option<Task> {
         // Extraction per metal value is what matters; cheapest among the best. Deposits on
         // land take a land extractor, those under water an underwater one.
         let best = |water: bool| {
@@ -954,8 +954,8 @@ impl SkirmishAi {
     /// Marks the deposits on dry land that none of our ground constructors can get to (on
     /// another island): work for constructors that fly or hover. (Nothing is far before
     /// there are ground constructors to go by.)
-    pub(crate) fn mark_far_deposits(&mut self, sim: &Sim, s: &Survey) {
-        let mut walkers: Vec<(ta_sim::world::MoveSpec, ta_sim::world::Region, i32)> = Vec::new();
+    pub(crate) fn mark_far_deposits(&mut self, sim: &Battle, s: &Survey) {
+        let mut walkers: Vec<(ta_ai_api::world::MoveSpec, ta_ai_api::world::Region, i32)> = Vec::new();
         for b in &s.builders {
             let i = &self.info[b.type_id];
             if i.commander || !i.builds_mex || i.kind != Locomotion::Ground {
@@ -985,7 +985,7 @@ impl SkirmishAi {
     /// The best free deposit for builder `b`: close to it and to our base, richer first,
     /// not taken, not recently lost, not under fire, not deep in enemy land, reachable. `exts`
     /// are the extractors for deposits on land and under water; the one used comes back.
-    pub(crate) fn pick_deposit(&mut self, sim: &Sim, s: &Survey, b: &Unit, exts: [Option<usize>; 2], max_dist: Option<i64>, plan: &Plan) -> Option<(usize, FxVec3, Option<usize>, usize)> {
+    pub(crate) fn pick_deposit(&mut self, sim: &Battle, s: &Survey, b: &Unit, exts: [Option<usize>; 2], max_dist: Option<i64>, plan: &Plan) -> Option<(usize, FxVec3, Option<usize>, usize)> {
         let can_reclaim = sim.unit_type(b).def.can_reclaim;
         let spec = self.info[b.type_id].spec;
         // Ground constructors can't get to the far deposits; those that fly or hover go
@@ -1037,17 +1037,17 @@ impl SkirmishAi {
     }
 
     /// The legal extractor site on a deposit covering the most metal.
-    pub(crate) fn extractor_site(&self, sim: &Sim, ext: usize, pos: FxVec3) -> Option<FxVec3> {
+    pub(crate) fn extractor_site(&self, sim: &Battle, ext: usize, pos: FxVec3) -> Option<FxVec3> {
         self.site_on_deposit(sim, ext, pos, None)
     }
 
     /// Where an extractor of `ext` would stand on a deposit once our extractor `gone` there is
     /// taken down (`extractor_site` then).
-    pub(crate) fn extractor_site_without(&self, sim: &Sim, ext: usize, pos: FxVec3, gone: UnitId) -> Option<FxVec3> {
+    pub(crate) fn extractor_site_without(&self, sim: &Battle, ext: usize, pos: FxVec3, gone: UnitId) -> Option<FxVec3> {
         self.site_on_deposit(sim, ext, pos, Some(gone))
     }
 
-    fn site_on_deposit(&self, sim: &Sim, ext: usize, pos: FxVec3, gone: Option<UnitId>) -> Option<FxVec3> {
+    fn site_on_deposit(&self, sim: &Battle, ext: usize, pos: FxVec3, gone: Option<UnitId>) -> Option<FxVec3> {
         let fp = sim.types.get(ext).footprint;
         let centre = World::pos_to_anchor(pos, fp);
         let mut best: Option<(i64, i32, FxVec3)> = None;
@@ -1074,7 +1074,7 @@ impl SkirmishAi {
 
     /// A guard tower beside an outlying extractor that has been raided before (or sits
     /// closer to the enemy than to us), unless one already stands nearby.
-    pub(crate) fn outpost_tower(&mut self, sim: &Sim, s: &Survey, b: &Unit, mex: FxVec3, plan: &Plan) -> Option<(usize, FxVec3)> {
+    pub(crate) fn outpost_tower(&mut self, sim: &Battle, s: &Survey, b: &Unit, mex: FxVec3, plan: &Plan) -> Option<(usize, FxVec3)> {
         if !self.p.towers || s.minutes < 4 || s.m_inc < fx(5) || self.info[b.type_id].commander {
             return None;
         }
@@ -1094,7 +1094,7 @@ impl SkirmishAi {
         self.builder_reaches(sim, b, site, tower).then_some((tower, site))
     }
 
-    pub(crate) fn energy_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn energy_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if let Some(t) = self.geo_task(sim, s, b, opts, plan) {
             return Some(t);
         }
@@ -1104,7 +1104,7 @@ impl SkirmishAi {
     /// The power plant that pays best here ([`SkirmishAi::best_generator`]: solar, wind where the
     /// wind is worth it, tidal at sea; a big plant once one can be paid for), on a site near the
     /// builder: never a geothermal plant (see [`SkirmishAi::geo_task`]).
-    pub(crate) fn plant_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn plant_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let g = self.best_generator(sim, s, opts)?;
         // Beside a factory of ours its bonuses reach, where one is near (adjacency: Forged
         // Alliance's power round its factories, cutting what they pay to build).
@@ -1140,7 +1140,7 @@ impl SkirmishAi {
 
     /// Energy per second a generator is expected to make (wind at its recent average, the
     /// map's tides).
-    pub(crate) fn expected_energy(&self, sim: &Sim, o: usize) -> Fx {
+    pub(crate) fn expected_energy(&self, sim: &Battle, o: usize) -> Fx {
         let t = sim.types.get(o);
         let mut e = self.info[o].energy;
         if t.wind_generator > Fx::ZERO {
@@ -1152,7 +1152,7 @@ impl SkirmishAi {
         e
     }
 
-    pub(crate) fn best_generator(&self, sim: &Sim, s: &Survey, opts: &[usize]) -> Option<usize> {
+    pub(crate) fn best_generator(&self, sim: &Battle, s: &Survey, opts: &[usize]) -> Option<usize> {
         let usable = |o: usize| {
             let t = sim.types.get(o);
             self.info[o].role == Role::Generator && !t.needs_geo
@@ -1178,7 +1178,7 @@ impl SkirmishAi {
             .filter(|&o| self.expected_energy(sim, o) > Fx::ZERO)
     }
 
-    pub(crate) fn geo_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn geo_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let plant = opts.iter().copied().filter(|&o| sim.types.get(o).needs_geo && self.info[o].role == Role::Generator).max_by_key(|&o| (self.info[o].energy.0, Reverse(o)))?;
         if self.vents.is_empty() {
             return None;
@@ -1213,7 +1213,7 @@ impl SkirmishAi {
     }
 
     /// Whether a factory type's combat units can get from our base to the enemy's.
-    pub(crate) fn factory_reaches(&mut self, sim: &Sim, f: usize) -> bool {
+    pub(crate) fn factory_reaches(&mut self, sim: &Battle, f: usize) -> bool {
         if self.info[f].kind == Locomotion::Naval {
             // Ships start from the shipyard, not from our base on land.
             return self.naval.as_ref().is_some_and(|n| n.reaches);
@@ -1237,7 +1237,7 @@ impl SkirmishAi {
     }
 
     /// A basic factory (not an advanced one, nor one of experimentals: a project's).
-    pub(crate) fn factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let first = s.count[Role::Factory as usize] == 0;
         let air_ok = s.minutes >= 5 && s.m_inc >= fx(7);
         let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].role == Role::Factory && !self.advanced_factory(sim, o) && !self.info[o].experimental_factory && self.info[o].kind != Locomotion::Naval).collect();
@@ -1277,7 +1277,7 @@ impl SkirmishAi {
     /// income grew kept the army to the first tier: TA: Escalation's computer players stood up to
     /// nine kbot labs, vehicle and air plants by forty minutes beside one or two advanced labs,
     /// and at thirty minutes their army was still more than half the first tier's by cost.)
-    pub(crate) fn growth_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn growth_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if s.adv_factory_done && !self.climbs_by_upgrading(sim, s) {
             let air_ok = s.minutes >= 5 && s.m_inc >= fx(7);
             let mut new_kind = false;
@@ -1298,7 +1298,7 @@ impl SkirmishAi {
 
     /// The cheapest plant we don't have yet whose units get from home to the enemy by
     /// themselves (hovercraft, amphibians), for an island start.
-    pub(crate) fn crossing_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn crossing_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let cands: Vec<usize> = opts
             .iter()
             .copied()
@@ -1311,12 +1311,12 @@ impl SkirmishAi {
     }
 
     /// The cheapest factory that makes a transport for our stranded units.
-    pub(crate) fn transport_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn transport_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         self.cheapest_factory_task(sim, s, b, opts, plan, |ai, list| ai.pick_transport(sim, s, list).is_some())
     }
 
     /// The cheapest basic factory whose build list passes `makes`.
-    pub(crate) fn cheapest_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, makes: impl Fn(&Self, &[usize]) -> bool) -> Option<Task> {
+    pub(crate) fn cheapest_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, makes: impl Fn(&Self, &[usize]) -> bool) -> Option<Task> {
         let f = opts
             .iter()
             .copied()
@@ -1326,7 +1326,7 @@ impl SkirmishAi {
         Some(Task::Build(f, site))
     }
 
-    pub(crate) fn adv_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn adv_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.advanced_factory(sim, o)).collect();
         self.tech_factory_task(sim, s, b, cands, plan)
     }
@@ -1335,7 +1335,7 @@ impl SkirmishAi {
     /// constructor that builds one (or a factory of them: TA's Gantry, which only its advanced
     /// construction kbot puts up), one that does; else, when `more` (the economy wants more of
     /// them), one as the first was chosen.
-    pub(crate) fn more_adv_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, more: bool) -> Option<Task> {
+    pub(crate) fn more_adv_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, more: bool) -> Option<Task> {
         let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.advanced_factory(sim, o)).collect();
         let toward = self.toward_experimentals(sim, s);
         // (Where a factory of ours upgrades into the one wanted, it is upgraded instead:
@@ -1362,17 +1362,17 @@ impl SkirmishAi {
 
     /// Whether a factory turns out a constructor that builds an experimental, or a factory of
     /// them.
-    pub(crate) fn leads_to_experimentals(&self, _sim: &Sim, f: usize) -> bool {
+    pub(crate) fn leads_to_experimentals(&self, _sim: &Battle, f: usize) -> bool {
         self.info[f].leads_to_experimentals
     }
 
     /// Whether a constructor builds an experimental, or a factory of them.
-    pub(crate) fn builds_experimentals(&self, _sim: &Sim, c: usize) -> bool {
+    pub(crate) fn builds_experimentals(&self, _sim: &Battle, c: usize) -> bool {
         self.info[c].builds_experimentals
     }
 
     /// Whether a constructor puts up an advanced factory that leads to experimentals.
-    pub(crate) fn opens_way_to_experimentals(&self, _sim: &Sim, c: usize) -> bool {
+    pub(crate) fn opens_way_to_experimentals(&self, _sim: &Battle, c: usize) -> bool {
         self.info[c].opens_way_to_experimentals
     }
 
@@ -1380,7 +1380,7 @@ impl SkirmishAi {
     /// there takes a factory, its constructor and theirs), none of our factories leading to them,
     /// and a way to them in our side's tree: the way is taken (the factory that leads there, and
     /// the constructor that puts it up).
-    pub(crate) fn toward_experimentals(&self, sim: &Sim, s: &Survey) -> bool {
+    pub(crate) fn toward_experimentals(&self, sim: &Battle, s: &Survey) -> bool {
         self.experimentals_reachable && self.p.experimentals > 0 && s.minutes + EXPERIMENTAL_LEAD >= self.p.experimental_minute && !s.factory_types.iter().any(|&f| self.leads_to_experimentals(sim, f))
     }
 
@@ -1390,7 +1390,7 @@ impl SkirmishAi {
     /// Escalation's tier 3 labs, some 17,000 metal and 434,000 energy, put up on the income an
     /// advanced constructor first sees, 16 metal and 560 energy a second, left the store empty
     /// for a quarter of an hour and everything else waiting).
-    pub(crate) fn next_tier_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], tier: u8, plan: &Plan) -> Option<Task> {
+    pub(crate) fn next_tier_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], tier: u8, plan: &Plan) -> Option<Task> {
         let next = opts.iter().map(|&o| self.factory_tier(sim, o)).filter(|&t| t > tier).min()?;
         let cands: Vec<usize> = opts.iter().copied().filter(|&o| self.factory_tier(sim, o) == next && self.paid_within(sim, s, o, NEXT_TIER_INCOME_MINUTES)).collect();
         self.tech_factory_task(sim, s, b, cands, plan)
@@ -1398,13 +1398,13 @@ impl SkirmishAi {
 
     /// Whether what we have in store and our income pay for a unit of type `t` within so many
     /// minutes, its metal and its energy alike.
-    pub(crate) fn paid_within(&self, sim: &Sim, s: &Survey, t: usize, minutes: i64) -> bool {
+    pub(crate) fn paid_within(&self, sim: &Battle, s: &Survey, t: usize, minutes: i64) -> bool {
         let ty = sim.types.get(t);
         ty.cost_metal.to_int() <= s.m_inc.to_int() * 60 * minutes + s.metal.to_int() && ty.cost_energy.to_int() <= s.e_inc.to_int() * 60 * minutes + s.energy.to_int()
     }
 
     /// Which of `cands` to put up as a step up in tech, and where.
-    fn tech_factory_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, cands: Vec<usize>, plan: &Plan) -> Option<Task> {
+    fn tech_factory_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, cands: Vec<usize>, plan: &Plan) -> Option<Task> {
         let mut keyed = Vec::new();
         // Across water: a plant for units that get over by themselves (amphibians) first.
         let types = s.factory_types.clone();
@@ -1435,7 +1435,7 @@ impl SkirmishAi {
 
     /// Early on, keep room for the advanced factory (sized for the biggest one our
     /// constructors could build) before small buildings fill the base.
-    pub(crate) fn reserve_tech_site(&mut self, sim: &Sim, s: &Survey) {
+    pub(crate) fn reserve_tech_site(&mut self, sim: &Battle, s: &Survey) {
         if s.adv_factory {
             self.tech_site = None;
             return;
@@ -1466,7 +1466,7 @@ impl SkirmishAi {
         self.tech_site = site.map(|p| (p, t));
     }
 
-    pub(crate) fn defense_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn defense_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if !self.p.towers || s.minutes < 3 {
             return None;
         }
@@ -1478,7 +1478,7 @@ impl SkirmishAi {
     /// Anti-aircraft once armed planes of the enemy's have been seen lately, more the more of them
     /// there were (`aa_towers_wanted`): beside the part of our economy most exposed from the air
     /// (`aa_site`; the Commander's within `reach` of home), else round the base.
-    pub(crate) fn aa_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn aa_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if !self.air_threat(s.now) || s.count[Role::AntiAir as usize] + plan.pending[Role::AntiAir as usize] >= self.aa_towers_wanted(s) {
             return None;
         }
@@ -1493,7 +1493,7 @@ impl SkirmishAi {
 
     /// A tower on the approach, towards the enemy, while fewer than `want` of ours stand or
     /// are going up and there is metal coming in to pay for them.
-    pub(crate) fn front_tower_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, want: usize) -> Option<Task> {
+    pub(crate) fn front_tower_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, want: usize) -> Option<Task> {
         let have = s.count[Role::Defense as usize] + plan.pending[Role::Defense as usize];
         if have >= want || s.m_inc < fx(4) {
             return None;
@@ -1510,7 +1510,7 @@ impl SkirmishAi {
     /// the richest safe deposits nearest home first), when metal and power allow and the builder
     /// can get there. `max_dist`: only deposits that near the base (a constructor on the economy
     /// duty works within its reach).
-    pub(crate) fn upgrade_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>) -> Option<Task> {
+    pub(crate) fn upgrade_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>) -> Option<Task> {
         if self.upgrades.len() >= self.p.upgrades || s.m_inc < fx(UPGRADE_INCOME) || self.energy_avg < Fx::from_ratio(3, 10) {
             return None;
         }
@@ -1534,7 +1534,7 @@ impl SkirmishAi {
 
     /// The extractor a builder with these options would put in place of ours: the one that
     /// extracts the most (not one for a vent).
-    pub(crate) fn best_upgrade(&self, sim: &Sim, opts: &[usize]) -> Option<usize> {
+    pub(crate) fn best_upgrade(&self, sim: &Battle, opts: &[usize]) -> Option<usize> {
         opts.iter().copied().filter(|&o| self.info[o].role == Role::Extractor && !sim.types.get(o).needs_geo).max_by_key(|&o| (sim.types.get(o).extracts_metal.0, Reverse(o)))
     }
 
@@ -1546,7 +1546,7 @@ impl SkirmishAi {
     /// The economy duty's also only once its better one would fit there with the old one gone
     /// (`extractor_site_without`: a larger footprint hemmed in by other buildings would leave the
     /// player a deposit with nothing on it), and within `max_dist` of the base.
-    pub(crate) fn upgrade_candidates(&self, sim: &Sim, s: &Survey, best: usize, max_dist: Option<i64>) -> Vec<(usize, UnitId)> {
+    pub(crate) fn upgrade_candidates(&self, sim: &Battle, s: &Survey, best: usize, max_dist: Option<i64>) -> Vec<(usize, UnitId)> {
         let rate = sim.types.get(best).extracts_metal;
         let (sea, land) = (sim.world.sea_level, self.info[best].land);
         let mut cands: Vec<(i64, usize, UnitId)> = Vec::new();
@@ -1582,7 +1582,7 @@ impl SkirmishAi {
     /// (getting its metal back; builders that cannot reclaim blow it up instead), then
     /// builds the new one (clearing any wreck first).
     /// Returns the builders just told to build the new extractor (theirs is the job now).
-    pub(crate) fn run_upgrades(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) -> Vec<UnitId> {
+    pub(crate) fn run_upgrades(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) -> Vec<UnitId> {
         let me = self.player;
         let ordered = ordered_units(out);
         let mut done = Vec::new();
@@ -1642,7 +1642,7 @@ impl SkirmishAi {
 
     /// A tower by a factory stopped because its yard is under fire, between it and what
     /// shoots at it (ships off the shore, say, that no land unit of ours can get at).
-    pub(crate) fn yard_tower_task(&self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn yard_tower_task(&self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         // (Not the Commander: it would walk into the fire.)
         if !self.p.towers || plan.pending[Role::Defense as usize] > 0 || self.info[b.type_id].commander {
             return None;
@@ -1669,7 +1669,7 @@ impl SkirmishAi {
     }
 
     /// Guard towers at outlying extractor fields: raiders pick off undefended ones.
-    pub(crate) fn outpost_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn outpost_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if !self.p.towers || s.minutes < 4 || s.m_inc < fx(6) || self.info[b.type_id].commander {
             return None;
         }
@@ -1729,7 +1729,7 @@ impl SkirmishAi {
         self.maker_room + bank - s.maker_capacity
     }
 
-    pub(crate) fn maker_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, starved: bool) -> Option<Task> {
+    pub(crate) fn maker_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan, starved: bool) -> Option<Task> {
         let full = if starved { Fx::from_ratio(4, 10) } else { Fx::from_ratio(7, 10) };
         let spare = self.energy_avg >= full || starved && self.power_spare(s);
         if !spare || self.metal_avg > Fx::from_ratio(6, 10) || s.makers + plan.pending[Role::MetalMaker as usize] >= self.p.max_makers {
@@ -1770,12 +1770,12 @@ impl SkirmishAi {
 
     /// Advanced constructors: fusion when power is short. (Anti-missile cover, missile silos and
     /// the other big projects: `projects.rs`.)
-    pub(crate) fn strategic_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn strategic_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         self.fusion_task(sim, s, b, opts, plan)
     }
 
     /// A big power plant (fusion) when power is short and none is going up yet.
-    pub(crate) fn fusion_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn fusion_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let big_building = s.nanoframes.iter().any(|n| self.info[n.type_id].role == Role::Generator && self.info[n.type_id].energy >= fx(300));
         // Storage brimming, or power to spare already: more would only be thrown away. (Not while
         // our strategic silos will draw more than we make: their missiles take all they are
@@ -1793,7 +1793,7 @@ impl SkirmishAi {
 
     /// Help: finish our most valuable unfinished building nearby, or (with metal to spare)
     /// speed up a factory; otherwise head home.
-    pub(crate) fn assist_task(&self, sim: &Sim, s: &Survey, b: &Unit, max_dist: i64) -> Option<Task> {
+    pub(crate) fn assist_task(&self, sim: &Battle, s: &Survey, b: &Unit, max_dist: i64) -> Option<Task> {
         if let Some(t) = self.finish_task(sim, s, b, max_dist) {
             return Some(t);
         }
@@ -1804,12 +1804,12 @@ impl SkirmishAi {
     }
 
     /// Our most valuable unfinished building near a builder, to finish.
-    pub(crate) fn finish_task(&self, sim: &Sim, s: &Survey, b: &Unit, max_dist: i64) -> Option<Task> {
+    pub(crate) fn finish_task(&self, sim: &Battle, s: &Survey, b: &Unit, max_dist: i64) -> Option<Task> {
         self.finish_task_of(sim, s, b, max_dist, &|_| true)
     }
 
     /// [`SkirmishAi::finish_task`] for the unfinished buildings whose role `wanted` takes.
-    pub(crate) fn finish_task_of(&self, sim: &Sim, s: &Survey, b: &Unit, max_dist: i64, wanted: &dyn Fn(Role) -> bool) -> Option<Task> {
+    pub(crate) fn finish_task_of(&self, sim: &Battle, s: &Survey, b: &Unit, max_dist: i64, wanted: &dyn Fn(Role) -> bool) -> Option<Task> {
         let mut best: Option<(i64, UnitId)> = None;
         for n in &s.nanoframes {
             let d = dist(b.pos, n.pos);
@@ -1840,7 +1840,7 @@ impl SkirmishAi {
 
     // ---- Factories -------------------------------------------------------------------------
 
-    pub(crate) fn run_factories(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_factories(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let want_t1 = (self.p.builders_base + (s.minutes / self.p.builders_div) as usize).min(self.p.builders_cap);
         let want_t2 = if s.adv_factory { self.p.adv_builders.min(1 + s.minutes as usize / 4) } else { 0 };
         // Constructors of the top tier past the second, once a factory of it stands (Forged
@@ -2193,7 +2193,7 @@ impl SkirmishAi {
     /// of experimentals, nor one at an experimental, nor a shipyard (the war at sea has its own
     /// measure). None while the enemy's army seen lately outweighs ours: the army comes first.
     /// (They still turn out constructors.)
-    pub(crate) fn standing_for_projects(&self, sim: &Sim, s: &Survey) -> Vec<UnitId> {
+    pub(crate) fn standing_for_projects(&self, sim: &Battle, s: &Survey) -> Vec<UnitId> {
         let short = self.metal_avg < Fx::from_ratio(25, 100) || self.energy_avg < Fx::from_ratio(25, 100);
         if self.p.save_share == 0 || !short || s.army_value < self.enemy_army_value() {
             return Vec::new();
@@ -2255,13 +2255,13 @@ impl SkirmishAi {
     }
 
     /// The top tier (`factory_tier`) of our finished factories on the ground (0 with none).
-    pub(crate) fn top_ground_tier(&self, sim: &Sim, s: &Survey) -> u8 {
+    pub(crate) fn top_ground_tier(&self, sim: &Battle, s: &Survey) -> u8 {
         s.factories.iter().filter(|f| matches!(self.info[f.type_id].kind, Locomotion::Ground | Locomotion::Hover)).map(|f| self.factory_tier(sim, f.type_id)).max().unwrap_or(0)
     }
 
     /// The top tier of our finished factories on the ground at work: not upgrading (one that is
     /// makes nothing meanwhile), nor stopped (its yard under fire). 0 with none.
-    pub(crate) fn working_top_tier(&self, sim: &Sim, s: &Survey) -> u8 {
+    pub(crate) fn working_top_tier(&self, sim: &Battle, s: &Survey) -> u8 {
         s.factories
             .iter()
             .filter(|f| matches!(self.info[f.type_id].kind, Locomotion::Ground | Locomotion::Hover) && !matches!(f.orders.front(), Some(Order::Upgrade(_))) && !self.paused.iter().any(|&(id, _)| id == f.id))
@@ -2276,7 +2276,7 @@ impl SkirmishAi {
     /// (Forged Alliance's: it upgrades in its turn, `run_upgrades_in_place`), while metal is short.
     /// What metal piles up beyond what the top tier spends, it spends again. (TA's factories upgrade
     /// into nothing: they make their army as before.)
-    pub(crate) fn leaves_metal_to_top_tier(&self, sim: &Sim, f: &Unit, top_tier: u8) -> bool {
+    pub(crate) fn leaves_metal_to_top_tier(&self, sim: &Battle, f: &Unit, top_tier: u8) -> bool {
         let ground = matches!(self.info[f.type_id].kind, Locomotion::Ground | Locomotion::Hover);
         let tier = self.factory_tier(sim, f.type_id);
         ground && tier < top_tier && self.metal_avg < Fx::from_ratio(25, 100) && sim.next_upgrade(f).is_some_and(|to| self.factory_tier(sim, to) > tier)
@@ -2295,19 +2295,19 @@ impl SkirmishAi {
     /// Of what a factory offers, what a mission tells us to build first (`BuildPriority`: "of
     /// all the units specified this particular unit should be built first", says TA's
     /// editor; Attack on Barrack's Dominators). It goes where a combat unit would.
-    pub(crate) fn priority_build(&self, sim: &Sim, opts: &[usize]) -> Option<usize> {
+    pub(crate) fn priority_build(&self, sim: &Battle, opts: &[usize]) -> Option<usize> {
         sim.build_priority(self.player).find(|t| opts.contains(t))
     }
 
     /// Whether a factory stands in the water (a shipyard, or one that floats), where what it makes
     /// may sail away: one on dry land launches no ship.
-    pub(crate) fn launches_ships(&self, sim: &Sim, factory: usize) -> bool {
+    pub(crate) fn launches_ships(&self, sim: &Battle, factory: usize) -> bool {
         let d = &sim.types.get(factory).def;
         self.info[factory].kind == Locomotion::Naval || d.min_water_depth > 0.0 || d.floater
     }
 
     /// Pick among the best-value combat units a factory offers (a little variety).
-    pub(crate) fn pick_combat(&mut self, sim: &Sim, s: &Survey, factory: usize, opts: &[usize]) -> Option<usize> {
+    pub(crate) fn pick_combat(&mut self, sim: &Battle, s: &Survey, factory: usize, opts: &[usize]) -> Option<usize> {
         let air = self.info[factory].kind == Locomotion::Air;
         let naval = self.info[factory].kind == Locomotion::Naval;
         if !air && !self.factory_reaches(sim, factory) && s.army.len() >= 12 {

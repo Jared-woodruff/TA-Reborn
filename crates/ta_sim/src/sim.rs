@@ -16,7 +16,8 @@ use crate::path::{FlowField, PathQuery, Pathfinder};
 use crate::rng::Rng;
 use crate::unit::{BuildJob, Drift, Economy, MAX_PLAYERS, Order, Player, PlayerSetup, RollOff, Unit, UnitId, Way, piece_world_heading, piece_world_position, player_bit};
 use crate::vision::{self, Seen, Sensor, Vision};
-use crate::world::{CELL, MoveSpec, Occupant, Region, World};
+use crate::world::{CELL, MoveSpec, MoveSpecExt, Occupant, Region, World};
+pub use ta_ai_api::Feature;
 
 pub mod adjacency;
 mod air;
@@ -370,34 +371,6 @@ struct CachedPath {
 const PATH_CACHE_TICKS: u64 = 300;
 /// Cached paths kept before the stale ones are cleared out.
 const PATH_CACHE_PURGE: usize = 4096;
-
-/// A map feature (tree, rock, metal deposit, wreck).
-#[derive(Clone, Debug)]
-pub struct Feature {
-    pub def: usize,
-    pub origin: (i32, i32),
-    pub pos: FxVec3,
-    pub alive: bool,
-    pub heading: i32,
-    pub health: Fx,
-    /// Reclaim progress 0..=1, and the work behind it (see `Sim::update_reclaim_order`).
-    pub reclaimed: Fx,
-    pub reclaim_work: u64,
-    /// Resurrection progress 0..=1 (unit wrecks only), and the work behind it (of the unit's
-    /// build work).
-    pub resurrected: Fx,
-    pub resurrect_work: u64,
-    /// Burning until this tick (0: not on fire); the next spread/scorch at `next_spark`.
-    pub burn_until: u64,
-    pub next_spark: u64,
-}
-
-impl Feature {
-    /// A whole feature of definition `def` (footprint from `origin`), not on fire.
-    pub(crate) fn new(def: usize, origin: (i32, i32), pos: FxVec3, heading: i32, health: Fx) -> Feature {
-        Feature { def, origin, pos, alive: true, heading, health, reclaimed: Fx::ZERO, reclaim_work: 0, resurrected: Fx::ZERO, resurrect_work: 0, burn_until: 0, next_spark: 0 }
-    }
-}
 
 /// Which feature definitions are wreckage (by definition): the corpse of every unit type made of
 /// metal (its `Corpse`), what that leaves when destroyed (its heap, `featuredead`), and so on.

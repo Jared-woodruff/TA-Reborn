@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
-use ta_sim::{PlayerSetup, UnitTypes};
+use ta_sim::{Command, PlayerSetup, Sim, UnitTypes};
 
 use super::*;
+use crate::native::{sim_cmds, w};
 use crate::duty::SAVED_FORMAT;
 
 #[path = "naval_tests.rs"]
@@ -39,7 +40,7 @@ fn captured_aircraft_count_as_losses_when_a_strike_is_accounted() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     ai.air_strike = Some(crate::army::AirStrike { targets: Vec::new(), planes: vec![(bomber, 700)], started: 0 });
     sim.transfer_unit(bomber, 1);
-    ai.run_air(&sim, &ai.survey(&sim), &mut Vec::new());
+    ai.run_air(&w(&sim), &ai.survey(&w(&sim)), &mut Vec::new());
     assert!(ai.air_strike.is_none());
     assert_eq!(ai.air_ledger.1, 700, "a plane captured away is no longer an asset of the strike");
 }
@@ -116,16 +117,16 @@ fn silos_choose_targets_their_missiles_can_reach() {
     }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     assert_eq!(ai.info[sim.unit(silo).unwrap().type_id].role, Role::Silo);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     let mut out = Vec::new();
-    ai.run_silos(&sim, &ai.survey(&sim), &mut out);
-    assert!(matches!(out.as_slice(), [Command::Order { order: Order::ManualFire(Target::Ground(p)), .. }]
+    ai.run_silos(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(matches!(out.as_slice(), [ta_ai_api::Command::Order { order: Order::ManualFire(Target::Ground(p)), .. }]
         if p.within_xz(sim.unit(close).unwrap().pos, fx(32))), "prefer a reachable target over a richer distant cluster: {out:?}");
     sim.remove_unit(close);
     sim.step(&[]);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     out.clear();
-    ai.run_silos(&sim, &ai.survey(&sim), &mut out);
+    ai.run_silos(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(out.is_empty(), "keep missiles when every target is out of range: {out:?}");
 }
 
@@ -152,15 +153,15 @@ fn nuclear_targeting_accounts_for_visible_mobile_missile_defence() {
     sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(360, 60, 500), 0, true).unwrap();
     sim.grant_stockpile(silo, 1);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     let mut out = Vec::new();
-    ai.run_silos(&sim, &ai.survey(&sim), &mut out);
+    ai.run_silos(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(out.is_empty(), "one missile must not be wasted on known mobile anti-nuke cover: {out:?}");
     // A moving defence cannot be tracked through the fog using its live position.
     sim.los_enabled = true;
     sim.vision.rebuild(&[]);
-    ai.remember(&sim, &ai.survey(&sim));
-    ai.run_silos(&sim, &ai.survey(&sim), &mut out);
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+    ai.run_silos(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert_eq!(out.len(), 1, "unseen mobile defences must not become omniscient AI intelligence");
 }
 
@@ -194,9 +195,9 @@ fn missile_cover_counts_by_class() {
         sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(360, 60, 500), 0, true).unwrap();
         sim.grant_stockpile(silo, 1);
         let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-        ai.remember(&sim, &ai.survey(&sim));
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
         let mut out = Vec::new();
-        ai.run_silos(&sim, &ai.survey(&sim), &mut out);
+        ai.run_silos(&w(&sim), &ai.survey(&w(&sim)), &mut out);
         out.len()
     };
     assert_eq!(setup(1, true, 500.0), 1, "an anti-nuke is no cover against tactical missiles");
@@ -245,14 +246,14 @@ fn defeating_a_land_enemy_replans_for_the_remaining_island_enemy() {
     let tank = sim.types.id("TANK").unwrap();
     for (i, p) in players.iter().enumerate() { sim.spawn_unit(factory, i as u8, p.start, 0, true).unwrap(); }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(!ai.island && ai.crosses[tank]);
-    assert!(ai.factory_reaches(&sim, factory));
+    assert!(ai.factory_reaches(&w(&sim), factory));
     sim.players[1].defeated = true;
-    ai.forget_defeated(&sim);
+    ai.forget_defeated(&w(&sim));
     assert_eq!(ai.enemy_bases, [players[2].start]);
     assert!(ai.island && !ai.crosses[tank], "the remaining enemy needs a sea or air crossing");
-    assert!(!ai.factory_reaches(&sim, factory), "the old land-factory reach cache must not survive");
+    assert!(!ai.factory_reaches(&w(&sim), factory), "the old land-factory reach cache must not survive");
 }
 
 #[test]
@@ -288,33 +289,33 @@ fn naval_plans_use_long_range_ships_and_follow_enemy_base_changes() {
     sim.spawn_unit(sim.types.id("EXTRACTOR").unwrap(), 1, players[1].start, 0, true).unwrap();
     sim.tick = MINUTE;
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    let survey = ai.survey(&sim);
+    let survey = ai.survey(&w(&sim));
     assert!(survey.commander.is_some(), "the commander can build the yard");
     assert_eq!(survey.minutes, 1);
     let yard = sim.types.id("FACTORY").unwrap();
     assert_eq!(ai.info[yard].role, Role::Factory);
     assert_eq!(ai.info[yard].kind, Locomotion::Naval);
-    ai.plan_navy(&sim, &survey);
+    ai.plan_navy(&w(&sim), &survey);
     let naval = ai.naval.as_ref().expect("a shipyard fits along the coast");
     let short = sim.types.id("TANK").unwrap();
     let long = sim.types.id("BOMBER").unwrap();
     assert_eq!(ai.info[short].spec, ai.info[long].spec, "both ships use the same sea");
     let spec = ai.info[long].spec.unwrap();
-    assert!(!map::can_reach(&sim.world, &spec, naval.site, players[1].start, (ai.info[short].range / 20) as i32));
-    assert!(map::can_reach(&sim.world, &spec, naval.site, players[1].start, 30));
+    assert!(!map::can_reach(&w(&sim).world, &spec, naval.site, players[1].start, (ai.info[short].range / 20) as i32));
+    assert!(map::can_reach(&w(&sim).world, &spec, naval.site, players[1].start, 30));
     assert!(naval.reaches, "the long-range ship can bombard the inland base");
 
     sim.set_mutators(ta_sim::Mutators { no_experimentals: true, ..Default::default() });
     assert!(sim.is_allowed(yard) && sim.is_allowed(short) && !sim.is_allowed(long));
-    ai.replan(&sim);
+    ai.replan(&w(&sim));
     assert!(!ai.naval.as_ref().unwrap().reaches, "a restricted ship cannot justify a coastal attack");
     sim.allowed = None;
     sim.set_mutators(Default::default());
-    ai.replan(&sim);
+    ai.replan(&w(&sim));
     assert!(ai.naval.as_ref().unwrap().reaches, "the same coast is reachable with the long-range ship allowed");
 
     ai.enemy_bases = vec![FxVec3::from_ints(1000, 60, 900)];
-    ai.replan(&sim);
+    ai.replan(&w(&sim));
     assert!(!ai.naval.as_ref().unwrap().reaches, "a base beyond every ship's range must invalidate the naval plan");
 }
 
@@ -339,8 +340,8 @@ fn resource_producing_factories_still_build_armies() {
     assert_eq!(ai.info[factory_type].role, Role::Factory);
     assert!(ai.info[sim.types.id("BUILDER").unwrap()].builds_factory, "constructors must discover the production chain");
     let mut commands = Vec::new();
-    ai.run_factories(&sim, &ai.survey(&sim), &mut commands);
-    assert!(commands.iter().any(|command| matches!(command, Command::Produce { factory: id, type_id, count, .. }
+    ai.run_factories(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
+    assert!(commands.iter().any(|command| matches!(command, ta_ai_api::Command::Produce { factory: id, type_id, count, .. }
         if *id == factory && *type_id == sim.types.id("TANK").unwrap() && *count > 0)), "income must not disable factory production");
 }
 
@@ -407,27 +408,27 @@ fn constructors_climb_the_factory_tiers_one_at_a_time() {
     let mut sim = tier_fixture(3, 0);
     let id = |sim: &Sim, name: &str| sim.types.id(name).unwrap();
     let ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let tiers = ["FACT1", "FACT2", "FACT3", "BUILD2", "TANK"].map(|n| ai.factory_tier(&sim, id(&sim, n)));
+    let tiers = ["FACT1", "FACT2", "FACT3", "BUILD2", "TANK"].map(|n| ai.factory_tier(&w(&sim), id(&sim, n)));
     assert_eq!(tiers, [1, 2, 3, 0, 0], "a factory's tier is the highest tech of the constructors it makes");
     sim.spawn_unit(id(&sim, "FACT2"), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
     let first = sim.spawn_unit(id(&sim, "BUILD2"), 0, FxVec3::from_ints(420, 0, 300), 0, true).unwrap();
     let second = sim.spawn_unit(id(&sim, "BUILD2"), 0, FxVec3::from_ints(420, 0, 360), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert_eq!(s.factory_tier, 2);
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
     let fact3 = id(&sim, "FACT3");
-    let task = ai.builder_task(&sim, &s, sim.unit(first).unwrap(), &mut plan);
+    let task = ai.builder_task(&w(&sim), &s, w(&sim).unit(first).unwrap(), &mut plan);
     assert!(matches!(task, Some(Task::Build(t, _)) if t == fact3), "the next tier's factory: {task:?}");
     assert_eq!(plan.tier, 3);
-    let task = ai.builder_task(&sim, &s, sim.unit(second).unwrap(), &mut plan);
+    let task = ai.builder_task(&w(&sim), &s, w(&sim).unit(second).unwrap(), &mut plan);
     assert!(!matches!(task, Some(Task::Build(t, _)) if t == fact3), "one at a time: {task:?}");
     // Its factory up (a frame is enough), no second.
     sim.spawn_unit(fact3, 0, FxVec3::from_ints(300, 0, 500), 0, false).unwrap();
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert_eq!(s.factory_tier, 3);
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let task = ai.builder_task(&sim, &s, sim.unit(first).unwrap(), &mut plan);
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let task = ai.builder_task(&w(&sim), &s, w(&sim).unit(first).unwrap(), &mut plan);
     assert!(!matches!(task, Some(Task::Build(t, _)) if t == fact3), "one of each tier: {task:?}");
     // Two tiers only, as TA's: the top tier's constructor finds no tier past its own to put up a
     // factory for. (Another of its own tier as the economy grows is no climb:
@@ -436,14 +437,14 @@ fn constructors_climb_the_factory_tiers_one_at_a_time() {
     sim.spawn_unit(id(&sim, "FACT2"), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
     let builder = sim.spawn_unit(id(&sim, "BUILD2"), 0, FxVec3::from_ints(420, 0, 300), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
-    let (mut plan, _) = ai.start_builders(&sim, &s, &mut Vec::new());
-    let b = sim.unit(builder).unwrap();
-    let opts = sim.unit_type(b).ai_build_options.clone();
-    assert!(ai.next_tier_task(&sim, &s, b, &opts, 2, &plan).is_none());
-    let task = ai.builder_task(&sim, &s, b, &mut plan);
+    let s = ai.survey(&w(&sim));
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let b = w(&sim).unit(builder).unwrap();
+    let opts = w(&sim).unit_type(b).ai_build_options.clone();
+    assert!(ai.next_tier_task(&w(&sim), &s, b, &opts, 2, &plan).is_none());
+    let task = ai.builder_task(&w(&sim), &s, b, &mut plan);
     assert_eq!(plan.tier, 0, "{task:?}");
-    assert!(!matches!(task, Some(Task::Build(t, _)) if ai.info[t].role == Role::Factory && ai.factory_tier(&sim, t) > 2), "{task:?}");
+    assert!(!matches!(task, Some(Task::Build(t, _)) if ai.info[t].role == Role::Factory && ai.factory_tier(&w(&sim), t) > 2), "{task:?}");
 }
 
 /// The next tier's factory waits for an income that pays for it within a few minutes, its energy
@@ -461,9 +462,9 @@ fn the_next_tier_waits_for_an_income_that_pays_for_it() {
         e.metal_income = fx(20);
         e.energy_income = fx(energy_income);
         let mut ai = SkirmishAi::new(0, sim, Difficulty::Normal);
-        let s = ai.survey(sim);
-        let (mut plan, _) = ai.start_builders(sim, &s, &mut Vec::new());
-        ai.builder_task(sim, &s, sim.unit(builder).unwrap(), &mut plan)
+        let s = ai.survey(&w(sim));
+        let (mut plan, _) = ai.start_builders(&w(sim), &s, &mut Vec::new());
+        ai.builder_task(&w(sim), &s, w(&sim).unit(builder).unwrap(), &mut plan)
     };
     // 500 a second for five minutes and the 10,000 in store fall short of 400,000.
     let task = task_at(&mut sim, 500);
@@ -535,7 +536,7 @@ fn tech_categories_accept_mod_tiers_without_substring_matches() {
             let tank = data.unit_id("TANK").unwrap();
             data.units[tank].category = category.into();
         });
-        assert_eq!(info::tech_level(sim.types.get(sim.types.id("TANK").unwrap())), expected, "{category}");
+        assert_eq!(info::tech_level(w(&sim).types.get(sim.types.id("TANK").unwrap())), expected, "{category}");
     }
 }
 
@@ -547,20 +548,20 @@ fn remembered_factory_remains_an_air_target_after_los_is_lost() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert_eq!(ai.info[sim.unit(factory).unwrap().type_id].kind, Locomotion::Ground, "factory products remain ground units");
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
-    assert_eq!(ai.pick_air_target(&sim), Some(factory));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+    assert_eq!(ai.pick_air_target(&w(&sim)), Some(factory));
     sim.vision.rebuild(&[]);
     sim.tick = 20 * SECOND;
     assert_eq!(sim.seen_by(sim.unit(factory).unwrap(), 0), Seen::Hidden);
-    let survey = ai.survey(&sim);
-    ai.remember(&sim, &survey);
-    assert_eq!(ai.pick_air_target(&sim), Some(factory));
+    let survey = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &survey);
+    assert_eq!(ai.pick_air_target(&w(&sim)), Some(factory));
     let mut commands = Vec::new();
-    ai.run_air(&sim, &survey, &mut commands);
+    ai.run_air(&w(&sim), &survey, &mut commands);
     let at = sim.unit(factory).unwrap().pos;
-    assert!(commands.iter().any(|c| matches!(c, Command::Order { order: Order::Move(p), queue: false, .. } if *p == at)), "planes first approach the remembered position");
-    assert!(commands.iter().any(|c| matches!(c, Command::Order { order: Order::Attack(Target::Unit(id)), queue: true, .. } if *id == factory)));
-    sim.step(&commands);
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Move(p), queue: false, .. } if *p == at)), "planes first approach the remembered position");
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Attack(Target::Unit(id)), queue: true, .. } if *id == factory)));
+    sim.step(&sim_cmds(&commands));
     for id in planes {
         assert!(matches!(sim.unit(id).unwrap().orders.front(), Some(Order::Move(p)) if *p == at));
     }
@@ -581,12 +582,12 @@ fn replacement_builder_finishes_factory_after_original_builder_dies() {
     sim.remove_unit(original);
     sim.step(&[]);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let survey = ai.survey(&sim);
-    assert!(matches!(ai.finish_task(&sim, &survey, sim.unit(replacement).unwrap(), 1000), Some(Task::Repair(id)) if id == frame));
+    let survey = ai.survey(&w(&sim));
+    assert!(matches!(ai.finish_task(&w(&sim), &survey, w(&sim).unit(replacement).unwrap(), 1000), Some(Task::Repair(id)) if id == frame));
     let mut commands = Vec::new();
-    ai.run_builders(&sim, &survey, &mut commands);
-    assert!(commands.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(id), .. } if units.contains(&replacement) && *id == frame)));
-    sim.step(&commands);
+    ai.run_builders(&w(&sim), &survey, &mut commands);
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Repair(id), .. } if units.contains(&replacement) && *id == frame)));
+    sim.step(&sim_cmds(&commands));
     for _ in 0..30 { sim.step(&[]); }
     assert!(sim.unit(frame).unwrap().is_complete());
     assert_eq!(sim.players[0].stats.built, 1);
@@ -612,12 +613,12 @@ fn captured_units_leave_the_ais_army_and_repair_assignments() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     ai.repairing.push((captured, sim.tick));
     let mut commands = Vec::new();
-    ai.run_repairs(&sim, &ai.survey(&sim), &mut commands);
-    assert!(commands.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(id), .. } if units == &[builder] && *id == captured)));
+    ai.run_repairs(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Repair(id), .. } if units == &[builder] && *id == captured)));
 
     sim.transfer_unit(captured, 1);
     commands.clear();
-    ai.run_repairs(&sim, &ai.survey(&sim), &mut commands);
+    ai.run_repairs(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
     assert!(ai.repairing.is_empty(), "capture removes the old owner's repair commitment");
     assert!(commands.is_empty(), "constructors must not be sent to repair the enemy");
 
@@ -625,9 +626,9 @@ fn captured_units_leave_the_ais_army_and_repair_assignments() {
     ai.defending.push((captured, sim.tick + MINUTE, sim.unit(builder).unwrap().pos));
     ai.muster = Some(army::Muster { units: vec![captured], at: ai.base, since: sim.tick });
     ai.fleet.push(captured);
-    let survey = ai.survey(&sim);
-    ai.run_army(&sim, &survey, &mut commands);
-    ai.run_navy(&sim, &survey, &mut commands);
+    let survey = ai.survey(&w(&sim));
+    ai.run_army(&w(&sim), &survey, &mut commands);
+    ai.run_navy(&w(&sim), &survey, &mut commands);
     assert!(ai.attacking.is_empty());
     assert!(ai.defending.is_empty());
     assert!(ai.muster.as_ref().is_none_or(|m| m.units.is_empty()));
@@ -640,10 +641,10 @@ fn captured_commander_is_not_remembered_as_an_enemy_air_target() {
     let commander = sim.spawn_unit(sim.types.id("COMMANDER").unwrap(), 1, FxVec3::from_ints(700, 0, 700), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert_eq!(ai.enemy_commander.map(|c| c.0), Some(commander));
     sim.transfer_unit(commander, 0);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.enemy_commander.is_none(), "bombers must not keep targeting a captured Commander");
 }
 
@@ -660,10 +661,10 @@ fn the_helper_never_sites_a_building_in_the_dark() {
     assert!(!sim.explored(0, dark), "the far corner is unexplored");
     let extractor = sim.types.id("EXTRACTOR").unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
-    let anywhere = ai.find_site(&sim, extractor, dark, 4, &|_| true);
+    let anywhere = ai.find_site(&w(&sim), extractor, dark, 4, &|_| true);
     assert!(anywhere.is_some_and(|p| !sim.explored(0, p)), "a computer player sites it there, in the dark: {anywhere:?}");
     ai.helper = true;
-    let site = ai.find_site(&sim, extractor, dark, 48, &|_| true);
+    let site = ai.find_site(&w(&sim), extractor, dark, 48, &|_| true);
     assert!(site.is_some_and(|p| sim.explored(0, p)), "the helper looks further and finds explored ground: {site:?}");
 }
 
@@ -719,17 +720,17 @@ fn an_extractor_being_taken_apart_for_an_upgrade_is_not_given_helpers() {
         sim.step(&[]);
     }
     assert!(sim.unit(old).is_some_and(|u| !u.is_complete() && sim.being_taken_apart(u)), "being taken apart");
-    let survey = ai.survey(&sim);
-    assert!(ai.finish_task(&sim, &survey, sim.unit(helper).unwrap(), 1000).is_none(), "nothing to finish");
+    let survey = ai.survey(&w(&sim));
+    assert!(ai.finish_task(&w(&sim), &survey, w(&sim).unit(helper).unwrap(), 1000).is_none(), "nothing to finish");
     let mut commands = Vec::new();
-    ai.run_builders(&sim, &survey, &mut commands);
-    assert!(!commands.iter().any(|c| matches!(c, Command::Order { order: Order::Repair(id), .. } if *id == old)), "nobody sent to it: {commands:?}");
+    ai.run_builders(&w(&sim), &survey, &mut commands);
+    assert!(!commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Repair(id), .. } if *id == old)), "nobody sent to it: {commands:?}");
     sim.remove_unit(reclaimer);
     for _ in 0..SECOND {
         sim.step(&[]);
     }
-    let survey = ai.survey(&sim);
-    assert!(matches!(ai.finish_task(&sim, &survey, sim.unit(helper).unwrap(), 1000), Some(Task::Repair(id)) if id == old), "left part taken apart: finished");
+    let survey = ai.survey(&w(&sim));
+    assert!(matches!(ai.finish_task(&w(&sim), &survey, w(&sim).unit(helper).unwrap(), 1000), Some(Task::Repair(id)) if id == old), "left part taken apart: finished");
 }
 
 #[test]
@@ -744,19 +745,19 @@ fn capturing_an_upgrade_builder_does_not_destroy_the_old_extractor() {
     let upgrade = Upgrade { deposit, builder, old, new_type: extractor_type, since: 0, reclaims: 2 };
     ai.upgrades.push(upgrade);
     let mut commands = Vec::new();
-    ai.run_upgrades(&sim, &ai.survey(&sim), &mut commands);
-    assert!(commands.iter().any(|c| matches!(c, Command::SelfDestruct { units, .. } if units == &[old])), "an owned builder can replace the old extractor");
+    ai.run_upgrades(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::SelfDestruct { units, .. } if units == &[old])), "an owned builder can replace the old extractor");
 
     commands.clear();
     sim.transfer_unit(builder, 1);
-    ai.run_upgrades(&sim, &ai.survey(&sim), &mut commands);
+    ai.run_upgrades(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
     assert!(ai.upgrades.is_empty());
     assert!(commands.is_empty(), "the captured builder cannot replace the extractor, so leave it intact");
 
     sim.transfer_unit(builder, 0);
     sim.transfer_unit(old, 1);
     ai.upgrades.push(upgrade);
-    ai.run_upgrades(&sim, &ai.survey(&sim), &mut commands);
+    ai.run_upgrades(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
     assert!(ai.upgrades.is_empty(), "capturing the extractor also ends the old owner's upgrade job");
     assert!(commands.is_empty());
 }
@@ -775,7 +776,7 @@ fn a_captured_builders_cancelled_work_is_not_blacklisted_as_unreachable() {
     ai.issued_repairs.push((b, frame, sim.tick));
     sim.transfer_unit(b, 1);
     sim.tick += THINK_TICKS;
-    ai.run_builders(&sim, &ai.survey(&sim), &mut Vec::new());
+    ai.run_builders(&w(&sim), &ai.survey(&w(&sim)), &mut Vec::new());
     assert!(ai.issued.is_empty() && ai.issued_repairs.is_empty());
     assert!(ai.failed.is_empty(), "capture says nothing about whether a build site can be reached");
     assert!(ai.unreachable_units.is_empty(), "other constructors may still finish the frame");
@@ -796,19 +797,19 @@ fn an_ally_who_needs_metal_gets_what_we_can_spare_and_an_enemy_nothing() {
     sim.players[0].economy.metal = sim.players[0].economy.metal_capacity - room;
     sim.step(&[Command::Signal { player: 0, kind: SignalKind::NeedMetal, at: FxVec3::from_ints(100, 0, 100) }]);
     let mut out = Vec::new();
-    ai.hear_allies(&sim, &ai.survey(&sim), &mut out);
-    assert!(matches!(out[..], [Command::Share { player: 1, to: 0, metal, energy }] if metal > Fx::ZERO && energy == Fx::ZERO), "{out:?}");
-    assert!(matches!(out[..], [Command::Share { metal, .. }] if metal <= room + Fx::from_int(2)), "no more than their store takes: {out:?}");
+    ai.hear_allies(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(matches!(out[..], [ta_ai_api::Command::Share { player: 1, to: 0, metal, energy }] if metal > Fx::ZERO && energy == Fx::ZERO), "{out:?}");
+    assert!(matches!(out[..], [ta_ai_api::Command::Share { metal, .. }] if metal <= room + Fx::from_int(2)), "no more than their store takes: {out:?}");
     assert!(matches!(ai.take_answers()[..], [Answer::Sent { to: 0, metal, energy: 0 }] if metal > 0));
     // The same signal is heard once.
     let mut out = Vec::new();
-    ai.hear_allies(&sim, &ai.survey(&sim), &mut out);
+    ai.hear_allies(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(out.is_empty() && ai.take_answers().is_empty());
     // An enemy's is not heard at all.
     sim.set_team(1, 1);
     sim.step(&[Command::Signal { player: 0, kind: SignalKind::NeedMetal, at: FxVec3::from_ints(100, 0, 100) }]);
     let mut out = Vec::new();
-    ai.hear_allies(&sim, &ai.survey(&sim), &mut out);
+    ai.hear_allies(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(out.is_empty() && ai.take_answers().is_empty());
 }
 
@@ -825,12 +826,12 @@ fn an_ally_calling_for_defence_gets_units_sent_to_the_spot() {
     let spot = FxVec3::from_ints(800, 0, 800);
     sim.step(&[Command::Signal { player: 0, kind: SignalKind::Defend, at: spot }]);
     assert!(sim.signals.iter().any(|g| g.kind == SignalKind::Defend && g.player == 0), "the battle keeps the signal");
-    let s = ai.survey(&sim);
-    ai.remember(&sim, &s);
+    let s = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &s);
     let mut out = Vec::new();
-    ai.hear_allies(&sim, &s, &mut out);
-    ai.run_army(&sim, &s, &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { player: 1, order: Order::Fight(p), .. } if p.within_xz(spot, fx(16)))), "{out:?}");
+    ai.hear_allies(&w(&sim), &s, &mut out);
+    ai.run_army(&w(&sim), &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { player: 1, order: Order::Fight(p), .. } if p.within_xz(spot, fx(16)))), "{out:?}");
     assert!(ai.take_answers().contains(&Answer::Defending { to: 0 }));
 }
 
@@ -850,16 +851,16 @@ fn raided_with_nothing_at_home_we_call_our_allies_to_defend() {
     sim.vision.set_all(0, ta_sim::vision::LOS);
     sim.vision.set_all(1, ta_sim::vision::LOS);
     let mut ai = SkirmishAi::new(1, &sim, Difficulty::Normal);
-    let s = ai.survey(&sim);
-    ai.remember(&sim, &s);
-    assert!(!ai.threats(&sim, &s).is_empty(), "the raid is seen");
+    let s = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &s);
+    assert!(!ai.threats(&w(&sim), &s).is_empty(), "the raid is seen");
     let mut out = Vec::new();
-    ai.run_army(&sim, &s, &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Signal { player: 1, kind: SignalKind::Defend, .. })), "{out:?}");
+    ai.run_army(&w(&sim), &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Signal { player: 1, kind: SignalKind::Defend, .. })), "{out:?}");
     // Once a minute at most.
     let mut again = Vec::new();
-    ai.run_army(&sim, &s, &mut again);
-    assert!(!again.iter().any(|c| matches!(c, Command::Signal { .. })));
+    ai.run_army(&w(&sim), &s, &mut again);
+    assert!(!again.iter().any(|c| matches!(c, ta_ai_api::Command::Signal { .. })));
 }
 
 /// What it has not seen it does not know: an enemy factory out of sight is no target, and no
@@ -871,13 +872,13 @@ fn unseen_enemy_buildings_are_unknown() {
     sim.spawn_unit(sim.types.id("BOMBER").unwrap(), 0, FxVec3::from_ints(150, 0, 150), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     assert_eq!(ai.enemy_bases, [FxVec3::from_ints(850, 0, 850)], "the map's other start");
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.enemy_buildings.is_empty(), "nothing seen");
-    assert_eq!(ai.pick_air_target(&sim), None);
+    assert_eq!(ai.pick_air_target(&w(&sim)), None);
     assert_eq!(ai.enemy_base_seen, [false], "a start not looked at");
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
-    assert_eq!(ai.pick_air_target(&sim), Some(factory));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+    assert_eq!(ai.pick_air_target(&w(&sim)), Some(factory));
     assert_eq!((ai.enemy_base_seen.clone(), ai.enemy_base_owners.clone()), (vec![true], vec![1]), "seen: their base, and whose");
 }
 
@@ -890,14 +891,14 @@ fn buildings_lost_unseen_are_remembered_until_their_place_is_seen() {
     sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(150, 0, 150), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.enemy_buildings.iter().any(|b| b.0 == factory));
     sim.vision.rebuild(&[]);
     sim.remove_unit(factory);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.enemy_buildings.iter().any(|b| b.0 == factory), "destroyed where we could not see: still known");
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(!ai.enemy_buildings.iter().any(|b| b.0 == factory), "its place seen without it");
 }
 
@@ -910,13 +911,83 @@ fn radar_contacts_are_not_identified() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     sim.vision.set_all(0, ta_sim::vision::RADAR);
     assert_eq!(sim.seen_by(sim.unit(tank).unwrap(), 0), Seen::Radar);
-    let survey = ai.survey(&sim);
+    let survey = ai.survey(&w(&sim));
     assert!(survey.enemies.is_empty() && survey.contacts.len() == 2, "two contacts, nothing seen");
-    ai.remember(&sim, &survey);
+    ai.remember(&w(&sim), &survey);
     assert!(ai.enemy_buildings.is_empty() && ai.enemy_army.is_empty());
     assert!(ai.threat.at(FxVec3::from_ints(600, 0, 600)) > 0, "a contact is a threat");
     assert!(!ai.enemy_buildings.iter().any(|b| b.0 == factory));
     assert_eq!(ai.enemy_base_seen, [false]);
+}
+
+/// A computer player's window shows what its side sees: an enemy in sight without what a player
+/// cannot see of it (its orders), one on radar alone as a contact (where and whose), nothing of one
+/// out of sight; no enemy's economy; its side's signals, not the enemy's. A test's look inside the
+/// computer players sees the whole battle.
+#[test]
+fn the_window_shows_what_the_players_side_sees() {
+    let mut sim = fixture_with_starts(&[(150, 150), (850, 850)]);
+    let tank = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(600, 0, 600), 0, true).unwrap();
+    sim.step(&[Command::Order { player: 1, units: vec![tank], order: Order::Move(FxVec3::from_ints(300, 0, 300)), queue: false }]);
+    let at = sim.unit(tank).unwrap().pos;
+    sim.players[1].economy.metal = Fx::from_int(500);
+    for player in [0, 1] {
+        sim.signals.push(ta_sim::Signal { player, kind: SignalKind::Attack, at: FxVec3::from_ints(400, 0, 400), tick: 0 });
+    }
+    // (Its unit, its contacts, whose signals, the enemy's metal.)
+    let look = |sim: &Sim, eyes: Option<u8>| {
+        let mut window = crate::native::Window::default();
+        window.take(sim, eyes);
+        let queries = crate::native::SimQueries { sim, eyes };
+        let b = window.battle(sim, &queries);
+        (b.unit(tank).cloned(), b.contacts.to_vec(), b.signals.iter().map(|g| g.player).collect::<Vec<u8>>(), b.players[1].economy.metal)
+    };
+
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    let (seen, contacts, signals, metal) = look(&sim, Some(0));
+    let seen = seen.expect("in sight");
+    assert!(seen.orders.is_empty() && seen.pos == at, "where it is, not where it goes");
+    assert!(contacts.is_empty());
+    assert_eq!((signals, metal), (vec![0], Fx::ZERO), "our signals, not the enemy's economy");
+    let (whole, _, signals, metal) = look(&sim, None);
+    assert_eq!(whole.expect("all of it").orders.len(), 1);
+    assert_eq!((signals, metal), (vec![0, 1], Fx::from_int(500)));
+
+    sim.vision.rebuild(&[]);
+    sim.vision.set_all(0, ta_sim::vision::RADAR);
+    let (seen, contacts, _, _) = look(&sim, Some(0));
+    assert!(seen.is_none(), "on radar: not a unit known");
+    assert_eq!(contacts, [ta_ai_api::Contact { id: tank, owner: 1, pos: at, carried: false }]);
+
+    sim.vision.rebuild(&[]);
+    let (seen, contacts, _, _) = look(&sim, Some(0));
+    assert!(seen.is_none() && contacts.is_empty(), "out of sight: nothing");
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    sim.vision.set_all(0, ta_sim::vision::RADAR);
+    let survey_whole = ai.survey(&w(&sim));
+    let mut window = crate::native::Window::default();
+    window.take(&sim, Some(0));
+    let queries = crate::native::SimQueries { sim: &sim, eyes: Some(0) };
+    let survey_seen = ai.survey(&window.battle(&sim, &queries));
+    assert_eq!(survey_whole.contacts, survey_seen.contacts, "the survey finds the same contacts either way");
+    ai.remember(&window.battle(&sim, &queries), &survey_seen);
+    assert!(ai.enemy_army.is_empty());
+
+    // Its questions are answered as much: about its side's sight alone, about the units it sees.
+    use ta_ai_api::Queries;
+    let still = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(700, 0, 650), 0, true).unwrap();
+    let there = sim.unit(still).unwrap().pos;
+    sim.vision.rebuild(&[]);
+    sim.vision.set_all(1, ta_sim::vision::LOS);
+    let (whole, ours) = (crate::native::SimQueries { sim: &sim, eyes: None }, crate::native::SimQueries { sim: &sim, eyes: Some(0) });
+    assert!(whole.in_sight(1, there) && !ours.in_sight(1, there), "not the enemy's sight");
+    assert_eq!((whole.seen_by(still, 1), ours.seen_by(still, 1)), (Seen::Visible, Seen::Hidden));
+    assert!(whole.flags_at(sim.vision_slot(1), there) != 0 && ours.flags_at(sim.vision_slot(1), there) == 0);
+    assert!(whole.stands_still(still) && !ours.stands_still(still), "out of its sight: nothing known of it");
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    let ours = crate::native::SimQueries { sim: &sim, eyes: Some(0) };
+    assert!(ours.stands_still(still), "in sight: seen standing");
+    assert_eq!(ours.seen_by(still, 0), Seen::Visible);
 }
 
 /// The enemy's starts are looked at: one found empty is dropped, one with their buildings is
@@ -928,20 +999,20 @@ fn starts_are_looked_at_and_the_enemy_found() {
     let scout = sim.spawn_unit(sim.types.id("TANK").unwrap(), 0, FxVec3::from_ints(310, 0, 350), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     assert_eq!(ai.enemy_bases.len(), 3, "the three other starts, which is the enemy's not known");
-    let survey = ai.survey(&sim);
-    ai.remember(&sim, &survey);
+    let survey = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &survey);
     let mut commands = Vec::new();
-    ai.run_scouting(&sim, &survey, &mut commands);
+    ai.run_scouting(&w(&sim), &survey, &mut commands);
     assert_eq!(ai.ground_scout, Some(scout), "the army's fastest goes");
-    let firsts: Vec<FxVec3> = commands.iter().filter_map(|c| match c { Command::Order { units, order: Order::Move(p), .. } if units == &[scout] => Some(*p), _ => None }).collect();
+    let firsts: Vec<FxVec3> = commands.iter().filter_map(|c| match c { ta_ai_api::Command::Order { units, order: Order::Move(p), .. } if units == &[scout] => Some(*p), _ => None }).collect();
     assert_eq!(firsts.len(), 3, "every start to look at, nearest first: {firsts:?}");
     // Every start looked at: the two empty ones dropped, the enemy's found.
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert_eq!(ai.enemy_bases, [FxVec3::from_ints(3800, 0, 3800)], "the empty starts dropped");
     assert_eq!(ai.enemy_base_seen, [true]);
     let mut commands = Vec::new();
-    ai.run_scouting(&sim, &ai.survey(&sim), &mut commands);
+    ai.run_scouting(&w(&sim), &ai.survey(&w(&sim)), &mut commands);
     assert_eq!(ai.ground_scout, None, "nothing left to look for");
 }
 
@@ -1232,8 +1303,8 @@ fn the_ai_sets_its_fixed_guns_built_on_hold_fire_going() {
     sim.step(&[Command::SetStates { player: 0, units: vec![bomber], fire: Some(0), movement: None }]);
     let ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.arm_defenses(&sim, &ai.survey(&sim), &mut out);
-    assert!(matches!(&out[..], [Command::SetStates { units, fire: Some(2), movement: None, .. }] if units == &[tower]), "the tower set going, not the bomber");
+    ai.arm_defenses(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(matches!(&out[..], [ta_ai_api::Command::SetStates { units, fire: Some(2), movement: None, .. }] if units == &[tower]), "the tower set going, not the bomber");
 }
 
 /// An advanced constructor on the economy duty beside three extractors of ours, on the only

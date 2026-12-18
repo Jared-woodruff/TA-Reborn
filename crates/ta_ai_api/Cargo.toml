@@ -1,0 +1,14 @@
+[package]
+name = "ta_ai_api"
+description = "What a computer player of TA Reborn sees of a battle, and the orders it gives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# (Not the game's GPL: a computer player made as a mod builds on it, under the licence its author
+# chooses.)
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+ta_fixed.workspace = true
+serde.workspace = true

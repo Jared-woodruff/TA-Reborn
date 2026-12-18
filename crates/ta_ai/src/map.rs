@@ -1,8 +1,8 @@
 //! Map knowledge: metal deposits, geothermal vents, coarse strength grids and terrain
 //! reachability. Everything is integer or fixed point and iterated in a fixed order.
 
-use ta_sim::world::{MoveSpec, Region, World};
-use ta_sim::{Fx, FxVec3, Sim, UnitId};
+use ta_ai_api::world::{MoveSpec, Region, World};
+use ta_ai_api::{Fx, FxVec3, Battle, UnitId};
 
 /// A metal deposit (map feature) and what we know about it.
 #[derive(Clone, Debug)]
@@ -38,9 +38,9 @@ pub(crate) struct Vent {
     regions: Vec<(MoveSpec, i32, Vec<Region>)>,
 }
 
-pub(crate) fn find_deposits(sim: &Sim) -> Vec<Deposit> {
+pub(crate) fn find_deposits(sim: &Battle) -> Vec<Deposit> {
     let mut out: Vec<Deposit> = Vec::new();
-    for f in &sim.features {
+    for f in sim.features {
         let def = &sim.data.features[f.def];
         if !f.alive || !def.is_metal_deposit() {
             continue;
@@ -63,7 +63,7 @@ const SPOTS_MAX: usize = 400;
 
 /// Rich metal the deposit features don't mark (maps of metal ground, painted patches): the
 /// best extractor-sized spots on a lattice an extractor apart, away from marked deposits.
-pub(crate) fn find_metal_spots(sim: &Sim, marked: &[Deposit], fp: (u32, u32), home: FxVec3) -> Vec<Deposit> {
+pub(crate) fn find_metal_spots(sim: &Battle, marked: &[Deposit], fp: (u32, u32), home: FxVec3) -> Vec<Deposit> {
     let step = fp.0.max(fp.1) as i32 + 2;
     let (w, h) = (sim.world.width as i32, sim.world.height as i32);
     let mut spots: Vec<(i64, i64, FxVec3)> = Vec::new();
@@ -86,9 +86,9 @@ pub(crate) fn find_metal_spots(sim: &Sim, marked: &[Deposit], fp: (u32, u32), ho
     spots.into_iter().map(|(metal, _, pos)| Deposit { pos, metal, owner: None, ours: None, wreck: None, avoid_until: 0, losses: 0, regions: Vec::new(), marked: false, far: false }).collect()
 }
 
-pub(crate) fn find_vents(sim: &Sim) -> Vec<Vent> {
+pub(crate) fn find_vents(sim: &Battle) -> Vec<Vent> {
     let mut out: Vec<Vent> = Vec::new();
-    for f in &sim.features {
+    for f in sim.features {
         if f.alive && sim.data.features[f.def].geothermal && !out.iter().any(|v| v.pos.within_xz(f.pos, Fx::from_int(48))) {
             out.push(Vent { pos: f.pos, avoid_until: 0, regions: Vec::new() });
         }
@@ -238,7 +238,7 @@ pub(crate) struct Grid {
 pub(crate) const GRID_CELL: i64 = 256;
 
 impl Grid {
-    pub fn new(sim: &Sim) -> Grid {
+    pub fn new(sim: &Battle) -> Grid {
         let (w, h) = sim.world.size_px();
         let (w, h) = (w.to_int() / GRID_CELL + 1, h.to_int() / GRID_CELL + 1);
         Grid { w, h, v: vec![0; (w * h) as usize] }

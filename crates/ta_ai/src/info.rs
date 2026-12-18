@@ -1,8 +1,8 @@
 //! What each unit type is good for, derived once per game from its definition (never from
 //! its name), so the AI plays mods without changes.
 
-use ta_sim::world::MoveSpec;
-use ta_sim::{Fx, FxVec3, Locomotion, Sim, Trajectory, UnitType, WeaponType};
+use ta_ai_api::world::MoveSpec;
+use ta_ai_api::{Fx, FxVec3, Locomotion, Battle, Trajectory, UnitType, WeaponType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -146,13 +146,13 @@ impl TypeInfo {
     /// A launcher of strategic missiles (the class anti-nuclear defences take: TA's every silo, its
     /// nukes and the EMP and tactical missiles it fires, Forged Alliance's strategic launchers).
     pub fn strategic_silo(&self) -> bool {
-        self.role == Role::Silo && self.silo_classes & ta_sim::STRATEGIC_CLASS != 0
+        self.role == Role::Silo && self.silo_classes & ta_ai_api::STRATEGIC_CLASS != 0
     }
 
     /// A launcher of missiles of other classes alone (Forged Alliance's tactical launchers, which
     /// its tactical missile defences take): strikes on what stands within its reach.
     pub fn tactical_silo(&self) -> bool {
-        self.role == Role::Silo && self.silo_classes & ta_sim::STRATEGIC_CLASS == 0
+        self.role == Role::Silo && self.silo_classes & ta_ai_api::STRATEGIC_CLASS == 0
     }
 
     /// Whether a tower of this type at `tower` guards `pos`: within its guns' reach (and a little
@@ -164,7 +164,7 @@ impl TypeInfo {
     /// A building that shoots down missiles of classes other than the strategic one, and none of
     /// that (Forged Alliance's tactical missile defences): cover against tactical launchers.
     pub fn tactical_cover(&self) -> bool {
-        self.kind == Locomotion::Static && self.coverage.is_some() && self.cover_classes & !ta_sim::STRATEGIC_CLASS != 0 && self.cover_classes & ta_sim::STRATEGIC_CLASS == 0
+        self.kind == Locomotion::Static && self.coverage.is_some() && self.cover_classes & !ta_ai_api::STRATEGIC_CLASS != 0 && self.cover_classes & ta_ai_api::STRATEGIC_CLASS == 0
     }
 }
 
@@ -204,8 +204,8 @@ fn hits_air(w: &WeaponType) -> bool {
 /// Units whose bad targets name NOTAIR (`BadTargetCategory`, as the simulation reads it: TA's
 /// anti-air hovercraft too): they take on aircraft alone of their own accord (missile towers,
 /// anti-air kbots, trucks and hovercraft, flak, fighters).
-fn prefers_air(sim: &Sim, t: &UnitType) -> bool {
-    t.bad_target_mask.intersects(&sim.types.categories("NOTAIR"))
+fn prefers_air(sim: &Battle, t: &UnitType) -> bool {
+    t.bad_target_mask.intersects(&sim.categories("NOTAIR"))
 }
 
 /// Damage per 10 seconds.
@@ -215,7 +215,7 @@ fn dps10(w: &WeaponType) -> i64 {
 }
 
 /// What a factory mostly produces: ground (kbots/vehicles), hover, naval or air units.
-pub(crate) fn factory_kind(sim: &Sim, t: &UnitType) -> Locomotion {
+pub(crate) fn factory_kind(sim: &Battle, t: &UnitType) -> Locomotion {
     let mut counts = [0usize; 5];
     let index = |l: Locomotion| match l {
         Locomotion::Static => 0,
@@ -232,7 +232,7 @@ pub(crate) fn factory_kind(sim: &Sim, t: &UnitType) -> Locomotion {
 }
 
 /// The role from the type's own properties.
-fn basic_role(sim: &Sim, t: &UnitType) -> Role {
+fn basic_role(sim: &Battle, t: &UnitType) -> Role {
     let weapons: Vec<&WeaponType> = t.weapons.iter().flatten().map(|&w| sim.weapon_types.get(w)).collect();
     if t.locomotion == Locomotion::Static {
         if sim.types.makes_units(t) {
@@ -250,7 +250,7 @@ fn basic_role(sim: &Sim, t: &UnitType) -> Role {
             if sim.types.makes_units(t) { Role::Factory } else { Role::Other }
         } else if weapons.iter().any(|w| w.def.stockpile && w.def.command_fire && w.def.targetable) {
             Role::Silo
-        } else if weapons.iter().any(|w| w.def.interceptor_classes() & ta_sim::STRATEGIC_CLASS != 0) {
+        } else if weapons.iter().any(|w| w.def.interceptor_classes() & ta_ai_api::STRATEGIC_CLASS != 0) {
             Role::AntiNuke
         } else if weapons.iter().any(|w| hits_air(w)) && (prefers_air(sim, t) || !weapons.iter().any(|w| hits_ground(w))) {
             Role::AntiAir
@@ -274,7 +274,7 @@ fn basic_role(sim: &Sim, t: &UnitType) -> Role {
     }
 }
 
-pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
+pub(crate) fn classify(sim: &Battle) -> Vec<TypeInfo> {
     let roles: Vec<Role> = sim.types.types.iter().map(|t| basic_role(sim, t)).collect();
     let made_by = cheapest_factories(sim, &roles);
     sim.types
@@ -311,7 +311,7 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
             let bomber = t.locomotion == Locomotion::Air && weapons.iter().any(|w| w.trajectory == Trajectory::Dropped && hits_ground(w));
             let options = |r: Role| t.ai_build_options.iter().any(|&o| roles[o] == r && sim.types.get(o).def.min_water_depth <= 0.0);
             let kind = if role == Role::Factory { factory_kind(sim, t) } else { t.locomotion };
-            let spec = matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval).then(|| MoveSpec::for_type(t, &sim.data.move_classes));
+            let spec = matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval).then_some(t.move_spec);
             // (Of the weapons that shoot missiles down: not a range circle drawn with one, TA:
             // Escalation's on its towers, `WeaponDef::range_ring`.)
             let interceptors = || weapons.iter().filter(|w| w.def.interceptor_classes() != 0);
@@ -407,7 +407,7 @@ pub(crate) fn classify(sim: &Sim) -> Vec<TypeInfo> {
 /// Marks the way to experimentals in the tree (once a game: the tree never changes): the
 /// constructors that build them (or a factory of them), the factories that turn those out, and
 /// the constructors that put those (advanced) factories up.
-pub(crate) fn mark_experimental_tree(sim: &Sim, info: &mut [TypeInfo]) {
+pub(crate) fn mark_experimental_tree(sim: &Battle, info: &mut [TypeInfo]) {
     let n = info.len();
     let opts = |t: usize| &sim.types.get(t).ai_build_options;
     let constructor = |i: &TypeInfo| i.role == Role::Builder && (i.builds_mex || i.builds_energy) && !i.experimental;
@@ -428,7 +428,7 @@ pub(crate) fn mark_experimental_tree(sim: &Sim, info: &mut [TypeInfo]) {
 /// constructors put up a strategic silo. Once a game, before [`mark_experimental_tree`] (an
 /// advanced factory is one that turns out an advanced constructor). TA's constructors go no
 /// higher than the second tier: none of them changes.
-pub(crate) fn mark_constructors(sim: &Sim, info: &mut [TypeInfo]) {
+pub(crate) fn mark_constructors(sim: &Battle, info: &mut [TypeInfo]) {
     let opts = |t: usize| &sim.types.get(t).ai_build_options;
     let constructor = |i: &TypeInfo| i.role == Role::Builder && (i.builds_mex || i.builds_energy) && !i.commander && !i.experimental;
     let top: Vec<usize> = (0..info.len()).filter(|&c| constructor(&info[c]) && info[c].tech >= 3 && !opts(c).is_empty()).collect();
@@ -458,7 +458,7 @@ fn experimental(t: &UnitType, dps: i64, cost: i64, factory: i64) -> bool {
 /// What the cheapest factory that turns out each unit type costs (metal and energy / 60, as
 /// `TypeInfo::cost`): 0 for what no factory makes (Forged Alliance's experimentals, which its
 /// engineers put up).
-fn cheapest_factories(sim: &Sim, roles: &[Role]) -> Vec<i64> {
+fn cheapest_factories(sim: &Battle, roles: &[Role]) -> Vec<i64> {
     let mut out: Vec<Option<i64>> = vec![None; roles.len()];
     for f in &sim.types.types {
         if roles[f.id] == Role::Factory {
@@ -474,6 +474,6 @@ fn cheapest_factories(sim: &Sim, roles: &[Role]) -> Vec<i64> {
 /// A builder that puts up buildings (a constructor: the Supreme Commander factions' support
 /// commanders among them), not one that only turns out units (Forged Alliance's Fatboy, a factory
 /// on tracks, which is an experimental all the same).
-fn builds_buildings(sim: &Sim, t: &UnitType) -> bool {
+fn builds_buildings(sim: &Battle, t: &UnitType) -> bool {
     t.is_builder && t.ai_build_options.iter().any(|&o| sim.types.get(o).locomotion == Locomotion::Static)
 }

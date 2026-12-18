@@ -15,20 +15,21 @@ pub mod defs;
 pub mod events;
 pub mod features;
 pub mod formation;
-pub mod fixed;
 pub mod flows;
 pub mod host;
 pub mod mission;
 pub mod mutators;
 pub mod path;
 pub mod perks;
-pub mod rng;
 pub mod serde_limits;
 pub mod signal;
 pub mod sim;
 pub mod unit;
 pub mod vision;
 pub mod world;
+
+/// Fixed-point arithmetic and random numbers: `ta_fixed`'s (the computer players compute with them too).
+pub use ta_fixed::{fixed, rng};
 
 pub use bonus::AiBonus;
 pub use cheats::{Cheat, Cheats};

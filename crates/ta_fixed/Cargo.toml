@@ -1,0 +1,12 @@
+[package]
+name = "ta_fixed"
+description = "Deterministic fixed-point arithmetic and random numbers for TA Reborn (the simulation's and the computer players')"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# (Not the game's GPL: the computer players' kit builds on it, under the licence modders choose.)
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true

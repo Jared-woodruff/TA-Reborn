@@ -22,11 +22,11 @@
 //! the nearest place well clear of the sea, else home; the last few places it did not get to are
 //! not tried again. TA's own units have none: nothing here happens in its games.
 
-use ta_sim::fixed::heading_vector;
-use ta_sim::{Command, Fx, FxVec3, Locomotion, Order, Sim, Unit, UnitId};
+use ta_ai_api::fixed::heading_vector;
+use ta_ai_api::{Command, Fx, FxVec3, Locomotion, Order, Battle, Unit, UnitId};
 
 use super::{Role, SECOND, SkirmishAi, Survey, THINK_TICKS, dist, fx, map};
-use ta_sim::world::World;
+use ta_ai_api::world::World;
 
 /// How often (ticks) the factories that move are looked at.
 const EVERY: u64 = 3 * SECOND;
@@ -62,7 +62,7 @@ impl FactoryPost {
 
 impl SkirmishAi {
     /// This think's production on the factories that move, where it is due.
-    pub(crate) fn run_mobile_factories(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_mobile_factories(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         if s.now % EVERY >= THINK_TICKS || s.peace {
             return;
         }
@@ -105,7 +105,7 @@ impl SkirmishAi {
 
     /// A factory that builds only standing: sent to its place to build, or kept there; whether it
     /// is there, standing, to build.
-    fn park(&mut self, sim: &Sim, u: &Unit, out: &mut Vec<Command>) -> bool {
+    fn park(&mut self, sim: &Battle, u: &Unit, out: &mut Vec<Command>) -> bool {
         let best = self.factory_post(sim, u);
         let idle = u.build.is_none() && u.factory_queue.is_empty();
         let name = || sim.unit_type(u).name.clone();
@@ -172,7 +172,7 @@ impl SkirmishAi {
     }
 
     /// Where a factory that builds only standing is to build (see the module's notes).
-    fn factory_post(&self, sim: &Sim, u: &Unit) -> FxVec3 {
+    fn factory_post(&self, sim: &Battle, u: &Unit) -> FxVec3 {
         let i = &self.info[u.type_id];
         match i.kind {
             Locomotion::Naval => self.naval.as_ref().map(|n| n.post).filter(|&p| self.unit_reaches(sim, u, p)).unwrap_or(u.pos),
@@ -212,7 +212,7 @@ impl SkirmishAi {
     /// The nearest place round a unit that walks (out to sixteen steps of `AT_POST`, eight ways)
     /// where it stands well clear of the sea, out of the enemy's defences' reach, on ground it can
     /// get to, and not near a place it gave up.
-    fn dry_place_near(&self, sim: &Sim, u: &Unit, f: &FactoryPost) -> Option<FxVec3> {
+    fn dry_place_near(&self, sim: &Battle, u: &Unit, f: &FactoryPost) -> Option<FxVec3> {
         (1..=16i64)
             .flat_map(|r| (0..8).map(move |k| (r, k)))
             .map(|(r, k)| Self::clamp_to_map(sim, u.pos + heading_vector(k * 8192).scale(fx(r * AT_POST))))
@@ -222,7 +222,7 @@ impl SkirmishAi {
     /// Whether a unit can stand at `p`, on ground of the region it is in (not merely near it, as
     /// `unit_reaches` allows a way's end: rough or steep ground a big factory cannot stand on
     /// lies outside every region of its own).
-    fn stands_at(&self, sim: &Sim, u: &Unit, p: FxVec3) -> bool {
+    fn stands_at(&self, sim: &Battle, u: &Unit, p: FxVec3) -> bool {
         let Some(spec) = self.info[u.type_id].spec else { return true };
         let region = map::region_at(&sim.world, &spec, u.pos);
         region != 0 && sim.world.component(&spec, World::pos_to_anchor(p, spec.footprint)) == region
@@ -240,7 +240,7 @@ impl SkirmishAi {
 
 /// Whether there is no sea over the ground at `p` nor anywhere round it out to `r`: a unit that
 /// walks, stopped anywhere near there, stands on land.
-pub(crate) fn dry_round(sim: &Sim, p: FxVec3, r: Fx) -> bool {
+pub(crate) fn dry_round(sim: &Battle, p: FxVec3, r: Fx) -> bool {
     let dry = |q: FxVec3| sim.world.depth_at(q.x, q.z) <= Fx::ZERO;
     dry(p) && (0..8).all(|k| dry(p + heading_vector(k * 8192).scale(r)))
 }

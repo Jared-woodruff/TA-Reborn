@@ -17,8 +17,16 @@ crates/
                 to 1.9, TA Remastered, moves there when either program starts: adopt_old_folder)
   ta_skins      bounded cosmetic skin packs, creator folders and deterministic import/export
   ta_data       typed game data: units, weapons, features, move classes, sides, map info
+  ta_fixed      fixed-point numbers, table trigonometry and seeded random numbers (MIT OR
+                Apache-2.0: the computer players' kit builds on it; ta_sim re-exports it)
+  ta_ai_api     what a computer player reads of a battle and the orders it gives (MIT OR
+                Apache-2.0): the catalogue of types made once, a snapshot taken on its turn, the
+                `Queries` the simulation answers, together a `Battle` under `Sim`'s names; the
+                ids, orders, signals, features and grid arithmetic ta_sim uses and re-exports
   ta_sim        deterministic simulation (fixed point, COB VM, pathfinding, combat, economy)
-  ta_ai         deterministic skirmish AI (emits the same commands as a human); `soak`, a
+  ta_ai         deterministic skirmish AI (emits the same commands as a human), reading only a
+                `ta_ai_api::Battle`; its default feature `native` reads one from ta_sim's `Sim`
+                (`native.rs`: `SkirmishAi::think(&Sim)`, the duty officer's) and adds `soak`, a
                 battle of computer players and its measures (the soak test's, `ta-tools soak`'s)
   ta_net        lockstep multiplayer: TCP transport, lobby protocol, tick bundles, desync checks
   ta_render     wgpu renderer (terrain, water, units, sprites, beams, lights, shadows, fog of war, HDR/bloom)
@@ -1926,6 +1934,26 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Unit roles come from properties (extractor, generator, factory, combat value...), never
   names, so mods work. Easy / Normal / Hard differ in `Params` (tech timing, wave sizes,
   factories, towers, production pace, how units are chosen, battle handling).
+* What it reads: a `ta_ai_api::Battle` (the crate is MIT OR Apache-2.0, so a computer player of a
+  mod's may build on it), never `Sim` itself: the catalogue of unit, weapon and feature types made
+  once, a `Snapshot` taken on its turn alone, and `Queries` the simulation answers (ground, sight,
+  rules, building, a unit's state beyond the snapshot's). `native.rs` takes the snapshot through
+  its side's eyes (`take_snapshot`): its own units and its allies' whole; the enemy's in sight as a
+  player sees them (not their orders, queues, rally points, missiles in stock, states, aims,
+  self-destruct timers, adjacency bonuses or the units stowed inside them); those on radar or sonar
+  alone as `Contact`s (where and whose); nothing of the others; no enemy's economy; its side's
+  signals alone. Its questions are answered as much (`SimQueries`, by the same eyes): sight its own
+  side's alone; about units, what a player sees of those in sight (standing still, under water,
+  being taken apart), what only an owner knows (what a unit makes and uses, what it could become,
+  the enhancements that fit it, its adjacency bonuses, what its place would take) of its own side's
+  alone, and a mission's rules of those it sees or senses; about anything else, as for nothing
+  there. What it may read past the fog of war, as a player learns it too: the map's start spots and
+  the setup's starts, every feature (trees, rocks, wrecks), strategic missiles launched
+  (`launches`: every player hears one), whether a building fits and the ground's occupants and
+  regions (as a builder finds out by trying), who is out of the game; and, for missions without
+  start spots, the middle of the enemy's forces at the start (`Queries::enemy_centre`). It played
+  so before the window (by `Sim::seen_by`), so the window changed none of its moves: soak battles
+  on ten maps kept their checksums. Tests of its insides read the whole battle (`native::w`).
 * Personas (`Persona`, as Forged Alliance's computer players had them): Balanced, Rush,
   Turtle, Tech, Air, Naval, or Random, drawn from the game's seed and the player's number as the
   computer player is made (`Persona::resolve`: the same on every machine, and again when a saved

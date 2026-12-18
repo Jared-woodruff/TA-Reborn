@@ -32,13 +32,13 @@ fn a_scouts_new_tour_is_not_overwritten_by_the_same_thinks_attack_wave() {
     ai.p.wave_base = 1;
     ai.p.wave_growth = 0;
     ai.p.wave_cooldown = 0;
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     let mut out = Vec::new();
-    ai.run_scouting(&sim, &s, &mut out);
+    ai.run_scouting(&w(&sim), &s, &mut out);
     let scout = ai.ground_scout.expect("one unit should scout");
-    ai.run_army(&sim, &s, &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Fight(_), .. } if units.iter().any(|&id| id != scout))), "the remaining army should still attack");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Fight(_) | Order::Attack(_), .. } if units.contains(&scout))), "the scout keeps its tour");
+    ai.run_army(&w(&sim), &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Fight(_), .. } if units.iter().any(|&id| id != scout))), "the remaining army should still attack");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Fight(_) | Order::Attack(_), .. } if units.contains(&scout))), "the scout keeps its tour");
 }
 
 /// No rush: no wave goes in while the ceasefire lasts. In its last 45 seconds the wave gathers
@@ -63,8 +63,8 @@ fn a_ceasefire_holds_the_waves_back_until_it_ends() {
         ai.rally = FxVec3::from_ints(300, 60, 400);
         let fights = |ai: &mut SkirmishAi, sim: &Sim| {
             let mut out = Vec::new();
-            ai.run_army(sim, &ai.survey(sim), &mut out);
-            out.into_iter().filter_map(|c| match c { Command::Order { order: Order::Fight(p), .. } => Some(p), _ => None }).collect::<Vec<_>>()
+            ai.run_army(&w(sim), &ai.survey(&w(sim)), &mut out);
+            out.into_iter().filter_map(|c| match c { ta_ai_api::Command::Order { order: Order::Fight(p), .. } => Some(p), _ => None }).collect::<Vec<_>>()
         };
         sim.tick = end - MINUTE;
         assert_eq!(fights(&mut ai, &sim), [], "{d:?}: no wave with a minute of the ceasefire left");
@@ -94,15 +94,15 @@ fn a_ceasefire_leaves_raids_unanswered_until_it_ends() {
     for (x, z) in raid { put(&mut sim, "TANK", 1, x, z); }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let orders = |ai: &mut SkirmishAi, sim: &Sim| {
-        let s = ai.survey(sim);
-        ai.remember(sim, &s);
-        assert!(!ai.threats(sim, &s).is_empty(), "the raid is seen");
+        let s = ai.survey(&w(sim));
+        ai.remember(&w(sim), &s);
+        assert!(!ai.threats(&w(sim), &s).is_empty(), "the raid is seen");
         let mut out = Vec::new();
-        ai.run_army(sim, &s, &mut out);
+        ai.run_army(&w(sim), &s, &mut out);
         // (Met: sent to fight where the raiders stand. Not counting the fight orders queued after
         // attacks, back where the shooters stood.)
-        let met = out.iter().any(|c| matches!(c, Command::Order { order: Order::Fight(p), .. } if raid.iter().any(|&(x, z)| p.within_xz(FxVec3::from_ints(x, 60, z), fx(2)))));
-        let fired_on = out.iter().any(|c| matches!(c, Command::Order { order: Order::Attack(Target::Unit(t)), .. } if sim.unit(*t).is_some_and(|u| u.owner == 1)));
+        let met = out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Fight(p), .. } if raid.iter().any(|&(x, z)| p.within_xz(FxVec3::from_ints(x, 60, z), fx(2)))));
+        let fired_on = out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Attack(Target::Unit(t)), .. } if sim.unit(*t).is_some_and(|u| u.owner == 1)));
         (met, fired_on)
     };
     sim.tick = MINUTE;
@@ -121,7 +121,7 @@ fn mission_scripted_planes_are_not_recruited_as_scouts() {
     ai.enemy_base_seen = vec![false];
     ai.enemy_base_owners = vec![u8::MAX];
     let mut out = Vec::new();
-    ai.run_scouting(&sim, &ai.survey(&sim), &mut out);
+    ai.run_scouting(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(ai.ground_scout.is_none() && out.is_empty(), "mission orders must retain control of the plane");
 }
 
@@ -142,7 +142,7 @@ fn loaded_units_remain_owned_but_are_not_available_for_combat_orders() {
     }
     assert_eq!(sim.unit(cargo).unwrap().carried_by, Some(transport));
     let ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     assert!(s.own.iter().any(|u| u.id == cargo));
     assert!(!s.army.iter().any(|u| u.id == cargo), "a passenger cannot be counted as a ready combat unit");
 }
@@ -155,8 +155,8 @@ fn torpedoes_do_not_receive_concentrated_fire_orders_against_dry_targets() {
     let target = put(&mut sim, "TANK", 1, 300, 300);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.focus_fire(&sim, &ai.survey(&sim), &mut out);
-    assert!(!attacks(&out, shooter, target));
+    ai.focus_fire(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(!attacks(&sim_cmds(&out), shooter, target));
 }
 
 #[test]
@@ -177,8 +177,8 @@ fn surface_guns_do_not_receive_concentrated_fire_orders_against_submarines() {
     assert!(sim.submerged(sim.unit(target).unwrap()));
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.focus_fire(&sim, &ai.survey(&sim), &mut out);
-    assert!(!attacks(&out, shooter, target));
+    ai.focus_fire(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(!attacks(&sim_cmds(&out), shooter, target));
 }
 
 #[test]
@@ -201,8 +201,8 @@ fn concentrated_fire_uses_the_range_of_a_compatible_weapon() {
     let target = put(&mut sim, "BUILDER", 1, 450, 300);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.focus_fire(&sim, &ai.survey(&sim), &mut out);
-    assert!(!attacks(&out, shooter, target), "long torpedo range cannot stand in for the short surface gun");
+    ai.focus_fire(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(!attacks(&sim_cmds(&out), shooter, target), "long torpedo range cannot stand in for the short surface gun");
 }
 
 #[test]
@@ -216,9 +216,9 @@ fn repair_assignments_choose_a_reachable_builder_across_a_water_barrier() {
     ai.rally = sim.unit(target).unwrap().pos;
     ai.repairing.push((target, 0));
     let mut out = Vec::new();
-    ai.run_repairs(&sim, &ai.survey(&sim), &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(t), .. } if *t == target && units.contains(&reachable))), "the reachable helper must get the job");
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(_), .. } if units.contains(&blocked))));
+    ai.run_repairs(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Repair(t), .. } if *t == target && units.contains(&reachable))), "the reachable helper must get the job");
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Repair(_), .. } if units.contains(&blocked))));
 }
 
 #[test]
@@ -239,8 +239,8 @@ fn construction_aircraft_can_be_assigned_to_repair_a_ship() {
     ai.naval = Some(crate::navy::Naval { yard: sim.types.id("FACTORY").unwrap(), site: post, post, reaches: true });
     ai.repairing.push((target, 0));
     let mut out = Vec::new();
-    ai.run_repairs(&sim, &ai.survey(&sim), &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(t), .. } if *t == target && units.contains(&helper))));
+    ai.run_repairs(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Repair(t), .. } if *t == target && units.contains(&helper))));
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn outbound_air_strikes_keep_their_ledger_until_the_queued_attack_finishes() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     ai.enemy_buildings.push((target, at, sim.unit(target).unwrap().type_id, 1));
     ai.air_strike = Some(crate::army::AirStrike { targets: vec![(target, 100)], planes: vec![(plane, 100)], started: 0 });
-    ai.run_air(&sim, &ai.survey(&sim), &mut Vec::new());
+    ai.run_air(&w(&sim), &ai.survey(&w(&sim)), &mut Vec::new());
     assert!(ai.air_strike.is_some(), "an outbound approach near home is still part of the strike");
 }
 
@@ -263,10 +263,10 @@ fn units_now_known_to_be_friendly_are_removed_from_enemy_army_memory() {
     sim.los_enabled = false;
     let enemy = put(&mut sim, "TANK", 1, 700, 700);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.enemy_army.iter().any(|a| a.0 == enemy));
     sim.transfer_unit(enemy, 0);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(!ai.enemy_army.iter().any(|a| a.0 == enemy), "captured units are known friendly immediately");
 }
 
@@ -280,8 +280,8 @@ fn repeated_ally_requests_do_not_send_more_resources_than_the_recipient_can_stor
     for _ in 0..2 { sim.signals.push(ta_sim::Signal { player: 1, kind: SignalKind::NeedMetal, at: FxVec3::ZERO, tick: 0 }); }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.hear_allies(&sim, &ai.survey(&sim), &mut out);
-    let given: Fx = out.iter().filter_map(|c| match c { Command::Share { to: 1, metal, .. } => Some(*metal), _ => None }).fold(Fx::ZERO, |a, b| a + b);
+    ai.hear_allies(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    let given: Fx = out.iter().filter_map(|c| match c { ta_ai_api::Command::Share { to: 1, metal, .. } => Some(*metal), _ => None }).fold(Fx::ZERO, |a, b| a + b);
     assert_eq!(given, fx(100), "pending gifts reserve recipient capacity within the think");
 }
 
@@ -294,7 +294,7 @@ fn a_former_allys_requests_are_discarded_before_military_orders_are_planned() {
     ai.requests.attack = Some(request);
     ai.requests.defend = Some(request);
     sim.players[1].defeated = true;
-    ai.hear_allies(&sim, &ai.survey(&sim), &mut Vec::new());
+    ai.hear_allies(&w(&sim), &ai.survey(&w(&sim)), &mut Vec::new());
     assert!(ai.requests.attack.is_none() && ai.requests.defend.is_none());
 }
 
@@ -329,12 +329,12 @@ fn an_air_scouts_new_tour_is_not_overwritten_by_the_air_wings_strike() {
     ai.enemy_base_seen = vec![false];
     ai.enemy_base_owners = vec![u8::MAX];
     ai.enemy_buildings.push((target, sim.unit(target).unwrap().pos, sim.unit(target).unwrap().type_id, 1));
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     let mut out = Vec::new();
-    ai.run_scouting(&sim, &s, &mut out);
+    ai.run_scouting(&w(&sim), &s, &mut out);
     let scout = ai.ground_scout.expect("a spare bomber can scout");
-    ai.run_air(&sim, &s, &mut out);
-    assert!(!attacks(&out, scout, target), "the air wing cannot take back a scout's pending tour");
+    ai.run_air(&w(&sim), &s, &mut out);
+    assert!(!attacks(&sim_cmds(&out), scout, target), "the air wing cannot take back a scout's pending tour");
 }
 
 #[test]
@@ -351,8 +351,8 @@ fn compatible_torpedoes_still_receive_concentrated_fire_orders() {
     let target = put(&mut sim, "TANK", 1, 300, 300);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mut out = Vec::new();
-    ai.focus_fire(&sim, &ai.survey(&sim), &mut out);
-    assert!(attacks(&out, shooter, target));
+    ai.focus_fire(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert!(attacks(&sim_cmds(&out), shooter, target));
 }
 
 #[test]
@@ -401,12 +401,12 @@ fn construction_planning_does_not_replace_a_commanders_pending_manual_shot() {
     let commander = put(&mut sim, "COMMANDER", 0, 300, 300);
     put(&mut sim, "TANK", 1, 380, 300);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     let mut out = Vec::new();
-    ai.run_commander(&sim, &s, &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::ManualFire(_), .. } if units.contains(&commander))));
-    ai.run_builders(&sim, &s, &mut out);
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Build { .. }, .. } if units.contains(&commander))), "the manual shot must survive this think's construction phase");
+    ai.run_commander(&w(&sim), &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::ManualFire(_), .. } if units.contains(&commander))));
+    ai.run_builders(&w(&sim), &s, &mut out);
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Build { .. }, .. } if units.contains(&commander))), "the manual shot must survive this think's construction phase");
 }
 
 #[test]
@@ -423,12 +423,12 @@ fn repair_duties_do_not_replace_a_builders_pending_construction_order() {
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     ai.rally = sim.unit(target).unwrap().pos;
     ai.repairing.push((target, 0));
-    let s = ai.survey(&sim);
+    let s = ai.survey(&w(&sim));
     let mut out = Vec::new();
-    ai.run_builders(&sim, &s, &mut out);
-    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Build { .. }, .. } if units.contains(&builder))), "the builder should have a new construction job");
-    ai.run_repairs(&sim, &s, &mut out);
-    assert!(!out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Repair(_), .. } if units.contains(&builder))), "repairs must not cancel a construction order issued earlier in this think");
+    ai.run_builders(&w(&sim), &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Build { .. }, .. } if units.contains(&builder))), "the builder should have a new construction job");
+    ai.run_repairs(&w(&sim), &s, &mut out);
+    assert!(!out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Repair(_), .. } if units.contains(&builder))), "repairs must not cancel a construction order issued earlier in this think");
 }
 
 /// An attack that falls back goes home: Hard's concentrated fire, later in the same think, gives
@@ -447,11 +447,11 @@ fn concentrated_fire_does_not_take_back_the_same_thinks_retreat() {
     ai.rally = FxVec3::from_ints(300, 0, 300);
     ai.attacking = ours.clone();
     let mut out = Vec::new();
-    ai.run_army(&sim, &ai.survey(&sim), &mut out);
+    ai.run_army(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(ai.attacking.is_empty(), "outmatched, the attack falls back: {out:?}");
     for id in ours {
         let last = out.iter().rev().find_map(|c| match c {
-            Command::Order { units, order, queue: false, .. } if units.contains(&id) => Some(order),
+            ta_ai_api::Command::Order { units, order, queue: false, .. } if units.contains(&id) => Some(order),
             _ => None,
         });
         assert_eq!(last, Some(&Order::Move(ai.rally)), "the retreat stands: {out:?}");
@@ -497,17 +497,17 @@ fn a_land_extractor_upgrade_leaves_the_extractors_under_water_alone() {
     // (The one under water nearer home: taken first, were it not under water.)
     ai.base = wet_pos;
     sim.players[0].economy.metal_income = fx(20);
-    let s = ai.survey(&sim);
-    ai.remember(&sim, &s);
+    let s = ai.survey(&w(&sim));
+    ai.remember(&w(&sim), &s);
     assert!(ai.deposits[wet].ours.is_some() && ai.deposits[dry].ours.is_some_and(|o| o.0 == old));
-    let b = sim.unit(builder).unwrap();
-    let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o) && ai.info[o].land).collect();
+    let b = w(&sim).unit(builder).unwrap();
+    let opts: Vec<usize> = b.ai_build_options(w(&sim).unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o) && ai.info[o].land).collect();
     let moho = sim.types.id("FACTORY").unwrap();
     assert_eq!((ai.info[moho].role, ai.info[sim.types.id("BOMBER").unwrap()].role), (Role::Extractor, Role::Extractor));
     // (The better one cannot stand under the sea: on a free deposit there, too deep.)
     let free = ai.deposits[nearest(&ai, 690, 600)].pos;
     assert_eq!(sim.placement_error(moho, free), Some(ta_sim::world::PlacementError::TooDeep));
-    let task = ai.upgrade_task(&sim, &s, b, &opts, None);
+    let task = ai.upgrade_task(&w(&sim), &s, b, &opts, None);
     assert!(matches!(task, Some(Task::Upgrade(k, id, t)) if k == dry && id == old && t == moho), "the one on dry land: {task:?}");
 }
 
@@ -530,7 +530,7 @@ fn what_is_remembered_of_a_defeated_enemy_is_forgotten() {
     ];
     let other = put(&mut sim, "FACTORY", 2, 800, 800);
     sim.vision.set_all(0, ta_sim::vision::LOS);
-    ai.remember(&sim, &ai.survey(&sim));
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
     assert!(ai.enemy_buildings.iter().any(|b| b.0 == theirs[0]) && ai.enemy_buildings.iter().any(|b| b.0 == other));
     assert!(ai.enemy_army.iter().any(|a| a.0 == theirs[3]) && ai.enemy_commander.is_some_and(|c| c.0 == theirs[2]));
     assert!(ai.deposits.iter().any(|d| d.owner == Some(1)));
@@ -540,8 +540,8 @@ fn what_is_remembered_of_a_defeated_enemy_is_forgotten() {
         sim.remove_unit(id);
     }
     sim.players[1].defeated = true;
-    ai.remember(&sim, &ai.survey(&sim));
-    ai.forget_defeated(&sim);
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+    ai.forget_defeated(&w(&sim));
     assert!(!ai.enemy_buildings.iter().any(|b| theirs.contains(&b.0)), "its buildings are forgotten");
     assert!(ai.enemy_buildings.iter().any(|b| b.0 == other), "the other enemy's are kept");
     assert!(!ai.enemy_army.iter().any(|a| theirs.contains(&a.0)), "its army is forgotten");
@@ -581,7 +581,7 @@ fn riders_set_down_on_their_own_ground_are_home_not_landed_across() {
     for (unit, from) in [(home, post), (across, post), (up, foot)] {
         ai.riders.push(crate::transport::Rider { unit, transport: plane, aboard: true, since: 0, from });
     }
-    ai.run_transports(&sim, &ai.survey(&sim), &mut Vec::new());
+    ai.run_transports(&w(&sim), &ai.survey(&w(&sim)), &mut Vec::new());
     assert!(ai.riders.is_empty());
     assert!(!ai.landed.contains(&home), "set down on the ground it was picked up from: home again");
     assert!(ai.landed.contains(&across), "set down across the water: landed over there");

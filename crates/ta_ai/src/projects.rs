@@ -76,7 +76,7 @@ impl SkirmishAi {
 
     /// Whether an experimental's energy is within as many minutes of our energy income as its
     /// cost is of our metal's (`experimental_budget`; TA's Krogoth, 117,000, on 250 a second).
-    pub(crate) fn energy_within_budget(&self, sim: &Sim, s: &Survey, t: usize) -> bool {
+    pub(crate) fn energy_within_budget(&self, sim: &Battle, s: &Survey, t: usize) -> bool {
         sim.types.get(t).cost_energy.to_int() <= s.e_inc.to_int() * 60 * self.experimental_minutes()
     }
 
@@ -84,7 +84,7 @@ impl SkirmishAi {
     /// energy / 60) of our metal's, as it has always been, and its energy of our energy's (TA:
     /// Escalation prices its big buildings in power: its strategic silo 260,000 energy, TA's
     /// 52,000).
-    fn project_within(&self, sim: &Sim, s: &Survey, t: usize, minutes: i64) -> bool {
+    fn project_within(&self, sim: &Battle, s: &Survey, t: usize, minutes: i64) -> bool {
         self.info[t].cost <= s.m_inc.to_int() * 60 * minutes && sim.types.get(t).cost_energy.to_int() <= s.e_inc.to_int() * 60 * minutes
     }
 
@@ -96,7 +96,7 @@ impl SkirmishAi {
 
     /// An advanced constructor's project, if one is due (none while another is under way, but
     /// anti-missile cover against a launcher seen; an experimental goes up beside another).
-    pub(crate) fn project_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn project_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let (m, e) = (s.m_inc.to_int(), s.e_inc.to_int());
         let frames = |experimental: bool| s.nanoframes.iter().any(|n| self.is_project(n.type_id) && self.is_experimental_project(n.type_id) == experimental);
         // (A strategic silo's first missile, when it costs more than two minutes of our income, is
@@ -227,7 +227,7 @@ impl SkirmishAi {
     /// own silo's missile and the other projects, an experimental too), whatever the economy.
     /// (Computer allies that knew of the enemy's silo put theirs up behind all that, after the
     /// first missiles had come down.)
-    pub(crate) fn urgent_cover_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn urgent_cover_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         if !self.cover_due(s, plan) {
             return None;
         }
@@ -235,7 +235,7 @@ impl SkirmishAi {
     }
 
     /// The cheapest anti-nuclear cover the constructor's options hold, on a site round our base.
-    fn anti_nuke_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    fn anti_nuke_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let anti = opts.iter().copied().filter(|&o| self.info[o].role == Role::AntiNuke && self.info[o].land).min_by_key(|&o| (self.info[o].cost, o))?;
         let site = self.place(sim, b, anti, Zone::Ring, 60, plan)?;
         log::debug!("{} min: P{} puts up anti-nuclear cover, {}{}", s.minutes, self.player, sim.types.get(anti).name, if self.enemy_silo { " (the enemy has missiles)" } else { "" });
@@ -247,7 +247,7 @@ impl SkirmishAi {
     /// of our metal income (`experimental_budget`); the factory once it and the cheapest it makes
     /// would cost no more than ten minutes of it (one that stands idle, its experimental beyond
     /// our means, is metal lost to the army).
-    fn experimental_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    fn experimental_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let budget = self.experimental_budget(s);
         let unit = opts
             .iter()
@@ -278,7 +278,7 @@ impl SkirmishAi {
     /// within its reach (towards the enemy, in our half of the ground between), the cheapest
     /// that reaches; none with no enemy base found, or none in reach of any site we can put
     /// one on.
-    pub(crate) fn long_gun_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn long_gun_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         // The cheapest that has a site from which it reaches (one too short for the distance
         // has none: a pricier one with the reach is taken).
         let mut guns: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].long_range && self.info[o].land && self.project_within(sim, s, o, LONG_GUN_INCOME_MINUTES)).collect();
@@ -295,7 +295,7 @@ impl SkirmishAi {
     /// A tactical launcher (`TypeInfo::tactical_silo`: a mod's, Forged Alliance's) on a site of
     /// ours from which the nearest enemy base we have found lies within its missiles' reach, as a
     /// long-range gun is sited: the cheapest that reaches.
-    pub(crate) fn tactical_task(&mut self, sim: &Sim, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+    pub(crate) fn tactical_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let mut launchers: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].tactical_silo() && self.info[o].land && self.project_within(sim, s, o, LONG_GUN_INCOME_MINUTES)).collect();
         launchers.sort_by_key(|&o| (self.info[o].cost, o));
         for launcher in launchers {
@@ -312,7 +312,7 @@ impl SkirmishAi {
     /// and still reach (never much past halfway), out of the threats we know and where the builder
     /// gets to. None with no base found, or none in reach: the type then rests a while (looked
     /// for again later, not by every constructor at every turn).
-    fn site_in_reach(&mut self, sim: &Sim, b: &Unit, t: usize, range: i64, plan: &Plan) -> Option<FxVec3> {
+    fn site_in_reach(&mut self, sim: &Battle, b: &Unit, t: usize, range: i64, plan: &Plan) -> Option<FxVec3> {
         let seen = self.enemy_bases.iter().zip(&self.enemy_base_seen).filter(|&(_, &seen)| seen).map(|(&p, _)| p).min_by_key(|p| (dist(*p, self.base), p.x.0, p.z.0))?;
         if self.place_failed.iter().any(|&(f, until)| f == t && sim.tick < until) {
             return None;
@@ -337,7 +337,7 @@ impl SkirmishAi {
     /// most first (its economy and factories, its strategic buildings), away from our own and our
     /// allies' units; each turns to the next after a minute (what it shells may be gone out of
     /// our sight), and back to fire at will with nothing known in reach.
-    pub(crate) fn run_long_guns(&mut self, sim: &Sim, s: &Survey, out: &mut Vec<Command>) {
+    pub(crate) fn run_long_guns(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         if s.ceasefire || s.now % GUNS_LOOK >= THINK_TICKS {
             return;
         }
@@ -392,7 +392,7 @@ impl SkirmishAi {
     /// Krogoth, half an hour of its Gantry's work alone). A frame is mended; an experimental in a
     /// factory's yard is helped at the factory (a guard, whom the simulation sets to work on what
     /// the factory builds), and one at it already is kept at it.
-    pub(crate) fn help_project_task(&self, sim: &Sim, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
+    pub(crate) fn help_project_task(&self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
         let reach = if self.info[b.type_id].commander { 900 } else { 2500 };
         let unreachable = |id: UnitId| self.unreachable_units.iter().any(|&(u, _)| u == id);
         let frames = s.nanoframes.iter().filter(|n| self.is_project(n.type_id) && !unreachable(n.id)).map(|&n| (n, None));
