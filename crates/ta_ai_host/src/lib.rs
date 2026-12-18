@@ -51,14 +51,21 @@ use bindings::ta_reborn::computer_player::types as wit;
 /// The most memory a module may have (its linear memory, all told).
 pub const MAX_MEMORY: usize = 512 << 20;
 
-/// The fuel (WebAssembly instructions, about) a module's start may burn: its look at the map.
-pub const INIT_FUEL: u64 = 20_000_000_000;
-/// The fuel a think may burn.
-pub const THINK_FUEL: u64 = 5_000_000_000;
-/// The game's own work a module's start may ask for ([`imports`]'s units: about a cell looked at).
-pub const INIT_WORK: i64 = 400_000_000;
-/// The game's own work a think may ask for.
-pub const THINK_WORK: i64 = 100_000_000;
+// The allowances. A think's are about four times what the starter kit's heaviest think took (the
+// game's own computer player: 217,640,262 fuel and 9,789,839 work, four hard computer players
+// half an hour into a battle on Red River; 41,670,417 and 6,300,781 on Metal Heck); a start's,
+// four times a think's (the starter kit's heaviest start took 10,115,582 fuel and 1,007,364 work).
+// `tests/parity.rs`, `the_heaviest_thinks`, measures them again.
+
+/// The fuel (WebAssembly instructions, about) a think may burn: a second or so compiled, several
+/// interpreted.
+pub const THINK_FUEL: u64 = 1_000_000_000;
+/// The fuel a module's start may burn: its look at the map.
+pub const INIT_FUEL: u64 = 4 * THINK_FUEL;
+/// The game's own work a think may ask for ([`imports`]'s units: about a cell looked at).
+pub const THINK_WORK: i64 = 40_000_000;
+/// The game's own work a module's start may ask for.
+pub const INIT_WORK: i64 = 4 * THINK_WORK;
 /// The most commands a think may give.
 pub const MAX_COMMANDS: usize = 4096;
 /// The most units a think's commands may name, all told.
@@ -166,6 +173,12 @@ impl Engine {
         if let Some((_, c)) = compiled.iter().find(|(b, _)| **b == *bytes) {
             return Ok(c.clone());
         }
+        // (A module as the compiler leaves it: version 1, where a component is a layer above.)
+        if bytes.starts_with(b"\0asm") && bytes.get(4..8) == Some(&[1, 0, 0, 0]) {
+            return Err(Failure::Load(
+                "a WebAssembly module, not a component of the contract: make it one (`cargo run -p ta_ai_host --example componentize -- <module> <component>`)".into(),
+            ));
+        }
         let component = Component::new(&self.engine, bytes).map_err(|e| Failure::Load(format!("{e:#}")))?;
         compiled.push((Arc::from(bytes), component.clone()));
         Ok(component)
@@ -178,6 +191,7 @@ pub struct ModuleAi {
     store: Store<Host>,
     exports: bindings::Player,
     failed: Option<Failure>,
+    thinks: u64,
 }
 
 impl ModuleAi {
@@ -207,7 +221,7 @@ impl ModuleAi {
         let started = exports.call_init(&mut store, &setup);
         let trouble = store.data_mut().end();
         match started {
-            Ok(Ok(())) => Ok(ModuleAi { player, store, exports, failed: None }),
+            Ok(Ok(())) => Ok(ModuleAi { player, store, exports, failed: None, thinks: 0 }),
             Ok(Err(refused)) => Err(Failure::Start(refused)),
             Err(e) => Err(Failure::Start(failure(&e, trouble).to_string())),
         }
@@ -231,6 +245,7 @@ impl ModuleAi {
         if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), defeated) {
             return Ok(Vec::new());
         }
+        self.thinks += 1;
         self.store.data_mut().begin(sim, THINK_WORK);
         let thought = self.store.set_fuel(THINK_FUEL).and_then(|()| self.exports.call_think(&mut self.store));
         let trouble = self.store.data_mut().end();
@@ -239,6 +254,11 @@ impl ModuleAi {
             Err(e) => Err(failure(&e, trouble)),
         };
         checked.inspect_err(|f| self.failed = Some(f.clone()))
+    }
+
+    /// How many times it has been asked to think (on its turns).
+    pub fn thinks(&self) -> u64 {
+        self.thinks
     }
 
     /// The fuel the last call left.
@@ -368,5 +388,37 @@ impl Computer {
             Computer::BuiltIn(_) => None,
             Computer::Module { ai, .. } => ai.failure(),
         }
+    }
+
+    /// The player it plays.
+    pub fn player(&self) -> u8 {
+        match self {
+            Computer::BuiltIn(ai) => ai.player,
+            Computer::Module { ai, .. } => ai.player(),
+        }
+    }
+
+    /// The game's own computer player playing, its own or standing in for a module: what the
+    /// game asks of the game's own alone (answers to allies' signals, warnings).
+    pub fn built_in(&mut self) -> Option<&mut SkirmishAi> {
+        match self {
+            Computer::BuiltIn(ai) | Computer::Module { stand_in: Some(ai), .. } => Some(ai),
+            Computer::Module { stand_in: None, .. } => None,
+        }
+    }
+
+    /// A copy of the game's own computer player playing (a module cannot be copied: the game's
+    /// copies of a battle, for its highlights and its benchmark, go on without one).
+    pub fn copy(&self) -> Option<SkirmishAi> {
+        match self {
+            Computer::BuiltIn(ai) | Computer::Module { stand_in: Some(ai), .. } => Some(ai.clone()),
+            Computer::Module { stand_in: None, .. } => None,
+        }
+    }
+
+    /// What it told its allies since the game last asked (a module's computer player tells them
+    /// nothing but its signals, which are commands).
+    pub fn take_answers(&mut self) -> Vec<ta_ai::Answer> {
+        self.built_in().map(|ai| ai.take_answers()).unwrap_or_default()
     }
 }

@@ -1,0 +1,225 @@
+//! The starter kit (`sdk/starter`: the game's own computer player, built as a module) plays as
+//! the game's own does: the same commands at every think, the same battle tick for tick. On a
+//! made-up battle (no install needed: what CI runs), and on the installed game's maps
+//! (`--ignored`), which also measure the heaviest thinks, the yardstick of the modules' allowances
+//! (`TA_PARITY_MAPS=a,b` those battles; `TA_AI_PULLEY=1` the modules interpreted).
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use ta_ai::{Difficulty, Persona, SkirmishAi};
+use ta_ai_host::{Engine, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK};
+use ta_sim::{Sim, SimEvent};
+
+/// The made-up battle's checksum after ten minutes of the starter kit against itself. The game's
+/// own computer players and the simulation decide it: a change to either changes it (the test
+/// prints the new one), and every computer must come to the same.
+const MADE_UP_CHECKSUM: u64 = 0xe391_c136_47ae_5246;
+
+/// A computer player, as the game's own takes it and as the starter's options.
+#[derive(Clone, Copy, Debug)]
+struct Player(Difficulty, Persona);
+
+impl Player {
+    fn options(self) -> Vec<(String, String)> {
+        let word = |d: &dyn std::fmt::Debug| format!("{d:?}").to_lowercase();
+        vec![("difficulty".into(), word(&self.0)), ("persona".into(), word(&self.1))]
+    }
+}
+
+/// What a battle played both ways came to.
+#[derive(Debug, Default)]
+struct Played {
+    /// Thinks compared (every computer player's turns), the commands they gave, and the
+    /// checksums compared.
+    thinks: u64,
+    commands: u64,
+    checksums: u64,
+    /// The time the game's own computer players took to think, all told, and the modules.
+    native: Duration,
+    module: Duration,
+    /// The most fuel and the most work one think took: how much, the tick, the player.
+    fuel: (u64, u64, u8),
+    work: (i64, u64, u8),
+    /// The most fuel and work one start took.
+    start_fuel: u64,
+    start_work: i64,
+    /// Units finished and destroyed, all told.
+    finished: u32,
+    destroyed: u32,
+    /// The battle's checksum at the end.
+    checksum: u64,
+}
+
+impl Played {
+    fn report(&self, label: &str) -> String {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0 / self.thinks.max(1) as f64;
+        format!(
+            "{label}: {} thinks, {} commands and {} checksums the same; {} units finished, {} destroyed; \
+             heaviest think {} fuel (tick {}, P{}), {} work (tick {}, P{}); heaviest start {} fuel, {} work; \
+             a think {:.3} ms by the game's own, {:.3} ms by the module ({:.1}x)",
+            self.thinks,
+            self.commands,
+            self.checksums,
+            self.finished,
+            self.destroyed,
+            self.fuel.0,
+            self.fuel.1,
+            self.fuel.2,
+            self.work.0,
+            self.work.1,
+            self.work.2,
+            self.start_fuel,
+            self.start_work,
+            ms(self.native),
+            ms(self.module),
+            self.module.as_secs_f64() / self.native.as_secs_f64().max(1e-9),
+        )
+    }
+}
+
+/// Plays `ticks` of `sim` twice side by side: with the game's own computer players, and with the
+/// starter module in their places. Every think's commands are compared, and every 30th tick's
+/// checksum.
+fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[Player], ticks: u64) -> Played {
+    let mut ours = sim.clone();
+    let mut theirs = sim.clone();
+    let mut played = Played::default();
+    let mut natives: Vec<SkirmishAi> = Vec::new();
+    let mut modules: Vec<ModuleAi> = Vec::new();
+    for (p, player) in players.iter().enumerate() {
+        let t = Instant::now();
+        natives.push(SkirmishAi::with_persona(p as u8, &ours, player.0, player.1));
+        played.native += t.elapsed();
+        let t = Instant::now();
+        let ai = ModuleAi::new(engine, module, p as u8, &player.options(), &theirs).unwrap_or_else(|f| panic!("{label}: P{p}'s start: {f}"));
+        played.module += t.elapsed();
+        played.start_fuel = played.start_fuel.max(INIT_FUEL - ai.fuel_left());
+        played.start_work = played.start_work.max(INIT_WORK - ai.work_left());
+        modules.push(ai);
+    }
+    // (The starts' time is the thinks' too: the game's own computer player looks the map over
+    // as it starts, as the module does.)
+    for _ in 0..ticks {
+        let tick = ours.tick;
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        for p in 0..players.len() {
+            let t = Instant::now();
+            let native = natives[p].think(&ours);
+            played.native += t.elapsed();
+            let before = modules[p].thinks();
+            let t = Instant::now();
+            let module = modules[p].think(&theirs).unwrap_or_else(|f| panic!("{label}: P{p} at tick {tick}: {f}"));
+            played.module += t.elapsed();
+            if modules[p].thinks() > before {
+                played.thinks += 1;
+                let fuel = THINK_FUEL - modules[p].fuel_left();
+                if fuel > played.fuel.0 {
+                    played.fuel = (fuel, tick, p as u8);
+                }
+                let work = THINK_WORK - modules[p].work_left();
+                if work > played.work.0 {
+                    played.work = (work, tick, p as u8);
+                }
+            }
+            if native != module {
+                let at = native.iter().zip(&module).position(|(x, y)| x != y).unwrap_or(native.len().min(module.len()));
+                panic!(
+                    "{label}: P{p} at tick {tick} gave other orders as a module: {} commands against {}, the first apart (#{at}):\n  the game's own: {:?}\n  the module:     {:?}",
+                    native.len(),
+                    module.len(),
+                    native.get(at),
+                    module.get(at)
+                );
+            }
+            played.commands += native.len() as u64;
+            a.extend(native);
+            b.extend(module);
+        }
+        ours.step(&a);
+        theirs.step(&b);
+        for e in ours.take_events() {
+            match e {
+                SimEvent::UnitCompleted { .. } => played.finished += 1,
+                SimEvent::UnitDestroyed { removed: false, .. } => played.destroyed += 1,
+                _ => {}
+            }
+        }
+        theirs.take_events();
+        if ours.tick % 30 == 0 {
+            assert_eq!(ours.checksum(), theirs.checksum(), "{label}: the battles parted by tick {}", ours.tick);
+            played.checksums += 1;
+        }
+    }
+    played.checksum = ours.checksum();
+    played
+}
+
+#[test]
+fn the_starter_plays_as_the_games_own_on_a_made_up_battle() {
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let starter = modules.get("starter");
+        let sim = common::synthetic(2, 21);
+        let players = [Player(Difficulty::Hard, Persona::Rush), Player(Difficulty::Normal, Persona::Balanced)];
+        let played = both_ways("made-up battle", &sim, Engine::shared(), &starter, &players, 10 * 60 * 30);
+        println!("{}", played.report("made-up battle"));
+        assert!(played.finished >= 40 && played.destroyed >= 5, "a battle fought: {played:?}");
+        assert_eq!(
+            played.checksum, MADE_UP_CHECKSUM,
+            "the made-up battle ends otherwise than it did ({:#018x}): the simulation or the game's own computer players have changed; if so, that is its new checksum",
+            played.checksum
+        );
+    });
+}
+
+/// The installed game's battles: map, minutes, seed, the players.
+const BATTLES: &[(&str, u64, u64, &[Player])] = &[
+    ("Mossvale", 12, 7, &[Player(Difficulty::Normal, Persona::Balanced), Player(Difficulty::Normal, Persona::Balanced)]),
+    ("Coast To Coast", 12, 11, &[Player(Difficulty::Hard, Persona::Rush), Player(Difficulty::Normal, Persona::Tech)]),
+    ("Shore to Shore", 15, 5, &[Player(Difficulty::Normal, Persona::Naval), Player(Difficulty::Hard, Persona::Balanced)]),
+    ("Gasplant Plain", 12, 19, &[Player(Difficulty::Easy, Persona::Turtle), Player(Difficulty::Hard, Persona::Air)]),
+];
+
+/// The heaviest battles: the largest maps, late, four players.
+const HEAVY: &[(&str, u64, u64, &[Player])] = &[
+    ("Metal Heck", 30, 3, &[Player(Difficulty::Hard, Persona::Balanced), Player(Difficulty::Hard, Persona::Tech), Player(Difficulty::Hard, Persona::Rush), Player(Difficulty::Hard, Persona::Turtle)]),
+    ("Red River", 30, 9, &[Player(Difficulty::Hard, Persona::Balanced), Player(Difficulty::Hard, Persona::Air), Player(Difficulty::Hard, Persona::Tech), Player(Difficulty::Hard, Persona::Naval)]),
+];
+
+/// Plays each battle of `battles` (those `TA_PARITY_MAPS` names, if it names any) both ways.
+fn installed_battles(battles: &[(&str, u64, u64, &[Player])]) {
+    common::with_stack({
+        let battles: Vec<(String, u64, u64, Vec<Player>)> = battles.iter().map(|(m, min, seed, p)| (m.to_string(), *min, *seed, p.to_vec())).collect();
+        move || {
+            let Some(vfs) = common::installed() else { return };
+            let Some(modules) = common::modules() else { return };
+            let starter = modules.get("starter");
+            let only: Option<Vec<String>> = std::env::var("TA_PARITY_MAPS").ok().map(|v| v.split(',').map(|m| m.trim().to_lowercase()).collect());
+            for (map, minutes, seed, players) in battles {
+                if only.as_ref().is_some_and(|o| !o.contains(&map.to_lowercase())) {
+                    continue;
+                }
+                let setup = ta_ai::soak::Setup { map: map.clone(), minutes, players: players.len(), seed, ..Default::default() };
+                let battle = ta_ai::soak::Battle::new(&vfs, setup, &mut |_| {}).unwrap_or_else(|e| panic!("{map}: {e}"));
+                let label = format!("{map} ({} players, {minutes} min)", players.len());
+                let played = both_ways(&label, battle.sim(), Engine::shared(), &starter, &players, minutes * 60 * 30);
+                println!("{}", played.report(&label));
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "plays the installed game's maps, a few minutes"]
+fn the_starter_plays_as_the_games_own_on_the_installed_maps() {
+    installed_battles(BATTLES);
+}
+
+#[test]
+#[ignore = "plays the installed game's largest maps for half an hour each, several minutes"]
+fn the_heaviest_thinks() {
+    installed_battles(HEAVY);
+}
