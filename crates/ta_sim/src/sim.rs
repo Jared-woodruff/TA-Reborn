@@ -5726,11 +5726,13 @@ impl Sim {
         // factory never jams (before the stuck count starts over and a new route is asked
         // for, below). So is one that stands where it can't and gets nowhere from there: a
         // mission's unit placed with a foot on a cliff (Vermin's Peewee in the north-east corner,
-        // every step it took refused) stood there for good.
+        // every step it took refused) stood there for good. (Both look with the factory's walls
+        // standing: a unit on its way out still inside them is stuck in them, and is set clear
+        // of them.)
         let mut placed = false;
         if u.factory.is_some() || !current_ok {
             let here = World::pos_to_anchor(u.pos, t.footprint);
-            if u.stuck_ticks > 20 && !world.passable(&spec, here, ignore) {
+            if u.stuck_ticks > 20 && !world.passable(&spec, here, None) {
                 'search: for r in 1i32..16 {
                     for dz in -r..=r {
                         for dx in -r..=r {
@@ -5738,7 +5740,7 @@ impl Sim {
                                 continue;
                             }
                             let c = (here.0 + dx, here.1 + dz);
-                            if world.passable(&spec, c, ignore) {
+                            if world.passable(&spec, c, None) {
                                 let p = world.anchor_to_pos(c, t.footprint);
                                 u.pos.x = p.x;
                                 u.pos.z = p.z;
