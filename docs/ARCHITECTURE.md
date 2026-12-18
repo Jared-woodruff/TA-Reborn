@@ -2415,10 +2415,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   test prints the new one), and (`--ignored`) on Mossvale, Coast To Coast, Shore to Shore,
   Gasplant Plain, and Metal Heck and Red River with four hard players for half an hour (14,400
   thinks each). A think costs the module about five times the game's own with Cranelift (0.1 ms
-  against 0.5 on those) and about 45 times with Pulley (0.1 against 4 to 5): the turn's snapshot
-  crosses into the module and its questions out of it. The starter kit (1.2 MB) compiles in about
-  0.3 s (0.36 with Pulley) and starts in a millisecond (`the_starters_compile_and_start_times`,
-  `--ignored`); wasmtime adds about 13 MiB to the game's executable.
+  against 0.5 on those) and 53 to 67 times with Pulley (0.1 against 5 to 6): the turn's snapshot
+  crosses into the module and its questions out of it, and Pulley interprets every instruction
+  the counting of frames adds. The starter kit (1.2 MB) compiles in about 0.33 s (0.38 with
+  Pulley; its frames counted first, about 30 ms of it) and starts in a millisecond
+  (`the_starters_compile_and_start_times`, `--ignored`); wasmtime and the counting add about
+  13.5 MiB to the game's executable.
 * In the game, for now behind a developer's switch: `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
   (`TA_AI_MODULE_PLAYERS=1,2`), `apps/ta_game/src/game/computers.rs`; `Game.ais` holds
   `ta_ai_host::Computer`s (the game's own, or a module with its stand-in), which every loop that
