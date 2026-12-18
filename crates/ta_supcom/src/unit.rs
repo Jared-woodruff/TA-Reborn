@@ -742,8 +742,11 @@ fn display(id: &str, t: Option<&Table>) -> Display {
 /// levels of detail with the files they name, its own where they name none, as the game reads
 /// them. A projectile drawn with another's mesh names it so: the Flapjack's missile,
 /// TIFMissileCruise03, is TIFMissileCruise01's mesh and paint, not the larger mesh in its folder.
+/// A file named without a folder is the blueprint's own (`ueb2301_lod1_albedo.dds`, as nearly
+/// every far level names its paint).
 pub(crate) fn display_of(own: String, t: Option<&Table>) -> Display {
     let Some(t) = t else { return Display { uniform_scale: 1.0, lods: default_lods(&own), ..Display::default() } };
+    let folder = own.trim_start_matches('/').rsplit_once('/').map_or(String::new(), |(f, _)| f.to_string());
     // A unit drawn with another's mesh names its blueprint (`/Units/URL0101/URL0101_mesh.bp`, a
     // prop's for the walls); `<none>`: nothing drawn (the concrete pads).
     let stem = match t.get_ci("MeshBlueprint").and_then(Value::str).map(|m| m.trim().trim_start_matches('/').to_ascii_lowercase()) {
@@ -762,7 +765,12 @@ pub(crate) fn display_of(own: String, t: Option<&Table>) -> Display {
                 .filter_map(Value::table)
                 .enumerate()
                 .map(|(k, lod)| {
-                    let s = |key: &str| lod.get_ci(key).and_then(Value::str).filter(|s| !s.is_empty()).map(|s| s.trim_start_matches('/').to_ascii_lowercase());
+                    let s = |key: &str| {
+                        lod.get_ci(key).and_then(Value::str).map(str::trim).filter(|s| !s.is_empty()).map(|s| match s.contains('/') || folder.is_empty() {
+                            true => s.trim_start_matches('/').to_ascii_lowercase(),
+                            false => format!("{folder}/{}", s.to_ascii_lowercase()),
+                        })
+                    };
                     let mut own = default_lod(&stem, k);
                     own.mesh = s("MeshName").unwrap_or(own.mesh);
                     own.albedo = s("AlbedoName").unwrap_or(own.albedo);
@@ -1045,6 +1053,26 @@ UnitBlueprint {
         assert_eq!(bp.display.lods[0].mesh, "units/uel0201/uel0201_lod0.scm");
         assert_eq!(bp.display.lods[1].albedo, "units/uel0201/uel0201_lod1_albedo.dds");
         assert_eq!(bp.wreckage, Some(Wreckage { mass: 0.9, energy: 0.0, health: 0.9 }));
+    }
+
+    /// The files a level of detail names: without a folder, in the blueprint's own (as the Triad,
+    /// UEB2301, names its far paint), even with its mesh another's (the Megalith's far mesh is
+    /// XRL0404's, its paint its own); with one, from the archive's root.
+    #[test]
+    fn files_named_without_a_folder_are_the_blueprints_own() {
+        let bp = parse(
+            "XRL0403",
+            "UnitBlueprint { Categories = { 'CYBRAN', 'MOBILE' }, Display = { Mesh = { LODs = { \
+               { ShaderName = 'Insect' }, \
+               { AlbedoName = 'xrl0403_lod1_albedo.dds', MeshName = '/Units/xrl0404/xrl0404_LOD1.scm', SpecularName = ' XRL0403_lod1_SpecTeam.dds ', NormalsName = '/Units/URL0001/URL0001_normalsTS.dds' } } } } }",
+        )
+        .unwrap();
+        let far = &bp.display.lods[1];
+        assert_eq!(far.albedo, "units/xrl0403/xrl0403_lod1_albedo.dds");
+        assert_eq!(far.specular, "units/xrl0403/xrl0403_lod1_specteam.dds");
+        assert_eq!(far.mesh, "units/xrl0404/xrl0404_lod1.scm");
+        assert_eq!(far.normals, "units/url0001/url0001_normalsts.dds");
+        assert_eq!(bp.display.lods[0].albedo, "units/xrl0403/xrl0403_albedo.dds", "its own where it names none");
     }
 
     /// A factory's roll-off points (in their order, `Y` not kept) and a weapon that unpacks: its

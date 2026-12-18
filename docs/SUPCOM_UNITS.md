@@ -255,13 +255,21 @@ Each unit's first level of detail becomes `objects3d/<id>.3do` with its surface
   them (4 in the far models). A triangle straddling the texture's edge cannot be, and is left as
   it is: 162 (59 in the far models), at most a few hundredths of a model's surface.
 - **Pictures:** a unit's build picture (`unitpics/<id>.pcx`, 64 × 64, 24-bit) is its icon (`textures/ui/common/icons/units/<id>_icon.dds`, every unit has one) laid over the frame of its kind (`land_up.dds`, `amph_`, `air_`, `sea_`, by `General.Icon`), both over the dark grey of a build menu's panel as their alphas say (the frame's rounded corners and rim are see-through, white in its texels), as Forged Alliance's build buttons show it: all 357 within a step of the game's own icon over its frame. `--preview <dir>` draws a sheet of them a faction. Both interfaces show these pictures for these units (the modern one draws TA's units' portraits from their models instead): a portrait drawn before its model's paint was read stayed a dark silhouette in the build menu, and portraits drawn elsewhere (the unit viewer, a cockpit's screen) now wait for their paint.
-- **Far off:** the second level of detail (332 units; 717,000 vertices in all against 107,000)
+- **Far off:** the second level of detail (339 units; 717,000 vertices in all against 107,000)
   keeps a few bones of the first's skeleton, its root renamed `lod1_<id>`: it is laid onto the
-  first's pieces (a bone the piece of its name, or of the nearest of its parents with one), painted
-  with the first's paint, as `objects3d/<id>_lod1.3do`, which the first's surface names `far`.
+  first's pieces (a bone the piece of its name, or of the nearest of its parents with one), as
+  `objects3d/<id>_lod1.3do`, which the first's surface names `far`. It is painted as Forged
+  Alliance paints it, with its own level's paint (`<id>_lod1_albedo.dds` and the rest in nearly
+  every blueprint, named without a folder: the blueprint's own), its far texture coordinates laid
+  out for that paint alone: on the first's paint, as up to version 26, the Triad far off was a
+  dark square, and every far model a little wrong. That paint keeps its own side (64 to 512,
+  `textures::texture_as_painted`), the game enlarging it as it reads it; a far level naming the
+  first's colour map is painted with the first's paint, and one with no colour map of its own is
+  left out (the first model drawn far off too).
 
-The 357 units' models come to 56 MB and their paint to 615 MB (375 MB before version 10, every
-texture at 512), made in about twelve seconds.
+The 367 units' models come to 66 MB and their paint to 681 MB (375 MB before version 10, every
+texture at 512; 27 MB of it the far models' own since version 27), made with their sounds in about
+twenty seconds.
 
 ## Gameplay
 

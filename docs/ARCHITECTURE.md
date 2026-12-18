@@ -1522,8 +1522,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     Alliance's paint, in either art style). A model whose surface names a `far` one is drawn as
     that one under `FAR_PIXELS` across, a unit or a wreck drawn as itself the frame before
     (`DrawInstance::key`) down to `FAR_PIXELS_BACK` (`detail_for`, in either art style; same
-    pieces). A surface that does not read or fit leaves its model drawn as TA draws its faces
-    (`add_plain`: no kit, caps or halves).
+    pieces); while the far one's paint is on the way, a model whose own paint is in is drawn as
+    itself (`drawn_for`: not in its colours on average for the frames the workers take to enlarge
+    a far model's small textures). A surface that does not read or fit leaves its model drawn as
+    TA draws its faces (`add_plain`: no kit, caps or halves).
 * **Sprites**: shelf-packed atlas, 4096² to begin with, growing 4096 texels at a time (taller,
   then wider: each widening a new column of shelves; a big mod's a little over 8192 × 16384 is
   12288 × 16384, not twice that) up to the largest texture the device takes, a big mod's
