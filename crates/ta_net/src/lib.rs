@@ -147,7 +147,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 146: simulation 140, units stuck where they can't stand are set free.
 /// 147: simulation 141, a driven unit's second trigger and the height of its sight
 /// (`DirectInput::alt`, `eye`).
-pub const PROTOCOL: u32 = 147;
+/// 148: the TA42AI AI persona variants (15 personas, selectable by the host).
+pub const PROTOCOL: u32 = 148;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
