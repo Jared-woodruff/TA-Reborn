@@ -19,6 +19,14 @@
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
   D-gun on the right and its laser on the left.
+- A Commander you drive charges its D-gun: hold the right button for a second and release to fire;
+  let go sooner and nothing is fired or spent, and without the energy for the shot it does not
+  charge (the D-gun's name turns red, and asking for it then blinks it and sounds the Commander's
+  refusal). A ring round the sight and the D-gun's bar fill as it charges, and it hums, higher as it
+  fills. The D-gun then takes three seconds to load again, and a beep tells when it is ready, cooled
+  down and with the energy for a shot. Both can be turned off under Controls, Riding in a unit: with
+  D-GUN REQUIRES CHARGE off it fires as you press, and with D-GUN COOLDOWN off it loads in about a
+  second, as it does on an order.
 
 ### Changed
 - The computer players read a battle through a window of their own, which shows them only what
@@ -26,8 +34,13 @@
   before: they never looked past the fog of war.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
+- A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),
+  and fizzles out there without a blast: aimed at the sky it ran on to some 450 px and burst as
+  if it had struck something. Ordered to fire, it is as it was.
 
 ### Fixed
+- The D-gun is heard again as its ball tears along the ground: its blasts sound all the way, where
+  it slid in silence after the shot. It goes for every D-gun shot, ordered or fired by hand.
 - The Weasel rides on its wheels: up close, as from the first-person view, they were sunk in the
   ground and its hull lay on the grass. A vehicle whose model reaches below where it stands is
   drawn standing on it, as TA showed it; of TA's own, the Weasel alone.

@@ -1,8 +1,9 @@
 //! The battle's units heard as they go about it (TA Reborn's sound keys, `ta_audio::SoundEvent`):
 //! setting off and coming to a stop, aircraft leaving the ground and setting down, the loops of
 //! their moves, of their work (building, reclaiming, capturing) and of their buildings at work,
-//! opening up and closing, their weapons' loops (a beam's hum, a gatling's barrels), and the unit
-//! the player sent somewhere arriving. Each frame the units are looked at as the simulation has
+//! opening up and closing, their weapons' loops (a beam's hum, a gatling's barrels), the D-gun's
+//! ball tearing along the ground, the D-gun of the Commander the player drives charging, and the
+//! unit the player sent somewhere arriving. Each frame the units are looked at as the simulation has
 //! them (nothing of it changes): a unit whose sound category gives none of these keys (TA's own)
 //! costs a look at its type. Loops play for the nearest units alone, at a low priority, so that a
 //! battle of many units leaves the voices to its guns and blasts; each stops as its unit dies,
@@ -27,6 +28,20 @@ const KEEP: f32 = 0.8;
 const LOOP_FADE: f32 = 0.25;
 /// Ticks past a weapon's reload and burst its loop waits for the next shot before it stops.
 const SHOT_MARGIN: u64 = 10;
+/// Ticks between the blasts heard of a shot that runs on along the ground (`noexplode`: the D-gun).
+const SLIDE_EVERY: u64 = 4;
+/// The sound of a driven Commander's D-gun charging: the steady middle of the hum of TA's energy
+/// storage, round and round ([`hum`]), kept in the bank under a name of its own; how loud from the
+/// charge's start to its end, how high, and the seconds it fades out over, let go.
+const CHARGE_SOUND: &str = "storngy2";
+pub(super) const CHARGE_LOOP: &str = "__charge";
+const CHARGE_VOLUME: [f32; 2] = [0.4, 0.75];
+const CHARGE_PITCH: [f32; 2] = [0.75, 1.3];
+/// Heard as a driven Commander's D-gun comes ready (`Audio::dgun_ready`): TA's own short beep, and
+/// how loud.
+pub(super) const READY_SOUND: &str = "beep1";
+pub(super) const READY_VOLUME: f32 = 0.7;
+const CHARGE_FADE: f32 = 0.12;
 /// Ticks the unit ordered is waited for to set off on its move (an order's way through the
 /// network), and how near its goal it is heard to arrive.
 const ORDER_WAIT: u64 = 90;
@@ -160,6 +175,10 @@ pub(super) struct UnitSounds {
     work: BTreeMap<UnitId, Loop>,
     active: BTreeMap<UnitId, Loop>,
     pub(super) weapons: BTreeMap<(UnitId, usize), Firing>,
+    /// The shots running along the ground (by their number), and the tick each was last heard.
+    slides: BTreeMap<u32, u64>,
+    /// The unit whose weapon the player charges, and the sound of it.
+    charging: Option<(UnitId, SoundHandle)>,
     pub(super) arrival: Option<Arrival>,
     /// The tick of the last strategic launch announced.
     pub(super) announced: Option<u64>,
@@ -179,11 +198,58 @@ impl UnitSounds {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn charging(&self) -> Option<UnitId> {
+        self.charging.map(|(unit, _)| unit)
+    }
+
     /// How many loops of each kind play now (moves, work, active, weapons).
     #[cfg(test)]
     pub(super) fn playing(&self) -> [usize; 4] {
         [self.moves.len(), self.work.len(), self.active.len(), self.weapons.len()]
     }
+}
+
+/// The middle of `sound` as a loop without a seam: from a quarter of the way in, past its swell, for
+/// about a third of its length, evened out in loudness; as long as makes what follows its end most
+/// like its start, the one then faded into the other.
+pub(super) fn hum(sound: &ta_audio::SoundData) -> Option<ta_audio::SoundData> {
+    let (channels, rate) = (sound.channels() as usize, sound.sample_rate());
+    let mut samples = sound.samples().to_vec();
+    let frames = samples.len() / channels.max(1);
+    // Even: each frame against the loudness (the mean square) of a tenth of a second round it.
+    let half = (rate as usize / 20).max(1);
+    let mut sums = vec![0.0f64];
+    for frame in samples.chunks_exact(channels) {
+        sums.push(sums[sums.len() - 1] + frame.iter().map(|&v| f64::from(v * v)).sum::<f64>() / channels as f64);
+    }
+    let loudness = |i: usize| {
+        let (from, to) = (i.saturating_sub(half), (i + half).min(frames));
+        ((sums[to] - sums[from]) / (to - from).max(1) as f64).sqrt() as f32
+    };
+    let (start, fade) = (frames / 4, frames / 12);
+    let (least, most) = (frames / 3, frames / 2);
+    if fade == 0 || start + most + fade > frames {
+        return None;
+    }
+    let whole = loudness(start + least / 2);
+    if whole < 1e-4 {
+        return None;
+    }
+    let gains: Vec<f32> = (0..frames).map(|i| (whole / loudness(i).max(whole * 0.25)).min(4.0)).collect();
+    for (frame, gain) in samples.chunks_exact_mut(channels).zip(&gains) {
+        frame.iter_mut().for_each(|v| *v = (*v * gain).clamp(-1.0, 1.0));
+    }
+    let at = |frame: usize| &samples[frame * channels..(frame + fade) * channels];
+    let head = at(start);
+    let alike = |length: usize| head.iter().zip(at(start + length)).map(|(a, b)| a * b).sum::<f32>();
+    let length = (least..most).max_by(|&a, &b| alike(a).total_cmp(&alike(b)))?;
+    let mut out = samples[start * channels..(start + length) * channels].to_vec();
+    for (i, v) in out.iter_mut().take(fade * channels).enumerate() {
+        let k = (i / channels) as f32 / fade as f32;
+        *v = *v * k + samples[(start + length) * channels + i] * (1.0 - k);
+    }
+    ta_audio::SoundData::new(rate, channels as u16, out).ok()
 }
 
 impl GameAudio {
@@ -330,6 +396,8 @@ impl GameAudio {
         self.keep_loops(sim, Which::Work, work, WORK_LOOPS);
         self.keep_loops(sim, Which::Active, active, ACTIVE_LOOPS);
         self.follow_weapons(sim, &seen);
+        self.follow_slides(sim, &seen);
+        self.follow_charge(sim, local);
         self.follow_arrival(sim, local);
     }
 
@@ -392,6 +460,57 @@ impl GameAudio {
             let wait = w.reload_ticks as u64 + w.burst as u64 * w.burst_ticks as u64 + SHOT_MARGIN;
             let fade = if played.fade_out > 0.0 { played.fade_out } else { LOOP_FADE };
             self.units.weapons.insert((unit, weapon), Firing { handle: played.handle, fade, last: tick, wait });
+        }
+    }
+
+    /// The shots that run on through what they meet (`noexplode`: the D-gun's ball), heard blasting
+    /// (their `soundhit`) as they tear along the ground or the water, again and again on the way:
+    /// the battle tells of no explosion there.
+    fn follow_slides(&mut self, sim: &Sim, seen: &dyn Fn(FxVec3) -> bool) {
+        let mut slides = std::mem::take(&mut self.units.slides);
+        slides.retain(|id, _| sim.projectiles.iter().any(|p| p.id == *id && !p.dead));
+        for p in sim.projectiles.iter().filter(|p| !p.dead) {
+            let w = sim.weapon_types.get(p.weapon);
+            if !w.no_explode || w.def.interceptor || w.trajectory != ta_sim::Trajectory::Straight || w.def.sound_hit.is_empty() {
+                continue;
+            }
+            let surface = sim.world.height_at(p.pos.x, p.pos.z).max(sim.world.sea_level);
+            let due = slides.get(&p.id).is_none_or(|&at| sim.tick >= at + SLIDE_EVERY);
+            if !due || p.pos.y > surface + Fx::ONE || !seen(p.pos) {
+                continue;
+            }
+            slides.insert(p.id, sim.tick);
+            let wet = surface <= sim.world.sea_level && !w.def.sound_water.is_empty();
+            self.engine.play_at(if wet { &w.def.sound_water } else { &w.def.sound_hit }, p.pos.to_f32(), 0.8);
+        }
+        self.units.slides = slides;
+    }
+
+    /// The D-gun of the Commander the player drives charging (`DirectControl::charge`): heard from
+    /// the charge's start, louder and higher as it fills, for as long as it is held.
+    fn follow_charge(&mut self, sim: &Sim, local: u8) {
+        let charging = sim.units().find(|u| !u.dead && u.direct_control.is_some_and(|control| control.player == local && control.charge > 0));
+        let share = charging.and_then(|u| u.direct_control).map_or(0.0, |control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32).min(1.0);
+        let [volume, pitch] = [CHARGE_VOLUME, CHARGE_PITCH].map(|[from, to]| from + (to - from) * share);
+        if let Some((unit, handle)) = self.units.charging {
+            if let Some(u) = charging.filter(|u| u.id == unit) {
+                self.engine.set_position(handle, u.pos.to_f32());
+                self.engine.set_sound_volume(handle, volume);
+                self.engine.set_pitch(handle, pitch);
+                return;
+            }
+            self.engine.stop_with_fade(handle, CHARGE_FADE);
+            self.units.charging = None;
+        }
+        if let Some(u) = charging {
+            let bank = self.engine.bank();
+            if !bank.is_cached(CHARGE_LOOP)
+                && let Some(hum) = bank.get(CHARGE_SOUND).and_then(|sound| hum(&sound))
+            {
+                bank.insert(CHARGE_LOOP, hum);
+            }
+            let handle = self.engine.play(CHARGE_LOOP, PlayParams::at(u.pos.to_f32(), volume).pitch(pitch).looping(true).merge(false).kind(SoundKind::World));
+            self.units.charging = Some((u.id, handle));
         }
     }
 
@@ -462,6 +581,7 @@ impl GameAudio {
             .into_iter()
             .flat_map(|m| m.values().map(|l| (l.handle, l.fade)))
             .chain(self.units.weapons.values().map(|f| (f.handle, f.fade)))
+            .chain(self.units.charging.take().map(|(_, handle)| (handle, CHARGE_FADE)))
             .collect();
         for (handle, fade) in loops {
             self.engine.stop_with_fade(handle, fade);

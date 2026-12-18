@@ -148,7 +148,9 @@ pub use transport::{Client, Host, HostEvent};
 /// 147: simulation 141, a driven unit's second trigger and the height of its sight
 /// (`DirectInput::alt`, `eye`).
 /// 148: a seat for a computer player a mod brings (`SlotKind::ModAi`).
-pub const PROTOCOL: u32 = 148;
+/// 149: simulation 142, a driven Commander's D-gun charged and cooled down (`DirectInput::cooldown`),
+/// its laser held to its sight.
+pub const PROTOCOL: u32 = 149;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -1513,7 +1515,7 @@ mod address_tests {
     #[test]
     fn possession_commands_round_trip_and_keep_the_controlling_player() {
         let unit = ta_sim::UnitId { slot: 7, generation: 2 };
-        for input in [None, Some(ta_sim::DirectInput { throttle: -100, turn: 1, course: None, heading: -1234, pitch: 567, fire: true, alt: ta_sim::AltTrigger::Held, eye: Some(-89) })] {
+        for input in [None, Some(ta_sim::DirectInput { throttle: -100, turn: 1, course: None, heading: -1234, pitch: 567, fire: true, alt: ta_sim::AltTrigger::Held, cooldown: false, eye: Some(-89) })] {
             let command = Command::DirectControl { player: 3, unit, input };
             let decoded: Command = bincode::deserialize(&bincode::serialize(&command).unwrap()).unwrap();
             assert_eq!(decoded, command);

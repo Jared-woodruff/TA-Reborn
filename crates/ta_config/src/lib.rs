@@ -361,7 +361,9 @@ pub const RECORD_VERSION: u32 = 50;
 /// 141: a driven unit's second trigger (`DirectInput::alt`): the second of two weapons, of more the
 /// one unlike the rest, a Commander's D-gun; and its shells lobbed at the place under its sight, its
 /// guns firing at what is on the sight's own line (`DirectInput::eye`).
-pub const SIMULATION_VERSION: u32 = 141;
+/// 142: a driven Commander's D-gun charged and let go, cooling down after its shot
+/// (`DirectInput::cooldown`), and its laser flying no farther than it sees, fizzling out there.
+pub const SIMULATION_VERSION: u32 = 142;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
@@ -1438,6 +1440,11 @@ pub struct Gameplay {
     pub minimalist_first_person: bool,
     /// How a unit taken control of in the first-person view is driven.
     pub driving: Driving,
+    /// A Commander's D-gun fired by hand there charges while its button is held, and fires as it is
+    /// let go (off: it fires as the button is pressed).
+    pub dgun_charge: bool,
+    /// And cools down for three seconds after its shot (off: it loads in its own time, about one).
+    pub dgun_cooldown: bool,
     /// How fast the mouse turns the view in a unit (1: the game's own).
     pub look_sensitivity: f32,
     /// In a unit, the mouse (and a controller's right stick) pushed forward looks down.
@@ -1540,6 +1547,8 @@ impl Default for Gameplay {
             classic_interface: false,
             minimalist_first_person: false,
             driving: Driving::WhereYouLook,
+            dgun_charge: true,
+            dgun_cooldown: true,
             look_sensitivity: 1.0,
             invert_look: false,
             classic_pixels: false,
@@ -2736,11 +2745,14 @@ minimalist_first_person = true
 "] {
             let config: Config = toml::from_str(source).unwrap();
             assert_eq!(config.gameplay.driving, Driving::WhereYouLook);
+            assert!(config.gameplay.dgun_charge && config.gameplay.dgun_cooldown);
             assert_eq!(config.gameplay.look_sensitivity, 1.0);
             assert!(!config.gameplay.invert_look);
         }
         let mut config = Config::default();
         config.gameplay.driving = Driving::Tank;
+        config.gameplay.dgun_charge = false;
+        config.gameplay.dgun_cooldown = false;
         config.gameplay.look_sensitivity = 2.25;
         config.gameplay.invert_look = true;
         let saved = toml::to_string_pretty(&config).unwrap();

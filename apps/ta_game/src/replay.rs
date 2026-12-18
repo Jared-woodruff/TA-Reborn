@@ -298,12 +298,13 @@ pub struct Record {
 }
 
 /// How a record's commands lay a driven unit's input out, as its metadata says
-/// (`ta_config::records::inputs_before_course`, `inputs_before_alt`).
+/// (`ta_config::records::inputs_before_course`, `inputs_before_alt`, `inputs_before_cooldown`).
 fn input_layout(metadata: Option<&ta_config::records::RecordMetadata>) -> ta_sim::InputLayout {
-    use ta_config::records::{inputs_before_alt, inputs_before_course};
+    use ta_config::records::{inputs_before_alt, inputs_before_cooldown, inputs_before_course};
     match metadata.map(|m| m.simulation_version) {
         Some(simulation) if inputs_before_course(simulation) => ta_sim::InputLayout::BeforeCourse,
         Some(simulation) if inputs_before_alt(simulation) => ta_sim::InputLayout::BeforeAlt,
+        Some(simulation) if inputs_before_cooldown(simulation) => ta_sim::InputLayout::BeforeCooldown,
         _ => ta_sim::InputLayout::Today,
     }
 }
@@ -1001,7 +1002,7 @@ mod tests {
         let old = body(&vec![(5u64, vec![Drive(index, unit)])]);
         let record = read(&old, 112);
         assert_eq!(format!("{:?}", record.setup), format!("{:?}", GameSetup::duel("driven")), "the setup read as it was laid out");
-        let input = ta_sim::DirectInput { throttle: ta_sim::DirectInput::FULL, turn: -1, course: None, heading: 1000, pitch: -200, fire: true, alt: ta_sim::AltTrigger::Off, eye: None };
+        let input = ta_sim::DirectInput { throttle: ta_sim::DirectInput::FULL, turn: -1, course: None, heading: 1000, pitch: -200, fire: true, alt: ta_sim::AltTrigger::Off, cooldown: false, eye: None };
         assert_eq!(record.ticks, vec![(5, vec![drive(Some(input))])]);
         assert_eq!(bincode::serialize(&record).unwrap(), old, "written again as it was laid out");
         // Today's keep the course.
@@ -1010,8 +1011,8 @@ mod tests {
     }
 
     /// A record of simulations 113 to 140 lays a driven unit's input out without its second trigger
-    /// and the height of its sight: read so, the trigger not held, and written again as it was laid
-    /// out. Today's keep them.
+    /// and the height of its sight, and simulation 141's without its cooldown: read so, the trigger
+    /// not held, and written again as it was laid out. Today's keep them.
     #[test]
     fn records_before_simulation_141_read_their_driven_units_without_the_second_trigger() {
         use serde::ser::SerializeStructVariant;
@@ -1038,15 +1039,20 @@ mod tests {
             ta_config::records::append_metadata(&mut bytes, &metadata).unwrap();
             Record::decode(&bytes).unwrap()
         };
-        let input = ta_sim::DirectInput { throttle: 50, turn: 0, course: Some(4096), heading: 1000, pitch: -200, fire: true, alt: ta_sim::AltTrigger::Off, eye: None };
+        let input = ta_sim::DirectInput { throttle: 50, turn: 0, course: Some(4096), heading: 1000, pitch: -200, fire: true, alt: ta_sim::AltTrigger::Off, cooldown: false, eye: None };
         let old = body(&vec![(5u64, vec![Drive(index, unit)]), (6, vec![Drive(index, unit)])]);
         for simulation in [113, 139, 140] {
             let record = read(&old, simulation);
             assert_eq!(record.ticks, vec![(5, vec![drive(Some(input))]), (6, vec![drive(Some(input))])]);
             assert_eq!(bincode::serialize(&record).unwrap(), old, "written again as it was laid out");
         }
-        let today = vec![(5u64, vec![drive(Some(ta_sim::DirectInput { alt: ta_sim::AltTrigger::Held, eye: Some(120), ..input }))])];
+        let today = vec![(5u64, vec![drive(Some(ta_sim::DirectInput { alt: ta_sim::AltTrigger::Held, cooldown: true, eye: Some(120), ..input }))])];
         assert_eq!(read(&body(&today), ta_config::SIMULATION_VERSION).ticks, today);
+        // Simulation 141's had the second trigger and the height of the sight, and no cooldown.
+        let before_cooldown = ta_sim::with_input_layout(ta_sim::InputLayout::BeforeCooldown, || body(&today));
+        let record = read(&before_cooldown, 141);
+        assert_eq!(record.ticks, [(5, vec![drive(Some(ta_sim::DirectInput { alt: ta_sim::AltTrigger::Held, eye: Some(120), ..input }))])]);
+        assert_eq!(bincode::serialize(&record).unwrap(), before_cooldown);
     }
 
     /// A saved game made with other data is loaded only when the player chose to (asked first):

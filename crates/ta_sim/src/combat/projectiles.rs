@@ -61,6 +61,8 @@ struct Impact {
     water: bool,
     /// The shield whose dome it burst on (`sim/shield.rs`).
     shield: Option<UnitId>,
+    /// It met nothing: its flight ran out.
+    spent: bool,
 }
 
 impl Sim {
@@ -121,7 +123,7 @@ impl Sim {
         let hit = first.filter(|&(when, _)| end.is_none_or(|end| when <= end));
         // (A shield's dome it comes into from outside first stops it there: `sim/shield.rs`.)
         if let Some((when, shield)) = self.bubble_entry(p, w).filter(|&(when, _)| end.is_none_or(|end| when <= end) && hit.is_none_or(|(before, _)| when <= before)) {
-            return Some(Impact { when, pos: a + (b - a).scale(when), direct: None, water: false, shield: Some(shield) });
+            return Some(Impact { when, pos: a + (b - a).scale(when), direct: None, water: false, shield: Some(shield), spent: false });
         }
         if hit.is_none() && end.is_none() && p.age < p.ttl {
             return None;
@@ -137,7 +139,7 @@ impl Sim {
             (None, Some(_)) => FxVec3::new(at.x, sea, at.z),
             _ => at,
         };
-        Some(Impact { when, pos, direct, water: pos.y <= sea && self.world.depth_at(pos.x, pos.z) > Fx::ZERO, shield: None })
+        Some(Impact { when, pos, direct, water: pos.y <= sea && self.world.depth_at(pos.x, pos.z) > Fx::ZERO, shield: None, spent: hit.is_none() && end.is_none() })
     }
 
     /// Plan every flight from the same snapshot, then resolve swept interceptions before
@@ -313,7 +315,10 @@ impl Sim {
                 impact = self.projectile_impact(p, w, &mut near);
             }
             if let Some(impact) = impact {
-                if !(p.age >= p.ttl && w.no_explode) || impact.direct.is_some() || impact.shield.is_some() {
+                // (A shot whose flight was cut short, fired by hand (`Sim::driven_reach`), fizzles
+                // out at its end, meeting nothing: a blast there read as a hit.)
+                let fizzles = impact.spent && p.ttl < w.flight_ticks;
+                if !fizzles && (!(p.age >= p.ttl && w.no_explode) || impact.direct.is_some() || impact.shield.is_some()) {
                     let flame = w.def.render_type == RenderType::Flame;
                     if w.no_explode && impact.shield.is_some() {
                         self.blast_excluding(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, flame.then_some(p.owner_player), impact.when, impact.shield, &p.hits, true);

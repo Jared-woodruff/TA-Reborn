@@ -614,7 +614,7 @@ fn glass_status(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         let y = rows.top() + i as f32 * row_h;
         let starved = w.starved;
         let fired = fired(p, w, now);
-        let colour = if starved { RED } else if w.ready { GREEN } else { AMBER };
+        let [colour, title] = w.colours(now, p.hud.refused, p.reduced_flashes);
         let mid = y + name_px * 0.55;
         // Its number on a tag, lit while it is ready (and as it fires).
         let tag = Rect::from_center_size(pos2(g.left() + name_px * 0.42, mid), vec2(name_px * 0.84, name_px * 0.95));
@@ -622,20 +622,22 @@ fn glass_status(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         painter.rect_filled(tag, mm(0.8), fade(colour, if lit { 0.95 } else { 0.4 }));
         painter.text(tag.center(), Align2::CENTER_CENTER, format!("{}", i + 1), mono(name_px * 0.8), Color32::from_rgb(10, 18, 8));
         // Its state in a word at the right; its name in what room is left.
-        let state = if starved { t("NO ENERGY") } else if w.ready { t("READY") } else { t("LOADING") };
+        let state = w.word();
         let state_font = mono(name_px * 0.72);
         let state_w = painter.layout_no_wrap(state.to_string(), state_font.clone(), colour).size().x;
         painter.text(pos2(g.right(), mid), Align2::RIGHT_CENTER, state, state_font, colour);
         let name_x = tag.right() + name_px * 0.45;
         // (Narrowed a little to fit before it is cut short.)
         let (label, size) = shrunk_to(painter, w.name.to_uppercase(), name_px, g.right() - mm(3.0) - state_w - name_x, 0.72);
-        painter.text(pos2(name_x, mid), Align2::LEFT_CENTER, label, mono(size), PHOSPHOR);
+        painter.text(pos2(name_x, mid), Align2::LEFT_CENTER, label, mono(size), title);
         // The reload, in segments.
         let bar = Rect::from_min_size(pos2(name_x, y + name_px * 1.3), vec2(g.right() - name_x, (row_h * 0.13).clamp(mm(3.2), mm(8.0))));
-        segment_bar(painter, bar, 24, 1.0 - w.left, colour, fade(PHOSPHOR_DIM, 0.45));
+        segment_bar(painter, bar, 24, w.filled(), colour, fade(PHOSPHOR_DIM, 0.45));
         // Its reach and its reload (or the D-gun's energy), and a stockpile's count.
         let range = metres(w.range).round() as i32;
-        let mut detail = if w.manual && w.cost > 0.0 {
+        let mut detail = if w.charges {
+            charge_hint(p.pad, w, &game.keys)
+        } else if w.manual && w.cost > 0.0 {
             tf("RNG {range} M · {energy} E A SHOT", &[("range", &range), ("energy", &(w.cost.round() as i32))])
         } else {
             tf("RNG {range} M · RLD {seconds} S", &[("range", &range), ("seconds", &format!("{:.1}", w.reload))])
@@ -1759,24 +1761,26 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         // (The D-gun wants energy: each such weapon its own.)
         let starved = w.starved;
         let fired = fired(p, w, now);
-        let colour = if starved { RED } else if w.ready { GREEN } else { AMBER };
+        let [colour, title] = w.colours(now, p.hud.refused, p.reduced_flashes);
         // Its number on a tag (the one beside its arc round the reticle), lit while it is ready.
         let tag = Rect::from_center_size(pos2(glass.left() + 10.0 * k, y + 9.0 * k), vec2(14.0 * k, 16.0 * k));
         painter.rect_filled(tag, 2.0 * k, fade(colour, on * if w.ready || fired || starved { 0.95 } else { 0.4 }));
         painter.text(tag.center(), Align2::CENTER_CENTER, format!("{}", i + 1), mono(12.0 * k), fade(Color32::from_rgb(10, 18, 8), on));
         // Its state in a word; its name in what room is left.
-        let state = if starved { t("NO ENERGY") } else if w.ready { t("READY") } else { t("LOADING") };
+        let state = w.word();
         let state_width = painter.layout_no_wrap(state.to_string(), mono(12.0 * k), colour).size().x;
         let label = fitted(painter, w.name.to_uppercase(), &mono(15.0 * k), glass.width() - 2.0 - 34.0 * k - state_width);
-        painter.text(pos2(glass.left() + 24.0 * k, y), Align2::LEFT_TOP, label, mono(15.0 * k), fade(PHOSPHOR, on));
+        painter.text(pos2(glass.left() + 24.0 * k, y), Align2::LEFT_TOP, label, mono(15.0 * k), fade(title, on));
         painter.text(pos2(glass.right() - 2.0, y + 2.0 * k), Align2::RIGHT_TOP, state, mono(12.0 * k), fade(colour, on));
         let bar = Rect::from_min_size(pos2(glass.left() + 24.0 * k, y + 24.0 * k), vec2(glass.width() - 30.0 * k, 7.0 * k));
         painter.rect_filled(bar, 1.5, fade(PHOSPHOR_DIM, on * 0.5));
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * (1.0 - w.left), bar.height())), 1.5, fade(colour, on));
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * w.filled(), bar.height())), 1.5, fade(colour, on));
         // Its reach (metres) and its reload, where the row has room for them.
         if row > 46.0 * k {
             let range = metres(w.range).round() as i32;
-            let detail = if w.manual && w.cost > 0.0 {
+            let detail = if w.charges {
+                charge_hint(p.pad, w, &game.keys)
+            } else if w.manual && w.cost > 0.0 {
                 tf("RANGE {range} M · {energy} ENERGY A SHOT", &[("range", &range), ("energy", &(w.cost.round() as i32))])
             } else {
                 tf("RANGE {range} M · RELOAD {seconds} S", &[("range", &range), ("seconds", &format!("{:.1}", w.reload))])
@@ -1944,6 +1948,14 @@ struct KeysRoom<'a> {
     alpha: f32,
 }
 
+/// The line under a weapon the second trigger charges (a driven Commander's D-gun): how it is fired,
+/// and what a shot costs.
+fn charge_hint(pad: bool, w: &data::Weapon, keys: &crate::keys::Bindings) -> String {
+    let energy = w.cost.round() as i32;
+    let key = if pad { "B".to_string() } else { shown_key(keys, "ride_alt_fire").unwrap_or_else(|| "RMB".into()) };
+    tf("HOLD {key} TO CHARGE · {energy} E A SHOT", &[("key", &key), ("energy", &energy)])
+}
+
 /// The view's keys, shown for a few seconds once the link's message has gone (it stands where they
 /// do), and again for a while when the player takes control of the unit or lets it go: riding in
 /// one of their own that they may drive, the key that takes control among them; driving, the keys
@@ -2034,9 +2046,13 @@ fn controls(keys: &crate::keys::Bindings, pad: bool, controlling: bool, may_cont
             (true, true) => rows.push((t("DRIVE"), Some(t("LEFT STICK").into()))),
         }
         rows.push((t("AIM"), Some(if pad { t("RIGHT STICK") } else { t("MOUSE") }.into())));
-        rows.push(match (pad, alt.and(key("ride_alt_fire"))) {
+        // (A D-gun that charges: held.)
+        let charges = alt == Some(ta_sim::AltFire::Charge);
+        let second = key("ride_alt_fire").filter(|_| alt.is_some()).map(|second| if charges { tf("HOLD {key}", &[("key", &second)]) } else { second });
+        rows.push(match (pad, second) {
             (false, Some(second)) => (t("WEAPONS"), key("ride_fire").map(|first| format!("{first} / {second}"))),
             (false, None) => (if alt.is_some() { t("WEAPONS") } else { t("WEAPON") }, key("ride_fire")),
+            (true, _) if charges => (t("WEAPONS"), Some(t("RB / HOLD B").into())),
             (true, _) if alt.is_some() => (t("WEAPONS"), Some("RB / B".into())),
             (true, _) => (t("WEAPON"), Some("RB".into())),
         });
@@ -2169,11 +2185,13 @@ mod tests {
     /// taking control only where the player may, a pad's buttons for a pad.
     #[test]
     fn the_controls_card_lists_each_thing_to_do_with_its_key() {
-        use ta_sim::AltFire::Trigger;
+        use ta_sim::AltFire::{Charge, Trigger};
         let standard = crate::keys::Bindings::from_config(&ta_config::keys::Keys::default());
         let lines = |rows: Vec<(&str, String)>| rows.into_iter().map(|(what, key)| format!("{what}: {key}")).collect::<Vec<_>>();
         let card = |keys: &crate::keys::Bindings, pad, controlling, may, tank, alt| lines(controls(keys, pad, controlling, may, tank, alt));
         assert_eq!(card(&standard, false, true, true, false, Some(Trigger)), ["MOVE AROUND: W A S D", "AIM: MOUSE", "WEAPONS: LMB / RMB", "ZOOM: WHEEL", "EXTERNAL CAMERA: V", "NIGHT VISION: N", "RELEASE CONTROL: E", "EXIT VIEW: ESC"]);
+        assert!(card(&standard, false, true, true, false, Some(Charge)).contains(&"WEAPONS: LMB / HOLD RMB".to_string()));
+        assert!(card(&standard, true, true, true, false, Some(Charge)).contains(&"WEAPONS: RB / HOLD B".to_string()));
         assert!(card(&standard, false, true, true, false, None).contains(&"WEAPON: LMB".to_string()));
         assert_eq!(card(&standard, false, true, true, true, None)[..2], ["DRIVE: W S", "TURN: A D"]);
         assert_eq!(card(&standard, false, false, true, false, None), ["LOOK AROUND: MOUSE", "ZOOM: WHEEL", "EXTERNAL CAMERA: V", "NIGHT VISION: N", "TAKE CONTROL: E", "EXIT VIEW: ESC"]);

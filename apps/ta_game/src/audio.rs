@@ -394,6 +394,21 @@ impl GameAudio {
         }
     }
 
+    /// The D-gun of the unit the player drives asked for without the energy for it: the unit's own
+    /// refusal (`cant1`), heard whether or not units reply to their orders.
+    pub fn refused(&mut self, sim: &Sim, id: UnitId) {
+        if let Some(cat) = self.unit_category(sim, id).cloned() {
+            let pos = sim.unit(id).map(|u| u.pos.to_f32()).unwrap_or_default();
+            self.engine.play_unit_sound(&cat, SoundEvent::Cant, pos, 1.0);
+        }
+    }
+
+    /// The D-gun of the unit the player drives come ready (cooled down, with the energy for a shot):
+    /// TA's own short beep.
+    pub fn dgun_ready(&mut self) {
+        self.engine.play(units::READY_SOUND, PlayParams::ui(units::READY_VOLUME).merge(false));
+    }
+
     /// The chat line's music codes (TA's `+cdstart`, `+cdstop`...).
     pub fn music_request(&mut self, request: crate::chat::MusicRequest) {
         use crate::chat::MusicRequest as R;
@@ -1458,7 +1473,7 @@ number = 1
     /// A battle for the unit sounds' tests: a tank whose category gives its moves and death (a
     /// sound set), a builder, a radar at work, a commander of a side with an announcer, a gun of a
     /// loop, a burst gun of one sound a burst, a nuke, a commander arriving with a sound of its own
-    /// and one with a `unitcomplete` alone; the sounds in a sound add-on, their files in the bank.
+    /// and one with a `unitcomplete` alone, one with a D-gun; the sounds in a sound add-on, their files in the bank.
     /// The audio logs what it plays.
     fn sounding() -> (std::path::PathBuf, GameAudio, Sim) {
         use ta_sim::{Fx, FxVec3, PlayerSetup, UnitTypes};
@@ -1474,7 +1489,7 @@ number = 1
         vfs.mount_mod_dir(&dir, "sounds").unwrap();
         let vfs = Arc::new(vfs);
         let bank = Arc::new(SoundBank::from_vfs(vfs.clone()));
-        for name in ["go", "halt", "engine", "boom", "wreck", "yes", "there", "drill", "drilled", "hum", "unfold", "fold", "done", "help", "launch", "whirr", "spun", "fire", "bubble", "zap", "xplomed2", "xplosml2", "warp", "ready"] {
+        for name in ["go", "halt", "engine", "boom", "wreck", "yes", "there", "drill", "drilled", "hum", "unfold", "fold", "done", "help", "launch", "whirr", "spun", "fire", "bubble", "zap", "zip", "rumble", "storngy2", "xplomed2", "xplosml2", "warp", "ready"] {
             bank.insert(name, ta_audio::SoundData::new(1000, 1, vec![0.2; 3000]).unwrap());
         }
         let mut engine = AudioEngine::new_offline(AudioSettings::default(), bank, 1000);
@@ -1489,18 +1504,23 @@ number = 1
             "[UNITINFO] { UnitName=FARTANK; CanMove=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=2000; FootprintX=2; FootprintZ=2; SoundCategory=FARMOVER; }",
             "[UNITINFO] { UnitName=WARPER; Commander=1; CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2; SoundCategory=GATE; }",
             "[UNITINFO] { UnitName=PLAIN; Commander=1; CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2; SoundCategory=READY; }",
+            "[UNITINFO] { UnitName=DGUNNER; Commander=1; CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2; Weapon1=EMG; Weapon3=DGUN; }",
         ] {
             data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
         }
         data.weapons.push(ta_data::WeaponDef { name: "SPINNER".into(), sound_start: "fire".into(), sound_loop: "whirr".into(), sound_stop: "spun".into(), sound_start_water: "bubble".into(), reload_time: 0.1, ..Default::default() });
         data.weapons.push(ta_data::WeaponDef { name: "EMG".into(), sound_start: "fire".into(), sound_trigger: true, ..Default::default() });
         data.weapons.push(ta_data::WeaponDef { name: "NUKE".into(), stockpile: true, targetable: true, area_of_effect: 512.0, ..Default::default() });
+        data.weapons.push(ta_data::WeaponDef { name: "DGUN".into(), sound_start: "zip".into(), sound_hit: "rumble".into(), command_fire: true, no_explode: true, line_of_sight: true, turret: true, range: 240.0, velocity: 200.0, reload_time: 1.2, ..Default::default() });
         data.sides.push(ta_data::SideDef { name: "UEF".into(), ..Default::default() });
         let data = Arc::new(data);
         let mut types = UnitTypes::compile(&data, &|_| None);
         // (The radar's script plays its sound 0.)
         let script = ta_formats::cob::CobScript { sounds: vec!["zap".into()], ..Default::default() };
         types.types[1].script = Some(Arc::new(ta_sim::cob::CobProgram::new(script, &[])));
+        // (The D-gun's unit its weapons, which the bare data does not look up by name.)
+        types.types[7].weapons[0] = Some(1);
+        types.types[7].weapons[2] = Some(3);
         let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![0; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
         let player = PlayerSetup { side: "UEF".into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false };
         let sim = Sim::new(Arc::new(types), data, &map, &ta_data::MapInfo::default(), 0, &[player], 7);
@@ -1643,6 +1663,52 @@ number = 1
         assert_eq!(audio.units.playing(), [0; 4]);
         audio.shield_changed(&sim, radar, true);
         let _ = (Fx::ZERO, std::fs::remove_dir_all(dir));
+    }
+
+    /// The hum of a D-gun charging goes round without a seam: of a hum that swells and dies, as TA's,
+    /// its loop is as loud all through, and goes on from its end to its start in step.
+    #[test]
+    fn the_charging_hum_loops_without_a_seam() {
+        let rate = 8000;
+        let frames = rate as usize * 2;
+        let wave = |i: usize| (i as f32 / frames as f32 * std::f32::consts::PI).sin() * (i as f32 * 117.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5;
+        let looped = units::hum(&ta_audio::SoundData::new(rate, 1, (0..frames).map(wave).collect()).unwrap()).expect("a loop");
+        let s = looped.samples();
+        assert!(looped.duration() > 0.5, "{}", looped.duration());
+        let step = |a: f32, b: f32| (a - b).abs();
+        let most = s.windows(2).map(|w| step(w[0], w[1])).fold(0.0, f32::max);
+        assert!(step(s[s.len() - 1], s[0]) <= most * 1.05, "the seam is no step: {} of {most}", step(s[s.len() - 1], s[0]));
+        let loud: Vec<f32> = s.as_chunks::<800>().0.iter().map(|c| (c.iter().map(|v| v * v).sum::<f32>() / 800.0).sqrt()).collect();
+        let (low, high) = loud.iter().fold((f32::MAX, 0.0f32), |(l, h), &v| (l.min(v), h.max(v)));
+        assert!(low > high * 0.85, "{loud:?}");
+        assert!(units::hum(&ta_audio::SoundData::new(rate, 1, vec![0.0; frames]).unwrap()).is_none(), "nothing to hear");
+    }
+
+    /// A driven Commander's D-gun hums as it charges, once, and stops as it is let go; its ball is
+    /// heard blasting again and again as it tears along the ground. Given up, it hums and no more.
+    #[test]
+    fn a_d_gun_is_heard_charging_and_tearing_along_the_ground() {
+        use ta_sim::{AltTrigger, Command, DirectInput, FxVec3};
+        let (dir, mut audio, mut sim) = sounding();
+        let gunner = sim.spawn_unit(7, 0, FxVec3::from_ints(200, 0, 200), 0, true).unwrap();
+        let drive = |alt| Command::DirectControl { player: 0, unit: gunner, input: Some(DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: -2000, fire: false, alt, cooldown: false, eye: None }) };
+        step(&mut sim, &mut audio, 2, &[drive(AltTrigger::Off)]);
+        started(&mut audio);
+        step(&mut sim, &mut audio, 10, &[drive(AltTrigger::Held)]);
+        assert_eq!(started(&mut audio), ["__charge"], "once, from the charge's start");
+        step(&mut sim, &mut audio, 10, &[drive(AltTrigger::Off)]);
+        assert!(started(&mut audio).is_empty() && audio.units.charging().is_none(), "given up");
+        for _ in 0..5 {
+            step(&mut sim, &mut audio, 60, &[drive(AltTrigger::Held)]);
+        }
+        assert_eq!(started(&mut audio), ["__charge"]);
+        assert_eq!(audio.units.charging(), Some(gunner), "on for as long as it is held");
+        step(&mut sim, &mut audio, 60, &[drive(AltTrigger::Released)]);
+        let heard = started(&mut audio);
+        assert_eq!(heard[0], "zip", "{heard:?}");
+        assert!(heard.len() >= 5 && heard[1..].iter().all(|s| s == "rumble"), "{heard:?}");
+        assert!(audio.units.charging().is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Of many units on the move, the nearest alone are heard looping; none while the battle is

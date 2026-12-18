@@ -594,6 +594,8 @@ impl SettingsView {
         setting_row(ui, rows, "DRIVING", driving, "first person perspective drive driving control steer keys wasd mouse look tank hull", |ui| {
             widgets::segmented_fill(ui, &mut p.driving, &[(Driving::WhereYouLook, n("WHERE YOU LOOK")), (Driving::Tank, n("TANK CONTROLS"))]);
         });
+        toggle_row(ui, rows, "D-GUN REQUIRES CHARGE", "Driving a Commander, hold the right mouse button (B on a controller) to charge the D-gun and release to fire it. Off: it fires as you press.", "first person perspective commander dgun disintegrator alt fire right click hold release", &mut p.dgun_charge);
+        toggle_row(ui, rows, "D-GUN COOLDOWN", "Driving a Commander, the D-gun takes three seconds to load after each shot. Off: it loads in about a second, as when it is given an order.", "first person perspective commander dgun disintegrator alt fire right click reload", &mut p.dgun_cooldown);
         setting_row(ui, rows, "LOOK SENSITIVITY", "How fast the mouse turns the view when you ride in a unit", "first person perspective mouse look aim turn speed sensitivity", |ui| {
             widgets::value_slider(ui, Slider::new(&mut p.look_sensitivity, limits::LOOK_SENSITIVITY).step_by(0.05).custom_formatter(|v, _| format!("{v:.2}×")).custom_parser(times), value_box);
         });

@@ -5087,6 +5087,8 @@ impl State {
         p.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // (How the player drives and looks round, as the options have it now.)
         p.driving = self.settings.gameplay.driving;
+        p.dgun_charge = self.settings.gameplay.dgun_charge;
+        p.dgun_cooldown = self.settings.gameplay.dgun_cooldown;
         p.look_sensitivity = self.settings.gameplay.look_sensitivity;
         p.invert_look = self.settings.gameplay.invert_look;
         // (A pad in use: its buttons are the ones hinted.)
@@ -5104,6 +5106,12 @@ impl State {
         let still = crate::input::Input::default();
         let input = if self.benchmark.is_some() { &still } else { &self.input };
         p.update(&mut self.game, input, &mut self.camera, dt, now);
+        if p.take_refusal() {
+            self.audio.refused(&self.game.sim, p.unit);
+        }
+        if p.take_ready() {
+            self.audio.dgun_ready();
+        }
         self.renderer.set_cockpit_frame(p.cockpit_frame(&self.game, now));
         // A modelled cockpit's instruments, painted onto its glass before the frame is drawn.
         // (Not while nobody sees them: the cockpit is not drawn from behind the unit, through the

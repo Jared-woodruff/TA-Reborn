@@ -58,6 +58,12 @@ pub const fn inputs_before_alt(simulation_version: u32) -> bool {
     simulation_version < 141
 }
 
+/// Records made by a simulation before 142 lay out a driven unit's input without its cooldown
+/// (`ta_sim::DirectInput::cooldown`), version 49 as before.
+pub const fn inputs_before_cooldown(simulation_version: u32) -> bool {
+    simulation_version < 142
+}
+
 pub fn simulation_compatible(version: u32, metadata: Option<&RecordMetadata>) -> bool {
     match version {
         36..=40 => metadata.is_none() && version == crate::SIMULATION_VERSION,
