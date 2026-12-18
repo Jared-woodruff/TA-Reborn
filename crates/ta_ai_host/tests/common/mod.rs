@@ -190,12 +190,18 @@ pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// The kit's modules, built for WebAssembly and made components (as `ta-tools ai build` makes
-/// them), by crate name.
+/// The kit's modules (its workspace's), built for WebAssembly and made components as the game's
+/// tools make them.
 pub struct Modules {
-    pub misbehave: Vec<u8>,
-    pub starter: Vec<u8>,
-    pub simple: Vec<u8>,
+    dir: PathBuf,
+}
+
+impl Modules {
+    /// The module of the kit's crate `name`.
+    pub fn get(&self, name: &str) -> Vec<u8> {
+        let core = std::fs::read(self.dir.join(format!("{name}.wasm"))).unwrap_or_else(|e| panic!("{name}.wasm: {e}"));
+        wit_component::ComponentEncoder::default().module(&core).unwrap().validate(true).encode().unwrap()
+    }
 }
 
 /// The kit's modules, built once (into `target/ai-modules`); none when this computer cannot build
@@ -209,10 +215,7 @@ pub fn modules() -> Option<&'static Modules> {
             let target = workspace().join("target/ai-modules");
             let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
             let mut build = Command::new(cargo);
-            build
-                .current_dir(&sdk)
-                .args(["build", "--release", "--target", "wasm32-unknown-unknown", "-p", "misbehave", "-p", "starter", "-p", "simple", "--target-dir"])
-                .arg(&target);
+            build.current_dir(&sdk).args(["build", "--release", "--workspace", "--target", "wasm32-unknown-unknown", "--target-dir"]).arg(&target);
             // (The game's build settings are not the modules'.)
             for var in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"] {
                 build.env_remove(var);
@@ -227,11 +230,7 @@ pub fn modules() -> Option<&'static Modules> {
                 }
                 panic!("the kit's modules did not build:\n{err}");
             }
-            let component = |name: &str| {
-                let core = std::fs::read(target.join(format!("wasm32-unknown-unknown/release/{name}.wasm"))).unwrap();
-                wit_component::ComponentEncoder::default().module(&core).unwrap().validate(true).encode().unwrap()
-            };
-            Some(Modules { misbehave: component("misbehave"), starter: component("starter"), simple: component("simple") })
+            Some(Modules { dir: target.join("wasm32-unknown-unknown/release") })
         })
         .as_ref()
 }

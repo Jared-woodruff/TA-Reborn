@@ -1,0 +1,19 @@
+[package]
+name = "starter"
+description = "The starter kit: TA Reborn's own computer player, built as a module, to change as you like"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# The game's own computer player, and so the game's licence (the kit it builds on is MIT OR
+# Apache-2.0).
+license = "GPL-3.0-or-later"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ta-reborn-ai.workspace = true
+# The game's computer player, reading the battle through `ta_ai_api` alone (no simulation).
+ta_ai = { path = "../../crates/ta_ai", default-features = false }

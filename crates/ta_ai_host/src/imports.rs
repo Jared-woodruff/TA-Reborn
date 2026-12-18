@@ -1,0 +1,534 @@
+//! What a module may ask of the game (the contract's imports): its turn, the questions the game's
+//! own computer players ask, and its log, each answered as the game's own computer players' are,
+//! through the same window ([`Window`], [`SimQueries`]).
+//!
+//! Each call is charged against the call's allowance of the game's own work (the think's, the
+//! start's), in units of about a map cell looked at: [`CALL`] a call, more for what the answer
+//! takes (the cells a search may look at, before it looks; the answer's length). Past the
+//! allowance, the call stops the module ([`Trouble::OverWork`]); so does an id past the battle's
+//! lists ([`Trouble::NoSuch`]). Places and cells far off the map are taken nearer
+//! ([`MAX_CELL`]): no answer about the map changes, and no sum overflows.
+
+use std::fmt;
+
+use ta_ai::native::{SimQueries, Window};
+use ta_ai_api::{self as api, Fx, FxVec3, Queries, UnitId};
+use ta_sim::Sim;
+use wasmtime::StoreLimits;
+
+use crate::bindings::ta_reborn::computer_player::{battle, log as wlog, queries, types as wit};
+use crate::convert::{to_api, to_wit};
+
+/// A call's own cost.
+pub const CALL: u64 = 16;
+/// Cells are taken at most this far off (either way): a map is at most a few hundred cells across.
+pub const MAX_CELL: i32 = 1 << 13;
+/// Places likewise, in the simulation's fixed point (`MAX_CELL` cells of 16 pixels).
+const MAX_PLACE: i64 = (MAX_CELL as i64 * 16) << 16;
+/// A footprint is taken at most this many cells across.
+const MAX_FOOTPRINT: u32 = MAX_CELL as u32;
+/// What a turn's unit costs to send (its record and its orders: [`ORDER`] each).
+const UNIT: u64 = 64;
+const ORDER: u64 = 8;
+/// A way-blockers search: its two bounded searches (`ta_sim`'s `WAY_CELLS` and `REACH_CELLS`) and
+/// the look round its goal.
+const WAY_SEARCH: u64 = 20_000 + 10_000 + 17 * 17;
+/// The most log lines and bytes kept from a call (the rest counted).
+const LOG_LINES: usize = 64;
+const LOG_BYTES: usize = 16 << 10;
+/// The longest log line kept whole.
+const LOG_LINE: usize = 1024;
+
+/// Why the game stopped a module's call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Past the call's allowance of the game's work.
+    OverWork,
+    /// An id past the battle's lists.
+    NoSuch(String),
+}
+
+/// The error a call stopped by the game ends with.
+#[derive(Debug)]
+pub struct Stop(pub Trouble);
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Trouble::OverWork => write!(f, "past the allowance of the game's work"),
+            Trouble::NoSuch(what) => write!(f, "named {what}"),
+        }
+    }
+}
+
+impl std::error::Error for Stop {}
+
+/// The battle, while a call lasts.
+struct SimRef(*const Sim);
+
+// SAFETY: the pointer is set for a call by `Host::begin` from a borrow that outlives the call, and
+// cleared by `Host::end`; the module runs on the thread that called it.
+unsafe impl Send for SimRef {}
+unsafe impl Sync for SimRef {}
+
+/// The module's side of the game: what it was told, what it may still ask.
+pub struct Host {
+    sim: SimRef,
+    player: u8,
+    window: Window,
+    /// The features as the module was last told them (by `turn`).
+    sent: Vec<api::Feature>,
+    work: i64,
+    trouble: Option<Trouble>,
+    log: Vec<(wlog::Level, String)>,
+    log_bytes: usize,
+    log_dropped: usize,
+    pub(crate) limits: StoreLimits,
+}
+
+impl Host {
+    pub(crate) fn new(player: u8, limits: StoreLimits) -> Host {
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), work: 0, trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, limits }
+    }
+
+    /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
+    /// allowance of the game's work.
+    pub(crate) fn begin(&mut self, sim: &Sim, work: i64) {
+        self.sim = SimRef(sim);
+        self.window.take(sim, Some(self.player));
+        self.work = work;
+        self.trouble = None;
+    }
+
+    /// After a call: the battle let go, the log written, and why the game stopped the call, if it
+    /// did.
+    pub(crate) fn end(&mut self) -> Option<Trouble> {
+        self.sim = SimRef(std::ptr::null());
+        for (level, line) in self.log.drain(..) {
+            let level = match level {
+                wlog::Level::Error => log::Level::Error,
+                wlog::Level::Warn => log::Level::Warn,
+                wlog::Level::Info => log::Level::Info,
+                wlog::Level::Debug => log::Level::Debug,
+                wlog::Level::Trace => log::Level::Trace,
+            };
+            log::log!(target: "ta_ai_module", level, "player {}: {line}", self.player);
+        }
+        if self.log_dropped > 0 {
+            log::info!(target: "ta_ai_module", "player {}: ({} more lines)", self.player, self.log_dropped);
+        }
+        self.log_bytes = 0;
+        self.log_dropped = 0;
+        self.trouble.take()
+    }
+
+    pub(crate) fn work_left(&self) -> i64 {
+        self.work
+    }
+
+    /// The battle the call is about.
+    fn sim<'a>(&self) -> &'a Sim {
+        assert!(!self.sim.0.is_null(), "a module called the game outside its turn");
+        // SAFETY: set by `begin` from a borrow that outlives the call (see `SimRef`).
+        unsafe { &*self.sim.0 }
+    }
+
+    fn queries<'a>(&self) -> SimQueries<'a> {
+        SimQueries { sim: self.sim(), eyes: Some(self.player) }
+    }
+
+    fn stop(&mut self, trouble: Trouble) -> wasmtime::Error {
+        self.trouble = Some(trouble.clone());
+        wasmtime::Error::new(Stop(trouble))
+    }
+
+    /// Takes `units` of the game's work from the allowance, or stops the call.
+    fn charge(&mut self, units: u64) -> wasmtime::Result<()> {
+        self.work = self.work.saturating_sub(i64::try_from(units).unwrap_or(i64::MAX));
+        if self.work < 0 {
+            return Err(self.stop(Trouble::OverWork));
+        }
+        Ok(())
+    }
+
+    fn unit_type(&mut self, id: u32) -> wasmtime::Result<usize> {
+        let n = self.sim().types.types.len();
+        if (id as usize) < n { Ok(id as usize) } else { Err(self.stop(Trouble::NoSuch(format!("unit type {id} (the battle has {n})")))) }
+    }
+
+    fn weapon_type(&mut self, id: u32) -> wasmtime::Result<usize> {
+        let n = self.sim().weapon_types.types.len();
+        if (id as usize) < n { Ok(id as usize) } else { Err(self.stop(Trouble::NoSuch(format!("weapon type {id} (the battle has {n})")))) }
+    }
+
+    fn feature_def(&mut self, id: u32) -> wasmtime::Result<usize> {
+        let n = self.sim().data.features.len();
+        if (id as usize) < n { Ok(id as usize) } else { Err(self.stop(Trouble::NoSuch(format!("feature definition {id} (the battle has {n})")))) }
+    }
+
+    fn weapon_slot(&mut self, slot: u32) -> wasmtime::Result<usize> {
+        if (slot as usize) < api::MAX_WEAPONS { Ok(slot as usize) } else { Err(self.stop(Trouble::NoSuch(format!("weapon slot {slot} (a unit has {})", api::MAX_WEAPONS)))) }
+    }
+
+    /// The farthest a search from `c` need look to cover the whole map (ring by ring).
+    fn reach(&self, c: (i32, i32)) -> i32 {
+        let w = &self.sim().world;
+        let (w, h) = (w.width as i32, w.height as i32);
+        c.0.abs().max((c.0 - (w - 1)).abs()).max(c.1.abs()).max((c.1 - (h - 1)).abs())
+    }
+
+    /// A ring search's radius from `c`, no further than the whole map, and charged: every cell it
+    /// may look at.
+    fn search(&mut self, c: (i32, i32), radius: i32) -> wasmtime::Result<i32> {
+        if radius < 0 {
+            self.charge(CALL)?;
+            return Ok(radius);
+        }
+        let r = radius.min(self.reach(c));
+        let side = 2 * r as u64 + 1;
+        self.charge(CALL + side * side)?;
+        Ok(r)
+    }
+
+    /// A unit type's footprint area.
+    fn type_area(&self, type_id: usize) -> u64 {
+        let fp = self.sim().types.get(type_id).footprint;
+        (fp.0 as u64 + 1) * (fp.1 as u64 + 1)
+    }
+}
+
+fn cell(c: (i32, i32)) -> (i32, i32) {
+    (c.0.clamp(-MAX_CELL, MAX_CELL), c.1.clamp(-MAX_CELL, MAX_CELL))
+}
+
+fn coord(v: i64) -> Fx {
+    Fx(v.clamp(-MAX_PLACE, MAX_PLACE))
+}
+
+fn place(v: wit::Vec3) -> FxVec3 {
+    FxVec3::new(coord(v.x), coord(v.y), coord(v.z))
+}
+
+fn footprint(fp: (u32, u32)) -> (u32, u32) {
+    (fp.0.min(MAX_FOOTPRINT), fp.1.min(MAX_FOOTPRINT))
+}
+
+fn area(fp: (u32, u32)) -> u64 {
+    (fp.0 as u64 + 1) * (fp.1 as u64 + 1)
+}
+
+fn spec(s: wit::MoveSpec) -> api::MoveSpec {
+    let mut s = to_api::move_spec(s);
+    s.footprint = footprint(s.footprint);
+    s
+}
+
+fn unit(id: wit::UnitId) -> UnitId {
+    to_api::unit_id(id)
+}
+
+impl wit::Host for Host {}
+
+impl battle::Host for Host {
+    fn catalogue(&mut self) -> wasmtime::Result<wit::Catalogue> {
+        let c = self.window.catalogue().clone();
+        self.charge(CALL + 256 * c.types.types.len() as u64 + 64 * c.weapon_types.types.len() as u64 + 32 * c.data.features.len() as u64)?;
+        Ok(to_wit::catalogue(&c))
+    }
+
+    fn turn(&mut self) -> wasmtime::Result<wit::Turn> {
+        let sim = self.sim();
+        let cost = {
+            let s = self.window.snapshot();
+            let orders: u64 = s.units.iter().flatten().map(|u| u.orders.len() as u64).sum();
+            let lists = (s.players.len() + s.contacts.len() + s.signals.len() + s.launches.len() + sim.start_spots.len() + sim.priority_targets().len()) as u64;
+            CALL + UNIT * s.units.len() as u64 + ORDER * orders + 16 * lists + sim.features.len() as u64 / 4
+        };
+        self.charge(cost)?;
+        // The features changed since the module was last told (all of them, the first time).
+        let mut changed = Vec::new();
+        for (i, f) in sim.features.iter().enumerate() {
+            match self.sent.get_mut(i) {
+                Some(was) if was == f => {}
+                Some(was) => {
+                    *was = f.clone();
+                    changed.push((i as u32, to_wit::feature(f)));
+                }
+                None => {
+                    self.sent.push(f.clone());
+                    changed.push((i as u32, to_wit::feature(f)));
+                }
+            }
+        }
+        self.sent.truncate(sim.features.len());
+        self.charge(32 * changed.len() as u64)?;
+        Ok(to_wit::turn(self.window.snapshot(), &sim.start_spots, sim.priority_targets(), sim.features.len(), changed))
+    }
+}
+
+impl wlog::Host for Host {
+    fn log(&mut self, level: wlog::Level, message: String) -> wasmtime::Result<()> {
+        self.charge(CALL + message.len() as u64)?;
+        if self.log.len() < LOG_LINES && self.log_bytes + message.len().min(LOG_LINE) <= LOG_BYTES {
+            let mut line = message;
+            if line.len() > LOG_LINE {
+                let mut end = LOG_LINE;
+                while !line.is_char_boundary(end) {
+                    end -= 1;
+                }
+                line.truncate(end);
+                line.push('…');
+            }
+            self.log_bytes += line.len();
+            self.log.push((level, line));
+        } else {
+            self.log_dropped += 1;
+        }
+        Ok(())
+    }
+}
+
+impl queries::Host for Host {
+    fn component(&mut self, s: wit::MoveSpec, anchor: (i32, i32)) -> wasmtime::Result<u32> {
+        self.charge(CALL)?;
+        Ok(self.queries().component(&spec(s), cell(anchor)))
+    }
+
+    fn passable(&mut self, s: wit::MoveSpec, anchor: (i32, i32), ignore: Option<u32>) -> wasmtime::Result<bool> {
+        let s = spec(s);
+        self.charge(CALL + area(s.footprint))?;
+        Ok(self.queries().passable(&s, cell(anchor), ignore))
+    }
+
+    fn region_within(&mut self, s: wit::MoveSpec, region: u32, anchor: (i32, i32), slack: i32) -> wasmtime::Result<bool> {
+        let anchor = cell(anchor);
+        let slack = self.search(anchor, slack)?;
+        Ok(self.queries().region_within(&spec(s), region, anchor, slack))
+    }
+
+    fn nearest_in_component(&mut self, s: wit::MoveSpec, region: u32, goal: (i32, i32), max_radius: i32) -> wasmtime::Result<Option<(i32, i32)>> {
+        let goal = cell(goal);
+        let r = self.search(goal, max_radius)?;
+        Ok(self.queries().nearest_in_component(&spec(s), region, goal, r))
+    }
+
+    fn occupant(&mut self, cx: i32, cz: i32) -> wasmtime::Result<wit::Occupant> {
+        self.charge(CALL)?;
+        let (cx, cz) = cell((cx, cz));
+        Ok(to_wit::occupant(self.queries().occupant(cx, cz)))
+    }
+
+    fn building_at(&mut self, cx: i32, cz: i32) -> wasmtime::Result<Option<u32>> {
+        self.charge(CALL)?;
+        let (cx, cz) = cell((cx, cz));
+        Ok(self.queries().building_at(cx, cz))
+    }
+
+    fn metal_under(&mut self, origin: (i32, i32), fp: (u32, u32)) -> wasmtime::Result<i64> {
+        let fp = footprint(fp);
+        self.charge(CALL + area(fp))?;
+        Ok(self.queries().metal_under(cell(origin), fp))
+    }
+
+    fn ore_under(&mut self, origin: (i32, i32), fp: (u32, u32)) -> wasmtime::Result<bool> {
+        let fp = footprint(fp);
+        self.charge(CALL + area(fp))?;
+        Ok(self.queries().ore_under(cell(origin), fp))
+    }
+
+    fn height_at(&mut self, x: i64, z: i64) -> wasmtime::Result<i64> {
+        self.charge(CALL)?;
+        Ok(self.queries().height_at(coord(x), coord(z)).0)
+    }
+
+    fn depth_at(&mut self, x: i64, z: i64) -> wasmtime::Result<i64> {
+        self.charge(CALL)?;
+        Ok(self.queries().depth_at(coord(x), coord(z)).0)
+    }
+
+    fn anchor_to_pos(&mut self, anchor: (i32, i32), fp: (u32, u32)) -> wasmtime::Result<wit::Vec3> {
+        let fp = footprint(fp);
+        self.charge(CALL + area(fp))?;
+        Ok(to_wit::vec3(self.queries().anchor_to_pos(cell(anchor), fp)))
+    }
+
+    fn way_blockers(&mut self, s: wit::MoveSpec, from: wit::Vec3, to: wit::Vec3) -> wasmtime::Result<Vec<u32>> {
+        self.charge(CALL + WAY_SEARCH)?;
+        let found = self.queries().way_blockers(&spec(s), place(from), place(to));
+        self.charge(found.len() as u64)?;
+        Ok(to_wit::ids(&found))
+    }
+
+    fn is_enemy(&mut self, a: u8, b: u8) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().is_enemy(a, b))
+    }
+
+    fn allied(&mut self, a: u8, b: u8) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().allied(a, b))
+    }
+
+    fn vision_slot(&mut self, player: u8) -> wasmtime::Result<u8> {
+        self.charge(CALL)?;
+        Ok(self.queries().vision_slot(player))
+    }
+
+    fn flags_at(&mut self, slot: u8, pos: wit::Vec3) -> wasmtime::Result<u8> {
+        self.charge(CALL)?;
+        Ok(self.queries().flags_at(slot, place(pos)))
+    }
+
+    fn seen_by(&mut self, u: wit::UnitId, player: u8) -> wasmtime::Result<wit::Seen> {
+        self.charge(CALL)?;
+        Ok(to_wit::seen(self.queries().seen_by(unit(u), player)))
+    }
+
+    fn in_sight(&mut self, player: u8, pos: wit::Vec3) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().in_sight(player, place(pos)))
+    }
+
+    fn explored(&mut self, player: u8, pos: wit::Vec3) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().explored(player, place(pos)))
+    }
+
+    fn enemy_centre(&mut self, player: u8, buildings: bool) -> wasmtime::Result<Option<wit::Vec3>> {
+        self.charge(CALL + self.sim().unit_slots().len() as u64)?;
+        Ok(self.queries().enemy_centre(player, buildings).map(to_wit::vec3))
+    }
+
+    fn is_allowed(&mut self, type_id: u32) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        let t = self.unit_type(type_id)?;
+        Ok(self.queries().is_allowed(t))
+    }
+
+    fn ai_ignores(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().ai_ignores(unit(u)))
+    }
+
+    fn runs_mission_script(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().runs_mission_script(unit(u)))
+    }
+
+    fn is_priority_target(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().is_priority_target(unit(u)))
+    }
+
+    fn build_priority(&mut self, player: u8) -> wasmtime::Result<Vec<u32>> {
+        let found = self.queries().build_priority(player);
+        self.charge(CALL + found.len() as u64)?;
+        Ok(to_wit::ids(&found))
+    }
+
+    fn categories(&mut self, list: String) -> wasmtime::Result<wit::CategorySet> {
+        self.charge(CALL + list.len() as u64)?;
+        Ok(to_wit::category_set(self.queries().categories(&list)))
+    }
+
+    fn can_place(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<bool> {
+        let t = self.unit_type(type_id)?;
+        self.charge(CALL + self.type_area(t))?;
+        Ok(self.queries().can_place(t, place(pos)))
+    }
+
+    fn snap_to_grid(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<wit::Vec3> {
+        let t = self.unit_type(type_id)?;
+        self.charge(CALL)?;
+        Ok(to_wit::vec3(self.queries().snap_to_grid(t, place(pos))))
+    }
+
+    fn placement_error_without(&mut self, type_id: u32, pos: wit::Vec3, gone: wit::UnitId) -> wasmtime::Result<Option<wit::PlacementError>> {
+        let t = self.unit_type(type_id)?;
+        self.charge(CALL + self.type_area(t))?;
+        Ok(self.queries().placement_error_without(t, place(pos), unit(gone)).map(to_wit::placement_error))
+    }
+
+    fn reclaim_value(&mut self, def: u32) -> wasmtime::Result<(i64, i64)> {
+        self.charge(CALL)?;
+        let d = self.feature_def(def)?;
+        let (metal, energy) = self.queries().reclaim_value(d);
+        Ok((metal.0, energy.0))
+    }
+
+    fn next_upgrade(&mut self, u: wit::UnitId) -> wasmtime::Result<Option<u32>> {
+        self.charge(CALL + 64)?;
+        Ok(self.queries().next_upgrade(unit(u)).map(|t| t as u32))
+    }
+
+    fn self_work_progress(&mut self, u: wit::UnitId) -> wasmtime::Result<Option<(wit::SelfJob, i64)>> {
+        self.charge(CALL)?;
+        Ok(self.queries().self_work_progress(unit(u)).map(|(job, done)| (to_wit::self_job(job), done.0)))
+    }
+
+    fn room_to_become(&mut self, u: wit::UnitId, to: u32) -> wasmtime::Result<bool> {
+        let t = self.unit_type(to)?;
+        self.charge(CALL + self.type_area(t))?;
+        Ok(self.queries().room_to_become(unit(u), t))
+    }
+
+    fn enhancement_fit(&mut self, u: wit::UnitId, index: u16) -> wasmtime::Result<wit::EnhancementFit> {
+        self.charge(CALL)?;
+        Ok(to_wit::enhancement_fit(self.queries().enhancement_fit(unit(u), index)))
+    }
+
+    fn adjacency_bonus(&mut self, giver: u32, receiver: wit::UnitId) -> wasmtime::Result<(Vec<i64>, u8)> {
+        let g = self.unit_type(giver)?;
+        self.charge(CALL + 4 * self.type_area(g))?;
+        let (change, bits) = self.queries().adjacency_bonus(g, unit(receiver));
+        Ok((to_wit::fxs(&change), bits))
+    }
+
+    fn can_toggle(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().can_toggle(unit(u)))
+    }
+
+    fn unit_flows(&mut self, u: wit::UnitId) -> wasmtime::Result<wit::UnitFlows> {
+        self.charge(CALL)?;
+        Ok(to_wit::unit_flows(self.queries().unit_flows(unit(u))))
+    }
+
+    fn stands_still(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().stands_still(unit(u)))
+    }
+
+    fn being_taken_apart(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().being_taken_apart(unit(u)))
+    }
+
+    fn submerged(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().submerged(unit(u)))
+    }
+
+    fn submerged_at(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<bool> {
+        let t = self.unit_type(type_id)?;
+        self.charge(CALL)?;
+        Ok(self.queries().submerged_at(t, place(pos)))
+    }
+
+    fn in_water(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        Ok(self.queries().in_water(unit(u)))
+    }
+
+    fn in_water_at(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<bool> {
+        let t = self.unit_type(type_id)?;
+        self.charge(CALL)?;
+        Ok(self.queries().in_water_at(t, place(pos)))
+    }
+
+    fn keeps_to_own_targets(&mut self, type_id: u32, slot: u32, weapon: u32, target_type: u32, owner: u8) -> wasmtime::Result<bool> {
+        self.charge(CALL)?;
+        let (t, s, w, target) = (self.unit_type(type_id)?, self.weapon_slot(slot)?, self.weapon_type(weapon)?, self.unit_type(target_type)?);
+        Ok(self.queries().keeps_to_own_targets(t, s, w, target, owner))
+    }
+}

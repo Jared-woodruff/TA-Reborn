@@ -1,0 +1,134 @@
+//! A small, complete computer player for TA Reborn, to read before writing one's own.
+//!
+//! Its Commander and constructors put up extractors on the deposits nearest home, power when
+//! energy runs short, and a factory; the factory turns out a constructor or two, then armed units;
+//! once enough stand ready, they fight their way to the farthest start spot, and the next wave
+//! gathers. Every order goes through the battle's own rules: the simulation refuses what a unit
+//! cannot do, so a computer player need not be sure, only sensible.
+//!
+//! Options: `wave` (armed units in a wave, 8 if not chosen).
+
+use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Locomotion, Options, Order, Unit, UnitId, UnitType, log};
+
+struct Simple {
+    player: u8,
+    home: FxVec3,
+    /// Deposits by distance from home.
+    deposits: Vec<FxVec3>,
+    wave: usize,
+    waves: u32,
+}
+
+/// What a unit type is good for, as this computer player sees it.
+fn extractor(t: &UnitType) -> bool {
+    t.extracts_metal > Fx::ZERO && t.locomotion == Locomotion::Static
+}
+
+fn power(t: &UnitType) -> bool {
+    (t.energy_make > Fx::ZERO || t.wind_generator > Fx::ZERO) && t.locomotion == Locomotion::Static && t.weapons.iter().all(Option::is_none)
+}
+
+fn factory(t: &UnitType) -> bool {
+    t.locomotion == Locomotion::Static && t.is_factory
+}
+
+fn constructor(t: &UnitType) -> bool {
+    t.locomotion != Locomotion::Static && t.is_builder && !t.ai_build_options.is_empty()
+}
+
+fn armed(t: &UnitType) -> bool {
+    matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover) && t.weapons.iter().any(Option::is_some) && !t.is_builder
+}
+
+impl ComputerPlayer for Simple {
+    fn new(player: u8, options: &Options, battle: &Battle) -> Result<Self, String> {
+        let wave = options.get("wave").map_or(Ok(8), str::parse).map_err(|e| format!("wave: {e}"))?;
+        let home = battle.units().find(|u| u.owner == player && battle.unit_type(u).def.is_commander).map_or(battle.players[player as usize].start, |u| u.pos);
+        let mut deposits: Vec<FxVec3> = battle.features.iter().filter(|f| f.alive && battle.data.features[f.def].is_metal_deposit()).map(|f| f.pos).collect();
+        deposits.sort_by_key(|p| ((*p - home).xz().length_sq_raw(), p.x.0, p.z.0));
+        log::info!("simple: player {player}, {} deposits known", deposits.len());
+        Ok(Simple { player, home, deposits, wave, waves: 0 })
+    }
+
+    fn think(&mut self, battle: &Battle) -> Vec<Command> {
+        let me = self.player;
+        let mut out = Vec::new();
+        let mine: Vec<&Unit> = battle.units().filter(|u| u.owner == me && !u.dead).collect();
+        let economy = &battle.players[me as usize].economy;
+        let short_of_energy = economy.energy < economy.energy_capacity / 4 || economy.energy_income < economy.energy_expense;
+        let has_factory = mine.iter().any(|u| factory(battle.unit_type(u)));
+
+        // Builders with nothing to do: power, a deposit, a factory, else power again.
+        for u in mine.iter().filter(|u| u.is_complete() && u.orders.is_empty()) {
+            let t = battle.unit_type(u);
+            if !(t.def.is_commander || constructor(t)) {
+                continue;
+            }
+            let pick = |want: fn(&UnitType) -> bool| t.ai_build_options.iter().copied().find(|&o| want(battle.types.get(o)));
+            let job = if short_of_energy {
+                pick(power).and_then(|o| self.site(battle, o, u.pos).map(|at| (o, at)))
+            } else {
+                pick(extractor).and_then(|o| self.deposit_for(battle, o).map(|at| (o, at)))
+            };
+            let job = job
+                .or_else(|| (!has_factory).then(|| pick(factory)).flatten().and_then(|o| self.site(battle, o, self.home).map(|at| (o, at))))
+                .or_else(|| pick(power).and_then(|o| self.site(battle, o, u.pos).map(|at| (o, at))));
+            if let Some((type_id, pos)) = job {
+                out.push(Command::Order { player: me, units: vec![u.id], order: Order::Build { type_id, pos }, queue: false });
+            }
+        }
+
+        // Factories with nothing queued: a constructor or two first, then the army.
+        let constructors = mine.iter().filter(|u| constructor(battle.unit_type(u))).count();
+        for f in mine.iter().filter(|u| u.is_complete() && factory(battle.unit_type(u)) && u.factory_queue.is_empty()) {
+            let options = &battle.unit_type(f).ai_build_options;
+            let want = if constructors < 2 { options.iter().copied().find(|&o| constructor(battle.types.get(o))) } else { None };
+            let want = want.or_else(|| options.iter().copied().filter(|&o| armed(battle.types.get(o))).max_by_key(|&o| (battle.types.get(o).cost_metal, o)));
+            if let Some(type_id) = want {
+                out.push(Command::Produce { player: me, factory: f.id, type_id, count: 1 });
+            }
+        }
+
+        // A wave once enough stand idle: to the start spot farthest from home.
+        let idle: Vec<UnitId> = mine.iter().filter(|u| u.is_complete() && u.orders.is_empty() && armed(battle.unit_type(u))).map(|u| u.id).collect();
+        if idle.len() >= self.wave
+            && let Some(&target) = battle.start_spots.iter().max_by_key(|p| ((**p - self.home).xz().length_sq_raw(), p.x.0, p.z.0))
+        {
+            self.waves += 1;
+            log::info!("simple: wave {} of {} units", self.waves, idle.len());
+            out.push(Command::Order { player: me, units: idle, order: Order::Fight(target), queue: false });
+        }
+        out
+    }
+}
+
+impl Simple {
+    /// The nearest deposit home that a building of `type_id` fits on now.
+    fn deposit_for(&self, battle: &Battle, type_id: usize) -> Option<FxVec3> {
+        self.deposits.iter().take(12).map(|&d| battle.snap_to_grid(type_id, d)).find(|&at| battle.can_place(type_id, at))
+    }
+
+    /// A place near `near` where a building of `type_id` fits, looked for on rings round it.
+    fn site(&self, battle: &Battle, type_id: usize, near: FxVec3) -> Option<FxVec3> {
+        let step = 48;
+        for ring in 1..6i64 {
+            for k in 0..8 * ring {
+                let side = k / (2 * ring);
+                let along = k % (2 * ring) - ring;
+                let (dx, dz) = match side {
+                    0 => (along, -ring),
+                    1 => (ring, along),
+                    2 => (-along, ring),
+                    _ => (-ring, -along),
+                };
+                let at = battle.snap_to_grid(type_id, near + FxVec3::from_ints(dx * step, 0, dz * step));
+                if battle.can_place(type_id, at) && self.deposits.iter().all(|d| !d.within_xz(at, Fx::from_int(40))) {
+                    return Some(at);
+                }
+            }
+        }
+        None
+    }
+}
+
+ta_reborn_ai::export_computer_player!(Simple);

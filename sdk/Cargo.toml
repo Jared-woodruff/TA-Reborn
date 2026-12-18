@@ -3,7 +3,7 @@
 # from the game's.
 [workspace]
 resolver = "3"
-members = ["ta-reborn-ai"]
+members = ["ta-reborn-ai", "examples/simple", "starter", "tests/misbehave"]
 
 [workspace.package]
 version = "1.0.0"

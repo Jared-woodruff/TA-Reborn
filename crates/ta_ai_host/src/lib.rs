@@ -4,8 +4,30 @@
 //!
 //! A module reads the battle as its side sees it, through the same window as the game's own
 //! computer players (`ta_ai::native::Window`, `SimQueries`): the catalogue once, a turn on each of
-//! its turns, and the questions it asks, answered by the simulation. Its commands come back as the
-//! game's own computer players' do.
+//! its turns (the players' turns as `SkirmishAi::turn` spreads them), and the questions it asks,
+//! answered by the simulation. Its commands come back as the game's own computer players' do.
+//!
+//! Every computer in a battle runs every module and must decide the same, so nothing the module
+//! does may depend on the computer: no clock, no files, no randomness but the battle's, floats
+//! with NaNs made canonical and no relaxed SIMD, and every limit counted in work done rather than
+//! time taken. A think is given fuel (WebAssembly instructions) and an allowance of the game's own
+//! work (the queries it asks, counted in [`imports`]'s units), the module's memory is held to
+//! [`MAX_MEMORY`], and its orders are checked: any of these broken, and on every computer at the
+//! same tick, the module is stopped for good and the game's own computer player takes its place
+//! ([`Computer`]).
+
+pub mod imports;
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use ta_ai::native::to_sim;
+use ta_ai::{Difficulty, SkirmishAi};
+use ta_ai_api as api;
+use ta_sim::Sim;
+use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::{Store, StoreLimits, StoreLimitsBuilder};
+
+use imports::{Host, Stop, Trouble};
 
 /// The contract's types and the module's imports and exports, as wasmtime gives them.
 pub mod bindings {
@@ -22,4 +44,315 @@ pub mod convert {
     use crate::bindings::ta_reborn::computer_player::types as wit;
     use ta_ai_api as api;
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sdk/ta-reborn-ai/src/convert.rs"));
+}
+
+use bindings::ta_reborn::computer_player::types as wit;
+
+/// The most memory a module may have (its linear memory, all told).
+pub const MAX_MEMORY: usize = 512 << 20;
+
+/// The fuel (WebAssembly instructions, about) a module's start may burn: its look at the map.
+pub const INIT_FUEL: u64 = 20_000_000_000;
+/// The fuel a think may burn.
+pub const THINK_FUEL: u64 = 5_000_000_000;
+/// The game's own work a module's start may ask for ([`imports`]'s units: about a cell looked at).
+pub const INIT_WORK: i64 = 400_000_000;
+/// The game's own work a think may ask for.
+pub const THINK_WORK: i64 = 100_000_000;
+/// The most commands a think may give.
+pub const MAX_COMMANDS: usize = 4096;
+/// The most units a think's commands may name, all told.
+pub const MAX_COMMAND_UNITS: usize = 65_536;
+
+/// How a module is run: compiled to the computer's own code (Cranelift), or interpreted (Pulley,
+/// slower, for computers Cranelift cannot compile for and to try a module as such a computer
+/// would run it). The two decide the same, fuel for fuel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Cranelift,
+    Pulley,
+}
+
+/// Why a module stopped (or never started).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// It is no component of the contract (or not one this computer can run).
+    Load(String),
+    /// Its start failed: refused (its own error), or stopped as a think is.
+    Start(String),
+    /// It ran past its fuel.
+    OutOfFuel,
+    /// It asked the game for more work than a think may.
+    OverWork,
+    /// It wanted more memory than a module may have.
+    OverMemory,
+    /// It named a unit type, weapon type, feature or weapon slot the battle has not.
+    NoSuch(String),
+    /// It gave orders for another player, or more of them than a think may.
+    BadOrders(String),
+    /// It stopped itself (a panic) or broke the WebAssembly rules (a trap).
+    Trap(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Load(e) => write!(f, "could not be loaded: {e}"),
+            Failure::Start(e) => write!(f, "could not start: {e}"),
+            Failure::OutOfFuel => write!(f, "thought for too long"),
+            Failure::OverWork => write!(f, "asked the game for too much"),
+            Failure::OverMemory => write!(f, "wanted too much memory"),
+            Failure::NoSuch(e) => write!(f, "named {e}"),
+            Failure::BadOrders(e) => write!(f, "gave orders it may not: {e}"),
+            Failure::Trap(e) => write!(f, "stopped: {e}"),
+        }
+    }
+}
+
+/// The modules' engine: how they are compiled and run, and those compiled so far (by their bytes).
+pub struct Engine {
+    engine: wasmtime::Engine,
+    linker: Linker<Host>,
+    backend: Backend,
+    compiled: Mutex<Vec<(Arc<[u8]>, Component)>>,
+}
+
+impl Engine {
+    /// An engine for `backend`, set to decide the same on every computer.
+    pub fn new(backend: Backend) -> Result<Engine, String> {
+        let mut config = wasmtime::Config::new();
+        config.consume_fuel(true);
+        // (A NaN's bits are the one thing a float may leave to the processor.)
+        config.cranelift_nan_canonicalization(true);
+        config.wasm_relaxed_simd(false);
+        config.wasm_memory64(false);
+        config.wasm_component_model(true);
+        // (The guest's own stack lives in its memory; this is the computer's, as WebAssembly
+        // calls nest: room for deep searches, below what a thread running a battle has.)
+        config.max_wasm_stack(2 << 20);
+        if backend == Backend::Pulley {
+            config.target(if cfg!(target_pointer_width = "64") { "pulley64" } else { "pulley32" }).map_err(|e| e.to_string())?;
+        }
+        let engine = wasmtime::Engine::new(&config).map_err(|e| e.to_string())?;
+        let mut linker = Linker::new(&engine);
+        bindings::Player::add_to_linker::<Host, HasSelf<Host>>(&mut linker, |h| h).map_err(|e| e.to_string())?;
+        Ok(Engine { engine, linker, backend, compiled: Mutex::new(Vec::new()) })
+    }
+
+    /// The engine the game runs modules with: Cranelift, or Pulley with `TA_AI_PULLEY=1`.
+    pub fn shared() -> &'static Engine {
+        static SHARED: OnceLock<Engine> = OnceLock::new();
+        SHARED.get_or_init(|| {
+            let backend = if std::env::var("TA_AI_PULLEY").is_ok_and(|v| v == "1") { Backend::Pulley } else { Backend::Cranelift };
+            Engine::new(backend).or_else(|e| {
+                log::warn!("computer players made as mods: {backend:?} unavailable ({e}), interpreting them");
+                Engine::new(Backend::Pulley)
+            })
+            .expect("an engine for computer players made as mods")
+        })
+    }
+
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    /// The component in `bytes`, compiled (once for the same bytes).
+    pub fn load(&self, bytes: &[u8]) -> Result<Component, Failure> {
+        let mut compiled = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, c)) = compiled.iter().find(|(b, _)| **b == *bytes) {
+            return Ok(c.clone());
+        }
+        let component = Component::new(&self.engine, bytes).map_err(|e| Failure::Load(format!("{e:#}")))?;
+        compiled.push((Arc::from(bytes), component.clone()));
+        Ok(component)
+    }
+}
+
+/// A computer player made as a mod, in its sandbox.
+pub struct ModuleAi {
+    player: u8,
+    store: Store<Host>,
+    exports: bindings::Player,
+    failed: Option<Failure>,
+}
+
+impl ModuleAi {
+    /// Starts the module in `bytes` as player `player`'s computer player, with its options, for the
+    /// battle as it stands (as `SkirmishAi::with_persona` starts the game's own).
+    pub fn new(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], sim: &Sim) -> Result<ModuleAi, Failure> {
+        let component = engine.load(bytes)?;
+        let limits: StoreLimits = StoreLimitsBuilder::new().memory_size(MAX_MEMORY).memories(4).tables(16).table_elements(1 << 20).instances(16).trap_on_grow_failure(true).build();
+        let mut store = Store::new(&engine.engine, Host::new(player, limits));
+        store.limiter(|h| &mut h.limits);
+        store.data_mut().begin(sim, INIT_WORK);
+        store.set_fuel(INIT_FUEL).map_err(|e| Failure::Load(e.to_string()))?;
+        let exports = match bindings::Player::instantiate(&mut store, &component, &engine.linker) {
+            Ok(e) => e,
+            Err(e) => {
+                store.data_mut().end();
+                return Err(Failure::Load(format!("{e:#}")));
+            }
+        };
+        let setup = wit::Setup { player, options: options.to_vec() };
+        let started = exports.call_init(&mut store, &setup);
+        let trouble = store.data_mut().end();
+        match started {
+            Ok(Ok(())) => Ok(ModuleAi { player, store, exports, failed: None }),
+            Ok(Err(refused)) => Err(Failure::Start(refused)),
+            Err(e) => Err(Failure::Start(failure(&e, trouble).to_string())),
+        }
+    }
+
+    pub fn player(&self) -> u8 {
+        self.player
+    }
+
+    /// Why it stopped, if it has.
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failed.as_ref()
+    }
+
+    /// Its orders for this tick (none but on its turn); once it has failed, the failure.
+    pub fn think(&mut self, sim: &Sim) -> Result<Vec<ta_sim::Command>, Failure> {
+        if let Some(f) = &self.failed {
+            return Err(f.clone());
+        }
+        let defeated = sim.players.get(self.player as usize).is_none_or(|p| p.defeated);
+        if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), defeated) {
+            return Ok(Vec::new());
+        }
+        self.store.data_mut().begin(sim, THINK_WORK);
+        let thought = self.store.set_fuel(THINK_FUEL).and_then(|()| self.exports.call_think(&mut self.store));
+        let trouble = self.store.data_mut().end();
+        let checked = match thought {
+            Ok(commands) => self.check(commands, sim),
+            Err(e) => Err(failure(&e, trouble)),
+        };
+        checked.inspect_err(|f| self.failed = Some(f.clone()))
+    }
+
+    /// The fuel the last call left.
+    pub fn fuel_left(&self) -> u64 {
+        self.store.get_fuel().unwrap_or(0)
+    }
+
+    /// The game's work the last call left of its allowance.
+    pub fn work_left(&self) -> i64 {
+        self.store.data().work_left()
+    }
+
+    /// A think's commands, checked and made the simulation's.
+    fn check(&self, commands: Vec<wit::Command>, sim: &Sim) -> Result<Vec<ta_sim::Command>, Failure> {
+        if commands.len() > MAX_COMMANDS {
+            return Err(Failure::BadOrders(format!("{} commands in a think (at most {MAX_COMMANDS})", commands.len())));
+        }
+        let mut named = 0usize;
+        let mut out = Vec::with_capacity(commands.len());
+        for c in commands {
+            let c = convert::to_api::command(c);
+            let (player, units) = command_player(&c);
+            if player != self.player {
+                return Err(Failure::BadOrders(format!("a command for player {player}")));
+            }
+            named += units;
+            if named > MAX_COMMAND_UNITS {
+                return Err(Failure::BadOrders(format!("more than {MAX_COMMAND_UNITS} units named in a think's commands")));
+            }
+            check_ids(&c, sim)?;
+            out.push(to_sim(c));
+        }
+        Ok(out)
+    }
+}
+
+/// Whose command it is, and how many units it names.
+fn command_player(c: &api::Command) -> (u8, usize) {
+    use api::Command as C;
+    match c {
+        C::Order { player, units, .. } | C::SetActive { player, units, .. } | C::SetStates { player, units, .. } | C::SelfDestruct { player, units } | C::SetToggle { player, units, .. } => (*player, units.len()),
+        C::Produce { player, .. } | C::SetRally { player, .. } => (*player, 1),
+        C::Share { player, .. } | C::Signal { player, .. } => (*player, 0),
+    }
+}
+
+/// The unit types and features a command names, each one the battle has.
+fn check_ids(c: &api::Command, sim: &Sim) -> Result<(), Failure> {
+    let types = sim.types.types.len();
+    let features = sim.features.len();
+    let unit_type = |t: usize| if t < types { Ok(()) } else { Err(Failure::NoSuch(format!("unit type {t} in an order (the battle has {types})"))) };
+    let feature = |f: usize| if f < features { Ok(()) } else { Err(Failure::NoSuch(format!("feature {f} in an order (the battle has {features})"))) };
+    match c {
+        api::Command::Produce { type_id, .. } => unit_type(*type_id),
+        api::Command::Order { order, .. } => match order {
+            api::Order::Build { type_id, .. } => unit_type(*type_id),
+            api::Order::AttackType(t) | api::Order::Upgrade(t) => unit_type(*t),
+            api::Order::Reclaim(f) | api::Order::Resurrect(f) => feature(*f),
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+/// What stopped a call: the host's own reason (a query past an allowance or naming what is not),
+/// the fuel, the memory, or the module's own trap.
+fn failure(e: &wasmtime::Error, trouble: Option<Trouble>) -> Failure {
+    if let Some(t) = trouble.or_else(|| e.downcast_ref::<Stop>().map(|s| s.0.clone())) {
+        return match t {
+            Trouble::OverWork => Failure::OverWork,
+            Trouble::NoSuch(what) => Failure::NoSuch(what),
+        };
+    }
+    match e.downcast_ref::<wasmtime::Trap>() {
+        Some(wasmtime::Trap::OutOfFuel) => Failure::OutOfFuel,
+        Some(trap) => Failure::Trap(trap.to_string()),
+        None if format!("{e}").contains("forcing trap when growing memory") => Failure::OverMemory,
+        None => Failure::Trap(format!("{e:#}")),
+    }
+}
+
+/// A battle's computer player: the game's own, or one made as a mod with the game's own standing
+/// in once it has stopped.
+pub enum Computer {
+    BuiltIn(SkirmishAi),
+    Module { ai: Box<ModuleAi>, stand_in: Option<SkirmishAi> },
+}
+
+impl Computer {
+    /// The module in `bytes` as player `player`'s computer player; when it cannot start, the
+    /// game's own (normal) in its place, and why.
+    pub fn module(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], sim: &Sim) -> (Computer, Option<Failure>) {
+        match ModuleAi::new(engine, bytes, player, options, sim) {
+            Ok(ai) => (Computer::Module { ai: Box::new(ai), stand_in: None }, None),
+            Err(f) => {
+                log::warn!("player {player}'s computer player {f}: the game's own plays in its place");
+                (Computer::BuiltIn(SkirmishAi::new(player, sim, Difficulty::Normal)), Some(f))
+            }
+        }
+    }
+
+    /// Its orders for this tick (as the game's own computer players give theirs).
+    pub fn think(&mut self, sim: &Sim) -> Vec<ta_sim::Command> {
+        match self {
+            Computer::BuiltIn(ai) => ai.think(sim),
+            Computer::Module { stand_in: Some(ai), .. } => ai.think(sim),
+            Computer::Module { ai, stand_in } => match ai.think(sim) {
+                Ok(commands) => commands,
+                Err(f) => {
+                    // (The same tick on every computer: the stand-in starts from the battle as
+                    // it is, and thinks from its next turn.)
+                    log::warn!("player {}'s computer player {f} at tick {}: the game's own plays on in its place", ai.player(), sim.tick);
+                    *stand_in = Some(SkirmishAi::new(ai.player(), sim, Difficulty::Normal));
+                    Vec::new()
+                }
+            },
+        }
+    }
+
+    /// Why the module stopped, when one did.
+    pub fn failure(&self) -> Option<&Failure> {
+        match self {
+            Computer::BuiltIn(_) => None,
+            Computer::Module { ai, .. } => ai.failure(),
+        }
+    }
 }
