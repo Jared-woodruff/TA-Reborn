@@ -319,6 +319,29 @@ pub const DIRECT_CONTROL_TICKS: u64 = 90;
 /// click being lost with the next input.
 pub const PULL_TICKS: u64 = 18;
 
+/// A driven unit's second trigger (the right mouse button): the second of two weapons, or of
+/// more, the one unlike the rest (`Sim::trigger_slots`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AltTrigger {
+    #[default]
+    Off,
+    Held,
+}
+
+impl AltTrigger {
+    /// Whether it is held.
+    pub fn down(self) -> bool {
+        matches!(self, AltTrigger::Held)
+    }
+}
+
+/// What a driven unit's second trigger does (`Sim::alt_fire`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AltFire {
+    /// Fires at once, and on while it is held.
+    Trigger,
+}
+
 /// A player's hands on a unit they drive (`Command::DirectControl`, from the first-person view).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DirectInput {
@@ -339,11 +362,20 @@ pub struct DirectInput {
     pub pitch: i32,
     /// The trigger held (or clicked since the last input).
     pub fire: bool,
+    /// The second trigger.
+    pub alt: AltTrigger,
+    /// How high over the unit's place the sight's line passes it ([`DirectInput::EYE`]ths of a world
+    /// pixel): the player looks from over the guns, and what is on the sight is on this line, not on
+    /// one from a gun. None: the guns' own lines are taken for it.
+    pub eye: Option<i32>,
 }
 
 impl DirectInput {
     /// A throttle all the way ahead (or, negative, astern).
     pub const FULL: i8 = 100;
+    /// The parts of a world pixel [`DirectInput::eye`] is told in, and the most it may be.
+    pub const EYE: i32 = 4;
+    pub const EYE_MOST: i32 = 4096 * Self::EYE;
 }
 
 /// [`DirectInput`] as the simulations before 113 laid it out, as their records keep it (record
@@ -358,41 +390,74 @@ struct DirectInputV112 {
     fire: bool,
 }
 
-thread_local! {
-    /// What [`with_inputs_before_course`] has said for what this thread reads or writes.
-    static INPUTS_BEFORE_COURSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// [`DirectInput`] as simulations 113 to 139 laid it out: without its second trigger, nor the height
+/// of its sight.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DirectInputV139 {
+    throttle: i8,
+    turn: i8,
+    course: Option<i32>,
+    heading: i32,
+    pitch: i32,
+    fire: bool,
 }
 
-/// Runs `f`, a record being read or written, with the [`DirectInput`]s of its commands laid out
-/// as before simulation 113 (`before`), or as today. (The network's are always today's.)
-pub fn with_inputs_before_course<R>(before: bool, f: impl FnOnce() -> R) -> R {
-    struct Restore(bool);
+/// How a record lays out its commands' [`DirectInput`]s ([`with_input_layout`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputLayout {
+    /// Before simulation 113: no course, the throttle a whole step.
+    BeforeCourse,
+    /// Simulations 113 to 139: no second trigger, nor height of the sight.
+    BeforeAlt,
+    #[default]
+    Today,
+}
+
+thread_local! {
+    /// What [`with_input_layout`] has said for what this thread reads or writes.
+    static INPUT_LAYOUT: std::cell::Cell<InputLayout> = const { std::cell::Cell::new(InputLayout::Today) };
+}
+
+/// Runs `f`, a record being read or written, with the [`DirectInput`]s of its commands laid out as
+/// `layout` says. (The network's are always today's.)
+pub fn with_input_layout<R>(layout: InputLayout, f: impl FnOnce() -> R) -> R {
+    struct Restore(InputLayout);
     impl Drop for Restore {
-        fn drop(&mut self) { INPUTS_BEFORE_COURSE.set(self.0); }
+        fn drop(&mut self) { INPUT_LAYOUT.set(self.0); }
     }
-    let _restore = Restore(INPUTS_BEFORE_COURSE.replace(before));
+    let _restore = Restore(INPUT_LAYOUT.replace(layout));
     f()
 }
 
-/// `Command::DirectControl`'s input, laid out as [`with_inputs_before_course`] says.
+/// `Command::DirectControl`'s input, laid out as [`with_input_layout`] says.
 pub(crate) mod input_layout {
-    use super::{DirectInput, DirectInputV112, INPUTS_BEFORE_COURSE};
+    use super::{AltTrigger, DirectInput, DirectInputV112, DirectInputV139, INPUT_LAYOUT, InputLayout};
     use serde::{Deserialize, Serialize};
 
     pub fn serialize<S: serde::Serializer>(input: &Option<DirectInput>, serializer: S) -> Result<S::Ok, S::Error> {
-        if !INPUTS_BEFORE_COURSE.get() {
-            return input.serialize(serializer);
+        match INPUT_LAYOUT.get() {
+            InputLayout::Today => input.serialize(serializer),
+            InputLayout::BeforeAlt => input
+                .map(|i| DirectInputV139 { throttle: i.throttle, turn: i.turn, course: i.course, heading: i.heading, pitch: i.pitch, fire: i.fire })
+                .serialize(serializer),
+            InputLayout::BeforeCourse => input
+                .map(|i| DirectInputV112 { throttle: i.throttle.signum(), turn: i.turn, heading: i.heading, pitch: i.pitch, fire: i.fire })
+                .serialize(serializer),
         }
-        let old = input.map(|i| DirectInputV112 { throttle: i.throttle.signum(), turn: i.turn, heading: i.heading, pitch: i.pitch, fire: i.fire });
-        old.serialize(serializer)
     }
 
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<DirectInput>, D::Error> {
-        if !INPUTS_BEFORE_COURSE.get() {
-            return Option::deserialize(deserializer);
+        match INPUT_LAYOUT.get() {
+            InputLayout::Today => Option::deserialize(deserializer),
+            InputLayout::BeforeAlt => {
+                let old = Option::<DirectInputV139>::deserialize(deserializer)?;
+                Ok(old.map(|o| DirectInput { throttle: o.throttle, turn: o.turn, course: o.course, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, eye: None }))
+            }
+            InputLayout::BeforeCourse => {
+                let old = Option::<DirectInputV112>::deserialize(deserializer)?;
+                Ok(old.map(|o| DirectInput { throttle: o.throttle.signum() * DirectInput::FULL, turn: o.turn, course: None, heading: o.heading, pitch: o.pitch, fire: o.fire, alt: AltTrigger::Off, eye: None }))
+            }
         }
-        let old = Option::<DirectInputV112>::deserialize(deserializer)?;
-        Ok(old.map(|o| DirectInput { throttle: o.throttle.signum() * DirectInput::FULL, turn: o.turn, course: None, heading: o.heading, pitch: o.pitch, fire: o.fire }))
     }
 }
 
@@ -409,6 +474,8 @@ pub struct DirectControl {
     /// A pull of the trigger not yet fired (an input's `fire` came on): until the tick it lapses
     /// at ([`PULL_TICKS`] on), or a weapon fires (`Sim::direct_weapons`).
     pub pull: Option<u64>,
+    /// A pull of the second trigger not yet fired, as `pull`, from its press.
+    pub alt_pull: Option<u64>,
 }
 
 #[derive(Clone)]

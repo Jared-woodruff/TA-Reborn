@@ -145,6 +145,7 @@ impl Keys {
                 ("ride_left", "Drive to the left", "A"),
                 ("ride_right", "Drive to the right", "D"),
                 ("ride_fire", "Fire its weapons", "MouseLeft"),
+                ("ride_alt_fire", "Fire its other weapon (a Commander's D-gun, a destroyer's depth charges)", "MouseRight"),
                 ("ride_zoom_in", "Sight: zoom in (the mouse wheel does too)", "Z"),
                 ("ride_zoom_out", "Sight: zoom out (the mouse wheel does too)", "Shift+Z"),
                 ("ride_behind", "View from behind the unit, or from inside", "V"),

@@ -96,6 +96,43 @@ pub struct Weapon {
     pub stockpile: bool,
 }
 
+/// How a driven unit's cannon is raised over the line of sight, to lob its shell onto what is on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lob {
+    /// Degrees over the line of sight.
+    pub degrees: f32,
+    /// How much of the rise that carries a shell to the end of its range it is, 0 to 1.
+    pub share: f32,
+    /// The sight looks past the gun's range: the shell comes down at the end of it, short.
+    pub short: bool,
+}
+
+impl Lob {
+    /// Of a gun raised to `gun` for a sight at `look` (radians, up positive), whose shells, at
+    /// `speed` under `gravity`, carry as far as `range`.
+    fn of(gun: f32, look: f32, speed: f32, gravity: f32, range: f32, short: bool) -> Lob {
+        // (Over level ground: half the angle whose sine is the range in shares of the farthest.)
+        let whole = ((gravity * range / (speed * speed).max(1e-6)).clamp(0.0, 1.0).asin() * 0.5).max(0.02);
+        let rise = (gun - look).max(0.0);
+        Lob { degrees: rise.to_degrees(), share: if short { 1.0 } else { (rise / whole).min(1.0) }, short }
+    }
+
+    /// Of the first cannon that the triggers fire, of a unit the player drives.
+    fn read(p: &Perspective, game: &Game) -> Option<Lob> {
+        let u = game.sim.unit(p.unit)?;
+        let input = u.direct_control?.input;
+        let (slot, w) = u.weapon_slots(game.sim.unit_type(u)).iter().enumerate().find_map(|(slot, w)| {
+            let w = game.sim.weapon_types.get((*w)?);
+            (w.trajectory == ta_sim::Trajectory::Ballistic && !w.def.stockpile && !w.def.interceptor).then_some((slot, w))
+        })?;
+        let state = &u.weapons[slot];
+        // (A place on the ground at the end of its range: there it aims, looking farther.)
+        let short = matches!(state.target, Some(ta_sim::Target::Ground(at)) if (at - u.pos).length_xz() >= w.range - Fx::from_int(2));
+        let angle = |a: i32| a as f32 * TAU / 65536.0;
+        Some(Lob::of(angle(state.aim_pitch), angle(input.pitch), w.velocity.to_f32(), game.sim.gravity.to_f32(), w.range.to_f32(), short))
+    }
+}
+
 impl std::ops::Deref for Weapon {
     type Target = WeaponState;
 
@@ -107,6 +144,8 @@ impl std::ops::Deref for Weapon {
 /// What the displays read of one unit this frame (gathered once a frame: every display reads
 /// these).
 pub struct Readouts {
+    /// How its cannon is raised over the line of sight, driven: none without one.
+    pub lob: Option<Lob>,
     pub name: String,
     pub kind: String,
     // The unit.
@@ -176,6 +215,7 @@ impl Readouts {
             })
             .collect();
         Some(Readouts {
+            lob: Lob::read(p, game),
             name: ta_ui::i18n::td(&ty.def.display_name).to_string(),
             kind: ta_ui::i18n::td(&ty.def.description).to_string(),
             health,
@@ -251,6 +291,7 @@ impl Readouts {
     /// A unit in the field, for the displays' tests.
     pub fn sample() -> Readouts {
         Readouts {
+            lob: None,
             name: "Bulldog".into(),
             kind: "Heavy assault tank".into(),
             health: 0.72,
@@ -280,6 +321,21 @@ impl Readouts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cannon's rise over the line of sight reads as a share of what its range takes: none along
+    /// it, whole at the end of its range, and whole too looking past it.
+    #[test]
+    fn a_cannons_rise_is_read_against_its_range() {
+        let (speed, gravity, range) = (10.0, 0.1, 500.0);
+        let lob = |gun: f32, look: f32, short| Lob::of(gun, look, speed, gravity, range, short);
+        let whole = 0.5f32.asin() * 0.5;
+        assert_eq!(lob(-0.2, -0.2, false).share, 0.0);
+        assert_eq!(lob(-0.3, -0.2, false).share, 0.0, "never under it");
+        let near = lob(whole * 0.5 - 0.1, -0.1, false);
+        assert!((near.share - 0.5).abs() < 1e-3 && (near.degrees - 7.5).abs() < 0.01, "{near:?}");
+        assert!((lob(whole, 0.0, false).share - 1.0).abs() < 1e-3);
+        assert_eq!(lob(0.1, 0.0, true).share, 1.0);
+    }
 
     #[test]
     fn bearings_are_the_compasss() {

@@ -144,7 +144,9 @@ pub use transport::{Client, Host, HostEvent};
 /// 143: simulation 137, builders clear their sites, shrubs are no obstacles.
 /// 144: simulation 138, driven units fire on the move.
 /// 145: simulation 139, builders that need a clear line to their work.
-pub const PROTOCOL: u32 = 145;
+/// 146: simulation 140, a driven unit's second trigger and the height of its sight
+/// (`DirectInput::alt`, `eye`).
+pub const PROTOCOL: u32 = 146;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -1493,7 +1495,7 @@ mod address_tests {
     #[test]
     fn possession_commands_round_trip_and_keep_the_controlling_player() {
         let unit = ta_sim::UnitId { slot: 7, generation: 2 };
-        for input in [None, Some(ta_sim::DirectInput { throttle: -100, turn: 1, course: None, heading: -1234, pitch: 567, fire: true })] {
+        for input in [None, Some(ta_sim::DirectInput { throttle: -100, turn: 1, course: None, heading: -1234, pitch: 567, fire: true, alt: ta_sim::AltTrigger::Held, eye: Some(-89) })] {
             let command = Command::DirectControl { player: 3, unit, input };
             let decoded: Command = bincode::deserialize(&bincode::serialize(&command).unwrap()).unwrap();
             assert_eq!(decoded, command);

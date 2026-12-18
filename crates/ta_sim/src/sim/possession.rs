@@ -3,7 +3,8 @@
 //! it by hand, its orders waiting until it is let go.
 
 use super::*;
-use crate::unit::{DIRECT_CONTROL_TICKS, DirectControl, DirectInput, PULL_TICKS};
+use crate::defs::WeaponType;
+use crate::unit::{AltFire, AltTrigger, DIRECT_CONTROL_TICKS, DirectControl, DirectInput, PULL_TICKS};
 use ta_data::unit::MAX_WEAPONS;
 
 impl Sim {
@@ -30,7 +31,7 @@ impl Sim {
         }
         let full = DirectInput::FULL;
         let on_circle = |angle: i32| (-32768..=32767).contains(&angle);
-        if !(-full..=full).contains(&input.throttle) || !(-1..=1).contains(&input.turn) || !input.course.is_none_or(on_circle) || !on_circle(input.heading) || !(-16384..=16384).contains(&input.pitch) {
+        if !(-full..=full).contains(&input.throttle) || !(-1..=1).contains(&input.turn) || !input.course.is_none_or(on_circle) || !on_circle(input.heading) || !(-16384..=16384).contains(&input.pitch) || input.eye.is_some_and(|eye| eye.abs() > DirectInput::EYE_MOST) {
             return;
         }
         let entering = unit.direct_control.is_none();
@@ -39,13 +40,59 @@ impl Sim {
         // (The trigger pulled: held until a weapon fires, or a moment.)
         let pulled = input.fire && unit.direct_control.is_none_or(|control| !control.input.fire);
         let pull = if pulled { Some(self.tick + PULL_TICKS) } else { unit.direct_control.and_then(|control| control.pull) };
+        // The second trigger: pressed, it is pulled likewise.
+        let (last, alt_pull) = unit.direct_control.map_or((AltTrigger::Off, None), |control| (control.input.alt, control.alt_pull));
+        let pulls = self.alt_fire(id) == Some(AltFire::Trigger) && input.alt == AltTrigger::Held && !last.down();
+        let alt_pull = if pulls { Some(self.tick + PULL_TICKS) } else { alt_pull };
         if entering {
             self.take_over(id);
         }
         let expires = self.tick + DIRECT_CONTROL_TICKS;
         if let Some(unit) = self.unit_mut(id) {
-            unit.direct_control = Some(DirectControl { player, input, expires, aim_piece, pull });
+            unit.direct_control = Some(DirectControl { player, input, expires, aim_piece, pull, alt_pull });
         }
+    }
+
+    /// What unit `id`'s second trigger does while its owner drives it ([`Sim::trigger_slots`]): it
+    /// fires at once; none, it has nothing for it.
+    pub fn alt_fire(&self, id: UnitId) -> Option<AltFire> {
+        let unit = self.unit(id)?;
+        let ty = self.types.get(unit.type_id);
+        let slots = unit.weapon_slots(ty);
+        let [_, alt] = self.trigger_slots(ty, slots);
+        if !alt.contains(&true) {
+            return None;
+        }
+        Some(AltFire::Trigger)
+    }
+
+    /// The weapons, by slot, that a driven unit's two triggers fire, of a unit of type `ty` carrying
+    /// `slots`, each weapon on one of them: the second trigger has those a manual-fire order fires
+    /// (`Sim::dgun_slots`: a Commander's D-gun), else the second of two weapons (a destroyer's depth
+    /// charges), else of more the one unlike the first that loads slowest, with any the same as it
+    /// (the Krogoth's Annihilator, the anti-air ships' flak beside their two missile racks), or the
+    /// last where all are the same; the trigger has the rest. Neither fires missiles kept in stock
+    /// or interceptors, nor the trigger what is fired only on order.
+    pub(crate) fn trigger_slots(&self, ty: &UnitType, slots: &[Option<usize>; MAX_WEAPONS]) -> [[bool; MAX_WEAPONS]; 2] {
+        let weapon = |slot: usize| slots[slot].map(|w| self.weapon_types.get(w)).filter(|w| !w.def.stockpile && !w.def.interceptor);
+        let mut usable = (0..MAX_WEAPONS).filter_map(|slot| Some((slot, weapon(slot)?)));
+        let Some((first, lead)) = usable.next() else { return Default::default() };
+        let others: Vec<_> = usable.collect();
+        let same = |a: &WeaponType, b: &WeaponType| (&a.def.display_name, a.range, a.reload_ticks) == (&b.def.display_name, b.range, b.reload_ticks);
+        let manual = self.dgun_slots(ty, slots);
+        let mut alt = [false; MAX_WEAPONS];
+        if others.iter().any(|&(slot, _)| manual[slot]) {
+            others.iter().for_each(|&(slot, _)| alt[slot] = manual[slot]);
+        } else if let Some(&(last, _)) = others.last() {
+            // (Of those that load as slowly, the first.)
+            let unlike = others.iter().filter(|(_, w)| !same(w, lead)).max_by_key(|&&(slot, w)| (w.reload_ticks, std::cmp::Reverse(slot)));
+            match unlike {
+                Some(&(_, special)) if others.len() > 1 => others.iter().for_each(|&(slot, w)| alt[slot] = same(w, special)),
+                _ => alt[last] = true,
+            }
+        }
+        let main = std::array::from_fn(|slot| !alt[slot] && weapon(slot).is_some_and(|w| !w.command_fire || slot == first && slot == 0));
+        [main, alt]
     }
 
     /// A unit taken over: it stops where it stands (its orders wait, their way forgotten), leaves

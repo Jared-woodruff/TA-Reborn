@@ -49,8 +49,14 @@
   front as `SlavedToBodyArcRange<n>` says. A weapon may spare its own unit its blasts,
   `noselfdamage=1`, let its shots pass through friendly units, `collidefriendly=0`, and be fired
   from the water alone, `firesfromland=0`. TA's units give none of them and play as before.
+- Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
+  Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
+  right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
+  D-gun on the right and its laser on the left.
 
 ### Changed
+- The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
+  each thing to do beside its key or button, in place of the row of keys across its middle.
 - The sea of clouds beyond the map takes a little of the map's own colour: the ground below bounces
   its hue back into the clouds overhead, strongest under the map and fading out past its edges, so
   the backdrop belongs to the world it lies under — ice pools white-blue, lava warm — by day and,
@@ -92,6 +98,13 @@
   on small maps such as The Pass, where the view stops before the units turn into icons, and every
   far model was a little wrong. The import's units say UPDATE: update them to have it. A far model
   whose paint is still being read shows the near model in its place, not a flat colour.
+- The guns of a unit you drive strike what the crosshair is on. With no enemy under it, a cannon's
+  shell set off straight along the line of sight and dropped far short, worst on the destroyers,
+  cruisers and battleships, and every gun lower than your eye fired low, most of all the short ones
+  such as the Commander's laser and the Warrior's EMG. Shells are now lobbed to land on the spot
+  (looking beyond their range, they go to the end of it), and the other shots meet the crosshair. A
+  scale beside a cannon's crosshair shows how far the gun is raised, full at the end of its range,
+  and red beyond it.
 - A unit you drive from the first-person view goes on firing on the move. With an enemy under the
   sight it fired once and then held its fire until it stood still, also the units that fire on the
   move by themselves.
