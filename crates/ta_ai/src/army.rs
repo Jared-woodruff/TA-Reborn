@@ -537,10 +537,24 @@ impl SkirmishAi {
         (i.range.max(i.air_range) + 250).clamp(400, 1000)
     }
 
-    /// Whether `u` can shoot `e` at all (its weapons favour the right layer).
-    fn can_local_hit(&self, u: &Unit, e: &Unit) -> bool {
+    /// Whether `u` can shoot `e` at all (its weapons favour the right layer and, for a
+    /// ground target, can reach it where it stands: a surface gun cannot hit a submarine).
+    fn can_local_hit(&self, sim: &Sim, u: &Unit, e: &Unit) -> bool {
         let i = &self.info[u.type_id];
-        if self.info[e.type_id].kind == Locomotion::Air { i.air_dps > 0 } else { i.ground_dps > 0 }
+        if self.info[e.type_id].kind == Locomotion::Air { i.air_dps > 0 } else {
+            i.ground_dps > 0 && self.ground_target_range(sim, u, e.type_id, e.pos).is_some()
+        }
+    }
+
+    /// Whether `u` carries a weapon that can damage a target under water (a deposit there
+    /// stands for an underwater extractor; wave targeting must not send a surface gun at it).
+    fn can_hit_underwater(&self, sim: &Sim, u: &Unit) -> bool {
+        let t = sim.unit_type(u);
+        let not_submerged = !sim.submerged(u);
+        t.weapons.iter().flatten().any(|&wid| {
+            let w = sim.weapon_types.get(wid);
+            w.hits_ground && w.water && (w.def.fire_submersed || not_submerged)
+        })
     }
 
     /// Whether the unit already has a visible, local enemy as its attack target. Keeps the
@@ -558,7 +572,7 @@ impl SkirmishAi {
         !e.dead
             && e.owner != self.player
             && sim.seen_by(e, self.player) == Seen::Visible
-            && self.can_local_hit(u, e)
+            && self.can_local_hit(sim, u, e)
             && in_range
             && sim.line_of_fire_clear_to(u.id, Target::Unit(e.id))
             && s.enemies.iter().any(|x| x.id == e.id)
@@ -571,7 +585,7 @@ impl SkirmishAi {
         let ur = sim.unit_type(u).radius.to_int();
         let mut best: Option<((i32, i64, Reverse<i64>, u32), UnitId)> = None;
         for e in &s.enemies {
-            if !e.is_complete() || e.owner == self.player || sim.seen_by(e, self.player) != Seen::Visible || !self.can_local_hit(u, e) || !sim.line_of_fire_clear_to(u.id, Target::Unit(e.id)) {
+            if !e.is_complete() || e.owner == self.player || sim.seen_by(e, self.player) != Seen::Visible || !self.can_local_hit(sim, u, e) || !sim.line_of_fire_clear_to(u.id, Target::Unit(e.id)) {
                 continue;
             }
             let d = dist(u.pos, e.pos);
@@ -692,7 +706,7 @@ impl SkirmishAi {
                         && !carried.contains(&c.id)
                         && matches!(c.orders.front(), None | Some(Order::Fight(_)) | Some(Order::Attack(Target::Unit(_))))
                         && c.pos.within_xz(u.pos, fx(LOCAL_SUPPORT_RADIUS))
-                        && self.can_local_hit(c, enemy)
+                        && self.can_local_hit(sim, c, enemy)
                         && sim.line_of_fire_clear_to(c.id, Target::Unit(enemy.id))
                         && self.unit_reaches(sim, c, enemy.pos)
                         && !self.local_current_target(sim, s, c)
@@ -960,7 +974,8 @@ impl SkirmishAi {
                 continue;
             }
             let Some(Order::Attack(Target::Unit(t))) = u.orders.front() else { continue };
-            if sim.line_of_fire_clear_to(u.id, Target::Unit(*t)) {
+            let hittable = sim.unit(*t).is_some_and(|e| self.can_local_hit(sim, u, e));
+            if hittable && sim.line_of_fire_clear_to(u.id, Target::Unit(*t)) {
                 continue;
             }
             let resume = Self::resume_point(u);
@@ -1021,9 +1036,10 @@ impl SkirmishAi {
             v.sort_unstable_by_key(|p| (dist(from, *p), p.x.0, p.z.0));
             v
         };
-        let factories = nearest(self.enemy_buildings.iter().filter(|(_, _, t, _)| self.info[*t].role == Role::Factory).map(|(_, p, _, _)| *p).collect());
-        let mined = nearest(self.deposits.iter().filter(|d| d.owner.is_some_and(|o| sim.is_enemy(self.player, o))).map(|d| d.pos).collect());
-        let buildings = nearest(self.enemy_buildings.iter().map(|(_, p, _, _)| *p).collect());
+        let hittable = |&(_, p, t, _): &(UnitId, FxVec3, usize, u8)| self.ground_target_range(sim, probe, t, p).is_some();
+        let factories = nearest(self.enemy_buildings.iter().filter(|b| self.info[b.2].role == Role::Factory && hittable(b)).map(|(_, p, _, _)| *p).collect());
+        let mined = nearest(self.deposits.iter().filter(|d| d.owner.is_some_and(|o| sim.is_enemy(self.player, o)) && (sim.world.depth_at(d.pos.x, d.pos.z) <= Fx::ZERO || self.can_hit_underwater(sim, probe))).map(|d| d.pos).collect());
+        let buildings = nearest(self.enemy_buildings.iter().filter(|b| hittable(b)).map(|(_, p, _, _)| *p).collect());
         factories
             .into_iter()
             .chain(self.enemy_commander.map(|(_, p, _, _)| p))
@@ -1097,6 +1113,9 @@ impl SkirmishAi {
     pub(crate) fn weak_target(&self, sim: &Sim, from: FxVec3, probe: &Unit, strength: i64, forced: bool) -> Option<FxVec3> {
         let mut cands: Vec<(i64, u32, FxVec3)> = Vec::new();
         for &(id, p, t, _) in &self.enemy_buildings {
+            if self.ground_target_range(sim, probe, t, p).is_none() {
+                continue;
+            }
             let value = self.target_value(t);
             let defence = self.defence_at(p);
             if !forced && defence * 3 > strength * 2 {
@@ -1110,14 +1129,14 @@ impl SkirmishAi {
     }
 
     pub(crate) fn nearest_target(&self, sim: &Sim, from: FxVec3, probe: &Unit) -> Option<FxVec3> {
-        let mut known: Vec<(i128, u32, FxVec3)> = self.enemy_buildings.iter().map(|(id, p, _, _)| ((*p - from).xz().length_sq_raw(), id.slot, *p)).collect();
-        known.sort_unstable_by_key(|&(d, slot, _)| (d, slot));
-        for &(_, _, p) in known.iter().take(10) {
-            if self.unit_reaches(sim, probe, p) {
+        let mut known: Vec<(i128, u32, FxVec3, usize)> = self.enemy_buildings.iter().map(|(id, p, t, _)| ((*p - from).xz().length_sq_raw(), id.slot, *p, *t)).collect();
+        known.sort_unstable_by_key(|&(d, slot, _, _)| (d, slot));
+        for &(_, _, p, t) in known.iter().take(10) {
+            if self.ground_target_range(sim, probe, t, p).is_some() && self.unit_reaches(sim, probe, p) {
                 return Some(p);
             }
         }
-        let mut mined: Vec<(i128, FxVec3)> = self.deposits.iter().filter(|d| d.owner.is_some_and(|o| sim.is_enemy(self.player, o))).map(|d| ((d.pos - from).xz().length_sq_raw(), d.pos)).collect();
+        let mut mined: Vec<(i128, FxVec3)> = self.deposits.iter().filter(|d| d.owner.is_some_and(|o| sim.is_enemy(self.player, o)) && (sim.world.depth_at(d.pos.x, d.pos.z) <= Fx::ZERO || self.can_hit_underwater(sim, probe))).map(|d| ((d.pos - from).xz().length_sq_raw(), d.pos)).collect();
         mined.sort_unstable_by_key(|&(d, p)| (d, p.x.0, p.z.0));
         for &(_, p) in mined.iter().take(6) {
             if self.unit_reaches(sim, probe, p) {

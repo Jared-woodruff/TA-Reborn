@@ -182,6 +182,54 @@ fn surface_guns_do_not_receive_concentrated_fire_orders_against_submarines() {
 }
 
 #[test]
+fn wave_targeting_skips_an_underwater_extractor_surface_guns_cannot_hit() {
+    let base = fixture_edit(|d| {
+        let tank = d.unit_id("TANK").unwrap();
+        d.units[tank].floater = true;
+        d.units[tank].min_water_depth = 10.0;
+        let extractor = d.unit_id("EXTRACTOR").unwrap();
+        d.units[extractor].min_water_depth = 10.0;
+        d.units[extractor].water_line = 0.0;
+    });
+    let mut sim = ocean(base, false);
+    let tank = put(&mut sim, "TANK", 0, 200, 300);
+    let extractor = sim.types.id("EXTRACTOR").unwrap();
+    let target = sim.spawn_unit(extractor, 1, FxVec3::from_ints(600, 0, 600), 0, true).unwrap();
+    assert!(sim.submerged(sim.unit(target).unwrap()));
+    let target_pos = sim.unit(target).unwrap().pos;
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    ai.enemy_buildings.push((target, target_pos, extractor, 1));
+    let picked = ai.weak_target(&sim, ai.base, sim.unit(tank).unwrap(), 1000, false);
+    assert_ne!(picked, Some(target_pos), "the wave must not march at an underwater extractor its guns cannot hit");
+}
+
+#[test]
+fn local_response_does_not_order_surface_guns_at_submarines() {
+    let base = fixture_edit(|d| {
+        for name in ["TANK", "BOMBER"] {
+            let t = d.unit_id(name).unwrap();
+            d.units[t].can_fly = false;
+            d.units[t].floater = true;
+            d.units[t].min_water_depth = 10.0;
+            d.units[t].weapons = std::array::from_fn(|s| (s == 0).then(|| "GUN".into()));
+            if name == "BOMBER" { d.units[t].water_line = 20.0; }
+        }
+    });
+    let mut sim = ocean(base, false);
+    let shooter = put(&mut sim, "TANK", 0, 200, 300);
+    let target = put(&mut sim, "BOMBER", 1, 300, 300);
+    assert!(sim.submerged(sim.unit(target).unwrap()));
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.under_attack.push((shooter, s.now));
+    let mut out = Vec::new();
+    let (attacking, retreating) = (FxHashSet::default(), FxHashSet::default());
+    let mut defending = FxHashSet::default();
+    ai.run_local_response(&sim, &s, &mut out, &attacking, &retreating, &mut defending);
+    assert!(!attacks(&out, shooter, target), "surface guns cannot hit a submerged target: {out:?}");
+}
+
+#[test]
 fn concentrated_fire_uses_the_range_of_a_compatible_weapon() {
     let mut sim = fixture_edit(|d| {
         let gun = d.weapon_id("GUN").unwrap();
