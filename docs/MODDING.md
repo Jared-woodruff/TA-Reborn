@@ -971,7 +971,9 @@ under it, and an income and build power bonus as for TA Reborn's own.
   floats too.
 - **Its side's view.** It sees its own units and its allies' whole, its enemies as its side sees
   them (in sight, or as radar and sonar contacts), every feature and the map; its questions are
-  answered as its side would learn the answers. It gives orders to its own units only.
+  answered as its side would learn the answers. It gives orders to its own units only. An attack
+  order is fired whatever the ground in the way, as in TA: `Battle::clear_shot` asks first whether
+  a unit of its side has a shot the ground would not stop, at a place or at an enemy in sight.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (about as many WebAssembly instructions)
   and ask the game for 40,000,000 units of work; its start, four times as much. Its memory is held
   to 512 MiB. One that runs past an allowance, panics or gives an order not its own is stopped at

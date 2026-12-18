@@ -323,6 +323,12 @@ pub trait Queries {
     /// Whether weapon `weapon` in slot `slot` of a unit of type `type_id` keeps to its own targets
     /// on an attack order naming a unit of `target_type`, owned by `owner`.
     fn keeps_to_own_targets(&self, type_id: usize, slot: usize, weapon: usize, target_type: usize, owner: u8) -> bool;
+    /// Whether a weapon of `unit`'s (one of its side's) that can fire at `target` would send its
+    /// shot there over the ground from where the unit stands: straight shots along their line,
+    /// shells along their low arc, guided missiles and bombs always; range, fire arcs and reloads
+    /// aside. An attack order is fired at whatever the ground, as in TA: this asks first. Only a
+    /// unit its side sees, or a place, may be asked after: anything else is answered false.
+    fn clear_shot(&self, unit: UnitId, target: Target) -> bool;
 }
 
 /// A battle on a computer player's turn: the names the simulation's `Sim` gives what the
@@ -535,5 +541,10 @@ impl<'a> Battle<'a> {
 
     pub fn keeps_to_own_targets(&self, t: &UnitType, slot: usize, w: &WeaponType, target_type: usize, owner: u8) -> bool {
         self.queries.keeps_to_own_targets(t.id, slot, w.id, target_type, owner)
+    }
+
+    /// [`Queries::clear_shot`]: whether `u` has a shot at `target` the ground would not stop.
+    pub fn clear_shot(&self, u: &Unit, target: Target) -> bool {
+        self.queries.clear_shot(u.id, target)
     }
 }

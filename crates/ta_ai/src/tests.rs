@@ -45,6 +45,40 @@ fn captured_aircraft_count_as_losses_when_a_strike_is_accounted() {
     assert_eq!(ai.air_ledger.1, 700, "a plane captured away is no longer an asset of the strike");
 }
 
+/// The line-of-fire question is answered as a computer player's side may know: for its own units
+/// only, at places and at the enemies it sees, and false at one it does not see however clear the
+/// ground (and nothing charged for it).
+#[test]
+fn a_clear_shot_is_asked_only_of_what_a_side_may_know() {
+    use crate::native::SimQueries;
+    use ta_ai_api::Queries;
+    let mut sim = fixture();
+    let tank = sim.types.id("TANK").unwrap();
+    // (Sight 100, the gun's range 200: one enemy in sight, one out of it but in range.)
+    let ours = sim.spawn_unit(tank, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let seen = sim.spawn_unit(tank, 1, FxVec3::from_ints(380, 60, 300), 0, true).unwrap();
+    let unseen = sim.spawn_unit(tank, 1, FxVec3::from_ints(300, 60, 480), 0, true).unwrap();
+    let all = vec![ours, seen, unseen];
+    sim.step(&[
+        Command::SetStates { player: 0, units: vec![ours], fire: Some(0), movement: Some(0) },
+        Command::SetStates { player: 1, units: vec![seen, unseen], fire: Some(0), movement: Some(0) },
+    ]);
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let (mine, game) = (SimQueries { sim: &sim, eyes: Some(0) }, SimQueries { sim: &sim, eyes: None });
+    assert!(sim.clear_shot(sim.unit(ours).unwrap(), Target::Unit(unseen)), "level ground: {all:?}");
+    assert!(game.clear_shot(ours, Target::Unit(unseen)), "the game's own view sees every unit");
+    assert!(mine.clear_shot(ours, Target::Unit(seen)));
+    assert!(mine.clear_shot(ours, Target::Ground(FxVec3::from_ints(300, 60, 480))));
+    assert!(!mine.clear_shot(ours, Target::Unit(unseen)), "an enemy it does not see");
+    assert!(!mine.clear_shot(seen, Target::Unit(ours)), "another side's unit");
+    assert!(!mine.clear_shot(ours, Target::Projectile(0)));
+    assert_eq!(mine.clear_shot_work(ours, Target::Unit(unseen)), 0);
+    assert_eq!(mine.clear_shot_work(seen, Target::Unit(ours)), 0);
+    assert_eq!(mine.clear_shot_work(ours, Target::Unit(seen)), 80 / 16 + 1, "a look every 16 px, for its one gun");
+}
+
 fn fixture_edit(edit: impl FnOnce(&mut GameData)) -> Sim {
     fixture_players(2, edit)
 }

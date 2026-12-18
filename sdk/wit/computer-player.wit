@@ -30,7 +30,7 @@ interface queries {
     use types.{
         fx, vec3, cell, footprint, unit-id, unit-type-id, weapon-type-id, feature-def-id,
         feature-index, region, move-spec, occupant as what-occupies, seen, category-set,
-        placement-error, self-job, enhancement-fit as fit, unit-flows as flows,
+        placement-error, self-job, enhancement-fit as fit, unit-flows as flows, target,
     };
 
     // The ground.
@@ -120,6 +120,13 @@ interface queries {
     /// Whether weapon `weapon` in slot `slot` (0..8) of a unit of type `type-id` keeps to its own
     /// targets on an attack order naming a unit of `target-type`, owned by `owner`.
     keeps-to-own-targets: func(type-id: unit-type-id, slot: u32, weapon: weapon-type-id, target-type: unit-type-id, owner: u8) -> bool;
+    /// Whether a weapon of `unit`'s (one of its side's) that can fire at `target` would send its
+    /// shot there over the ground from where the unit stands: straight shots along their line,
+    /// shells along their low arc, guided missiles and bombs always; range, fire arcs and reloads
+    /// aside. An attack order is fired at whatever the ground, as in TA: this asks first. Only a
+    /// unit its side sees, or a place, may be asked after: anything else is answered false.
+    /// Charged a look every 16 pixels of the way, for each of its weapons.
+    clear-shot: func(unit: unit-id, target: target) -> bool;
 }
 
 /// The game's log.

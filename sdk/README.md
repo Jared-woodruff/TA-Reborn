@@ -91,8 +91,9 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   the number of unit slots; features come once, then as they change.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (WebAssembly instructions, about) and
   ask the game for 40,000,000 units of work (about a map cell looked at: each query costs a call
-  and what it may look at, charged before it looks, a search every cell within its radius; the
-  way's blockers cost what their searches look at, charged as they look); a start, four times as
+  and what it may look at, charged before it looks, a search every cell within its radius, a
+  clear shot a look every 16 pixels of the way for each of the unit's weapons; the way's blockers
+  cost what their searches look at, charged as they look); a start, four times as
   much. They are about four times what the starter kit's heaviest think took (four hard computer
   players half an hour into a battle on Red River). Memory is held to 512 MiB, all of a module's
   memories together. Calls nest at most 24,576 slots deep, counted the same on every computer:

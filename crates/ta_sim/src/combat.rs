@@ -1550,6 +1550,34 @@ impl Sim {
         cob.program.piece_map.get(usize::try_from(p).ok()?).copied().flatten()
     }
 
+    /// Whether a weapon of `u`'s that can fire at `target` would send its shot there over the
+    /// ground from where `u` stands, as automatic targeting looks at a shot before it fires
+    /// ([`Sim::line_of_fire_clear`]): straight shots along their line, shells along their low arc
+    /// (one with no arc that reaches is stopped), guided missiles and bombs always. Range, fire
+    /// arcs and reloads aside: the question is the ground's. For computer players: an attack order
+    /// is fired at whatever the ground, as in TA, so they may ask before they give one. Read
+    /// alone: a weapon aims from the piece its script named the first time it aimed, else from
+    /// the middle of the model, as [`Sim::aim_from_point`] does without one.
+    pub fn clear_shot(&self, u: &Unit, target: Target) -> bool {
+        if u.dead {
+            return false;
+        }
+        let t = self.types.get(u.type_id);
+        let flying = matches!(target, Target::Unit(id) if self.unit(id).is_some_and(|tu| self.airborne(tu)));
+        u.weapon_slots(t).iter().enumerate().any(|(slot, weapon)| {
+            let Some(w) = weapon.map(|id| self.weapon_types.get(id)) else { return false };
+            if !(if flying { w.hits_air } else { w.hits_ground }) || !self.weapon_can_fire_from(u, w) || !self.weapon_reaches(w, target) {
+                return false;
+            }
+            let Some(tp) = self.weapon_target_point(w, target) else { return false };
+            let from = self
+                .aim_from_piece(u, slot)
+                .and_then(|piece| Some(piece_world_position(u, t, Some(u.cob.as_ref()?), piece)))
+                .unwrap_or(u.model_pos(t) + FxVec3::new(Fx::ZERO, t.model.height / 2, Fx::ZERO));
+            self.launch_pitch(w, tp - from).is_some_and(|pitch| self.line_of_fire_clear(from, tp, w, pitch))
+        })
+    }
+
     /// Whether the ground lets a shot from `from` reach `tp`: straight shots along the line,
     /// shells along their arc (guided missiles and bombs find their own way). Checked every
     /// 16 px short of the last 24 (the target may stand on a slope).
