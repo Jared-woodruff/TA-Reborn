@@ -113,6 +113,16 @@ thread_local! {
     static MARKS: RefCell<Vec<wit::Mark>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Takes the battle as it stands into what is kept from the last call: the turn, the kills of its
+/// own units and their hits since (contract 1.1).
+fn take_turn(kept: &mut Kept) {
+    convert::to_api::take_turn(host_battle::turn(), kept);
+    convert::to_api::take_veterans(host_battle::veterans(), kept);
+    kept.snapshot.hits.clear();
+    kept.snapshot.hits.extend(host_battle::hits().into_iter().map(convert::to_api::hit));
+    queries::new_call(kept.snapshot.map.width, kept.snapshot.map.height);
+}
+
 /// The battle as last taken.
 fn battle<'a>(catalogue: &'a Catalogue, kept: &'a Kept) -> Battle<'a> {
     let lists = Lists { features: &kept.features, start_spots: &kept.start_spots, priority_targets: &kept.priority_targets };
@@ -128,8 +138,7 @@ impl<T: ComputerPlayer> bindings::Guest for Glue<T> {
         start_logging();
         let catalogue = convert::to_api::catalogue(host_battle::catalogue());
         let mut kept = Kept::default();
-        convert::to_api::take_turn(host_battle::turn(), &mut kept);
-        queries::new_call(kept.snapshot.map.width, kept.snapshot.map.height);
+        take_turn(&mut kept);
         let options = Options { pairs: setup.options };
         let player = {
             let battle = battle(&catalogue, &kept);
@@ -144,8 +153,7 @@ impl<T: ComputerPlayer> bindings::Guest for Glue<T> {
     fn think() -> Vec<wit::Command> {
         let out = KIT.with_borrow_mut(|kit| {
             let Some(kit) = kit.as_mut() else { return Vec::new() };
-            convert::to_api::take_turn(host_battle::turn(), &mut kit.kept);
-            queries::new_call(kit.kept.snapshot.map.width, kit.kept.snapshot.map.height);
+            take_turn(&mut kit.kept);
             let battle = battle(&kit.catalogue, &kit.kept);
             let out = kit.player.think(&battle);
             out.iter().map(convert::to_wit::command).collect()

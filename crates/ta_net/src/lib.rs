@@ -150,7 +150,10 @@ pub use transport::{Client, Host, HostEvent};
 /// 148: a seat for a computer player a mod brings (`SlotKind::ModAi`).
 /// 149: simulation 142, a driven Commander's D-gun charged and cooled down (`COOLDOWN_TICKS`),
 /// its laser held to its sight.
-pub const PROTOCOL: u32 = 149;
+/// 150: the computer players' contract 1.1 (`ta_ai_api::CONTRACT_VERSION`): a module made for it
+/// would not start on a game of 1.0, whose own computer player would play in its place, out of
+/// step with the others.
+pub const PROTOCOL: u32 = 150;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

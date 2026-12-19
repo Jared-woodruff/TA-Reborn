@@ -618,7 +618,7 @@ fn a_factory_resumes_production_after_losing_its_product() {
         assert!(sim.unit(lost).unwrap().build_work > 0);
         assert!(!sim.unit(lost).unwrap().is_complete());
         if destroyed {
-            sim.damage_unit(lost, Fx::from_int(2000), factory, FxVec3::ZERO);
+            sim.damage_unit(lost, Fx::from_int(2000), factory, FxVec3::ZERO, None);
         } else {
             sim.remove_unit(lost);
         }
@@ -1080,7 +1080,7 @@ fn mixed_loadouts_return_fire_and_close_to_the_underwater_weapons_range() {
         let mut sim = sim_on_map(data, 2, &map);
         let tank = sim.spawn_unit(sim.types.id("TANK").unwrap(), 0, FxVec3::from_ints(200, 0, 300), 16384, true).unwrap();
         let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(500, 0, 300), 0, true).unwrap();
-        sim.damage_unit(tank, Fx::ONE, target, FxVec3::ZERO);
+        sim.damage_unit(tank, Fx::ONE, target, FxVec3::ZERO, None);
         assert!(sim.unit(tank).unwrap().weapons[0].target.is_none(), "return fire cannot assign a submerged surface gun");
         assert_eq!(sim.unit(tank).unwrap().weapons[1].target, (!command_fire).then_some(Target::Unit(target)));
         sim.give_orders(tank, [Order::Attack(Target::Unit(target))]);
@@ -1720,7 +1720,7 @@ fn interceptor_waits_for_emp_to_expire() {
         pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300),
         age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false,
     });
-    sim.paralyze_unit(defender, Fx::from_int(60), silo); // 30 ticks of EMP.
+    sim.paralyze_unit(defender, Fx::from_int(60), silo, None); // 30 ticks of EMP.
     for _ in 0..29 { sim.step(&[]); }
     assert_eq!(sim.unit(defender).unwrap().stockpile, 1);
     assert!(!sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == defender)));
@@ -2313,7 +2313,7 @@ fn mutators_scale_income_build_power_and_damage() {
         let maker = sim.types.id("MAKER").unwrap();
         let a = sim.spawn_unit(maker, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
         let b = sim.spawn_unit(maker, 1, FxVec3::from_ints(500, 0, 300), 0, true).unwrap();
-        sim.damage_unit(b, Fx::from_int(100), a, FxVec3::ZERO);
+        sim.damage_unit(b, Fx::from_int(100), a, FxVec3::ZERO, None);
         sim.types.get(maker).max_health - sim.unit(b).unwrap().health
     };
     assert_eq!(hit(crate::Mutators::default()), Fx::from_int(100));
@@ -2344,11 +2344,11 @@ fn a_ceasefire_spares_enemies_until_it_ends() {
     assert_eq!(sim.ceasefire_left(), Some(1800));
 
     let full = health(&sim, theirs);
-    sim.damage_unit(theirs, Fx::from_int(100), ours, FxVec3::ZERO);
-    sim.paralyze_unit(theirs, Fx::from_int(600), ours);
+    sim.damage_unit(theirs, Fx::from_int(100), ours, FxVec3::ZERO, None);
+    sim.paralyze_unit(theirs, Fx::from_int(600), ours, None);
     assert_eq!(health(&sim, theirs), full);
     assert!(sim.unit(theirs).unwrap().paralyzed_until <= sim.tick);
-    sim.damage_unit(ally, Fx::from_int(100), ours, FxVec3::ZERO);
+    sim.damage_unit(ally, Fx::from_int(100), ours, FxVec3::ZERO, None);
     assert!(health(&sim, ally) < full);
 
     // (Two fifths of the way to the enemy's start is its home ground: about 450 round it.)
@@ -2364,7 +2364,7 @@ fn a_ceasefire_spares_enemies_until_it_ends() {
 
     sim.tick = 1800;
     assert_eq!(sim.ceasefire_left(), None);
-    sim.damage_unit(theirs, Fx::from_int(100), ours, FxVec3::ZERO);
+    sim.damage_unit(theirs, Fx::from_int(100), ours, FxVec3::ZERO, None);
     assert_eq!(health(&sim, theirs), full - Fx::from_int(100));
     assert!(build(&mut sim, 800, 800));
 }
@@ -2480,7 +2480,7 @@ fn reinforcements_and_the_waves_still_to_come() {
     // The first giant down: the one still to come keeps the goal open.
     let kill = |sim: &mut Sim| {
         let id = sim.units().find(|u| u.type_id == giant && !u.dead).unwrap().id;
-        sim.damage_unit(id, Fx::from_int(100_000), id, FxVec3::ZERO);
+        sim.damage_unit(id, Fx::from_int(100_000), id, FxVec3::ZERO, None);
         for _ in 0..60 {
             sim.step(&[]);
         }
@@ -3166,7 +3166,7 @@ fn a_tower_makes_a_module_that_cannot_get_going_and_it_goes_with_the_tower() {
     assert_eq!(ground(&sim), cells, "it takes no ground");
     sim.unit_mut(module).unwrap().armored = true;
     let health = sim.types.get(tower_type).max_health;
-    sim.damage_unit(tower, health * 2, tower, FxVec3::ZERO);
+    sim.damage_unit(tower, health * 2, tower, FxVec3::ZERO, None);
     for _ in 0..5 {
         sim.step(&[]);
     }

@@ -16,5 +16,6 @@
 *.tnt binary
 *.ttf binary
 *.otf binary
+*.wasm binary
 # TA's map descriptions keep the CRLF line endings TA writes (and the map generator).
 *.ota -text

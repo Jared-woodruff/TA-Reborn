@@ -44,7 +44,7 @@ fn original_solar_collectors_close_when_hit_then_resume_production() {
         let id = sim.spawn_unit(types.id(name).unwrap(), 0, FxVec3::from_ints(800, 60, 800), 0, true).unwrap();
         for _ in 0..180 { sim.step(&[]); }
         assert!(sim.unit_flows(sim.unit(id).unwrap()).energy_make > Fx::ZERO, "{name} starts producing");
-        sim.damage_unit(id, Fx::from_int(10), id, FxVec3::ZERO);
+        sim.damage_unit(id, Fx::from_int(10), id, FxVec3::ZERO, None);
         let mut closed = false;
         let mut recovered = false;
         for _ in 0..900 {

@@ -6,7 +6,8 @@ resolver = "3"
 members = ["ta-reborn-ai", "examples/simple", "starter", "tests/misbehave"]
 
 [workspace.package]
-version = "1.0.0"
+# (The contract's version, `wit/`: the kit speaks it.)
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["TA Reborn contributors"]

@@ -2096,13 +2096,13 @@ impl Sim {
         self.scratch = near;
         if w.paralyzer {
             for (id, amount) in victims {
-                self.paralyze_unit(id, amount, source);
+                self.paralyze_unit(id, amount, source, Some(w.id));
             }
             return;
         }
         for (id, dmg) in victims {
             let dir = self.unit(id).map(|u| u.pos - pos).unwrap_or(FxVec3::ZERO);
-            self.damage_unit(id, dmg, source, dir);
+            self.damage_unit(id, dmg, source, dir, Some(w.id));
         }
         // Scorch/knock over trees and other destructible features.
         self.damage_features(pos, r, w.default_damage, w.def.fire_starter);
@@ -2116,7 +2116,7 @@ impl Sim {
     /// at 60 per second (the Spider's 900 is "15 seconds of paralysis"); a hit extends the
     /// stun to at least its own length, never past a minute. Aircraft and
     /// `ImmuneToParalyzer` units shrug it off.
-    pub(crate) fn paralyze_unit(&mut self, id: UnitId, amount: Fx, source: UnitId) {
+    pub(crate) fn paralyze_unit(&mut self, id: UnitId, amount: Fx, source: UnitId, weapon: Option<usize>) {
         // (Not an enemy's in a ceasefire.)
         if self.ceasefire_spares(source, id) {
             return;
@@ -2135,10 +2135,12 @@ impl Sim {
             u.paralyzed_until = u.paralyzed_until.max(tick + ticks).min(tick + 60 * TICKS_PER_SECOND as u64);
             u.last_attacker = Some(source);
             u.last_hit_tick = tick;
+            u.last_weapon = weapon;
         }
     }
 
-    pub(crate) fn damage_unit(&mut self, id: UnitId, damage: Fx, source: UnitId, dir: FxVec3) {
+    /// `weapon`: the weapon type that did it, if one did (its victim's computer player is told).
+    pub(crate) fn damage_unit(&mut self, id: UnitId, damage: Fx, source: UnitId, dir: FxVec3, weapon: Option<usize>) {
         if damage <= Fx::ZERO {
             return;
         }
@@ -2168,6 +2170,7 @@ impl Sim {
         u.last_attacker = Some(source);
         u.last_hit_tick = tick;
         u.last_damage = dmg;
+        u.last_weapon = weapon;
         // HitByWeapon(x, z) as RockUnit's: 500 × the direction the hit pushes the unit, in its
         // own frame (x from its z component, z from its x). The scripts jolt their hull by
         // that many angle units (about 3°); read as angles of up to 45°, hits tipped tanks
@@ -2589,7 +2592,7 @@ impl Sim {
         }
         self.scratch = near;
         for (id, dmg) in victims {
-            self.damage_unit(id, dmg, nobody, FxVec3::ZERO);
+            self.damage_unit(id, dmg, nobody, FxVec3::ZERO, Some(w.id));
         }
     }
 

@@ -301,7 +301,7 @@ impl Sim {
                     if segment_distance(p.prev_pos, stop, centre) <= radius + area && !self.shielded_from(centre, p.prev_pos, Some(p.owner_player)) {
                         p.hits.push(u.id);
                         if !self.ceasefire_spares_side(p.owner_player, u.owner) {
-                            self.damage_unit(u.id, w.damage_to(u.type_id), p.owner, p.vel);
+                            self.damage_unit(u.id, w.damage_to(u.type_id), p.owner, p.vel, Some(w.id));
                         }
                     }
                 }

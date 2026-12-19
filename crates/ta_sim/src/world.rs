@@ -483,6 +483,18 @@ impl World {
         self.components.get(spec).map_or(0, |c| c[self.idx(anchor.0, anchor.1)])
     }
 
+    /// Row `z` of `spec`'s regions: [`World::component`] of each cell of the row, west to east;
+    /// none for a row off the map, or a spec whose regions are not made. (A computer player made
+    /// as a mod keeps them: they never change once made.)
+    pub fn component_row(&self, spec: &MoveSpec, z: i32) -> Option<&[Region]> {
+        if z < 0 || z as u32 >= self.height {
+            return None;
+        }
+        let width = self.width as usize;
+        let start = z as usize * width;
+        self.components.get(spec)?.get(start..start + width)
+    }
+
     /// Every anchor cell's region for a spec, row by row (as [`World::component`] gives them one
     /// at a time), when they have been worked out for it.
     pub(crate) fn components_of(&self, spec: &MoveSpec) -> Option<&[Region]> {

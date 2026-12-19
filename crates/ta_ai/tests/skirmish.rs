@@ -8,7 +8,8 @@
 //! build power, the skirmish's computer player bonus) the even players' bonus and
 //! `TA_TEST_BONUS2` the odd players' (default: the same; when they differ, nobody's income is
 //! held to a floor at minute 10). `TA_TEST_SWAP=1` rotates the
-//! start positions; `TA_TEST_PLAYERS=n` plays n AIs (sides alternate ARM/CORE) and
+//! start positions, `TA_TEST_STARTS=2,0` names them by their number in the map's list (from 0),
+//! one for each player in turn; `TA_TEST_PLAYERS=n` plays n AIs (sides alternate ARM/CORE) and
 //! `TA_TEST_TEAMS=1` puts them on two alternating teams (e.g. a 2v2). `TA_TEST_SEED=n` changes
 //! the game's random seed (7), and with it the AIs' choices; `TA_TEST_TWEAKS=expanders=0`
 //! changes every AI's level parameters (`SkirmishAi::tweak`); `TA_TEST_GIVE_WAY=1` plays with
@@ -96,6 +97,9 @@ fn setup() -> Setup {
         sides: std::env::var("TA_TEST_SIDES").map(|s| s.split(',').map(|x| x.trim().to_ascii_uppercase()).collect()).unwrap_or_default(),
         players: std::env::var("TA_TEST_PLAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2),
         swap: std::env::var("TA_TEST_SWAP").is_ok(),
+        starts: std::env::var("TA_TEST_STARTS")
+            .map(|s| s.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().expect("TA_TEST_STARTS: start positions' numbers, 2,0")).collect())
+            .unwrap_or_default(),
         teams: std::env::var("TA_TEST_TEAMS").is_ok(),
         seed: std::env::var("TA_TEST_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(7),
         difficulty: [first, difficulty("TA_TEST_DIFFICULTY2").unwrap_or(first)],

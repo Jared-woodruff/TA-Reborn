@@ -9,7 +9,7 @@ battle (docs/MODDING.md, "Computer players of a mod's own").
 
 | Folder | What | Licence |
 |---|---|---|
-| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker), `voice` (what it says in the battle's chat) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
+| `wit/` | The contract, `ta-reborn:computer-player@1.1.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn, its own units' kills and its units hit), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker), `voice` (what it says in the battle's chat) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
 | `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
 | `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
@@ -39,6 +39,27 @@ A `cdylib` crate depending on `ta-reborn-ai`, as `examples/simple` does. `new` s
 as it starts (its catalogue of unit, weapon and feature types, the map through its queries) and
 may refuse to play, with a reason; `think` gives the turn's orders, every one of them the
 player's own.
+
+### Veterans and hits
+
+Its own units carry their kills and experience (`u.kills`, `u.xp`, and the rank its player sees,
+`u.rank()`: 0 to 3, veteran from about one kill of its worth, elite from six); its allies' and the
+enemy's carry none, as a player sees no other's ranks. `battle.hits` lists its units hit since
+its last think (on its first, since the battle began), the last hit each took: when, the weapon
+type that hit it (none for a fall or its own end), and who fired, where its side may know (a unit
+of its side, an enemy's in sight or a radar or sonar contact; none for one hidden from it). A unit
+destroyed since is among them, the hit that ended it, though no longer among its units
+(`battle.unit(hit.unit)` finds none).
+
+```rust
+for hit in battle.hits {
+    if let Some(attacker) = hit.attacker.and_then(|a| battle.unit(a)) {
+        // (In sight: its type, its health.)
+    } else if let Some(contact) = hit.attacker.and_then(|a| battle.contacts.iter().find(|c| c.id == a)) {
+        // (On radar: where it is.)
+    }
+}
+```
 
 ### The map's keys and the battle's files
 
@@ -168,7 +189,8 @@ options). `ai build` builds it for WebAssembly, makes the module a component of 
 (with the `wit-component` crate: no other tool needed), loads it as the game does and writes it
 into the mod (`mod/ai/<name>.wasm`). `soak` plays a battle with it against the game's own
 computer player, with no window, tells how it went (its thinks, how long they took, how much of
-their allowances they used) and plays it again to prove it plays the same. Then install the mod
+their allowances they used; with `--details`, the time the game took answering each kind of
+question it asked, and what was left, its own) and plays it again to prove it plays the same. Then install the mod
 (copy `mod/` into the game's mods folder, or `ta-tools mod pack my-ai/mod` for a package) and
 choose it for a seat on the skirmish page or in a multiplayer lobby.
 
@@ -198,7 +220,15 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
 - **Its side's view.** A module sees its own units and its allies' whole, the enemy's in sight as a
   player sees them, those on radar or sonar alone as contacts, every feature, and the map; its
   questions are answered as a player of its side would learn the answers. Units come sparse, with
-  the number of unit slots; features come once, then as they change.
+  the number of unit slots; features come once, then as they change. The ground's regions never
+  change once the battle has loaded: the kit keeps them a row of the map at a time as first asked
+  (`battle.world.component`), so mapping the whole ground costs a call a row, not a call a cell.
+- **Versions.** `wit/` names the contract's version. A later one adds to an earlier one and
+  changes nothing in it: the game runs a module made with an earlier kit of the same first number
+  as it was (1.0's plays on 1.1), and a module made for a later version than the game's is not
+  offered (the mod check says to update TA Reborn). The kit asks for what it was made with, and
+  `ta-tools ai new` copies the game's own kit, so a project made with a game's `ta-tools` runs on
+  that game and every later one of the same first number.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (WebAssembly instructions, about) and
   ask the game for 40,000,000 units of work (about a map cell looked at: each query costs a call
   and what it may look at, charged before it looks, a search every cell within its radius, a

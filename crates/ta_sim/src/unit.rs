@@ -585,6 +585,9 @@ pub struct Unit {
     pub last_attacker: Option<UnitId>,
     /// Size of the most recent hit (determines death severity).
     pub last_damage: Fx,
+    /// The weapon type of the most recent hit, if a weapon made it (its computer player is told:
+    /// `ta_ai_api::Hit`).
+    pub last_weapon: Option<usize>,
     pub killer: Option<UnitId>,
     pub kills: u64,
     /// Experience: kills weighted by the victim's value relative to this unit's.
@@ -652,21 +655,12 @@ impl Unit {
     /// Veterancy 0..1 from experience, with diminishing returns: one even kill gives 0.25,
     /// three give 0.5, six about 0.67.
     pub fn veterancy(&self) -> Fx {
-        self.xp / (self.xp + Fx::from_int(3))
+        ta_ai_api::veterancy_of(self.xp)
     }
 
     /// Rank shown to players: 0 recruit, 1 veteran, 2 hardened, 3 elite.
     pub fn rank(&self) -> u8 {
-        let v = self.veterancy();
-        if v >= Fx::from_ratio(2, 3) {
-            3
-        } else if v >= Fx::from_ratio(1, 2) {
-            2
-        } else if v >= Fx::from_ratio(1, 4) {
-            1
-        } else {
-            0
-        }
+        ta_ai_api::rank_of(self.xp)
     }
 
     /// A unit with default state; used by the simulation and for previews.
@@ -760,6 +754,7 @@ impl Unit {
             weapons: [WeaponState::default(); ta_data::unit::MAX_WEAPONS],
             last_attacker: None,
             last_damage: Fx::ZERO,
+            last_weapon: None,
             killer: None,
             kills: 0,
             xp: Fx::ZERO,

@@ -12,8 +12,8 @@
 //!
 //! A mod's computer player may play ([`Asked`]: `--ai`, `--against`): it plays in its sandbox
 //! as the game runs it, its thinks timed and what they used of their allowances measured
-//! ([`Measures`]), and the battle is played twice, to prove it plays the same each time, as
-//! multiplayer needs ([`Twice`]).
+//! ([`Measures`]; with `--details`, where their time went, by the contract's import), and the
+//! battle is played twice, to prove it plays the same each time, as multiplayer needs ([`Twice`]).
 //!
 //! Exit codes: 0 the battle played to its end; 1 it could not start (an error, from `main`);
 //! 2 it played but something went wrong ([`problems`]); 3 the simulation or a computer player
@@ -46,6 +46,9 @@ pub struct Options {
     pub against: Option<Against>,
     /// How many players: the sides go round them, and the even and odd players' computer players.
     pub players: usize,
+    /// The start positions by their number in the map's list (from 0), one for each player in
+    /// turn (none: the map's first ones, in its order): `--starts`.
+    pub starts: Vec<usize>,
     /// Played once, though a mod's computer player plays (else twice, to prove it plays the same).
     pub once: bool,
 }
@@ -172,6 +175,21 @@ pub struct Measures {
     pub lines: std::collections::BTreeMap<String, u64>,
     pub unknown_lines: std::collections::BTreeMap<String, u64>,
     pub not_heard: u64,
+    /// With `--details`: where its thinks' time went, most first: the game answering each of the
+    /// contract's imports it called, and taking the battle's snapshot for each think (the rest of
+    /// `think_seconds` its own, and the answers' passage into its memory).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<ImportLine>,
+}
+
+/// An import's calls in a mod's computer player's thinks, and the time the game took answering
+/// them (in seconds, on this computer), all told; or the battle's snapshots.
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportLine {
+    /// The contract's interface and function (`queries.component`), or `(the battle's snapshot)`.
+    pub import: String,
+    pub calls: u64,
+    pub seconds: f64,
 }
 
 /// A mod's computer player in its sandbox, as the game runs it, measured as it plays; the keys of
@@ -213,6 +231,9 @@ impl ta_ai::soak::Thinker for Sandboxed {
         if let Computer::Module { ai, .. } = &mut self.computer {
             let (answers, lines, not_heard) = (ai.take_answers(), ai.take_lines(), ai.not_heard());
             let mut m = self.measures.borrow_mut();
+            if let Some(times) = ai.import_times() {
+                m.imports = times.into_iter().map(|(import, t)| ImportLine { import: import.to_string(), calls: t.calls, seconds: t.nanos as f64 / 1e9 }).collect();
+            }
             m.answers += answers.len() as u64;
             m.not_heard = not_heard;
             for line in lines {
@@ -390,6 +411,7 @@ pub fn run(options: &Options) -> Result<i32> {
         minutes: options.minutes,
         sides: options.sides.clone(),
         players: options.players,
+        starts: options.starts.clone(),
         seed: options.seed,
         difficulty: [options.difficulty, own_odd],
         ..Setup::default()
@@ -482,7 +504,7 @@ fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, setup: Setup, json: bool, details: bo
     let played = match catcher.run(|| Battle::new(vfs, setup, &mut out)) {
         Err(message) => Played::Crashed(None, Crash { tick: None, doing: "setting_up".into(), player: None, message }),
         Ok(Err(error)) => Played::NotStarted(error.to_string()),
-        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &ai_files(vfs), &mut measures) {
+        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &ai_files(vfs), details, &mut measures) {
             Err(error) => Played::NotStarted(error),
             Ok(()) => played(&catcher, battle, &mut out, checked.then_some(&mut checksums)),
         },
@@ -500,12 +522,16 @@ fn ai_files(vfs: &std::sync::Arc<ta_vfs::Vfs>) -> std::sync::Arc<ta_ai_host::AiF
 }
 
 /// Seats the mods' computer players `seats` in the battle, each in its sandbox, as the game
-/// starts them (with the battle's `files`): why one could not start, if one could not.
-fn seat(battle: &mut Battle, seats: &[(usize, &Found)], files: &std::sync::Arc<ta_ai_host::AiFiles>, measures: &mut Vec<Rc<RefCell<Measures>>>) -> Result<(), String> {
+/// starts them (with the battle's `files`), with `timed` their imports timed: why one could not
+/// start, if one could not.
+fn seat(battle: &mut Battle, seats: &[(usize, &Found)], files: &std::sync::Arc<ta_ai_host::AiFiles>, timed: bool, measures: &mut Vec<Rc<RefCell<Measures>>>) -> Result<(), String> {
     for &(p, found) in seats {
-        let (computer, failure) = ta_ai_host::Computer::module(ta_ai_host::Engine::shared(), &found.module, p as u8, &found.options, files, battle.sim());
+        let (mut computer, failure) = ta_ai_host::Computer::module(ta_ai_host::Engine::shared(), &found.module, p as u8, &found.options, files, battle.sim());
         if let Some(failure) = failure {
             return Err(format!("P{p}'s computer player {} {failure}", found.label()));
+        }
+        if let Some(ai) = computer.module_ai_mut() {
+            ai.time_imports(timed);
         }
         let m = Rc::new(RefCell::new(Measures {
             player: p as u8,
@@ -746,6 +772,34 @@ fn told(options: &Options, mods: &[ModLine], mod_units: &BTreeSet<String>, repor
     s
 }
 
+/// Where a mod's computer player's thinks' time went (`--details`): the imports the game took
+/// longest answering, each with its share of the thinks' time, its calls and its time a call; the
+/// rest together; and what is left, the module's own.
+fn where_the_time_went(m: &Measures) -> String {
+    use std::fmt::Write as _;
+    /// The imports listed by name; those past them summed up.
+    const LISTED: usize = 12;
+    let mut s = String::new();
+    let total = m.think_seconds.max(f64::MIN_POSITIVE);
+    let share = |seconds: f64| seconds * 100.0 / total;
+    let _ = writeln!(s, "    Where its thinks' time went (the game answering its calls, by the contract's import):");
+    for line in m.imports.iter().take(LISTED) {
+        let each = if line.calls > 0 { line.seconds / line.calls as f64 } else { 0.0 };
+        // (A call under a microsecond in nanoseconds: most of the queries are.)
+        let each = if each < 1e-6 { format!("{:>6.0} ns", each * 1e9) } else { format!("{:>6.1} µs", each * 1e6) };
+        let calls = if line.calls == 1 { "call " } else { "calls" };
+        let _ = writeln!(s, "      {:>5.1}%  {:<32} {:>12} {calls}  {each} each", share(line.seconds), line.import, thousands(line.calls as i64));
+    }
+    let rest = &m.imports[m.imports.len().min(LISTED)..];
+    if !rest.is_empty() {
+        let (calls, seconds) = rest.iter().fold((0, 0.0), |(c, t), l| (c + l.calls, t + l.seconds));
+        let _ = writeln!(s, "      {:>5.1}%  {:<32} {:>12} calls", share(seconds), counted(rest.len(), "more import", "more imports"), thousands(calls as i64));
+    }
+    let answered: f64 = m.imports.iter().map(|l| l.seconds).sum();
+    let _ = writeln!(s, "      {:>5.1}%  its own (and the answers' passage into its memory)", share((m.think_seconds - answered).max(0.0)));
+    s
+}
+
 /// Who played a player: a mod's computer player, by its `<mod id>/<id>`, else the game's own at
 /// its level.
 fn played_by(p: &PlayerReport) -> String {
@@ -775,6 +829,9 @@ fn computer(m: &Measures) -> String {
         );
         if fuel > 50.0 || work > 50.0 || m.most_memory * 2 > m.memory_allowed {
             let _ = writeln!(s, "    Over half an allowance: a bigger battle (more units, a larger map, a longer one) may take it past, and stop it.");
+        }
+        if !m.imports.is_empty() {
+            s.push_str(&where_the_time_went(m));
         }
     }
     if m.answers > 0 || !m.lines.is_empty() || m.not_heard > 0 {
@@ -1007,7 +1064,7 @@ mod tests {
     /// the exit code.
     #[test]
     fn the_report_reads_for_a_mods_maker() {
-        let options = Options { map: "Mossvale".into(), minutes: 12, sides: Vec::new(), difficulty: ta_ai::Difficulty::Normal, seed: 7, json: false, details: false, ai: None, against: None, players: 2, once: false };
+        let options = Options { map: "Mossvale".into(), minutes: 12, sides: Vec::new(), difficulty: ta_ai::Difficulty::Normal, seed: 7, json: false, details: false, ai: None, against: None, players: 2, starts: Vec::new(), once: false };
         let mut played = report(12, [1, 0]);
         played.players[0].built.insert("SPRINTER".into(), 4);
         played.players[0].offered = vec!["SPRINTER".into()];
@@ -1077,7 +1134,7 @@ mod tests {
             player: 0, computer: "ta42ai/ta42".into(), name: "TA42".into(), options: vec![("difficulty".into(), "hard".into())],
             thinks: 1440, think_seconds: 2.88, longest_think: 0.0352, fuel: 1440 * 100_000_000, most_fuel: 600_000_000, fuel_allowed: ta_ai_host::THINK_FUEL,
             most_work: 1_000_000, work_allowed: ta_ai_host::THINK_WORK, most_memory: 48 << 20, memory_allowed: ta_ai_host::MAX_MEMORY as u64, stopped: None,
-            answers: 3, lines: [("ready".to_string(), 1), ("wave".to_string(), 1200)].into(), unknown_lines: Default::default(), not_heard: 4,
+            answers: 3, lines: [("ready".to_string(), 1), ("wave".to_string(), 1200)].into(), unknown_lines: Default::default(), not_heard: 4, imports: Vec::new(),
         };
         let same = Twice { same: true, parted_by: None };
         assert!(computer_problems(std::slice::from_ref(&m), Some(&same)).is_empty());
@@ -1103,6 +1160,33 @@ mod tests {
         assert!(problems[0].starts_with("P0's computer player ta42ai/ta42 stopped at 5:12: it thought for too long"), "{problems:?}");
         assert!(problems[1].contains("by 2:00"), "{problems:?}");
         assert!(computer(&m).contains("Stopped at 5:12: it thought for too long. The game's own computer player played on in its place."));
+    }
+
+    /// With `--details`, a computer player's part tells where its thinks' time went: the imports
+    /// the game took longest answering by name, the rest together, and its own time.
+    #[test]
+    fn where_a_computer_players_time_went_is_told_by_import() {
+        let line = |import: &str, calls: u64, seconds: f64| ImportLine { import: import.into(), calls, seconds };
+        let mut m = Measures { player: 0, computer: "x/y".into(), name: "Y".into(), thinks: 100, think_seconds: 2.0, ..Measures::default() };
+        assert!(!computer(&m).contains("Where its thinks' time went"), "not without --details");
+        m.imports = vec![line("battle.turn", 100, 0.5), line(ta_ai_host::SNAPSHOT, 100, 0.3), line("queries.component", 1_000_000, 0.2)];
+        m.imports.extend((0..12).map(|i| line(&format!("queries.x{i:02}"), 10, 0.01)));
+        let text = computer(&m);
+        for part in [
+            "Where its thinks' time went",
+            " 25.0%  battle.turn",
+            "100 calls  5000.0 µs each",
+            " 15.0%  (the battle's snapshot)",
+            "  10.0%  queries.component                   1,000,000 calls     200 ns each",
+            "   1.5%  3 more imports",
+            "  44.0%  its own",
+        ] {
+            assert!(text.contains(part), "{part:?} in:\n{text}");
+        }
+        // (In the JSON report only with them.)
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["imports"][0]["import"], "battle.turn");
+        assert!(serde_json::to_value(Measures::default()).unwrap().get("imports").is_none());
     }
 
     #[test]

@@ -1,9 +1,9 @@
-package ta-reborn:computer-player@1.0.0;
+package ta-reborn:computer-player@1.1.0;
 
 /// The battle as the computer player's side sees it.
 interface battle {
     // (Named so here: a function and a type may not share a name.)
-    use types.{catalogue as battle-catalogue, turn as battle-turn};
+    use types.{catalogue as battle-catalogue, turn as battle-turn, veteran, hit};
 
     /// The battle's unchanging tables: unit types, weapon types, feature definitions. Large: ask
     /// for them once, when the computer player starts.
@@ -13,6 +13,21 @@ interface battle {
     /// enemy's in sight, those on radar or sonar alone as contacts), with the features changed
     /// since it last asked.
     turn: func() -> battle-turn;
+
+    /// Its own units with kills or experience, in slot order: their kills and experience, which
+    /// make the rank its interface shows of each (the game's interface shows a player its own
+    /// units' ranks alone). Charged a call, a little for each of the battle's units (it looks
+    /// through them all) and a little for each told.
+    @since(version = 1.1.0)
+    veterans: func() -> list<veteran>;
+
+    /// Its own units hit since its last turn (on its first, since the battle began), in slot
+    /// order, then those destroyed since (no longer among its units), as they went: the last hit
+    /// each took, as its player learns of it (its unit under attack; one destroyed at a blow, the
+    /// blow). The same all through a turn, however often asked. Charged a call and a little for
+    /// each.
+    @since(version = 1.1.0)
+    hits: func() -> list<hit>;
 }
 
 /// What a computer player may ask of the battle beyond its turn: the ground, sight, the rules,
@@ -38,6 +53,13 @@ interface queries {
     /// The connected region of `spec`'s movement class a footprint anchored at `anchor` stands in
     /// (0: it cannot stand there).
     component: func(spec: move-spec, anchor: cell) -> region;
+    /// `component` for each cell of row `row` (its cells' second number), from the map's west
+    /// edge to its east: the map's width of regions; none for a row off the map, or a movement
+    /// class whose regions the battle has not worked out (`component` answers 0 for each of its
+    /// cells). The battle works its regions out from the ground as it loads, and never changes
+    /// them: a computer player may keep them (the kit does). Charged a call and a unit a cell.
+    @since(version = 1.1.0)
+    component-row: func(spec: move-spec, row: s32) -> option<list<region>>;
     /// Whether a unit of `spec` can stand anchored at `anchor` (`ignore`: a building's slot, left
     /// out: its own, its factory's).
     passable: func(spec: move-spec, anchor: cell, ignore: option<u32>) -> bool;

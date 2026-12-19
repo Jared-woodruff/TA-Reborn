@@ -1,5 +1,6 @@
-//! The battle goes through the contract (`sdk/wit`) and back unchanged: the catalogue, a turn, the
-//! features told turn by turn, every kind of command. (The kit compiles the same conversions over
+//! The battle goes through the contract (`sdk/wit`) and back unchanged: the catalogue, a turn (with
+//! its own units' kills and its units hit, told beside it since 1.1), the features told turn by
+//! turn, every kind of command. (The kit compiles the same conversions over
 //! its own bindings: a module reads what the game's own computer players read.)
 
 mod common;
@@ -40,12 +41,16 @@ fn catalogue_round_trip(window: &Window) {
     assert!(back == **c, "the catalogue changed going through the contract");
 }
 
-/// A turn there and back, the features told from none: what the module keeps is the battle.
+/// A turn there and back, the features told from none, with the veterans and the hits the kit asks
+/// for beside it (as the host's `battle.veterans` and `battle.hits` answer): what the module keeps
+/// is the battle.
 fn turn_round_trip(window: &Window, sim: &Sim) -> to_api::Kept {
     let s = window.snapshot();
     let all = sim.features.iter().enumerate().map(|(i, f)| (i as u32, to_wit::feature(f))).collect();
     let mut kept = to_api::Kept::default();
     to_api::take_turn(to_wit::turn(s, &sim.start_spots, sim.priority_targets(), sim.features.len(), all), &mut kept);
+    to_api::take_veterans(s.units.iter().flatten().filter_map(to_wit::veteran).collect(), &mut kept);
+    kept.snapshot.hits = s.hits.iter().map(|h| to_api::hit(to_wit::hit(h))).collect();
     assert_eq!(kept.snapshot.units.len(), s.units.len());
     for (a, b) in s.units.iter().zip(&kept.snapshot.units) {
         assert!(a == b, "unit {:?} changed going through the contract", a.as_ref().map(|u| u.id));
@@ -70,13 +75,17 @@ fn a_made_up_battle_goes_through_the_contract_unchanged() {
     // Four minutes on: units building, fighting, wrecks; as the battle is and as each side sees it.
     let mut ais = players(&sim);
     play(&mut sim, &mut ais, 4 * 60 * 30);
+    let mut told = (0, 0);
     for eyes in [None, Some(0), Some(1)] {
         window.take(&sim, eyes);
-        turn_round_trip(&window, &sim);
+        let kept = turn_round_trip(&window, &sim);
+        told.0 += kept.snapshot.units.iter().flatten().filter(|u| u.kills > 0 || u.xp > Fx::ZERO).count();
+        told.1 += kept.snapshot.hits.len();
     }
     let built = sim.units().count();
-    println!("four minutes in: {built} units, {} features", sim.features.len());
+    println!("four minutes in: {built} units, {} features; {} veterans and {} hits told", sim.features.len(), told.0, told.1);
     assert!(built > 10, "the made-up battle went on: {built} units");
+    assert!(told.0 > 0 && told.1 > 0, "kills and hits went through the contract: {told:?}");
 }
 
 /// The features told as a module is told them, turn by turn (those changed, and new ones),

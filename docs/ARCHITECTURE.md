@@ -2346,9 +2346,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 ## Computer players made as mods (`ta_ai_host`, `sdk/`)
 
 * A computer player a mod brings is a WebAssembly component of the contract
-  `ta-reborn:computer-player@1.0.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
-  once; `turn`, on its turns), `queries` (every question `ta_ai_api::Queries` asks, under the same
-  names), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
+  `ta-reborn:computer-player@1.1.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
+  once; `turn`, on its turns; since 1.1 `veterans`, its own units' kills and experience, and `hits`,
+  its units hit since its last turn), `queries` (every question `ta_ai_api::Queries` asks, under the
+  same names, and since 1.1 `component-row`, a row of the map's regions), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
   `read`: the battle's files under `ai/`), `log`, `debug` (`draw`: marks for its maker) and `voice` (`answer-ally`, `say`: what it says in the battle's chat), and
   exports `init(setup)` (its player and
   options; it may refuse, with a reason) and `think() -> list<command>`. The contract's types are `ta_ai_api`'s, field for field;
@@ -2357,6 +2358,24 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   sends battles and every command there and back unchanged. A turn's units are sparse (the slots
   in use and the slot count) and its features come whole once, then as they change (185 told in
   ten minutes of the made-up battle). Commands name their player; the host refuses any other.
+* The contract's versions (`ta_ai_api::CONTRACT_VERSION`): a later minor version adds functions
+  and types (`@since` in the WIT) and changes none, so the game runs modules made for its own
+  version and every earlier one of the same major (`validation::computers::runs`; the mod check
+  refuses a later one, which may call what the game lacks). wasmtime's linker gives a component's
+  imports of `@1.0.0` the host's `@1.1.0`, as semantic versioning has it; `tests/contract.rs`
+  plays the example made for 1.0 (`tests/fixtures/example-contract-1.0.wasm`, kept as `ta-tools
+  ai build` made it) and the same example made for 1.1 side by side: the same orders and
+  checksums. What 1.1 added is told beside 1.0's records, never in them: a unit's kills and
+  experience (`ta_ai_api::Unit::kills`, `xp`, `rank()`) come in `battle.veterans` (the player's
+  own units alone, as its interface shows ranks: `take_snapshot` leaves the others' at zero), and
+  its units hit since its last turn in `battle.hits` (`Snapshot::hits`: the last hit each took,
+  its tick, the weapon type, `Unit::last_weapon` in the simulation, set where a hit is recorded
+  and left out of its checksum, and the attacker when the player may know it: a unit of its side,
+  an enemy's in sight or on its radar, as the player's "under attack" warnings go; those destroyed
+  since too, the blow that ended them, from `Sim::lost`, where `remove_dead` keeps a unit's last hit
+  two seconds once its slot is empty, read by nothing in the simulation). A new version
+  of the contract bumps `ta_net::PROTOCOL`: a module made for it fails to start on an older game,
+  where the game's own computer player would play in its place, out of step with the others.
 * The kit (`sdk/`, MIT OR Apache-2.0, `sdk/README.md`): `ta-reborn-ai` builds a `ta_ai_api::Battle`
   from the imports (the catalogue kept, the queries answered by the game) behind a
   `ComputerPlayer` trait; `examples/simple`; `starter`, the game's own computer player (`ta_ai`
@@ -2387,7 +2406,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   computer player asks of the same cells some 400,000 times in that think) and `Fx` works in 64
   bits where the exact result fits (i128 is done in software routines on wasm32), it is 127,941,763
   and 2,814,383 on Red River, 47,196,258 and 4,546,045 on Metal Heck, its longest think there 12 ms
-  (34 before; the game's own 4.8). Each import is charged before it works: a call, plus the cells a
+  (34 before; the game's own 4.8). The kit keeps the ground's regions for the battle too, a row of
+  the map at a time as first asked (`component-row`, charged a call and a unit a cell; the
+  battle's regions are worked out from the ground as it loads and never change, so a module
+  mapping the ground in zones, as TA42AI does, asks for each row once where it would call
+  `component` for each cell, on Red River more than a million times), and answers a cell off the
+  map, or of a movement class the battle has no regions for, through `component`, so its answers
+  are always the game's. Each import is charged before it works: a call, plus the cells a
   search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
   simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`), the ground a
   clear shot looks at (a look every 16 px of the way for each of the unit's weapons,
@@ -2480,7 +2505,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   kit's modules). `ta-tools ai new` writes a project (the kit's crates, its lock file and its
   example or starter kit, built into `ta-tools` by `apps/ta_tools/build.rs`, with manifests that
   stand alone), `ai build` builds and componentizes it into its mod, and `soak --ai` plays a mod's
-  computer player in its sandbox through `ta_ai::soak::Thinker`, twice, comparing checksums.
+  computer player in its sandbox through `ta_ai::soak::Thinker`, twice, comparing checksums (with
+  `--details`, where its thinks' time went: `ModuleAi::time_imports` times each import's answer and
+  the battle's snapshot inside the host's own functions (`imports.rs`'s `timed!`, and `link`'s
+  `allowances.left`), wasmtime having no call hook built in; what is left is the module's own, and the answers' passage into its
+  memory; `--starts 2,0` names the players' start positions).
   A developer's switch also runs any module: `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
   (`TA_AI_MODULE_PLAYERS=1,2`), `apps/ta_game/src/game/computers.rs`. `Game.ais` holds
   `ta_ai_host::Computer`s (the game's own, or a module with its stand-in), which every loop that

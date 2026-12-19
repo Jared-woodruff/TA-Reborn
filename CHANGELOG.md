@@ -34,6 +34,15 @@
   with numbers, unit names and player names. The game greets allies on its behalf when its mod
   says it follows signals, and the mod check reviews its lines. See "Computer players of a mod's
   own" in docs/MODDING.md.
+- For modders, version 1.1 of the computer players' contract. A computer player knows its own
+  units' kills and ranks (as a player sees only their own), and which of its units were hit since
+  its last turn, those destroyed since included: when, by which weapon, and by whom where its side
+  could know (an enemy in sight or on radar). It can read the ground's regions a row of the map at a time, and the kit keeps them
+  for the battle, so mapping the whole ground takes a call a row instead of a call a cell (on Red
+  River, 960 calls instead of over half a million for each kind of movement). Computer players
+  built with the kit's first version play on unchanged. `ta-tools soak --details` shows where a
+  computer player's turns spend their time, question by question, and `--starts 2,0` chooses the
+  players' start positions.
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's

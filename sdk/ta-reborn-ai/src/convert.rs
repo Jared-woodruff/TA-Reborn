@@ -424,6 +424,9 @@ pub mod to_api {
             self_destruct_at: v.self_destruct_at,
             toggled: v.toggled,
             drone_of: v.drone_of.map(unit_id),
+            // (Not in the contract's unit, which 1.0 fixed: `take_veterans` gives them.)
+            kills: 0,
+            xp: Fx::ZERO,
         }
     }
 
@@ -455,6 +458,10 @@ pub mod to_api {
         api::Launch { owner_player: v.owner_player, weapon: v.weapon as usize, pos: vec3(v.pos) }
     }
 
+    pub fn hit(v: wit::Hit) -> api::Hit {
+        api::Hit { unit: unit_id(v.unit), tick: v.tick, weapon: v.weapon.map(|w| w as usize), attacker: v.attacker.map(unit_id) }
+    }
+
     pub fn map_figures(v: wit::MapFigures) -> api::MapFigures {
         api::MapFigures { width: v.width, height: v.height, sea_level: Fx(v.sea_level), metal_world: v.metal_world }
     }
@@ -483,6 +490,20 @@ pub mod to_api {
         pub features: Vec<api::Feature>,
         pub start_spots: Vec<FxVec3>,
         pub priority_targets: Vec<api::UnitId>,
+    }
+
+    /// The kills and experience of a turn's own units into its units ([`take_turn`]'s first), each
+    /// to the unit of its slot it names.
+    pub fn take_veterans(v: Vec<wit::Veteran>, kept: &mut Kept) {
+        for vet in v {
+            let id = unit_id(vet.unit);
+            if let Some(Some(u)) = kept.snapshot.units.get_mut(id.slot as usize)
+                && u.id == id
+            {
+                u.kills = vet.kills;
+                u.xp = Fx(vet.xp);
+            }
+        }
     }
 
     /// Takes a turn into what was kept from the last.
@@ -1064,6 +1085,15 @@ pub mod to_wit {
 
     pub fn launch(v: &api::Launch) -> wit::Launch {
         wit::Launch { owner_player: v.owner_player, weapon: v.weapon as u32, pos: vec3(v.pos) }
+    }
+
+    /// A unit's kills and experience, if it has any.
+    pub fn veteran(v: &api::Unit) -> Option<wit::Veteran> {
+        (v.kills > 0 || v.xp > Fx::ZERO).then(|| wit::Veteran { unit: unit_id(v.id), kills: v.kills, xp: v.xp.0 })
+    }
+
+    pub fn hit(v: &api::Hit) -> wit::Hit {
+        wit::Hit { unit: unit_id(v.unit), tick: v.tick, weapon: v.weapon.map(|w| w as u32), attacker: v.attacker.map(unit_id) }
     }
 
     pub fn map_figures(v: api::MapFigures) -> wit::MapFigures {

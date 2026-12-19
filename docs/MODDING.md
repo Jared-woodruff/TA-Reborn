@@ -965,7 +965,8 @@ game's own computer player, GPL-3.0-or-later, as the game.
 **Trying one.** `ta-tools soak --mod <mod folder> --ai <id>[:option=choice,...]` plays a battle
 with it against TA Reborn's own (`--against hard`, or another mod's computer player) and tells
 how it went: its thinks, how long they took, how much of their allowances they used, and whether
-it stopped ([below](#a-battle-of-computer-players-ta-tools-soak)). It plays the battle twice, to
+it stopped; with `--details`, which of its questions to the game took the time
+([below](#a-battle-of-computer-players-ta-tools-soak)). It plays the battle twice, to
 prove it plays the same each time, as multiplayer needs. In the game, turn the mod on and choose
 the computer player for a seat on the skirmish page or in a multiplayer lobby: its options show
 under it, and an income and build power bonus as for TA Reborn's own.
@@ -990,7 +991,12 @@ search finds a mod by its computer players' names.
   battle's seed. Its arithmetic is exact, floats too.
 - **Its side's view.** It sees its own units and its allies' whole, its enemies as its side sees
   them (in sight, or as radar and sonar contacts), every feature and the map; its questions are
-  answered as its side would learn the answers. It gives orders to its own units only. An attack
+  answered as its side would learn the answers. It gives orders to its own units only. It knows
+  its own units' kills and experience, and so their ranks (`Unit::kills`, `xp`, `rank()`; a player
+  sees no other's), and which of its units were hit since its last think (`battle.hits`: when,
+  by which weapon type, and who fired, where its side may know: a unit of its side, or an enemy's
+  in sight or on its radar or sonar, as the player's warnings of units under attack go; those
+  destroyed since too, the hit that ended them). An attack
   order is fired whatever the ground in the way, as in TA: `Battle::clear_shot` asks first whether
   a unit of its side has a shot the ground would not stop, at a place or at an enemy in sight.
 - **The map's keys and the battle's files.** It is given the map's own keys as its OTA file
@@ -1036,8 +1042,19 @@ search finds a mod by its computer players' names.
   `cache/computer-players` (the 16 last used), for later battles and runs. Each question a computer
   player asks the game is a call out of its sandbox, far slower than reading its own memory: ask
   for an area once rather than cell by cell where you can. The kit keeps what occupies a cell
-  (`Queries::occupant`) for the rest of the think once asked; `ta-tools soak --ai` says how long
-  each think took.
+  (`Queries::occupant`) for the rest of the think once asked, and the ground's regions
+  (`World::component`) for the battle, a row of the map at a time as first asked: they never
+  change once the battle has loaded, so mapping the whole ground costs a call a row.
+  `ta-tools soak --ai` says how long each think took, and with `--details` which questions took it.
+- **Versions.** The kit and the game speak a contract (`sdk/wit`), its version in the kit's
+  `wit` folder (`ta-reborn:computer-player@1.1.0`). A later version adds to an earlier one and
+  changes nothing in it, so the game runs computer players made with an earlier kit of the same
+  first number as they were: one made with the kit of 1.0 plays on. One made for a later version
+  than the game's is not offered: the mod check says to update TA Reborn. A project builds with
+  the kit it was made with, its `kit/` folder: to give a computer player what a later version adds
+  (1.1: its units' kills and hits, the ground's regions a row at a time), put the `kit/` of a
+  project a later `ta-tools ai new` makes in place of its own (from the starter kit, with your
+  changes to `kit/ta_ai` carried over) and build it again. What it did before, it does the same.
 - **Where it plays.** In skirmishes and multiplayer battles. Campaign missions, scenarios,
   Conquest and the launcher's quick battle keep TA Reborn's own. A saved game's computer players
   start again as it loads and play the battle over to where it was saved; a replay needs none
@@ -2692,7 +2709,7 @@ unknown), and once it is decided, the goals that decided it.
 #### A battle of computer players: `ta-tools soak`
 
 ```text
-ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--players <n>] [--ai <id>[:<option>=<choice>,...]] [--against easy|normal|hard|<id>[:...]] [--once] [--json]
+ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--players <n>] [--starts <n>,<n>...] [--ai <id>[:<option>=<choice>,...]] [--against easy|normal|hard|<id>[:...]] [--once] [--details] [--json]
 ```
 
 Two computer players fight a battle with the mod on, with no window, as fast as the computer goes
@@ -2702,7 +2719,9 @@ Mossvale, one of TA Reborn's own maps (`--map` names another), and lasts 12 minu
 up to 240). Arm plays Core, or the data's first two sides play. `--sides` names two: P0 plays the
 first, P1 the second (`--sides ARM,ARM` plays a side against itself). `--seed` plays another battle
 on the same map. `--players` sets more players, up to the map's start positions: the sides take
-turns round them.
+turns round them. The players start from the map's first start positions, in its order; `--starts`
+names one for each player in turn by its number in the map's list, from 0 (`--starts 2,0`: P0
+from the map's third, P1 from its first).
 
 A mod's own [computer player](#computer-players-of-a-mods-own) plays P0 (and every other player
 from it) with `--ai <id>`, its options after a colon (`--ai ta42:difficulty=hard,zones=on`;
@@ -2722,7 +2741,10 @@ It tells:
 - script faults, and the other warnings the game logged;
 - a mod's computer players' thinks, how long they took on this computer (on average and at
   most), the most of a think's allowances they used (fuel, the game's work, memory) and, for one
-  that stopped, when and why; and whether the battle played the same twice;
+  that stopped, when and why; and whether the battle played the same twice; with `--details`,
+  where its thinks' time went: the game answering each of the contract's functions it called (how
+  many calls, their share of the time, the time a call), and taking the battle's snapshot for each
+  think, the rest its own (`--details` also prints the battle as it goes);
 - if the simulation crashes, when, what it was doing, and the battle up to then.
 
 A unit never built is no fault in itself: the computer players choose by their own rules, and a

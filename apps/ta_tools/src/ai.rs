@@ -348,7 +348,9 @@ players' contract, loads it as the game does and writes it into `mod/ai/`.
 - In a battle against TA Reborn's own: `ta-tools soak --mod "<this folder>/mod" --ai {player}`
   plays one as fast as the computer goes and tells how it went, how long its thinks took and how
   much of their allowances they used, and plays it again to prove it plays the same (as
-  multiplayer needs). `--against hard`, `--minutes 20`, `--map "Coast To Coast"`, `--players 4`.
+  multiplayer needs). `--against hard`, `--minutes 20`, `--map "Coast To Coast"`, `--players 4`,
+  `--starts 1,0` (the players' start positions, by their number in the map's list); `--details`
+  tells where its thinks' time went, question by question.
 - In the game: put `mod/` in one of TA Reborn's mod folders (the launcher's MODS page, MOD
   FOLDERS...), turn it on, and choose it for a computer's seat of a skirmish.
 - Check the mod as the launcher does: `ta-tools validate-mod "<this folder>/mod"`.
