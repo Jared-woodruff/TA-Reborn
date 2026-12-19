@@ -165,12 +165,13 @@ pub fn stopped_words(player: &str, failure: &Failure) -> String {
 }
 
 /// The files under `ai/` a battle's computer players made as mods may read: the game's files as
-/// they are mounted (the install, TA Reborn's own, the mods in play), listed now, each read when a
-/// module first asks for it and kept for the battle. Every computer of a multiplayer battle has
-/// the same: its check of the game's files covers them.
+/// they are mounted (the install, TA Reborn's own, the mods in play), listed now with their sizes,
+/// each read when a module first asks for it and kept for the battle. Every computer of a
+/// multiplayer battle has the same: its check of the game's files covers them.
 pub fn ai_files(vfs: &Arc<ta_vfs::Vfs>) -> Arc<AiFiles> {
     let read = vfs.clone();
-    AiFiles::new(vfs.list("ai", None, true), move |path| read.read_opt(path))
+    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
+    AiFiles::new(listed, move |path| read.read_opt(path))
 }
 
 /// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its

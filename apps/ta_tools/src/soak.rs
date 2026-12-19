@@ -471,7 +471,8 @@ fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, setup: Setup, json: bool, details: bo
 /// those mounted, each read when first asked for.
 fn ai_files(vfs: &std::sync::Arc<ta_vfs::Vfs>) -> std::sync::Arc<ta_ai_host::AiFiles> {
     let read = vfs.clone();
-    ta_ai_host::AiFiles::new(vfs.list("ai", None, true), move |path| read.read_opt(path))
+    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
+    ta_ai_host::AiFiles::new(listed, move |path| read.read_opt(path))
 }
 
 /// Seats the mods' computer players `seats` in the battle, each in its sandbox, as the game

@@ -978,10 +978,11 @@ under it, and an income and build power bonus as for TA Reborn's own.
   writes them, the header's and those of the battle's schema (`Battle::map_keys`: the profile the
   map names for TA's computer players, `aiprofile`, among them), and may read every file under
   `ai/` of the battle's content, whole: the game's install, TA Reborn's own files and the mods
-  turned on, of a file several have the last mod's, as the game reads every file. TA's AI profiles
-  are there (`ai/<profile>.txt`), and so are tables of the mod's own: a computer player can be
-  tuned by files its mod, or another mod, brings. Every computer of a multiplayer battle has the
-  same files, as the lobby makes sure.
+  turned on, of a file several have the last mod's, as the game reads every file: up to 32 MiB of
+  them in a battle, each file counted once however often it is read. TA's AI profiles are there
+  (`ai/<profile>.txt`), and so are tables of the mod's own: a computer player can be tuned by files
+  its mod, or another mod, brings. Every computer of a multiplayer battle has the same files, as the
+  lobby makes sure.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (about as many WebAssembly instructions)
   and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
   left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs
@@ -998,8 +999,9 @@ under it, and an income and build power bonus as for TA Reborn's own.
   version. Saved games and replays name the mod as they name every mod in play.
 
 **MOD INFO**'s check (and `ta-tools validate-mod`) reads each as the game does. An id, option or
-choice that is not sound, or a module missing, larger than 64 MiB or not a component of the
-contract the game runs, is an error (`computer_player.*`): the game would not offer it, or TA
+choice that is not sound, or a module missing, larger than 64 MiB, not a component of the
+contract the game runs or with a start function (a module's code runs from its `init` on), is an
+error (`computer_player.*`): the game would not offer it, or TA
 Reborn's own would play in its place. A default that is none of its choices is a warning; a
 module in `ai/` no computer player names, a note. **HOW TA REBORN PLAYS IT** lists them
 (`engine.computer_players`), and the mod's other files under `ai/` as theirs to read

@@ -42,6 +42,9 @@ pub enum Problem {
     Version(String),
     /// It does not export one of the contract's functions (its name).
     Exports(&'static str),
+    /// A core module of it has a start function, which would run as it is instantiated: the game
+    /// runs a computer player's code from its `init` on (`ta_ai_host`'s `stack::NO_START`).
+    Start,
 }
 
 /// The WebAssembly the game's engine runs (`ta_ai_host`'s, wasmtime as the game builds it):
@@ -73,6 +76,7 @@ pub fn inspect(bytes: &[u8]) -> Result<(), Problem> {
     for payload in Parser::new(0).parse_all(bytes) {
         match payload.map_err(|e| Problem::Invalid(e.to_string()))? {
             Payload::ModuleSection { .. } | Payload::ComponentSection { .. } => depth += 1,
+            Payload::StartSection { .. } => return Err(Problem::Start),
             Payload::End(_) => depth = depth.saturating_sub(1),
             Payload::ComponentImportSection(reader) if depth == 0 => {
                 for import in reader {
@@ -125,6 +129,8 @@ pub fn problem_words(path: &str, problem: &Problem) -> (Words, &'static str) {
             en("Build it against the kit of this TA Reborn's version, or update TA Reborn.")),
         Problem::Exports(name) => (enf("{path} does not export the contract's function {name}: the game cannot start it.", [("path", at()), ("name", Fill::name(*name))]),
             en("Export the computer player with the kit's export_computer_player! macro.")),
+        Problem::Start => (enf("{path} has a start function, which would run as it is instantiated: the game runs a computer player's code from its init on, and cannot start it.", [("path", at())]),
+            en("Take the start function out (do that work in init); ta-tools ai build makes modules without one.")),
     }
 }
 
@@ -282,6 +288,22 @@ mod tests {
         assert_eq!(inspect(b"\0asm\x0d\0\x01\0"), Err(Problem::Exports("init")));
     }
 
+    /// A component whose core module has a start function: refused, whatever it exports.
+    #[test]
+    fn a_start_function_is_refused() {
+        let module: &[u8] = &[
+            0, b'a', b's', b'm', 1, 0, 0, 0, // a core module
+            1, 4, 1, 0x60, 0, 0, // a type: no parameters, no results
+            3, 2, 1, 0, // a function of it
+            8, 1, 0, // the start function: that one
+            10, 4, 1, 2, 0, 0x0b, // its body: nothing
+        ];
+        let mut component = b"\0asm\x0d\0\x01\0".to_vec();
+        component.extend([1, module.len() as u8]);
+        component.extend(module);
+        assert_eq!(inspect(&component), Err(Problem::Start));
+    }
+
     /// The game's engine runs no threads, relaxed SIMD, 64-bit memories, garbage collection or
     /// exceptions: refused here as there; the component model is there.
     #[test]
@@ -297,7 +319,7 @@ mod tests {
 
     #[test]
     fn every_problem_has_its_words() {
-        let problems = [Problem::NotWasm, Problem::Module, Problem::Invalid("why".into()), Problem::Imports("wasi:cli/environment@0.2.0".into()), Problem::Version("2.0.0".into()), Problem::Exports("think")];
+        let problems = [Problem::NotWasm, Problem::Module, Problem::Invalid("why".into()), Problem::Imports("wasi:cli/environment@0.2.0".into()), Problem::Version("2.0.0".into()), Problem::Exports("think"), Problem::Start];
         for problem in problems {
             let (words, suggestion) = problem_words("ai/x.wasm", &problem);
             assert!(words.english().starts_with("ai/x.wasm "), "{}", words.english());

@@ -330,8 +330,8 @@ original game's).
   64 MiB (`computer_player.module_too_large`) or not a component of the computer players' contract
   that the game's engine runs (`computer_player.module`: not WebAssembly, a module as the
   compiler leaves it, WebAssembly of features the engine leaves out, imports of something else or
-  of another version of the contract, or without `init` and `think`, each told in words of its
-  own); more than 8 options (`computer_player.options`), an option's or a choice's id not sound
+  of another version of the contract, without `init` and `think`, or with a core module's start
+  function, which would run before `init`, each told in words of its own); more than 8 options (`computer_player.options`), an option's or a choice's id not sound
   or taken twice (`computer_player.option_id`, `computer_player.option_duplicate`,
   `computer_player.choice_id`, `computer_player.choice_duplicate`), or an option of no choices or
   more than 32 (`computer_player.choices`): errors, as the game would not offer it, or TA

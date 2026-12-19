@@ -70,7 +70,8 @@ fn new(player: u8, _options: &Options, battle: &Battle) -> Result<Self, String> 
 
 `battle.ai_files()` lists them (`ai/default.txt`: in lower case, in order); `read_ai_file` reads
 one by such a path, its case ignored, and says why it did not (`FileError::Missing`, `Outside`
-`ai/`, `TooLarge`: past 16 MiB). `ta_reborn_ai::files::{paths, read}` are the same. The game's own
+`ai/`, `TooLarge`: past 16 MiB, `TooMuch`: past the 32 MiB a computer player may read in a
+battle, each file counted once however often it is read). `ta_reborn_ai::files::{paths, read}` are the same. The game's own
 computer players are given neither (code shared with them reads none): a module alone reads them.
 
 ## Making, building and trying one
@@ -140,6 +141,9 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   (asking is charged as a call): a search that goes on as long as there is time can stop in time.
   Reading a file is charged a unit of work for every 16 bytes of it, and listing them, of their
   paths.
+- **Its code runs from `init` on.** A component whose core module has a start function is
+  refused (the game and the mod check say so): what a start function would do, do in `new`. The
+  kit's modules have none.
 - **Failing.** A module that panics, runs past an allowance, nests its calls past the stack's,
   names a unit type, weapon, feature or weapon slot the battle has not, or orders another
   player's units is stopped for good, the same tick on every computer, and the game's own

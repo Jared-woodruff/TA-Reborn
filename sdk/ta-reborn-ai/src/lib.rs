@@ -195,6 +195,7 @@ pub mod files {
             host::ReadError::Missing => FileError::Missing,
             host::ReadError::Outside => FileError::Outside,
             host::ReadError::TooLarge => FileError::TooLarge,
+            host::ReadError::TooMuch => FileError::TooMuch,
         })
     }
 }

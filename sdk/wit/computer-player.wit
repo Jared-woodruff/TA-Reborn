@@ -166,12 +166,16 @@ interface files {
         outside,
         /// Larger than a call carries (16 MiB).
         too-large,
+        /// It would take what the computer player has read of the battle's files past 32 MiB
+        /// (each file counted once, however often it is read).
+        too-much,
     }
 
     /// Every file under `ai/`, by path (`ai/default.txt`: in lower case, `/` between folders), in
     /// order.
     paths: func() -> list<string>;
-    /// A file, whole: `path` as `paths` gives it (its case ignored, a `\` taken for `/`).
+    /// A file, whole: `path` as `paths` gives it (its case ignored, a `\` taken for `/`). A
+    /// computer player may read 32 MiB of them in a battle, each file counted once.
     read: func(path: string) -> result<list<u8>, read-error>;
 }
 

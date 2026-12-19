@@ -361,6 +361,9 @@ pub enum FileError {
     Outside,
     /// Larger than the game gives a module at once (16 MiB).
     TooLarge,
+    /// It would take what the module has read of the battle's files past what it may (32 MiB in a
+    /// battle, each file counted once).
+    TooMuch,
 }
 
 /// What is left of a module's allowances for the call under way (its think, or its start): past

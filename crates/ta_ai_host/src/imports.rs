@@ -82,8 +82,9 @@ pub struct Host {
     window: Window,
     /// The features as the module was last told them (by `turn`).
     sent: Vec<api::Feature>,
-    /// The battle's files under `ai/`.
+    /// The battle's files under `ai/`, and what it has read of them.
     files: std::sync::Arc<AiFiles>,
+    reading: crate::files::Reading,
     work: i64,
     /// The call's allowances, as it began: fuel, and the game's work.
     allowance: (u64, i64),
@@ -98,7 +99,7 @@ pub struct Host {
 
 impl Host {
     pub(crate) fn new(player: u8, files: std::sync::Arc<AiFiles>) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
@@ -340,21 +341,22 @@ impl battle::Host for Host {
 
 impl files::Host for Host {
     fn paths(&mut self) -> wasmtime::Result<Vec<String>> {
-        let bytes: usize = self.files.paths().iter().map(String::len).sum();
+        let bytes: usize = self.files.paths().map(str::len).sum();
         self.charge(CALL + bytes.div_ceil(16) as u64)?;
-        Ok(self.files.paths().to_vec())
+        Ok(self.files.paths().map(str::to_owned).collect())
     }
 
     fn read(&mut self, path: String) -> wasmtime::Result<Result<Vec<u8>, files::ReadError>> {
         self.charge(CALL + path.len().div_ceil(16) as u64)?;
         let Some(path) = under_ai(&path) else { return Ok(Err(files::ReadError::Outside)) };
-        match self.files.read(&path) {
+        match self.reading.read(&self.files, &path) {
             Ok(bytes) => {
                 self.charge(bytes.len().div_ceil(16) as u64)?;
                 Ok(Ok(bytes.to_vec()))
             }
             Err(Unread::Missing) => Ok(Err(files::ReadError::Missing)),
             Err(Unread::TooLarge) => Ok(Err(files::ReadError::TooLarge)),
+            Err(Unread::TooMuch) => Ok(Err(files::ReadError::TooMuch)),
         }
     }
 }

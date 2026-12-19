@@ -247,7 +247,8 @@ impl ModuleAi {
         // Instantiating lays the module's data into its memory, a page at a time, and the pages
         // are the compiler's: 4 KiB here, 16 KiB on Apple's processors, 64 KiB for Pulley. The fuel
         // that takes differs from computer to computer, so it has an allowance of its own, and
-        // `init` starts again from a full one: from there on every computer counts the same.
+        // `init` starts again from a full one: from there on every computer counts the same. None
+        // of the module's code runs before (`stack::NO_START`), so none sees that fuel.
         store.set_fuel(INIT_FUEL).map_err(|e| Failure::Load(e.to_string()))?;
         let exports = match bindings::Player::instantiate(&mut store, &component, &engine.linker) {
             Ok(e) => e,

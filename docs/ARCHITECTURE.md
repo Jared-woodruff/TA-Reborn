@@ -2397,17 +2397,22 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   starts from `MapInfo::keys` and the chosen schema's `MapSchema::keys`, the keys in lower case,
   in file order, read by nothing in the simulation; `ta_ai_api::MapKeys` in the catalogue, its
   `get` the schema's before the header's) and the battle's files under `ai/` (`AiFiles`: listed
-  as the battle starts, `mod_ai::ai_files` over the game's VFS, read when a module first asks for
-  one and kept for the battle, shared by its modules; a path is taken in lower case with `/`, under
-  `ai/` with no empty, `.` or `..` part (`files::under_ai`); a read is charged a call and a unit
-  for every 16 bytes of the path and of the file; past 16 MiB a file is `too-large`, as a call
-  carries no more). Every computer of a multiplayer battle has the same: `Compatibility::load`'s
+  as the battle starts with their sizes, `mod_ai::ai_files` over the game's VFS, read when a
+  module first asks for one and kept for the battle, shared by its modules; a path is taken in
+  lower case with `/`, under `ai/` with no empty, `.` or `..` part (`files::under_ai`); a read is
+  charged a call and a unit for every 16 bytes of the path and of the file; past 16 MiB a file is
+  `too-large`, as a call carries no more; a module reads 32 MiB in a battle at most, each file
+  counted once (`files::Reading`; past it `too-much`, decided on the listed size, nothing read),
+  so what the game keeps for the modules outside their memories is bounded; a file whose bytes no
+  longer match its listed size reads as `missing`). Every computer of a multiplayer battle has the same: `Compatibility::load`'s
   hash covers `ai/`, and a record's mods their files. The game's own computer players are given
   neither (`Queries`' defaults: no files).
 * Fuel is counted the same on every computer from `init` on: instantiating lays the module's
   data into memory a page at a time, and the pages are the compiler's (4 KiB on x86-64, 16 on
   Apple's processors, 64 for Pulley), so instantiating has an allowance of its own and `init`
-  starts from a full one. `tests/sandbox.rs` plays a module and the example on Cranelift and
+  starts from a full one. No code of a module runs before `init`: a component whose core module
+  has a start function is refused as it loads (`stack::NO_START`, and the mod check's
+  `Problem::Start`), so nothing sees that fuel or could run out of it on one computer alone. `tests/sandbox.rs` plays a module and the example on Cranelift and
   Pulley side by side: the same commands, fuel and work left at every think, the same checksums.
 * The stack (`stack`): a frame's size is its compiler's, so a module nesting its calls as deep as
   wasmtime lets it would stop at another call on another computer. Before compiling, every core
