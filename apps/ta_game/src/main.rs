@@ -603,6 +603,8 @@ fn run() -> Result<()> {
         config.change_for_this_run(|c| safe_graphics(&mut c.graphics));
         log::info!("safe graphics for this run: in a window, the Low level, no ray tracing, vsync");
     }
+    // (Computer players made as mods: compiled once, kept for the next battles and runs.)
+    ta_ai_host::compiled::keep_in(ta_config::config_dir().join("cache").join("computer-players"));
     // The interface's language (`TA_LANG` overrides it, e.g. for captures).
     let language = std::env::var("TA_LANG").unwrap_or_else(|_| config.gameplay.language.clone());
     if let Err(e) = ta_ui::i18n::set_language(&language, &ta_ui::i18n::language_dirs(&ta_config::config_dir())) {

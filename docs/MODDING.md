@@ -1001,7 +1001,9 @@ search finds a mod by its computer players' names.
   them in a battle, each file counted once however often it is read. TA's AI profiles are there
   (`ai/<profile>.txt`), and so are tables of the mod's own: a computer player can be tuned by files
   its mod, or another mod, brings. Every computer of a multiplayer battle has the same files, as the
-  lobby makes sure.
+  lobby makes sure; the game reads them all as the battle's first computer player of a mod starts,
+  never in the middle of the battle (up to 64 MiB of them, in the order of their names: those past
+  it are missing on every computer alike).
 - **Marks for its maker.** It may draw on the battlefield for you, its maker, what it is about:
   dots, lines and circles laid on the ground, and words (`Battle::mark`, `Mark::point`, `line`,
   `circle`, `label`; up to 1,024 a think, a label's first 64 bytes). The game shows them over the
@@ -1027,8 +1029,15 @@ search finds a mod by its computer players' names.
   and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
   left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs
   past an allowance, panics or gives an order not its own is stopped at the same think on every
-  computer: TA Reborn's own computer player (normal) plays on in its place, and the players are
-  told. One whose module does not start is replaced so from the start.
+  computer: TA Reborn's own computer player (normal) plays on in its place, the memory the module
+  held is given back, and the players are told. One whose module does not start, or is larger than
+  64 MiB, is replaced so from the start.
+- **Its speed.** The game compiles a module once and keeps it compiled, in its settings folder's
+  `cache/computer-players` (the 16 last used), for later battles and runs. Each question a computer
+  player asks the game is a call out of its sandbox, far slower than reading its own memory: ask
+  for an area once rather than cell by cell where you can. The kit keeps what occupies a cell
+  (`Queries::occupant`) for the rest of the think once asked; `ta-tools soak --ai` says how long
+  each think took.
 - **Where it plays.** In skirmishes and multiplayer battles. Campaign missions, scenarios,
   Conquest and the launcher's quick battle keep TA Reborn's own. A saved game's computer players
   start again as it loads and play the battle over to where it was saved; a replay needs none

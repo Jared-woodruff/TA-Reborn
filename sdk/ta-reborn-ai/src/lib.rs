@@ -129,6 +129,7 @@ impl<T: ComputerPlayer> bindings::Guest for Glue<T> {
         let catalogue = convert::to_api::catalogue(host_battle::catalogue());
         let mut kept = Kept::default();
         convert::to_api::take_turn(host_battle::turn(), &mut kept);
+        queries::new_call(kept.snapshot.map.width, kept.snapshot.map.height);
         let options = Options { pairs: setup.options };
         let player = {
             let battle = battle(&catalogue, &kept);
@@ -144,6 +145,7 @@ impl<T: ComputerPlayer> bindings::Guest for Glue<T> {
         let out = KIT.with_borrow_mut(|kit| {
             let Some(kit) = kit.as_mut() else { return Vec::new() };
             convert::to_api::take_turn(host_battle::turn(), &mut kit.kept);
+            queries::new_call(kit.kept.snapshot.map.width, kit.kept.snapshot.map.height);
             let battle = battle(&kit.catalogue, &kit.kept);
             let out = kit.player.think(&battle);
             out.iter().map(convert::to_wit::command).collect()

@@ -19,6 +19,7 @@
 
 pub mod files;
 pub mod imports;
+pub mod compiled;
 pub mod stack;
 mod voice;
 
@@ -57,6 +58,8 @@ use bindings::ta_reborn::computer_player::types as wit;
 
 /// The most memory a module may have, all its memories told.
 pub const MAX_MEMORY: usize = 512 << 20;
+/// The largest module the game runs, in bytes (as a mod's check says: `ComputerPlayer::MODULE_MAX`).
+pub const MODULE_MAX: usize = 64 << 20;
 /// The most memories, tables and table entries (all told) a module may have.
 pub const MAX_MEMORIES: usize = 4;
 pub const MAX_TABLES: usize = 16;
@@ -153,6 +156,10 @@ pub(crate) fn config(backend: Backend) -> Result<wasmtime::Config, String> {
     Ok(config)
 }
 
+/// The most modules an engine keeps compiled in memory: those last loaded (a modder trying build
+/// after build leaves the older ones behind).
+pub const KEPT_IN_MEMORY: usize = 8;
+
 /// The modules' engine: how they are compiled and run, and those compiled so far (by their bytes).
 pub struct Engine {
     engine: wasmtime::Engine,
@@ -187,12 +194,19 @@ impl Engine {
         self.backend
     }
 
-    /// The component in `bytes`, its frames counted ([`stack`]) and compiled (once for the same
-    /// bytes).
+    /// The component in `bytes`, its frames counted ([`stack`]) and compiled: once for the same
+    /// bytes, kept in memory (the last [`KEPT_IN_MEMORY`]) and on disk ([`compiled::keep_in`]).
     pub fn load(&self, bytes: &[u8]) -> Result<Component, Failure> {
-        let mut compiled = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, c)) = compiled.iter().find(|(b, _)| **b == *bytes) {
-            return Ok(c.clone());
+        if bytes.len() > MODULE_MAX {
+            return Err(Failure::Load(format!("a module of {} MiB: the game runs modules of up to {} MiB", bytes.len().div_ceil(1 << 20), MODULE_MAX >> 20)));
+        }
+        let mut kept = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = kept.iter().position(|(b, _)| **b == *bytes) {
+            // (Last used now.)
+            let found = kept.remove(at);
+            let component = found.1.clone();
+            kept.push(found);
+            return Ok(component);
         }
         // (A module as the compiler leaves it: version 1, where a component is a layer above.)
         if bytes.starts_with(b"\0asm") && bytes.get(4..8) == Some(&[1, 0, 0, 0]) {
@@ -203,8 +217,18 @@ impl Engine {
         let counted = stack::count_frames(bytes, stack::STACK_SLOTS)
             // (One that does not read as a component: wasmtime's words say why, as a rule.)
             .map_err(|e| Failure::Load(Component::new(&self.engine, bytes).err().map_or(e, |w| format!("{w:#}"))))?;
-        let component = Component::new(&self.engine, &counted).map_err(|e| Failure::Load(format!("{e:#}")))?;
-        compiled.push((Arc::from(bytes), component.clone()));
+        let component = match compiled::find(&self.engine, &counted) {
+            Some(component) => component,
+            None => {
+                let component = Component::new(&self.engine, &counted).map_err(|e| Failure::Load(format!("{e:#}")))?;
+                compiled::keep(&self.engine, &counted, &component);
+                component
+            }
+        };
+        if kept.len() >= KEPT_IN_MEMORY {
+            kept.remove(0);
+        }
+        kept.push((Arc::from(bytes), component.clone()));
         Ok(component)
     }
 }
@@ -233,10 +257,16 @@ fn link(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
 /// A computer player made as a mod, in its sandbox.
 pub struct ModuleAi {
     player: u8,
-    store: Store<Host>,
-    exports: bindings::Player,
+    state: State,
     failed: Option<Failure>,
     thinks: u64,
+}
+
+/// A module running, or stopped: then its store is gone (its memory, its instances), and what the
+/// game still asks of it (its last allowances, its marks, what it said) kept.
+enum State {
+    Running { store: Box<Store<Host>>, exports: bindings::Player },
+    Stopped { host: Box<Host>, fuel_left: u64 },
 }
 
 impl ModuleAi {
@@ -245,6 +275,8 @@ impl ModuleAi {
     /// `SkirmishAi::with_persona` starts the game's own).
     pub fn new(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], files: &Arc<AiFiles>, sim: &Sim) -> Result<ModuleAi, Failure> {
         let component = engine.load(bytes)?;
+        // (The battle's files read now, before any module thinks: `files`.)
+        files.read_all();
         let mut store = Store::new(&engine.engine, Host::new(player, files.clone()));
         store.limiter(|h| h);
         store.set_hostcall_fuel(HOSTCALL_BYTES);
@@ -267,7 +299,7 @@ impl ModuleAi {
         let started = exports.call_init(&mut store, &setup);
         let trouble = store.data_mut().end();
         match started {
-            Ok(Ok(())) => Ok(ModuleAi { player, store, exports, failed: None, thinks: 0 }),
+            Ok(Ok(())) => Ok(ModuleAi { player, state: State::Running { store: Box::new(store), exports }, failed: None, thinks: 0 }),
             Ok(Err(refused)) => Err(Failure::Start(refused)),
             Err(e) => Err(Failure::Start(failure(&e, trouble).to_string())),
         }
@@ -282,6 +314,11 @@ impl ModuleAi {
         self.failed.as_ref()
     }
 
+    /// Whether it still runs: once it has stopped, its store (its memory, its instances) is gone.
+    pub fn running(&self) -> bool {
+        matches!(self.state, State::Running { .. })
+    }
+
     /// Its orders for this tick (none but on its turn); once it has failed, the failure.
     pub fn think(&mut self, sim: &Sim) -> Result<Vec<ta_sim::Command>, Failure> {
         if let Some(f) = &self.failed {
@@ -291,15 +328,49 @@ impl ModuleAi {
         if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), defeated) {
             return Ok(Vec::new());
         }
+        let State::Running { store, exports } = &mut self.state else {
+            return Err(Failure::Trap("stopped".into()));
+        };
         self.thinks += 1;
-        self.store.data_mut().begin(sim, THINK_WORK, THINK_FUEL);
-        let thought = self.store.set_fuel(THINK_FUEL).and_then(|()| self.exports.call_think(&mut self.store));
-        let trouble = self.store.data_mut().end();
+        store.data_mut().begin(sim, THINK_WORK, THINK_FUEL);
+        let thought = store.set_fuel(THINK_FUEL).and_then(|()| exports.call_think(&mut **store));
+        let trouble = store.data_mut().end();
         let checked = match thought {
             Ok(commands) => self.check(commands, sim),
             Err(e) => Err(failure(&e, trouble)),
         };
-        checked.inspect_err(|f| self.failed = Some(f.clone()))
+        checked.inspect_err(|f| self.stop(f.clone()))
+    }
+
+    /// Stops it for `why`: its store let go (all the memory it held), what the game still asks
+    /// of it kept.
+    fn stop(&mut self, why: Failure) {
+        self.failed = Some(why);
+        let state = std::mem::replace(&mut self.state, State::Stopped { host: Box::new(Host::new(self.player, AiFiles::none())), fuel_left: 0 });
+        self.state = match state {
+            State::Running { store, exports } => {
+                drop(exports);
+                let fuel_left = store.get_fuel().unwrap_or(0);
+                let mut host = store.into_data();
+                host.let_go();
+                State::Stopped { host: Box::new(host), fuel_left }
+            }
+            stopped => stopped,
+        };
+    }
+
+    fn host(&self) -> &Host {
+        match &self.state {
+            State::Running { store, .. } => store.data(),
+            State::Stopped { host, .. } => host,
+        }
+    }
+
+    fn host_mut(&mut self) -> &mut Host {
+        match &mut self.state {
+            State::Running { store, .. } => store.data_mut(),
+            State::Stopped { host, .. } => host,
+        }
     }
 
     /// How many times it has been asked to think (on its turns).
@@ -309,43 +380,46 @@ impl ModuleAi {
 
     /// The fuel the last call left.
     pub fn fuel_left(&self) -> u64 {
-        self.store.get_fuel().unwrap_or(0)
+        match &self.state {
+            State::Running { store, .. } => store.get_fuel().unwrap_or(0),
+            State::Stopped { fuel_left, .. } => *fuel_left,
+        }
     }
 
     /// The game's work the last call left of its allowance.
     pub fn work_left(&self) -> i64 {
-        self.store.data().work_left()
+        self.host().work_left()
     }
 
     /// The memory it holds, all its memories together, in bytes.
     pub fn memory(&self) -> usize {
-        self.store.data().memory()
+        self.host().memory()
     }
 
     /// The last call's allowances (its think's, or its start's) and what it left of them.
     pub fn allowance(&self) -> ta_ai_api::Allowance {
-        self.store.data().allowance(self.fuel_left())
+        self.host().allowance(self.fuel_left())
     }
 
     /// Its marks on the battlefield for its maker, from its last think (or its start), at most
     /// [`ta_ai_api::MARKS_MAX`]: the contract's `debug`, shown with `TA_AI_DEBUG=1`.
     pub fn marks(&self) -> &[ta_ai_api::Mark] {
-        self.store.data().marks()
+        self.host().marks()
     }
 
     /// Its answers to its allies' signals since the game last asked (the contract's `voice`).
     pub fn take_answers(&mut self) -> Vec<ta_ai_api::Answer> {
-        self.store.data_mut().voice().take_answers()
+        self.host_mut().voice().take_answers()
     }
 
     /// Its lines since the game last asked, for the game to find among its mod's and word.
     pub fn take_lines(&mut self) -> Vec<ta_ai_api::Line> {
-        self.store.data_mut().voice().take_lines()
+        self.host_mut().voice().take_lines()
     }
 
     /// How many things it said past the voice's allowance, all told: nobody heard them.
     pub fn not_heard(&mut self) -> u64 {
-        self.store.data_mut().voice().not_heard()
+        self.host_mut().voice().not_heard()
     }
 
     /// A think's commands, checked and made the simulation's.
@@ -534,5 +608,21 @@ impl Computer {
             Computer::Module { ai, stand_in: None } => ai.marks(),
             _ => &[],
         }
+    }
+}
+
+#[cfg(test)]
+mod limits {
+    use super::*;
+
+    /// The game runs no module larger than a mod's check lets through, and says why.
+    #[test]
+    fn a_module_past_the_limit_is_not_loaded() {
+        assert_eq!(MODULE_MAX as u64, ta_vfs::mods::ComputerPlayer::MODULE_MAX, "a mod's check's limit");
+        let engine = Engine::new(Backend::Pulley).unwrap();
+        let mut bytes = vec![0u8; MODULE_MAX + 1];
+        bytes[..8].copy_from_slice(b"\0asm\x0d\0\x01\0");
+        let Err(Failure::Load(why)) = engine.load(&bytes) else { panic!("loaded") };
+        assert!(why.contains("64 MiB"), "{why}");
     }
 }

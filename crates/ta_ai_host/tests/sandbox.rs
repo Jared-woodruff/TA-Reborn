@@ -125,8 +125,12 @@ fn a_memory_hog_is_stopped_at_its_limit() {
         let mut ticks = Vec::new();
         for backend in [Backend::Cranelift, Backend::Cranelift, Backend::Pulley] {
             let Some((mut sim, ai)) = misbehaving_on(backend, "hog", 0) else { return };
-            let (failure, tick) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
+            let mut ai = ai.unwrap();
+            let (failure, tick) = until_it_fails(&mut sim, &mut ai, 60).expect("it fails");
             assert_eq!(failure, Failure::OverMemory, "{backend:?}");
+            // (What it held let go at once, not kept to the battle's end; its figures kept.)
+            assert!(!ai.running() && ai.memory() > 0, "{backend:?}");
+            assert_eq!(ai.think(&sim), Err(Failure::OverMemory), "stopped for good");
             ticks.push(tick);
         }
         assert!(ticks.windows(2).all(|w| w[0] == w[1]), "the same think every time: {ticks:?}");

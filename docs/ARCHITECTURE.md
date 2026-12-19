@@ -2366,18 +2366,28 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs
   made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack at most
   2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS; tests
-  run modules on threads of 32), its depth counted as below. `Engine` counts a component's frames
-  and compiles it once for the same bytes; `ModuleAi` is one player's instance, its
+  run modules on threads of 32; `ta-tools soak` on one of 16), its depth counted as below. `Engine`
+  refuses a module past `MODULE_MAX` (64 MiB, the mod check's `ComputerPlayer::MODULE_MAX`), counts
+  a component's frames and compiles it once for the same bytes, keeping the last 8 in memory and,
+  in the game, on disk (`compiled`: `<config>/cache/computer-players`, a file a module under the
+  SHA-256 of its counted bytes and wasmtime's compatibility hash, the artifact after its own
+  SHA-256, checked before `Component::deserialize`; the 16 last used kept; the starter kit loads
+  in about 33 ms where Cranelift takes 360); `ModuleAi` is one player's instance, its
   `Store` holding the `Host` the imports reach: on each turn (`SkirmishAi::turn`'s, as the
   game's own) it takes the battle through `ta_ai::native::Window` with the player's eyes and
   answers the queries through `SimQueries`, as the game's own computer players are answered, so
   a module sees no more than they do.
 * Allowances, per call: fuel (`THINK_FUEL` 10^9 a think, `INIT_FUEL` four times that for the
   start) and the game's work (`THINK_WORK` 4x10^7 units of about a cell looked at, `INIT_WORK`
-  four times), each about four times the starter kit's heaviest (227,957,610 fuel and 9,789,839
-  work: four hard computer players at 29.6 minutes on Red River; 45,837,789 and 6,300,781 on
-  Metal Heck; its heaviest start 10,748,244 and 1,007,364; `tests/parity.rs`,
-  `the_heaviest_thinks`). Each import is charged before it works: a call, plus the cells a
+  four times), each about four times the starter kit's heaviest when they were set (227,957,610
+  fuel and 9,789,839 work: four hard computer players at 29.6 minutes on Red River; 45,837,789 and
+  6,300,781 on Metal Heck; its heaviest start 10,748,244 and 1,007,364; `tests/parity.rs`,
+  `the_heaviest_thinks`, which also reports the longest think of each). Since the kit keeps what
+  occupies a cell for the rest of a call (`sdk/ta-reborn-ai`'s `queries::new_call`: the game's own
+  computer player asks of the same cells some 400,000 times in that think) and `Fx` works in 64
+  bits where the exact result fits (i128 is done in software routines on wasm32), it is 127,941,763
+  and 2,814,383 on Red River, 47,196,258 and 4,546,045 on Metal Heck, its longest think there 12 ms
+  (34 before; the game's own 4.8). Each import is charged before it works: a call, plus the cells a
   search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
   simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`), the ground a
   clear shot looks at (a look every 16 px of the way for each of the unit's weapons,
@@ -2398,8 +2408,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   starts from `MapInfo::keys` and the chosen schema's `MapSchema::keys`, the keys in lower case,
   in file order, read by nothing in the simulation; `ta_ai_api::MapKeys` in the catalogue, its
   `get` the schema's before the header's) and the battle's files under `ai/` (`AiFiles`: listed
-  as the battle starts with their sizes, `mod_ai::ai_files` over the game's VFS, read when a
-  module first asks for one and kept for the battle, shared by its modules; a path is taken in
+  as the battle starts with their sizes, `mod_ai::ai_files` over the game's VFS, all read as the
+  battle's first module starts (`AiFiles::read_all`, never during a think: a read failing on one
+  computer mid-battle would set it apart; up to `files::MAX_KEPT`, 64 MiB (two modules' 32), in path order, those
+  past it `missing` on every computer alike) and kept for the battle, shared by its modules; a path is taken in
   lower case with `/`, under `ai/` with no empty, `.` or `..` part (`files::under_ai`); a read is
   charged a call and a unit for every 16 bytes of the path and of the file; past 16 MiB a file is
   `too-large`, as a call carries no more; a module reads 32 MiB in a battle at most, each file
@@ -2430,8 +2442,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * Failing (`Failure`): a panic (its message reaches the log), running out of fuel or work, memory
   past the limit, calls nested past the stack allowance, a type, weapon, feature definition or
   weapon slot past the battle's lists, an order for another player or too many: the module is
-  stopped for good at that tick, and `Computer::Module` puts the game's own computer player
-  (normal) in its place, thinking from its next turn, the same on every computer. A module that
+  stopped for good at that tick, its `Store` dropped with its memories and instances
+  (`ModuleAi::stop`: what the game still asks of it kept, its figures, last marks and words), and
+  `Computer::Module` puts the game's own computer player (normal) in its place, thinking from its
+  next turn, the same on every computer. A module that
   cannot start leaves the game's own in its place from the start.
 * Parity: the starter kit plays as the game's own, command for command and checksum for checksum
   (`tests/parity.rs`): on the made-up battle (its checksum after ten minutes is held, so every

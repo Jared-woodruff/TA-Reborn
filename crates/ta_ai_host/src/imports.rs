@@ -121,6 +121,14 @@ impl Host {
         self.unfit = 0;
     }
 
+    /// Once its module has stopped: what it was told of the battle let go (what the game asks of a
+    /// stopped module, its figures, marks and words, is kept).
+    pub(crate) fn let_go(&mut self) {
+        self.window = Window::default();
+        self.sent = Vec::new();
+        self.reading = Default::default();
+    }
+
     /// The marks of the last think (or the start).
     pub(crate) fn marks(&self) -> &[api::Mark] {
         &self.marks
