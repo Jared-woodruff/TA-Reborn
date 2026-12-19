@@ -40,6 +40,9 @@ pub enum Kind {
     Archive,
     /// A player's own, or one installed from a package.
     Mod,
+    /// A player's own, or one installed from a package, that brings computer players and nothing
+    /// else of a battle's ([`ModEntry::computer_players_only`]).
+    ComputerPlayer,
 }
 
 impl Kind {
@@ -51,6 +54,7 @@ impl Kind {
             Self::MapPack => ta_ui::i18n::n("MAP PACK"),
             Self::Archive => ta_ui::i18n::n("TA ARCHIVE"),
             Self::Mod => ta_ui::i18n::n("MOD"),
+            Self::ComputerPlayer => ta_ui::i18n::n("COMPUTER PLAYER"),
         }
     }
 }
@@ -79,6 +83,7 @@ impl Item {
         match mods.get(&self.id) {
             Some(entry) if entry.id().starts_with("map-pack-") => Kind::MapPack,
             Some(entry) if entry.is_archive() => Kind::Archive,
+            Some(entry) if entry.computer_players_only => Kind::ComputerPlayer,
             _ => Kind::Mod,
         }
     }
@@ -139,11 +144,29 @@ pub fn catalogue_matches(entry: &Entry, query: &str) -> bool {
         .into_iter().chain(entry.tags.iter().copied()).chain(entry.tags.iter().map(|tag| t(tag))))
 }
 
-/// Whether an installed mod matches a search: its name, id, words, authors and tags.
+/// Whether an installed mod matches a search: its name, id, words, authors and tags; its computer
+/// players' names and words, as written and in the player's language, and that it brings computer
+/// players (in the player's language too).
 pub fn installed_matches(entry: &ModEntry, query: &str) -> bool {
     let manifest = &entry.info.manifest;
+    let own = |text: &str| crate::mod_words::own(&manifest.id, text).to_string();
+    let computers: Vec<String> = manifest.computer_players.iter()
+        .flat_map(|player| [player.name.clone(), own(&player.name), player.description.clone(), own(&player.description)])
+        .chain((!manifest.computer_players.is_empty()).then(|| t(computer_players_word(manifest.computer_players.len())).to_string()))
+        .collect();
     matches_words(query, [manifest.name.as_str(), crate::supcom::mod_name(manifest), manifest.id.as_str(), manifest.description.as_str(), crate::supcom::mod_description(manifest)]
-        .into_iter().chain(manifest.authors.iter().map(String::as_str)).chain(manifest.tags.iter().map(String::as_str)))
+        .into_iter().chain(manifest.authors.iter().map(String::as_str)).chain(manifest.tags.iter().map(String::as_str)).chain(computers.iter().map(String::as_str)))
+}
+
+/// What a mod's computer players are called on its card, its tag and the toolbar's switch: one, or
+/// more.
+pub fn computer_players_word(count: usize) -> &'static str {
+    if count == 1 { ta_ui::i18n::n("COMPUTER PLAYER") } else { ta_ui::i18n::n("COMPUTER PLAYERS") }
+}
+
+/// How many computer players the installed mod `id` brings (none for one not installed).
+pub fn computer_players(mods: &ModList, id: &str) -> usize {
+    mods.get(id).map_or(0, |entry| entry.info.manifest.computer_players.len())
 }
 
 /// A catalogue play-test recommendation must not hide problems in this player's copy: an
@@ -179,9 +202,10 @@ pub fn counts(mods: &ModList, hidden: &[String]) -> (usize, usize) {
 }
 
 /// Whether `item` is shown: in the library's view (`hidden_view`: the mods the player hid, else
-/// the others), passing the filter and the search.
-pub fn accepts(item: &Item, query: &str, filter: Filter, hidden_view: bool, facts: &Facts<'_>) -> bool {
-    if hidden(item, facts.hidden) != hidden_view {
+/// the others), passing the filter, the toolbar's COMPUTER PLAYERS (`computers`: only the mods
+/// that bring computer players) and the search.
+pub fn accepts(item: &Item, query: &str, filter: Filter, computers: bool, hidden_view: bool, facts: &Facts<'_>) -> bool {
+    if hidden(item, facts.hidden) != hidden_view || computers && computer_players(facts.mods, &item.id) == 0 {
         return false;
     }
     let shown = match filter {
@@ -455,6 +479,8 @@ pub struct Reveal { pub at: usize, pub follow: bool }
 pub struct Library {
     pub query: String,
     pub filter: Filter,
+    /// The toolbar's COMPUTER PLAYERS: only the mods that bring computer players (with the filter).
+    pub computers: bool,
     pub sort: Sort,
     pub view: View,
     /// The chosen mod's id.
@@ -486,7 +512,7 @@ pub struct Library {
 impl Library {
     /// The items to show, in order.
     pub fn visible(&self, facts: &Facts<'_>) -> Vec<Item> {
-        let mut shown: Vec<Item> = items(facts.mods).into_iter().filter(|item| accepts(item, &self.query, self.filter, self.hidden_view, facts)).collect();
+        let mut shown: Vec<Item> = items(facts.mods).into_iter().filter(|item| accepts(item, &self.query, self.filter, self.computers, self.hidden_view, facts)).collect();
         sort(&mut shown, self.sort);
         shown
     }
@@ -541,7 +567,14 @@ impl Library {
         })
     }
 
-    pub fn filters_set(&self) -> bool { !self.query.is_empty() || self.filter != Filter::All }
+    pub fn filters_set(&self) -> bool { !self.query.is_empty() || self.filter != Filter::All || self.computers }
+
+    /// The search, the filter and COMPUTER PLAYERS cleared: the whole library (or the hidden view's).
+    pub fn clear_filters(&mut self) {
+        self.query.clear();
+        self.filter = Filter::All;
+        self.computers = false;
+    }
 }
 
 #[cfg(test)]
@@ -786,6 +819,8 @@ description = "Naval maps"
             info: ta_vfs::mods::ModInfo { manifest, path: "map-pack".into(), kind: ta_vfs::mods::ModKind::Directory },
             folder: 0,
             gives_battle_nothing: false,
+            computer_players_only: false,
+            modules_found: Vec::new(),
         };
         assert!(installed_matches(&entry, "builder naval"));
         assert!(installed_matches(&entry, "MAP-PACK"));

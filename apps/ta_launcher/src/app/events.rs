@@ -274,14 +274,28 @@ impl LauncherApp {
                     let name = self.mods.get(&id).map(|m| crate::supcom::mod_name(&m.info.manifest).to_string()).or_else(|| self.installer.packages.get(&key).cloned()).unwrap_or_else(|| id.clone());
                     // Classic archives are kept intact; their contents are read by the game.
                     let classic = self.mods.get(&id).is_some_and(|m| m.info.path.is_file());
+                    // (A mod of computer players alone: no units or maps to count, its players named.)
+                    let computers: Vec<String> = self.mods.get(&id).filter(|m| m.computer_players_only)
+                        .map(|m| m.info.manifest.computer_players.iter().map(|player| crate::pages::player_name(&m.info.manifest, player).to_string()).collect()).unwrap_or_default();
+                    let on = self.config.mods.enabled.contains(&id);
                     let message = if classic {
                         tf("{name} is installed: turn it on to play with it", &[("name", &name)])
+                    } else if let [player] = computers.as_slice() {
+                        if on { tf("{name} is installed: {player}, a computer player to choose for any computer's seat.", &[("name", &name), ("player", player)]) }
+                            else { tf("{name} is installed: {player}, a computer player to choose for any computer's seat once the mod is on.", &[("name", &name), ("player", player)]) }
+                    } else if !computers.is_empty() {
+                        let players = crate::pages::listed(&computers);
+                        if on { tf("{name} is installed: {players}, computer players to choose for any computer's seat.", &[("name", &name), ("players", &players)]) }
+                            else { tf("{name} is installed: {players}, computer players to choose for any computer's seat once the mod is on.", &[("name", &name), ("players", &players)]) }
                     } else {
                         tf("{name} is installed: {units} units, {maps} maps. Turn it on to play with it.", &[("name", &name), ("units", &units), ("maps", &maps)])
                     };
-                    // (Over a copy installed before: kept, to roll back to.)
+                    // (Over a copy installed before: kept, to roll back to. A computer player's mod
+                    // off: turned on from here.)
                     if replaced && self.mods.previous.contains_key(&id) {
                         self.notify_with(message, GREEN, ta_ui::i18n::n("ROLL BACK"), Action::RollBack(id.clone()));
+                    } else if !computers.is_empty() && !on {
+                        self.notify_with(message, GREEN, ta_ui::i18n::n("TURN ON"), Action::EnableMod(id.clone()));
                     } else {
                         self.notify(message, GREEN);
                     }

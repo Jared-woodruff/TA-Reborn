@@ -2547,7 +2547,7 @@ impl State {
             }
             None => {}
         }
-        if args.open_skirmish || args.skirmish_map.is_some() {
+        if args.open_skirmish || args.skirmish_map.is_some() || args.skirmish_ai.is_some() {
             menu.open_skirmish();
         }
         if let Some(wanted) = &args.open_campaign {
@@ -2584,9 +2584,13 @@ impl State {
         let career = profile.as_ref().and_then(|p| ta_config::profiles::ProfileStore::open(ta_config::config_dir()).ok()?.career(&p.id).ok()).unwrap_or_default();
         ta_ui::badges::preload();
         if let Some(profile) = &profile { menu.use_profile(&assets, profile); } else { menu.restore_skirmish(&assets); }
-        // (The command line's map over the one kept from last time.)
+        // (The command line's map over the one kept from last time, and its computer player in
+        // the seats against the player.)
         if let Some(map) = &args.skirmish_map {
             menu.choose_skirmish_map(&assets, map);
+        }
+        if let Some(wanted) = &args.skirmish_ai {
+            menu.choose_skirmish_computer(&assets, wanted);
         }
         let mut state = State {
             profile,

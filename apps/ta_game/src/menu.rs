@@ -108,6 +108,11 @@ impl SlotKind {
         }
     }
 
+    /// A computer's seat: TA Reborn's own at a level, or a mod's computer player.
+    fn is_computer(self) -> bool {
+        matches!(self, SlotKind::AiEasy | SlotKind::AiNormal | SlotKind::AiHard | SlotKind::ModAi)
+    }
+
     fn computer(difficulty: ta_ai::Difficulty) -> SlotKind {
         match difficulty {
             ta_ai::Difficulty::Easy => SlotKind::AiEasy,
@@ -1125,6 +1130,67 @@ impl Menu {
         }
     }
 
+    /// Seats a mod's computer player, `wanted` (`<mod id>/<its id>`), as the launcher's PLAY
+    /// AGAINST IT asks (`--skirmish-ai`): in every computer's seat of a team other than the
+    /// player's (its options as they were where it played the seat already, else at their
+    /// defaults); where there is none, in a seat opened for it on a team of its own, as + ADD
+    /// PLAYER opens one; where the map has no room for one more, in the last of the player's allies
+    /// among the computers, made an enemy. Only the seats the chosen map has room for, the page's.
+    /// Its mod must be on and the game must offer it ([`crate::mod_ai::offered`]); else nothing
+    /// changes and the log says why. Whether it was seated.
+    pub fn choose_skirmish_computer(&mut self, assets: &Assets, wanted: &str) -> bool {
+        let Some((mod_id, id)) = wanted.trim().split_once('/').map(|(m, i)| (m.trim(), i.trim())) else {
+            log::warn!("--skirmish-ai {wanted:?}: name a computer player as <mod id>/<its id>");
+            return false;
+        };
+        let Some(offered) = crate::mod_ai::on_offer(assets).iter().find(|o| o.mod_id.eq_ignore_ascii_case(mod_id) && o.player.id == id) else {
+            log::warn!("--skirmish-ai {wanted:?}: no computer player of that name is on offer (its mod must be on, and the computer player complete: the mod's check says what)");
+            return false;
+        };
+        let seat = |kept: Option<&crate::setup::ModComputer>| {
+            let options = kept.filter(|m| offered.is(m)).map_or_else(|| offered.player.defaults(), |m| offered.player.settle(&m.options));
+            crate::setup::ModComputer { options, ..offered.seat() }
+        };
+        let room = self.seats_room(assets);
+        let player = self.slots.iter().take(room).find(|s| s.kind == SlotKind::Human).map(|s| s.team);
+        let mut seated = false;
+        for slot in self.slots.iter_mut().take(room) {
+            if slot.kind.is_computer() && Some(slot.team) != player {
+                slot.computer = Some(seat(slot.computer.as_ref()));
+                slot.kind = SlotKind::ModAi;
+                seated = true;
+            }
+        }
+        if seated {
+            return true;
+        }
+        // (Every computer an ally, or none: a team of its own.)
+        let playing = |s: &&Slot| s.kind != SlotKind::Closed;
+        let color = (0..10u8).find(|c| !self.slots.iter().filter(playing).any(|s| s.color == *c)).unwrap_or(0);
+        let team = (0..10u8).find(|t| !self.slots.iter().filter(playing).any(|s| s.team == *t)).unwrap_or(0);
+        let opened = |at: usize| Slot { kind: SlotKind::ModAi, side: at % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: Some(seat(None)) };
+        match self.slots.iter().take(room).position(|s| s.kind == SlotKind::Closed) {
+            Some(at) => self.slots[at] = opened(at),
+            None if self.slots.len() < room => self.slots.push(opened(self.slots.len())),
+            None => {
+                let Some(at) = self.slots.iter().take(room).rposition(|s| s.kind.is_computer()) else {
+                    log::warn!("--skirmish-ai {wanted:?}: the map has no seat to give it");
+                    return false;
+                };
+                let slot = &mut self.slots[at];
+                slot.computer = Some(seat(slot.computer.as_ref()));
+                (slot.kind, slot.team) = (SlotKind::ModAi, team);
+            }
+        }
+        true
+    }
+
+    /// How many seats the chosen map has room for (its start positions, ten at most; two while
+    /// none is chosen): the seats the skirmish page shows and plays.
+    fn seats_room(&self, assets: &Assets) -> usize {
+        assets.selectable_maps.get(self.selected_map).map_or(2, |m| m.start_positions.min(10))
+    }
+
     /// Opens the saved games and replays page (read from disk now) on one kind of the two.
     pub fn open_records(&mut self, kind: crate::replay::RecordKind) {
         if self.records_loading.is_none() {
@@ -1677,7 +1743,7 @@ impl Menu {
         let mut action = MenuAction::None;
         self.selected_map = self.selected_map.min(assets.selectable_maps.len().saturating_sub(1));
         let ctx = ui.ctx().clone();
-        let max_players = assets.selectable_maps.get(self.selected_map).map_or(2, |m| m.start_positions.min(10));
+        let max_players = self.seats_room(assets);
         // The seats in view (as many as the map has starts, two at least) each a colour of
         // their own: a seat back in view on a map with more starts, or a skirmish kept from
         // before, may share one.

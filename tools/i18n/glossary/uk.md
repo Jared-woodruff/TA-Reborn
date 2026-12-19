@@ -879,3 +879,5 @@ Its options are параметри, an option's choices варіанти (gen. �
 | ({most} bytes) | ({most} Б) |
 | Computer players of its own: {names} | Власні комп'ютерні гравці: {names} |
 | written as one table, [{key}], where a list is wanted, [[{key}]] | записано однією таблицею, [{key}], а потрібен список таблиць, [[{key}]] |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | ЗІГРАТИ ПРОТИ НЬОГО / ЗІГРАТИ ПРОТИ… / ЗІГРАТИ ПРОТИ {name} |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | ДІЄ ЗА ВАШИМИ СИГНАЛАМИ / ГОВОРИТЬ У ЧАТІ |

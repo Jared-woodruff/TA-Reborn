@@ -821,3 +821,5 @@ the folder is aiフォルダー.
 | option / its choices / default | オプション / 選択肢 / 既定値 |
 | an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 英字（a～z）、数字、ハイフン、アンダースコアからなる1～32文字のID |
 | Computer players of its own: {names} | 独自のコンピューター：{names} |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | 対戦する / 対戦する… / {name}と対戦 |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | 合図に従う / チャットで話す |

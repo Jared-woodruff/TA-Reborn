@@ -914,3 +914,14 @@ apostrophes, as the validator's other strings.
 | the mod's ai folder | la cartella ai della mod |
 | {player} stopped (the battle's notice) | {player} ha smesso di giocare |
 | TA Reborn's own (computer players) | quelli di TA Reborn |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (the Mods page's button and a mod card's menu: the game's skirmish page with it in the seats against you) | SFIDALO / SFIDA… / SFIDA {name} (sfidare: "Scegli quale dei suoi giocatori computer sfidare") |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | SEGUE I TUOI SEGNALI / PARLA IN CHAT |
+| COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod (its tip, when on) | GIOCATORI COMPUTER · {n} / Torna a tutte le mod |
+| the (game's) skirmish page / a multiplayer lobby / the seats against you | la pagina schermaglia (del gioco) / una lobby multigiocatore / i posti avversari |
+| any computer's seat, enemy or ally | qualsiasi posto di un computer, nemico o alleato |
+| Offered for every computer's seat (once this mod is on) | Offerto per ogni posto di un computer (, una volta attivata questa mod) |
+| TA Reborn's own computer player plays its seats instead | nei suoi posti subentra il giocatore computer di TA Reborn (as the battle's notice) |
+| MOD INFO says what / MOD INFO says why | INFO MOD indica cosa non va / INFO MOD spiega perché |
+| things of its own (said in the battle's chat) | battute tutte sue (battuta, as a line of its own) |
+| A seat starts with this choice (the option's lit choice) | I posti partono con questa scelta |
+| opponents and allies of their own (what such mods bring) | avversari e alleati propri |

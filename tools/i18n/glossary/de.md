@@ -985,3 +985,14 @@ folder's name). Build it = Baue es; "Build it against …" = "Baue es gegen …"
 | ({most} bytes) | ({most} Byte) |
 | Computer players of its own: {names} | Eigene Computerspieler: {names} |
 | written as one table, [{key}], where a list is wanted, [[{key}]] | als einzelne Tabelle geschrieben, [{key}], wo eine Liste davon erwartet wird, [[{key}]] |
+| PLAY AGAINST IT / PLAY AGAINST… (with a menu of them) / PLAY AGAINST {name} (the Mods page's buttons) | GEGEN IHN SPIELEN / GEGNER WÄHLEN… (the verb would come last) / GEGEN {name} SPIELEN |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | FOLGT DEINEN SIGNALEN (as "Ich folge deinen Signalen") / SCHREIBT IM CHAT (a text chat: schreiben; its lines are Zeilen) |
+| COMPUTER PLAYERS · {n} (the Mods page's switch) / Back to every mod | COMPUTERSPIELER · {n} / Zurück zu allen Mods |
+| the (game's) skirmish page / a multiplayer lobby, multiplayer lobbies | die Gefechtsseite (des Spiels) / eine Mehrspieler-Lobby, Mehrspieler-Lobbys |
+| for any computer's seat, enemy or ally / in the seats against you | für jeden Platz eines Computers, ob Feind oder Verbündeter / auf den Plätzen deiner Gegner |
+| to choose for (a seat) / Offered for every computer's seat (once this mod is on) | wählbar für / Wählbar für jeden Platz eines Computers (, sobald diese Mod eingeschaltet ist) |
+| opponents and allies of their own / bring computer players of their own (mods) | eigene Gegner und Verbündete / eigene Computerspieler mitbringen |
+| MOD INFO says what / MOD INFO says why | MOD-INFO zeigt, was nicht stimmt / MOD-INFO nennt den Grund |
+| A seat starts with this choice (an option's default) | Ein Platz beginnt mit dieser Wahlmöglichkeit (as "Die Plätze beginnen mit ihrer ersten") |
+| TA Reborn's own computer player plays its seats instead | Auf seinen Plätzen spielt stattdessen der eigene Computerspieler von TA Reborn |
+| the battle's chat | der Chat der Schlacht |

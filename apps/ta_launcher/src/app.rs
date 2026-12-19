@@ -284,6 +284,10 @@ pub enum Action {
     ShowModsWithErrors,
     /// Turns a catalogue mod on, and the other conversions off, and starts the game.
     PlayMod(String),
+    /// Turns a mod on (as TURN ON does, asking first where it would), and opens the game's
+    /// skirmish page with its computer player (the mod's id, the player's) in the seats against
+    /// the player: PLAY AGAINST IT.
+    PlayAgainst(String, String),
     /// Downloads and installs a catalogue mod's tested release.
     GetMod(&'static str),
     /// Gets every tested release newer than the one installed.
@@ -834,6 +838,12 @@ impl LauncherApp {
     /// `--show`: a dialog or a state put up for a capture.
     pub fn show(&mut self, what: &str) {
         match what.split_once(':').unwrap_or((what, "")) {
+            // (The library's COMPUTER PLAYERS on: only the mods that bring computer players.)
+            ("computer-players", _) => {
+                self.page = Page::Mods;
+                self.mods_tab = ModsTab::Library;
+                self.mod_library.computers = true;
+            }
             ("mod-report", rest) => {
                 let (id, tab) = rest.split_once(':').unwrap_or((rest, ""));
                 self.mod_validation.selected = Some(id.to_string());
@@ -1461,7 +1471,7 @@ impl LauncherApp {
                 self.page = Page::Mods;
                 self.mods_tab = ModsTab::Library;
                 self.mod_library.show_hidden(false);
-                self.mod_library.query.clear();
+                self.mod_library.clear_filters();
                 self.mod_library.filter = crate::mod_library::Filter::Enabled;
                 let first = self.config.mods.enabled.iter().find(|id| matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Ready(ta_data::validation::Status::Errors))).cloned();
                 if let Some(first) = first { self.mod_library.choose(&first); }
@@ -1476,6 +1486,14 @@ impl LauncherApp {
                 self.mods.play_conversion(&mut self.config.mods.enabled, &mut self.mod_library.places, &id);
                 self.play(&[]);
                 self.keep_order_if_started(was_running);
+            }
+            Action::PlayAgainst(id, computer) => {
+                // (Off, it is turned on and stays on, as TURN ON leaves it; a question asked first,
+                // or a reason it cannot be, and the game waits for another press.)
+                self.enable_mod(&id);
+                if !self.config.mods.enabled.contains(&id) { return; }
+                // (Straight to the skirmish page, as SET UP SKIRMISH goes.)
+                self.play(&["--skirmish-ai".into(), format!("{id}/{computer}").into(), "--skip-intro".into()]);
             }
             Action::GetMod(id) => {
                 if !self.offline && !self.map_import_blocks_mod_changes() && !self.game_holds_mods(Some(id)) && let Some(entry) = crate::catalogue::get(id) {
@@ -5987,6 +6005,35 @@ name = \"{}\"
         // Files held over the window: the drop target shows (no panic, nothing done).
         let hovering = RawInput { hovered_files: vec![egui::HoveredFile { path: Some(save.clone()), mime: String::new() }], ..Default::default() };
         frame(&ctx, &mut app, hovering);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// PLAY AGAINST IT turns its mod on, as TURN ON does, and starts the game with the computer
+    /// player named for the skirmish page's seats (`--skirmish-ai <mod>/<id>`); a mod that cannot
+    /// come on (it needs a newer TA Reborn) starts nothing and stays off, said why.
+    #[test]
+    fn play_against_it_turns_its_mod_on_and_starts_the_game() {
+        let dir = temp_dir("play_against");
+        for (id, needs) in [("waves", ""), ("future", "requires_reborn = \"99.0\"\n")] {
+            let folder = dir.join("mods").join(id);
+            std::fs::create_dir_all(folder.join("ai")).unwrap();
+            std::fs::write(folder.join("ai").join("wave.wasm"), b"\0asm").unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\n{needs}[[computer_player]]\nid = \"wave\"\nmodule = \"ai/wave.wasm\"\n")).unwrap();
+        }
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        app.refresh_mods();
+        assert!(app.mods.get("waves").is_some_and(|entry| entry.computer_players_only), "a mod of a computer player alone");
+        app.apply(Action::PlayAgainst("future".into(), "wave".into()), &eframe::Frame::_new_kittest());
+        assert!(matches!(app.game, GameState::Idle), "nothing started: {:?}", app.game);
+        assert!(app.config.mods.enabled.is_empty(), "{:?}", app.config.mods.enabled);
+        assert!(app.last_notice().is_some_and(|n| n.text.contains("99.0")), "{:?}", app.last_notice().map(|n| &n.text));
+        app.apply(Action::PlayAgainst("waves".into(), "wave".into()), &eframe::Frame::_new_kittest());
+        assert_eq!(app.config.mods.enabled, ["waves"], "turned on, and kept on");
+        // (The game is not beside the test's launcher: the launch got as far as looking for it.)
+        assert!(matches!(&app.game, GameState::Failed(m) if m.contains(launch::GAME_EXE)), "{:?}", app.game);
+        drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
 

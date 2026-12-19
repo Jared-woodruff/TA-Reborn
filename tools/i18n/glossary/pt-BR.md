@@ -853,3 +853,15 @@ SIMD, WASI, export_computer_player!, [[computer_player]]; mod.toml takes its art
 | the mod's ai folder | a pasta ai do mod |
 | {player} stopped (the battle's notice) | {player} parou |
 | TA Reborn's own (computer players) | os do próprio TA Reborn |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (the Mods page's button and a mod card's menu: the game's skirmish page with it in the seats against you) | JOGAR CONTRA ELE / JOGAR CONTRA… / JOGAR CONTRA {name} (PLAY is JOGAR; "Escolher contra qual dos jogadores da IA dele jogar") |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | SEGUE SEUS SINAIS / FALA NO CHAT |
+| COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod (its tip, when on) | JOGADORES DA IA · {n} / Voltar a todos os mods |
+| the (game's) skirmish page / a multiplayer lobby / the seats against you | a página de escaramuça (do jogo), as the Maps page says / uma sala multijogador / as vagas contra você |
+| any computer's seat, enemy or ally | qualquer vaga de computador, inimiga ou aliada |
+| Offered for every computer's seat (once this mod is on) | Oferecido em todas as vagas de computador (quando este mod estiver ativado) |
+| TA Reborn's own computer player plays its seats instead | o jogador da IA do próprio TA Reborn joga em seu lugar (as the battle's notice) |
+| MOD INFO says what / MOD INFO says why | o INFO DO MOD mostra o que está errado / o INFO DO MOD explica o motivo |
+| things of its own (said in the battle's chat) | falas próprias (fala, as a line of its own) |
+| your files (what a computer player's sandbox keeps from it) | os arquivos do seu computador ("seus arquivos" after jogadores da IA would read as theirs) |
+| A seat starts with this choice (the option's lit choice) | As vagas começam com esta escolha |
+| opponents and allies of their own (what such mods bring) | adversários e aliados próprios |

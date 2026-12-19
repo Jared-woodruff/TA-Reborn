@@ -956,3 +956,14 @@ neighbours.
 | the mod's ai folder | le dossier ai du mod |
 | {player} stopped (the battle's notice) | {player} ne joue plus |
 | TA Reborn's own (computer players) | ceux de TA Reborn |
+| PLAY AGAINST IT / PLAY AGAINST… (with a menu of them) / PLAY AGAINST {name} (the Mods page's buttons) | JOUER CONTRE LUI / JOUER CONTRE… / JOUER CONTRE {name} |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | SUIT VOS SIGNAUX (as "Je suivrai vos signaux") / PARLE DANS LA DISCUSSION (the chat is la discussion, as the battle's DISCUSSION; its lines are des répliques) |
+| COMPUTER PLAYERS · {n} (the Mods page's switch) / Back to every mod | JOUEURS ORDINATEUR · {n} / Revenir à tous les mods |
+| the game's skirmish page / a multiplayer lobby, multiplayer lobbies | la page d'escarmouche du jeu / un salon multijoueur, des salons multijoueurs (as batailles multijoueurs) |
+| for any computer's seat, enemy or ally / in the seats against you | pour toute place d'ordinateur, ennemie ou alliée (agreeing with place) / aux places adverses |
+| to choose for (a seat) / Offered for every computer's seat (once this mod is on) | à choisir pour / Proposé pour toute place d'ordinateur (une fois ce mod activé) |
+| opponents and allies of their own / bring computer players of their own (mods) | leurs propres adversaires et alliés / apporter leurs propres joueurs ordinateur |
+| MOD INFO says what / MOD INFO says why | INFOS DU MOD indique ce qui ne va pas / INFOS DU MOD en donne la raison (the button's name a singular subject, as "INFOS DU MOD en vérifie un") |
+| A seat starts with this choice (an option's default) | Les places sont d'abord réglées sur ce choix (as the mod check's "les places sont d'abord réglées sur son premier choix") |
+| TA Reborn's own computer player plays its seats instead | le joueur ordinateur de TA Reborn joue à sa place |
+| the battle's chat | la discussion de la bataille |

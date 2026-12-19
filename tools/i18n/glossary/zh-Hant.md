@@ -794,3 +794,17 @@ Chinese; the folder is ai 資料夾.
 | battles' records (replays and saved games) | 戰鬥紀錄 |
 | on every computer alike (the machines a battle is played on) | 在每台電腦上都一樣 |
 | Computer players of its own: {names} | 自有電腦玩家：{names} |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (the Mods page: a skirmish against a mod's computer player) | 與之對戰 / 對戰… / 與 {name} 對戰 (against you in a sentence stays 與你對抗) |
+| with {name} in the seats against you (the skirmish page it opens) | 將 {name} 安排在與你對抗的位置上 |
+| any computer's seat / every computer's seat | 任何電腦玩家位置 / 所有電腦玩家位置 (as 電腦玩家位置 above) |
+| choose it for a seat / Offered for every computer's seat (its card's status) | 選用 / 可在所有電腦玩家位置上選用 (the negative stays 不會提供此電腦玩家) |
+| A seat starts with this choice (the default choice, lit) | 各位置預設採用此可選值 |
+| plays its seats instead (TA Reborn's own, when its module cannot start) | 改由 TA Reborn 自己的電腦玩家接替它的位置 |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | 聽從你的信號 (as I'll follow your signals 我會聽從你的信號; a team's signals are 信號, the radio's 訊號) / 在聊天中發言 |
+| the signals you give your team (Alt+drag on the map) | 你向隊友發出的信號（在地圖上按住 Alt 拖曳） |
+| its lines (what it says in the chat) / the battle's chat | 台詞 / 戰鬥聊天 |
+| multiplayer lobby / multiplayer battle | 多人遊戲大廳 / 多人對戰 |
+| MOD INFO says what / MOD INFO says why (in a sentence) | 具體問題請見「模組資訊」 / 原因請見「模組資訊」 |
+| COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod | 電腦玩家 · {n} (as HIDDEN · {n} 已隱藏 · {n}) / 返回全部模組 (as ALL MODS 全部模組) |
+| bring computer players (a mod) / opponents and allies of their own | 帶來電腦玩家 / 自有的對手與盟友 |
+| reach (your files, the internet: a sandbox) | 存取（你的檔案或網際網路） |

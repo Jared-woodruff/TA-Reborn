@@ -227,6 +227,54 @@ fn a_mods_computer_players_are_offered_for_the_skirmishs_seats() {
     assert_eq!(crate::mod_ai::words(m, Some(&offered[0].player)), "NORMAL · ON");
 }
 
+/// The launcher's PLAY AGAINST IT (`--skirmish-ai <mod>/<id>`) seats the mod's computer player in
+/// every computer's seat against the player, its options as a seat of it had them, else at their
+/// defaults, the player's allies left as they were; with no such seat, in one opened for it on a
+/// team of its own; with no room for one, in the last allied computer's, made an enemy. Only the
+/// seats the map has room for (those the page shows). One the game does not offer changes nothing.
+#[test]
+fn play_against_it_seats_the_computer_player_against_the_player() {
+    let root = std::env::temp_dir().join(format!("ta-menu-against-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut assets = assets_with_a_computer_player(&root);
+    // (Maps of four.)
+    for map in &mut assets.selectable_maps { map.start_positions = 4; }
+    let offered = crate::mod_ai::on_offer(&assets)[0].clone();
+    std::fs::remove_dir_all(&root).unwrap();
+    let mut menu = Menu::new(&assets);
+    // (The player, an ally, two enemies: one TA Reborn's hard, one the mod's already, its options chosen.)
+    (menu.slots[1].kind, menu.slots[1].team) = (SlotKind::AiEasy, 0);
+    (menu.slots[2].kind, menu.slots[2].team) = (SlotKind::AiHard, 2);
+    (menu.slots[3].kind, menu.slots[3].team) = (SlotKind::ModAi, 3);
+    menu.slots[3].computer = Some(crate::setup::ModComputer { options: vec![("zones".into(), "on".into())], ..offered.seat() });
+    assert!(!menu.choose_skirmish_computer(&assets, "ta42ai/ghost"), "its module missing: not on offer");
+    assert!(!menu.choose_skirmish_computer(&assets, "ta42"), "not named as <mod>/<id>");
+    assert_eq!(menu.slots[2].kind, SlotKind::AiHard, "nothing changed");
+    assert!(menu.choose_skirmish_computer(&assets, "TA42AI/ta42"));
+    let kinds: Vec<SlotKind> = menu.slots.iter().map(|s| s.kind).collect();
+    assert_eq!(kinds, [SlotKind::Human, SlotKind::AiEasy, SlotKind::ModAi, SlotKind::ModAi], "the ally left as it was");
+    let options = |at: usize| menu.slots[at].computer.as_ref().map(|m| m.options.clone()).unwrap();
+    assert_eq!(options(2), [("difficulty".to_string(), "normal".to_string()), ("zones".to_string(), "off".to_string())], "at its defaults");
+    assert_eq!(options(3), [("difficulty".to_string(), "normal".to_string()), ("zones".to_string(), "on".to_string())], "as the seat had them");
+    // (No seat against the player: one opened, on a team of its own.)
+    let mut menu = Menu::new(&assets);
+    menu.slots[1].team = 0;
+    assert!(menu.choose_skirmish_computer(&assets, "ta42ai/ta42"));
+    assert_eq!((menu.slots[1].kind, menu.slots[2].kind), (SlotKind::AiNormal, SlotKind::ModAi));
+    assert!(menu.slots[2].team != 0 && menu.slots[2].color != menu.slots[0].color && menu.slots[2].color != menu.slots[1].color, "a team and a colour of its own");
+    let setup = menu.build_setup(&assets, "First map", 4);
+    assert!(matches!(&setup.players[2].controller, Controller::ModAi(m) if m.id == "ta42"), "{:?}", setup.players[2].controller);
+    // (A map of two: an enemy beyond its seats is not played; with no room for another seat, the
+    // ally in the second plays against the player.)
+    for map in &mut assets.selectable_maps { map.start_positions = 2; }
+    let mut menu = Menu::new(&assets);
+    (menu.slots[1].team, menu.slots[2].kind, menu.slots[2].team) = (0, SlotKind::AiHard, 1);
+    assert!(menu.choose_skirmish_computer(&assets, "ta42ai/ta42"));
+    let kinds: Vec<SlotKind> = menu.slots.iter().map(|s| s.kind).collect();
+    assert_eq!(kinds, [SlotKind::Human, SlotKind::ModAi, SlotKind::AiHard, SlotKind::Closed], "within the map's seats");
+    assert!(menu.slots[1].team != 0, "against the player");
+}
+
 /// A scenario of the settings folder that can't be played here (a map or unit the game lacks) is
 /// listed greyed, and can still be chosen: its page says why, under it START SCENARIO stays dark.
 /// (Its row took no clicks: the why was never to be seen.)

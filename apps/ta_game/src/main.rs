@@ -164,6 +164,10 @@ pub struct Args {
     /// "Coast To Coast"): the launcher's SET UP SKIRMISH.
     #[arg(long, value_name = "MAP")]
     pub skirmish_map: Option<String>,
+    /// Open the skirmish setup page with this computer player of a mod (`<mod id>/<its id>`, its
+    /// mod on) in the computers' seats against the player: the launcher's PLAY AGAINST IT.
+    #[arg(long, value_name = "MOD/ID")]
+    pub skirmish_ai: Option<String>,
     /// Open the campaign page directly, at this campaign (its id or title) or the first: the
     /// launcher's OPEN THE CAMPAIGN, for a campaign's map; with `--mission`, at that mission's
     /// briefing (the launcher's NEXT MISSION) rather than starting it.

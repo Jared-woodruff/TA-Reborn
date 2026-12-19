@@ -228,6 +228,30 @@ fn module_place(module: &str) -> Option<String> {
     fine.then_some(path)
 }
 
+/// Whether each of the mod `m`'s computer players' modules (`[[computer_player]]`, in order) is
+/// among its files as the game mounts them: its folder's archives and loose files, or the archive
+/// it is, through its folder mapping, as [`mount`] reads its layer; then as the game's offer looks
+/// for a module in its mod's layer. None where its files do not read (the game then mounts no
+/// mod). Read only for a mod that names computer players.
+pub fn computer_player_modules(m: &ModInfo) -> Vec<bool> {
+    let players = &m.manifest.computer_players;
+    if players.is_empty() {
+        return Vec::new();
+    }
+    let renames = crate::Renames::new(&m.manifest.rename);
+    let layer = match m.kind {
+        ModKind::Directory => crate::Layer::mod_dir(&m.path, &m.manifest.id, &renames),
+        ModKind::Archive => crate::Layer::archive(&m.path, &m.manifest.id, &renames),
+    };
+    let Ok(layer) = layer else { return vec![false; players.len()] };
+    let mut files = crate::Vfs::new();
+    files.mount_layer(layer);
+    players.iter().map(|player| player.module_path().is_some_and(|path| {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        files.layer_list(&m.manifest.id, dir, Some("wasm")).contains(&path)
+    })).collect()
+}
+
 /// What of a mod's computer players a battle goes by, laid out for a digest: each one's id, its
 /// module's place, and its options' ids, choices and the choice a seat starts with, in order
 /// (enough to tell which are complete, which module a seat starts and how its options settle;
@@ -1414,30 +1438,46 @@ fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
 /// gives something, as far as anyone can tell.
 pub fn gives_battle_nothing(m: &ModInfo) -> bool {
     // (Computer players are in its digest, a module or none: [`computer_players_identity`].)
-    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() || !m.manifest.computer_players.is_empty() {
-        return false;
+    m.manifest.computer_players.is_empty() && !gives_battle_more_than(m, &[])
+}
+
+/// Whether a mod brings computer players and nothing else a battle reads: its files the game
+/// reads are all in its `ai/` folder (their modules, and what they read), it renames no folder and
+/// replaces nothing of the original game. A computer player's mod, as the launcher's library calls
+/// it (one that brings units too is a mod as any other). Told by its files' names, nothing read.
+pub fn brings_only_computer_players(m: &ModInfo) -> bool {
+    !m.manifest.computer_players.is_empty() && !gives_battle_more_than(m, &["ai"])
+}
+
+/// Whether a mod gives a battle anything but what TA's folders `besides` hold: it renames a
+/// folder, replaces something of the original game, or has an archive at its top or a file in
+/// one of TA's other folders. An archive mod is read whole; a folder that cannot be looked
+/// through gives something, as far as anyone can tell.
+fn gives_battle_more_than(m: &ModInfo, besides: &[&str]) -> bool {
+    if m.kind != ModKind::Directory || !m.manifest.rename.is_empty() || !replaced_claims(m).is_empty() {
+        return true;
     }
     // (With no folder renamed, the game reads only the archives at its top and the files in TA's
     // folders: nothing else need be looked through.)
-    let Ok(entries) = std::fs::read_dir(&m.path) else { return false };
+    let Ok(entries) = std::fs::read_dir(&m.path) else { return true };
     for entry in entries {
-        let Ok(entry) = entry else { return false };
+        let Ok(entry) = entry else { return true };
         let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { return true };
         if crate::is_link(&meta) {
             continue;
         }
         let name = crate::normalize(&entry.file_name().to_string_lossy());
         let read = if meta.is_dir() {
-            crate::package::TA_FOLDERS.contains(&name.as_str()) && holds_a_file(&path, 0).unwrap_or(true)
+            crate::package::TA_FOLDERS.contains(&name.as_str()) && !besides.contains(&name.as_str()) && holds_a_file(&path, 0).unwrap_or(true)
         } else {
             meta.is_file() && read_by_game(&name, &m.manifest.rename)
         };
         if read {
-            return false;
+            return true;
         }
     }
-    true
+    false
 }
 
 /// Whether a folder holds a file the game would read in one of TA's folders, at any depth (not
@@ -1846,6 +1886,57 @@ mod tests {
         }
         let packed = ModInfo { manifest: implicit_manifest("pack"), path: archive.path.join("pack.ufo"), kind: ModKind::Archive };
         assert!(!gives_battle_nothing(&packed), "an archive mod is read whole");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A mod of computer players alone (their modules in `ai/`, with translations, documents and
+    /// pictures) is a computer player's mod; one that brings anything else of a battle's (a unit,
+    /// an archive, a folder renamed, an archive of the original game's replaced) is a mod as any
+    /// other, as is one that names no computer player.
+    #[test]
+    fn a_mod_of_computer_players_alone_is_told_from_one_that_brings_more() {
+        let root = std::env::temp_dir().join(format!("ta_mod_computers_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let player = "[[computer_player]]\nid = \"bot\"\nmodule = \"ai/bot.wasm\"\n";
+        let make = |name: &str, files: &[(&str, &str)], manifest_more: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("mod.toml"), format!("id = \"{name}\"\nname = \"{name}\"\n{manifest_more}")).unwrap();
+            for (path, text) in files {
+                std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(path), text).unwrap();
+            }
+            read_mod(&dir).unwrap().unwrap()
+        };
+        let alone = make("alone", &[("ai/bot.wasm", "module"), ("ai/tables.txt", "what it reads"), ("lang/de.toml", "[strings]\n"), ("media/banner.png", "png"), ("README.md", "notes")], player);
+        let missing = make("missing", &[("lang/de.toml", "[strings]\n")], player);
+        for m in [&alone, &missing] {
+            assert!(brings_only_computer_players(m), "{}", m.manifest.id);
+            assert!(!gives_battle_nothing(m), "{}: its computer players are something", m.manifest.id);
+        }
+        let units = make("units", &[("ai/bot.wasm", "module"), ("units/tank.fbi", "[UNITINFO]{}")], player);
+        let archive = make("archive", &[("ai/bot.wasm", "module"), ("pack.ufo", "archive bytes")], player);
+        let renamed = make("renamed", &[("ai/bot.wasm", "module")], &format!("[rename]\nunitsm = \"units\"\n{player}"));
+        let replacing = make("replacing", &[("ai/bot.wasm", "module")], &format!("replaces = [\"rev31.gp3\"]\n{player}"));
+        let none = make("none", &[("ai/bot.wasm", "a module no computer player names")], "");
+        for m in [&units, &archive, &renamed, &replacing, &none] {
+            assert!(!brings_only_computer_players(m), "{}", m.manifest.id);
+        }
+        let packed = ModInfo { manifest: implicit_manifest("pack"), path: archive.path.join("pack.ufo"), kind: ModKind::Archive };
+        assert!(!brings_only_computer_players(&packed), "an archive mod is read whole");
+        // (Its module found as the game finds it: its folder and name in capitals or not, in an
+        // archive of its folder, through its folder mapping, in the archive it is.)
+        let capitals = make("capitals", &[("AI/Bot.WASM", "module")], player);
+        let in_archive = make("in-archive", &[], player);
+        crate::test_archive::write(&in_archive.path.join("bots.ufo"), &[("ai/bot.wasm", b"module")]);
+        let mapped = make("mapped", &[("bots/bot.wasm", "module")], &format!("[rename]\nbots = \"ai\"\n{player}"));
+        let packed_bot = ModInfo { manifest: missing.manifest.clone(), path: root.join("bot.ufo"), kind: ModKind::Archive };
+        crate::test_archive::write(&packed_bot.path, &[("ai/bot.wasm", b"module")]);
+        for m in [&alone, &capitals, &in_archive, &mapped, &packed_bot] {
+            assert_eq!(computer_player_modules(m), [true], "{}", m.path.display());
+        }
+        assert_eq!(computer_player_modules(&missing), [false], "not among its files");
+        assert!(computer_player_modules(&none).is_empty(), "no computer players: nothing read");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

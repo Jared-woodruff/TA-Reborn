@@ -914,3 +914,16 @@ piaskownica, the game's engine silnik gry. Its options are opcje, an option's ch
 | ({most} bytes) | ({most} B) |
 | Computer players of its own: {names} | Własni gracze komputerowi: {names} |
 | written as one table, [{key}], where a list is wanted, [[{key}]] | zapisano jako pojedynczą tabelę, [{key}], choć klucz wymaga listy tabel, [[{key}]] |
+| PLAY AGAINST IT / PLAY AGAINST… (the Mods page's button: the game's skirmish page with it in the seats against you) | ZMIERZ SIĘ Z NIM / ZMIERZ SIĘ Z… („Wybierz, z którym z jego graczy komputerowych chcesz się zmierzyć”) |
+| PLAY AGAINST {name} (a mod card's menu, an entry for each of its computer players) | {name} JAKO PRZECIWNIK ({name} kept in the nominative, as „Zbuduj: {unit}”) |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | REAGUJE NA TWOJE SYGNAŁY / MÓWI NA CZACIE |
+| COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod (its tip, when on) | GRACZE KOMPUTEROWI · {n} / Wróć do wszystkich modów |
+| the (game's) skirmish page / a multiplayer lobby / the seats against you | strona potyczki (w grze), as the Maps page says / lobby gry wieloosobowej / miejsca twoich przeciwników |
+| any computer's seat, enemy or ally | dowolne miejsce komputera, wrogie lub sojusznicze („dla dowolnego miejsca komputera, wrogiego lub sojuszniczego”) |
+| with {name} in the seats (a computer player's name) | z graczem {name} ({name} kept in the nominative) |
+| Offered for every computer's seat (once this mod is on) | Dostępny do wyboru dla każdego miejsca komputera (po włączeniu tego moda) |
+| TA Reborn's own computer player plays its seats instead | na jego miejscach gra zamiast niego własny gracz komputerowy TA Reborn |
+| MOD INFO says what / MOD INFO says why | INFO O MODZIE pokazuje, co jest nie tak / INFO O MODZIE podaje przyczynę |
+| things of its own (said in the battle's chat) | własne kwestie (kwestia, as a line of its own) |
+| A seat starts with this choice (the option's lit choice) | Miejsca zaczynają od tego wariantu |
+| opponents and allies of their own (what such mods bring) | własni przeciwnicy i sojusznicy |
