@@ -179,6 +179,21 @@ interface files {
     read: func(path: string) -> result<list<u8>, read-error>;
 }
 
+/// Marks on the battlefield for the computer player's maker: dots, lines, circles and words, drawn
+/// over the battlefield and the minimap when the game runs with `TA_AI_DEBUG=1`. A think's marks
+/// show until its next think (the start's, until the first). They change nothing in the battle,
+/// and nobody sees them without the switch; in a multiplayer battle, a player sees only the marks
+/// of the computer players whose armies the interface shows them (their allies', and everyone's
+/// once the battle is over). Charged all the same, the same on every computer.
+interface debug {
+    use types.{mark};
+
+    /// Adds marks to the think's (or the start's), at most 1,024 all told: those past it are left
+    /// out. A place lower than the ground there is drawn on the ground. Charged as a call, and a
+    /// unit for every mark and every 16 bytes of words.
+    draw: func(marks: list<mark>);
+}
+
 /// The game's log.
 interface log {
     enum level {
@@ -203,6 +218,7 @@ world player {
     import queries;
     import allowances;
     import files;
+    import debug;
     import log;
     use types.{setup, command};
 

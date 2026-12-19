@@ -6,11 +6,14 @@
 //! each of `targets` ([`shots`]) and logs the answers. With `mode=careful`, it asks small questions
 //! for as long as its think's allowance of the game's work lasts, a little to spare, and logs what
 //! it was told of its allowances (its lines marked with `tag`). With `mode=data`, it logs at its
-//! start what it is told of the map's keys and of the battle's files under `ai/` ([`data`]).
+//! start what it is told of the map's keys and of the battle's files under `ai/` ([`data`]). With
+//! `mode=marks`, it draws marks for its maker ([`marks`]): words as it starts, then on every other
+//! think `marks` dots after words too long to show whole (`raw=1`: handed straight to the game,
+//! past the kit's own limit).
 
 use std::hint::black_box;
 
-use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Options, Order, Target, UnitId, log};
+use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Mark, Options, Order, Target, UnitId, log};
 
 struct Misbehave {
     player: u8,
@@ -22,6 +25,9 @@ struct Misbehave {
     shots: Option<(UnitId, Vec<Target>)>,
     /// What its lines are marked with.
     tag: String,
+    /// With `mode=marks`: how many dots a think, whether handed straight to the game, and its
+    /// thinks so far.
+    marks: (usize, bool, u64),
 }
 
 impl ComputerPlayer for Misbehave {
@@ -40,11 +46,15 @@ impl ComputerPlayer for Misbehave {
         if mode == "data" {
             data(battle);
         }
+        let marks = (options.get("marks").map_or(Ok(3), str::parse).map_err(|e| format!("marks: {e}"))?, options.get("raw") == Some("1"), 0);
+        if mode == "marks" {
+            battle.mark(Mark::label(FxVec3::from_ints(16, 0, 16), "start", 0xFF_FF_FF));
+        }
         if mode == "careful" {
             let a = battle.allowance().ok_or("no allowance in a module")?;
             log::info!("allowance {tag} start: {} {} {} {}", a.fuel, a.fuel_left, a.work, a.work_left);
         }
-        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots, tag };
+        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots, tag, marks };
         me.read(battle);
         Ok(me)
     }
@@ -57,6 +67,13 @@ impl ComputerPlayer for Misbehave {
         }
         match self.mode.as_str() {
             "endless" => endless(),
+            "marks" => {
+                self.marks.2 += 1;
+                if self.marks.2 % 2 == 1 {
+                    marks(battle, self.marks.0, self.marks.1, self.marks.2);
+                }
+                Vec::new()
+            }
             "hog" => {
                 let mut hog: Vec<Vec<u8>> = Vec::new();
                 loop {
@@ -217,6 +234,28 @@ fn data(battle: &Battle) {
                 log::info!("data read {path}: {} bytes, {digest:016x}", bytes.len());
             }
             Err(e) => log::info!("data read {path}: {e:?}"),
+        }
+    }
+}
+
+/// `mode=marks`: words too long to show whole, then `n` dots, on think `think`: through the kit
+/// ([`Battle::mark`]), or with `raw` handed straight to the game in a call.
+fn marks(battle: &Battle, n: usize, raw: bool, think: u64) {
+    let words = Mark::label(FxVec3::from_ints(0, 0, 0), "é".repeat(40), 0x12_34_56);
+    let dots = (0..n).map(|i| Mark::point(FxVec3::from_ints(i as i64, 0, think as i64), i as u32));
+    if raw {
+        use ta_reborn_ai::bindings::ta_reborn::computer_player::{debug, types as wit};
+        let wit_of = |m: Mark| match m.shape {
+            ta_reborn_ai::MarkShape::Point(at) => wit::Mark { shape: wit::MarkShape::Point(wit::Vec3 { x: at.x.0, y: at.y.0, z: at.z.0 }), colour: m.colour },
+            ta_reborn_ai::MarkShape::Label(at, words) => wit::Mark { shape: wit::MarkShape::Label((wit::Vec3 { x: at.x.0, y: at.y.0, z: at.z.0 }, words)), colour: m.colour },
+            _ => unreachable!(),
+        };
+        let all: Vec<wit::Mark> = std::iter::once(words).chain(dots).map(wit_of).collect();
+        debug::draw(&all);
+    } else {
+        battle.mark(words);
+        for dot in dots {
+            battle.mark(dot);
         }
     }
 }

@@ -17,7 +17,7 @@ use ta_ai::native::{SimQueries, Window};
 use ta_ai_api::{self as api, Fx, FxVec3, Queries, UnitId};
 use ta_sim::Sim;
 
-use crate::bindings::ta_reborn::computer_player::{allowances, battle, files, log as wlog, queries, types as wit};
+use crate::bindings::ta_reborn::computer_player::{allowances, battle, debug, files, log as wlog, queries, types as wit};
 use crate::convert::{to_api, to_wit};
 use crate::files::{AiFiles, Unread, under_ai};
 use crate::stack::MAX_INSTANCES;
@@ -85,6 +85,8 @@ pub struct Host {
     /// The battle's files under `ai/`, and what it has read of them.
     files: std::sync::Arc<AiFiles>,
     reading: crate::files::Reading,
+    /// The marks of the last think (or the start), for `TA_AI_DEBUG=1`.
+    marks: Vec<api::Mark>,
     work: i64,
     /// The call's allowances, as it began: fuel, and the game's work.
     allowance: (u64, i64),
@@ -99,7 +101,7 @@ pub struct Host {
 
 impl Host {
     pub(crate) fn new(player: u8, files: std::sync::Arc<AiFiles>) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
@@ -110,14 +112,26 @@ impl Host {
         self.work = work;
         self.allowance = (fuel, work);
         self.trouble = None;
+        self.marks.clear();
+    }
+
+    /// The marks of the last think (or the start).
+    pub(crate) fn marks(&self) -> &[api::Mark] {
+        &self.marks
     }
 
     /// The call's allowances and what is left of them (`fuel_left`, the store's), charged as a
     /// call (`allowances.left`, linked by hand: `crate::link`).
     pub(crate) fn allowance_left(&mut self, fuel_left: u64) -> wasmtime::Result<allowances::Allowance> {
         self.charge(CALL)?;
+        let a = self.allowance(fuel_left);
+        Ok(allowances::Allowance { fuel: a.fuel, fuel_left: a.fuel_left, work: a.work, work_left: a.work_left })
+    }
+
+    /// The last call's allowances and what it left of them (`fuel_left`, the store's).
+    pub(crate) fn allowance(&self, fuel_left: u64) -> api::Allowance {
         let (fuel, work) = self.allowance;
-        Ok(allowances::Allowance { fuel, fuel_left, work: work.max(0) as u64, work_left: self.work.max(0) as u64 })
+        api::Allowance { fuel, fuel_left, work: work.max(0) as u64, work_left: self.work.max(0) as u64 }
     }
 
     /// After a call: the battle let go, the log written, and why the game stopped the call, if it
@@ -358,6 +372,16 @@ impl files::Host for Host {
             Err(Unread::TooLarge) => Ok(Err(files::ReadError::TooLarge)),
             Err(Unread::TooMuch) => Ok(Err(files::ReadError::TooMuch)),
         }
+    }
+}
+
+impl debug::Host for Host {
+    fn draw(&mut self, marks: Vec<wit::Mark>) -> wasmtime::Result<()> {
+        let words: usize = marks.iter().map(|m| if let wit::MarkShape::Label((_, words)) = &m.shape { words.len() } else { 0 }).sum();
+        self.charge(CALL + marks.len() as u64 + words.div_ceil(16) as u64)?;
+        let room = api::MARKS_MAX.saturating_sub(self.marks.len());
+        self.marks.extend(marks.into_iter().take(room).map(|m| to_api::mark(m).kept()));
+        Ok(())
     }
 }
 

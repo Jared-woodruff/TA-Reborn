@@ -3671,6 +3671,15 @@ impl Game {
         self.sees_everything() || self.outcome.is_some() || self.sim.allied(player, self.local_player)
     }
 
+    /// The computer players made as mods that `TA_AI_DEBUG=1` shows the marks and figures of
+    /// (`hud/ai_marks.rs`): every one in a battle with one player at a computer, in a multiplayer
+    /// battle those whose armies the interface shows the player ([`Game::may_inspect`]: allies',
+    /// everyone's once the battle is over); none without the switch.
+    pub fn debugged(&self) -> impl Iterator<Item = &ta_ai_host::Computer> + '_ {
+        let on = crate::mod_ai::debugging();
+        self.ais.iter().filter(move |c| on && c.module_ai().is_some() && (self.net.is_none() || self.may_inspect(c.player())))
+    }
+
     /// The cursor TA would show: the pending order's, else what a click with the order button
     /// would do on what the pointer is over. Over the interface, the pointer's own, but over a
     /// unit's mark on the minimap that an order given there would aim at, that order's

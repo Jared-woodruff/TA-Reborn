@@ -26,6 +26,7 @@ pub mod command;
 pub mod defs;
 pub mod feature;
 pub mod signal;
+pub mod mark;
 pub mod unit;
 pub mod vision;
 pub mod world;
@@ -36,6 +37,7 @@ pub use catalogue::{
     RemoteView, STRATEGIC_CLASS, Shield, Slot, Toggle, UnitDef, UnitType, UnitTypes, WeaponDef, WeaponType, WeaponTypes,
 };
 pub use command::Command;
+pub use mark::{LABEL_MAX, MARKS_MAX, Mark, MarkShape};
 pub use defs::{CategorySet, Locomotion, Trajectory};
 pub use feature::Feature;
 pub use signal::{Signal, SignalKind};

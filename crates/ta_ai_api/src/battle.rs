@@ -11,7 +11,7 @@ use ta_fixed::{Fx, FxVec3};
 use crate::catalogue::{ADJACENCY_AFFECTS, Catalogue, GameData, MAX_WEAPONS, MapKeys, UnitType, UnitTypes, WeaponType, WeaponTypes};
 use crate::vision::Vision;
 use crate::world::World;
-use crate::{BuildJob, CategorySet, Feature, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
+use crate::{BuildJob, CategorySet, Feature, Mark, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
 
 /// A unit (the simulation's `Unit`, the fields the computer players read).
 #[derive(Clone, Debug, PartialEq)]
@@ -350,6 +350,9 @@ pub trait Queries {
     fn read_ai_file(&self, _path: &str) -> Result<Vec<u8>, FileError> {
         Err(FileError::Missing)
     }
+
+    /// A mark on the battlefield for the computer player's maker, with the think's others.
+    fn mark(&self, _mark: Mark) {}
 }
 
 /// Why a file under `ai/` was not read.
@@ -487,6 +490,14 @@ impl<'a> Battle<'a> {
     /// game's own computer players.
     pub fn read_ai_file(&self, path: &str) -> Result<Vec<u8>, FileError> {
         self.queries.read_ai_file(path)
+    }
+
+    /// A mark on the battlefield for the computer player's maker (a dot, a line, a circle, words:
+    /// [`Mark`]), shown with the think's others until its next think, when the game runs with
+    /// `TA_AI_DEBUG=1`; nothing changes in the battle. A module's: the game's own computer players
+    /// draw none.
+    pub fn mark(&self, mark: Mark) {
+        self.queries.mark(mark);
     }
 
     pub fn is_enemy(&self, a: u8, b: u8) -> bool {

@@ -17,7 +17,9 @@
   twice. A computer player can ask whether a unit's shot would clear the ground before it orders
   an attack, read the map's keys for TA's computer players (its `aiprofile` among them) and the
   files under `ai/` of the battle's content, such as TA's AI profiles or tables of the mod's own,
-  and ask how much of its turn's limits it has left. See "Computer players of a mod's own" in
+  ask how much of its turn's limits it has left, and draw marks on the battlefield for its maker
+  (dots, lines, circles and words), which the game shows with `TA_AI_DEBUG=1` beside a line on
+  how each such computer player is doing. See "Computer players of a mod's own" in
   docs/MODDING.md.
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the

@@ -16,6 +16,13 @@ use ta_vfs::mods::{ComputerPlayer, ModInfo};
 use crate::setup::{Assets, ModComputer};
 use crate::theme::*;
 
+/// Whether the game shows what computer players made as mods draw for their makers, and how they
+/// are doing (`TA_AI_DEBUG=1`: `hud/ai_marks.rs`, [`crate::game::Game::debugged`]).
+pub fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TA_AI_DEBUG").is_ok_and(|v| v == "1"))
+}
+
 /// A mod's computer player the game offers: complete ([`ComputerPlayer::complete`]), its module
 /// among its mod's own files.
 #[derive(Clone, Debug)]

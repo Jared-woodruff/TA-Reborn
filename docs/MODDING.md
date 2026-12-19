@@ -983,6 +983,15 @@ under it, and an income and build power bonus as for TA Reborn's own.
   (`ai/<profile>.txt`), and so are tables of the mod's own: a computer player can be tuned by files
   its mod, or another mod, brings. Every computer of a multiplayer battle has the same files, as the
   lobby makes sure.
+- **Marks for its maker.** It may draw on the battlefield for you, its maker, what it is about:
+  dots, lines and circles laid on the ground, and words (`Battle::mark`, `Mark::point`, `line`,
+  `circle`, `label`; up to 1,024 a think, a label's first 64 bytes). The game shows them over the
+  battlefield and the minimap when it runs with `TA_AI_DEBUG=1`, each think's until the next, and
+  in the view's corner how each computer player of a mod is doing: its thinks, its last think's
+  share of its allowances, its memory and marks, or why it stopped. Nothing changes in the battle,
+  and nobody sees them without the switch; in a multiplayer battle, a player sees only those of
+  the computer players whose armies the interface shows them (their allies', and everyone's once
+  the battle is over). A battle played with the switch counts for no career.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (about as many WebAssembly instructions)
   and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
   left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs

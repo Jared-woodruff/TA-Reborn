@@ -541,6 +541,16 @@ pub mod to_api {
             W::SetToggle(c) => api::Command::SetToggle { player: c.player, units: unit_ids(c.units), on: c.on },
         }
     }
+
+    pub fn mark(v: wit::Mark) -> api::Mark {
+        let shape = match v.shape {
+            wit::MarkShape::Point(at) => api::MarkShape::Point(vec3(at)),
+            wit::MarkShape::Line((from, to)) => api::MarkShape::Line(vec3(from), vec3(to)),
+            wit::MarkShape::Circle((at, radius)) => api::MarkShape::Circle(vec3(at), fx(radius)),
+            wit::MarkShape::Label((at, words)) => api::MarkShape::Label(vec3(at), words),
+        };
+        api::Mark { shape, colour: v.colour }
+    }
 }
 
 /// From the game's types to the contract's.
@@ -551,6 +561,16 @@ pub mod to_wit {
 
     pub fn vec3(v: FxVec3) -> wit::Vec3 {
         wit::Vec3 { x: v.x.0, y: v.y.0, z: v.z.0 }
+    }
+
+    pub fn mark(v: &api::Mark) -> wit::Mark {
+        let shape = match &v.shape {
+            api::MarkShape::Point(at) => wit::MarkShape::Point(vec3(*at)),
+            api::MarkShape::Line(from, to) => wit::MarkShape::Line((vec3(*from), vec3(*to))),
+            api::MarkShape::Circle(at, radius) => wit::MarkShape::Circle((vec3(*at), radius.0)),
+            api::MarkShape::Label(at, words) => wit::MarkShape::Label((vec3(*at), words.clone())),
+        };
+        wit::Mark { shape, colour: v.colour }
     }
 
     pub fn unit_id(v: api::UnitId) -> wit::UnitId {

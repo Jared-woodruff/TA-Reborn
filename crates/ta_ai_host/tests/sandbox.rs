@@ -229,6 +229,48 @@ fn a_module_reads_the_maps_keys_and_the_battles_files() {
     });
 }
 
+/// A module's marks for its maker are kept as it drew them: its start's, then each think's in place
+/// of the last (none after a think that drew none), at most `MARKS_MAX` (the kit holds them there,
+/// and the game holds a module handing them over itself), words cut where a character ends;
+/// charged alike on Cranelift and Pulley.
+#[test]
+fn a_modules_marks_are_kept_for_its_maker() {
+    use ta_ai_api::{MARKS_MAX, Mark};
+    common::with_stack(|| {
+        for raw in ["0", "1"] {
+            let mut charged = Vec::new();
+            for backend in [Backend::Cranelift, Backend::Pulley] {
+                let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "marks"), ("marks", "1500"), ("raw", raw)]) else { return };
+                let mut ai = ai.unwrap();
+                assert_eq!(ai.marks(), [Mark::label(FxVec3::from_ints(16, 0, 16), "start", 0xFF_FF_FF)], "its start's");
+                let mut thinks = Vec::new();
+                while thinks.len() < 4 {
+                    let before = ai.thinks();
+                    let commands = ai.think(&sim).unwrap();
+                    sim.step(&commands);
+                    if ai.thinks() > before {
+                        thinks.push((ai.marks().to_vec(), ai.work_left(), ai.fuel_left()));
+                    }
+                }
+                for (k, (marks, _, _)) in thinks.iter().enumerate() {
+                    let think = k as i64 + 1;
+                    if think % 2 == 0 {
+                        assert!(marks.is_empty(), "raw {raw}, think {think} drew none: {} kept", marks.len());
+                        continue;
+                    }
+                    assert_eq!(marks.len(), MARKS_MAX, "raw {raw}, think {think}");
+                    assert_eq!(marks[0], Mark::label(FxVec3::from_ints(0, 0, 0), "é".repeat(32), 0x12_34_56), "cut to 64 bytes");
+                    assert_eq!(marks[1], Mark::point(FxVec3::from_ints(0, 0, think), 0));
+                    let last = MARKS_MAX - 2;
+                    assert_eq!(marks[MARKS_MAX - 1], Mark::point(FxVec3::from_ints(last as i64, 0, think), last as u32));
+                }
+                charged.push(thinks.iter().map(|(_, work, fuel)| (*work, *fuel)).collect::<Vec<_>>());
+            }
+            assert_eq!(charged[0], charged[1], "raw {raw}: charged alike on every engine");
+        }
+    });
+}
+
 /// A search as far as a think's allowance lets it look takes no more of the game's time than the
 /// allowance counts (the cells it may look at, ring by ring: not a square for every ring).
 #[test]

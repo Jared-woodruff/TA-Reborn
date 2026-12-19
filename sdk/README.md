@@ -9,7 +9,7 @@ battle (docs/MODDING.md, "Computer players of a mod's own").
 
 | Folder | What | Licence |
 |---|---|---|
-| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
+| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
 | `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
 | `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
@@ -73,6 +73,36 @@ one by such a path, its case ignored, and says why it did not (`FileError::Missi
 `ai/`, `TooLarge`: past 16 MiB, `TooMuch`: past the 32 MiB a computer player may read in a
 battle, each file counted once however often it is read). `ta_reborn_ai::files::{paths, read}` are the same. The game's own
 computer players are given neither (code shared with them reads none): a module alone reads them.
+
+### Marks for you, its maker
+
+`battle.mark` draws on the battlefield what the computer player is about, for you to see: dots,
+lines and circles laid on the ground, and words. The game shows them over the battlefield and the
+minimap when it runs with `TA_AI_DEBUG=1`, each think's (or the start's) until the next think,
+and in the view's corner how each computer player of a mod is doing (its thinks, its last think's
+share of its allowances, its memory and marks, or why it stopped). They change nothing in the
+battle, and nobody sees them without the switch.
+
+```rust
+use ta_reborn_ai::mark::colours;
+use ta_reborn_ai::{Fx, Mark};
+
+fn think(&mut self, battle: &Battle) -> Vec<Command> {
+    battle.mark(Mark::circle(self.home, Fx::from_int(160), colours::GREEN));
+    battle.mark(Mark::label(self.home, format!("{} ready", self.ready), colours::GREEN));
+    if let Some(target) = self.target {
+        battle.mark(Mark::line(self.home, target, colours::RED));
+    }
+    Vec::new()
+}
+```
+
+A think keeps 1,024 marks at most (those past it are left out) and a label's first 64 bytes; a
+colour is `0xRRGGBB`. A place lower than the ground is drawn on it. The marks are handed to the
+game once, as the think ends, charged as a call and a unit of work for every mark and every 16
+bytes of words. `ta_reborn_ai::mark` is the same; the game's own computer players draw none (code
+shared with them marks nothing there). `examples/simple` marks its home, the deposits it means to
+take, its builders' ways and its last wave's.
 
 ## Making, building and trying one
 
