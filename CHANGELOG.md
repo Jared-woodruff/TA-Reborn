@@ -36,8 +36,8 @@
   own" in docs/MODDING.md.
 - For modders, version 1.1 of the computer players' contract. A computer player knows its own
   units' kills and ranks (as a player sees only their own), and which of its units were hit since
-  its last turn: when, by which weapon, and by whom where its side could know (an enemy in sight or
-  on radar). It can read the ground's regions a row of the map at a time, and the kit keeps them
+  its last turn, those destroyed since included: when, by which weapon, and by whom where its side
+  could know (an enemy in sight or on radar). It can read the ground's regions a row of the map at a time, and the kit keeps them
   for the battle, so mapping the whole ground takes a call a row instead of a call a cell (on Red
   River, 960 calls instead of over half a million for each kind of movement). Computer players
   built with the kit's first version play on unchanged. `ta-tools soak --details` shows where a

@@ -452,9 +452,11 @@ impl battle::Host for Host {
 
     fn veterans(&mut self) -> wasmtime::Result<Vec<wit::Veteran>> {
         timed!(self, "battle.veterans", {
-            // (The snapshot has the kills of the module's own units alone.)
+            // (Every slot of the snapshot looked through, charged before it looks: the snapshot
+            // has the kills of the module's own units alone.)
+            self.charge(CALL + self.window.snapshot().units.len() as u64)?;
             let veterans: Vec<wit::Veteran> = self.window.snapshot().units.iter().flatten().filter_map(to_wit::veteran).collect();
-            self.charge(CALL + 4 * veterans.len() as u64)?;
+            self.charge(4 * veterans.len() as u64)?;
             Ok(veterans)
         })
     }

@@ -240,6 +240,7 @@ pub struct Contact {
 /// the player learns of it (its unit under attack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
+    /// Its unit: one destroyed since its last turn is no longer among its units.
     pub unit: UnitId,
     /// When it was hit last.
     pub tick: u64,
@@ -292,7 +293,8 @@ pub struct Snapshot {
     /// The strategic missiles in flight.
     pub launches: Vec<Launch>,
     /// The player's own units hit since its computer player's last turn (on its first, since the
-    /// battle began), in slot order: the last hit each took.
+    /// battle began), in slot order, then those destroyed since, as they went: the last hit each
+    /// took (one destroyed at a blow, the blow).
     pub hits: Vec<Hit>,
 }
 

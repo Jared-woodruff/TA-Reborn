@@ -16,13 +16,16 @@ interface battle {
 
     /// Its own units with kills or experience, in slot order: their kills and experience, which
     /// make the rank its interface shows of each (the game's interface shows a player its own
-    /// units' ranks alone). Charged a call and a little for each.
+    /// units' ranks alone). Charged a call, a little for each of the battle's units (it looks
+    /// through them all) and a little for each told.
     @since(version = 1.1.0)
     veterans: func() -> list<veteran>;
 
     /// Its own units hit since its last turn (on its first, since the battle began), in slot
-    /// order: the last hit each took, as its player learns of it (its unit under attack). The
-    /// same all through a turn, however often asked. Charged a call and a little for each.
+    /// order, then those destroyed since (no longer among its units), as they went: the last hit
+    /// each took, as its player learns of it (its unit under attack; one destroyed at a blow, the
+    /// blow). The same all through a turn, however often asked. Charged a call and a little for
+    /// each.
     @since(version = 1.1.0)
     hits: func() -> list<hit>;
 }

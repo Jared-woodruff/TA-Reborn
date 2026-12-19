@@ -265,6 +265,9 @@ const FRAME_GRACE: u64 = 10 * TICKS_PER_SECOND as u64;
 const FRAME_DECAY: u64 = 100 * TICKS_PER_SECOND as u64;
 /// Self-destruct countdown (five seconds, as in TA).
 pub const SELF_DESTRUCT_TICKS: u64 = 5 * TICKS_PER_SECOND as u64;
+/// How long a unit gone stays in [`Sim::lost`]: two seconds, four times as long as a computer
+/// player's turns are apart (`ta_ai`'s, half a second).
+pub const LOST_KEPT_TICKS: u64 = 2 * TICKS_PER_SECOND as u64;
 /// How far a maneuvering unit will stray from its spot to answer fire.
 const MANEUVER_LEASH: i64 = 420;
 /// A unit on the last leg of its route that the crowd has kept from coming any nearer its goal
@@ -473,6 +476,22 @@ impl<'a> IntoIterator for &'a mut Slots {
     }
 }
 
+/// A unit gone from the battle lately (destroyed, or taken off the map) that was hit before it
+/// went: its last hit, which its empty slot holds no longer, for its computer player's next turn
+/// (`ta_ai`'s snapshot tells a player its units hit since its last turn, those gone since too).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lost {
+    pub id: UnitId,
+    pub owner: u8,
+    /// Its last hit, as its [`Unit::last_hit_tick`], [`Unit::last_weapon`] and
+    /// [`Unit::last_attacker`] had it.
+    pub hit_tick: u64,
+    pub weapon: Option<usize>,
+    pub attacker: Option<UnitId>,
+    /// The tick it went.
+    pub gone: u64,
+}
+
 /// The simulation. A clone plays on bit for bit as the original (the battle highlights keep
 /// copies; `ta_ai`'s `snapshot` test checks it), so its state stays plain data.
 #[derive(Clone)]
@@ -523,6 +542,9 @@ pub struct Sim {
     pub(crate) events: Vec<SimEvent>,
     /// Signals given lately, oldest first (see [`crate::signal`]).
     pub signals: Vec<crate::signal::Signal>,
+    /// The units gone in the last [`LOST_KEPT_TICKS`] that were hit in that while, oldest first:
+    /// their last hits, for the computer players (nothing in the simulation reads them).
+    pub lost: Vec<Lost>,
     pathfinder: Pathfinder,
     pub(crate) move_specs: Vec<MoveSpec>,
     pub stats: SimStats,
@@ -770,6 +792,7 @@ impl Sim {
             fires: Vec::new(),
             events: Vec::new(),
             signals: Vec::new(),
+            lost: Vec::new(),
             pathfinder,
             move_specs,
             wind: Fx::ZERO,
@@ -6152,12 +6175,19 @@ impl Sim {
     fn remove_dead(&mut self) {
         let types = self.types.clone();
         let tick = self.tick;
+        // (Those gone too long ago for a computer player's turn still to come to tell.)
+        self.lost.retain(|l| l.gone + LOST_KEPT_TICKS > tick);
         for slot in 0..self.units.len() {
             let dead = self.units[slot].as_ref().is_some_and(|u| u.dead && u.death_processed);
             if !dead {
                 continue;
             }
             let u = self.units[slot].take().unwrap();
+            // Its last hit, if lately: its computer player's next turn tells it (the shot that
+            // ended it, or its own end), and its slot holds it no longer.
+            if u.last_hit_tick > 0 && u.last_hit_tick + LOST_KEPT_TICKS > tick {
+                self.lost.push(Lost { id: u.id, owner: u.owner, hit_tick: u.last_hit_tick, weapon: u.last_weapon, attacker: u.last_attacker, gone: tick });
+            }
             let t = types.get(u.type_id);
             let complete = u.is_complete();
             // Reclaim and scenario removal bypass death explosions and their cleanup.

@@ -640,6 +640,7 @@ interface types {
     /// took.
     @since(version = 1.1.0)
     record hit {
+        /// Its unit: one destroyed since its last turn is no longer among its units.
         unit: unit-id,
         /// When it was hit last.
         tick: u64,

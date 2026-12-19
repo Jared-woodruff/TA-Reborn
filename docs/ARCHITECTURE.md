@@ -2348,7 +2348,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * A computer player a mod brings is a WebAssembly component of the contract
   `ta-reborn:computer-player@1.1.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
   once; `turn`, on its turns; since 1.1 `veterans`, its own units' kills and experience, and `hits`,
-  its units hit since it last asked), `queries` (every question `ta_ai_api::Queries` asks, under the
+  its units hit since its last turn), `queries` (every question `ta_ai_api::Queries` asks, under the
   same names, and since 1.1 `component-row`, a row of the map's regions), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
   `read`: the battle's files under `ai/`), `log`, `debug` (`draw`: marks for its maker) and `voice` (`answer-ally`, `say`: what it says in the battle's chat), and
   exports `init(setup)` (its player and
@@ -2371,7 +2371,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   its units hit since its last turn in `battle.hits` (`Snapshot::hits`: the last hit each took,
   its tick, the weapon type, `Unit::last_weapon` in the simulation, set where a hit is recorded
   and left out of its checksum, and the attacker when the player may know it: a unit of its side,
-  an enemy's in sight or on its radar, as the player's "under attack" warnings go). A new version
+  an enemy's in sight or on its radar, as the player's "under attack" warnings go; those destroyed
+  since too, the blow that ended them, from `Sim::lost`, where `remove_dead` keeps a unit's last hit
+  two seconds once its slot is empty, read by nothing in the simulation). A new version
   of the contract bumps `ta_net::PROTOCOL`: a module made for it fails to start on an older game,
   where the game's own computer player would play in its place, out of step with the others.
 * The kit (`sdk/`, MIT OR Apache-2.0, `sdk/README.md`): `ta-reborn-ai` builds a `ta_ai_api::Battle`

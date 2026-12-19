@@ -266,6 +266,57 @@ fn a_module_is_told_its_units_hit_and_by_whom_as_far_as_it_may_know() {
     });
 }
 
+/// A module's unit destroyed between its turns is told hit all the same, once, the blow that ended
+/// it: one shot down at a blow, with the weapon and who fired (on the module's radar); one that blew
+/// itself up, with neither.
+#[test]
+fn a_module_is_told_its_units_destroyed_between_its_turns() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let mut sim = common::synthetic(2, 3);
+        let types = sim.types.clone();
+        let ty = |name: &str| types.id(name).unwrap();
+        let spawn = |sim: &mut Sim, t: usize, p: u8, at: FxVec3| sim.spawn_unit(t, p, at, 0, true).unwrap_or_else(|| panic!("a unit at {at:?}"));
+        // A power plant of ours worn to a sliver and a raider of theirs 200 px east of it, 600 px
+        // from our Commander (on its radar alone); a tank of ours by our Commander, to blow itself
+        // up.
+        let sliver = spawn(&mut sim, ty("POWER"), 0, FxVec3::from_ints(728, 0, 328));
+        let raider = spawn(&mut sim, ty("RAIDER"), 1, FxVec3::from_ints(928, 0, 328));
+        let doomed = spawn(&mut sim, ty("TANK"), 0, cell(26, 26));
+        sim.set_health(sliver, Fx::ONE);
+        let our_commander = sim.units().find(|u| u.owner == 0 && u.type_id == ty("COMMANDER")).unwrap().id;
+        let their_commander = sim.units().find(|u| u.owner == 1 && u.type_id == ty("COMMANDER")).unwrap().id;
+        sim.step(&[
+            hold(0, vec![our_commander, sliver, doomed], 0),
+            hold(1, vec![their_commander], 0),
+            hold(1, vec![raider], 2),
+            Command::SelfDestruct { player: 0, units: vec![doomed] },
+        ]);
+        let laser = sim.types.get(sim.unit(raider).unwrap().type_id).weapons[0].unwrap();
+        let mut ai = ModuleAi::new(Engine::shared(), &modules.get("misbehave"), 0, &options(&[("mode", "told"), ("tag", "lost")]), &AiFiles::none(), &sim).unwrap();
+        let mut gone_at = None;
+        for _ in 0..600 {
+            let commands = ai.think(&sim).unwrap();
+            sim.step(&commands);
+            if gone_at.is_none() && sim.unit(sliver).is_none() && sim.unit(doomed).is_none() {
+                gone_at = Some(sim.tick);
+            }
+            // (A turn more, to be told of the last.)
+            if gone_at.is_some_and(|t| sim.tick > t + 30) {
+                break;
+            }
+        }
+        assert!(gone_at.is_some(), "the battle is not as the test expects: {:?}", [sliver, doomed].map(|u| sim.unit(u).map(|u| u.health)));
+        assert_eq!(sim.seen_by(sim.unit(raider).unwrap(), 0), ta_ai_api::Seen::Radar, "the battle is not as the test expects");
+        // Every hit told, `<slot>:<tick>:<weapon>:<attacker>`: the two gone, once each.
+        let told: Vec<Vec<String>> = lines_after("player 0: told lost hits: ").iter().flat_map(|line| line.split(',').filter(|h| !h.is_empty()).map(|h| h.split(':').map(str::to_string).collect()).collect::<Vec<_>>()).collect();
+        let of = |u: UnitId| told.iter().filter(|h| h[0] == u.slot.to_string()).map(|h| (h[2].clone(), h[3].clone())).collect::<Vec<_>>();
+        assert_eq!(of(sliver), [(laser.to_string(), raider.slot.to_string())], "{told:?}");
+        assert_eq!(of(doomed), [("-".to_string(), "-".to_string())], "{told:?}");
+    });
+}
+
 /// The ground's regions, as a row of the map (`component-row`), are the regions of its cells one by
 /// one (`component`); off the map, and for a movement class the battle has not, there is no row.
 #[test]

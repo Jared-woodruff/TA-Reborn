@@ -476,6 +476,12 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
             s.hits.push(Hit { unit: u.id, tick: u.last_hit_tick, weapon: u.last_weapon, attacker });
         }
     }
+    // Its units gone since, destroyed or taken off the map: their last hits, which the simulation
+    // keeps a while once their slots are empty (one destroyed at a blow is told the blow).
+    for l in sim.lost.iter().filter(|l| eyes.is_none_or(|me| l.owner == me) && l.hit_tick > since) {
+        let attacker = l.attacker.filter(|&a| a != l.id && known_attacker(sim, a, eyes));
+        s.hits.push(Hit { unit: l.id, tick: l.hit_tick, weapon: l.weapon, attacker });
+    }
     s.signals.clear();
     s.signals.extend(sim.signals.iter().filter(|g| !enemy(g.player)).copied());
     s.launches.clear();

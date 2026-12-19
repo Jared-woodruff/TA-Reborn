@@ -325,6 +325,38 @@ fn a_modules_voice_is_held_to_its_allowance() {
     });
 }
 
+/// A look at a module's veterans is charged for every unit of the battle it looks through, however
+/// few of them are its veterans: not a call's cost alone, for looks that would take the game's time
+/// for nothing, asked again and again.
+#[test]
+fn a_look_at_its_veterans_is_charged_for_every_unit_it_looks_through() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some((mut sim, ai)) = misbehaving_with(Backend::Cranelift, &[("mode", "veterans-cost"), ("tag", "look")]) else { return };
+        let mut ai = ai.unwrap();
+        // (A hundred tanks of theirs and more, none a veteran.)
+        let tank = sim.types.id("TANK").unwrap();
+        let mut spawned = 0;
+        for z in (40..56).step_by(3) {
+            for x in (24..104).step_by(3) {
+                spawned += sim.spawn_unit(tank, 1, FxVec3::from_ints(x * 16 + 8, 0, z * 16 + 8), 0, true).is_some() as usize;
+            }
+        }
+        assert!(spawned > 100, "{spawned} spawned");
+        let mut slots = 0;
+        while ai.thinks() == 0 {
+            slots = sim.unit_slots().len() as u64;
+            let commands = ai.think(&sim).unwrap();
+            sim.step(&commands);
+        }
+        let line = lines().iter().find_map(|l| l.strip_prefix("player 0: veterans look: cost ").map(str::to_string)).expect("its line");
+        let (cost, told) = line.split_once(" for ").map(|(c, t)| (c.parse::<u64>().unwrap(), t.parse::<u64>().unwrap())).expect(&line);
+        // (Between two looks at its allowance, the second charged as a call.)
+        let call = ta_ai_host::imports::CALL;
+        assert_eq!(cost, call + call + slots + 4 * told, "{slots} slots, {told} told");
+    });
+}
+
 /// A search as far as a think's allowance lets it look takes no more of the game's time than the
 /// allowance counts (the cells it may look at, ring by ring: not a square for every ring).
 #[test]

@@ -47,7 +47,9 @@ Its own units carry their kills and experience (`u.kills`, `u.xp`, and the rank 
 enemy's carry none, as a player sees no other's ranks. `battle.hits` lists its units hit since
 its last think (on its first, since the battle began), the last hit each took: when, the weapon
 type that hit it (none for a fall or its own end), and who fired, where its side may know (a unit
-of its side, an enemy's in sight or a radar or sonar contact; none for one hidden from it).
+of its side, an enemy's in sight or a radar or sonar contact; none for one hidden from it). A unit
+destroyed since is among them, the hit that ended it, though no longer among its units
+(`battle.unit(hit.unit)` finds none).
 
 ```rust
 for hit in battle.hits {

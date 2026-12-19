@@ -995,7 +995,8 @@ search finds a mod by its computer players' names.
   its own units' kills and experience, and so their ranks (`Unit::kills`, `xp`, `rank()`; a player
   sees no other's), and which of its units were hit since its last think (`battle.hits`: when,
   by which weapon type, and who fired, where its side may know: a unit of its side, or an enemy's
-  in sight or on its radar or sonar, as the player's warnings of units under attack go). An attack
+  in sight or on its radar or sonar, as the player's warnings of units under attack go; those
+  destroyed since too, the hit that ended them). An attack
   order is fired whatever the ground in the way, as in TA: `Battle::clear_shot` asks first whether
   a unit of its side has a shot the ground would not stop, at a place or at an enemy in sight.
 - **The map's keys and the battle's files.** It is given the map's own keys as its OTA file

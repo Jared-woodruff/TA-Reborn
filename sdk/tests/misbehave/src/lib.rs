@@ -15,7 +15,9 @@
 //! answer to such a player (`ally`). With `mode=told`, it logs on every think what it was told
 //! (contract 1.1, [`told`]): the units with kills or experience, its units hit since its last think,
 //! and a digest of the ground's regions, read cell by cell, for its units' movement classes and one
-//! the battle has not (its lines marked with `tag`).
+//! the battle has not (its lines marked with `tag`). With `mode=veterans-cost`, it logs on every
+//! think what one look at its veterans cost of the game's work (`battle.veterans`, asked of the
+//! game itself, between two looks at its allowance; its lines marked with `tag`).
 
 use std::hint::black_box;
 
@@ -151,6 +153,13 @@ impl ComputerPlayer for Misbehave {
                 self.orders(mine)
             }
             "data" => Vec::new(),
+            "veterans-cost" => {
+                let before = ta_reborn_ai::allowance().work_left;
+                let told = ta_reborn_ai::bindings::ta_reborn::computer_player::battle::veterans().len();
+                let after = ta_reborn_ai::allowance().work_left;
+                log::info!("veterans {}: cost {} for {told}", self.tag, before - after);
+                Vec::new()
+            }
             "told" => {
                 told(self.player, &self.tag, battle);
                 Vec::new()
