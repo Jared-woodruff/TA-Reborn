@@ -1550,6 +1550,11 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 // commits a formation or a row of buildings, even if egui consumes it.
                 state.input.on_event(&event, false, false);
                 state.game.cancel_pointer_gestures();
+                // (Nor a trigger held in the first-person view: a D-gun charging is given up, not
+                // fired.)
+                if let Some(p) = &mut state.perspective {
+                    p.window_left();
+                }
                 // (And egui's own drags end: see `release_egui_buttons`.)
                 release_egui_buttons(&state.egui.ctx, state.egui.state.egui_input_mut());
             }

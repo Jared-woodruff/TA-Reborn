@@ -443,12 +443,8 @@ pub struct Perspective {
     /// A click since the last input went (a shot, however short the click: the battle holds the
     /// trigger pulled until a gun still coming round to the sight comes on, `DirectControl::pull`).
     fire_pending: bool,
-    /// The second trigger (the right mouse button, a pad's B) pressed, and let go, since the last
-    /// input went.
-    alt_pending: bool,
-    alt_released: bool,
-    /// The second trigger's key held as the last frame went.
-    alt_down: bool,
+    /// The second trigger (the right mouse button, a pad's B) as the frames read it.
+    alt: AltKey,
     /// The D-gun just refused, to be heard (`take_refusal`).
     refusal: bool,
     /// Whether the D-gun could fire as last seen (none: not driving a Commander), when it last
@@ -599,9 +595,7 @@ impl Perspective {
             keys_again: None,
             sent: None,
             fire_pending: false,
-            alt_pending: false,
-            alt_released: false,
-            alt_down: false,
+            alt: AltKey::default(),
             refusal: false,
             dgun_ready: None,
             ready_beeped: f64::MIN,
@@ -1055,9 +1049,16 @@ impl Perspective {
         }
         self.sent = None;
         self.fire_pending = false;
-        (self.alt_pending, self.alt_released, self.alt_down) = (false, false, false);
+        self.alt.forget();
         self.astern = false;
         self.dgun_ready = None;
+    }
+
+    /// The window has lost the keys and the mouse (another program brought forward): a trigger
+    /// held then is let go by the system, not by the player, so a D-gun charging is given up, not
+    /// fired. (As a drag is: `Game::cancel_pointer_gestures`.)
+    pub fn window_left(&mut self) {
+        self.alt.forget();
     }
 
     /// The player's hands on the unit, while they have taken control of it: its input goes to the
@@ -1072,12 +1073,8 @@ impl Perspective {
             return;
         }
         self.fire_pending |= game.keys.key_pressed(input, "ride_fire") || input.pad_struck(gilrs::Button::RightTrigger);
-        // (The second trigger let go: it was held as the last frame went, or pressed since, and is no
-        // longer.)
         let (alt_pressed, alt_held) = (game.keys.key_pressed(input, "ride_alt_fire"), game.keys.key_held(input, "ride_alt_fire"));
-        self.alt_pending |= alt_pressed;
-        self.alt_released |= (self.alt_down || alt_pressed) && !alt_held;
-        self.alt_down = alt_held;
+        self.alt.read(alt_pressed, alt_held);
         // (A D-gun without the energy for its shot refuses, as it is asked: it neither charges nor
         // fires. Once at a time: not again until it has done blinking.)
         if alt_pressed && self.controlling && !self.hud.refusing(now) && self.alt_starved(game) {
@@ -1118,12 +1115,10 @@ impl Perspective {
             heading: angle(self.look_yaw),
             pitch: angle(self.look_pitch).clamp(-16384, 16384),
             fire: capture.fire || self.fire_pending || game.keys.key_held(input, "ride_fire") || input.pad_right_bumper(),
-            alt: alt_trigger(self.sent.is_some_and(|(last, _)| last.alt.down()), self.alt_pending || capture.alt, self.alt_released, capture.alt || alt_held),
+            alt: alt_trigger(self.sent.is_some_and(|(last, _)| last.alt.down()), self.alt.pending || capture.alt, self.alt.released, capture.alt || alt_held),
             eye: self.sight_height(game),
         };
-        // (Pressed and let go since the last input: held for this one, let go with the next.)
-        self.alt_released &= self.alt_pending && command.alt.down();
-        self.alt_pending = false;
+        self.alt.went(command.alt);
         if !send_input(self.sent, command, tick) {
             return;
         }
@@ -1775,6 +1770,39 @@ fn alt_trigger(was: bool, pressed: bool, released: bool, held: bool) -> ta_sim::
     }
 }
 
+/// The second trigger's key as the view reads it, frame by frame ([`alt_trigger`] says what goes
+/// to the battle from it): pressed, and let go, since the last input went, and held as the last
+/// frame went.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct AltKey {
+    pending: bool,
+    released: bool,
+    down: bool,
+}
+
+impl AltKey {
+    /// This frame's reading: `pressed` since the last, `held` now. Let go: it was held as the last
+    /// frame went, or pressed since, and is no longer.
+    fn read(&mut self, pressed: bool, held: bool) {
+        self.pending |= pressed;
+        self.released |= (self.down || pressed) && !held;
+        self.down = held;
+    }
+
+    /// An input gone, the trigger `sent` so: pressed and let go since the last, it went as held,
+    /// and is let go with the next.
+    fn went(&mut self, sent: ta_sim::AltTrigger) {
+        self.released &= self.pending && sent.down();
+        self.pending = false;
+    }
+
+    /// Nothing held, pressed or let go: the unit let go, or the keys lost with the window. (Read
+    /// on, a key the system let go of in another program would seem let go by the player.)
+    fn forget(&mut self) {
+        *self = AltKey::default();
+    }
+}
+
 /// The most lines of a unit's model drawn beside the sight ([`Perspective::load_wireframe`]).
 const WIREFRAME_MOST: usize = 1200;
 
@@ -1973,6 +2001,43 @@ mod tests {
         assert_eq!(alt_trigger(false, true, true, false), Held, "a click between two inputs: held first");
         assert_eq!(alt_trigger(true, false, true, false), Released, "then let go");
         assert_eq!(alt_trigger(true, true, true, true), Released, "let go and pressed again at once: let go first");
+    }
+
+    /// The second trigger's key frame by frame, as `control` sends it: let go by the player, it is
+    /// let go once; a click between two inputs goes as held, then let go. Held as the window loses
+    /// the keys, the system lets go of it, not the player: forgotten (`Perspective::window_left`),
+    /// it goes as off, and a charged D-gun is given up, not fired.
+    #[test]
+    fn a_trigger_lost_with_the_window_is_not_let_go() {
+        use ta_sim::AltTrigger::{Held, Off, Released};
+        // (What the next input says, the last having gone `was`, the key `held` now.)
+        let send = |key: &mut AltKey, was: ta_sim::AltTrigger, held: bool| {
+            let alt = alt_trigger(was.down(), key.pending, key.released, held);
+            key.went(alt);
+            alt
+        };
+        let mut key = AltKey::default();
+        key.read(true, true);
+        assert_eq!(send(&mut key, Off, true), Held, "pressed");
+        key.read(false, true);
+        assert_eq!(send(&mut key, Held, true), Held, "held on");
+        key.read(false, false);
+        assert_eq!(send(&mut key, Held, false), Released, "let go");
+        key.read(false, false);
+        assert_eq!(send(&mut key, Released, false), Off, "and done");
+        key.read(true, false);
+        assert_eq!(send(&mut key, Off, false), Held, "a click between two inputs: held first");
+        key.read(false, false);
+        assert_eq!(send(&mut key, Held, false), Released, "then let go");
+        key.read(true, true);
+        assert_eq!(send(&mut key, Off, true), Held);
+        // (The window left: the system lets go of every key. Read on, that seemed a letting go.)
+        let mut read_on = key;
+        read_on.read(false, false);
+        assert_eq!(alt_trigger(true, read_on.pending, read_on.released, false), Released, "what forgetting it prevents");
+        key.forget();
+        key.read(false, false);
+        assert_eq!(send(&mut key, Held, false), Off, "given up, not fired");
     }
 
     #[test]
