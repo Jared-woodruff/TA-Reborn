@@ -4339,6 +4339,7 @@ name = "ta_ai_host"
 version = "1.1.5"
 dependencies = [
  "log",
+ "sha2",
  "ta_ai",
  "ta_ai_api",
  "ta_data",

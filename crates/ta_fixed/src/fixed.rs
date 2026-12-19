@@ -7,6 +7,11 @@
 //! saturates at [`Fx::MAX`] and [`Fx::MIN`] instead of wrapping (sums at the `i64` range),
 //! so a value past them (a mod's absurd numbers) stays the largest there is.
 //!
+//! Where the operands are small enough that the exact result fits an `i64` (as nearly always),
+//! products, quotients and square roots are worked out in 64 bits: the same exact result, and
+//! far quicker where `i128` is done in software, as in WebAssembly (the computer players made as
+//! mods, which run this same code).
+//!
 //! Angles use TA's convention: an `i32` where 65536 is a full turn. Trigonometry is table
 //! based; the tables are generated with pure IEEE arithmetic (no platform `libm`), so they
 //! are identical everywhere.
@@ -33,6 +38,18 @@ impl Fx {
 
     /// A raw value clamped to [`Fx::MIN`]..=[`Fx::MAX`].
     #[inline]
+    const fn saturate64(raw: i64) -> Fx {
+        if raw > Fx::MAX.0 {
+            Fx::MAX
+        } else if raw < Fx::MIN.0 {
+            Fx::MIN
+        } else {
+            Fx(raw)
+        }
+    }
+
+    /// A raw value clamped to [`Fx::MIN`]..=[`Fx::MAX`].
+    #[inline]
     const fn saturate(raw: i128) -> Fx {
         if raw > Fx::MAX.0 as i128 {
             Fx::MAX
@@ -55,7 +72,10 @@ impl Fx {
         if den == 0 {
             return Fx::ZERO;
         }
-        Fx::saturate(((num as i128) << FRAC_BITS) / den as i128)
+        match quotient64(num, den) {
+            Some(q) => Fx::saturate64(q),
+            None => Fx::saturate(((num as i128) << FRAC_BITS) / den as i128),
+        }
     }
 
     /// `part / whole` (0..=1 while `part` ≤ `whole`), rounded down; ONE when `whole` is zero.
@@ -64,6 +84,9 @@ impl Fx {
     pub const fn fraction(part: u64, whole: u64) -> Fx {
         if whole == 0 {
             return Fx::ONE;
+        }
+        if part < FITS_SHIFTED as u64 {
+            return Fx::saturate64(((part << FRAC_BITS) / whole) as i64);
         }
         Fx::saturate(((part as i128) << FRAC_BITS) / whole as i128)
     }
@@ -75,6 +98,12 @@ impl Fx {
     pub const fn share(self, part: u64, whole: u64) -> Fx {
         if whole == 0 {
             return self;
+        }
+        if part <= i64::MAX as u64
+            && whole <= i64::MAX as u64
+            && let Some(product) = product64(self.0, part as i64)
+        {
+            return Fx::saturate64(product / whole as i64);
         }
         Fx::saturate(self.0 as i128 * part as i128 / whole as i128)
     }
@@ -165,6 +194,9 @@ impl Fx {
         if self.0 <= 0 {
             return Fx::ZERO;
         }
+        if self.0 < FITS_SHIFTED {
+            return Fx(((self.0 as u64) << FRAC_BITS).isqrt() as i64);
+        }
         Fx(isqrt_u128((self.0 as u128) << FRAC_BITS) as i64)
     }
 
@@ -232,7 +264,10 @@ impl Mul for Fx {
     type Output = Fx;
     #[inline]
     fn mul(self, o: Fx) -> Fx {
-        Fx::saturate((self.0 as i128 * o.0 as i128) >> FRAC_BITS)
+        match product64(self.0, o.0) {
+            Some(p) => Fx::saturate64(p >> FRAC_BITS),
+            None => Fx::saturate((self.0 as i128 * o.0 as i128) >> FRAC_BITS),
+        }
     }
 }
 
@@ -244,7 +279,10 @@ impl Div for Fx {
         if o.0 == 0 {
             return Fx::ZERO;
         }
-        Fx::saturate(((self.0 as i128) << FRAC_BITS) / o.0 as i128)
+        match quotient64(self.0, o.0) {
+            Some(q) => Fx::saturate64(q),
+            None => Fx::saturate(((self.0 as i128) << FRAC_BITS) / o.0 as i128),
+        }
     }
 }
 
@@ -252,7 +290,10 @@ impl Mul<i64> for Fx {
     type Output = Fx;
     #[inline]
     fn mul(self, o: i64) -> Fx {
-        Fx::saturate(self.0 as i128 * o as i128)
+        match product64(self.0, o) {
+            Some(p) => Fx::saturate64(p),
+            None => Fx::saturate(self.0 as i128 * o as i128),
+        }
     }
 }
 
@@ -264,10 +305,35 @@ impl Div<i64> for Fx {
     }
 }
 
+/// The largest magnitude (exclusive) a raw value may have and still be shifted left by
+/// [`FRAC_BITS`] within an `i64` (with room for its sign).
+const FITS_SHIFTED: i64 = 1 << (63 - FRAC_BITS - 1);
+
+/// `a × b` when it is sure to fit an `i64` (the magnitudes' bits together no more than 63),
+/// exactly as `i128` would make it.
+#[inline]
+const fn product64(a: i64, b: i64) -> Option<i64> {
+    if a.unsigned_abs().leading_zeros() + b.unsigned_abs().leading_zeros() >= 65 { Some(a * b) } else { None }
+}
+
+/// `(num << FRAC_BITS) / den` (`den` not zero) when `num` shifted fits an `i64`: exactly as
+/// `i128` would make it, rounded towards zero.
+#[inline]
+const fn quotient64(num: i64, den: i64) -> Option<i64> {
+    if num.unsigned_abs() < FITS_SHIFTED as u64 { Some((num << FRAC_BITS) / den) } else { None }
+}
+
 /// Integer square root (floor) of a u128.
 #[inline]
 pub fn isqrt_u128(n: u128) -> u128 {
-    n.isqrt()
+    if n <= u64::MAX as u128 { (n as u64).isqrt() as u128 } else { n.isqrt() }
+}
+
+/// Whether the components of a vector are all small enough (below 2^30 in magnitude) that its
+/// squares and products, and their sums, fit an `i64`.
+#[inline]
+const fn small3(x: i64, y: i64, z: i64) -> bool {
+    (x.unsigned_abs() | y.unsigned_abs() | z.unsigned_abs()) < 1 << 30
 }
 
 /// A 3-component fixed-point vector (x east, y up, z south).
@@ -299,6 +365,10 @@ impl FxVec3 {
     /// Squared length in 32.32 fixed point (exact unless the i128 result saturates).
     #[inline]
     pub fn length_sq_raw(self) -> i128 {
+        if small3(self.x.0, self.y.0, self.z.0) {
+            let (x, y, z) = (self.x.0, self.y.0, self.z.0);
+            return (x * x + y * y + z * z) as i128;
+        }
         let (x, y, z) = (self.x.0 as i128, self.y.0 as i128, self.z.0 as i128);
         (x * x).saturating_add(y * y).saturating_add(z * z)
     }
@@ -311,12 +381,19 @@ impl FxVec3 {
     /// Length of the horizontal (x, z) component.
     #[inline]
     pub fn length_xz(self) -> Fx {
+        if small3(self.x.0, 0, self.z.0) {
+            let (x, z) = (self.x.0, self.z.0);
+            return Fx(((x * x + z * z) as u64).isqrt() as i64);
+        }
         let (x, z) = (self.x.0 as i128, self.z.0 as i128);
         Fx::saturate(isqrt_u128((x * x).saturating_add(z * z) as u128) as i128)
     }
 
     #[inline]
     pub fn dot(self, o: FxVec3) -> Fx {
+        if small3(self.x.0, self.y.0, self.z.0) && small3(o.x.0, o.y.0, o.z.0) {
+            return Fx::saturate64((self.x.0 * o.x.0 + self.y.0 * o.y.0 + self.z.0 * o.z.0) >> FRAC_BITS);
+        }
         let (x, y, z) = (self.x.0 as i128 * o.x.0 as i128, self.y.0 as i128 * o.y.0 as i128, self.z.0 as i128 * o.z.0 as i128);
         // Add opposite signs first, so cancellation remains exact even at raw i64 limits.
         let sum = if x.signum() != y.signum() { (x + y).saturating_add(z) } else if x.signum() != z.signum() { (x + z).saturating_add(y) } else { x.saturating_add(y).saturating_add(z) };
@@ -352,11 +429,18 @@ impl FxVec3 {
 
     /// Compares |self - o| with `r` without taking a square root.
     pub fn within(self, o: FxVec3, r: Fx) -> bool {
-        (self - o).length_sq_raw() <= (r.0 as i128) * (r.0 as i128)
+        let d = self - o;
+        if small3(d.x.0, d.y.0, d.z.0) && r.0.unsigned_abs() < 1 << 31 {
+            return d.length_sq_raw() as i64 <= r.0 * r.0;
+        }
+        d.length_sq_raw() <= (r.0 as i128) * (r.0 as i128)
     }
 
     pub fn within_xz(self, o: FxVec3, r: Fx) -> bool {
         let d = self - o;
+        if small3(d.x.0, 0, d.z.0) && r.0.unsigned_abs() < 1 << 31 {
+            return d.x.0 * d.x.0 + d.z.0 * d.z.0 <= r.0 * r.0;
+        }
         let (x, z) = (d.x.0 as i128, d.z.0 as i128);
         (x * x).saturating_add(z * z) <= (r.0 as i128) * (r.0 as i128)
     }
@@ -545,6 +629,71 @@ pub fn rotate_z(v: FxVec3, a: i32) -> FxVec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The 64-bit ways (`product64`, `quotient64`, the small vectors') give exactly what `i128`
+    /// gives, over values of every size and sign, the edges among them.
+    #[test]
+    fn the_quick_ways_are_exact() {
+        let reference_mul = |a: Fx, b: Fx| Fx::saturate((a.0 as i128 * b.0 as i128) >> FRAC_BITS);
+        let reference_div = |a: Fx, b: Fx| if b.0 == 0 { Fx::ZERO } else { Fx::saturate(((a.0 as i128) << FRAC_BITS) / b.0 as i128) };
+        let reference_muli = |a: Fx, b: i64| Fx::saturate(a.0 as i128 * b as i128);
+        let reference_share = |a: Fx, part: u64, whole: u64| if whole == 0 { a } else { Fx::saturate(a.0 as i128 * part as i128 / whole as i128) };
+        let reference_fraction = |part: u64, whole: u64| if whole == 0 { Fx::ONE } else { Fx::saturate(((part as i128) << FRAC_BITS) / whole as i128) };
+        let reference_sqrt = |a: Fx| if a.0 <= 0 { Fx::ZERO } else { Fx(((a.0 as u128) << FRAC_BITS).isqrt() as i64) };
+        let reference_len = |v: FxVec3| {
+            let (x, y, z) = (v.x.0 as i128, v.y.0 as i128, v.z.0 as i128);
+            (x * x).saturating_add(y * y).saturating_add(z * z)
+        };
+        let reference_dot = |a: FxVec3, b: FxVec3| {
+            let (x, y, z) = (a.x.0 as i128 * b.x.0 as i128, a.y.0 as i128 * b.y.0 as i128, a.z.0 as i128 * b.z.0 as i128);
+            let sum = if x.signum() != y.signum() { (x + y).saturating_add(z) } else if x.signum() != z.signum() { (x + z).saturating_add(y) } else { x.saturating_add(y).saturating_add(z) };
+            Fx::saturate(sum >> FRAC_BITS)
+        };
+        let mut rng = crate::Rng::new(7);
+        let value = |rng: &mut crate::Rng| -> i64 {
+            // (A magnitude of any number of bits, a sign, and now and then an edge.)
+            let edges = [0, 1, -1, i64::MAX, i64::MIN, Fx::MAX.0, Fx::MIN.0, FITS_SHIFTED, -FITS_SHIFTED, FITS_SHIFTED - 1, 1 << 30, (1 << 30) - 1, 1 << 31, -(1 << 31), 1 << 32];
+            let pick = rng.next_u32();
+            if pick % 8 == 0 {
+                return edges[(pick / 8) as usize % edges.len()];
+            }
+            let bits = rng.next_u32() % 64;
+            let raw = ((rng.next_u32() as u64) << 32 | rng.next_u32() as u64) >> (63 - bits.min(62));
+            if rng.next_u32() % 2 == 0 { raw as i64 } else { -(raw as i64) }
+        };
+        for _ in 0..200_000 {
+            let (a, b, c) = (Fx(value(&mut rng)), Fx(value(&mut rng)), Fx(value(&mut rng)));
+            assert_eq!(a * b, reference_mul(a, b), "{} × {}", a.0, b.0);
+            assert_eq!(a / b, reference_div(a, b), "{} / {}", a.0, b.0);
+            assert_eq!(a * b.0, reference_muli(a, b.0), "{} × {}", a.0, b.0);
+            assert_eq!(Fx::from_ratio(a.0, b.0), if b.0 == 0 { Fx::ZERO } else { reference_div(a, b) }, "{} : {}", a.0, b.0);
+            let (part, whole) = (b.0.unsigned_abs(), c.0.unsigned_abs());
+            assert_eq!(a.share(part, whole), reference_share(a, part, whole), "{} × {part} / {whole}", a.0);
+            assert_eq!(Fx::fraction(part, whole), reference_fraction(part, whole), "{part} / {whole}");
+            assert_eq!(a.sqrt(), reference_sqrt(a), "√{}", a.0);
+            let v = FxVec3::new(a, b, c);
+            let w = FxVec3::new(c, a, b);
+            assert_eq!(v.length_sq_raw(), reference_len(v), "{v:?}");
+            assert_eq!(v.length(), Fx::saturate((reference_len(v) as u128).isqrt() as i128), "{v:?}");
+            assert_eq!(v.length_xz(), FxVec3::new(a, Fx::ZERO, c).length_xz_reference(), "{v:?}");
+            assert_eq!(v.dot(w), reference_dot(v, w), "{v:?} · {w:?}");
+            let r = Fx(value(&mut rng));
+            assert_eq!(v.within(w, r), (v - w).length_sq_reference() <= (r.0 as i128) * (r.0 as i128), "{v:?} {w:?} {}", r.0);
+            assert_eq!(v.within_xz(w, r), (v - w).xz().length_sq_reference() <= (r.0 as i128) * (r.0 as i128), "{v:?} {w:?} {}", r.0);
+        }
+    }
+
+    impl FxVec3 {
+        fn length_sq_reference(self) -> i128 {
+            let (x, y, z) = (self.x.0 as i128, self.y.0 as i128, self.z.0 as i128);
+            (x * x).saturating_add(y * y).saturating_add(z * z)
+        }
+
+        fn length_xz_reference(self) -> Fx {
+            let (x, z) = (self.x.0 as i128, self.z.0 as i128);
+            Fx::saturate(((x * x).saturating_add(z * z) as u128).isqrt() as i128)
+        }
+    }
 
     #[test]
     fn rotations_match_the_full_fixed_point_formula_at_every_heading() {

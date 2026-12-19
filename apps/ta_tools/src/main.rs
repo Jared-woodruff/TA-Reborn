@@ -857,7 +857,11 @@ fn main() -> Result<()> {
         Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, once } => {
             let ai = ai.as_deref().map(soak::Asked::parse).transpose()?;
             let against = against.as_deref().map(soak::Against::parse).transpose()?;
-            let code = soak::run(&soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, once })?;
+            let options = soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, once };
+            // (On a thread with the stack the game's battles have, 16 MiB: a module's calls nest on
+            // it, up to `ta_ai_host::stack::STACK_BYTES`; Windows gives a program's own 1 MiB.)
+            let played = std::thread::Builder::new().name("soak".into()).stack_size(16 << 20).spawn(move || soak::run(&options))?.join();
+            let code = played.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
             if code != 0 { std::process::exit(code); }
         }
         Cmd::Brand { out } => brand::run(&out)?,

@@ -41,6 +41,9 @@ struct Played {
     /// The time the game's own computer players took to think, all told, and the modules.
     native: Duration,
     module: Duration,
+    /// The longest think of each (a frame the battle waits for).
+    native_most: Duration,
+    module_most: Duration,
     /// The most fuel and the most work one think took: how much, the tick, the player.
     fuel: (u64, u64, u8),
     work: (i64, u64, u8),
@@ -60,7 +63,7 @@ impl Played {
         format!(
             "{label}: {} thinks, {} commands, {} answers and {} checksums the same; {} units finished, {} destroyed; \
              heaviest think {} fuel (tick {}, P{}), {} work (tick {}, P{}); heaviest start {} fuel, {} work; \
-             a think {:.3} ms by the game's own, {:.3} ms by the module ({:.1}x)",
+             a think {:.3} ms by the game's own, {:.3} ms by the module ({:.1}x); the longest {:.2} ms and {:.2} ms",
             self.thinks,
             self.commands,
             self.answers,
@@ -78,6 +81,8 @@ impl Played {
             ms(self.native),
             ms(self.module),
             self.module.as_secs_f64() / self.native.as_secs_f64().max(1e-9),
+            self.native_most.as_secs_f64() * 1000.0,
+            self.module_most.as_secs_f64() * 1000.0,
         )
     }
 }
@@ -113,10 +118,12 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
             let t = Instant::now();
             let native = natives[p].think(&ours);
             played.native += t.elapsed();
+            played.native_most = played.native_most.max(t.elapsed());
             let before = modules[p].thinks();
             let t = Instant::now();
             let module = modules[p].think(&theirs).unwrap_or_else(|f| panic!("{label}: P{p} at tick {tick}: {f}"));
             played.module += t.elapsed();
+            played.module_most = played.module_most.max(t.elapsed());
             if modules[p].thinks() > before {
                 played.thinks += 1;
                 let fuel = THINK_FUEL - modules[p].fuel_left();

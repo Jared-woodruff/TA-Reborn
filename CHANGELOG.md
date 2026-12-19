@@ -51,6 +51,12 @@
 - The computer players read a battle through a window of their own, which shows them only what
   their side sees: the groundwork for computer players that mods bring. They play exactly as
   before: they never looked past the fog of war.
+- Computer players from mods start sooner: each is compiled once and kept for later battles and
+  runs (the starter kit loads in 33 ms instead of compiling for 360 ms). Their longest turns late
+  in a large battle are up to three times shorter (34 ms to 12 ms for the starter kit on Red
+  River): the kit keeps what occupies each cell for the rest of a turn, and the fixed-point
+  arithmetic they share with the simulation works in 64 bits where the result fits, exactly as
+  before.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),
@@ -60,6 +66,11 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Computer players from mods: the files under `ai/` they read are read as the battle starts, never
+  in the middle of it, where a file one computer could not read would set a multiplayer battle
+  apart. One that stops gives its memory back at once, rather than at the end of the battle. A
+  module larger than 64 MiB is refused as the mod check says it is. `ta-tools soak --ai` runs on a
+  thread with the stack the game gives them.
 - The D-gun is heard again as its ball tears along the ground: its blasts sound all the way, where
   it slid in silence after the shot. It goes for every D-gun shot, ordered or fired by hand.
 - The Weasel rides on its wheels: up close, as from the first-person view, they were sunk in the

@@ -1,4 +1,11 @@
 //! The [`Queries`] a module's battle asks of the game, through the contract's `queries` imports.
+//!
+//! What occupies a cell is kept for the call once asked ([`new_call`] forgets it): the battle stands
+//! still while a module thinks, and a computer player looking over sites for its buildings asks of
+//! the same cells again and again (the game's own, hundreds of thousands of times in a think late in
+//! a large battle), each a call into the game.
+
+use std::cell::RefCell;
 
 use crate::bindings::ta_reborn::computer_player::queries as host;
 use crate::convert::{to_api, to_wit};
@@ -9,6 +16,36 @@ use ta_ai_api::{
 
 /// The game, answering a module's computer player's questions as its side may know.
 pub(crate) struct HostQueries;
+
+/// What occupies the map's cells, as asked in this call: each cell's answer, kept while its stamp
+/// is the call's.
+#[derive(Default)]
+struct Cells {
+    width: u32,
+    height: u32,
+    call: u32,
+    stamps: Vec<u32>,
+    occupants: Vec<Occupant>,
+}
+
+thread_local! {
+    static CELLS: RefCell<Cells> = RefCell::new(Cells::default());
+}
+
+/// A call of the game's begins, on a map `width` × `height` cells: what was kept of the last is
+/// forgotten (the battle has moved on since).
+pub(crate) fn new_call(width: u32, height: u32) {
+    CELLS.with_borrow_mut(|c| {
+        if (c.width, c.height) != (width, height) {
+            *c = Cells { width, height, ..Cells::default() };
+        }
+        c.call = c.call.wrapping_add(1);
+        if c.call == 0 {
+            c.stamps.fill(0);
+            c.call = 1;
+        }
+    });
+}
 
 fn id(unit: UnitId) -> crate::wit::UnitId {
     to_wit::unit_id(unit)
@@ -32,7 +69,21 @@ impl Queries for HostQueries {
     }
 
     fn occupant(&self, cx: i32, cz: i32) -> Occupant {
-        to_api::occupant(host::occupant(cx, cz))
+        CELLS.with_borrow_mut(|c| {
+            if cx < 0 || cz < 0 || cx as u32 >= c.width || cz as u32 >= c.height {
+                return to_api::occupant(host::occupant(cx, cz));
+            }
+            if c.stamps.is_empty() {
+                let cells = c.width as usize * c.height as usize;
+                (c.stamps, c.occupants) = (vec![0; cells], vec![Occupant::Free; cells]);
+            }
+            let i = cz as usize * c.width as usize + cx as usize;
+            if c.stamps[i] != c.call {
+                c.occupants[i] = to_api::occupant(host::occupant(cx, cz));
+                c.stamps[i] = c.call;
+            }
+            c.occupants[i]
+        })
     }
 
     fn building_at(&self, cx: i32, cz: i32) -> Option<u32> {
