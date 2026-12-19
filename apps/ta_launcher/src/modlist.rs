@@ -30,8 +30,8 @@ pub struct ModEntry {
     /// (`ta_vfs::mods::brings_only_computer_players`): the library's COMPUTER PLAYER kind.
     pub computer_players_only: bool,
     /// Whether each of its computer players' modules (`[[computer_player]]`, in order) was among
-    /// its files when it was scanned (`ta_vfs::mods::computer_player_module`): the game offers none
-    /// whose module is not.
+    /// its files as the game mounts them when it was scanned (`ta_vfs::mods::computer_player_modules`):
+    /// the game offers none whose module is not.
     pub modules_found: Vec<bool>,
 }
 
@@ -195,7 +195,7 @@ impl ModList {
                     ));
                     continue;
                 }
-                let modules_found = info.manifest.computer_players.iter().map(|player| ta_vfs::mods::computer_player_module(&info, player).is_some()).collect();
+                let modules_found = ta_vfs::mods::computer_player_modules(&info);
                 mods.push(ModEntry { gives_battle_nothing: ta_vfs::mods::gives_battle_nothing(&info), computer_players_only: ta_vfs::mods::brings_only_computer_players(&info), modules_found, info, folder: index });
             }
         }

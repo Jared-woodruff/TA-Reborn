@@ -228,18 +228,28 @@ fn module_place(module: &str) -> Option<String> {
     fine.then_some(path)
 }
 
-/// The file of `player`'s module (`ai/<name>.wasm`) in the folder of the mod `m`, its folders'
-/// and its own name matched without regard to case, as the game reads a mod's files: None for a
-/// module the computer player does not name as one, one not there, or a mod that is one archive.
-pub fn computer_player_module(m: &ModInfo, player: &ComputerPlayer) -> Option<std::path::PathBuf> {
-    if m.kind != ModKind::Directory { return None; }
-    let path = player.module_path()?;
-    let (dirs, name) = path.rsplit_once('/')?;
-    let mut at = m.path.clone();
-    for dir in dirs.split('/') {
-        at = crate::install::find_dir_ci(&at, dir)?;
+/// Whether each of the mod `m`'s computer players' modules (`[[computer_player]]`, in order) is
+/// among its files as the game mounts them: its folder's archives and loose files, or the archive
+/// it is, through its folder mapping, as [`mount`] reads its layer; then as the game's offer looks
+/// for a module in its mod's layer. None where its files do not read (the game then mounts no
+/// mod). Read only for a mod that names computer players.
+pub fn computer_player_modules(m: &ModInfo) -> Vec<bool> {
+    let players = &m.manifest.computer_players;
+    if players.is_empty() {
+        return Vec::new();
     }
-    crate::install::find_file_ci(&at, name)
+    let renames = crate::Renames::new(&m.manifest.rename);
+    let layer = match m.kind {
+        ModKind::Directory => crate::Layer::mod_dir(&m.path, &m.manifest.id, &renames),
+        ModKind::Archive => crate::Layer::archive(&m.path, &m.manifest.id, &renames),
+    };
+    let Ok(layer) = layer else { return vec![false; players.len()] };
+    let mut files = crate::Vfs::new();
+    files.mount_layer(layer);
+    players.iter().map(|player| player.module_path().is_some_and(|path| {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        files.layer_list(&m.manifest.id, dir, Some("wasm")).contains(&path)
+    })).collect()
 }
 
 /// What of a mod's computer players a battle goes by, laid out for a digest: each one's id, its
@@ -1914,12 +1924,19 @@ mod tests {
         }
         let packed = ModInfo { manifest: implicit_manifest("pack"), path: archive.path.join("pack.ufo"), kind: ModKind::Archive };
         assert!(!brings_only_computer_players(&packed), "an archive mod is read whole");
-        // (Its module found as the game finds it: its folder and name in capitals or not.)
+        // (Its module found as the game finds it: its folder and name in capitals or not, in an
+        // archive of its folder, through its folder mapping, in the archive it is.)
         let capitals = make("capitals", &[("AI/Bot.WASM", "module")], player);
-        for m in [&alone, &capitals] {
-            assert!(computer_player_module(m, &m.manifest.computer_players[0]).is_some_and(|file| file.is_file()), "{}", m.manifest.id);
+        let in_archive = make("in-archive", &[], player);
+        crate::test_archive::write(&in_archive.path.join("bots.ufo"), &[("ai/bot.wasm", b"module")]);
+        let mapped = make("mapped", &[("bots/bot.wasm", "module")], &format!("[rename]\nbots = \"ai\"\n{player}"));
+        let packed_bot = ModInfo { manifest: missing.manifest.clone(), path: root.join("bot.ufo"), kind: ModKind::Archive };
+        crate::test_archive::write(&packed_bot.path, &[("ai/bot.wasm", b"module")]);
+        for m in [&alone, &capitals, &in_archive, &mapped, &packed_bot] {
+            assert_eq!(computer_player_modules(m), [true], "{}", m.path.display());
         }
-        assert_eq!(computer_player_module(&missing, &missing.manifest.computer_players[0]), None, "not among its files");
+        assert_eq!(computer_player_modules(&missing), [false], "not among its files");
+        assert!(computer_player_modules(&none).is_empty(), "no computer players: nothing read");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
