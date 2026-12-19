@@ -428,8 +428,9 @@ fn paint_pattern(painter: &egui::Painter, rect: Rect, pattern: Pattern, hash: u3
 /// A badge's outline as its kind shapes it, round its middle, about 1 across from the middle to
 /// an edge (screen axes, down positive): an overhaul's hexagon (the emblem's), a new race's
 /// shield, a conversion's disc (another world), a map pack's square, an archive's octagon (a
-/// crate's end), a mod of the player's own a diamond. Each convex. With how wide its lettering
-/// may be (over the badge's width) and how far its middle sits below the badge's.
+/// crate's end), a mod of the player's own a diamond, a computer player's a chip (a square with
+/// its corners cut, its pins along its sides: [`paint_pins`]). Each convex. With how wide its
+/// lettering may be (over the badge's width) and how far its middle sits below the badge's.
 fn badge_outline(kind: crate::mod_library::Kind) -> (Vec<egui::Vec2>, f32, f32) {
     use crate::mod_library::Kind;
     let round = |n: usize, start: f32| -> Vec<egui::Vec2> {
@@ -447,6 +448,27 @@ fn badge_outline(kind: crate::mod_library::Kind) -> (Vec<egui::Vec2>, f32, f32) 
         Kind::Archive => (vec![vec2(-0.5, -0.92), vec2(0.5, -0.92), vec2(0.92, -0.5), vec2(0.92, 0.5), vec2(0.5, 0.92), vec2(-0.5, 0.92),
             vec2(-0.92, 0.5), vec2(-0.92, -0.5)], 0.66, 0.0),
         Kind::Mod => (vec![vec2(0.0, -1.05), vec2(1.05, 0.0), vec2(0.0, 1.05), vec2(-1.05, 0.0)], 0.5, 0.0),
+        Kind::ComputerPlayer => (vec![vec2(-0.6, -0.8), vec2(0.6, -0.8), vec2(0.8, -0.6), vec2(0.8, 0.6), vec2(0.6, 0.8), vec2(-0.6, 0.8),
+            vec2(-0.8, 0.6), vec2(-0.8, -0.6)], 0.6, 0.0),
+    }
+}
+
+/// A chip's pins, three to a side, standing out from under a computer player's badge `side`
+/// across round `centre`: steel, lit on the sides facing the light, each with its shadow.
+fn paint_pins(painter: &egui::Painter, centre: Pos2, side: f32) {
+    let half = side * 0.5;
+    let (from, to, wide) = (0.7 * half, 1.0 * half, (0.12 * half).max(1.5));
+    let lit = metal::STEEL_BODY.lerp_to_gamma(metal::STEEL_SHINE, 0.3);
+    for (out, across) in [(vec2(0.0, -1.0), vec2(1.0, 0.0)), (vec2(-1.0, 0.0), vec2(0.0, 1.0)), (vec2(1.0, 0.0), vec2(0.0, 1.0)), (vec2(0.0, 1.0), vec2(1.0, 0.0))] {
+        for along in [-0.42, 0.0, 0.42] {
+            let base = centre + across * along * half;
+            let pin = Rect::from_two_pos(base + out * from - across * wide * 0.5, base + out * to + across * wide * 0.5);
+            painter.rect_filled(pin.translate(vec2(2.0, 3.0)), 0.0, Color32::from_black_alpha(110));
+            // (Those facing up and to the left catch the light, as the rim's upper edges do.)
+            let facing = out.y < 0.0 || out.x < 0.0;
+            painter.rect_filled(pin, CornerRadius::same(1), if facing { lit } else { metal::STEEL_SHADE });
+            painter.rect_stroke(pin, CornerRadius::same(1), Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Inside);
+        }
     }
 }
 
@@ -459,6 +481,7 @@ fn paint_badge(painter: &egui::Painter, centre: Pos2, side: f32, kind: crate::mo
     let (outer, inner) = (at(1.0), at(0.8));
     let (top, foot) = (centre.y - side * 0.5, centre.y + side * 0.5);
     let down = |p: Pos2| ((p.y - top) / (foot - top)).clamp(0.0, 1.0);
+    if kind == crate::mod_library::Kind::ComputerPlayer { paint_pins(painter, centre, side); }
     painter.add(Shape::convex_polygon(outer.iter().map(|p| *p + vec2(2.0, 3.0)).collect(), Color32::from_black_alpha(120), Stroke::NONE));
     let rim_top = metal::STEEL_BODY.lerp_to_gamma(metal::STEEL_SHINE, 0.2);
     painter.add(fan(centre, &outer, |p| rim_top.lerp_to_gamma(metal::STEEL_SHADE, down(p))));
@@ -1011,7 +1034,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         for (rect, kind_shown) in [(Rect::from_min_size(pos2(10.0, 10.0), vec2(330.0, 165.0)), true), (Rect::from_min_size(pos2(10.0, 10.0), vec2(104.0, 58.0)), false)] {
-            for kind in [Kind::Overhaul, Kind::NewRace, Kind::Conversion, Kind::MapPack, Kind::Archive, Kind::Mod] {
+            for kind in [Kind::Overhaul, Kind::NewRace, Kind::Conversion, Kind::MapPack, Kind::Archive, Kind::Mod, Kind::ComputerPlayer] {
                 // (Ids enough for every pattern.)
                 let ids: Vec<String> = (0..60).map(|n| format!("mod-{n}")).collect();
                 let mut patterns = Vec::new();

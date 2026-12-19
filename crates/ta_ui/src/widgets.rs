@@ -1469,7 +1469,13 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
 /// wraps (`horizontal_wrapped`), one wider than the whole row wraps its words within it, taller,
 /// rather than running out of it.
 pub fn tag(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let words = RichText::new(t(text)).font(strong(10.5)).color(color).extra_letter_spacing(crate::i18n::tracking(0.8));
+    tag_words(ui, t(text), color)
+}
+
+/// A [`tag`] of words already in the player's language, drawn as given: a mod's own words (its
+/// `lang/`'s, else as it wrote them), which the interface's translations must not change.
+pub fn tag_words(ui: &mut Ui, words: &str, color: Color32) -> Response {
+    let words = RichText::new(words).font(strong(10.5)).color(color).extra_letter_spacing(crate::i18n::tracking(0.8));
     let row = ui.max_rect().width();
     let text = galley(ui, words.clone());
     let text = if ui.layout().main_wrap() && text.size().x + 12.0 > row && row > 24.0 { wrapped_galley(ui, words, row - 12.0) } else { text };

@@ -92,7 +92,7 @@ impl LauncherApp {
     }
 
     fn mods_header(&mut self, ui: &mut Ui, short: bool) {
-        super::library_header(ui, n("MODS"), n("Mods change Total Annihilation's units, maps and look. Lower in the load order wins."), short,
+        super::library_header(ui, n("MODS"), n("Mods change Total Annihilation's units, maps and look, or bring computer players of their own. Lower in the load order wins."), short,
             &["INSTALL FROM FILE…", "SUPREME COMMANDER…", "MOD FOLDERS…", "RESCAN"], |ui, height| {
             if ui.add(ActionButton::primary("INSTALL FROM FILE…").height(height)).hover_tip(t("Install a mod you have downloaded (or drop it on this window)")).clicked() {
                 self.push(Action::BrowsePackage);
@@ -299,7 +299,7 @@ impl LauncherApp {
     fn hidden_mods_match(&self) -> bool {
         let status = |id: &str| self.mod_validation.status(id);
         let facts = mod_library::Facts { mods: &self.mods, enabled: &self.config.mods.enabled, status: &status, hidden: &self.config.mods.hidden };
-        mod_library::items(&self.mods).iter().any(|item| mod_library::accepts(item, &self.mod_library.query, self.mod_library.filter, true, &facts))
+        mod_library::items(&self.mods).iter().any(|item| mod_library::accepts(item, &self.mod_library.query, self.mod_library.filter, self.mod_library.computers, true, &facts))
     }
 
     /// Hides a mod from the library, or puts it back: nothing else of it changes (installed, on
@@ -337,8 +337,7 @@ impl LauncherApp {
     pub(crate) fn reveal_mod(&mut self, id: &str) {
         self.mod_library.show_hidden(self.config.mods.is_hidden(id));
         if !self.visible_mods().iter().any(|item| item.id == id) {
-            self.mod_library.query.clear();
-            self.mod_library.filter = Filter::All;
+            self.mod_library.clear_filters();
         }
         self.mod_library.choose(id);
     }
@@ -383,6 +382,9 @@ impl LauncherApp {
         let (library, hidden) = mod_library::counts(&self.mods, &self.config.mods.hidden);
         let hidden_view = self.mod_library.hidden_view;
         let shown = self.visible_mods().len();
+        // (The mods in this view that bring computer players: COMPUTER PLAYERS, once there are any.)
+        let computers = self.mods.mods.iter()
+            .filter(|entry| !entry.info.manifest.computer_players.is_empty() && self.config.mods.is_hidden(&entry.info.manifest.id) == hidden_view).count();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             let room = |ui: &mut Ui, width: f32| if ui.available_size_before_wrap().x < width { ui.end_row(); };
@@ -395,6 +397,17 @@ impl LauncherApp {
             library::choice(ui, "mod_sort", width, label, &mut self.mod_library.sort, &sorts);
             room(ui, 150.0);
             widgets::segmented(ui, &mut self.mod_library.view, &[(View::Grid, n("CARDS")), (View::List, n("LIST"))]);
+            // Only the mods that bring computer players, with the filter (once there are any, or
+            // while it is on).
+            if computers > 0 || self.mod_library.computers {
+                let label = tf("COMPUTER PLAYERS · {n}", &[("n", &computers)]);
+                room(ui, widgets::galley(ui, RichText::new(&label).font(strong(11.0))).size().x + 40.0);
+                let on = self.mod_library.computers;
+                let tip = if on { t("Back to every mod") } else { t("Only the mods that bring computer players: opponents and allies of their own for the skirmish page and multiplayer lobbies") };
+                if widgets::chip(ui, &label, on).hover_tip(tip).clicked() {
+                    self.mod_library.computers = !on;
+                }
+            }
             // The mods the player hid: a switch to list them (once there are any), and to put
             // them all back.
             if hidden > 0 || hidden_view {
@@ -432,8 +445,7 @@ impl LauncherApp {
             if self.mod_library.filters_set() && shown > 0 {
                 room(ui, 110.0);
                 if widgets::text_link(ui, "CLEAR FILTERS").clicked() {
-                    self.mod_library.query.clear();
-                    self.mod_library.filter = Filter::All;
+                    self.mod_library.clear_filters();
                 }
             }
         });
@@ -472,6 +484,7 @@ impl LauncherApp {
                 // (Each filter empty says what that means, unless a search emptied it.)
                 match filter {
                     _ if searching => n("No mods match this search. Try another name or clear the filters."),
+                    _ if self.mod_library.computers => n("None of these mods brings computer players. Those that do add opponents and allies of their own to the skirmish page and multiplayer lobbies."),
                     Filter::Enabled => n("No mods are on: the game plays as it came."),
                     Filter::Updates => n("Everything is up to date."),
                     Filter::PlaysWell => n("None of your mods has passed its check yet: MOD INFO checks one."),
@@ -484,8 +497,7 @@ impl LauncherApp {
                     .hover_tip(t("List the mods you hid from the library, as searched and filtered here")).clicked();
             });
             if clear {
-                self.mod_library.query.clear();
-                self.mod_library.filter = Filter::All;
+                self.mod_library.clear_filters();
             }
             if show_hidden { self.mod_library.show_hidden(true); }
             return;
@@ -684,6 +696,18 @@ impl LauncherApp {
         {
             menu.add(n("UPDATE…"), Icon::Download, ModChoice::Do(Action::SupcomOpen(tab))).main();
         }
+        // (Its computer players: one to play against, the mod turned on first; the menu's main
+        // choice for a mod of computer players alone.)
+        if installed.is_some() {
+            let (players, held) = self.opponents(id);
+            let alone = item.is_some_and(|item| item.kind(&self.mods) == mod_library::Kind::ComputerPlayer);
+            for (player, name, why) in &players {
+                let label = if players.len() == 1 { t("PLAY AGAINST IT").to_string() } else { tf("PLAY AGAINST {name}", &[("name", &ta_ui::i18n::upper(name))]) };
+                let entry = menu.add_text(label, Icon::Play, ModChoice::Do(Action::PlayAgainst(id.into(), player.clone())));
+                entry.unless(held.as_deref().or(why.map(|why| t(why))));
+                if alone && players.len() == 1 { entry.main(); }
+            }
+        }
         if installed.is_some() {
             if on {
                 menu.add(n("TURN OFF"), Icon::Switch(false), ModChoice::Do(Action::DisableMod(id.into())));
@@ -770,10 +794,9 @@ impl LauncherApp {
         } else if let Some(entry) = item.catalogue {
             tf("by {team}", &[("team", &entry.team)])
         } else {
-            // (A mod of its own computer players says so, where a mod's kind would say nothing.)
-            let computers = installed.map_or(0, |entry| entry.info.manifest.computer_players.len());
+            // (A mod of computer players alone says how many it brings: one, or more.)
             let kind = match item.kind(&self.mods) {
-                mod_library::Kind::Mod if computers > 0 => t(computer_players_label(computers)).to_string(),
+                mod_library::Kind::ComputerPlayer => t(mod_library::computer_players_word(mod_library::computer_players(&self.mods, &item.id))).to_string(),
                 kind => t(kind.label()).to_string(),
             };
             match version.filter(|version| !version.is_empty()) {
@@ -830,6 +853,8 @@ impl LauncherApp {
         // they are: its 2:1 banner's lettering is never cut. A card's fill it.)
         let whole = badge && own.is_some();
         let plate = getmods::Plate { id: &item.id, name: &item.name, kind: item.kind(&self.mods), icon: icon.as_ref() };
+        // (Its plate shows, saying what it is, where it has no picture.)
+        let plated = !showing && texture.is_none();
         match shown {
             Some((frame_texture, next)) => {
                 getmods::paint_picture(&painter, frame, Some(&frame_texture), whole, 0.0, &plate);
@@ -842,10 +867,15 @@ impl LauncherApp {
         painter.add(ta_ui::metal::well(frame, Color32::TRANSPARENT));
         // (A Supreme Commander import's kind on its card, the word its name is cut before there:
         // "Supreme Commander fact…". At its top left, where the hidden view's ribbon goes.)
-        if !badge && frame.height() > 90.0 && !self.mod_library.hidden_view
-            && let Some(tab) = own.and_then(|info| crate::supcom::import_tab(&info.manifest))
-        {
-            crate::library::tag(ui, pos2(frame.left() + 8.0, frame.top() + 14.0), tab.label());
+        if !badge && frame.height() > 90.0 && !self.mod_library.hidden_view {
+            let computers = mod_library::computer_players(&self.mods, &item.id);
+            if let Some(tab) = own.and_then(|info| crate::supcom::import_tab(&info.manifest)) {
+                crate::library::tag(ui, pos2(frame.left() + 8.0, frame.top() + 14.0), tab.label());
+            } else if computers > 0 && !(plated && plate.kind == mod_library::Kind::ComputerPlayer) {
+                // (A mod that brings computer players, where its plate does not say so: one with a
+                // picture, or one that brings more.)
+                crate::library::tag(ui, pos2(frame.left() + 8.0, frame.top() + 14.0), mod_library::computer_players_word(computers));
+            }
         }
         if badge {
             let (label, colour) = self.fit_badge(item);
@@ -1046,6 +1076,8 @@ impl LauncherApp {
                     {
                         actions.push(Action::SupcomOpen(tab));
                     }
+                    // (A mod's computer players: one to play against, the mod turned on first.)
+                    self.play_against_button(ui, &item.id, actions);
                     let mut toggled = on;
                     // (Off where it cannot come on: a newer TA Reborn wanted, said on its switch.)
                     let why = self.switch_blocked(&item.id);
@@ -1137,7 +1169,10 @@ impl LauncherApp {
                 let shown = if manifest.version.is_empty() { t("Unknown") } else { &manifest.version };
                 tags(ui, &|ui: &mut Ui| {
                     widgets::tag(ui, if entry.is_archive() { "ARCHIVE" } else { "FOLDER" }, STEEL);
-                    if !manifest.computer_players.is_empty() { widgets::tag(ui, computer_players_label(manifest.computer_players.len()), SKY); }
+                    // (A mod that brings computer players among other things: its kind does not say so.)
+                    if !manifest.computer_players.is_empty() && item.kind(&self.mods) != mod_library::Kind::ComputerPlayer {
+                        widgets::tag(ui, mod_library::computer_players_word(manifest.computer_players.len()), SKY);
+                    }
                     // (Its own words for what it is: as written.)
                     for tag in manifest.tags.iter().filter(|tag| !tag.trim().is_empty()).take(12) {
                         widgets::tag(ui, &tag.trim().to_uppercase(), STEEL);
@@ -1149,26 +1184,9 @@ impl LauncherApp {
                 if !manifest.description.is_empty() {
                     ui.add(egui::Label::new(RichText::new(crate::supcom::mod_description(manifest)).font(body(13.5)).color(TEXT)).wrap());
                 }
-                // (Its computer players: each by its name, with what it plays like.)
-                if !manifest.computer_players.is_empty() {
-                    ui.add_space(space::XS);
-                    ui.label(widgets::caption(computer_players_label(manifest.computer_players.len())));
-                    for player in &manifest.computer_players {
-                        let name = crate::mod_words::own(&manifest.id, if player.name.trim().is_empty() { &player.id } else { &player.name });
-                        let description = crate::mod_words::own(&manifest.id, &player.description);
-                        ui.horizontal_top(|ui| {
-                            ui.label(RichText::new("·").color(SKY));
-                            let mut job = egui::text::LayoutJob::default();
-                            job.append(name, 0.0, egui::TextFormat::simple(strong(13.0), TEXT_BRIGHT));
-                            if !description.trim().is_empty() {
-                                job.append(&format!(" \u{2014} {}", description.trim()), 0.0, egui::TextFormat::simple(body(12.5), STEEL));
-                            }
-                            job.wrap.max_width = ui.available_width();
-                            ui.add(egui::Label::new(job).wrap());
-                        });
-                    }
-                    ui.add(egui::Label::new(RichText::new(t("Chosen for a computer's seat when a skirmish or a multiplayer battle is set up, after TA Reborn's own.")).font(body(12.0)).color(STEEL)).wrap());
-                }
+                // (Its computer players: a card each, what it plays like, its options, how the game
+                // takes it; how to play with them.)
+                self.computer_players_section(ui, &item.id);
                 // (The factions' mod: those it holds, which its banner shows.)
                 if crate::supcom::import_tab(manifest) == Some(crate::supcom::Tab::Factions) {
                     let sides = self.held_factions(&entry.info.path);
@@ -2194,6 +2212,75 @@ mod tests {
         (ctx, app, dir)
     }
 
+    /// A mod of computer players alone is a COMPUTER PLAYER in the library (one that brings units
+    /// too, a mod as any other), COMPUTER PLAYERS lists only the mods that bring them, and a search
+    /// finds them by their players' names; the details show each player: what it plays like, its
+    /// options with the choice a seat starts with, what it does as an ally, whether the game offers
+    /// it, and PLAY AGAINST IT for one it does; the load order says what such a mod is.
+    #[test]
+    fn computer_players_have_a_kind_a_filter_and_details_of_their_own() {
+        let player = "[[computer_player]]\nid = \"wave\"\nname = \"Wave Rider\"\ndescription = \"Sends ever larger waves.\"\nmodule = \"ai/wave.wasm\"\nfollows_signals = true\n\n[[computer_player.option]]\nid = \"size\"\nname = \"Wave\"\ndescription = \"How many units a wave holds.\"\nchoices = [\"4\", \"8\", \"16\"]\ndefault = \"8\"\n\n[computer_player.lines]\nready = \"Ready.\"\n";
+        let ghost = "[[computer_player]]\nid = \"ghost\"\nname = \"Ghost\"\nmodule = \"ai/ghost.wasm\"\n";
+        let (ctx, mut app, dir) = launcher("computers", &[("waves", player, &[]), ("army", player, &[]), ("ghosts", ghost, &[]), ("plain", "", &[])]);
+        // (Its folder in capitals: found all the same, as the game finds it.)
+        for (path, bytes) in [("waves/AI/Wave.wasm", &b"\0asm"[..]), ("army/ai/wave.wasm", b"\0asm"), ("army/units/tank.fbi", b"[UNITINFO]{}")] {
+            let file = dir.join("mods").join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, bytes).unwrap();
+        }
+        app.refresh_mods();
+        let kind = |app: &LauncherApp, id: &str| mod_library::items(&app.mods).into_iter().find(|item| item.id == id).unwrap().kind(&app.mods);
+        assert_eq!([kind(&app, "waves"), kind(&app, "ghosts"), kind(&app, "army"), kind(&app, "plain")],
+            [mod_library::Kind::ComputerPlayer, mod_library::Kind::ComputerPlayer, mod_library::Kind::Mod, mod_library::Kind::Mod]);
+        let shown = |app: &LauncherApp| { let mut ids: Vec<String> = app.visible_mods().into_iter().map(|item| item.id).filter(|id| ["waves", "ghosts", "army", "plain"].contains(&id.as_str())).collect(); ids.sort(); ids };
+        app.mod_library.computers = true;
+        assert_eq!(shown(&app), ["army", "ghosts", "waves"], "the mods that bring computer players");
+        assert!(app.mod_library.filters_set());
+        app.mod_library.computers = false;
+        app.mod_library.query = "wave rider".into();
+        assert_eq!(shown(&app), ["army", "waves"], "found by their players' names");
+        app.mod_library.clear_filters();
+        assert!(!app.mod_library.filters_set() && !app.mod_library.computers);
+        // (A window tall enough for the whole of the details.)
+        let tall = |ctx: &egui::Context, app: &mut LauncherApp| -> Vec<String> {
+            use eframe::App as _;
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut words = Vec::new();
+            for _ in 0..4 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 2600.0))), ..Default::default() };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    app.logic(ui.ctx(), &mut frame);
+                    app.ui(ui, &mut frame);
+                });
+                output.textures_delta.clear();
+                words = texts(&output).into_iter().map(|(text, _)| text).collect();
+            }
+            words
+        };
+        app.show_mod_details("waves");
+        let words = tall(&ctx, &mut app);
+        let has = |words: &[String], text: &str| words.iter().any(|word| word == text);
+        assert!(has(&words, "COMPUTER PLAYERS · 3"), "the toolbar's switch, with how many: {words:?}");
+        for text in ["Wave Rider", "Sends ever larger waves.", "WAVE", "4", "8", "16", "FOLLOWS YOUR SIGNALS", "TALKS IN THE CHAT",
+            "Offered for every computer's seat once this mod is on.", "PLAY AGAINST IT"] {
+            assert!(has(&words, text), "{text}: {words:?}");
+        }
+        app.show_mod_details("ghosts");
+        let words = tall(&ctx, &mut app);
+        assert!(has(&words, "Its module is not among the mod's files, so the game does not offer it: MOD INFO says what."), "{words:?}");
+        assert!(!has(&words, "PLAY AGAINST IT"), "none to play against: {words:?}");
+        // (On, said so; the load order says what it is.)
+        app.config.mods.enabled = vec!["waves".into()];
+        app.show_mod_details("waves");
+        let words = tall(&ctx, &mut app);
+        assert!(has(&words, "Offered for every computer's seat."), "{words:?}");
+        app.mods_tab = crate::app::ModsTab::LoadOrder;
+        let words = tall(&ctx, &mut app);
+        assert!(words.iter().any(|word| word.starts_with("COMPUTER PLAYER · ")), "{words:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A Supreme Commander import's mod shows its words as this TA Reborn has them (an older
     /// import's manifest said "four factions" whatever it held) and names the factions it holds,
     /// in the game's order.
@@ -2984,9 +3071,4 @@ preview = \"media/moving.gif\"
         }).drop_without_applying_deltas();
         assert!(query.is_empty());
     }
-}
-
-/// What a mod's computer players are called on its card and tag: one, or more.
-fn computer_players_label(count: usize) -> &'static str {
-    if count == 1 { n("COMPUTER PLAYER") } else { n("COMPUTER PLAYERS") }
 }

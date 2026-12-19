@@ -970,6 +970,18 @@ prove it plays the same each time, as multiplayer needs. In the game, turn the m
 the computer player for a seat on the skirmish page or in a multiplayer lobby: its options show
 under it, and an income and build power bonus as for TA Reborn's own.
 
+**In the launcher.** The Mods page shows a mod's computer players in its details, a card each:
+its name and description, its options with the choice a seat starts with, FOLLOWS YOUR SIGNALS
+(`follows_signals`) and TALKS IN THE CHAT (`[computer_player.lines]`), and whether the game offers
+it, or why not (its id, module or options not as the game needs them, its module missing, or one
+its check found the game cannot start). PLAY AGAINST IT turns the mod on and opens the game's
+skirmish page with the computer player in every computer's seat against the player (the game's
+`--skirmish-ai <mod id>/<its id>`). A mod that brings computer players and nothing else a battle
+reads (its files all in `ai/`, or translations, documents and pictures besides) is a COMPUTER
+PLAYER in the library; one that brings units too is a mod as any other, tagged COMPUTER PLAYER on
+its card. The toolbar's COMPUTER PLAYERS lists only the mods that bring them, and the library's
+search finds a mod by its computer players' names.
+
 **The rules.**
 
 - **The same on every computer.** Every computer of a battle runs every computer player, in

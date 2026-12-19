@@ -936,3 +936,14 @@ wit-component, wasm32-unknown-unknown, relaxed SIMD, WASI, export_computer_playe
 | the mod's ai folder | la carpeta ai del mod |
 | {player} stopped (aviso de la batalla) | {player} se ha detenido |
 | TA Reborn's own (jugadores IA) | los de TA Reborn |
+| PLAY AGAINST IT / PLAY AGAINST… (con un menú de ellos) / PLAY AGAINST {name} (botones de la página Mods) | JUGAR CONTRA ÉL / JUGAR CONTRA… / JUGAR CONTRA {name} |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (etiquetas de un jugador IA) | SIGUE TUS SEÑALES (como «Seguiré tus señales») / HABLA EN EL CHAT (sus lines son frases) |
+| COMPUTER PLAYERS · {n} (interruptor de la página Mods) / Back to every mod | JUGADORES IA · {n} / Volver a todos los mods |
+| the game's skirmish page / a multiplayer lobby, multiplayer lobbies | la página de escaramuza del juego / una sala multijugador, las salas multijugador (como batallas multijugador) |
+| for any computer's seat, enemy or ally / in the seats against you | para cualquier puesto de ordenador, enemigo o aliado / en los puestos rivales |
+| to choose for (un puesto) / Offered for every computer's seat (once this mod is on) | que puedes elegir para / Se ofrece para todos los puestos de ordenador (en cuanto este mod esté activado) |
+| opponents and allies of their own / bring computer players of their own (mods) | rivales y aliados propios (OPPONENTS: RIVALES) / traer sus propios jugadores IA |
+| MOD INFO says what / MOD INFO says why | INFO DEL MOD indica qué falla / INFO DEL MOD explica por qué |
+| A seat starts with this choice (el valor por defecto de una opción) | Cada puesto empieza con esta alternativa (como «los puestos empiezan con la primera») |
+| TA Reborn's own computer player plays its seats instead | el jugador IA de TA Reborn ocupa sus puestos en su lugar |
+| the battle's chat | el chat de la batalla |

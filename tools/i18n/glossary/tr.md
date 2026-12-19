@@ -848,3 +848,5 @@ kimlik ("{choice} kimlikli"). Build it = Onu … derle; import / export = içe a
 | ({most} bytes) | ({most} bayt) |
 | Computer players of its own: {names} | Kendi bilgisayar oyuncuları: {names} |
 | written as one table, [{key}], where a list is wanted, [[{key}]] | bir liste ([[{key}]]) beklenirken tek bir tablo ([{key}]) olarak yazılmış |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | ONA KARŞI OYNA / KARŞI OYNA… / KARŞI OYNA: {name} |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | İŞARETLERİNİ İZLER / SOHBETTE KONUŞUR |

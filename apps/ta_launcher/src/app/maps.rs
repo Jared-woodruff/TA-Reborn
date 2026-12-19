@@ -170,8 +170,7 @@ impl LauncherApp {
             Action::ManageSource(layer) => {
                 if self.mods.get(&layer).is_none() { return; }
                 self.page = Page::Mods;
-                self.mod_library.query.clear();
-                self.mod_library.filter = crate::mod_library::Filter::All;
+                self.mod_library.clear_filters();
                 self.show_mod_details(&layer);
             }
             Action::RemovePack(layer) => {

@@ -7,6 +7,8 @@ mod benchmark;
 mod deck;
 mod getmods;
 mod mods;
+mod mod_computers;
+pub(crate) use mod_computers::player_name;
 mod mod_order;
 mod mod_report;
 mod maps;

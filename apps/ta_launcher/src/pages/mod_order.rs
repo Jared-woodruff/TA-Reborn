@@ -293,6 +293,11 @@ impl LauncherApp {
                 Some(entry) => {
                     let mut parts = vec![super::mods::folder_label(self.mods.folder_label(entry)).to_string()];
                     if !entry.info.manifest.version.is_empty() { parts.push(entry.info.manifest.version.clone()); }
+                    // (A mod of computer players alone: what it is, where the order says little of
+                    // it, as it changes nothing another mod does.)
+                    if entry.computer_players_only {
+                        parts.insert(0, ta_ui::i18n::upper(t(crate::mod_library::computer_players_word(entry.info.manifest.computer_players.len()))));
+                    }
                     parts.join(" · ")
                 }
                 None => t("Enabled in your settings, but not installed in any mod folder.").to_string(),

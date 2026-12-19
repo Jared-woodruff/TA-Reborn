@@ -26,6 +26,13 @@ pub struct ModEntry {
     /// It gives a battle nothing (`ta_vfs::mods::gives_battle_nothing`: translations, a menu
     /// theme...): no saved game or replay needs it ([`crate::battles::mod_check`]).
     pub gives_battle_nothing: bool,
+    /// It brings computer players and nothing else of a battle's
+    /// (`ta_vfs::mods::brings_only_computer_players`): the library's COMPUTER PLAYER kind.
+    pub computer_players_only: bool,
+    /// Whether each of its computer players' modules (`[[computer_player]]`, in order) was among
+    /// its files when it was scanned (`ta_vfs::mods::computer_player_module`): the game offers none
+    /// whose module is not.
+    pub modules_found: Vec<bool>,
 }
 
 impl ModEntry {
@@ -188,7 +195,8 @@ impl ModList {
                     ));
                     continue;
                 }
-                mods.push(ModEntry { gives_battle_nothing: ta_vfs::mods::gives_battle_nothing(&info), info, folder: index });
+                let modules_found = info.manifest.computer_players.iter().map(|player| ta_vfs::mods::computer_player_module(&info, player).is_some()).collect();
+                mods.push(ModEntry { gives_battle_nothing: ta_vfs::mods::gives_battle_nothing(&info), computer_players_only: ta_vfs::mods::brings_only_computer_players(&info), modules_found, info, folder: index });
             }
         }
         // (Their names in the language in use, where their own files translate them.)

@@ -843,3 +843,5 @@ the colon, lower case ("он думал слишком долго", "в нём �
 | ({most} bytes) | ({most} Б) |
 | Computer players of its own: {names} | Собственные компьютерные игроки: {names} |
 | written as one table, [{key}], where a list is wanted, [[{key}]] | записан одной таблицей, [{key}], а нужен список таблиц, [[{key}]] |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | СЫГРАТЬ ПРОТИВ НЕГО / СЫГРАТЬ ПРОТИВ… / СЫГРАТЬ ПРОТИВ {name} |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | СЛЕДУЕТ ВАШИМ СИГНАЛАМ / ГОВОРИТ В ЧАТЕ |

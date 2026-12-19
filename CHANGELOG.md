@@ -8,8 +8,17 @@
   options and an income and build power bonus. Each runs in a sandbox, sees only what its side
   sees, and plays in step on every computer. If one fails, TA Reborn's own computer player takes
   over its side, and everyone is told which failed and why. Saved games and replays keep them. The
-  launcher marks mods that bring one and lists them in the mod's details, and the mod check reads
-  their modules as the game runs them.
+  mod check reads their modules as the game runs them.
+- The launcher's Mods page for computer players from mods. A mod that brings only computer players
+  is a kind of its own in the library, with a chip-shaped badge; a mod that brings units too is
+  tagged on its card. COMPUTER PLAYERS in the toolbar lists only the mods that bring them, and the
+  search finds them by their computer players' names. A mod's details show a card for each of its
+  computer players: what it plays like, its options with the choice a seat starts with, whether it
+  follows your signals or talks in the chat, and whether the game offers it (or why not), then how
+  to choose one and what its sandbox keeps it from. PLAY AGAINST IT, there and in the mod's
+  right-click menu, turns the mod on and opens the game's skirmish page with that computer player
+  in the seats against you (`--skirmish-ai <mod>/<id>`). The notice after installing one names its
+  computer players, with TURN ON, and the load order says which mods are computer players.
 - For modders: a kit for writing computer players (`sdk/`, MIT OR Apache-2.0), with an example and
   the game's own computer player to start from. `ta-tools ai new` makes a project with its mod,
   `ta-tools ai build` builds it into the mod, and `ta-tools soak --ai` plays a battle with it and

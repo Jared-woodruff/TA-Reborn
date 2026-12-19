@@ -922,3 +922,5 @@ keys stay as written, the folder is ai 폴더.
 | an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 영문자(a~z), 숫자, 하이픈, 밑줄로 이루어진 1~32자의 ID |
 | on every computer alike (the machines a battle is played on) | 모든 컴퓨터에서 똑같이 |
 | Computer players of its own: {names} | 자체 컴퓨터 플레이어: {names} |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | 대결하기 / 대결하기… / {name} 상대로 대결 |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | 내 신호를 따름 / 채팅에서 말함 |

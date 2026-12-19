@@ -812,3 +812,17 @@ names, file names and keys stay as written, spaced from the Chinese; the folder 
 | an id of 1 to 32 letters (a to z), digits, hyphens and underscores | 由 1 到 32 个字母（a 到 z）、数字、连字符和下划线组成的 ID |
 | on every computer alike (the machines a battle is played on) | 在每台电脑上都一样 |
 | Computer players of its own: {names} | 自有电脑玩家：{names} |
+| PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (the Mods page: a skirmish against a mod's computer player) | 与之对战 / 对战… / 与 {name} 对战 (against you in a sentence stays 与你对抗) |
+| with {name} in the seats against you (the skirmish page it opens) | 将 {name} 安排在与你对抗的位置上 |
+| any computer's seat / every computer's seat | 任何电脑玩家位置 / 所有电脑玩家位置 (as 电脑玩家位置 above) |
+| choose it for a seat / Offered for every computer's seat (its card's status) | 选用 / 可在所有电脑玩家位置上选用 (the negative stays 不会提供此电脑玩家) |
+| A seat starts with this choice (the default choice, lit) | 各位置默认采用此可选值 |
+| plays its seats instead (TA Reborn's own, when its module cannot start) | 改由 TA Reborn 自带的电脑玩家接替它的位置 |
+| FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (a computer player's tags) | 听从你的信号 (as I'll follow your signals 我会听从你的信号) / 在聊天中发言 |
+| the signals you give your team (Alt+drag on the map) | 你向队友发出的信号（在地图上按住 Alt 拖动） |
+| its lines (what it says in the chat) / the battle's chat | 台词 / 战斗聊天 |
+| multiplayer lobby / multiplayer battle | 多人游戏大厅 / 多人对战 |
+| MOD INFO says what / MOD INFO says why (in a sentence) | 具体问题见“模组信息” / 原因见“模组信息” |
+| COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod | 电脑玩家 · {n} (as HIDDEN · {n} 已隐藏 · {n}) / 返回全部模组 (as ALL MODS 全部模组) |
+| bring computer players (a mod) / opponents and allies of their own | 带来电脑玩家 / 自有的对手和盟友 |
+| reach (your files, the internet: a sandbox) | 访问（你的文件或互联网） |
