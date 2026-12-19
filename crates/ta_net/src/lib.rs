@@ -153,7 +153,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 150: the computer players' contract 1.1 (`ta_ai_api::CONTRACT_VERSION`): a module made for it
 /// would not start on a game of 1.0, whose own computer player would play in its place, out of
 /// step with the others.
-pub const PROTOCOL: u32 = 150;
+/// 151: simulation 143, transports pick up any side's units.
+pub const PROTOCOL: u32 = 151;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

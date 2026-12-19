@@ -1388,8 +1388,9 @@ impl Sim {
                             // or capture. Its old request must not take that passenger anyway.
                             // Repositioning a passenger already aboard remains valid.
                             let allowed = self.unit(u).is_some_and(|cargo| cargo.carried_by == Some(transport))
+                                // (Of any side: a transport loads enemies too, `update_load_order`.)
                                 || self.unit(transport).is_some_and(|t| !t.dead && t.orders.front() == Some(&Order::Load(u))
-                                    && self.unit(u).is_some_and(|cargo| !cargo.dead && cargo.owner == t.owner))
+                                    && self.unit(u).is_some_and(|cargo| !cargo.dead && cargo.carried_by.is_none()))
                                 // A unit that carries none takes on what its script attaches of its
                                 // own player's, finished and loose: an upgrade module onto the
                                 // building that made it (Total Mayhem's geothermal plants and moho
@@ -1564,7 +1565,9 @@ impl Sim {
         let types = self.types.clone();
         let Some(u) = self.unit(id) else { return };
         let owner = u.owner;
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.owner == owner && tu.is_complete()) else {
+        // Any side's unit, as in TA: an enemy's too, one its owner can see (an Atlas lifting an
+        // enemy tank out of the fight, or off a cliff).
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.is_complete() && (self.allied(owner, tu.owner) || self.seen_by(tu, owner) != Seen::Hidden)) else {
             done(self);
             return;
         };

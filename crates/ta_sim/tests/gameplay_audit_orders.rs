@@ -83,6 +83,19 @@ fn capturing_a_loaded_transport_transfers_its_passenger_too() {
 }
 
 #[test]
+fn a_transport_picks_up_an_enemy_and_sets_it_down_still_theirs() {
+    let mut sim = fixture();
+    let carrier = spawn(&mut sim, "TRANSPORT", 0, 300);
+    let enemy = spawn(&mut sim, "PASSENGER", 1, 330);
+    order(&mut sim, 0, carrier, Order::Load(enemy));
+    assert_eq!(sim.unit(enemy).unwrap().carried_by, Some(carrier), "an enemy is picked up as one of ours is");
+    assert_eq!(sim.unit(enemy).unwrap().owner, 1, "aboard, it stays its owner's");
+    order(&mut sim, 0, carrier, Order::Unload(FxVec3::from_ints(340, 60, 300)));
+    assert_eq!(sim.unit(enemy).unwrap().carried_by, None);
+    assert_eq!(sim.unit(enemy).unwrap().owner, 1, "set down, it is still theirs");
+}
+
+#[test]
 fn a_passenger_dying_aboard_frees_the_transport_for_another_load() {
     let mut sim = fixture();
     let carrier = spawn(&mut sim, "TRANSPORT", 0, 300);

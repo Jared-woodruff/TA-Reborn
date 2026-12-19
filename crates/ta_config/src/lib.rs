@@ -363,7 +363,8 @@ pub const RECORD_VERSION: u32 = 50;
 /// guns firing at what is on the sight's own line (`DirectInput::eye`).
 /// 142: a driven Commander's D-gun charged and let go, cooling down after its shot
 /// (`COOLDOWN_TICKS`), and its laser flying no farther than it sees, fizzling out there.
-pub const SIMULATION_VERSION: u32 = 142;
+/// 143: a transport picks up an enemy's unit (in sight) or an ally's, as one of its own side's.
+pub const SIMULATION_VERSION: u32 = 143;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

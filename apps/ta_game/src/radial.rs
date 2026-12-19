@@ -600,8 +600,8 @@ impl<'a> Choices<'a> {
 
     fn mode(&self, mode: CommandMode) -> Option<Entry> {
         let entry = self.order(Kind::Mode(mode))?;
-        // (A transport with nothing aboard has nothing to set down.)
-        let empty = !self.game.selection.iter().filter_map(|&id| self.game.sim.unit(id)).any(|u| !u.cargo.is_empty());
+        // (A transport with nothing aboard, and no pickup queued, has nothing to set down.)
+        let empty = !self.game.selection.iter().filter_map(|&id| self.game.sim.unit(id)).any(|u| crate::game::clicks::sets_down(&self.game.sim, u));
         Some(if mode == CommandMode::Unload && empty { entry.disabled(t("Nothing loaded")) } else { entry })
     }
 

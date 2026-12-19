@@ -64,6 +64,12 @@ pub(super) fn allied_target(sim: &Sim, me: u8, hovered: Option<UnitId>) -> Optio
     hovered.filter(|&id| sim.unit(id).is_some_and(|u| !u.dead && sim.allied(me, u.owner)))
 }
 
+/// Whether a transport has cargo to set down: aboard, or to be picked up first (a pickup queued:
+/// the unloading can be queued after it).
+pub(crate) fn sets_down(sim: &Sim, u: &ta_sim::Unit) -> bool {
+    sim.unit_type(u).transport_capacity > 0 && (!u.cargo.is_empty() || u.orders.iter().any(|o| matches!(o, ta_sim::Order::Load(_))))
+}
+
 /// What a click on `target` does to the selection, or `None` when it does nothing to the unit
 /// itself (an enemy the selection cannot fire on, the selection's own unit): the click then goes
 /// on to the ground beneath, to reclaim what lies there or to move.
@@ -79,16 +85,18 @@ pub(super) fn click_on(sim: &Sim, me: u8, selection: &[UnitId], target: UnitId) 
             return Some(UnitClick::Land(planes));
         }
     }
-    // Our units are picked up (by a transport with room for one).
-    if tu.owner == me {
-        let carrier = selection.iter().copied().find(|&id| mine(id).is_some_and(|(u, t)| t.can_carry(tt) && (u.cargo.len() as u32) < t.transport_capacity));
-        if let Some(carrier) = carrier {
-            return Some(UnitClick::Load(carrier));
-        }
+    // Our units are picked up (by a transport with room for one); an enemy's too, by a selection
+    // with nothing to fire on it.
+    let carrier = || selection.iter().copied().find(|&id| mine(id).is_some_and(|(u, t)| t.can_carry(tt) && (u.cargo.len() as u32) < t.transport_capacity));
+    if tu.owner == me && let Some(carrier) = carrier() {
+        return Some(UnitClick::Load(carrier));
     }
     if !helps {
         let armed: Vec<UnitId> = selection.iter().copied().filter(|&id| mine(id).is_some_and(|(_, t)| super::fires_on_attack(sim, t))).collect();
-        return (!armed.is_empty()).then_some(UnitClick::Attack(armed));
+        if armed.is_empty() {
+            return carrier().map(UnitClick::Load);
+        }
+        return Some(UnitClick::Attack(armed));
     }
     // Constructors repair a unit that needs work, and guard one that doesn't (a constructor's
     // guard is help for what it builds, a factory's units included); other mobile units guard
@@ -245,6 +253,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unloading_can_be_queued_after_a_pickup() {
+        let mut y = Yard::new();
+        let (lift, tank) = (y.put("TRANSPORT", 0, 100, true), y.put("TANK", 0, 400, true));
+        assert!(!sets_down(&y.sim, y.sim.unit(lift).unwrap()), "nothing aboard, nothing to come");
+        y.sim.step(&[ta_sim::Command::Order { player: 0, units: vec![lift], order: ta_sim::Order::Load(tank), queue: false }]);
+        assert!(y.sim.unit(lift).unwrap().cargo.is_empty(), "still on its way");
+        assert!(sets_down(&y.sim, y.sim.unit(lift).unwrap()), "a pickup queued: its unloading can follow");
+        assert!(!sets_down(&y.sim, y.sim.unit(tank).unwrap()), "no transport");
+    }
+
+    #[test]
     fn contextual_commands_match_weapons_and_construction_capabilities() {
         use crate::game::{CommandMode::*, type_supports_mode};
         let mut y = Yard::new();
@@ -339,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn aircraft_land_on_pads_and_transports_load_only_with_room() {
+    fn aircraft_land_on_pads_and_transports_load_with_room_an_enemy_too() {
         let mut y = Yard::new();
         let (plane, tank, pad) = (y.put("PLANE", 0, 100, true), y.put("TANK", 0, 140, true), y.put("PAD", 0, 200, true));
         assert_eq!(y.click(&[plane, tank], pad), Some(UnitClick::Land(vec![plane])));
@@ -348,9 +367,11 @@ mod tests {
         let lift = y.put("TRANSPORT", 0, 300, true);
         assert_eq!(y.click(&[lift], tank), Some(UnitClick::Load(lift)));
         assert_eq!(y.click(&[lift], tank).map(|c| c.cursor(&y.sim)), Some(CursorKind::Load));
-        // (Not the enemy's, and an ally's is helped, not carried.)
+        // An enemy's too, by transports alone: with something armed along, the click attacks it.
+        // (An ally's is helped, not carried.)
         let foe = y.put("TANK", 2, 340, true);
-        assert_eq!(y.click(&[lift], foe), None);
+        assert_eq!(y.click(&[lift], foe), Some(UnitClick::Load(lift)));
+        assert_eq!(y.click(&[lift, tank], foe), Some(UnitClick::Attack(vec![tank])));
         let ally = y.put("TANK", 1, 360, true);
         assert!(matches!(y.click(&[lift], ally), Some(UnitClick::Help { .. })));
     }
