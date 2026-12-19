@@ -6,7 +6,9 @@
 //! start or stops (on every computer of the battle alike).
 
 use egui::RichText;
-use ta_ai_host::{Computer, Failure};
+use std::sync::Arc;
+
+use ta_ai_host::{AiFiles, Computer, Failure};
 use ta_ui::i18n::{t, td, tf};
 use ta_ui::widgets as w;
 use ta_vfs::mods::{ComputerPlayer, ModInfo};
@@ -162,12 +164,22 @@ pub fn stopped_words(player: &str, failure: &Failure) -> String {
     tf("{player} stopped: {why}. TA Reborn's own computer player plays on in its place.", &[("player", &player), ("why", &why(failure))])
 }
 
+/// The files under `ai/` a battle's computer players made as mods may read: the game's files as
+/// they are mounted (the install, TA Reborn's own, the mods in play), listed now with their sizes,
+/// each read when a module first asks for it and kept for the battle. Every computer of a
+/// multiplayer battle has the same: its check of the game's files covers them.
+pub fn ai_files(vfs: &Arc<ta_vfs::Vfs>) -> Arc<AiFiles> {
+    let read = vfs.clone();
+    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
+    AiFiles::new(listed, move |path| read.read_opt(path))
+}
+
 /// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its
-/// mod's own files, given the choices made for its options (each of its options, in its order);
-/// TA Reborn's own (normal) in its place when it cannot be, and why (its mod not in play, its
-/// module missing or no component of the contract, its start refused): the same on every computer
-/// of a battle, which plays with the same mods.
-pub fn start(assets: &Assets, m: &ModComputer, player: u8, sim: &ta_sim::Sim) -> (Computer, Result<(), Failure>) {
+/// mod's own files, given the choices made for its options (each of its options, in its order) and
+/// the battle's `files`; TA Reborn's own (normal) in its place when it cannot be, and why (its mod
+/// not in play, its module missing or no component of the contract, its start refused): the same
+/// on every computer of a battle, which plays with the same mods.
+pub fn start(assets: &Assets, m: &ModComputer, player: u8, files: &Arc<AiFiles>, sim: &ta_sim::Sim) -> (Computer, Result<(), Failure>) {
     let stand_in = || Computer::BuiltIn(ta_ai::SkirmishAi::new(player, sim, ta_ai::Difficulty::Normal));
     let Some((info, own)) = m.find(assets.mods.mods()) else {
         log::warn!("player {player}'s computer player {}/{} is not among the mods in play: TA Reborn's own plays in its place", m.mod_id, m.id);
@@ -184,7 +196,7 @@ pub fn start(assets: &Assets, m: &ModComputer, player: u8, sim: &ta_sim::Sim) ->
     let options = own.settle(&m.options);
     let engine = ta_ai_host::Engine::shared();
     let started = std::time::Instant::now();
-    let (computer, failure) = Computer::module(engine, &bytes, player, &options, sim);
+    let (computer, failure) = Computer::module(engine, &bytes, player, &options, files, sim);
     match failure {
         None => {
             log::info!("player {player}'s computer player: {} of {} ({path}, {:?}, {options:?}), started in {:.0} ms", m.id, m.mod_id, engine.backend(), started.elapsed().as_secs_f64() * 1000.0);

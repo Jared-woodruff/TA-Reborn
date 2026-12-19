@@ -17,8 +17,9 @@ use ta_ai::native::{SimQueries, Window};
 use ta_ai_api::{self as api, Fx, FxVec3, Queries, UnitId};
 use ta_sim::Sim;
 
-use crate::bindings::ta_reborn::computer_player::{battle, log as wlog, queries, types as wit};
+use crate::bindings::ta_reborn::computer_player::{allowances, battle, files, log as wlog, queries, types as wit};
 use crate::convert::{to_api, to_wit};
+use crate::files::{AiFiles, Unread, under_ai};
 use crate::stack::MAX_INSTANCES;
 use crate::{MAX_MEMORIES, MAX_MEMORY, MAX_TABLE_ENTRIES, MAX_TABLES};
 
@@ -81,7 +82,12 @@ pub struct Host {
     window: Window,
     /// The features as the module was last told them (by `turn`).
     sent: Vec<api::Feature>,
+    /// The battle's files under `ai/`, and what it has read of them.
+    files: std::sync::Arc<AiFiles>,
+    reading: crate::files::Reading,
     work: i64,
+    /// The call's allowances, as it began: fuel, and the game's work.
+    allowance: (u64, i64),
     trouble: Option<Trouble>,
     log: Vec<(wlog::Level, String)>,
     log_bytes: usize,
@@ -92,17 +98,26 @@ pub struct Host {
 }
 
 impl Host {
-    pub(crate) fn new(player: u8) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), work: 0, trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
+    pub(crate) fn new(player: u8, files: std::sync::Arc<AiFiles>) -> Host {
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
-    /// allowance of the game's work.
-    pub(crate) fn begin(&mut self, sim: &Sim, work: i64) {
+    /// allowances: of the game's work, and of fuel (the store's, set by the caller).
+    pub(crate) fn begin(&mut self, sim: &Sim, work: i64, fuel: u64) {
         self.sim = SimRef(sim);
         self.window.take(sim, Some(self.player));
         self.work = work;
+        self.allowance = (fuel, work);
         self.trouble = None;
+    }
+
+    /// The call's allowances and what is left of them (`fuel_left`, the store's), charged as a
+    /// call (`allowances.left`, linked by hand: `crate::link`).
+    pub(crate) fn allowance_left(&mut self, fuel_left: u64) -> wasmtime::Result<allowances::Allowance> {
+        self.charge(CALL)?;
+        let (fuel, work) = self.allowance;
+        Ok(allowances::Allowance { fuel, fuel_left, work: work.max(0) as u64, work_left: self.work.max(0) as u64 })
     }
 
     /// After a call: the battle let go, the log written, and why the game stopped the call, if it
@@ -289,7 +304,8 @@ impl wit::Host for Host {}
 impl battle::Host for Host {
     fn catalogue(&mut self) -> wasmtime::Result<wit::Catalogue> {
         let c = self.window.catalogue().clone();
-        self.charge(CALL + 256 * c.types.types.len() as u64 + 64 * c.weapon_types.types.len() as u64 + 32 * c.data.features.len() as u64)?;
+        let keys: usize = c.map_keys.header.iter().chain(&c.map_keys.schema).map(|(k, v)| k.len() + v.len()).sum();
+        self.charge(CALL + 256 * c.types.types.len() as u64 + 64 * c.weapon_types.types.len() as u64 + 32 * c.data.features.len() as u64 + keys as u64)?;
         Ok(to_wit::catalogue(&c))
     }
 
@@ -320,6 +336,28 @@ impl battle::Host for Host {
         self.sent.truncate(sim.features.len());
         self.charge(32 * changed.len() as u64)?;
         Ok(to_wit::turn(self.window.snapshot(), &sim.start_spots, sim.priority_targets(), sim.features.len(), changed))
+    }
+}
+
+impl files::Host for Host {
+    fn paths(&mut self) -> wasmtime::Result<Vec<String>> {
+        let bytes: usize = self.files.paths().map(str::len).sum();
+        self.charge(CALL + bytes.div_ceil(16) as u64)?;
+        Ok(self.files.paths().map(str::to_owned).collect())
+    }
+
+    fn read(&mut self, path: String) -> wasmtime::Result<Result<Vec<u8>, files::ReadError>> {
+        self.charge(CALL + path.len().div_ceil(16) as u64)?;
+        let Some(path) = under_ai(&path) else { return Ok(Err(files::ReadError::Outside)) };
+        match self.reading.read(&self.files, &path) {
+            Ok(bytes) => {
+                self.charge(bytes.len().div_ceil(16) as u64)?;
+                Ok(Ok(bytes.to_vec()))
+            }
+            Err(Unread::Missing) => Ok(Err(files::ReadError::Missing)),
+            Err(Unread::TooLarge) => Ok(Err(files::ReadError::TooLarge)),
+            Err(Unread::TooMuch) => Ok(Err(files::ReadError::TooMuch)),
+        }
     }
 }
 
@@ -616,7 +654,7 @@ mod tests {
 
     #[test]
     fn memory_and_tables_are_held_all_told() {
-        let mut host = Host::new(0);
+        let mut host = Host::new(0, AiFiles::none());
         // A memory, then another: the two together past the most a module may have.
         assert!(host.memory_growing(0, 300 << 20, None).unwrap());
         assert!(host.memory_growing(0, 300 << 20, None).is_err());

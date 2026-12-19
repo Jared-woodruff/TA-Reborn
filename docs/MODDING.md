@@ -967,19 +967,28 @@ under it, and an income and build power bonus as for TA Reborn's own.
 
 - **The same on every computer.** Every computer of a battle runs every computer player, in
   lockstep: their orders never cross the network. Nothing outside the battle reaches one: no
-  clock, no files, no network, no randomness but the battle's seed. Its arithmetic is exact,
-  floats too.
+  clock, no files but the battle's own under `ai/` (below), no network, no randomness but the
+  battle's seed. Its arithmetic is exact, floats too.
 - **Its side's view.** It sees its own units and its allies' whole, its enemies as its side sees
   them (in sight, or as radar and sonar contacts), every feature and the map; its questions are
   answered as its side would learn the answers. It gives orders to its own units only. An attack
   order is fired whatever the ground in the way, as in TA: `Battle::clear_shot` asks first whether
   a unit of its side has a shot the ground would not stop, at a place or at an enemy in sight.
+- **The map's keys and the battle's files.** It is given the map's own keys as its OTA file
+  writes them, the header's and those of the battle's schema (`Battle::map_keys`: the profile the
+  map names for TA's computer players, `aiprofile`, among them), and may read every file under
+  `ai/` of the battle's content, whole: the game's install, TA Reborn's own files and the mods
+  turned on, of a file several have the last mod's, as the game reads every file: up to 32 MiB of
+  them in a battle, each file counted once however often it is read. TA's AI profiles are there
+  (`ai/<profile>.txt`), and so are tables of the mod's own: a computer player can be tuned by files
+  its mod, or another mod, brings. Every computer of a multiplayer battle has the same files, as the
+  lobby makes sure.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (about as many WebAssembly instructions)
-  and ask the game for 40,000,000 units of work; its start, four times as much. Its memory is held
-  to 512 MiB. One that runs past an allowance, panics or gives an order not its own is stopped at
-  the same think on every computer: TA Reborn's own computer player (normal) plays on in its
-  place, and the players are told. One whose module does not start is replaced so from the
-  start.
+  and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
+  left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs
+  past an allowance, panics or gives an order not its own is stopped at the same think on every
+  computer: TA Reborn's own computer player (normal) plays on in its place, and the players are
+  told. One whose module does not start is replaced so from the start.
 - **Where it plays.** In skirmishes and multiplayer battles. Campaign missions, scenarios,
   Conquest and the launcher's quick battle keep TA Reborn's own. A saved game's computer players
   start again as it loads and play the battle over to where it was saved; a replay needs none
@@ -990,11 +999,13 @@ under it, and an income and build power bonus as for TA Reborn's own.
   version. Saved games and replays name the mod as they name every mod in play.
 
 **MOD INFO**'s check (and `ta-tools validate-mod`) reads each as the game does. An id, option or
-choice that is not sound, or a module missing, larger than 64 MiB or not a component of the
-contract the game runs, is an error (`computer_player.*`): the game would not offer it, or TA
+choice that is not sound, or a module missing, larger than 64 MiB, not a component of the
+contract the game runs or with a start function (a module's code runs from its `init` on), is an
+error (`computer_player.*`): the game would not offer it, or TA
 Reborn's own would play in its place. A default that is none of its choices is a warning; a
 module in `ai/` no computer player names, a note. **HOW TA REBORN PLAYS IT** lists them
-(`engine.computer_players`).
+(`engine.computer_players`), and the mod's other files under `ai/` as theirs to read
+(`engine.ai_files`).
 
 ### Archives or loose folders
 

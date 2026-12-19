@@ -9,7 +9,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use ta_ai::{Difficulty, Persona, SkirmishAi};
-use ta_ai_host::{Backend, Engine, Failure, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK, stack};
+use ta_ai_host::{AiFiles, Backend, Engine, Failure, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK, stack};
 use ta_sim::{Sim, SimEvent};
 
 /// The made-up battle's checksum after ten minutes of the starter kit against itself. The game's
@@ -93,7 +93,7 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
         natives.push(SkirmishAi::with_persona(p as u8, &ours, player.0, player.1));
         played.native += t.elapsed();
         let t = Instant::now();
-        let ai = ModuleAi::new(engine, module, p as u8, &player.options(), &theirs).unwrap_or_else(|f| panic!("{label}: P{p}'s start: {f}"));
+        let ai = ModuleAi::new(engine, module, p as u8, &player.options(), &AiFiles::none(), &theirs).unwrap_or_else(|f| panic!("{label}: P{p}'s start: {f}"));
         played.module += t.elapsed();
         played.start_fuel = played.start_fuel.max(INIT_FUEL - ai.fuel_left());
         played.start_work = played.start_work.max(INIT_WORK - ai.work_left());
@@ -242,7 +242,7 @@ fn the_starters_stack() {
             let mut sim = sim.clone();
             let mut ais = Vec::new();
             for (p, player) in players.iter().enumerate() {
-                match ModuleAi::new(&engine, &counted, p as u8, &player.options(), &sim) {
+                match ModuleAi::new(&engine, &counted, p as u8, &player.options(), &AiFiles::none(), &sim) {
                     Ok(ai) => ais.push(ai),
                     Err(Failure::Start(why)) if why == Failure::TooDeep.to_string() => return false,
                     Err(f) => panic!("P{p}'s start: {f}"),

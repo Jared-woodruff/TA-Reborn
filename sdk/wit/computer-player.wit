@@ -131,6 +131,54 @@ interface queries {
     clear-shot: func(unit: unit-id, target: target) -> bool;
 }
 
+/// What is left of a call's allowances: the fuel it may burn and the game's work it may ask for
+/// (`queries`), its think's or its start's. Past either, the module is stopped. The same on every
+/// computer at the same point of a call, so a computer player may weigh what to do with it: put off
+/// a search to its next think, look less far. Charged as a call.
+interface allowances {
+    /// A call's allowances, and what is left of them.
+    record allowance {
+        /// The fuel (WebAssembly instructions, about) the call may burn, and what is left of it.
+        fuel: u64,
+        fuel-left: u64,
+        /// The game's own work the call may ask for (`queries`' units: about a map cell looked at),
+        /// and what is left of it.
+        work: u64,
+        work-left: u64,
+    }
+
+    /// The call's allowances, and what is left of them now.
+    left: func() -> allowance;
+}
+
+/// The files under `ai/` of the battle's content, read whole: the game's install, TA Reborn's own
+/// files and the mods turned on, as the game reads every file (of one several have, the last mod's
+/// in their order). TA's computer players' profiles (`ai/<profile>.txt`, the one the map names in
+/// its `aiprofile`), a mod's own tables. The same on every computer of a battle: a multiplayer
+/// battle checks the files under `ai/` alike before it starts. Charged as a call, and a unit for
+/// every 16 bytes.
+interface files {
+    /// Why a file was not read.
+    enum read-error {
+        /// No file there.
+        missing,
+        /// Not a path under `ai/`: outside it, or with an empty, `.` or `..` part.
+        outside,
+        /// Larger than a call carries (16 MiB).
+        too-large,
+        /// It would take what the computer player has read of the battle's files past 32 MiB
+        /// (each file counted once, however often it is read).
+        too-much,
+    }
+
+    /// Every file under `ai/`, by path (`ai/default.txt`: in lower case, `/` between folders), in
+    /// order.
+    paths: func() -> list<string>;
+    /// A file, whole: `path` as `paths` gives it (its case ignored, a `\` taken for `/`). A
+    /// computer player may read 32 MiB of them in a battle, each file counted once.
+    read: func(path: string) -> result<list<u8>, read-error>;
+}
+
 /// The game's log.
 interface log {
     enum level {
@@ -148,11 +196,13 @@ interface log {
 
 /// A computer player: given the battle as its side sees it on its turn, it gives its orders.
 /// It runs in lockstep on every computer in the battle, so it must decide the same everywhere:
-/// nothing outside the battle reaches it (no clock, no files, no randomness but the battle's
-/// seed).
+/// nothing outside the battle reaches it (no clock, no files but the battle's own under `ai/`, no
+/// randomness but the battle's seed).
 world player {
     import battle;
     import queries;
+    import allowances;
+    import files;
     import log;
     use types.{setup, command};
 

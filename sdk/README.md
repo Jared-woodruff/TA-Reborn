@@ -9,7 +9,7 @@ battle (docs/MODDING.md, "Computer players of a mod's own").
 
 | Folder | What | Licence |
 |---|---|---|
-| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types, the turn), `queries` (the ground, sight, the rules, building, units) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
+| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
 | `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
 | `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
@@ -39,6 +39,40 @@ A `cdylib` crate depending on `ta-reborn-ai`, as `examples/simple` does. `new` s
 as it starts (its catalogue of unit, weapon and feature types, the map through its queries) and
 may refuse to play, with a reason; `think` gives the turn's orders, every one of them the
 player's own.
+
+### The map's keys and the battle's files
+
+`battle.map_keys` holds the map's own keys as its OTA file writes them, its header's and those of
+the battle's schema (its start positions and specials left out), the keys in lower case:
+`get("ComputerMetal")` reads one (the schema's first, case ignored), `ai_profile()` the profile
+the map names for TA's computer players (`AIProfile`) and `ai_profile_file()` its file. The files
+under `ai/` of the battle's content (the game's install, TA Reborn's own files and the mods turned
+on, as the game reads every file: of one several have, the last mod's) are the module's to read,
+whole: TA's AI profiles, tables of the mod's own.
+
+```rust
+fn new(player: u8, _options: &Options, battle: &Battle) -> Result<Self, String> {
+    // TA's limits for the map, when its profile is there ("Limit ARMVULC 1", a line each; the
+    // `plan` lines above them say for which difficulty).
+    let mut limits = Vec::new();
+    if let Some(bytes) = battle.map_keys.ai_profile_file().and_then(|path| battle.read_ai_file(&path).ok()) {
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            if let [word, unit, n] = line.split_whitespace().collect::<Vec<_>>()[..]
+                && word.eq_ignore_ascii_case("limit")
+            {
+                limits.push((unit.to_ascii_uppercase(), n.parse::<i32>().unwrap_or(0)));
+            }
+        }
+    }
+    Ok(Mine { player, limits })
+}
+```
+
+`battle.ai_files()` lists them (`ai/default.txt`: in lower case, in order); `read_ai_file` reads
+one by such a path, its case ignored, and says why it did not (`FileError::Missing`, `Outside`
+`ai/`, `TooLarge`: past 16 MiB, `TooMuch`: past the 32 MiB a computer player may read in a
+battle, each file counted once however often it is read). `ta_reborn_ai::files::{paths, read}` are the same. The game's own
+computer players are given neither (code shared with them reads none): a module alone reads them.
 
 ## Making, building and trying one
 
@@ -81,7 +115,8 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
 ## The rules
 
 - **The same on every computer.** Nothing outside the battle reaches a module: no clock, no
-  files, no network, no randomness but the battle's seed, no threads. WebAssembly's arithmetic is
+  files but the battle's own under `ai/` (every computer of a multiplayer battle has the same: the
+  lobby compares them), no network, no randomness but the battle's seed, no threads. WebAssembly's arithmetic is
   exact, floats too (the game makes NaNs canonical, and functions such as `sin` are compiled into
   the module), so a module decides the same everywhere; the battle's own numbers are fixed point
   (`Fx`, 65536 to 1.0).
@@ -101,7 +136,14 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   value on its operand stack at its highest, and 16 more (several hundred ordinary frames; the
   starter kit takes 819 at the most: keep recursion bounded). A think gives at most 4,096
   commands naming 65,536 units all told; a call hands the game at most 16 MiB; 64 log lines a
-  call (1,024 bytes each) reach the game's log, the rest counted.
+  call (1,024 bytes each) reach the game's log, the rest counted. `ta_reborn_ai::allowance()` (or
+  `battle.allowance()`) tells what is left of the call's, fuel and work, the same on every computer
+  (asking is charged as a call): a search that goes on as long as there is time can stop in time.
+  Reading a file is charged a unit of work for every 16 bytes of it, and listing them, of their
+  paths.
+- **Its code runs from `init` on.** A component whose core module has a start function is
+  refused (the game and the mod check say so): what a start function would do, do in `new`. The
+  kit's modules have none.
 - **Failing.** A module that panics, runs past an allowance, nests its calls past the stack's,
   names a unit type, weapon, feature or weapon slot the battle has not, or orders another
   player's units is stopped for good, the same tick on every computer, and the game's own

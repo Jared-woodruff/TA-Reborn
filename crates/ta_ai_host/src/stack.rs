@@ -37,6 +37,9 @@ pub const STACK_SLOTS: u32 = (STACK_BYTES / 4 * 3 / MAX_INSTANCES / SLOT_BYTES) 
 pub const FREE_LEAF: u32 = 256;
 /// The function a module stops in when its calls nest past the allowance.
 pub const TOO_DEEP: &str = "ta-reborn: past the stack allowance";
+/// Why a component whose core module has a start function is refused: no code of a module runs
+/// before its `init`.
+pub const NO_START: &str = "a core module with a start function, which would run as it is instantiated: a computer player's code runs from its `init` on";
 
 /// The component in `component`, every core module's functions counting their frames against
 /// `slots` an instance.
@@ -112,6 +115,10 @@ impl Plan {
                     defined_globals = section.count();
                 }
                 Payload::CustomSection(section) if section.name() == "name" => plan.has_names = true,
+                // (A start function would run as the module is instantiated, before `init`: then
+                // the fuel used is the compiler's, the pages of its memory laid out as each lays
+                // them, and what it saw of it would differ from computer to computer.)
+                Payload::StartSection { .. } => return Err(NO_START.into()),
                 _ => {}
             }
             if let ValidPayload::Func(func, body) = validator.payload(&payload).map_err(err)? {
@@ -592,5 +599,24 @@ mod tests {
         m.section(&types).section(&functions).section(&code);
         assert_eq!(counted(&m, 1000), m.finish());
         assert!(count_frames(&module(Names::All).finish(), 1000).is_err(), "a module, not a component");
+    }
+
+    /// A start function would run as the module is instantiated, before anything of the battle is
+    /// counted the same on every computer: refused.
+    #[test]
+    fn a_module_with_a_start_function_is_refused() {
+        let mut types = TypeSection::new();
+        types.ty().function([], []);
+        let mut functions = FunctionSection::new();
+        functions.function(0);
+        let mut code = CodeSection::new();
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+        let mut m = Module::new();
+        m.section(&types).section(&functions).section(&wasm_encoder::StartSection { function_index: 0 }).section(&code);
+        let mut component = wasm_encoder::Component::new();
+        component.section(&ModuleSection(&m));
+        assert_eq!(count_frames(&component.finish(), 1000).err().as_deref(), Some(NO_START));
     }
 }

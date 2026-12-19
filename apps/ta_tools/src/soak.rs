@@ -349,7 +349,7 @@ pub fn run(options: &Options) -> Result<i32> {
         eprintln!("TA Reborn's own content (its maps) not found: {e}");
     }
     let order = mounted.mods.map_err(|e| anyhow::anyhow!("the game would not load these mods together: {e}"))?;
-    let vfs = mounted.vfs;
+    let vfs = std::sync::Arc::new(mounted.vfs);
     let mods: Vec<ModLine> = order.iter().filter_map(|id| given.iter().find(|m| m.manifest.id == *id)).map(|m| ModLine { id: m.manifest.id.clone(), name: m.manifest.name.clone(), version: m.manifest.version.clone() }).collect();
     let mod_units = mod_units(&vfs, &order);
     // (The mods' computer players asked for, found in the mods given: the even players', then
@@ -443,7 +443,7 @@ enum Played {
 /// Sets the battle up and plays it to its end, what the game logs collected, a panic caught: the
 /// mods' computer players `seats` seated in their sandboxes (measured), and with `checked` the
 /// simulation's checksum every [`CHECKED_EVERY`] ticks.
-fn play(vfs: &ta_vfs::Vfs, setup: Setup, json: bool, details: bool, seats: &[(usize, &Found)], checked: bool) -> (Played, Vec<Measures>, Vec<u64>) {
+fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, setup: Setup, json: bool, details: bool, seats: &[(usize, &Found)], checked: bool) -> (Played, Vec<Measures>, Vec<u64>) {
     let catcher = Catcher::install();
     TICK.store(SETTING_UP, Ordering::Relaxed);
     *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Collected::default();
@@ -458,7 +458,7 @@ fn play(vfs: &ta_vfs::Vfs, setup: Setup, json: bool, details: bool, seats: &[(us
     let played = match catcher.run(|| Battle::new(vfs, setup, &mut out)) {
         Err(message) => Played::Crashed(None, Crash { tick: None, doing: "setting_up".into(), player: None, message }),
         Ok(Err(error)) => Played::NotStarted(error.to_string()),
-        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &mut measures) {
+        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &ai_files(vfs), &mut measures) {
             Err(error) => Played::NotStarted(error),
             Ok(()) => played(&catcher, battle, &mut out, checked.then_some(&mut checksums)),
         },
@@ -467,11 +467,19 @@ fn play(vfs: &ta_vfs::Vfs, setup: Setup, json: bool, details: bool, seats: &[(us
     (played, measures.into_iter().map(|m| m.borrow().clone()).collect(), checksums)
 }
 
+/// The files under `ai/` the battle's modules may read, as the game gives them (its `mod_ai::ai_files`):
+/// those mounted, each read when first asked for.
+fn ai_files(vfs: &std::sync::Arc<ta_vfs::Vfs>) -> std::sync::Arc<ta_ai_host::AiFiles> {
+    let read = vfs.clone();
+    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
+    ta_ai_host::AiFiles::new(listed, move |path| read.read_opt(path))
+}
+
 /// Seats the mods' computer players `seats` in the battle, each in its sandbox, as the game
-/// starts them: why one could not start, if one could not.
-fn seat(battle: &mut Battle, seats: &[(usize, &Found)], measures: &mut Vec<Rc<RefCell<Measures>>>) -> Result<(), String> {
+/// starts them (with the battle's `files`): why one could not start, if one could not.
+fn seat(battle: &mut Battle, seats: &[(usize, &Found)], files: &std::sync::Arc<ta_ai_host::AiFiles>, measures: &mut Vec<Rc<RefCell<Measures>>>) -> Result<(), String> {
     for &(p, found) in seats {
-        let (computer, failure) = ta_ai_host::Computer::module(ta_ai_host::Engine::shared(), &found.module, p as u8, &found.options, battle.sim());
+        let (computer, failure) = ta_ai_host::Computer::module(ta_ai_host::Engine::shared(), &found.module, p as u8, &found.options, files, battle.sim());
         if let Some(failure) = failure {
             return Err(format!("P{p}'s computer player {} {failure}", found.label()));
         }

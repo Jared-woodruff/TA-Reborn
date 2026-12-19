@@ -349,8 +349,10 @@ recognises; TA's own files never begin with one.
   the sound with the glamour picture when the mission is won. Not read: `nosealeveltrigger`
   (11 missions; by its name the editor's "Water Won't Splash", for seas that aren't water),
   `nomovie` (12), `missionhint` (31 name hint files the install doesn't have),
-  `killmul`/`timemul` (the victory screen's score), `aiprofile` (per schema,
-  `ai/<profile>.txt`: the computer player's limits and weights).
+  `killmul`/`timemul` (the victory screen's score). `aiprofile` (per schema,
+  `ai/<profile>.txt`: TA's computer player's limits and weights) is not read by TA Reborn's own
+  computer players; computer players made as mods are given it with the map's other keys (the
+  header's and the battle's schema's, `ta_ai_api::MapKeys`) and may read the file.
 * **Times are seconds of game time**, the goals' and the scripts' alike.
   `DeathTimerRunsOut=1202` is Fortitude Race's "build a Fortitude in 20 min",
   `VictoryTimerRunsOut=3600` Firebase Prasad's "1 hour". Meraldi Amphibious Assault's

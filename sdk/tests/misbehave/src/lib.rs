@@ -3,7 +3,10 @@
 //! then, and with `mode=echo`, it reads the battle through and orders its units to where that
 //! leads (the same on every engine, or the tests say otherwise). With `mode=deep`, its calls nest
 //! `depth` deep each think. With `mode=shot`, it asks whether its unit `from` has a clear shot at
-//! each of `targets` ([`shots`]) and logs the answers.
+//! each of `targets` ([`shots`]) and logs the answers. With `mode=careful`, it asks small questions
+//! for as long as its think's allowance of the game's work lasts, a little to spare, and logs what
+//! it was told of its allowances (its lines marked with `tag`). With `mode=data`, it logs at its
+//! start what it is told of the map's keys and of the battle's files under `ai/` ([`data`]).
 
 use std::hint::black_box;
 
@@ -17,6 +20,8 @@ struct Misbehave {
     digest: u64,
     /// With `mode=shot`: its unit and the targets it asks after.
     shots: Option<(UnitId, Vec<Target>)>,
+    /// What its lines are marked with.
+    tag: String,
 }
 
 impl ComputerPlayer for Misbehave {
@@ -31,7 +36,15 @@ impl ComputerPlayer for Misbehave {
             endless();
         }
         let shots = if mode == "shot" { Some(shots(options, battle)?) } else { None };
-        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots };
+        let tag = options.get("tag").unwrap_or_default().to_string();
+        if mode == "data" {
+            data(battle);
+        }
+        if mode == "careful" {
+            let a = battle.allowance().ok_or("no allowance in a module")?;
+            log::info!("allowance {tag} start: {} {} {} {}", a.fuel, a.fuel_left, a.work, a.work_left);
+        }
+        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots, tag };
         me.read(battle);
         Ok(me)
     }
@@ -75,6 +88,22 @@ impl ComputerPlayer for Misbehave {
                     self.digest ^= battle.world.nearest_in_component(&spec, u32::MAX, (-1_000_000, -1_000_000), i32::MAX).map_or(0, |c| c.0 as u64);
                 }
             }
+            "careful" => {
+                // (Small questions, again and again, as "flood" asks them, but only while the
+                // think's allowance of the game's work lasts with some to spare.)
+                let before = ta_reborn_ai::allowance();
+                let mut asked = 0u64;
+                while ta_reborn_ai::allowance().work_left > 1_000 {
+                    self.digest ^= battle.world.height_at(Fx::ZERO, Fx::ZERO).0 as u64;
+                    asked += 1;
+                }
+                let after = battle.allowance().expect("its allowance");
+                let tag = &self.tag;
+                log::info!("allowance {tag} before: {} {} {} {}", before.fuel, before.fuel_left, before.work, before.work_left);
+                log::info!("allowance {tag} after: {} {} {} {} ({asked} asked)", after.fuel, after.fuel_left, after.work, after.work_left);
+                self.orders(mine)
+            }
+            "data" => Vec::new(),
             "shot" => {
                 let (from, targets) = self.shots.as_ref().expect("its shots");
                 match battle.units().find(|u| u.id == *from) {
@@ -167,6 +196,29 @@ fn shots(options: &Options, battle: &Battle) -> Result<(UnitId, Vec<Target>), St
     };
     let targets = options.get("targets").unwrap_or_default().split(';').filter(|t| !t.is_empty()).map(target).collect::<Result<_, _>>()?;
     Ok((from, targets))
+}
+
+/// `mode=data`: the map's keys as it is told them, the battle's files under `ai/`, each read (and
+/// some it may not read: another case, none there, outside `ai/`), logged.
+fn data(battle: &Battle) {
+    let keys = battle.map_keys;
+    let pairs = |pairs: &[(String, String)]| pairs.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";");
+    log::info!("data header: {}", pairs(&keys.header));
+    log::info!("data schema: {}", pairs(&keys.schema));
+    log::info!("data profile: {:?} {:?} {:?}", keys.ai_profile(), keys.ai_profile_file(), keys.get("ComputerMetal"));
+    let paths = battle.ai_files();
+    log::info!("data files: {}", paths.join(";"));
+    let mut asked = paths;
+    asked.extend(["AI\\SeaBattle.TXT", "ai/missing.txt", "units/armcom.fbi", "ai/../units/armcom.fbi"].map(String::from));
+    for path in &asked {
+        match battle.read_ai_file(path) {
+            Ok(bytes) => {
+                let digest = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+                log::info!("data read {path}: {} bytes, {digest:016x}", bytes.len());
+            }
+            Err(e) => log::info!("data read {path}: {e:?}"),
+        }
+    }
 }
 
 /// Calls nested `n` deep, each keeping a little across the call (so that none can be made a loop).
