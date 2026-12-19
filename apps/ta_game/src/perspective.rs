@@ -346,6 +346,8 @@ pub struct HudState {
     /// Shots fired, by weapon, and when each last fired; when each last came ready.
     pub last_shot: [f64; ta_data::unit::MAX_WEAPONS],
     pub ready_since: [f64; ta_data::unit::MAX_WEAPONS],
+    /// When the D-gun last refused, asked for without the energy for it ([`HudState::refusing`]).
+    pub refused: f64,
     /// What the guns are on, and since when (the sight's bracket closes in on a new one); the
     /// last one as last seen, and, destroyed, since when its bracket collapses.
     pub target: Option<(UnitId, f64)>,
@@ -441,8 +443,15 @@ pub struct Perspective {
     /// A click since the last input went (a shot, however short the click: the battle holds the
     /// trigger pulled until a gun still coming round to the sight comes on, `DirectControl::pull`).
     fire_pending: bool,
-    /// The second trigger (the right mouse button, a pad's B) pressed since the last input went.
-    alt_pending: bool,
+    /// The second trigger (the right mouse button, a pad's B) as the frames read it.
+    alt: AltKey,
+    /// The D-gun just refused, to be heard (`take_refusal`).
+    refusal: bool,
+    /// Whether the D-gun could fire as last seen (none: not driving a Commander), when it last
+    /// beeped ready, and whether that beep is due (`take_ready`).
+    dgun_ready: Option<bool>,
+    ready_beeped: f64,
+    ready: bool,
     /// How a unit taken control of is driven, and how the mouse looks round (the settings').
     pub driving: ta_config::Driving,
     pub look_sensitivity: f32,
@@ -586,7 +595,11 @@ impl Perspective {
             keys_again: None,
             sent: None,
             fire_pending: false,
-            alt_pending: false,
+            alt: AltKey::default(),
+            refusal: false,
+            dgun_ready: None,
+            ready_beeped: f64::MIN,
+            ready: false,
             driving: ta_config::Driving::WhereYouLook,
             look_sensitivity: 1.0,
             invert_look: false,
@@ -762,7 +775,7 @@ impl Perspective {
                     self.hud.say(ta_ui::i18n::t("CANNOT TAKE CONTROL"), now, false);
                 }
             }
-            self.control(game, input);
+            self.control(game, input, now);
             self.place_eye(game, dt);
         } else {
             self.release_control(game);
@@ -1036,8 +1049,16 @@ impl Perspective {
         }
         self.sent = None;
         self.fire_pending = false;
-        self.alt_pending = false;
+        self.alt.forget();
         self.astern = false;
+        self.dgun_ready = None;
+    }
+
+    /// The window has lost the keys and the mouse (another program brought forward): a trigger
+    /// held then is let go by the system, not by the player, so a D-gun charging is given up, not
+    /// fired. (As a drag is: `Game::cancel_pointer_gestures`.)
+    pub fn window_left(&mut self) {
+        self.alt.forget();
     }
 
     /// The player's hands on the unit, while they have taken control of it: its input goes to the
@@ -1045,14 +1066,30 @@ impl Perspective {
     /// view looks, the way it goes as [`drive`] has it (the keys, else a pad's left stick part way,
     /// where the player looks or as a tank's controls). Let go (E again), or no longer theirs to
     /// drive, it is released.
-    fn control(&mut self, game: &mut Game, input: &Input) {
+    fn control(&mut self, game: &mut Game, input: &Input, now: f64) {
         if !(self.want_control && self.may_control(game)) {
             self.want_control = false;
             self.release_control(game);
             return;
         }
         self.fire_pending |= game.keys.key_pressed(input, "ride_fire") || input.pad_struck(gilrs::Button::RightTrigger);
-        self.alt_pending |= game.keys.key_pressed(input, "ride_alt_fire");
+        let (alt_pressed, alt_held) = (game.keys.key_pressed(input, "ride_alt_fire"), game.keys.key_held(input, "ride_alt_fire"));
+        self.alt.read(alt_pressed, alt_held);
+        // (A D-gun without the energy for its shot refuses, as it is asked: it neither charges nor
+        // fires. Once at a time: not again until it has done blinking.)
+        if alt_pressed && self.controlling && !self.hud.refusing(now) && self.alt_starved(game) {
+            self.hud.refused = now;
+            self.refusal = true;
+        }
+        // (The D-gun come ready, cooled down and with the energy for a shot: a beep.)
+        if self.controlling {
+            let ready = self.dgun_can_fire(game);
+            if ready_due(self.dgun_ready, ready, now - self.ready_beeped) {
+                self.ready_beeped = now;
+                self.ready = true;
+            }
+            self.dgun_ready = ready;
+        }
         let tick = game.sim.tick;
         if self.sent.is_some_and(|(_, at)| at == tick) {
             return;
@@ -1078,11 +1115,10 @@ impl Perspective {
             heading: angle(self.look_yaw),
             pitch: angle(self.look_pitch).clamp(-16384, 16384),
             fire: capture.fire || self.fire_pending || game.keys.key_held(input, "ride_fire") || input.pad_right_bumper(),
-            // (A press goes as held at least once, however short.)
-            alt: if self.alt_pending || capture.alt || game.keys.key_held(input, "ride_alt_fire") { ta_sim::AltTrigger::Held } else { ta_sim::AltTrigger::Off },
+            alt: alt_trigger(self.sent.is_some_and(|(last, _)| last.alt.down()), self.alt.pending || capture.alt, self.alt.released, capture.alt || alt_held),
             eye: self.sight_height(game),
         };
-        self.alt_pending = false;
+        self.alt.went(command.alt);
         if !send_input(self.sent, command, tick) {
             return;
         }
@@ -1102,6 +1138,38 @@ impl Perspective {
         let told = (height * ta_sim::DirectInput::EYE as f32).round().clamp(-ta_sim::DirectInput::EYE_MOST as f32, ta_sim::DirectInput::EYE_MOST as f32) as i32;
         let last = self.sent.and_then(|(input, _)| input.eye);
         Some(last.filter(|last| (last - told).abs() <= ta_sim::DirectInput::EYE).unwrap_or(told))
+    }
+
+    /// Whether the D-gun has refused since this was last asked: its sound is due.
+    pub fn take_refusal(&mut self) -> bool {
+        std::mem::take(&mut self.refusal)
+    }
+
+    /// Whether the D-gun has come ready since this was last asked: its beep is due.
+    pub fn take_ready(&mut self) -> bool {
+        std::mem::take(&mut self.ready)
+    }
+
+    /// Whether the unit's D-gun could fire now (none where its second trigger is no D-gun): loaded
+    /// and cooled down, with the energy for a shot.
+    fn dgun_can_fire(&self, game: &Game) -> Option<bool> {
+        if game.sim.alt_fire(self.unit) != Some(ta_sim::AltFire::Charge) {
+            return None;
+        }
+        let u = game.sim.unit(self.unit)?;
+        let t = game.sim.unit_type(u);
+        let loaded = (1..ta_data::unit::MAX_WEAPONS).all(|s| u.weapon_slots(t)[s].is_none_or(|w| !game.sim.weapon_types.get(w).command_fire || u.weapons[s].reload == 0));
+        Some(loaded && !self.alt_starved(game))
+    }
+
+    /// Whether the unit's second trigger is a Commander's D-gun without the energy for a shot.
+    fn alt_starved(&self, game: &Game) -> bool {
+        if game.sim.alt_fire(self.unit) != Some(ta_sim::AltFire::Charge) {
+            return false;
+        }
+        let Some(u) = game.sim.unit(self.unit) else { return false };
+        let energy = game.sim.players.get(u.owner as usize).map_or(ta_sim::Fx::ZERO, |player| player.economy.energy);
+        u.weapon_slots(game.sim.unit_type(u)).iter().flatten().map(|&w| game.sim.weapon_types.get(w)).any(|w| w.command_fire && game.sim.shot_energy(u.id, w) > energy)
     }
 
     /// Puts the eye in the unit as it is drawn this frame, looking where the view looks.
@@ -1393,7 +1461,9 @@ impl Perspective {
             if w.def.range_ring() {
                 return None;
             }
-            let full = w.reload_ticks.max(1) as f32;
+            // (A driven Commander's D-gun cools down for longer than it loads.)
+            let cools = self.controlling && w.command_fire && s != 0 && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
+            let full = if cools { w.reload_ticks.max(ta_sim::COOLDOWN_TICKS) } else { w.reload_ticks.max(1) } as f32;
             Some(WeaponState {
                 slot: s,
                 slots: 1 << s,
@@ -1685,6 +1755,54 @@ fn height_over(eye: Vec3, way: Vec3, at: Vec3) -> f32 {
     eye.y + way.y * along - at.y
 }
 
+/// What a driven unit's second trigger sends: `was` held as the last input went, `pressed` and
+/// `released` since, and `held` now. A press goes as held at least once, however short, and is let
+/// go with the input after; gone without being let go (the window left), it is off, which fires
+/// nothing that charged.
+fn alt_trigger(was: bool, pressed: bool, released: bool, held: bool) -> ta_sim::AltTrigger {
+    use ta_sim::AltTrigger::{Held, Off, Released};
+    if released && (was || !pressed) {
+        Released
+    } else if held || pressed {
+        Held
+    } else {
+        Off
+    }
+}
+
+/// The second trigger's key as the view reads it, frame by frame ([`alt_trigger`] says what goes
+/// to the battle from it): pressed, and let go, since the last input went, and held as the last
+/// frame went.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct AltKey {
+    pending: bool,
+    released: bool,
+    down: bool,
+}
+
+impl AltKey {
+    /// This frame's reading: `pressed` since the last, `held` now. Let go: it was held as the last
+    /// frame went, or pressed since, and is no longer.
+    fn read(&mut self, pressed: bool, held: bool) {
+        self.pending |= pressed;
+        self.released |= (self.down || pressed) && !held;
+        self.down = held;
+    }
+
+    /// An input gone, the trigger `sent` so: pressed and let go since the last, it went as held,
+    /// and is let go with the next.
+    fn went(&mut self, sent: ta_sim::AltTrigger) {
+        self.released &= self.pending && sent.down();
+        self.pending = false;
+    }
+
+    /// Nothing held, pressed or let go: the unit let go, or the keys lost with the window. (Read
+    /// on, a key the system let go of in another program would seem let go by the player.)
+    fn forget(&mut self) {
+        *self = AltKey::default();
+    }
+}
+
 /// The most lines of a unit's model drawn beside the sight ([`Perspective::load_wireframe`]).
 const WIREFRAME_MOST: usize = 1200;
 
@@ -1801,6 +1919,14 @@ fn aim_direction(yaw: f32, pitch: f32) -> Vec3 {
     Vec3::new(sy * cp, sp, cy * cp)
 }
 
+/// Whether the D-gun's ready beep is due: it could not fire as last seen (`was`), and now can
+/// (`ready`), its last beep `since` seconds ago. (Not on taking control, nor more than once in two
+/// seconds: energy coming and going about a shot's cost would beep on and on.)
+fn ready_due(was: Option<bool>, ready: Option<bool>, since: f64) -> bool {
+    const BEEPS_APART: f64 = 2.0;
+    was == Some(false) && ready == Some(true) && since >= BEEPS_APART
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1811,6 +1937,17 @@ mod tests {
         let gun = |slot: usize, second| WeaponState { slot, slots: 1 << slot, count: 1, name: "Heavy Cannon".into(), left: 0.0, ready: true, range: 900.0, reload: 3.0, manual: false, second };
         assert!(gun(0, false).reads_as(&gun(1, false)));
         assert!(!gun(0, false).reads_as(&gun(1, true)));
+    }
+
+    /// The D-gun beeps as it comes ready, not as control is taken, nor over and over.
+    #[test]
+    fn the_d_gun_beeps_as_it_comes_ready() {
+        assert!(ready_due(Some(false), Some(true), 10.0), "cooled down, or the energy back");
+        assert!(!ready_due(None, Some(true), 10.0), "not on taking control");
+        assert!(!ready_due(Some(true), Some(true), 10.0), "once");
+        assert!(!ready_due(Some(false), Some(false), 10.0));
+        assert!(!ready_due(Some(false), Some(true), 1.0), "not twice in two seconds");
+        assert!(!ready_due(Some(false), None, 10.0), "no D-gun");
     }
 
     /// A driven unit's input goes to the battle as it changes, and once a second while it does not:
@@ -1847,6 +1984,60 @@ mod tests {
         let behind = height_over(Vec3::new(100.0, 90.0, 0.0), Vec3::new(0.0, -0.5, 1.0).normalize(), at);
         assert!((behind - 30.0).abs() < 1e-3, "{behind}");
         assert_eq!(height_over(Vec3::new(90.0, 40.0, 90.0), Vec3::NEG_Y, at), 30.0);
+    }
+
+    /// The second trigger: held while it is, let go once, and a click too short for an input of its
+    /// own goes as held and then let go. Lost with the window, it is off, not let go: a charged
+    /// D-gun does not go off as the player turns to another window.
+    #[test]
+    fn the_second_trigger_tells_being_let_go_from_being_lost() {
+        use ta_sim::AltTrigger::{Held, Off, Released};
+        assert_eq!(alt_trigger(false, false, false, false), Off);
+        assert_eq!(alt_trigger(false, true, false, true), Held, "pressed");
+        assert_eq!(alt_trigger(true, false, false, true), Held, "held on");
+        assert_eq!(alt_trigger(true, false, true, false), Released, "let go");
+        assert_eq!(alt_trigger(false, false, false, false), Off, "and done");
+        assert_eq!(alt_trigger(true, false, false, false), Off, "lost with the window");
+        assert_eq!(alt_trigger(false, true, true, false), Held, "a click between two inputs: held first");
+        assert_eq!(alt_trigger(true, false, true, false), Released, "then let go");
+        assert_eq!(alt_trigger(true, true, true, true), Released, "let go and pressed again at once: let go first");
+    }
+
+    /// The second trigger's key frame by frame, as `control` sends it: let go by the player, it is
+    /// let go once; a click between two inputs goes as held, then let go. Held as the window loses
+    /// the keys, the system lets go of it, not the player: forgotten (`Perspective::window_left`),
+    /// it goes as off, and a charged D-gun is given up, not fired.
+    #[test]
+    fn a_trigger_lost_with_the_window_is_not_let_go() {
+        use ta_sim::AltTrigger::{Held, Off, Released};
+        // (What the next input says, the last having gone `was`, the key `held` now.)
+        let send = |key: &mut AltKey, was: ta_sim::AltTrigger, held: bool| {
+            let alt = alt_trigger(was.down(), key.pending, key.released, held);
+            key.went(alt);
+            alt
+        };
+        let mut key = AltKey::default();
+        key.read(true, true);
+        assert_eq!(send(&mut key, Off, true), Held, "pressed");
+        key.read(false, true);
+        assert_eq!(send(&mut key, Held, true), Held, "held on");
+        key.read(false, false);
+        assert_eq!(send(&mut key, Held, false), Released, "let go");
+        key.read(false, false);
+        assert_eq!(send(&mut key, Released, false), Off, "and done");
+        key.read(true, false);
+        assert_eq!(send(&mut key, Off, false), Held, "a click between two inputs: held first");
+        key.read(false, false);
+        assert_eq!(send(&mut key, Held, false), Released, "then let go");
+        key.read(true, true);
+        assert_eq!(send(&mut key, Off, true), Held);
+        // (The window left: the system lets go of every key. Read on, that seemed a letting go.)
+        let mut read_on = key;
+        read_on.read(false, false);
+        assert_eq!(alt_trigger(true, read_on.pending, read_on.released, false), Released, "what forgetting it prevents");
+        key.forget();
+        key.read(false, false);
+        assert_eq!(send(&mut key, Held, false), Off, "given up, not fired");
     }
 
     #[test]

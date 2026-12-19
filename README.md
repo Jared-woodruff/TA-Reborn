@@ -250,7 +250,8 @@ climbs back out.
 it is yours to drive. It goes where you look: W ahead, A and D to either side, S backs away still
 facing what you look at. The mouse aims its guns, which come round to the sight at their own speed,
 and a click fires them. The right button fires a unit's other weapon, such as a destroyer's depth
-charges, a Krogoth's Annihilator or a Commander's D-gun. E again hands the unit back to its orders.
+charges or a Krogoth's Annihilator; in a Commander, hold it to charge the D-gun and let go to fire. E again hands the
+unit back to its orders.
 
 <p align="center">
   <img src="docs/media/drive.webp" alt="Taking the controls of a Core Goliath at sunset on a red canyon floor: IN CONTROL on the vision port, the tank rolls on where its driver looks and its heavy cannon fires on the sight, Arm tanks bursting apart ahead under the mesas while the dials, radar and gun panel glow below" width="100%">

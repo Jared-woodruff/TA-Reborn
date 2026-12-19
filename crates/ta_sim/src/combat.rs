@@ -16,7 +16,7 @@ use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
-use crate::unit::{DirectInput, Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
+use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
 use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
@@ -914,7 +914,8 @@ impl Sim {
     /// naming its only targets) aims with the sight and holds its fire; nothing fires while the
     /// unit's script packs it up to go, as in `update_weapons`. Missiles kept in stock and
     /// interceptors are left out. Which of the two triggers fires a weapon, [`Sim::trigger_slots`]
-    /// says. The second's fires at once and while it is held.
+    /// says. The second's fires at once and while it is held, but a Commander's D-gun charges while
+    /// it is held, aiming, and fires as it is let go, charged (`DirectControl::charge`).
     fn direct_weapons(&mut self, id: UnitId, types: &crate::defs::UnitTypes, weapons: &crate::defs::WeaponTypes) {
         let Some(unit) = self.unit(id) else { return };
         let Some(control) = unit.direct_control else { return };
@@ -930,6 +931,9 @@ impl Sim {
         let mut fired = false;
         // The second trigger, held and pulled likewise.
         let [main_slots, alt_slots] = self.trigger_slots(ty, &slots);
+        let manual = self.alt_fire(id) == Some(AltFire::Charge);
+        // (Charged for: a Commander's D-gun.)
+        let charges = manual;
         let alt_held = input.alt.down();
         let alt_pulled = control.alt_pull.is_some_and(|until| self.tick < until);
         let mut alt_fired = false;
@@ -940,6 +944,15 @@ impl Sim {
         let pending = (0..MAX_WEAPONS).any(|slot| {
             wanted[slot] && (!unit.weapons[slot].aimed || unit.weapons[slot].reload <= AIM_AHEAD) && slots[slot].is_some_and(|w| self.weapon_can_fire_from(unit, weapons.get(w)))
         });
+        if charges && alt_held {
+            // (Not without the energy for the shot, nor while it cools down.)
+            let energy = self.players[owner as usize].economy.energy;
+            let paid = (0..MAX_WEAPONS).filter(|&slot| alt_slots[slot]).filter_map(|slot| slots[slot]).any(|w| energy >= self.shot_energy(id, weapons.get(w)));
+            let cool = (0..MAX_WEAPONS).all(|slot| !alt_slots[slot] || unit.weapons[slot].reload == 0);
+            if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) {
+                control.charge = if paid && cool { (control.charge + 1).min(CHARGE_TICKS) } else { 0 };
+            }
+        }
         for slot in 0..MAX_WEAPONS {
             // (An empty slot's reload runs on too, for the weapon a toggle puts back.)
             let Some(weapon) = slots[slot] else {
@@ -976,7 +989,7 @@ impl Sim {
             let (target, point, pitch, takes) = match assisted {
                 Some((target, point, pitch)) => (target, point, pitch, true),
                 None => {
-                    let (point, over) = self.sight_point(sight, direction, input.heading, weapon);
+                    let (point, over) = self.sight_point(sight, direction, input.heading, weapon, self.driven_reach(ty, weapon));
                     // (Fired to strike that place, a shell in its arc: along the sight's line it fell
                     // short. With none on the sight, looking over the ground, a shell still goes to
                     // the end of its range, the rest to what the sight is on farther off.)
@@ -1012,12 +1025,18 @@ impl Sim {
             // (A click holds the trigger for a tick: the burst it began fires whole, not a round a
             // pull, the rest of it after the next pull with no reload between.)
             let triggered = main && (input.fire || pulled);
-            let alt_triggered = alt && (alt_pulled || alt_held);
+            let alt_triggered = alt && (alt_pulled || alt_held && !charges);
             let trigger = triggered || alt_triggered || state.burst_left > 0;
             let aligned = weapon.def.turret || heading.abs() <= weapon.tolerance.max(500);
             if trigger && takes && aimed && ready && (!waiting || answering) && aligned && !unit.packing_to_go() {
                 let shot = self.fire(id, slot, weapon, target, point, pitch);
                 alt_fired |= shot && alt_triggered;
+                if shot && alt && manual
+                    && let Some(unit) = self.unit_mut(id)
+                {
+                    let state = &mut unit.weapons[slot];
+                    state.reload = state.reload.max(COOLDOWN_TICKS);
+                }
                 fired |= shot && main && (triggered || !alt_triggered);
             }
         }
@@ -1073,7 +1092,8 @@ impl Sim {
     /// on past its range (all but a shell), where to send it: where the sight meets the ground as
     /// far as it flies, or the sight's end there. (Guided missiles given a point in the air for
     /// their target circled it and burst there: the place on the ground stays theirs.)
-    fn sight_point(&self, from: FxVec3, direction: FxVec3, heading: i32, w: &WeaponType) -> (FxVec3, Option<FxVec3>) {
+    /// (`reach`: how far the shot flies, where its driven unit holds it to less: [`Sim::driven_reach`].)
+    fn sight_point(&self, from: FxVec3, direction: FxVec3, heading: i32, w: &WeaponType, reach: Option<Fx>) -> (FxVec3, Option<FxVec3>) {
         // (Looking steeply up or down, as far along as four ranges at most.)
         let end = |range: Fx| from + direction.scale(range / direction.length_xz().max(Fx::from_ratio(1, 4)));
         if let Some(p) = self.sight_meets(from, end(w.range)) {
@@ -1082,10 +1102,18 @@ impl Sim {
         let p = from + heading_vector(heading).scale(w.range);
         let p = FxVec3::new(p.x, self.world.height_at(p.x, p.z).max(self.world.sea_level), p.z);
         let over = (w.trajectory != Trajectory::Ballistic).then(|| {
-            let end = end((w.velocity * Fx::from_int(i64::from(w.flight_ticks))).clamp(w.range, w.range * 2));
+            let end = end(reach.unwrap_or(w.velocity * Fx::from_int(i64::from(w.flight_ticks))).clamp(w.range, w.range * 2));
             self.sight_meets(from, end).unwrap_or(end)
         });
         (p, over)
+    }
+
+    /// How far a shot of `w` fired by hand from a unit of type `ty` flies, where that is less than its
+    /// own flight: a Commander's laser no farther than the Commander sees. (Aimed at the sky, it ran
+    /// on as far as 450 px, half as far again as its sight: at a unit, as ordered, it stops at its
+    /// target.) Meeting nothing by then, it fizzles out (`projectiles.rs`).
+    fn driven_reach(&self, ty: &crate::defs::UnitType, w: &WeaponType) -> Option<Fx> {
+        (ty.def.is_commander && !w.command_fire && w.trajectory == Trajectory::Straight).then(|| ty.sight.max(w.range))
     }
 
     /// Where a sight from `from` to `end` first meets the ground, or the water from above it. (One
@@ -1878,7 +1906,7 @@ impl Sim {
         let over = u.direct_control.filter(|_| !w.torpedo && matches!(target, Target::Ground(_))).and_then(|control| {
             let input = control.input;
             let direction = rotate_y(rotate_x(FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE), -input.pitch), input.heading);
-            self.sight_point(eye_line(u, &input, muzzle), direction, input.heading, w).1
+            self.sight_point(eye_line(u, &input, muzzle), direction, input.heading, w, self.driven_reach(t, w)).1
         });
         let pitch = if let Some(way) = launch {
             atan2(way.y, way.length_xz())
@@ -1928,6 +1956,11 @@ impl Sim {
             // Bombs inherit the aircraft's horizontal velocity.
             vel = heading_vector(unit_heading).scale(unit_speed);
         }
+        // (Fired by hand, no farther than its unit holds it to: `Sim::driven_reach`.)
+        let ttl = match self.unit(id).filter(|u| u.direct_control.is_some()).and_then(|u| self.driven_reach(self.types.get(u.type_id), w)) {
+            Some(reach) => w.flight_ticks.min((reach / w.velocity.max(Fx::EPSILON)).to_int().max(0) as u32 + 1),
+            None => w.flight_ticks,
+        };
         let pid = self.next_projectile_id;
         self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
         self.projectiles.push(Projectile {
@@ -1941,7 +1974,7 @@ impl Sim {
             target: Some(target),
             target_pos: tp,
             age: 0,
-            ttl: w.flight_ticks,
+            ttl,
             hits: Vec::new(),
             dead: false,
             own_way: launch.is_some(),

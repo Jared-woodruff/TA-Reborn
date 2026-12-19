@@ -279,7 +279,7 @@ fn letting_go_puts_the_turrets_back_to_rest() {
 fn in_the_crowd_a_driven_unit_moves_with_its_way_and_fights_only_what_it_aims_at() {
     let data = data_of(&[unit("TANK", "CanMove=1; MaxVelocity=2; FootprintX=1; FootprintZ=1;")]);
     let mut sim = sim_of(data, 2);
-    let driven = |input| DirectControl { aim_piece: None, player: 0, input, expires: u64::MAX, pull: None, alt_pull: None };
+    let driven = |input| DirectControl { aim_piece: None, player: 0, input, expires: u64::MAX, pull: None, alt_pull: None, charge: 0 };
     let (a, b) = (put(&mut sim, "TANK", 0, 500, 300), put(&mut sim, "TANK", 0, 500, 300));
     let body = sim.unit_type(sim.unit(a).unwrap()).radius * 4 / 5;
     // Overlapping by 2 px: `a` driven ahead, `b` standing idle.
@@ -573,28 +573,127 @@ fn fired(sim: &mut Sim, unit: UnitId, input: DirectInput, ticks: usize) -> Vec<S
     shots(sim, unit).into_iter().map(|(w, _)| sim.weapon_types.get(w).name.clone()).collect()
 }
 
-/// A Commander's second trigger fires its D-gun as it is pressed, a click once, and on while it is
-/// held as the D-gun loads; the trigger fires its laser alone, and the second trigger not its laser.
+/// A Commander's second trigger charges its D-gun while it is held, a second, and fires it once as
+/// it is let go, its energy spent then. Let go sooner, or given up (the window left, the unit let
+/// go), nothing fires and nothing is spent; held on, it waits. The trigger fires its laser alone,
+/// and the second trigger not its laser.
 #[test]
-fn a_commanders_second_trigger_fires_its_d_gun() {
+fn a_commanders_second_trigger_charges_its_d_gun_and_fires_it_let_go() {
     let data = data_of(&[
         unit("COM", "Commander=1; CanDgun=1; CanMove=1; MaxVelocity=1; Weapon1=LASER; Weapon3=DGUN;"),
         weapon_file("LASER", "turret=1;"),
-        weapon_file("DGUN", "range=250; turret=1; commandfire=1; energypershot=400; reloadtime=1;"),
+        weapon_file("DGUN", "range=250; turret=1; commandfire=1; energypershot=400;"),
     ]);
     let mut sim = sim_of(data, 1);
     let id = put(&mut sim, "COM", 0, 300, 300);
-    assert_eq!(sim.alt_fire(id), Some(crate::AltFire::Trigger));
-    sim.players[0].economy.energy = Fx::from_int(5_000);
-    let held = DirectInput { alt: AltTrigger::Held, ..STILL };
-    let click = [fired(&mut sim, id, held, 1), fired(&mut sim, id, STILL, 60)].concat();
-    assert_eq!(click, ["DGUN"], "a click: once");
-    let on = fired(&mut sim, id, held, 100);
-    assert!(on.len() >= 2 && on.iter().all(|w| w == "DGUN"), "held: {on:?}");
-    drive(&mut sim, id, STILL, 60);
+    assert_eq!(sim.alt_fire(id), Some(crate::AltFire::Charge));
+    let whole = crate::CHARGE_TICKS as usize;
+    let (held, released) = (DirectInput { alt: AltTrigger::Held, ..STILL }, DirectInput { alt: AltTrigger::Released, ..STILL });
+    let spent = |sim: &mut Sim, hold: usize, then: DirectInput| {
+        sim.players[0].economy.energy = Fx::from_int(1_000);
+        assert!(fired(sim, id, held, hold).is_empty(), "held, it waits");
+        let out = fired(sim, id, then, 1).into_iter().chain(fired(sim, id, STILL, 40)).collect::<Vec<_>>();
+        (out, sim.players[0].economy.energy < Fx::from_int(700))
+    };
+    assert_eq!(spent(&mut sim, whole - 1, released), (vec![], false), "let go too soon");
+    assert_eq!(spent(&mut sim, whole, released), (vec!["DGUN".to_string()], true), "charged: one shot");
+    assert_eq!(spent(&mut sim, whole * 5, released), (vec!["DGUN".to_string()], true), "held on, then let go: one shot");
+    assert_eq!(spent(&mut sim, whole * 2, STILL), (vec![], false), "given up");
     assert!(sim.unit(id).unwrap().weapons[2].target.is_none(), "its D-gun back at rest");
-    let lasers = fired(&mut sim, id, DirectInput { fire: true, ..STILL }, 40);
-    assert!(!lasers.is_empty() && lasers.iter().all(|w| w == "LASER"), "{lasers:?}");
+    // Two short holds do not add up.
+    drive(&mut sim, id, held, whole - 5);
+    drive(&mut sim, id, released, 1);
+    assert_eq!(spent(&mut sim, whole - 5, released), (vec![], false), "a charge begun again");
+    // The unit let go while it charges.
+    drive(&mut sim, id, held, whole);
+    let_go(&mut sim, id);
+    assert!(fired(&mut sim, id, released, 20).is_empty(), "let go of, its charge is gone");
+    // The trigger: the laser alone, beside a charge too.
+    let both = fired(&mut sim, id, DirectInput { fire: true, ..held }, whole);
+    assert!(!both.is_empty() && both.iter().all(|w| w == "LASER"), "{both:?}");
+}
+
+/// A D-gun charged and let go without the energy for its shot fires nothing, and not later either.
+#[test]
+fn a_charged_d_gun_without_its_energy_does_not_fire_later() {
+    let data = data_of(&[
+        unit("COM", "Commander=1; CanMove=1; MaxVelocity=1; Weapon3=DGUN; Weapon1=LASER;"),
+        weapon_file("LASER", "turret=1;"),
+        weapon_file("DGUN", "range=250; turret=1; commandfire=1; energypershot=400;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let id = put(&mut sim, "COM", 0, 300, 300);
+    let ticks = crate::CHARGE_TICKS as usize;
+    for (input, ticks) in [(DirectInput { alt: AltTrigger::Held, ..STILL }, ticks), (DirectInput { alt: AltTrigger::Released, ..STILL }, 1), (STILL, crate::PULL_TICKS as usize)] {
+        for _ in 0..ticks {
+            sim.players[0].economy.energy = Fx::ZERO;
+            assert!(fired(&mut sim, id, input, 1).is_empty());
+        }
+    }
+    sim.players[0].economy.energy = Fx::from_int(1_000);
+    assert!(fired(&mut sim, id, STILL, 60).is_empty());
+    // Held without the energy it does not charge; a charge the energy runs out under is lost.
+    let held = DirectInput { alt: AltTrigger::Held, ..STILL };
+    for energy in [0, 1_000, 0] {
+        for _ in 0..20 {
+            sim.players[0].economy.energy = Fx::from_int(energy);
+            drive(&mut sim, id, held, 1);
+        }
+        assert_eq!(sim.unit(id).unwrap().direct_control.unwrap().charge > 0, energy > 0, "{energy}");
+    }
+}
+
+/// A driven Commander's D-gun fires only charged: held on, it fires nothing until let go; let go
+/// before the charge is whole, nothing. Whatever a player's game sends, the battle charges it.
+#[test]
+fn a_d_gun_never_fires_without_its_charge() {
+    let data = data_of(&[
+        unit("COM", "Commander=1; CanMove=1; MaxVelocity=1; Weapon3=DGUN; Weapon1=LASER;"),
+        weapon_file("LASER", "turret=1;"),
+        weapon_file("DGUN", "range=250; turret=1; commandfire=1; energypershot=400;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let id = put(&mut sim, "COM", 0, 300, 300);
+    sim.players[0].economy.energy = Fx::from_int(1_000);
+    let on = |alt| DirectInput { alt, ..STILL };
+    let whole = crate::CHARGE_TICKS as usize;
+    // Held on and on: nothing.
+    assert!(fired(&mut sim, id, on(AltTrigger::Held), whole * 3).is_empty());
+    drive(&mut sim, id, STILL, 1);
+    // Let go short of its charge, or with none: nothing.
+    let short = [fired(&mut sim, id, on(AltTrigger::Held), whole - 5), fired(&mut sim, id, on(AltTrigger::Released), 1), fired(&mut sim, id, on(AltTrigger::Released), 1), fired(&mut sim, id, STILL, 30)].concat();
+    assert!(short.is_empty(), "{short:?}");
+    // Whole, it fires once.
+    let shots = [fired(&mut sim, id, on(AltTrigger::Held), whole), fired(&mut sim, id, on(AltTrigger::Released), 1), fired(&mut sim, id, STILL, 30)].concat();
+    assert_eq!(shots, ["DGUN"]);
+}
+
+/// A driven Commander's D-gun cools down for three seconds after its shot, and does not charge
+/// meanwhile; held on, it charges as it has cooled. Its laser loads as ever.
+#[test]
+fn a_d_gun_cools_down_after_its_shot() {
+    let data = data_of(&[
+        unit("COM", "Commander=1; CanMove=1; MaxVelocity=1; Weapon3=DGUN; Weapon1=LASER;"),
+        weapon_file("LASER", "turret=1; reloadtime=1;"),
+        weapon_file("DGUN", "range=250; turret=1; commandfire=1; reloadtime=1;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let id = put(&mut sim, "COM", 0, 300, 300);
+    let still = STILL;
+    let on = |alt| DirectInput { alt, ..still };
+    let (whole, cooled) = (crate::CHARGE_TICKS as usize, crate::COOLDOWN_TICKS as usize);
+    let count = |shots: Vec<String>, name: &str| shots.iter().filter(|w| *w == name).count();
+    drive(&mut sim, id, on(AltTrigger::Held), whole);
+    assert_eq!(count([fired(&mut sim, id, on(AltTrigger::Released), 1), fired(&mut sim, id, still, 10)].concat(), "DGUN"), 1);
+    let reload = |sim: &Sim| sim.unit(id).unwrap().weapons[2].reload as usize;
+    let left = reload(&sim);
+    assert!(left > cooled - 15 && left <= cooled, "{left}: three seconds, not the D-gun's own one");
+    drive(&mut sim, id, on(AltTrigger::Held), left - 1);
+    assert_eq!(sim.unit(id).unwrap().direct_control.unwrap().charge, 0, "cooling");
+    drive(&mut sim, id, on(AltTrigger::Held), whole + 2);
+    assert_eq!(count([fired(&mut sim, id, on(AltTrigger::Released), 1), fired(&mut sim, id, still, 10)].concat(), "DGUN"), 1);
+    let lasers = fired(&mut sim, id, DirectInput { fire: true, ..still }, 90);
+    assert!(count(lasers, "LASER") >= 3);
 }
 
 /// Of a unit's two weapons each trigger fires one: the trigger the first, the second trigger the
@@ -628,7 +727,7 @@ fn each_trigger_fires_one_of_two_weapons() {
     let on = fired(&mut sim, ship, alt, 60);
     assert!(on.len() >= 3 && on.iter().all(|w| w == "CHARGE"), "held: {on:?}");
     drive(&mut sim, ship, STILL, 30);
-    let click = [fired(&mut sim, ship, alt, 1), fired(&mut sim, ship, STILL, 1), fired(&mut sim, ship, STILL, 40)].concat();
+    let click = [fired(&mut sim, ship, alt, 1), fired(&mut sim, ship, DirectInput { alt: AltTrigger::Released, ..STILL }, 1), fired(&mut sim, ship, STILL, 40)].concat();
     assert_eq!(click, ["CHARGE"], "a click: once");
     assert_eq!(kinds(fired(&mut sim, ship, trigger, 40)), ["GUN"], "the trigger: the first alone");
     assert_eq!(kinds(fired(&mut sim, ship, DirectInput { fire: true, ..alt }, 40)), ["CHARGE", "GUN"], "both held: both");

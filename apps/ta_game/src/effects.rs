@@ -162,6 +162,27 @@ const DEAD_LIGHTS: u32 = 255 << ta_render::model::FLAG_LIGHTS_OUT_SHIFT;
 /// How fast smoke drifts on the wind (world units a second at a moderate wind).
 const SMOKE_WIND: f32 = 16.0;
 
+/// A D-gun ball running along the ground burns a blackened trail: a mark this far apart, this wide,
+/// while it runs no higher than `DGUN_TRAIL_HEIGHT` over the ground (not over water).
+const DGUN_TRAIL_STEP: f32 = 9.0;
+const DGUN_TRAIL_SIZE: f32 = 26.0;
+const DGUN_TRAIL_HEIGHT: f32 = 32.0;
+
+/// The marks of a trail burned from `last` (where its last one is) to `to`, `step` apart along the
+/// ground (heights aside): none until it has gone a step, then each step on its way, however far
+/// it went since the last frame; and where the last of them now is.
+fn dgun_trail(last: Vec3, to: Vec3, step: f32) -> (Vec<Vec3>, Vec3) {
+    let flat = Vec3::new(to.x - last.x, 0.0, to.z - last.z);
+    let gone = flat.length();
+    let n = (gone / step).floor() as usize;
+    if n == 0 {
+        return (Vec::new(), last);
+    }
+    let marks: Vec<Vec3> = (1..=n).map(|i| last.lerp(to, i as f32 * step / gone)).collect();
+    let end = *marks.last().unwrap();
+    (marks, end)
+}
+
 /// Seconds scorch marks take to fade away, and how many are kept.
 const SCORCH_LIFE: f32 = 60.0;
 const MAX_SCORCHES: usize = 400;
@@ -364,6 +385,8 @@ pub struct Effects {
     /// between them as it is drawn between those ticks (a missile turning over after its climb
     /// turned in steps of 6°, two frames each).
     flight_dirs: HashMap<u32, (u64, Vec3, Vec3)>,
+    /// Where each D-gun ball running along the ground last burned its trail ([`dgun_trail`]).
+    dgun_trails: HashMap<u32, Vec3>,
     /// How much of each shot in flight the viewer sees (1: in sight), and when that was told: one
     /// gone into the fog of war fades out ([`shot_shown`]).
     shots_shown: rustc_hash::FxHashMap<u32, (f32, f32)>,
@@ -513,6 +536,7 @@ impl Effects {
         self.volley = None;
         self.trail_timer.clear();
         self.flight_dirs.clear();
+        self.dgun_trails.clear();
         self.shots_shown.clear();
         self.additive.clear();
         self.smoke_sprites.clear();
@@ -721,6 +745,7 @@ impl Effects {
             weapon_models,
             mods,
             flight_dirs: HashMap::new(),
+            dgun_trails: HashMap::new(),
             shots_shown: Default::default(),
             glow,
             flake,
@@ -784,6 +809,32 @@ impl Effects {
             shells: Vec::new(),
             firework_due: Default::default(),
             volley: None,
+        }
+    }
+
+    /// The blackened trail a D-gun ball (shot `id`, drawn at `pos`) burns as it runs along the
+    /// ground: a scorch mark every [`DGUN_TRAIL_STEP`], fading as a blast's does. Above the ground
+    /// or over water it burns nothing, and starts afresh where it comes down again.
+    fn dgun_burn(&mut self, sim: &Sim, id: u32, pos: Vec3, now: f32) {
+        let ground = crate::scene::drawn_ground(&sim.world, pos.x, pos.z);
+        if pos.y - ground > DGUN_TRAIL_HEIGHT || ground < sim.world.sea_level.to_f32() {
+            self.dgun_trails.remove(&id);
+            return;
+        }
+        let Some(&last) = self.dgun_trails.get(&id) else {
+            self.dgun_trails.insert(id, pos);
+            return;
+        };
+        let (marks, end) = dgun_trail(last, pos, DGUN_TRAIL_STEP);
+        self.dgun_trails.insert(id, end);
+        for m in marks {
+            let rotation = self.rand() * std::f32::consts::TAU;
+            let ground = crate::scene::drawn_ground(&sim.world, m.x, m.z);
+            self.scorches.push(Scorch { pos: Vec3::new(m.x, ground, m.z), size: DGUN_TRAIL_SIZE, rotation, start: now });
+        }
+        if self.scorches.len() > MAX_SCORCHES {
+            let over = self.scorches.len() - MAX_SCORCHES;
+            self.scorches.drain(..over);
         }
     }
 
@@ -1872,6 +1923,7 @@ impl Effects {
                 }
                 RenderType::Disintegrator => {
                     self.dgun_particles(pos, dir, dt);
+                    self.dgun_burn(sim, p.id, pos, now);
                     // (Its fireball roils, a few times a second; a new size every frame strobed.)
                     let seed = p.id as f32 * 1.7;
                     let flicker = 1.0 + 0.1 * (now * 23.0 + seed).sin() + 0.05 * (now * 37.0 + seed * 2.3).sin();
@@ -1988,6 +2040,7 @@ impl Effects {
         }
         self.trail_timer.retain(|id, _| live.contains(id));
         self.flight_dirs.retain(|id, _| flying.contains(id));
+        self.dgun_trails.retain(|id, _| flying.contains(id));
 
         // Particles: all move (smoke drifting on the wind), those in view are drawn.
         self.particles.retain(|p| now - p.start < p.life);
@@ -2298,6 +2351,29 @@ fn crackle(id: u32, stroke: u32, slot: u32) -> f32 {
     h = h.wrapping_mul(0x7FEB_352D);
     h ^= h >> 15;
     (h & 0xFFFF) as f32 / 65535.0
+}
+
+#[cfg(test)]
+mod dgun_trail_tests {
+    use super::*;
+
+    /// A D-gun's trail is burned a step apart all the way, as fast as the ball goes between frames,
+    /// and nothing until it has gone a step.
+    #[test]
+    fn a_dgun_trail_is_burned_a_step_apart_all_the_way() {
+        let (marks, end) = dgun_trail(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), 9.0);
+        assert!(marks.is_empty());
+        assert_eq!(end, Vec3::ZERO, "the trail waits where it last burned");
+        let (marks, end) = dgun_trail(Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0), 9.0);
+        assert_eq!(marks.len(), 4, "a fast frame leaves no gap");
+        for (i, m) in marks.iter().enumerate() {
+            assert!((m.x - 9.0 * (i + 1) as f32).abs() < 1e-4);
+        }
+        assert_eq!(end, marks[3]);
+        // (Up a slope, measured along the ground's plan.)
+        let (marks, _) = dgun_trail(Vec3::ZERO, Vec3::new(0.0, 30.0, 18.0), 9.0);
+        assert_eq!(marks.len(), 2);
+    }
 }
 
 #[cfg(test)]

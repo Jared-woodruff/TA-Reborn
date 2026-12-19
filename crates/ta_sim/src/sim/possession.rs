@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::defs::WeaponType;
-use crate::unit::{AltFire, AltTrigger, DIRECT_CONTROL_TICKS, DirectControl, DirectInput, PULL_TICKS};
+use crate::unit::{AltFire, AltTrigger, CHARGE_TICKS, DIRECT_CONTROL_TICKS, DirectControl, DirectInput, PULL_TICKS};
 use ta_data::unit::MAX_WEAPONS;
 
 impl Sim {
@@ -40,21 +40,28 @@ impl Sim {
         // (The trigger pulled: held until a weapon fires, or a moment.)
         let pulled = input.fire && unit.direct_control.is_none_or(|control| !control.input.fire);
         let pull = if pulled { Some(self.tick + PULL_TICKS) } else { unit.direct_control.and_then(|control| control.pull) };
-        // The second trigger: pressed, it is pulled likewise.
-        let (last, alt_pull) = unit.direct_control.map_or((AltTrigger::Off, None), |control| (control.input.alt, control.alt_pull));
-        let pulls = self.alt_fire(id) == Some(AltFire::Trigger) && input.alt == AltTrigger::Held && !last.down();
+        // The second trigger: pressed, it is pulled likewise; one that charges its weapon is pulled as
+        // it is let go, charged (`direct_weapons` counts the charge), and not let go it is given up.
+        let (last, charge, alt_pull) = unit.direct_control.map_or((AltTrigger::Off, 0, None), |control| (control.input.alt, control.charge, control.alt_pull));
+        let pulls = match (self.alt_fire(id), input.alt) {
+            (Some(AltFire::Trigger), AltTrigger::Held) => !last.down(),
+            (Some(AltFire::Charge), AltTrigger::Released) => last == AltTrigger::Held && charge >= CHARGE_TICKS,
+            _ => false,
+        };
         let alt_pull = if pulls { Some(self.tick + PULL_TICKS) } else { alt_pull };
+        let charge = if input.alt == AltTrigger::Held { charge } else { 0 };
         if entering {
             self.take_over(id);
         }
         let expires = self.tick + DIRECT_CONTROL_TICKS;
         if let Some(unit) = self.unit_mut(id) {
-            unit.direct_control = Some(DirectControl { player, input, expires, aim_piece, pull, alt_pull });
+            unit.direct_control = Some(DirectControl { player, input, expires, aim_piece, pull, alt_pull, charge });
         }
     }
 
-    /// What unit `id`'s second trigger does while its owner drives it ([`Sim::trigger_slots`]): it
-    /// fires at once; none, it has nothing for it.
+    /// What unit `id`'s second trigger does while its owner drives it ([`Sim::trigger_slots`]): a
+    /// Commander's manual-fire weapon charges; any other unit's fires at once; none, it has
+    /// nothing for it.
     pub fn alt_fire(&self, id: UnitId) -> Option<AltFire> {
         let unit = self.unit(id)?;
         let ty = self.types.get(unit.type_id);
@@ -63,7 +70,8 @@ impl Sim {
         if !alt.contains(&true) {
             return None;
         }
-        Some(AltFire::Trigger)
+        let charges = ty.def.is_commander && (0..MAX_WEAPONS).any(|slot| alt[slot] && slots[slot].is_some_and(|w| self.weapon_types.get(w).command_fire));
+        Some(if charges { AltFire::Charge } else { AltFire::Trigger })
     }
 
     /// The weapons, by slot, that a driven unit's two triggers fire, of a unit of type `ty` carrying

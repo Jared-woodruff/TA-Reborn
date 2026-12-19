@@ -361,7 +361,9 @@ pub const RECORD_VERSION: u32 = 50;
 /// 141: a driven unit's second trigger (`DirectInput::alt`): the second of two weapons, of more the
 /// one unlike the rest, a Commander's D-gun; and its shells lobbed at the place under its sight, its
 /// guns firing at what is on the sight's own line (`DirectInput::eye`).
-pub const SIMULATION_VERSION: u32 = 141;
+/// 142: a driven Commander's D-gun charged and let go, cooling down after its shot
+/// (`COOLDOWN_TICKS`), and its laser flying no farther than it sees, fizzling out there.
+pub const SIMULATION_VERSION: u32 = 142;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

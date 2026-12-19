@@ -148,7 +148,9 @@ pub use transport::{Client, Host, HostEvent};
 /// 147: simulation 141, a driven unit's second trigger and the height of its sight
 /// (`DirectInput::alt`, `eye`).
 /// 148: a seat for a computer player a mod brings (`SlotKind::ModAi`).
-pub const PROTOCOL: u32 = 148;
+/// 149: simulation 142, a driven Commander's D-gun charged and cooled down (`COOLDOWN_TICKS`),
+/// its laser held to its sight.
+pub const PROTOCOL: u32 = 149;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

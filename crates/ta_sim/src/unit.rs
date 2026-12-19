@@ -206,13 +206,25 @@ pub const DIRECT_CONTROL_TICKS: u64 = 90;
 /// click being lost with the next input.
 pub const PULL_TICKS: u64 = 18;
 
+/// Ticks a driven Commander's manual-fire weapon (its D-gun) charges for, its second trigger held,
+/// before letting the trigger go fires it: a second ([`DirectControl::charge`]).
+pub const CHARGE_TICKS: u32 = 30;
+
+/// Ticks such a weapon takes to load after a driven Commander's shot: three seconds, where TA's
+/// D-gun loads in about one (ordered to fire, it still does).
+pub const COOLDOWN_TICKS: u32 = 90;
+
 /// A driven unit's second trigger (the right mouse button): the second of two weapons, or of
 /// more, the one unlike the rest (`Sim::trigger_slots`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AltTrigger {
+    /// Not held: a charge under way is given up.
     #[default]
     Off,
     Held,
+    /// Let go by the player: a weapon that charged fires. (Apart from `Off`, which the view sends
+    /// when the trigger is taken from the player, their window left or the unit let go.)
+    Released,
 }
 
 impl AltTrigger {
@@ -227,6 +239,10 @@ impl AltTrigger {
 pub enum AltFire {
     /// Fires at once, and on while it is held.
     Trigger,
+    /// Charges while it is held and fires as it is let go, charged ([`CHARGE_TICKS`]): a Commander's
+    /// D-gun, cooling down after its shot ([`COOLDOWN_TICKS`]). Without the energy for the shot it does
+    /// not charge, and a charge under way is lost.
+    Charge,
 }
 
 /// A player's hands on a unit they drive (`Command::DirectControl`, from the first-person view).
@@ -361,8 +377,12 @@ pub struct DirectControl {
     /// A pull of the trigger not yet fired (an input's `fire` came on): until the tick it lapses
     /// at ([`PULL_TICKS`] on), or a weapon fires (`Sim::direct_weapons`).
     pub pull: Option<u64>,
-    /// A pull of the second trigger not yet fired, as `pull`, from its press.
+    /// A pull of the second trigger not yet fired, as `pull`: from its press, or, for a weapon that
+    /// charges, from its release.
     pub alt_pull: Option<u64>,
+    /// Ticks the second trigger has been held charging its weapon, [`CHARGE_TICKS`] at the most
+    /// (none unless it charges: [`AltFire::Charge`]).
+    pub charge: u32,
 }
 
 #[derive(Clone)]

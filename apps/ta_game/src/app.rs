@@ -1550,6 +1550,11 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                 // commits a formation or a row of buildings, even if egui consumes it.
                 state.input.on_event(&event, false, false);
                 state.game.cancel_pointer_gestures();
+                // (Nor a trigger held in the first-person view: a D-gun charging is given up, not
+                // fired.)
+                if let Some(p) = &mut state.perspective {
+                    p.window_left();
+                }
                 // (And egui's own drags end: see `release_egui_buttons`.)
                 release_egui_buttons(&state.egui.ctx, state.egui.state.egui_input_mut());
             }
@@ -5104,6 +5109,12 @@ impl State {
         let still = crate::input::Input::default();
         let input = if self.benchmark.is_some() { &still } else { &self.input };
         p.update(&mut self.game, input, &mut self.camera, dt, now);
+        if p.take_refusal() {
+            self.audio.refused(&self.game.sim, p.unit);
+        }
+        if p.take_ready() {
+            self.audio.dgun_ready();
+        }
         self.renderer.set_cockpit_frame(p.cockpit_frame(&self.game, now));
         // A modelled cockpit's instruments, painted onto its glass before the frame is drawn.
         // (Not while nobody sees them: the cockpit is not drawn from behind the unit, through the

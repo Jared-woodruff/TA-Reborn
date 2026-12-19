@@ -6,12 +6,15 @@
 use std::f32::consts::TAU;
 
 use ta_sim::{Fx, Locomotion};
+use ta_ui::i18n::t;
 
+use egui::Color32;
 use glam::Vec3;
 
+use super::{AMBER, AMBER_BRIGHT, GREEN, PHOSPHOR, RED};
 use crate::effects::Weather;
 use crate::game::Game;
-use crate::perspective::{Perspective, WeaponState};
+use crate::perspective::{HudState, Perspective, WeaponState};
 
 /// A TA pixel taken as a quarter of a metre: a speed of one pixel a tick is 27 km/h.
 pub const METRES_PER_PX: f32 = 0.25;
@@ -84,6 +87,20 @@ pub struct Environment {
     pub elevation: f32,
 }
 
+/// Seconds a D-gun asked for without its energy blinks, and refuses no more.
+const REFUSED_FOR: f64 = 1.0;
+
+/// Whether a D-gun that last refused at `refused` still blinks `now`.
+fn refusing(now: f64, refused: f64) -> bool {
+    (0.0..REFUSED_FOR).contains(&(now - refused))
+}
+
+impl HudState {
+    pub fn refusing(&self, now: f64) -> bool {
+        refusing(now, self.refused)
+    }
+}
+
 /// One of the unit's weapons (or several that read the same, see `Perspective::weapons`), with
 /// what a shot of it costs.
 pub struct Weapon {
@@ -94,6 +111,55 @@ pub struct Weapon {
     pub starved: bool,
     /// It fires from a stockpile it builds (missiles).
     pub stockpile: bool,
+    /// The second trigger charges it (a driven Commander's D-gun), and how far it has, 0 to 1: none
+    /// while that is not held.
+    pub charges: bool,
+    pub charge: Option<f32>,
+}
+
+impl Weapon {
+    /// How full its bar and arc are: its charge under way, else its reload.
+    pub fn filled(&self) -> f32 {
+        self.charge.unwrap_or(1.0 - self.state.left).clamp(0.0, 1.0)
+    }
+
+    /// Charging, not yet whole.
+    pub fn charging(&self) -> bool {
+        self.charge.is_some_and(|share| share < 1.0)
+    }
+
+    /// Charged whole: let go, it fires.
+    pub fn charged(&self) -> bool {
+        !self.starved && self.charge.is_some_and(|share| share >= 1.0)
+    }
+
+    /// The colours of its bar (and of its state) and of its name, `now`. Charged, both go to and fro
+    /// between ready's and the charge's; without the energy for a shot they are red, and asked for
+    /// then (`refused`: when it last was) they blink for a moment. `steady`: with flashes reduced,
+    /// neither.
+    pub fn colours(&self, now: f64, refused: f64, steady: bool) -> [Color32; 2] {
+        // (Twice a second: no faster, for the eyes' sake.)
+        let off = !steady && (now * 4.0).rem_euclid(2.0) >= 1.0;
+        if self.starved {
+            let blink = refusing(now, refused) && !steady && ((now - refused) * 6.0).rem_euclid(2.0) < 1.0;
+            [if blink { RED.gamma_multiply(0.25) } else { RED }; 2]
+        } else if self.charged() {
+            [if off { AMBER_BRIGHT } else { GREEN }; 2]
+        } else {
+            [if self.charging() || !self.state.ready { AMBER } else { GREEN }, PHOSPHOR]
+        }
+    }
+
+    /// Its state in a word.
+    pub fn word(&self) -> &'static str {
+        match self.charge {
+            _ if self.starved => t("NO ENERGY"),
+            Some(share) if share < 1.0 => t("CHARGING"),
+            Some(_) => t("RELEASE"),
+            None if self.state.ready => t("READY"),
+            None => t("LOADING"),
+        }
+    }
 }
 
 /// How a driven unit's cannon is raised over the line of sight, to lob its shell onto what is on it.
@@ -144,6 +210,9 @@ impl std::ops::Deref for Weapon {
 /// What the displays read of one unit this frame (gathered once a frame: every display reads
 /// these).
 pub struct Readouts {
+    /// How far the second trigger has charged its weapon (a driven Commander's D-gun), 0 to 1; none
+    /// while it does not.
+    pub charge: Option<f32>,
     /// How its cannon is raised over the line of sight, driven: none without one.
     pub lob: Option<Lob>,
     pub name: String,
@@ -205,16 +274,19 @@ impl Readouts {
         let energy = game.sim.players.get(u.owner as usize).map_or(0.0, |pl| pl.economy.energy.to_f32());
         // (Each weapon's own cost: a mod's unit may carry two fired on command.)
         let slots = u.weapon_slots(ty);
+        let charges = u.direct_control.is_some() && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
+        let charge = u.direct_control.filter(|control| control.charge > 0).map(|control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32);
         let weapons = p
             .weapons(game)
             .into_iter()
             .map(|state| {
                 let wt = slots.get(state.slot).copied().flatten().map(|id| game.sim.weapon_types.get(id));
                 let cost = wt.filter(|wt| wt.command_fire && state.manual).map_or(0.0, |wt| game.sim.shot_energy(u.id, wt).to_f32());
-                Weapon { starved: state.manual && cost > energy, stockpile: wt.is_some_and(|wt| wt.def.stockpile), cost, state }
+                Weapon { starved: state.manual && cost > energy, stockpile: wt.is_some_and(|wt| wt.def.stockpile), charges: charges && state.manual, charge: charge.filter(|_| charges && state.manual), cost, state }
             })
             .collect();
         Some(Readouts {
+            charge,
             lob: Lob::read(p, game),
             name: ta_ui::i18n::td(&ty.def.display_name).to_string(),
             kind: ta_ui::i18n::td(&ty.def.description).to_string(),
@@ -291,6 +363,7 @@ impl Readouts {
     /// A unit in the field, for the displays' tests.
     pub fn sample() -> Readouts {
         Readouts {
+            charge: None,
             lob: None,
             name: "Bulldog".into(),
             kind: "Heavy assault tank".into(),
@@ -335,6 +408,40 @@ mod tests {
         assert!((near.share - 0.5).abs() < 1e-3 && (near.degrees - 7.5).abs() < 0.01, "{near:?}");
         assert!((lob(whole, 0.0, false).share - 1.0).abs() < 1e-3);
         assert_eq!(lob(0.1, 0.0, true).share, 1.0);
+    }
+
+    /// A D-gun's bar fills with its charge, from empty though the gun is loaded, and says so; whole,
+    /// it says to let go. Not charging, it is its reload; without the energy it says that first.
+    #[test]
+    fn a_charging_weapons_bar_is_its_charge() {
+        let weapon = |left: f32, charge, starved| Weapon {
+            state: WeaponState { slot: 2, slots: 4, count: 1, name: "Disintegrator".into(), left, ready: left == 0.0, range: 240.0, reload: 1.2, manual: true, second: true },
+            cost: 400.0,
+            starved,
+            stockpile: false,
+            charges: true,
+            charge,
+        };
+        let reads = |w: Weapon| (w.filled(), w.charging(), w.word());
+        assert_eq!(reads(weapon(0.0, None, false)), (1.0, false, "READY"));
+        assert_eq!(reads(weapon(0.75, None, false)), (0.25, false, "LOADING"));
+        assert_eq!(reads(weapon(0.0, Some(0.25), false)), (0.25, true, "CHARGING"));
+        assert_eq!(reads(weapon(0.0, Some(1.0), false)), (1.0, false, "RELEASE"));
+        assert_eq!(weapon(0.0, Some(0.5), true).word(), "NO ENERGY");
+        // Charged, its bar and its name blink green and yellow; refused, red and unlit; steady with
+        // flashes reduced.
+        let seen = |w: &Weapon, steady| (0..20).map(|i| w.colours(10.0 + f64::from(i) * 0.05, 10.0, steady)).fold(Vec::new(), |mut all, c| {
+            if !all.contains(&c) { all.push(c); }
+            all
+        });
+        assert_eq!(seen(&weapon(0.0, Some(1.0), false), false).len(), 2);
+        assert_eq!(seen(&weapon(0.0, Some(1.0), false), true), [[GREEN; 2]]);
+        assert_eq!(seen(&weapon(0.0, None, true), false).len(), 2);
+        assert_eq!(seen(&weapon(0.0, None, true), true), [[RED; 2]]);
+        assert_eq!(weapon(0.0, None, true).colours(12.0, 10.0, false), [RED; 2], "the moment past");
+        assert_eq!(seen(&weapon(0.0, Some(0.5), false), false), [[AMBER, PHOSPHOR]]);
+        // It refuses no more for as long as it blinks.
+        assert_eq!([9.9, 10.0, 10.99, 11.0].map(|now| refusing(now, 10.0)), [false, true, true, false]);
     }
 
     #[test]

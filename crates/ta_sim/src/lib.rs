@@ -46,6 +46,6 @@ pub use ta_data::STRATEGIC_CLASS;
 pub use ta_data::AdjacencyAffect;
 pub use sim::enhance::Fit as EnhancementFit;
 pub use sim::{Command, Feature, Sim, SimStats};
-pub use unit::{AltFire, AltTrigger, DIRECT_CONTROL_TICKS, DirectInput, InputLayout, PULL_TICKS, with_input_layout};
+pub use unit::{AltFire, AltTrigger, CHARGE_TICKS, COOLDOWN_TICKS, DIRECT_CONTROL_TICKS, DirectInput, InputLayout, PULL_TICKS, with_input_layout};
 pub use unit::{Adjacency, Boost, BuildHold, Drift, GameRules, Order, Player, PlayerSetup, PlayerStats, SelfJob, SelfWork, Sharing, StatSample, Strafe, Target, Unit, UnitId, WeaponState, piece_world_heading, piece_world_position, piece_world_turn};
 pub use vision::{Seen, Vision};

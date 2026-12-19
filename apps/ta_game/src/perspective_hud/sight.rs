@@ -14,12 +14,12 @@ use glam::{Mat4, Quat, Vec3};
 use ta_sim::{Fx, Seen, Target};
 use ta_ui::i18n::{t, td};
 
-use super::data::{Readouts, metres};
+use super::data::{Readouts, Weapon, metres};
 use super::kit::{Pen, clock};
 use super::{PHOSPHOR, PHOSPHOR_DIM, View};
 use crate::game::Game;
 use crate::palette::health_color;
-use crate::perspective::{Marked, Perspective, WeaponState};
+use crate::perspective::{Marked, Perspective};
 use crate::theme::{AMBER, AMBER_BRIGHT, AMBER_DIM, GREEN, RED};
 
 /// The window the crew looks out through, as the glass has it this frame: what is written over
@@ -124,33 +124,34 @@ fn start(slot: Slot) -> f32 {
     (slot.middle - slot.sweep * 0.5).to_radians()
 }
 
-/// How a weapon's arc looks: lit (ready), filling (loading: amber) or starved (the D-gun without
+/// How a weapon's arc looks: lit (ready), filling (loading or charging: amber) or starved (the D-gun without
 /// the energy for a shot: red); a flash as it fires, a pulse as it comes ready.
-fn state_colour(w: &WeaponState, starved: bool) -> Color32 {
-    if starved {
-        RED
-    } else if w.ready {
-        PHOSPHOR
-    } else {
-        AMBER
+fn state_colour(w: &Weapon, p: &Perspective, now: f64) -> Color32 {
+    match w.colours(now, p.hud.refused, p.reduced_flashes)[0] {
+        GREEN => PHOSPHOR,
+        colour => colour,
     }
 }
 
 /// The weapons' readiness on arcs round the reticle's middle `c`, `r` units out: one arc a weapon
 /// (a lone weapon's on both lower arcs), filling as it reloads, lit when it is ready, flashing as
-/// it fires. `numbered`: each arc has its weapon's number beside it (a mech's weapon groups).
+/// it fires. `numbered`: each arc has its weapon's number beside it (a mech's weapon groups). Inside
+/// them, the charge of a Commander's D-gun while its trigger is held ([`charge`]).
 pub(super) fn readiness(pen: &Pen, c: Pos2, r: f32, p: &Perspective, rd: &Readouts, now: f64, numbered: bool) {
+    if let Some(share) = rd.charge {
+        charge(pen, c, r - 8.0, share, rd.weapons.iter().any(|w| w.state.manual && w.starved));
+    }
     let layout = slots(rd.weapons.len());
     let numbered = numbered || rd.weapons.len() > 1;
     for (i, (w, arcs)) in rd.weapons.iter().zip(&layout).enumerate() {
         let starved = w.starved;
-        let col = state_colour(w, starved);
+        let col = state_colour(w, p, now);
         let fired = (now - w.latest(&p.hud.last_shot)) as f32;
         let came = (now - w.latest(&p.hud.ready_since)) as f32;
         // (A pulse as it comes ready, a flash as it fires: not with flashes reduced.)
         let pulse = if w.ready && (0.0..0.35).contains(&came) { 1.0 - came / 0.35 } else { 0.0 };
         let flash = if !p.reduced_flashes && (0.0..0.15).contains(&fired) { 1.0 - fired / 0.15 } else { 0.0 };
-        let frac = if w.ready || starved { 1.0 } else { (1.0 - w.left).clamp(0.0, 1.0) };
+        let frac = if starved { 1.0 } else { w.filled() };
         let width = 3.2 + 1.6 * pulse;
         for &slot in arcs {
             let a0 = start(slot);
@@ -202,6 +203,16 @@ pub(super) fn elevation(pen: &Pen, c: Pos2, x: f32, rd: &Readouts) {
     let tip = at(2.5, lob.share);
     pen.fill(vec![tip, tip + vec2(-pen.s(9.0), -pen.s(5.0)), tip + vec2(-pen.s(9.0), pen.s(5.0))], colour);
     pen.text(tip - vec2(pen.s(13.0), 0.0), Align2::RIGHT_CENTER, format!("{}°", lob.degrees.round() as i32), 13.0, colour);
+}
+
+/// A charge under way: a ring round the reticle's middle `c`, `r` units out, closing clockwise from
+/// the top, amber; whole, and broader, in the colour of what is ready: let go, it fires. Red without
+/// the energy for the shot (`starved`).
+fn charge(pen: &Pen, c: Pos2, r: f32, share: f32, starved: bool) {
+    let full = share >= 1.0;
+    let colour = if starved { RED } else if full { PHOSPHOR } else { AMBER_BRIGHT };
+    pen.circle(c, r, 1.2, PHOSPHOR_DIM.gamma_multiply(0.55));
+    pen.arc(c, r, 0.0, std::f32::consts::TAU * share.clamp(0.0, 1.0), if full { 4.4 } else { 3.0 }, colour);
 }
 
 // ---- The target and the other units in view -----------------------------------------------------

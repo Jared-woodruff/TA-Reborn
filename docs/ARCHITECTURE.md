@@ -3631,8 +3631,12 @@ where the units go (`hud/domain.rs`, below).
   A fires, the battle holding the pull until a gun comes on (`DirectControl::pull`, 0.6 s). The
   right button (B) is a second trigger (`DirectInput::alt`, `Sim::trigger_slots`): each
   weapon is on one of the two, the second having the manual-fire one, else the second of two, else
-  of more the one unlike the first that loads slowest, firing at once and on while it is held
-  (`DirectControl::alt_pull` holds a click as `pull` does). The
+  of more the one unlike the first that loads slowest; a Commander's D-gun
+  instead charges while it is held, a second (`DirectControl::charge`, a ring round the sight's
+  middle), and fires as it is let go, or, let go sooner or lost with the window, does not
+  (`AltTrigger::Released` is the player's letting go, `Off` anything else: the window losing the
+  keys makes the view forget the trigger, `Perspective::window_left`), and cools down for three
+  seconds after it (`COOLDOWN_TICKS`; ordered, it loads in its own time). The
   guns fire at what lies on the eye's line, told by its height over the unit (`DirectInput::eye`),
   not on a line as steep from a gun below it, and a shell is lobbed at the ground there. The
   DRIVING setting's TANK CONTROLS drive along the hull and turn it by hand (`DirectInput::turn`). The key takes the first selected unit, else the
