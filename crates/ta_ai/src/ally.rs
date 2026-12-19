@@ -1,7 +1,8 @@
 //! Playing with allies: hearing their signals (attack here, defend here, I need metal or
 //! energy) and answering them, in deeds (`run_army` defends the spot, waves go for it,
 //! resources are shared) and in a word for the game to put in its own language
-//! ([`Answer`]); leaving allies the metal by their bases.
+//! ([`Answer`], `ta_ai_api`'s: a mod's computer player gives the same); leaving allies the metal
+//! by their bases.
 
 use super::*;
 
@@ -14,23 +15,6 @@ pub(crate) struct Request {
     pub answered: bool,
 }
 
-/// How an ally's signal was answered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// Units are on their way to defend the spot `to` asked about.
-    Defending { to: u8 },
-    /// Nothing to send to defend it (no army at hand, or not enough to hold it).
-    CannotDefend { to: u8 },
-    /// Our army cannot get there (across water, up a cliff).
-    CannotReach { to: u8 },
-    /// Our next attack goes where `to` asked; and now it does.
-    WillAttack { to: u8 },
-    Attacking { to: u8 },
-    /// Sent `to` so much metal and energy.
-    Sent { to: u8, metal: i32, energy: i32 },
-    /// Nothing of what `to` needs to spare.
-    NothingToSpare { to: u8 },
-}
 
 /// The worth of a wave we call our allies to, and of raiders we call them against.
 const CALL_ATTACK_WORTH: i64 = 1500;

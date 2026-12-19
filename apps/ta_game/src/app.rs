@@ -8157,9 +8157,11 @@ fn battle_card(ui: &mut egui::Ui, game: &Game) {
 /// battle lets them talk.
 fn meet_the_enemy(game: &mut Game, settings: &ta_config::Config, remember: bool) {
     game.player_name = settings.gameplay.player_name.clone();
+    game.enemy_transmissions = settings.gameplay.ai_chatter;
     let setup = &game.setup;
-    // (A mod's computer player too: the voices are the game's, whoever thinks for them.)
-    let computers: Vec<u8> = setup.players.iter().enumerate().filter(|(_, s)| s.controller.is_computer()).map(|(i, _)| i as u8).collect();
+    // (A mod's computer player too, the voices being the game's whoever thinks for them; but not
+    // one with lines of its own, which speaks for itself: `Game::speaks_for_itself`.)
+    let computers: Vec<u8> = setup.players.iter().enumerate().filter(|(i, s)| s.controller.is_computer() && !game.speaks_for_itself(*i as u8)).map(|(i, _)| i as u8).collect();
     game.chatter = match setup.local_player {
         Some(me) if setup.mission.is_none() => {
             // (Captures: `TA_RIVALS=won|lost` makes every persona a rival the player beat last
@@ -10236,6 +10238,7 @@ impl State {
             if let Some(chatter) = self.game.chatter.as_mut() {
                 chatter.set_muted(!talk);
             }
+            self.game.enemy_transmissions = talk;
             if !talk {
                 self.hud.hush_transmissions();
             }

@@ -688,11 +688,9 @@ fn i18n_mod(folder: &Path, all: bool) -> Result<()> {
     let own = layer(&module);
     let texts = ta_data::lang::data_texts(&mounted.vfs);
     // (Its manifest's words: its name and description, and its computer players' names,
-    // descriptions, options and choices, as the seats show them; not those of no letters, as a
-    // choice "8".)
-    let computers = module.manifest.computer_players.iter().flat_map(|p| {
-        [p.name.as_str(), p.description.as_str()].into_iter().chain(p.options.iter().flat_map(|o| [o.name.as_str(), o.description.as_str()].into_iter().chain(o.choices.iter().map(|c| c.name.as_str()))))
-    });
+    // descriptions, options and choices, as the seats show them, and their lines; not those of no
+    // letters, as a choice "8".)
+    let computers = module.manifest.computer_players.iter().flat_map(|p| p.words());
     let manifest: Vec<String> = [module.manifest.name.as_str(), module.manifest.description.as_str()]
         .into_iter()
         .chain(computers)

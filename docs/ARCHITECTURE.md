@@ -2349,7 +2349,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `ta-reborn:computer-player@1.0.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
   once; `turn`, on its turns), `queries` (every question `ta_ai_api::Queries` asks, under the same
   names), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
-  `read`: the battle's files under `ai/`), `log` and `debug` (`draw`: marks for its maker), and
+  `read`: the battle's files under `ai/`), `log`, `debug` (`draw`: marks for its maker) and `voice` (`answer-ally`, `say`: what it says in the battle's chat), and
   exports `init(setup)` (its player and
   options; it may refuse, with a reason) and `think() -> list<command>`. The contract's types are `ta_ai_api`'s, field for field;
   one file of conversions (`sdk/ta-reborn-ai/src/convert.rs`) serves both sides (the kit compiles
@@ -2487,6 +2487,22 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   alone, and in a multiplayer battle for those whose armies the interface shows the player
   (`Game::debugged`, `may_inspect`). A battle played with the switch counts for no career
   (`profile_progress::ordinary_run`).
+* A module's voice (`voice.answer-ally`, `voice.say`; `ta_ai_api::voice`: `Answer`, moved there
+  from `ta_ai`, `Line`, `Audience`, `Blank`): the host keeps what it says until the game takes it
+  (`ModuleAi::take_answers`, `take_lines`; `Computer::take_answers` adds the stand-in's), at most
+  `SAID_A_CALL` (4) things a call and `SAID_A_MINUTE` (12) a minute of battle, counted in ticks
+  (`ta_ai_host::voice`), the rest counted (`not_heard`), a line's key and blanks' names held to
+  `voice::is_key`; a unit type or a player the battle has not stops it (`Trouble::NoSuch`). The
+  game hears them in `Game::hear_answers` as it hears its own computer players' answers: who hears
+  a line is `mod_ai::hears` (said to one ally, its allies or everyone; enemies' lines to everyone
+  as the ENEMY TRANSMISSIONS setting says, `Game::enemy_transmissions`), its words the voice's
+  (`mod_ai::Voice`, from the manifest's `[computer_player.lines]`; with the switch, the manifest
+  of the mod the module is in) through `td`, its blanks filled (`mod_ai::fill`, cut at
+  `ComputerPlayer::LINE_MAX`). A replay, a catch-up and a fast-forward hear none of it
+  (`forget_what_was_said`). `follows_signals` decides whether the game greets allies and hints
+  for it (`Game::follows_signals`), and lines of its own keep TA Reborn's enemy personas from
+  speaking for it (`Game::speaks_for_itself`, `meet_the_enemy`). Nothing said crosses the network
+  or changes the battle.
 * Tests: `cargo test -p ta_ai_host` (they build the kit for `wasm32-unknown-unknown` into
   `target/ai-modules`, skipped where the target is not installed unless
   `TA_AI_MODULES_REQUIRED=1`, as CI sets it); `cargo test --release -p ta_ai_host --test parity

@@ -72,7 +72,7 @@ use ta_ai_api::rng::Rng;
 use ta_ai_api::world::{Occupant, World};
 use ta_ai_api::{Command, Fx, FxVec3, Locomotion, Order, Seen, SignalKind, Battle, Target, Unit, UnitId};
 
-pub use ally::Answer;
+pub use ta_ai_api::Answer;
 pub use duty::{Duty, DutyEvent, DutyOfficer, DutyStatus, IdleReason, MAX_SAVED_BYTES};
 
 /// Answers `SkirmishAi::unit_reaches` keeps before starting afresh.

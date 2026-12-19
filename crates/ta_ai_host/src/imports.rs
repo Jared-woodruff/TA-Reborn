@@ -17,7 +17,7 @@ use ta_ai::native::{SimQueries, Window};
 use ta_ai_api::{self as api, Fx, FxVec3, Queries, UnitId};
 use ta_sim::Sim;
 
-use crate::bindings::ta_reborn::computer_player::{allowances, battle, debug, files, log as wlog, queries, types as wit};
+use crate::bindings::ta_reborn::computer_player::{allowances, battle, debug, files, log as wlog, queries, types as wit, voice};
 use crate::convert::{to_api, to_wit};
 use crate::files::{AiFiles, Unread, under_ai};
 use crate::stack::MAX_INSTANCES;
@@ -87,6 +87,10 @@ pub struct Host {
     reading: crate::files::Reading,
     /// The marks of the last think (or the start), for `TA_AI_DEBUG=1`.
     marks: Vec<api::Mark>,
+    /// What it said, until the game takes it; and the lines of the call under way its voice
+    /// cannot say (a key or a blank's name of other characters, or too long; too many blanks).
+    voice: crate::voice::Voice,
+    unfit: usize,
     work: i64,
     /// The call's allowances, as it began: fuel, and the game's work.
     allowance: (u64, i64),
@@ -101,7 +105,7 @@ pub struct Host {
 
 impl Host {
     pub(crate) fn new(player: u8, files: std::sync::Arc<AiFiles>) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), voice: Default::default(), unfit: 0, work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
@@ -113,11 +117,18 @@ impl Host {
         self.allowance = (fuel, work);
         self.trouble = None;
         self.marks.clear();
+        self.voice.begin();
+        self.unfit = 0;
     }
 
     /// The marks of the last think (or the start).
     pub(crate) fn marks(&self) -> &[api::Mark] {
         &self.marks
+    }
+
+    /// What it said.
+    pub(crate) fn voice(&mut self) -> &mut crate::voice::Voice {
+        &mut self.voice
     }
 
     /// The call's allowances and what is left of them (`fuel_left`, the store's), charged as a
@@ -150,6 +161,12 @@ impl Host {
         }
         if self.log_dropped > 0 {
             log::info!(target: "ta_ai_module", "player {}: ({} more lines)", self.player, self.log_dropped);
+        }
+        if self.voice.not_heard_now() > 0 {
+            log::info!(target: "ta_ai_module", "player {}: {} things it said were past the voice's allowance ({} a think, {} a minute): nobody heard them", self.player, self.voice.not_heard_now(), api::voice::SAID_A_CALL, api::voice::SAID_A_MINUTE);
+        }
+        if self.unfit > 0 {
+            log::info!(target: "ta_ai_module", "player {}: {} lines it said its voice cannot say (keys of 1 to {} letters, digits, hyphens and underscores, up to {} blanks, their names of 1 to {}): nobody heard them", self.player, self.unfit, api::voice::KEY_MAX, api::voice::BLANKS_MAX, api::voice::BLANK_NAME_MAX);
         }
         self.log_bytes = 0;
         self.log_dropped = 0;
@@ -203,6 +220,11 @@ impl Host {
     fn feature_def(&mut self, id: u32) -> wasmtime::Result<usize> {
         let n = self.sim().data.features.len();
         if (id as usize) < n { Ok(id as usize) } else { Err(self.stop(Trouble::NoSuch(format!("feature definition {id} (the battle has {n})")))) }
+    }
+
+    fn player(&mut self, player: u8) -> wasmtime::Result<u8> {
+        let n = self.sim().players.len();
+        if (player as usize) < n { Ok(player) } else { Err(self.stop(Trouble::NoSuch(format!("player {player} (the battle has {n})")))) }
     }
 
     fn weapon_slot(&mut self, slot: u32) -> wasmtime::Result<usize> {
@@ -381,6 +403,41 @@ impl debug::Host for Host {
         self.charge(CALL + marks.len() as u64 + words.div_ceil(16) as u64)?;
         let room = api::MARKS_MAX.saturating_sub(self.marks.len());
         self.marks.extend(marks.into_iter().take(room).map(|m| to_api::mark(m).kept()));
+        Ok(())
+    }
+}
+
+impl voice::Host for Host {
+    fn answer_ally(&mut self, to: u8, answer: wit::Answer) -> wasmtime::Result<()> {
+        self.charge(CALL)?;
+        self.player(to)?;
+        let tick = self.sim().tick;
+        self.voice.answer(tick, to_api::answer(to, answer));
+        Ok(())
+    }
+
+    fn say(&mut self, to: wit::Audience, line: String, blanks: Vec<(String, wit::Blank)>) -> wasmtime::Result<()> {
+        let words = line.len() + blanks.iter().map(|(name, _)| name.len()).sum::<usize>();
+        self.charge(CALL + words.div_ceil(16) as u64)?;
+        if let wit::Audience::Ally(p) = to {
+            self.player(p)?;
+        }
+        for (_, blank) in &blanks {
+            match *blank {
+                wit::Blank::UnitType(t) => drop(self.unit_type(t)?),
+                wit::Blank::Player(p) => drop(self.player(p)?),
+                wit::Blank::Number(_) => {}
+            }
+        }
+        let fits = api::voice::is_key(&line, api::voice::KEY_MAX)
+            && blanks.len() <= api::voice::BLANKS_MAX
+            && blanks.iter().all(|(name, _)| api::voice::is_key(name, api::voice::BLANK_NAME_MAX));
+        if !fits {
+            self.unfit += 1;
+            return Ok(());
+        }
+        let tick = self.sim().tick;
+        self.voice.say(tick, to_api::line(to, line, blanks));
         Ok(())
     }
 }

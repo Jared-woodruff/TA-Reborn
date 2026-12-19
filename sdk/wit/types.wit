@@ -496,6 +496,47 @@ interface types {
         colour: u32,
     }
 
+    /// An answer to an ally's signal (the contract's `voice`), as the game's own computer players
+    /// give them: the game words it.
+    variant answer {
+        /// Units are on their way to defend the spot the ally signalled.
+        defending,
+        /// Nothing to send to defend it.
+        cannot-defend,
+        /// Its army cannot get there (across water, up a cliff).
+        cannot-reach,
+        /// Its next attack goes where the ally signalled.
+        will-attack,
+        /// It attacks there now.
+        attacking,
+        /// Metal and energy sent to the ally, whole units (the answer says so; a share command
+        /// sends them).
+        sent(tuple<s32, s32>),
+        /// Nothing of what the ally needs to spare.
+        nothing-to-spare,
+    }
+
+    /// Whom a line is said to (the contract's `voice`).
+    variant audience {
+        /// One ally (said to anyone else, nobody hears it).
+        ally(u8),
+        /// Its allies.
+        allies,
+        /// Everyone in the battle (a player who turned the ENEMY TRANSMISSIONS setting off hears no
+        /// enemy's).
+        everyone,
+    }
+
+    /// What fills a blank of a line (`{name}` in its words).
+    variant blank {
+        /// A whole number.
+        number(s64),
+        /// A unit type, by its name as the player's language has it.
+        unit-type(unit-type-id),
+        /// A player, as the interface names them ("You", their name, "AI (Hard)").
+        player(u8),
+    }
+
     // A turn: what changes in a battle.
 
     /// A unit's figures with the enhancements it has installed.

@@ -1,5 +1,6 @@
 //! The starter kit (`sdk/starter`: the game's own computer player, built as a module) plays as
-//! the game's own does: the same commands at every think, the same battle tick for tick. On a
+//! the game's own does: the same commands at every think, the same answers to its allies' signals,
+//! the same battle tick for tick. On a
 //! made-up battle (no install needed: what CI runs), and on the installed game's maps
 //! (`--ignored`), which also measure the heaviest thinks, the yardstick of the modules' allowances
 //! (`TA_PARITY_MAPS=a,b` those battles; `TA_AI_PULLEY=1` the modules interpreted).
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use ta_ai::{Difficulty, Persona, SkirmishAi};
 use ta_ai_host::{AiFiles, Backend, Engine, Failure, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK, stack};
-use ta_sim::{Sim, SimEvent};
+use ta_sim::{Command, Fx, FxVec3, SignalKind, Sim, SimEvent};
 
 /// The made-up battle's checksum after ten minutes of the starter kit against itself. The game's
 /// own computer players and the simulation decide it: a change to either changes it (the test
@@ -31,10 +32,11 @@ impl Player {
 /// What a battle played both ways came to.
 #[derive(Debug, Default)]
 struct Played {
-    /// Thinks compared (every computer player's turns), the commands they gave, and the
-    /// checksums compared.
+    /// Thinks compared (every computer player's turns), the commands they gave, the answers to
+    /// their allies' signals, and the checksums compared.
     thinks: u64,
     commands: u64,
+    answers: u64,
     checksums: u64,
     /// The time the game's own computer players took to think, all told, and the modules.
     native: Duration,
@@ -56,11 +58,12 @@ impl Played {
     fn report(&self, label: &str) -> String {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0 / self.thinks.max(1) as f64;
         format!(
-            "{label}: {} thinks, {} commands and {} checksums the same; {} units finished, {} destroyed; \
+            "{label}: {} thinks, {} commands, {} answers and {} checksums the same; {} units finished, {} destroyed; \
              heaviest think {} fuel (tick {}, P{}), {} work (tick {}, P{}); heaviest start {} fuel, {} work; \
              a think {:.3} ms by the game's own, {:.3} ms by the module ({:.1}x)",
             self.thinks,
             self.commands,
+            self.answers,
             self.checksums,
             self.finished,
             self.destroyed,
@@ -80,9 +83,10 @@ impl Played {
 }
 
 /// Plays `ticks` of `sim` twice side by side: with the game's own computer players, and with the
-/// starter module in their places. Every think's commands are compared, and every 30th tick's
-/// checksum.
-fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[Player], ticks: u64) -> Played {
+/// starter module in their places (players 0 on, one each of `players`), the `signals` of the other
+/// players given at their ticks. Every think's commands and answers are compared, and every 30th
+/// tick's checksum.
+fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[Player], signals: &[(u64, Command)], ticks: u64) -> Played {
     let mut ours = sim.clone();
     let mut theirs = sim.clone();
     let mut played = Played::default();
@@ -103,8 +107,8 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
     // as it starts, as the module does.)
     for _ in 0..ticks {
         let tick = ours.tick;
-        let mut a = Vec::new();
-        let mut b = Vec::new();
+        let mut a: Vec<Command> = signals.iter().filter(|(t, _)| *t == tick).map(|(_, c)| c.clone()).collect();
+        let mut b = a.clone();
         for p in 0..players.len() {
             let t = Instant::now();
             let native = natives[p].think(&ours);
@@ -137,6 +141,9 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
             played.commands += native.len() as u64;
             a.extend(native);
             b.extend(module);
+            let answers = natives[p].take_answers();
+            assert_eq!(answers, modules[p].take_answers(), "{label}: P{p} at tick {tick} answered otherwise as a module");
+            played.answers += answers.len() as u64;
         }
         ours.step(&a);
         theirs.step(&b);
@@ -164,7 +171,7 @@ fn the_starter_plays_as_the_games_own_on_a_made_up_battle() {
         let starter = modules.get("starter");
         let sim = common::synthetic(2, 21);
         let players = [Player(Difficulty::Hard, Persona::Rush), Player(Difficulty::Normal, Persona::Balanced)];
-        let played = both_ways("made-up battle", &sim, Engine::shared(), &starter, &players, 10 * 60 * 30);
+        let played = both_ways("made-up battle", &sim, Engine::shared(), &starter, &players, &[], 10 * 60 * 30);
         println!("{}", played.report("made-up battle"));
         assert!(played.finished >= 40 && played.destroyed >= 5, "a battle fought: {played:?}");
         assert_eq!(
@@ -172,6 +179,39 @@ fn the_starter_plays_as_the_games_own_on_a_made_up_battle() {
             "the made-up battle ends otherwise than it did ({:#018x}): the simulation or the game's own computer players have changed; if so, that is its new checksum",
             played.checksum
         );
+    });
+}
+
+/// The starter kit answers its allies' signals as the game's own does (the contract's `voice`): two
+/// computer players, each with an ally who signals it (for metal and energy, to attack, to defend),
+/// the same answers at the same thinks, and the battle the same.
+#[test]
+fn the_starter_answers_its_allies_as_the_games_own() {
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let starter = modules.get("starter");
+        // (Players 0 and 2 against 1 and 3: the computer players 0 and 1, their allies idle but for
+        // their signals.)
+        let mut sim = common::synthetic(4, 9);
+        sim.set_team(2, 0);
+        sim.set_team(3, 1);
+        let start = |p: usize| sim.players[p].start;
+        let at = |p: usize, dx: i64| FxVec3::new(start(p).x + Fx::from_int(dx), Fx::ZERO, start(p).z);
+        let signal = |tick: u64, player: u8, kind: SignalKind, at: FxVec3| (tick, Command::Signal { player, kind, at });
+        let signals = [
+            signal(300, 2, SignalKind::NeedMetal, at(2, 0)),
+            signal(900, 3, SignalKind::NeedEnergy, at(3, 0)),
+            signal(1500, 2, SignalKind::Look, at(1, 0)),
+            signal(2400, 2, SignalKind::Attack, at(1, 0)),
+            signal(2700, 3, SignalKind::Attack, at(0, 0)),
+            signal(4200, 2, SignalKind::Defend, at(2, 64)),
+            signal(5400, 3, SignalKind::Defend, at(3, -64)),
+            signal(6600, 2, SignalKind::NeedEnergy, at(2, 0)),
+        ];
+        let players = [Player(Difficulty::Hard, Persona::Balanced), Player(Difficulty::Normal, Persona::Rush)];
+        let played = both_ways("allies' signals", &sim, Engine::shared(), &starter, &players, &signals, 8 * 60 * 30);
+        println!("{}", played.report("allies' signals"));
+        assert!(played.answers >= 5, "its allies answered: {played:?}");
     });
 }
 
@@ -205,7 +245,7 @@ fn installed_battles(battles: &[(&str, u64, u64, &[Player])]) {
                 let setup = ta_ai::soak::Setup { map: map.clone(), minutes, players: players.len(), seed, ..Default::default() };
                 let battle = ta_ai::soak::Battle::new(&vfs, setup, &mut |_| {}).unwrap_or_else(|e| panic!("{map}: {e}"));
                 let label = format!("{map} ({} players, {minutes} min)", players.len());
-                let played = both_ways(&label, battle.sim(), Engine::shared(), &starter, &players, minutes * 60 * 30);
+                let played = both_ways(&label, battle.sim(), Engine::shared(), &starter, &players, &[], minutes * 60 * 30);
                 println!("{}", played.report(&label));
             }
         }

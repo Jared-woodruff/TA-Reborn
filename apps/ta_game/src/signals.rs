@@ -102,17 +102,11 @@ pub fn answer_text(answer: ta_ai::Answer) -> String {
         A::CannotReach { .. } => t("My units cannot get there.").to_string(),
         A::WillAttack { .. } => t("Understood: my next attack goes there.").to_string(),
         A::Attacking { .. } => t("Attacking there now!").to_string(),
+        // (A mod's computer player may send both at once, or say it sent nothing.)
+        A::Sent { metal, energy, .. } if metal > 0 && energy > 0 => tf("Sending you {metal} metal and {energy} energy.", &[("metal", &metal), ("energy", &energy)]),
         A::Sent { metal, .. } if metal > 0 => tf("Sending you {n} metal.", &[("n", &metal)]),
-        A::Sent { energy, .. } => tf("Sending you {n} energy.", &[("n", &energy)]),
-        A::NothingToSpare { .. } => t("I have nothing to spare right now.").to_string(),
-    }
-}
-
-/// Who an answer is for.
-pub fn answer_to(answer: ta_ai::Answer) -> u8 {
-    use ta_ai::Answer as A;
-    match answer {
-        A::Defending { to } | A::CannotDefend { to } | A::CannotReach { to } | A::WillAttack { to } | A::Attacking { to } | A::Sent { to, .. } | A::NothingToSpare { to } => to,
+        A::Sent { energy, .. } if energy > 0 => tf("Sending you {n} energy.", &[("n", &energy)]),
+        A::Sent { .. } | A::NothingToSpare { .. } => t("I have nothing to spare right now.").to_string(),
     }
 }
 

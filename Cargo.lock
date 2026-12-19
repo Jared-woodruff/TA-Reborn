@@ -4395,6 +4395,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "skrifa",
+ "ta_ai_api",
  "ta_formats",
  "ta_vfs",
  "toml",

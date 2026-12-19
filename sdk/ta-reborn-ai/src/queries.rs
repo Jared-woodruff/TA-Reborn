@@ -3,7 +3,8 @@
 use crate::bindings::ta_reborn::computer_player::queries as host;
 use crate::convert::{to_api, to_wit};
 use ta_ai_api::{
-    ADJACENCY_AFFECTS, Allowance, CategorySet, EnhancementFit, FileError, Fx, FxVec3, Mark, MoveSpec, Occupant, PlacementError, Queries, Region, Seen, SelfJob, Target, UnitFlows, UnitId,
+    ADJACENCY_AFFECTS, Allowance, Answer, Blank, CategorySet, EnhancementFit, FileError, Fx, FxVec3, Line, Mark, MoveSpec, Occupant, PlacementError, Queries, Region, Seen, SelfJob, Target,
+    UnitFlows, UnitId,
 };
 
 /// The game, answering a module's computer player's questions as its side may know.
@@ -210,5 +211,14 @@ impl Queries for HostQueries {
 
     fn mark(&self, mark: Mark) {
         crate::mark(mark);
+    }
+
+    fn answer(&self, answer: Answer) {
+        crate::answer(answer);
+    }
+
+    fn say(&self, line: Line) {
+        let blanks: Vec<(&str, Blank)> = line.blanks.iter().map(|(name, blank)| (name.as_str(), *blank)).collect();
+        crate::say(line.to, &line.key, &blanks);
     }
 }

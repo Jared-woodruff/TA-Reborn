@@ -165,12 +165,21 @@ pub struct Measures {
     pub memory_allowed: u64,
     /// When it stopped (the tick) and why: the game's own played on in its place.
     pub stopped: Option<(u64, String)>,
+    /// What it said (the contract's `voice`): its answers to its allies' signals; its lines, how
+    /// many times each, by key; lines by keys its mod's manifest does not give it (nobody hears
+    /// them); and the things said past its voice's allowance (nobody heard them either).
+    pub answers: u64,
+    pub lines: std::collections::BTreeMap<String, u64>,
+    pub unknown_lines: std::collections::BTreeMap<String, u64>,
+    pub not_heard: u64,
 }
 
-/// A mod's computer player in its sandbox, as the game runs it, measured as it plays.
+/// A mod's computer player in its sandbox, as the game runs it, measured as it plays; the keys of
+/// its lines.
 struct Sandboxed {
     computer: ta_ai_host::Computer,
     measures: Rc<RefCell<Measures>>,
+    lines: BTreeSet<String>,
 }
 
 impl ta_ai::soak::Thinker for Sandboxed {
@@ -201,6 +210,18 @@ impl ta_ai::soak::Thinker for Sandboxed {
                 }
             }
         }
+        if let Computer::Module { ai, .. } = &mut self.computer {
+            let (answers, lines, not_heard) = (ai.take_answers(), ai.take_lines(), ai.not_heard());
+            let mut m = self.measures.borrow_mut();
+            m.answers += answers.len() as u64;
+            m.not_heard = not_heard;
+            for line in lines {
+                let kept = if self.lines.contains(&line.key) { &mut m.lines } else { &mut m.unknown_lines };
+                *kept.entry(line.key).or_default() += 1;
+            }
+        }
+        // (What the game's own says standing in for it: set aside.)
+        self.computer.take_answers();
         commands
     }
 }
@@ -419,6 +440,9 @@ fn computer_problems(computers: &[Measures], twice: Option<&Twice>) -> Vec<Strin
         if let Some((tick, why)) = &m.stopped {
             problems.push(format!("P{}'s computer player {} stopped at {}: it {why} (the game's own played on in its place)", m.player, m.computer, clock(*tick)));
         }
+        if !m.unknown_lines.is_empty() {
+            problems.push(format!("P{}'s computer player {} said lines its mod.toml does not give it, which nobody hears: {}", m.player, m.computer, by_key(&m.unknown_lines)));
+        }
     }
     match twice {
         Some(Twice { same: false, parted_by: Some(tick) }) => problems.push(format!(
@@ -493,7 +517,7 @@ fn seat(battle: &mut Battle, seats: &[(usize, &Found)], files: &std::sync::Arc<t
             memory_allowed: ta_ai_host::MAX_MEMORY as u64,
             ..Measures::default()
         }));
-        battle.play_with(p, &found.label(), Box::new(Sandboxed { computer, measures: m.clone() }));
+        battle.play_with(p, &found.label(), Box::new(Sandboxed { computer, measures: m.clone(), lines: found.player.lines.keys().cloned().collect() }));
         measures.push(m);
     }
     Ok(())
@@ -753,10 +777,31 @@ fn computer(m: &Measures) -> String {
             let _ = writeln!(s, "    Over half an allowance: a bigger battle (more units, a larger map, a longer one) may take it past, and stop it.");
         }
     }
+    if m.answers > 0 || !m.lines.is_empty() || m.not_heard > 0 {
+        let mut said = Vec::new();
+        if m.answers > 0 {
+            said.push(format!("{} answers to its allies' signals", thousands(m.answers as i64)));
+        }
+        if !m.lines.is_empty() {
+            said.push(format!("its lines {}", by_key(&m.lines)));
+        }
+        if m.not_heard > 0 {
+            said.push(format!("{} things past its voice's allowance, which nobody heard", thousands(m.not_heard as i64)));
+        }
+        let _ = writeln!(s, "    Said {}.", said.join("; "));
+    }
+    if !m.unknown_lines.is_empty() {
+        let _ = writeln!(s, "    Said lines its mod.toml does not give it, which nobody hears: {}.", by_key(&m.unknown_lines));
+    }
     if let Some((tick, why)) = &m.stopped {
         let _ = writeln!(s, "    Stopped at {}: it {why}. The game's own computer player played on in its place.", clock(*tick));
     }
     s
+}
+
+/// Lines by key, with how many times each was said: "ready (1), wave (12)".
+fn by_key(lines: &std::collections::BTreeMap<String, u64>) -> String {
+    lines.iter().map(|(key, n)| format!("{key} ({})", thousands(*n as i64))).collect::<Vec<_>>().join(", ")
 }
 
 /// When a logged line came first.
@@ -1032,13 +1077,25 @@ mod tests {
             player: 0, computer: "ta42ai/ta42".into(), name: "TA42".into(), options: vec![("difficulty".into(), "hard".into())],
             thinks: 1440, think_seconds: 2.88, longest_think: 0.0352, fuel: 1440 * 100_000_000, most_fuel: 600_000_000, fuel_allowed: ta_ai_host::THINK_FUEL,
             most_work: 1_000_000, work_allowed: ta_ai_host::THINK_WORK, most_memory: 48 << 20, memory_allowed: ta_ai_host::MAX_MEMORY as u64, stopped: None,
+            answers: 3, lines: [("ready".to_string(), 1), ("wave".to_string(), 1200)].into(), unknown_lines: Default::default(), not_heard: 4,
         };
         let same = Twice { same: true, parted_by: None };
         assert!(computer_problems(std::slice::from_ref(&m), Some(&same)).is_empty());
         let text = computer(&m);
-        for part in ["P0 ta42ai/ta42 (TA42, difficulty=hard):", "1,440 thinks, 2.0 ms each on average and 35.2 ms at most", "at most 60% of its fuel (600,000,000 of 1,000,000,000) and 2% of the game's work; 48 MiB of memory at most (of 512)", "Over half an allowance"] {
+        for part in [
+            "P0 ta42ai/ta42 (TA42, difficulty=hard):",
+            "1,440 thinks, 2.0 ms each on average and 35.2 ms at most",
+            "at most 60% of its fuel (600,000,000 of 1,000,000,000) and 2% of the game's work; 48 MiB of memory at most (of 512)",
+            "Over half an allowance",
+            "Said 3 answers to its allies' signals; its lines ready (1), wave (1,200); 4 things past its voice's allowance, which nobody heard.",
+        ] {
             assert!(text.contains(part), "{part:?} in:\n{text}");
         }
+        // (A line its mod.toml does not give it is a problem: a key mistyped.)
+        m.unknown_lines.insert("wvae".into(), 2);
+        let problems = computer_problems(std::slice::from_ref(&m), Some(&same));
+        assert!(problems.len() == 1 && problems[0].ends_with("which nobody hears: wvae (2)"), "{problems:?}");
+        m.unknown_lines.clear();
         m.stopped = Some((9360, "thought for too long".into()));
         let parted = Twice { same: false, parted_by: Some(3600) };
         let problems = computer_problems(std::slice::from_ref(&m), Some(&parted));

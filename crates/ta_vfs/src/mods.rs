@@ -111,6 +111,16 @@ pub struct ComputerPlayer {
     /// What a player chooses for it, each given to the module as it starts (in this order).
     #[serde(rename = "option", skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ComputerOption>,
+    /// Whether it acts on the signals its allies give (Alt+drag on the map: attack, defend, metal,
+    /// energy) as TA Reborn's own computer players do: the game greets its allies for it then,
+    /// and tells them how to signal it, as it does for its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_signals: bool,
+    /// Its lines (`[computer_player.lines]`): each one's words in English by its key, which its
+    /// module says them by (the contract's `voice`); the mod's `lang/` translate them, and
+    /// `{name}` is a blank the module fills.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lines: BTreeMap<String, String>,
 }
 
 /// Something a player chooses for a mod's computer player (`[[computer_player.option]]`): its
@@ -145,6 +155,8 @@ impl ComputerPlayer {
     pub const CHOICES_MAX: usize = 32;
     /// The largest module a computer player may have, in bytes.
     pub const MODULE_MAX: u64 = 64 << 20;
+    /// The most of a line the chat shows, in characters (its blanks filled): the rest is cut.
+    pub const LINE_MAX: usize = 200;
 
     /// Whether `id` may name a computer player, an option or a choice: not empty, short, of
     /// letters, digits, `-` and `_` (they travel in battles' setups and saved games).
@@ -167,6 +179,20 @@ impl ComputerPlayer {
     /// The module's path in the mod's content (`ai/<name>.wasm`, in lower case), when it is one.
     pub fn module_path(&self) -> Option<String> {
         module_place(&self.module)
+    }
+
+    /// The words the game shows of it, each once, in English (the mod's `lang/` translate them):
+    /// its name and description, its options' and their choices', and its lines'; not those of no
+    /// letters, as a choice "8".
+    pub fn words(&self) -> Vec<&str> {
+        let options = self.options.iter().flat_map(|o| [o.name.as_str(), o.description.as_str()].into_iter().chain(o.choices.iter().map(|c| c.name.as_str())));
+        let mut words: Vec<&str> = Vec::new();
+        for w in [self.name.as_str(), self.description.as_str()].into_iter().chain(options).chain(self.lines.values().map(String::as_str)).map(str::trim) {
+            if w.chars().any(char::is_alphabetic) && !words.contains(&w) {
+                words.push(w);
+            }
+        }
+        words
     }
 
     /// The choices a seat starts with: each option's default (its first choice when the default

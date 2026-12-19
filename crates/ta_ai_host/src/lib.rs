@@ -20,6 +20,9 @@
 pub mod files;
 pub mod imports;
 pub mod stack;
+mod voice;
+
+pub use voice::PENDING_MAX;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -218,6 +221,7 @@ fn link(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
     contract::queries::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::files::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::debug::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::voice::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::log::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     linker.instance("ta-reborn:computer-player/allowances@1.0.0")?.func_wrap("left", |mut store: wasmtime::StoreContextMut<'_, Host>, (): ()| {
         let fuel_left = store.get_fuel()?;
@@ -327,6 +331,21 @@ impl ModuleAi {
     /// [`ta_ai_api::MARKS_MAX`]: the contract's `debug`, shown with `TA_AI_DEBUG=1`.
     pub fn marks(&self) -> &[ta_ai_api::Mark] {
         self.store.data().marks()
+    }
+
+    /// Its answers to its allies' signals since the game last asked (the contract's `voice`).
+    pub fn take_answers(&mut self) -> Vec<ta_ai_api::Answer> {
+        self.store.data_mut().voice().take_answers()
+    }
+
+    /// Its lines since the game last asked, for the game to find among its mod's and word.
+    pub fn take_lines(&mut self) -> Vec<ta_ai_api::Line> {
+        self.store.data_mut().voice().take_lines()
+    }
+
+    /// How many things it said past the voice's allowance, all told: nobody heard them.
+    pub fn not_heard(&mut self) -> u64 {
+        self.store.data_mut().voice().not_heard()
     }
 
     /// A think's commands, checked and made the simulation's.
@@ -478,10 +497,26 @@ impl Computer {
         }
     }
 
-    /// What it told its allies since the game last asked (a module's computer player tells them
-    /// nothing but its signals, which are commands).
+    /// What it answered its allies' signals since the game last asked: the game's own computer
+    /// player's answers, a module's (the contract's `voice`), and those of the game's own standing
+    /// in for it once it stopped.
     pub fn take_answers(&mut self) -> Vec<ta_ai::Answer> {
-        self.built_in().map(|ai| ai.take_answers()).unwrap_or_default()
+        match self {
+            Computer::BuiltIn(ai) => ai.take_answers(),
+            Computer::Module { ai, stand_in } => {
+                let mut answers = ai.take_answers();
+                answers.extend(stand_in.as_mut().map(SkirmishAi::take_answers).unwrap_or_default());
+                answers
+            }
+        }
+    }
+
+    /// A module's lines since the game last asked (the game's own computer players have none).
+    pub fn take_lines(&mut self) -> Vec<ta_ai_api::Line> {
+        match self {
+            Computer::Module { ai, .. } => ai.take_lines(),
+            Computer::BuiltIn(_) => Vec::new(),
+        }
     }
 
     /// The module playing, or that stopped (with the game's own standing in).

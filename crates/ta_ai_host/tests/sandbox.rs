@@ -271,6 +271,56 @@ fn a_modules_marks_are_kept_for_its_maker() {
     });
 }
 
+/// What a module says is held to its voice's allowance: four things a call (its start's too) and
+/// twelve a minute of battle, counted in ticks, the same on every computer; the rest are not
+/// heard, and counted. A line its voice cannot say is not heard; one naming a unit type or a player
+/// the battle has not, or an answer to such a player, stops it. Charged alike on every engine.
+#[test]
+fn a_modules_voice_is_held_to_its_allowance() {
+    use ta_ai_api::{Answer, Audience, Blank, Line};
+    common::with_stack(|| {
+        let mut charged = Vec::new();
+        for backend in [Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "voice"), ("said", "6"), ("bad", "key")]) else { return };
+            let mut ai = ai.unwrap();
+            assert_eq!(ai.take_answers(), [Answer::Defending { to: 1 }], "its start's answer");
+            let start = Line { to: Audience::Everyone, key: "start".into(), blanks: vec![("n".into(), Blank::Number(-7)), ("unit".into(), Blank::UnitType(0)), ("who".into(), Blank::Player(1))] };
+            assert_eq!(ai.take_lines(), [start], "its start's line");
+            assert!(ai.take_lines().is_empty() && ai.take_answers().is_empty(), "taken once");
+            let mut heard = Vec::new();
+            let mut costs = Vec::new();
+            while sim.tick < 1800 + 60 {
+                let before = ai.thinks();
+                let commands = ai.think(&sim).unwrap();
+                if ai.thinks() > before {
+                    heard.push((sim.tick, ai.take_lines().into_iter().map(|l| l.key).collect::<Vec<_>>()));
+                    costs.push((ai.work_left(), ai.fuel_left()));
+                }
+                sim.step(&commands);
+            }
+            // (Its start said two things at tick 0: the minute's room is ten more, four a think.)
+            let counts: Vec<usize> = heard.iter().map(|(_, keys)| keys.len()).collect();
+            assert_eq!(&counts[..4], [4, 4, 2, 0], "{backend:?}: {heard:?}");
+            assert_eq!(heard[0].1, ["t1_0", "t1_1", "t1_2", "t1_3"], "the first four, its line it cannot say not among them");
+            assert_eq!(heard[2].1, ["t3_0", "t3_1"]);
+            let in_the_minute: usize = heard.iter().filter(|(tick, _)| *tick < 1800).map(|(_, keys)| keys.len()).sum();
+            assert_eq!(in_the_minute, 10, "{heard:?}");
+            // (A minute after its first things, those have left the minute: four a think again.)
+            let again = heard.iter().find(|(tick, _)| *tick >= 1800).expect("a think a minute on");
+            assert_eq!(again.1.len(), 4, "{heard:?}");
+            let all: usize = heard.iter().map(|(_, keys)| keys.len()).sum();
+            assert_eq!(ai.not_heard(), (heard.len() * 6 - all) as u64, "the rest, counted");
+            charged.push(costs);
+        }
+        assert_eq!(charged[0], charged[1], "charged alike on every engine");
+        for (bad, what) in [("unit", "unit type 1000000"), ("player", "player 200"), ("ally", "player 200")] {
+            let Some((mut sim, ai)) = misbehaving_with(Backend::Cranelift, &[("mode", "voice"), ("bad", bad)]) else { return };
+            let (failure, _) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
+            assert!(matches!(&failure, Failure::NoSuch(named) if named.starts_with(what)), "{bad}: {failure:?}");
+        }
+    });
+}
+
 /// A search as far as a think's allowance lets it look takes no more of the game's time than the
 /// allowance counts (the cells it may look at, ring by ring: not a square for every ring).
 #[test]

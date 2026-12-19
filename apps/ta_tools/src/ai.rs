@@ -259,11 +259,19 @@ name = "Wave"
 description = "How many armed units gather before they attack."
 choices = ["4", "8", "16"]
 default = "8"
+
+# What it says in the battle's chat, by the key its module says each by (`say`), in English: the
+# mod's lang/ translate them, and {name} is a blank the module fills.
+[computer_player.lines]
+ready = "Ready. Signal me to attack somewhere (Alt+drag on the map) and my next wave goes there."
+wave = "Sending a wave of {count} at the enemy."
 "#,
         ),
         Start::Starter => (
             "TA Reborn's own computer player, made a mod's own.",
-            r#"
+            r#"# It acts on its allies' signals as TA Reborn's own do: the game greets its allies for it.
+follows_signals = true
+
 [[computer_player.option]]
 id = "difficulty"
 name = "Difficulty"
@@ -541,6 +549,13 @@ mod tests {
             assert_eq!((player.id.as_str(), player.module_path().as_deref()), ("my-ai", Some("ai/my_ai.wasm")));
             assert!(player.complete());
             assert_eq!(player.options.len(), if start == Start::Starter { 2 } else { 1 });
+            // (The starter follows its allies' signals, as TA Reborn's own; the example speaks for
+            // itself, by the keys its module says its lines by.)
+            assert_eq!(player.follows_signals, start == Start::Starter);
+            let keys: Vec<&str> = player.lines.keys().map(String::as_str).collect();
+            assert_eq!(keys, if start == Start::Example { vec!["ready", "wave"] } else { vec![] });
+            let source = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+            assert!(keys.iter().all(|k| source.contains(&format!("\"{k}\""))), "the module says each of its lines");
             assert!(dir.join("src/lib.rs").is_file() && dir.join("kit/wit/computer-player.wit").is_file() && dir.join("Cargo.lock").is_file());
             assert_eq!(dir.join("kit/ta_ai/src/lib.rs").is_file(), start == Start::Starter);
             assert!(new(&dir, start, None, None).is_err(), "a folder already made");

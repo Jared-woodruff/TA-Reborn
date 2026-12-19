@@ -212,3 +212,105 @@ pub fn start(assets: &Assets, m: &ModComputer, player: u8, files: &Arc<AiFiles>,
         Some(f) => (computer, Err(f)),
     }
 }
+
+/// A mod's computer player's voice, as its manifest gives it: its lines, each one's words in
+/// English by its key (the mod's `lang/` translate them), and whether it follows its allies'
+/// signals (the game greets its allies for it then, and tells them how to signal it, as it does for
+/// its own). The game's own computer players have none: they follow signals, and their words are
+/// the game's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Voice {
+    pub lines: std::collections::BTreeMap<String, String>,
+    pub follows_signals: bool,
+}
+
+impl Voice {
+    pub fn of(player: &ComputerPlayer) -> Voice {
+        Voice { lines: player.lines.clone(), follows_signals: player.follows_signals }
+    }
+}
+
+/// The voice of the mod's computer player `m`, when the mods in play have it.
+pub fn voice(assets: &Assets, m: &ModComputer) -> Option<Voice> {
+    m.find(assets.mods.mods()).map(|(_, own)| Voice::of(own))
+}
+
+/// Whether this computer's player hears what player `from`'s computer player said to `to`: `me` the
+/// local player (none for someone watching, who hears whatever reaches anyone), `allied` whether
+/// two players are allies, `enemies_heard` whether enemies are heard speaking to everyone (the
+/// ENEMY TRANSMISSIONS setting). Said to one ally, only that ally hears it (and someone watching);
+/// said to a player who is no ally, nobody.
+pub fn hears(to: ta_ai_api::Audience, from: u8, me: Option<u8>, allied: impl Fn(u8, u8) -> bool, enemies_heard: bool) -> bool {
+    use ta_ai_api::Audience;
+    match (to, me) {
+        (Audience::Ally(p), None) => p != from && allied(p, from),
+        (Audience::Ally(p), Some(me)) => p == me && me != from && allied(me, from),
+        (Audience::Allies, None) | (Audience::Everyone, None) => true,
+        (Audience::Allies, Some(me)) => me != from && allied(me, from),
+        (Audience::Everyone, Some(me)) => me != from && (allied(me, from) || enemies_heard),
+    }
+}
+
+/// A line's words with their blanks (`{name}`) filled by `blanks`' words; a blank not given, or
+/// braces that make none, left as written; at most [`ComputerPlayer::LINE_MAX`] characters, the
+/// rest cut.
+pub fn fill(words: &str, blanks: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut rest = words;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let given = after.find('}').map(|j| &after[..j]).filter(|name| ta_ai_api::voice::is_key(name, ta_ai_api::voice::BLANK_NAME_MAX)).and_then(|name| blanks.iter().find(|(n, _)| n == name));
+        match given {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &after[name.len() + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out.trim();
+    match out.char_indices().nth(ComputerPlayer::LINE_MAX) {
+        Some((at, _)) => format!("{}…", out[..at].trim_end()),
+        None => out.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use ta_ai_api::Audience;
+
+    #[test]
+    fn a_line_is_heard_by_whom_it_is_said_to() {
+        // (Players 0 and 1 allies, 2 their enemy; 1 speaks.)
+        let allied = |a: u8, b: u8| a == b || (a < 2 && b < 2);
+        let heard = |to: Audience, me: Option<u8>, enemies: bool| hears(to, 1, me, allied, enemies);
+        assert!(heard(Audience::Ally(0), Some(0), false) && heard(Audience::Ally(0), None, false));
+        assert!(!heard(Audience::Ally(0), Some(2), true), "said to another");
+        assert!(!heard(Audience::Ally(2), Some(2), true) && !heard(Audience::Ally(2), None, true), "said to an enemy: nobody");
+        assert!(!heard(Audience::Ally(1), None, true), "said to itself: nobody");
+        assert!(heard(Audience::Allies, Some(0), false) && heard(Audience::Allies, None, false) && !heard(Audience::Allies, Some(2), true));
+        assert!(heard(Audience::Everyone, Some(0), false), "an ally, whatever the setting");
+        assert!(heard(Audience::Everyone, Some(2), true) && !heard(Audience::Everyone, Some(2), false), "an enemy, as the setting says");
+        assert!(heard(Audience::Everyone, None, false));
+        assert!(!hears(Audience::Everyone, 0, Some(0), allied, true), "the player's own computer player is the player");
+    }
+
+    #[test]
+    fn a_lines_blanks_are_filled_and_it_is_cut_to_what_the_chat_shows() {
+        let blanks = [("n".to_string(), "12".to_string()), ("who".to_string(), "{n} Zed".to_string())];
+        assert_eq!(fill(" Wave {n}, {who}: {n}! ", &blanks), "Wave 12, {n} Zed: 12!");
+        assert_eq!(fill("{missing} {n {n}} {} {a b}", &blanks), "{missing} {n 12} {} {a b}");
+        assert_eq!(fill("{", &blanks), "{");
+        let long = "é".repeat(ComputerPlayer::LINE_MAX + 5);
+        let cut = fill(&long, &[]);
+        assert_eq!(cut.chars().count(), ComputerPlayer::LINE_MAX + 1);
+        assert!(cut.ends_with("é…"));
+        assert_eq!(fill(&"é".repeat(ComputerPlayer::LINE_MAX), &[]).chars().count(), ComputerPlayer::LINE_MAX);
+    }
+}

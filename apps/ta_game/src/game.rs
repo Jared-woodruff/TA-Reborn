@@ -461,6 +461,14 @@ pub struct Game {
     ai_unstarted: Vec<(u8, ta_ai_host::Failure)>,
     /// The players whose mod's computer player the players were told stopped (or never started).
     ai_told: Vec<u8>,
+    /// The voices of the computer players made as mods, by player (`mod_ai::Voice`: their lines,
+    /// whether they follow their allies' signals); the game's own have none.
+    computer_voices: std::collections::BTreeMap<u8, crate::mod_ai::Voice>,
+    /// Lines said that the speaker's voice has not, each logged once (the player, the key).
+    unknown_lines: std::collections::BTreeSet<(u8, String)>,
+    /// Whether enemies are heard speaking to everyone (the ENEMY TRANSMISSIONS setting): a mod's
+    /// computer player's lines.
+    pub enemy_transmissions: bool,
     pub map: TntMap,
     pub setup: GameSetup,
     pub local_player: u8,
@@ -995,8 +1003,10 @@ impl Game {
         // (A scenario's enemies nobody plays have no computer player: their units follow
         // their orders.)
         let modules = computers::ModuleSwitch::from_env();
+        let switch_voice = modules.as_ref().and_then(computers::ModuleSwitch::voice);
         let ai_files = crate::mod_ai::ai_files(&assets.vfs);
         let mut ai_unstarted = Vec::new();
+        let mut computer_voices = std::collections::BTreeMap::new();
         let ais = setup
             .players
             .iter()
@@ -1007,6 +1017,9 @@ impl Game {
                 // machine, and again when the game is loaded.)
                 Controller::Ai(d, persona, _) => {
                     let mut ai = computers::ModuleSwitch::computer(modules.as_ref(), i as u8, &sim, &ai_files, *d, *persona);
+                    if let Some(voice) = switch_voice.as_ref().filter(|_| modules.as_ref().is_some_and(|s| s.plays(i as u8))) {
+                        computer_voices.insert(i as u8, voice.clone());
+                    }
                     // (A Conquest battle's enemies hear of our aircraft a little before they come.)
                     if let Some((_, tick)) = aircraft_warning.filter(|&(me, _)| sim.is_enemy(i as u8, me))
                         && let Some(ai) = ai.built_in()
@@ -1019,6 +1032,9 @@ impl Game {
                 // the players told.)
                 Controller::ModAi(m) => {
                     let (ai, started) = crate::mod_ai::start(assets, m, i as u8, &ai_files, &sim);
+                    if let Some(voice) = crate::mod_ai::voice(assets, m) {
+                        computer_voices.insert(i as u8, voice);
+                    }
                     if let Err(failure) = started {
                         ai_unstarted.push((i as u8, failure));
                     }
@@ -1046,6 +1062,9 @@ impl Game {
             ais,
             ai_unstarted,
             ai_told: Vec::new(),
+            computer_voices,
+            unknown_lines: Default::default(),
+            enemy_transmissions: true,
             map,
             setup: setup.clone(),
             local_player: setup.local_player.unwrap_or(0),
@@ -1218,6 +1237,9 @@ impl Game {
             }
             self.tally.after_tick(&self.sim, &self.ais);
         }
+        // (What was said meanwhile, nobody heard; nor need the allies' greeting come so late.)
+        self.forget_what_was_said();
+        self.allies_greeted |= self.sim.tick >= 90;
         self.scene.after_tick(&self.sim);
         self.scene.after_tick(&self.sim);
     }
@@ -3587,7 +3609,20 @@ impl Game {
         self.allies().into_iter().filter(|&a| self.is_computer(a)).collect()
     }
 
-    /// Three seconds in, our computer allies say hello, and how to call on them.
+    /// Whether a computer player follows its allies' signals: the game's own do, one made as a mod
+    /// when its manifest says it does.
+    fn follows_signals(&self, player: u8) -> bool {
+        self.computer_voices.get(&player).is_none_or(|v| v.follows_signals)
+    }
+
+    /// Whether a computer player speaks for itself: one made as a mod with lines of its own (the
+    /// game's own enemy personas then say nothing for it).
+    pub fn speaks_for_itself(&self, player: u8) -> bool {
+        self.computer_voices.get(&player).is_some_and(|v| !v.lines.is_empty())
+    }
+
+    /// Three seconds in, our computer allies that follow signals say hello, and how to call on
+    /// them.
     fn greet_allies(&mut self) {
         if self.allies_greeted || self.sim.tick < 90 {
             return;
@@ -3596,7 +3631,8 @@ impl Game {
         if self.spectator || self.playback.is_some() {
             return;
         }
-        for (i, a) in self.computer_allies().into_iter().enumerate() {
+        let following: Vec<u8> = self.computer_allies().into_iter().filter(|&a| self.follows_signals(a)).collect();
+        for (i, a) in following.into_iter().enumerate() {
             let line = if i == 0 { ta_ui::i18n::t("Ready, Commander. Alt+drag on the map to signal me: attack, defend, metal or energy.") } else { ta_ui::i18n::t("Ready. I'll follow your signals.") };
             let from = ta_ui::i18n::tf("{name} (allies)", &[("name", &self.player_label(a))]);
             self.post_chat(crate::chat::ChatLine::said(from, line.to_string(), Some(a)));
@@ -3610,33 +3646,83 @@ impl Game {
         if self.ally_hint_at.is_some_and(|t| now < t + 60.0) {
             return;
         }
-        let Some(&a) = self.computer_allies().first() else { return };
+        let Some(a) = self.computer_allies().into_iter().find(|&a| self.follows_signals(a)) else { return };
         self.ally_hint_at = Some(now);
         let from = ta_ui::i18n::tf("{name} (allies)", &[("name", &self.player_label(a))]);
         self.post_chat(crate::chat::ChatLine::said(from, ta_ui::i18n::t("Signal me with Alt+drag on the map: I act on attack, defend, metal and energy.").to_string(), Some(a)));
     }
 
-    /// What our computer allies answered: a chat line from each, to the one who asked (all of
-    /// them, to someone watching).
+    /// What the computer players said: our computer allies' answers, each to the one who asked
+    /// (all of them, to someone watching), and the lines of those made as mods, to whom they said
+    /// them (`mod_ai::hears`).
     fn hear_answers(&mut self) {
         self.greet_allies();
         if self.playback.is_some() {
-            for ai in &mut self.ais {
-                ai.take_answers();
-            }
+            self.forget_what_was_said();
             return;
         }
+        let mut answers = Vec::new();
         let mut lines = Vec::new();
         for ai in &mut self.ais {
-            for answer in ai.take_answers() {
-                if self.spectator || crate::signals::answer_to(answer) == self.local_player {
-                    lines.push((ai.player(), crate::signals::answer_text(answer)));
-                }
+            let player = ai.player();
+            answers.extend(ai.take_answers().into_iter().map(|a| (player, a)));
+            lines.extend(ai.take_lines().into_iter().map(|l| (player, l)));
+        }
+        let me = (!self.spectator).then_some(self.local_player);
+        for (player, answer) in answers {
+            let to = ta_ai_api::Audience::Ally(answer.to());
+            if crate::mod_ai::hears(to, player, me, |a, b| self.sim.allied(a, b), true) {
+                let from = ta_ui::i18n::tf("{name} (allies)", &[("name", &self.player_label(player))]);
+                self.post_chat(crate::chat::ChatLine::said(from, crate::signals::answer_text(answer), Some(player)));
             }
         }
-        for (player, text) in lines {
-            let from = ta_ui::i18n::tf("{name} (allies)", &[("name", &self.player_label(player))]);
-            self.post_chat(crate::chat::ChatLine::said(from, text, Some(player)));
+        for (player, line) in lines {
+            if let Some(said) = self.line_heard(player, &line) {
+                self.post_chat(said);
+            }
+        }
+    }
+
+    /// What the computer players said, set aside unheard (a replay, a battle fast-forwarded).
+    fn forget_what_was_said(&mut self) {
+        for ai in &mut self.ais {
+            ai.take_answers();
+            ai.take_lines();
+        }
+    }
+
+    /// Player `player`'s computer player's line, as this computer's player hears it: its words
+    /// from its voice in the player's language, its blanks filled, from its name (to its allies:
+    /// "(allies)" after it); none when the player does not hear it, or its voice has no such line.
+    fn line_heard(&mut self, player: u8, line: &ta_ai_api::Line) -> Option<crate::chat::ChatLine> {
+        let me = (!self.spectator).then_some(self.local_player);
+        if !crate::mod_ai::hears(line.to, player, me, |a, b| self.sim.allied(a, b), self.enemy_transmissions) {
+            return None;
+        }
+        let Some(words) = self.computer_voices.get(&player).and_then(|v| v.lines.get(&line.key)) else {
+            if self.unknown_lines.insert((player, line.key.clone())) {
+                log::info!(target: "ta_ai_module", "player {player}: it said {:?}, a line its mod's mod.toml does not give it: nobody heard it", line.key);
+            }
+            return None;
+        };
+        let words = ta_ui::i18n::td(words.trim()).to_string();
+        let blanks: Vec<(String, String)> = line.blanks.iter().map(|(name, blank)| (name.clone(), self.blank_words(*blank))).collect();
+        let text = crate::mod_ai::fill(&words, &blanks);
+        if text.is_empty() {
+            return None;
+        }
+        let name = self.player_label(player);
+        let from = if line.to == ta_ai_api::Audience::Everyone { name } else { ta_ui::i18n::tf("{name} (allies)", &[("name", &name)]) };
+        Some(crate::chat::ChatLine::said(from, text, Some(player)))
+    }
+
+    /// What fills a line's blank: a number, a unit type's name, a player's, as the player knows them.
+    fn blank_words(&self, blank: ta_ai_api::Blank) -> String {
+        match blank {
+            ta_ai_api::Blank::Number(n) => n.to_string(),
+            ta_ai_api::Blank::UnitType(t) if t < self.sim.types.types.len() => crate::chat::unit_label(&self.sim, t),
+            ta_ai_api::Blank::Player(p) if (p as usize) < self.sim.players.len() => self.player_label(p),
+            _ => String::new(),
         }
     }
 

@@ -25,7 +25,7 @@ const TOP_KEYS: &[&str] = &[
     "replaces", "tags", "media", "links", "theme", "computer_player",
 ];
 /// The keys of a `[[computer_player]]`.
-const COMPUTER_KEYS: &[&str] = &["id", "name", "description", "module", "option"];
+const COMPUTER_KEYS: &[&str] = &["id", "name", "description", "module", "follows_signals", "option", "lines"];
 /// The keys of a computer player's `[[computer_player.option]]`.
 const OPTION_KEYS: &[&str] = &["id", "name", "description", "choices", "default"];
 /// The keys of an option's choice written as a table.
@@ -250,6 +250,40 @@ fn text(value: &Value, path: &[Part], notes: &mut Notes) -> String {
     }
 }
 
+/// A boolean's value; anything else is left out (false).
+fn flag(value: &Value, path: &[Part], notes: &mut Notes) -> bool {
+    match value {
+        Value::Boolean(yes) => *yes,
+        other => {
+            notes.add(path, wrong(ValueKind::Boolean, other));
+            false
+        }
+    }
+}
+
+/// A computer player's lines (`[computer_player.lines]`): each one's words by its key. A key of
+/// the computer player's own written there is told as that, and read as no line: TOML puts every
+/// key below the `[computer_player.lines]` line among the lines.
+fn lines(value: &Value, path: &[Part], notes: &mut Notes) -> BTreeMap<String, String> {
+    let mut lines = BTreeMap::new();
+    let Value::Table(table) = value else {
+        notes.add(path, wrong(ValueKind::Table, value));
+        return lines;
+    };
+    for (key, value) in table {
+        let path = key_at(path, key);
+        if Home::Computer.knows(key) {
+            notes.add(&path, ManifestNoteKind::Misplaced { belongs: Home::Computer.path().to_string() });
+            continue;
+        }
+        let words = text(value, &path, notes);
+        if !words.is_empty() {
+            lines.insert(key.clone(), words);
+        }
+    }
+    lines
+}
+
 /// A list of strings: one string is a list of one; an item of a list that is no string is left
 /// out, as anything else is.
 fn texts(value: &Value, path: &[Part], notes: &mut Notes) -> Vec<String> {
@@ -460,6 +494,8 @@ fn computer_player(table: &toml::Table, path: &[Part], notes: &mut Notes) -> Com
             "name" => player.name = text(value, &path, notes),
             "description" => player.description = text(value, &path, notes),
             "module" => player.module = text(value, &path, notes),
+            "follows_signals" => player.follows_signals = flag(value, &path, notes),
+            "lines" => player.lines = lines(value, &path, notes),
             "option" => player.options = tables(value, &path, notes).into_iter().map(|(path, table)| computer_option(table, &path, notes)).collect(),
             // (A key of the top level written below `[[computer_player]]` is read as the computer
             // player's: TOML's usual slip.)
@@ -1121,7 +1157,7 @@ mod tests {
         assert!(written.contains("tags = [\"units\", \"naval\"]"), "{written}");
     }
 
-    const COMPUTERS: &str = "id = \"m\"\nname = \"M\"\n\n[[computer_player]]\nid = \"ta42\"\nname = \"TA42\"\ndescription = \"Zones and threat.\"\nmodule = \"ai/TA42.wasm\"\n\n[[computer_player.option]]\nid = \"difficulty\"\nname = \"Difficulty\"\nchoices = [\"easy\", { id = \"normal\", name = \"Normal\" }, { id = \"hard\" }]\ndefault = \"normal\"\n\n[[computer_player.option]]\nid = \"style\"\nchoices = [\"rush\", \"turtle\"]\n\n[[computer_player]]\nid = \"simple\"\nmodule = \"ai/simple.wasm\"\n";
+    const COMPUTERS: &str = "id = \"m\"\nname = \"M\"\n\n[[computer_player]]\nid = \"ta42\"\nname = \"TA42\"\ndescription = \"Zones and threat.\"\nmodule = \"ai/TA42.wasm\"\nfollows_signals = true\n\n[[computer_player.option]]\nid = \"difficulty\"\nname = \"Difficulty\"\nchoices = [\"easy\", { id = \"normal\", name = \"Normal\" }, { id = \"hard\" }]\ndefault = \"normal\"\n\n[[computer_player.option]]\nid = \"style\"\nchoices = [\"rush\", \"turtle\"]\n\n[computer_player.lines]\ngreeting = \"Ready, {who}.\"\nwave = \"Wave {n} on its way.\"\n\n[[computer_player]]\nid = \"simple\"\nmodule = \"ai/simple.wasm\"\n";
 
     /// A mod's computer players are read with their options and choices (a choice a string, or a
     /// table of its id and name; a name not given is the id).
@@ -1141,6 +1177,11 @@ mod tests {
         assert_eq!(ta42.defaults(), [("difficulty".to_string(), "normal".to_string()), ("style".to_string(), "rush".to_string())]);
         assert_eq!((simple.name.as_str(), simple.options.len()), ("simple", 0));
         assert!(ta42.complete() && simple.complete());
+        // Its lines, by their keys, and whether it follows its allies' signals (not unless it says).
+        assert_eq!(ta42.lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), [("greeting", "Ready, {who}."), ("wave", "Wave {n} on its way.")]);
+        assert!(ta42.follows_signals && !simple.follows_signals && simple.lines.is_empty());
+        // Its words, each once: names, descriptions, choices, lines (a choice of no letters left out).
+        assert_eq!(ta42.words(), ["TA42", "Zones and threat.", "Difficulty", "easy", "Normal", "hard", "style", "rush", "turtle", "Ready, {who}.", "Wave {n} on its way."]);
         // Choices made whole: a choice that is none of the option's, or an option not given,
         // takes the default; an option it does not have is left out.
         let chosen = [("style".to_string(), "turtle".to_string()), ("difficulty".to_string(), "insane".to_string()), ("speed".to_string(), "fast".to_string())];
@@ -1195,6 +1236,17 @@ mod tests {
         assert_eq!(closest_key("computer_player[0].modle"), Some("module"));
         assert_eq!(closest_key("computer_player[1].option[0].choice"), Some("choices"));
         assert_eq!(closest_key("computer_player[0].option[2].choices[0].nmae"), Some("name"));
+        // Its lines: one of another kind; a key of the computer player's written below them (read
+        // as no line); `follows_signals` of another kind.
+        let text = "id = \"m\"\nname = \"M\"\n[[computer_player]]\nid = \"a\"\nfollows_signals = \"yes\"\n[computer_player.lines]\nhi = \"Hello.\"\nn = 5\nmodule = \"ai/a.wasm\"\n";
+        assert_eq!(notes(text), [
+            ("computer_player[0].follows_signals".to_string(), 5, ManifestNoteKind::WrongKind { expected: ValueKind::Boolean, found: ValueKind::String }),
+            ("computer_player[0].lines.n".to_string(), 8, ManifestNoteKind::WrongKind { expected: ValueKind::String, found: ValueKind::Integer }),
+            ("computer_player[0].lines.module".to_string(), 9, misplaced("computer_player")),
+        ]);
+        let player = read(text).computer_players.remove(0);
+        assert_eq!((player.lines.len(), player.follows_signals, player.module.as_str()), (1, false, ""));
+        assert_eq!(closest_key("computer_player[0].follows_signal"), Some("follows_signals"));
         // One table for the list: read as a list of one.
         let text = "id = \"m\"\nname = \"M\"\n[computer_player]\nid = \"a\"\nmodule = \"ai/a.wasm\"\n";
         assert_eq!(notes(text), [("computer_player".to_string(), 3, ManifestNoteKind::OneTableForList)]);
