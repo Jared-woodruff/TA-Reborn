@@ -1564,7 +1564,8 @@ impl Sim {
         let types = self.types.clone();
         let Some(u) = self.unit(id) else { return };
         let owner = u.owner;
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.owner == owner && tu.is_complete()) else {
+        // (Not one a mission keeps in hand: Ambush!'s convoy goes its own way.)
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.owner == owner && tu.is_complete() && !self.held_by_mission(tu.id)) else {
             done(self);
             return;
         };
@@ -2031,6 +2032,16 @@ impl Sim {
         if !valid {
             return;
         }
+        // (Not to the units a mission keeps in hand: Ambush!'s convoy.)
+        let kept;
+        let c = match self.without_held(c) {
+            None => return,
+            Some(std::borrow::Cow::Borrowed(c)) => c,
+            Some(std::borrow::Cow::Owned(left)) => {
+                kept = left;
+                &kept
+            }
+        };
         match c {
             Command::DirectControl { player, unit, input } => self.set_direct_control(*player, *unit, *input),
             Command::Order { player, units, order, queue } => {
@@ -4468,7 +4479,8 @@ impl Sim {
         let owner = self.unit(id).map_or(0, |u| u.owner);
         // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
         let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).transport_capacity > 0;
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && tu.owner == owner && tu.id != id && t.def.can_reclaim && !loaded(tu)) else {
+        // (Not one a mission keeps in hand: Ambush!'s convoy is not the player's to take apart.)
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && tu.owner == owner && tu.id != id && t.def.can_reclaim && !loaded(tu) && !self.held_by_mission(tu.id)) else {
             done(self);
             return;
         };

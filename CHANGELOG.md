@@ -99,6 +99,9 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Core campaign, mission 3 (Ambush!): the convoy on Thoroughfare 405 (the transports, trucks and
+  builders you start with that go their own way) is no longer yours to command. It keeps to its
+  route in your colour while you rescue as many of its transports as you can.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A

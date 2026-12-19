@@ -79,8 +79,8 @@ pub(super) fn click_on(sim: &Sim, me: u8, selection: &[UnitId], target: UnitId) 
             return Some(UnitClick::Land(planes));
         }
     }
-    // Our units are picked up (by a transport with room for one).
-    if tu.owner == me {
+    // Our units are picked up (by a transport with room for one); not one a mission keeps in hand.
+    if tu.owner == me && !sim.held_by_mission(target) {
         let carrier = selection.iter().copied().find(|&id| mine(id).is_some_and(|(u, t)| t.can_carry(tt) && (u.cargo.len() as u32) < t.transport_capacity));
         if let Some(carrier) = carrier {
             return Some(UnitClick::Load(carrier));
@@ -117,7 +117,8 @@ pub(super) fn selects(sim: &Sim, me: u8, spectator: bool, selection: &[UnitId], 
     if spectator {
         return true;
     }
-    if u.owner != me {
+    // (Not one a mission keeps in hand, of our colour as it is: Ambush!'s convoy.)
+    if u.owner != me || sim.held_by_mission(id) {
         return false;
     }
     let helpers = || selection.iter().any(|&s| s != id && sim.unit(s).is_some_and(|b| is_constructor(sim.unit_type(b))));
