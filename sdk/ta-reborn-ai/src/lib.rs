@@ -58,7 +58,7 @@ mod convert {
 
 mod queries;
 
-use bindings::ta_reborn::computer_player::{allowances as host_allowances, battle as host_battle, debug as host_debug, log as host_log, types as wit};
+use bindings::ta_reborn::computer_player::{allowances as host_allowances, battle as host_battle, debug as host_debug, log as host_log, types as wit, voice as host_voice};
 use convert::to_api::Kept;
 
 /// The options chosen for a computer player (its mod's `[[computer_player.option]]`s), by id.
@@ -199,6 +199,46 @@ pub fn mark(mark: Mark) {
             marks.push(convert::to_wit::mark(&mark.kept()));
         }
     });
+}
+
+// ---- The voice ---------------------------------------------------------------------------
+
+/// Answers an ally's signal (`answer` names the ally) as the game's own computer players do:
+/// the game words it in that ally's language ("Sending units to defend there."). Heard by that
+/// ally, and by anyone watching the battle. Also [`Battle::answer`], for code that runs in the game's
+/// own computer players too (whose answers the game takes from them itself).
+///
+/// A think (or the start) says at most [`voice::SAID_A_CALL`] things, answers and lines together,
+/// and a computer player [`voice::SAID_A_MINUTE`] in a minute of battle: the rest are not heard
+/// (the game logs how many). Each is charged as a call.
+pub fn answer(answer: Answer) {
+    let (to, answer) = convert::to_wit::answer(&answer);
+    host_voice::answer_ally(to, answer);
+}
+
+/// Says the line your mod's `mod.toml` gives `key` among the computer player's lines:
+///
+/// ```toml
+/// [[computer_player]]
+/// id = "mine"
+/// # ...
+/// [computer_player.lines]
+/// wave = "Wave {count} on its way to {target}."
+/// ```
+///
+/// to `to` ([`Audience`]: an ally, its allies or everyone), in each player's language (your mod's
+/// `lang/` translate it, as they do its other words), its blanks filled by `blanks`:
+/// `say(Audience::Allies, "wave", &[("count", Blank::Number(12)), ("target", Blank::Player(2))])`.
+/// A key the computer player has not, one that is not 1 to [`voice::KEY_MAX`] letters (a to z,
+/// either case), digits, hyphens and underscores, more than [`voice::BLANKS_MAX`] blanks, or a
+/// blank's name that is not 1 to [`voice::BLANK_NAME_MAX`] of them: not heard. A unit type or a
+/// player the battle has not stops the module, as an order naming one does. Within the voice's
+/// allowance, as [`answer`]; charged as a call, and a unit of work for every 16 bytes of the key and
+/// the blanks' names. Also [`Battle::say`], for code that runs in the game's own computer players
+/// too (no lines there).
+pub fn say(to: Audience, key: &str, blanks: &[(&str, Blank)]) {
+    let blanks: Vec<(String, wit::Blank)> = blanks.iter().map(|(name, blank)| (name.to_string(), convert::to_wit::blank(blank))).collect();
+    host_voice::say(convert::to_wit::audience(&to), key, &blanks);
 }
 
 // ---- The files ---------------------------------------------------------------------------

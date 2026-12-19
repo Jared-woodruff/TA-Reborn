@@ -135,13 +135,13 @@ impl SkirmishAi {
                 if ally_call && let Some(r) = self.requests.defend.as_mut().filter(|r| !r.answered) {
                     r.answered = true;
                     let reached = sent.len();
-                    self.answers.push(if had && reached == 0 { ally::Answer::CannotReach { to: r.from } } else { ally::Answer::CannotDefend { to: r.from } });
+                    self.answers.push(if had && reached == 0 { Answer::CannotReach { to: r.from } } else { Answer::CannotDefend { to: r.from } });
                 }
                 continue;
             }
             if ally_call && let Some(r) = self.requests.defend.as_mut().filter(|r| !r.answered) {
                 r.answered = true;
-                self.answers.push(ally::Answer::Defending { to: r.from });
+                self.answers.push(Answer::Defending { to: r.from });
             }
             let going: FxHashSet<UnitId> = sent.iter().copied().collect();
             self.attacking.retain(|id| !going.contains(id));

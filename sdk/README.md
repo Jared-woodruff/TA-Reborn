@@ -9,7 +9,7 @@ battle (docs/MODDING.md, "Computer players of a mod's own").
 
 | Folder | What | Licence |
 |---|---|---|
-| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
+| `wit/` | The contract, `ta-reborn:computer-player@1.0.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker), `voice` (what it says in the battle's chat) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
 | `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
 | `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
@@ -103,6 +103,51 @@ game once, as the think ends, charged as a call and a unit of work for every mar
 bytes of words. `ta_reborn_ai::mark` is the same; the game's own computer players draw none (code
 shared with them marks nothing there). `examples/simple` marks its home, the deposits it means to
 take, its builders' ways and its last wave's.
+
+### Its voice
+
+A computer player may speak in the battle's chat, each player hearing it in their own language.
+`battle.answer` answers an ally's signal as the game's own computer players do, the game wording
+it ("Understood: my next attack goes there."); `battle.say` says a line of its own, which its
+mod's `mod.toml` gives by a key, `{name}` a blank it fills:
+
+```toml
+[computer_player.lines]
+ready = "Ready. Signal me to attack somewhere (Alt+drag on the map) and my next wave goes there."
+wave = "Sending a wave of {count} at the enemy."
+```
+
+```rust
+use ta_reborn_ai::{Answer, Audience, Blank, SignalKind};
+
+// (Its allies' signals since its last think: `battle.signals`, oldest first.)
+for s in battle.signals.iter().filter(|s| s.tick >= self.heard_from && s.player != self.player) {
+    if s.kind == SignalKind::Attack {
+        self.called = Some((s.player, s.at));
+        battle.answer(Answer::WillAttack { to: s.player });
+    }
+}
+battle.say(Audience::Allies, "wave", &[("count", Blank::Number(12))]);
+```
+
+A line goes to one ally (`Audience::Ally(p)`), its allies or everyone (an enemy's lines to
+everyone are heard as each player's ENEMY TRANSMISSIONS setting says); its blanks take numbers,
+unit types (`Blank::UnitType`: the type's name as each player's language has it) and players
+(`Blank::Player`: "You", a name, "AI (Hard)"). The mod's `lang/` translate the lines as they do its
+other words, each translation keeping its blanks. A think (or the start) says at most 4 things,
+answers and lines together, and a computer player 12 in a minute of battle (`voice::SAID_A_CALL`,
+`SAID_A_MINUTE`): the rest are not heard, and the game logs how many. A key its manifest does not
+have is not heard either (the log and `ta-tools soak` say so); a key or a blank's name of other
+characters than letters, digits, `-` and `_`, or more than 8 blanks, likewise. Naming a unit type
+or a player the battle has not stops it, as an order naming one does. Each is charged as a call.
+
+A computer player that acts on its allies' signals as the game's own do says so in its manifest,
+`follows_signals = true`: the game then greets its allies for it at the start and tells them how
+to signal it, as it does for its own (the starter kit does; `examples/simple` follows only the
+signal to attack, and says so in its own words). One with lines of its own speaks for itself: TA
+Reborn's enemy personas say nothing for it. `ta_reborn_ai::{answer, say}` are the same as the
+battle's; the game's own computer players say nothing through them (their answers the game takes
+from them itself).
 
 ## Making, building and trying one
 

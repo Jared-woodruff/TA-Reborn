@@ -194,6 +194,30 @@ interface debug {
     draw: func(marks: list<mark>);
 }
 
+/// What the computer player says in the battle's chat: answers to its allies' signals, which the
+/// game words as its own computer players' (`answer-ally`), and lines of its own, which its mod's
+/// `mod.toml` gives (`say`), each in every player's language. Every computer of a battle runs the
+/// module, and shows what its player hears; nothing said changes the battle, and a saved game or a
+/// replay plays over none of it. A call (a think, or the start) says at most 4 things, answers and
+/// lines together, and a computer player 12 in a minute of battle: the rest are not heard (the game
+/// logs how many).
+interface voice {
+    use types.{answer, audience, blank};
+
+    /// Answers ally `to`'s signal: heard by that ally, and by anyone watching the battle. A player
+    /// the battle has not stops the module. Charged as a call.
+    answer-ally: func(to: u8, answer: answer);
+
+    /// Says the line its mod's `mod.toml` gives `line` among the computer player's lines
+    /// (`[computer_player.lines]`), to `to`, in each player's language (the mod's `lang/` translate
+    /// it), its blanks (`{name}`) filled by `blanks`. A line the computer player has not, a key
+    /// that is not 1 to 64 letters (a to z, either case), digits, hyphens and underscores, more
+    /// than 8 blanks, or a blank's name that is not 1 to 32 of them: not heard.
+    /// A unit type or a player the battle has not stops the module, as an order naming one does.
+    /// Charged as a call, and a unit for every 16 bytes of `line` and the blanks' names.
+    say: func(to: audience, line: string, blanks: list<tuple<string, blank>>);
+}
+
 /// The game's log.
 interface log {
     enum level {
@@ -219,6 +243,7 @@ world player {
     import allowances;
     import files;
     import debug;
+    import voice;
     import log;
     use types.{setup, command};
 

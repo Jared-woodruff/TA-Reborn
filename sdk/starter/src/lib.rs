@@ -31,7 +31,12 @@ impl ComputerPlayer for Starter {
     }
 
     fn think(&mut self, battle: &Battle) -> Vec<Command> {
-        self.0.think_on(battle)
+        let commands = self.0.think_on(battle);
+        // (Its answers to its allies' signals, for the game to word, as it words the game's own.)
+        for answer in self.0.take_answers() {
+            battle.answer(answer);
+        }
+        commands
     }
 }
 

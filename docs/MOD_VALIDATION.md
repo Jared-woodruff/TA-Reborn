@@ -336,9 +336,16 @@ original game's).
   `computer_player.choice_id`, `computer_player.choice_duplicate`), or an option of no choices or
   more than 32 (`computer_player.choices`): errors, as the game would not offer it, or TA
   Reborn's own would play in its place. A default that is none of its choices
-  (`computer_player.default`: the seats start on the first) is a warning; a name past 256 bytes
-  (`computer_player.long_name`: cut where setups carry it) and a module in `ai/` no computer
-  player names (`computer_player.unused_module`), notes. The modules are read from the mod's own
+  (`computer_player.default`: the seats start on the first) is a warning, and so is a line of its
+  `[computer_player.lines]` nobody would hear as meant: a key its module cannot say it by
+  (`computer_player.line_key`: letters, digits, `-` and `_`, at most 64), no words
+  (`computer_player.line_empty`), braces that make no blank (`computer_player.line_braces`: shown
+  as written) or more than 8 blanks (`computer_player.line_blanks`: the module fills 8); a name past
+  256 bytes (`computer_player.long_name`: cut where setups carry it), a line longer than the chat
+  shows (`computer_player.line_long`: 200 characters, the rest cut) and a module in `ai/` no
+  computer player names (`computer_player.unused_module`), notes. Its words (names, options,
+  choices, lines) are the mod's to translate: the translations check counts them as shown with it,
+  and holds a line's translation to its blanks (`lang.placeholders`). The modules are read from the mod's own
   files as the game's engine reads them (`wasmparser`, its features the engine's). A mod of them
   alone is not one with nothing to check, and the fingerprint covers `ai/`.
 - **Limits:** footprints (a footprint of none is an upgrade module's, which takes no ground: kept), texture frames and layers (the textures the models in `objects3d`

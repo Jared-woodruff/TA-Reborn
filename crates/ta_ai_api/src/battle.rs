@@ -11,7 +11,7 @@ use ta_fixed::{Fx, FxVec3};
 use crate::catalogue::{ADJACENCY_AFFECTS, Catalogue, GameData, MAX_WEAPONS, MapKeys, UnitType, UnitTypes, WeaponType, WeaponTypes};
 use crate::vision::Vision;
 use crate::world::World;
-use crate::{BuildJob, CategorySet, Feature, Mark, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
+use crate::{Answer, Audience, Blank, BuildJob, CategorySet, Feature, Line, Mark, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
 
 /// A unit (the simulation's `Unit`, the fields the computer players read).
 #[derive(Clone, Debug, PartialEq)]
@@ -353,6 +353,12 @@ pub trait Queries {
 
     /// A mark on the battlefield for the computer player's maker, with the think's others.
     fn mark(&self, _mark: Mark) {}
+
+    /// An answer to an ally's signal, for the game to word.
+    fn answer(&self, _answer: Answer) {}
+
+    /// A line of the computer player's own, for the game to find and word.
+    fn say(&self, _line: Line) {}
 }
 
 /// Why a file under `ai/` was not read.
@@ -498,6 +504,24 @@ impl<'a> Battle<'a> {
     /// draw none.
     pub fn mark(&self, mark: Mark) {
         self.queries.mark(mark);
+    }
+
+    /// Answers an ally's signal (`answer` names the ally), as the game's own computer players do:
+    /// the game words it in the ally's language. Heard by that ally (and by anyone watching the
+    /// battle), within the voice's allowance ([`SAID_A_CALL`](crate::voice::SAID_A_CALL) a think,
+    /// [`SAID_A_MINUTE`](crate::voice::SAID_A_MINUTE) a minute). A module's: the game's own computer
+    /// players keep theirs, which the game asks of them itself.
+    pub fn answer(&self, answer: Answer) {
+        self.queries.answer(answer);
+    }
+
+    /// Says the line its mod's `mod.toml` gives `key` among the computer player's lines
+    /// (`[computer_player.lines]`) to `to`, in each player's language (its mod's `lang/` translate
+    /// it), its blanks (`{name}`) filled by `blanks`; within the voice's allowance, as
+    /// [`Battle::answer`]. A key the computer player has not is not heard. A module's: the game's
+    /// own computer players have no lines.
+    pub fn say(&self, to: Audience, key: &str, blanks: &[(&str, Blank)]) {
+        self.queries.say(Line { to, key: key.to_string(), blanks: blanks.iter().map(|&(name, blank)| (name.to_string(), blank)).collect() });
     }
 
     pub fn is_enemy(&self, a: u8, b: u8) -> bool {

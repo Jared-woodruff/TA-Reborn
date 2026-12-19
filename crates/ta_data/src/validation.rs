@@ -3672,7 +3672,13 @@ mod tests {
         let vfs = f.vfs(&["base", "mod"]);
         let mut report = validate(&vfs, &Options { target_layer: Some("mod".into()), ..Default::default() }, |_| true);
         assert!(report.empty && report.issues.iter().any(|i| i.code == "validation.nothing"), "{}", report.to_text());
-        let manifest: ta_vfs::mods::ModManifest = toml::from_str(r#"
+        // (Its lines: a key no module says, no words, braces that make no blank, more blanks than
+        // a module fills, more words than the chat shows; and one as it should be.)
+        let lines = format!(
+            "\n[computer_player.lines]\nready = \"Ready, {{who}}.\"\n\"two words\" = \"Hi.\"\nquiet = \"  \"\nodd = \"Hello {{there\"\nmany = \"{{a}}{{b}}{{c}}{{d}}{{e}}{{f}}{{g}}{{h}}{{i}}\"\nlong = \"{}\"\n",
+            "word ".repeat(41)
+        );
+        let manifest: ta_vfs::mods::ModManifest = toml::from_str(&r#"
 id = "m"
 name = "M"
 
@@ -3685,7 +3691,7 @@ module = "ai/good.wasm"
 id = "level"
 choices = ["a", "b"]
 default = "c"
-
+LINES
 [[computer_player]]
 id = "good"
 module = "ai/core.wasm"
@@ -3697,19 +3703,30 @@ module = "ai/lost.wasm"
 [[computer_player]]
 id = "far"
 module = "units/far.wasm"
-"#).unwrap();
+"#.replace("LINES", &lines)).unwrap();
         computers::check(&mut report, &manifest, "mod", &vfs);
         let mut found: Vec<String> = report.issues.iter().filter(|i| i.code.starts_with("computer_player.")).map(|i| format!("{} {} {:?}", i.code, i.path, i.severity)).collect();
         found.sort();
         assert_eq!(found, [
             "computer_player.default mod.toml Warning",
             "computer_player.duplicate mod.toml Error",
+            "computer_player.line_blanks mod.toml Warning",
+            "computer_player.line_braces mod.toml Warning",
+            "computer_player.line_empty mod.toml Warning",
+            "computer_player.line_key mod.toml Warning",
+            "computer_player.line_long mod.toml Info",
             "computer_player.module ai/core.wasm Error",
             "computer_player.module ai/good.wasm Error",
             "computer_player.module_missing mod.toml Error",
             "computer_player.module_place mod.toml Error",
             "computer_player.unused_module ai/stray.wasm Info",
         ], "{}", report.to_text());
+        let line = |code: &str| report.issues.iter().find(|i| i.code == code).unwrap().message.clone();
+        assert!(line("computer_player.line_key").contains("keyed two words"), "{}", line("computer_player.line_key"));
+        assert!(line("computer_player.line_empty").contains("line quiet"), "{}", line("computer_player.line_empty"));
+        assert!(line("computer_player.line_braces").contains("line odd"), "{}", line("computer_player.line_braces"));
+        assert!(line("computer_player.line_blanks").contains("9 blanks") && line("computer_player.line_blanks").contains("8 at most"), "{}", line("computer_player.line_blanks"));
+        assert!(line("computer_player.line_long").contains("204 characters") && line("computer_player.line_long").contains("shows 200"), "{}", line("computer_player.line_long"));
         let said = |code: &str, path: &str| report.issues.iter().find(|i| i.code == code && i.path == path).unwrap().message.clone();
         assert!(said("computer_player.module", "ai/core.wasm").contains("not a component"), "{}", said("computer_player.module", "ai/core.wasm"));
         assert!(said("computer_player.module", "ai/good.wasm").contains("does not export the contract's function init"), "{}", said("computer_player.module", "ai/good.wasm"));

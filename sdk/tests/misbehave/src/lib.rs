@@ -9,11 +9,14 @@
 //! start what it is told of the map's keys and of the battle's files under `ai/` ([`data`]). With
 //! `mode=marks`, it draws marks for its maker ([`marks`]): words as it starts, then on every other
 //! think `marks` dots after words too long to show whole (`raw=1`: handed straight to the game,
-//! past the kit's own limit).
+//! past the kit's own limit). With `mode=voice`, it speaks ([`voice`]): an answer and a line as it
+//! starts, then `said` lines every think; on its first think, `bad` too: a line its voice cannot
+//! say (`key`), or one naming a unit type (`unit`) or a player (`player`) the battle has not, or an
+//! answer to such a player (`ally`).
 
 use std::hint::black_box;
 
-use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Mark, Options, Order, Target, UnitId, log};
+use ta_reborn_ai::{Answer, Audience, Battle, Blank, Command, ComputerPlayer, Fx, FxVec3, Mark, Options, Order, Target, UnitId, log};
 
 struct Misbehave {
     player: u8,
@@ -28,6 +31,8 @@ struct Misbehave {
     /// With `mode=marks`: how many dots a think, whether handed straight to the game, and its
     /// thinks so far.
     marks: (usize, bool, u64),
+    /// With `mode=voice`: lines a think, what it says wrong on its first, and its thinks so far.
+    voice: (usize, String, u64),
 }
 
 impl ComputerPlayer for Misbehave {
@@ -50,11 +55,16 @@ impl ComputerPlayer for Misbehave {
         if mode == "marks" {
             battle.mark(Mark::label(FxVec3::from_ints(16, 0, 16), "start", 0xFF_FF_FF));
         }
+        let voice = (options.get("said").map_or(Ok(3), str::parse).map_err(|e| format!("said: {e}"))?, options.get("bad").unwrap_or_default().to_string(), 0);
+        if mode == "voice" {
+            battle.answer(Answer::Defending { to: 1 });
+            battle.say(Audience::Everyone, "start", &[("n", Blank::Number(-7)), ("unit", Blank::UnitType(0)), ("who", Blank::Player(1))]);
+        }
         if mode == "careful" {
             let a = battle.allowance().ok_or("no allowance in a module")?;
             log::info!("allowance {tag} start: {} {} {} {}", a.fuel, a.fuel_left, a.work, a.work_left);
         }
-        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots, tag, marks };
+        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots, tag, marks, voice };
         me.read(battle);
         Ok(me)
     }
@@ -71,6 +81,23 @@ impl ComputerPlayer for Misbehave {
                 self.marks.2 += 1;
                 if self.marks.2 % 2 == 1 {
                     marks(battle, self.marks.0, self.marks.1, self.marks.2);
+                }
+                Vec::new()
+            }
+            "voice" => {
+                self.voice.2 += 1;
+                let think = self.voice.2;
+                if think == 1 {
+                    match self.voice.1.as_str() {
+                        "key" => battle.say(Audience::Allies, "two words", &[]),
+                        "unit" => battle.say(Audience::Allies, "unit", &[("t", Blank::UnitType(1_000_000))]),
+                        "player" => battle.say(Audience::Ally(200), "player", &[]),
+                        "ally" => battle.answer(Answer::Attacking { to: 200 }),
+                        _ => {}
+                    }
+                }
+                for i in 0..self.voice.0 {
+                    battle.say(Audience::Allies, &format!("t{think}_{i}"), &[("i", Blank::Number(i as i64))]);
                 }
                 Vec::new()
             }

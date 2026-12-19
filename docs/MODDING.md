@@ -931,6 +931,10 @@ name = "Zones"
 description = "Whether it divides the map into zones to hold."
 choices = ["off", "on"]
 default = "on"
+
+[computer_player.lines]
+ready = "TA42 online. Zones drawn, {count} of them."
+retreat = "Pulling back to repair: hold {where} for me."
 ```
 
 | Key | What it does |
@@ -940,9 +944,12 @@ default = "on"
 | `description` | Shown with its name. |
 | `module` | Its module in the mod: `ai/<name>.wasm` (a folder installs keep), at most 64 MiB. |
 | `[[computer_player.option]]` | What a player chooses for it, at most 8, each given to the module as it starts by its id and the id of the choice made: `id`, `name`, `description`, `choices` (at most 32: a string each, its id and name alike, or `{ id = "..", name = ".." }`) and `default` (a choice's id; the first choice when it is none of them). |
+| `follows_signals` | `true` when it acts on its allies' signals (Alt+drag on the map: attack, defend, metal, energy) as TA Reborn's own computer players do: the game greets its allies for it at the start, and tells them how to signal it, as it does for its own. Left out, it says nothing for it. |
+| `[computer_player.lines]` | What it says in the battle's chat, each line's words in English by the key its module says it by (letters, digits, `-` and `_`, at most 64): `{name}` is a blank the module fills ([its voice](#computer-players-of-a-mods-own), below). |
 
-Their names, descriptions, options and choices translate through the mod's `lang/` as its data
-does ([translations](#translations)), and `ta-tools i18n mod` lists them.
+Their names, descriptions, options, choices and lines translate through the mod's `lang/` as its
+data does ([translations](#translations)), a line's translation keeping its blanks as written, and
+`ta-tools i18n mod` lists them.
 
 **Making one.** `ta-tools ai new <folder>` makes a Rust project for one, with the mod it plays in:
 from the kit's example, a small and complete computer player (extractors, power, a factory, waves
@@ -992,6 +999,18 @@ under it, and an income and build power bonus as for TA Reborn's own.
   and nobody sees them without the switch; in a multiplayer battle, a player sees only those of
   the computer players whose armies the interface shows them (their allies', and everyone's once
   the battle is over). A battle played with the switch counts for no career.
+- **Its voice.** It may speak in the battle's chat, each player hearing it in their own language.
+  It answers its allies' signals as TA Reborn's own do (`Battle::answer`: `Answer::WillAttack`,
+  `Defending`, `Sent`...), the game wording them, and says the lines its manifest gives it
+  (`Battle::say(Audience::Allies, "retreat", &[("where", Blank::Player(2))])`), to one ally, its
+  allies or everyone, their blanks filled with numbers, unit types' names and players' names as
+  each player knows them. Lines to everyone from an enemy are heard as the ENEMY TRANSMISSIONS
+  setting says; one with lines of its own speaks for itself, and TA Reborn's enemy personas say
+  nothing for it. A think (or the start) says at most 4 things, answers and lines together, and a
+  computer player 12 in a minute of battle; the rest, a key its manifest does not have, and a line
+  past 200 characters once filled (cut there) are not heard as meant, and `ta-tools soak` reports
+  them. What it says changes nothing in the battle: every computer runs it and shows its own player
+  what they hear; a saved game or a replay plays over none of it.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (about as many WebAssembly instructions)
   and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
   left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs
@@ -1011,8 +1030,10 @@ under it, and an income and build power bonus as for TA Reborn's own.
 choice that is not sound, or a module missing, larger than 64 MiB, not a component of the
 contract the game runs or with a start function (a module's code runs from its `init` on), is an
 error (`computer_player.*`): the game would not offer it, or TA
-Reborn's own would play in its place. A default that is none of its choices is a warning; a
-module in `ai/` no computer player names, a note. **HOW TA REBORN PLAYS IT** lists them
+Reborn's own would play in its place. A default that is none of its choices is a warning, and so
+is a line nobody would hear as meant (a key its module cannot say it by, no words, braces that make
+no blank, more than 8 blanks); a module in `ai/` no computer player names, or a line longer than the
+chat shows (200 characters), a note. **HOW TA REBORN PLAYS IT** lists them
 (`engine.computer_players`), and the mod's other files under `ai/` as theirs to read
 (`engine.ai_files`).
 

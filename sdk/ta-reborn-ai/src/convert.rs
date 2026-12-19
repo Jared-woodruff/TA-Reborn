@@ -551,6 +551,40 @@ pub mod to_api {
         };
         api::Mark { shape, colour: v.colour }
     }
+
+    /// An answer to ally `to`'s signal.
+    pub fn answer(to: u8, v: wit::Answer) -> api::Answer {
+        match v {
+            wit::Answer::Defending => api::Answer::Defending { to },
+            wit::Answer::CannotDefend => api::Answer::CannotDefend { to },
+            wit::Answer::CannotReach => api::Answer::CannotReach { to },
+            wit::Answer::WillAttack => api::Answer::WillAttack { to },
+            wit::Answer::Attacking => api::Answer::Attacking { to },
+            wit::Answer::Sent((metal, energy)) => api::Answer::Sent { to, metal, energy },
+            wit::Answer::NothingToSpare => api::Answer::NothingToSpare { to },
+        }
+    }
+
+    pub fn audience(v: wit::Audience) -> api::Audience {
+        match v {
+            wit::Audience::Ally(p) => api::Audience::Ally(p),
+            wit::Audience::Allies => api::Audience::Allies,
+            wit::Audience::Everyone => api::Audience::Everyone,
+        }
+    }
+
+    pub fn blank(v: wit::Blank) -> api::Blank {
+        match v {
+            wit::Blank::Number(n) => api::Blank::Number(n),
+            wit::Blank::UnitType(t) => api::Blank::UnitType(t as usize),
+            wit::Blank::Player(p) => api::Blank::Player(p),
+        }
+    }
+
+    /// A line said (`voice.say`'s arguments).
+    pub fn line(to: wit::Audience, key: String, blanks: Vec<(String, wit::Blank)>) -> api::Line {
+        api::Line { to: audience(to), key, blanks: blanks.into_iter().map(|(name, b)| (name, blank(b))).collect() }
+    }
 }
 
 /// From the game's types to the contract's.
@@ -571,6 +605,37 @@ pub mod to_wit {
             api::MarkShape::Label(at, words) => wit::MarkShape::Label((vec3(*at), words.clone())),
         };
         wit::Mark { shape, colour: v.colour }
+    }
+
+    /// An answer, and the ally it answers.
+    pub fn answer(v: &api::Answer) -> (u8, wit::Answer) {
+        let answer = match *v {
+            api::Answer::Defending { .. } => wit::Answer::Defending,
+            api::Answer::CannotDefend { .. } => wit::Answer::CannotDefend,
+            api::Answer::CannotReach { .. } => wit::Answer::CannotReach,
+            api::Answer::WillAttack { .. } => wit::Answer::WillAttack,
+            api::Answer::Attacking { .. } => wit::Answer::Attacking,
+            api::Answer::Sent { metal, energy, .. } => wit::Answer::Sent((metal, energy)),
+            api::Answer::NothingToSpare { .. } => wit::Answer::NothingToSpare,
+        };
+        (v.to(), answer)
+    }
+
+    pub fn audience(v: &api::Audience) -> wit::Audience {
+        match *v {
+            api::Audience::Ally(p) => wit::Audience::Ally(p),
+            api::Audience::Allies => wit::Audience::Allies,
+            api::Audience::Everyone => wit::Audience::Everyone,
+        }
+    }
+
+    pub fn blank(v: &api::Blank) -> wit::Blank {
+        match *v {
+            api::Blank::Number(n) => wit::Blank::Number(n),
+            // (A unit type past what the contract carries reads as none the battle has.)
+            api::Blank::UnitType(t) => wit::Blank::UnitType(u32::try_from(t).unwrap_or(u32::MAX)),
+            api::Blank::Player(p) => wit::Blank::Player(p),
+        }
     }
 
     pub fn unit_id(v: api::UnitId) -> wit::UnitId {

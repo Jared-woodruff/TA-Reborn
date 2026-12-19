@@ -8,6 +8,7 @@
 //! as a battle starts (TA Reborn's own computer player standing in for one that cannot start), and
 //! `ta-tools ai build` and `ta-tools soak --ai` run it.
 
+use ta_ai_api::voice::{BLANK_NAME_MAX, BLANKS_MAX, KEY_MAX, blanks, is_key};
 use ta_vfs::Vfs;
 use ta_vfs::mods::{ComputerPlayer, ModManifest};
 use wasmparser::{ComponentExternalKind, ComponentTypeRef, Parser, Payload, TypeBounds, Validator, WasmFeatures};
@@ -21,7 +22,7 @@ pub const CONTRACT: &str = "ta-reborn:computer-player";
 pub const CONTRACT_VERSION: &str = "1.0.0";
 /// The contract's interfaces a computer player may import (none it does not use), and the
 /// functions it exports.
-pub const INTERFACES: [&str; 7] = ["battle", "queries", "allowances", "files", "debug", "log", "types"];
+pub const INTERFACES: [&str; 8] = ["battle", "queries", "allowances", "files", "debug", "voice", "log", "types"];
 pub const EXPORTS: [&str; 2] = ["init", "think"];
 /// The longest name a battle's seat carries, in bytes (`ta_net::MOD_AI_TEXT_MAX`): a longer one is
 /// cut there.
@@ -220,6 +221,35 @@ pub fn check(report: &mut Report, manifest: &ModManifest, layer: &str, vfs: &Vfs
                 find(Severity::Warning, "computer_player.default", "mod.toml",
                     enf("The computer player {id}'s option {option} has the default {default}, which is none of its choices: the seats start on its first, {first}.", [("id", id()), ("option", named()), ("default", Fill::name(option.default.as_str())), ("first", Fill::name(first.id.as_str()))]),
                     en("Make its default one of its choices' ids."));
+            }
+        }
+        // (Its lines: each a key its module says it by, words, their blanks well made.)
+        for (key, words) in &player.lines {
+            let line = || Fill::name(key.as_str());
+            if !is_key(key, KEY_MAX) {
+                find(Severity::Warning, "computer_player.line_key", "mod.toml", enf("The computer player {id} has a line keyed {line}, a key its module cannot say it by: nobody hears it.", [("id", id()), ("line", line())]),
+                    en("Key each line with 1 to 64 letters (a to z), digits, hyphens and underscores: its module says it by its key."));
+                continue;
+            }
+            if words.trim().is_empty() {
+                find(Severity::Warning, "computer_player.line_empty", "mod.toml", enf("The computer player {id}'s line {line} has no words: nobody hears it.", [("id", id()), ("line", line())]),
+                    en("Give the line its words, or leave it out."));
+                continue;
+            }
+            let (names, whole) = blanks(words);
+            if !whole {
+                find(Severity::Warning, "computer_player.line_braces", "mod.toml", enf("The computer player {id}'s line {line} has braces that make no blank: they are shown as written.", [("id", id()), ("line", line())]),
+                    en("Write each blank as its name in braces, the name of 1 to 32 letters (a to z), digits, hyphens and underscores, with no other braces in the line."));
+            }
+            if names.len() > BLANKS_MAX {
+                find(Severity::Warning, "computer_player.line_blanks", "mod.toml", enf("The computer player {id}'s line {line} has {n} blanks: its module fills {most} at most, and the rest are shown as written.", [("id", id()), ("line", line()), ("n", Fill::number(names.len())), ("most", Fill::number(BLANKS_MAX))]),
+                    en("Say it with fewer blanks, or in two lines."));
+            }
+            debug_assert!(names.iter().all(|n| n.len() <= BLANK_NAME_MAX));
+            let length = words.trim().chars().count();
+            if length > ComputerPlayer::LINE_MAX {
+                find(Severity::Info, "computer_player.line_long", "mod.toml", enf("The computer player {id}'s line {line} is {n} characters long: the chat shows {most} of a line, and cuts the rest.", [("id", id()), ("line", line()), ("n", Fill::number(length)), ("most", Fill::number(ComputerPlayer::LINE_MAX))]),
+                    en("Say it in fewer words, or in two lines."));
             }
         }
     }

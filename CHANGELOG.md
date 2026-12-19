@@ -19,8 +19,12 @@
   files under `ai/` of the battle's content, such as TA's AI profiles or tables of the mod's own,
   ask how much of its turn's limits it has left, and draw marks on the battlefield for its maker
   (dots, lines, circles and words), which the game shows with `TA_AI_DEBUG=1` beside a line on
-  how each such computer player is doing. See "Computer players of a mod's own" in
-  docs/MODDING.md.
+  how each such computer player is doing. It can also speak in the battle's chat: answer its
+  allies' signals as TA Reborn's own computer players do, and say lines of its own from its mod's
+  `mod.toml`, to one ally, its allies or everyone, translated by the mod's `lang/` and filled in
+  with numbers, unit names and player names. The game greets allies on its behalf when its mod
+  says it follows signals, and the mod check reviews its lines. See "Computer players of a mod's
+  own" in docs/MODDING.md.
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's

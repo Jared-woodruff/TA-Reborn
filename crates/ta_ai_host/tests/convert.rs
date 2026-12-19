@@ -177,6 +177,30 @@ fn every_mark_goes_through_the_contract_unchanged() {
     }
 }
 
+/// Every answer and every kind of line, through the contract and back.
+#[test]
+fn every_answer_and_line_goes_through_the_contract_unchanged() {
+    use api::{Answer, Audience, Blank, Line};
+    let answers = [
+        Answer::Defending { to: 1 },
+        Answer::CannotDefend { to: 2 },
+        Answer::CannotReach { to: 3 },
+        Answer::WillAttack { to: 4 },
+        Answer::Attacking { to: 5 },
+        Answer::Sent { to: 6, metal: 250, energy: -1 },
+        Answer::NothingToSpare { to: 9 },
+    ];
+    for a in &answers {
+        let (to, answer) = to_wit::answer(a);
+        assert_eq!(&to_api::answer(to, answer), a);
+    }
+    for to in [Audience::Ally(3), Audience::Allies, Audience::Everyone] {
+        let line = Line { to, key: "wave-2_b".into(), blanks: vec![("n".into(), Blank::Number(i64::MIN)), ("t".into(), Blank::UnitType(77)), ("p".into(), Blank::Player(7))] };
+        let blanks = line.blanks.iter().map(|(name, b)| (name.clone(), to_wit::blank(b))).collect();
+        assert_eq!(to_api::line(to_wit::audience(&line.to), line.key.clone(), blanks), line);
+    }
+}
+
 /// The installed game's units, weapons and features, and a battle of them, through the contract
 /// and back (skipped without an install).
 #[test]
