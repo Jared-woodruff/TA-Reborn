@@ -333,7 +333,7 @@ impl Sim {
     /// A drone dies with its unit, as a passenger dies with its transport.
     fn kill_drone(&mut self, id: UnitId) {
         let max = self.unit(id).map(|u| self.types.get(u.type_id).max_health).unwrap_or(Fx::ONE);
-        self.damage_unit(id, max * 10, id, FxVec3::ZERO);
+        self.damage_unit(id, max * 10, id, FxVec3::ZERO, None);
         if let Some(u) = self.unit_mut(id)
             && !u.dead
         {

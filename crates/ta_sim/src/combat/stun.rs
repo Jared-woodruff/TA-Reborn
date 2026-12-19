@@ -38,12 +38,13 @@ impl Sim {
         }
         self.scratch = near;
         for id in hit {
-            self.stun_unit(id, stun, source, player);
+            self.stun_unit(id, stun, source, player, w.id);
         }
     }
 
-    /// A unit stunned for `stun`'s time (from `source`, `player`'s), unless it shrugs it off.
-    fn stun_unit(&mut self, id: UnitId, stun: Stun, source: UnitId, player: u8) {
+    /// A unit stunned for `stun`'s time (from `source`, `player`'s, by its weapon `weapon`), unless
+    /// it shrugs it off.
+    fn stun_unit(&mut self, id: UnitId, stun: Stun, source: UnitId, player: u8, weapon: usize) {
         let tick = self.tick;
         let Some(u) = self.unit(id) else { return };
         let t = self.types.get(u.type_id);
@@ -56,6 +57,7 @@ impl Sim {
             if by_a_unit {
                 u.last_attacker = Some(source);
                 u.last_hit_tick = tick;
+                u.last_weapon = Some(weapon);
             }
         }
     }

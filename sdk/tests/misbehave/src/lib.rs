@@ -12,7 +12,10 @@
 //! past the kit's own limit). With `mode=voice`, it speaks ([`voice`]): an answer and a line as it
 //! starts, then `said` lines every think; on its first think, `bad` too: a line its voice cannot
 //! say (`key`), or one naming a unit type (`unit`) or a player (`player`) the battle has not, or an
-//! answer to such a player (`ally`).
+//! answer to such a player (`ally`). With `mode=told`, it logs on every think what it was told
+//! (contract 1.1, [`told`]): the units with kills or experience, its units hit since its last think,
+//! and a digest of the ground's regions, read cell by cell, for its units' movement classes and one
+//! the battle has not (its lines marked with `tag`).
 
 use std::hint::black_box;
 
@@ -148,6 +151,10 @@ impl ComputerPlayer for Misbehave {
                 self.orders(mine)
             }
             "data" => Vec::new(),
+            "told" => {
+                told(self.player, &self.tag, battle);
+                Vec::new()
+            }
             "shot" => {
                 let (from, targets) = self.shots.as_ref().expect("its shots");
                 match battle.units().find(|u| u.id == *from) {
@@ -214,6 +221,37 @@ impl Misbehave {
         let to = FxVec3::from_ints((self.digest % 1024) as i64, 0, (self.digest >> 32) as i64 % 1024);
         vec![Command::Order { player: self.player, units: mine, order: Order::Move(to), queue: false }]
     }
+}
+
+/// `mode=told`: what it was told this think, logged. The units with kills or experience (an
+/// enemy's and an ally's too, which it is told none of), `<slot>:<kills>:<xp>:<rank>`; its units hit
+/// since its last think, `<slot>:<tick>:<weapon>:<attacker's slot>` (`-` for none); and the regions'
+/// digest: `component` of every cell of the map and a few off it, for each movement class of its
+/// units in slot order, then one the battle has not (each cell's region 0, its answers the game's).
+fn told(player: u8, tag: &str, battle: &Battle) {
+    let veterans: Vec<String> = battle.units().filter(|u| u.kills > 0 || u.xp > Fx::ZERO).map(|u| format!("{}:{}:{}:{}", u.id.slot, u.kills, u.xp.0, u.rank())).collect();
+    log::info!("told {tag} veterans: {}", veterans.join(","));
+    let or_none = |v: Option<u64>| v.map_or("-".to_string(), |v| v.to_string());
+    let hits: Vec<String> = battle.hits.iter().map(|h| format!("{}:{}:{}:{}", h.unit.slot, h.tick, or_none(h.weapon.map(|w| w as u64)), or_none(h.attacker.map(|a| a.slot as u64)))).collect();
+    log::info!("told {tag} hits: {}", hits.join(","));
+    let mut specs: Vec<ta_reborn_ai::MoveSpec> = Vec::new();
+    for u in battle.units().filter(|u| u.owner == player) {
+        let spec = battle.unit_type(u).move_spec;
+        if !specs.contains(&spec) {
+            specs.push(spec);
+        }
+    }
+    specs.push(ta_reborn_ai::MoveSpec { footprint: (7, 3), max_slope: 1, max_depth: 1, min_depth: 0, hover: false });
+    let (w, h) = (battle.world.width as i32, battle.world.height as i32);
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    for spec in &specs {
+        for z in -1..=h {
+            for x in -1..=w {
+                digest = (digest ^ battle.world.component(spec, (x, z)) as u64).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+    }
+    log::info!("told {tag} regions: {} classes, {digest:016x}", specs.len());
 }
 
 /// `mode=shot`'s questions, from its options: `from`, a unit as `<slot>.<generation>`, and

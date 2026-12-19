@@ -1509,7 +1509,7 @@ impl Sim {
         let alive = self.unit(transport).is_some_and(|t| !t.dead);
         if !alive {
             let max = self.unit(id).map(|u| self.types.get(u.type_id).max_health).unwrap_or(Fx::ONE);
-            self.damage_unit(id, max * 10, id, FxVec3::ZERO);
+            self.damage_unit(id, max * 10, id, FxVec3::ZERO, None);
             // (It goes whatever shields it: a mod's module on the building it upgraded may armour
             // itself untouchable, TA: Escalation's heavy fusion reactor's, `DamageModifier=0`.)
             if let Some(u) = self.unit_mut(id) && !u.dead {
@@ -2422,7 +2422,7 @@ impl Sim {
         due.retain(|&id| self.unit(id).is_some_and(|u| u.self_destruct_at.is_some_and(|t| t <= tick)));
         for id in due {
             let max = self.unit(id).map(|u| u.max_health(self.types.get(u.type_id))).unwrap_or(Fx::ONE);
-            self.damage_unit(id, max * 2, id, FxVec3::ZERO);
+            self.damage_unit(id, max * 2, id, FxVec3::ZERO, None);
         }
         if !self.events.is_empty() {
             self.process_deaths();
@@ -3021,6 +3021,7 @@ impl Sim {
             u.self_destruct_at = None;
             u.self_destruct_manual = false;
             u.last_attacker = None;
+            u.last_weapon = None;
             // (What it was building on itself is lost with its old side's orders.)
             u.self_work = None;
             let detached_parent = u.drone_of;

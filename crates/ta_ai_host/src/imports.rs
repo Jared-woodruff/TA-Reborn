@@ -11,7 +11,9 @@
 //! and cells far off the map are taken nearer ([`MAX_CELL`]): no answer about the map changes, and
 //! no sum overflows.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Instant;
 
 use ta_ai::native::{SimQueries, Window};
 use ta_ai_api::{self as api, Fx, FxVec3, Queries, UnitId};
@@ -39,6 +41,33 @@ const LOG_LINES: usize = 64;
 const LOG_BYTES: usize = 16 << 10;
 /// The longest log line kept whole.
 const LOG_LINE: usize = 1024;
+
+/// An import's calls and the time the game took answering them, all told (or the battle's
+/// snapshots, taken before each call: what its turn is made of), while a module's imports are
+/// timed ([`crate::ModuleAi::time_imports`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImportTime {
+    pub calls: u64,
+    pub nanos: u64,
+}
+
+/// What the battle's snapshots are timed as, beside the imports.
+pub const SNAPSHOT: &str = "(the battle's snapshot)";
+
+/// An import's answer, worked out in `$body` (which may `return` it, or end it with `?`), and its
+/// time added to the import's `$name` while its module's imports are timed. (Timing is for the
+/// module's maker alone: it changes nothing the module is told.)
+macro_rules! timed {
+    ($host:ident, $name:literal, $body:block) => {{
+        let started = $host.timing();
+        #[allow(clippy::redundant_closure_call)]
+        let answer = (|| -> wasmtime::Result<_> { $body })();
+        if let Some(started) = started {
+            $host.timed($name, started);
+        }
+        answer
+    }};
+}
 
 /// Why the game stopped a module's call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,24 +130,59 @@ pub struct Host {
     /// The module's memories and tables, all told: bytes, and entries ([`ResourceLimiter`]).
     memory: usize,
     table_entries: usize,
+    /// Its imports' times, by import, while they are timed ([`crate::ModuleAi::time_imports`]).
+    times: Option<Box<BTreeMap<&'static str, ImportTime>>>,
 }
 
 impl Host {
     pub(crate) fn new(player: u8, files: std::sync::Arc<AiFiles>) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), voice: Default::default(), unfit: 0, work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0 }
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), voice: Default::default(), unfit: 0, work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0, times: None }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
     /// allowances: of the game's work, and of fuel (the store's, set by the caller).
     pub(crate) fn begin(&mut self, sim: &Sim, work: i64, fuel: u64) {
         self.sim = SimRef(sim);
+        let started = self.times.is_some().then(Instant::now);
         self.window.take(sim, Some(self.player));
+        if let Some(started) = started {
+            self.timed(SNAPSHOT, started);
+        }
         self.work = work;
         self.allowance = (fuel, work);
         self.trouble = None;
         self.marks.clear();
         self.voice.begin();
         self.unfit = 0;
+    }
+
+    /// Times its imports from now on, or no longer.
+    pub(crate) fn time_imports(&mut self, on: bool) {
+        match (on, self.times.is_some()) {
+            (true, false) => self.times = Some(Box::default()),
+            (false, true) => self.times = None,
+            _ => {}
+        }
+    }
+
+    /// Its imports' times so far, while they are timed.
+    pub(crate) fn import_times(&self) -> Option<&BTreeMap<&'static str, ImportTime>> {
+        self.times.as_deref()
+    }
+
+    /// When a call starts, while its imports are timed.
+    pub(crate) fn timing(&self) -> Option<Instant> {
+        self.times.is_some().then(Instant::now)
+    }
+
+    /// A call of `name`'s, `started` then, answered.
+    pub(crate) fn timed(&mut self, name: &'static str, started: Instant) {
+        let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        if let Some(times) = self.times.as_mut() {
+            let t = times.entry(name).or_default();
+            t.calls += 1;
+            t.nanos = t.nanos.saturating_add(nanos);
+        }
     }
 
     /// Once its module has stopped: what it was told of the battle let go (what the game asks of a
@@ -347,391 +411,522 @@ impl wit::Host for Host {}
 
 impl battle::Host for Host {
     fn catalogue(&mut self) -> wasmtime::Result<wit::Catalogue> {
-        let c = self.window.catalogue().clone();
-        let keys: usize = c.map_keys.header.iter().chain(&c.map_keys.schema).map(|(k, v)| k.len() + v.len()).sum();
-        self.charge(CALL + 256 * c.types.types.len() as u64 + 64 * c.weapon_types.types.len() as u64 + 32 * c.data.features.len() as u64 + keys as u64)?;
-        Ok(to_wit::catalogue(&c))
+        timed!(self, "battle.catalogue", {
+            let c = self.window.catalogue().clone();
+            let keys: usize = c.map_keys.header.iter().chain(&c.map_keys.schema).map(|(k, v)| k.len() + v.len()).sum();
+            self.charge(CALL + 256 * c.types.types.len() as u64 + 64 * c.weapon_types.types.len() as u64 + 32 * c.data.features.len() as u64 + keys as u64)?;
+            Ok(to_wit::catalogue(&c))
+        })
     }
 
     fn turn(&mut self) -> wasmtime::Result<wit::Turn> {
-        let sim = self.sim();
-        let cost = {
-            let s = self.window.snapshot();
-            let orders: u64 = s.units.iter().flatten().map(|u| u.orders.len() as u64).sum();
-            let lists = (s.players.len() + s.contacts.len() + s.signals.len() + s.launches.len() + sim.start_spots.len() + sim.priority_targets().len()) as u64;
-            CALL + UNIT * s.units.len() as u64 + ORDER * orders + 16 * lists + sim.features.len() as u64 / 4
-        };
-        self.charge(cost)?;
-        // The features changed since the module was last told (all of them, the first time).
-        let mut changed = Vec::new();
-        for (i, f) in sim.features.iter().enumerate() {
-            match self.sent.get_mut(i) {
-                Some(was) if was == f => {}
-                Some(was) => {
-                    *was = f.clone();
-                    changed.push((i as u32, to_wit::feature(f)));
-                }
-                None => {
-                    self.sent.push(f.clone());
-                    changed.push((i as u32, to_wit::feature(f)));
+        timed!(self, "battle.turn", {
+            let sim = self.sim();
+            let cost = {
+                let s = self.window.snapshot();
+                let orders: u64 = s.units.iter().flatten().map(|u| u.orders.len() as u64).sum();
+                let lists = (s.players.len() + s.contacts.len() + s.signals.len() + s.launches.len() + sim.start_spots.len() + sim.priority_targets().len()) as u64;
+                CALL + UNIT * s.units.len() as u64 + ORDER * orders + 16 * lists + sim.features.len() as u64 / 4
+            };
+            self.charge(cost)?;
+            // The features changed since the module was last told (all of them, the first time).
+            let mut changed = Vec::new();
+            for (i, f) in sim.features.iter().enumerate() {
+                match self.sent.get_mut(i) {
+                    Some(was) if was == f => {}
+                    Some(was) => {
+                        *was = f.clone();
+                        changed.push((i as u32, to_wit::feature(f)));
+                    }
+                    None => {
+                        self.sent.push(f.clone());
+                        changed.push((i as u32, to_wit::feature(f)));
+                    }
                 }
             }
-        }
-        self.sent.truncate(sim.features.len());
-        self.charge(32 * changed.len() as u64)?;
-        Ok(to_wit::turn(self.window.snapshot(), &sim.start_spots, sim.priority_targets(), sim.features.len(), changed))
+            self.sent.truncate(sim.features.len());
+            self.charge(32 * changed.len() as u64)?;
+            Ok(to_wit::turn(self.window.snapshot(), &sim.start_spots, sim.priority_targets(), sim.features.len(), changed))
+        })
+    }
+
+    fn veterans(&mut self) -> wasmtime::Result<Vec<wit::Veteran>> {
+        timed!(self, "battle.veterans", {
+            // (The snapshot has the kills of the module's own units alone.)
+            let veterans: Vec<wit::Veteran> = self.window.snapshot().units.iter().flatten().filter_map(to_wit::veteran).collect();
+            self.charge(CALL + 4 * veterans.len() as u64)?;
+            Ok(veterans)
+        })
+    }
+
+    fn hits(&mut self) -> wasmtime::Result<Vec<wit::Hit>> {
+        timed!(self, "battle.hits", {
+            let hits: Vec<wit::Hit> = self.window.snapshot().hits.iter().map(to_wit::hit).collect();
+            self.charge(CALL + 4 * hits.len() as u64)?;
+            Ok(hits)
+        })
     }
 }
 
 impl files::Host for Host {
     fn paths(&mut self) -> wasmtime::Result<Vec<String>> {
-        let bytes: usize = self.files.paths().map(str::len).sum();
-        self.charge(CALL + bytes.div_ceil(16) as u64)?;
-        Ok(self.files.paths().map(str::to_owned).collect())
+        timed!(self, "files.paths", {
+            let bytes: usize = self.files.paths().map(str::len).sum();
+            self.charge(CALL + bytes.div_ceil(16) as u64)?;
+            Ok(self.files.paths().map(str::to_owned).collect())
+        })
     }
 
     fn read(&mut self, path: String) -> wasmtime::Result<Result<Vec<u8>, files::ReadError>> {
-        self.charge(CALL + path.len().div_ceil(16) as u64)?;
-        let Some(path) = under_ai(&path) else { return Ok(Err(files::ReadError::Outside)) };
-        match self.reading.read(&self.files, &path) {
-            Ok(bytes) => {
-                self.charge(bytes.len().div_ceil(16) as u64)?;
-                Ok(Ok(bytes.to_vec()))
+        timed!(self, "files.read", {
+            self.charge(CALL + path.len().div_ceil(16) as u64)?;
+            let Some(path) = under_ai(&path) else { return Ok(Err(files::ReadError::Outside)) };
+            match self.reading.read(&self.files, &path) {
+                Ok(bytes) => {
+                    self.charge(bytes.len().div_ceil(16) as u64)?;
+                    Ok(Ok(bytes.to_vec()))
+                }
+                Err(Unread::Missing) => Ok(Err(files::ReadError::Missing)),
+                Err(Unread::TooLarge) => Ok(Err(files::ReadError::TooLarge)),
+                Err(Unread::TooMuch) => Ok(Err(files::ReadError::TooMuch)),
             }
-            Err(Unread::Missing) => Ok(Err(files::ReadError::Missing)),
-            Err(Unread::TooLarge) => Ok(Err(files::ReadError::TooLarge)),
-            Err(Unread::TooMuch) => Ok(Err(files::ReadError::TooMuch)),
-        }
+        })
     }
 }
 
 impl debug::Host for Host {
     fn draw(&mut self, marks: Vec<wit::Mark>) -> wasmtime::Result<()> {
-        let words: usize = marks.iter().map(|m| if let wit::MarkShape::Label((_, words)) = &m.shape { words.len() } else { 0 }).sum();
-        self.charge(CALL + marks.len() as u64 + words.div_ceil(16) as u64)?;
-        let room = api::MARKS_MAX.saturating_sub(self.marks.len());
-        self.marks.extend(marks.into_iter().take(room).map(|m| to_api::mark(m).kept()));
-        Ok(())
+        timed!(self, "debug.draw", {
+            let words: usize = marks.iter().map(|m| if let wit::MarkShape::Label((_, words)) = &m.shape { words.len() } else { 0 }).sum();
+            self.charge(CALL + marks.len() as u64 + words.div_ceil(16) as u64)?;
+            let room = api::MARKS_MAX.saturating_sub(self.marks.len());
+            self.marks.extend(marks.into_iter().take(room).map(|m| to_api::mark(m).kept()));
+            Ok(())
+        })
     }
 }
 
 impl voice::Host for Host {
     fn answer_ally(&mut self, to: u8, answer: wit::Answer) -> wasmtime::Result<()> {
-        self.charge(CALL)?;
-        self.player(to)?;
-        let tick = self.sim().tick;
-        self.voice.answer(tick, to_api::answer(to, answer));
-        Ok(())
+        timed!(self, "voice.answer-ally", {
+            self.charge(CALL)?;
+            self.player(to)?;
+            let tick = self.sim().tick;
+            self.voice.answer(tick, to_api::answer(to, answer));
+            Ok(())
+        })
     }
 
     fn say(&mut self, to: wit::Audience, line: String, blanks: Vec<(String, wit::Blank)>) -> wasmtime::Result<()> {
-        let words = line.len() + blanks.iter().map(|(name, _)| name.len()).sum::<usize>();
-        self.charge(CALL + words.div_ceil(16) as u64)?;
-        if let wit::Audience::Ally(p) = to {
-            self.player(p)?;
-        }
-        for (_, blank) in &blanks {
-            match *blank {
-                wit::Blank::UnitType(t) => drop(self.unit_type(t)?),
-                wit::Blank::Player(p) => drop(self.player(p)?),
-                wit::Blank::Number(_) => {}
+        timed!(self, "voice.say", {
+            let words = line.len() + blanks.iter().map(|(name, _)| name.len()).sum::<usize>();
+            self.charge(CALL + words.div_ceil(16) as u64)?;
+            if let wit::Audience::Ally(p) = to {
+                self.player(p)?;
             }
-        }
-        let fits = api::voice::is_key(&line, api::voice::KEY_MAX)
-            && blanks.len() <= api::voice::BLANKS_MAX
-            && blanks.iter().all(|(name, _)| api::voice::is_key(name, api::voice::BLANK_NAME_MAX));
-        if !fits {
-            self.unfit += 1;
-            return Ok(());
-        }
-        let tick = self.sim().tick;
-        self.voice.say(tick, to_api::line(to, line, blanks));
-        Ok(())
+            for (_, blank) in &blanks {
+                match *blank {
+                    wit::Blank::UnitType(t) => drop(self.unit_type(t)?),
+                    wit::Blank::Player(p) => drop(self.player(p)?),
+                    wit::Blank::Number(_) => {}
+                }
+            }
+            let fits = api::voice::is_key(&line, api::voice::KEY_MAX)
+                && blanks.len() <= api::voice::BLANKS_MAX
+                && blanks.iter().all(|(name, _)| api::voice::is_key(name, api::voice::BLANK_NAME_MAX));
+            if !fits {
+                self.unfit += 1;
+                return Ok(());
+            }
+            let tick = self.sim().tick;
+            self.voice.say(tick, to_api::line(to, line, blanks));
+            Ok(())
+        })
     }
 }
 
 impl wlog::Host for Host {
     fn log(&mut self, level: wlog::Level, message: String) -> wasmtime::Result<()> {
-        self.charge(CALL + message.len() as u64)?;
-        if self.log.len() < LOG_LINES && self.log_bytes + message.len().min(LOG_LINE) <= LOG_BYTES {
-            let mut line = message;
-            if line.len() > LOG_LINE {
-                let mut end = LOG_LINE;
-                while !line.is_char_boundary(end) {
-                    end -= 1;
+        timed!(self, "log.log", {
+            self.charge(CALL + message.len() as u64)?;
+            if self.log.len() < LOG_LINES && self.log_bytes + message.len().min(LOG_LINE) <= LOG_BYTES {
+                let mut line = message;
+                if line.len() > LOG_LINE {
+                    let mut end = LOG_LINE;
+                    while !line.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    line.truncate(end);
+                    line.push('…');
                 }
-                line.truncate(end);
-                line.push('…');
+                self.log_bytes += line.len();
+                self.log.push((level, line));
+            } else {
+                self.log_dropped += 1;
             }
-            self.log_bytes += line.len();
-            self.log.push((level, line));
-        } else {
-            self.log_dropped += 1;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
 impl queries::Host for Host {
     fn component(&mut self, s: wit::MoveSpec, anchor: (i32, i32)) -> wasmtime::Result<u32> {
-        self.charge(CALL)?;
-        Ok(self.queries().component(&spec(s), cell(anchor)))
+        timed!(self, "queries.component", {
+            self.charge(CALL)?;
+            Ok(self.queries().component(&spec(s), cell(anchor)))
+        })
+    }
+
+    fn component_row(&mut self, s: wit::MoveSpec, row: i32) -> wasmtime::Result<Option<Vec<u32>>> {
+        timed!(self, "queries.component-row", {
+            let world = &self.sim().world;
+            self.charge(CALL + u64::from(world.width))?;
+            Ok(world.component_row(&spec(s), row).map(<[u32]>::to_vec))
+        })
     }
 
     fn passable(&mut self, s: wit::MoveSpec, anchor: (i32, i32), ignore: Option<u32>) -> wasmtime::Result<bool> {
-        let s = spec(s);
-        self.charge(CALL + area(s.footprint))?;
-        Ok(self.queries().passable(&s, cell(anchor), ignore))
+        timed!(self, "queries.passable", {
+            let s = spec(s);
+            self.charge(CALL + area(s.footprint))?;
+            Ok(self.queries().passable(&s, cell(anchor), ignore))
+        })
     }
 
     fn region_within(&mut self, s: wit::MoveSpec, region: u32, anchor: (i32, i32), slack: i32) -> wasmtime::Result<bool> {
-        let anchor = cell(anchor);
-        let slack = self.search(anchor, slack)?;
-        Ok(self.queries().region_within(&spec(s), region, anchor, slack))
+        timed!(self, "queries.region-within", {
+            let anchor = cell(anchor);
+            let slack = self.search(anchor, slack)?;
+            Ok(self.queries().region_within(&spec(s), region, anchor, slack))
+        })
     }
 
     fn nearest_in_component(&mut self, s: wit::MoveSpec, region: u32, goal: (i32, i32), max_radius: i32) -> wasmtime::Result<Option<(i32, i32)>> {
-        let goal = cell(goal);
-        let r = self.search(goal, max_radius)?;
-        Ok(self.queries().nearest_in_component(&spec(s), region, goal, r))
+        timed!(self, "queries.nearest-in-component", {
+            let goal = cell(goal);
+            let r = self.search(goal, max_radius)?;
+            Ok(self.queries().nearest_in_component(&spec(s), region, goal, r))
+        })
     }
 
     fn occupant(&mut self, cx: i32, cz: i32) -> wasmtime::Result<wit::Occupant> {
-        self.charge(CALL)?;
-        let (cx, cz) = cell((cx, cz));
-        Ok(to_wit::occupant(self.queries().occupant(cx, cz)))
+        timed!(self, "queries.occupant", {
+            self.charge(CALL)?;
+            let (cx, cz) = cell((cx, cz));
+            Ok(to_wit::occupant(self.queries().occupant(cx, cz)))
+        })
     }
 
     fn building_at(&mut self, cx: i32, cz: i32) -> wasmtime::Result<Option<u32>> {
-        self.charge(CALL)?;
-        let (cx, cz) = cell((cx, cz));
-        Ok(self.queries().building_at(cx, cz))
+        timed!(self, "queries.building-at", {
+            self.charge(CALL)?;
+            let (cx, cz) = cell((cx, cz));
+            Ok(self.queries().building_at(cx, cz))
+        })
     }
 
     fn metal_under(&mut self, origin: (i32, i32), fp: (u32, u32)) -> wasmtime::Result<i64> {
-        let fp = footprint(fp);
-        self.charge(CALL + area(fp))?;
-        Ok(self.queries().metal_under(cell(origin), fp))
+        timed!(self, "queries.metal-under", {
+            let fp = footprint(fp);
+            self.charge(CALL + area(fp))?;
+            Ok(self.queries().metal_under(cell(origin), fp))
+        })
     }
 
     fn ore_under(&mut self, origin: (i32, i32), fp: (u32, u32)) -> wasmtime::Result<bool> {
-        let fp = footprint(fp);
-        self.charge(CALL + area(fp))?;
-        Ok(self.queries().ore_under(cell(origin), fp))
+        timed!(self, "queries.ore-under", {
+            let fp = footprint(fp);
+            self.charge(CALL + area(fp))?;
+            Ok(self.queries().ore_under(cell(origin), fp))
+        })
     }
 
     fn height_at(&mut self, x: i64, z: i64) -> wasmtime::Result<i64> {
-        self.charge(CALL)?;
-        Ok(self.queries().height_at(coord(x), coord(z)).0)
+        timed!(self, "queries.height-at", {
+            self.charge(CALL)?;
+            Ok(self.queries().height_at(coord(x), coord(z)).0)
+        })
     }
 
     fn depth_at(&mut self, x: i64, z: i64) -> wasmtime::Result<i64> {
-        self.charge(CALL)?;
-        Ok(self.queries().depth_at(coord(x), coord(z)).0)
+        timed!(self, "queries.depth-at", {
+            self.charge(CALL)?;
+            Ok(self.queries().depth_at(coord(x), coord(z)).0)
+        })
     }
 
     fn anchor_to_pos(&mut self, anchor: (i32, i32), fp: (u32, u32)) -> wasmtime::Result<wit::Vec3> {
-        let fp = footprint(fp);
-        self.charge(CALL + area(fp))?;
-        Ok(to_wit::vec3(self.queries().anchor_to_pos(cell(anchor), fp)))
+        timed!(self, "queries.anchor-to-pos", {
+            let fp = footprint(fp);
+            self.charge(CALL + area(fp))?;
+            Ok(to_wit::vec3(self.queries().anchor_to_pos(cell(anchor), fp)))
+        })
     }
 
     fn way_blockers(&mut self, s: wit::MoveSpec, from: wit::Vec3, to: wit::Vec3) -> wasmtime::Result<Vec<u32>> {
-        self.charge(CALL)?;
-        // (Its searches count what they look at as they look, and stop where the allowance ends:
-        // the answer `SimQueries` gives, as the simulation gives it.)
-        let Some((found, used)) = self.sim().way_blockers_within(&spec(s), place(from), place(to), self.work.max(0) as u64) else {
-            return Err(self.stop(Trouble::OverWork));
-        };
-        self.charge(used.saturating_add(found.len() as u64))?;
-        Ok(to_wit::ids(&found))
+        timed!(self, "queries.way-blockers", {
+            self.charge(CALL)?;
+            // (Its searches count what they look at as they look, and stop where the allowance ends:
+            // the answer `SimQueries` gives, as the simulation gives it.)
+            let Some((found, used)) = self.sim().way_blockers_within(&spec(s), place(from), place(to), self.work.max(0) as u64) else {
+                return Err(self.stop(Trouble::OverWork));
+            };
+            self.charge(used.saturating_add(found.len() as u64))?;
+            Ok(to_wit::ids(&found))
+        })
     }
 
     fn is_enemy(&mut self, a: u8, b: u8) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().is_enemy(a, b))
+        timed!(self, "queries.is-enemy", {
+            self.charge(CALL)?;
+            Ok(self.queries().is_enemy(a, b))
+        })
     }
 
     fn allied(&mut self, a: u8, b: u8) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().allied(a, b))
+        timed!(self, "queries.allied", {
+            self.charge(CALL)?;
+            Ok(self.queries().allied(a, b))
+        })
     }
 
     fn vision_slot(&mut self, player: u8) -> wasmtime::Result<u8> {
-        self.charge(CALL)?;
-        Ok(self.queries().vision_slot(player))
+        timed!(self, "queries.vision-slot", {
+            self.charge(CALL)?;
+            Ok(self.queries().vision_slot(player))
+        })
     }
 
     fn flags_at(&mut self, slot: u8, pos: wit::Vec3) -> wasmtime::Result<u8> {
-        self.charge(CALL)?;
-        Ok(self.queries().flags_at(slot, place(pos)))
+        timed!(self, "queries.flags-at", {
+            self.charge(CALL)?;
+            Ok(self.queries().flags_at(slot, place(pos)))
+        })
     }
 
     fn seen_by(&mut self, u: wit::UnitId, player: u8) -> wasmtime::Result<wit::Seen> {
-        self.charge(CALL)?;
-        Ok(to_wit::seen(self.queries().seen_by(unit(u), player)))
+        timed!(self, "queries.seen-by", {
+            self.charge(CALL)?;
+            Ok(to_wit::seen(self.queries().seen_by(unit(u), player)))
+        })
     }
 
     fn in_sight(&mut self, player: u8, pos: wit::Vec3) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().in_sight(player, place(pos)))
+        timed!(self, "queries.in-sight", {
+            self.charge(CALL)?;
+            Ok(self.queries().in_sight(player, place(pos)))
+        })
     }
 
     fn explored(&mut self, player: u8, pos: wit::Vec3) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().explored(player, place(pos)))
+        timed!(self, "queries.explored", {
+            self.charge(CALL)?;
+            Ok(self.queries().explored(player, place(pos)))
+        })
     }
 
     fn enemy_centre(&mut self, player: u8, buildings: bool) -> wasmtime::Result<Option<wit::Vec3>> {
-        self.charge(CALL + self.sim().unit_slots().len() as u64)?;
-        Ok(self.queries().enemy_centre(player, buildings).map(to_wit::vec3))
+        timed!(self, "queries.enemy-centre", {
+            self.charge(CALL + self.sim().unit_slots().len() as u64)?;
+            Ok(self.queries().enemy_centre(player, buildings).map(to_wit::vec3))
+        })
     }
 
     fn is_allowed(&mut self, type_id: u32) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        let t = self.unit_type(type_id)?;
-        Ok(self.queries().is_allowed(t))
+        timed!(self, "queries.is-allowed", {
+            self.charge(CALL)?;
+            let t = self.unit_type(type_id)?;
+            Ok(self.queries().is_allowed(t))
+        })
     }
 
     fn ai_ignores(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().ai_ignores(unit(u)))
+        timed!(self, "queries.ai-ignores", {
+            self.charge(CALL)?;
+            Ok(self.queries().ai_ignores(unit(u)))
+        })
     }
 
     fn runs_mission_script(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().runs_mission_script(unit(u)))
+        timed!(self, "queries.runs-mission-script", {
+            self.charge(CALL)?;
+            Ok(self.queries().runs_mission_script(unit(u)))
+        })
     }
 
     fn is_priority_target(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().is_priority_target(unit(u)))
+        timed!(self, "queries.is-priority-target", {
+            self.charge(CALL)?;
+            Ok(self.queries().is_priority_target(unit(u)))
+        })
     }
 
     fn build_priority(&mut self, player: u8) -> wasmtime::Result<Vec<u32>> {
-        let found = self.queries().build_priority(player);
-        self.charge(CALL + found.len() as u64)?;
-        Ok(to_wit::ids(&found))
+        timed!(self, "queries.build-priority", {
+            let found = self.queries().build_priority(player);
+            self.charge(CALL + found.len() as u64)?;
+            Ok(to_wit::ids(&found))
+        })
     }
 
     fn categories(&mut self, list: String) -> wasmtime::Result<wit::CategorySet> {
-        self.charge(CALL + list.len() as u64)?;
-        Ok(to_wit::category_set(self.queries().categories(&list)))
+        timed!(self, "queries.categories", {
+            self.charge(CALL + list.len() as u64)?;
+            Ok(to_wit::category_set(self.queries().categories(&list)))
+        })
     }
 
     fn can_place(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<bool> {
-        let t = self.unit_type(type_id)?;
-        self.charge(CALL + self.type_area(t))?;
-        Ok(self.queries().can_place(t, place(pos)))
+        timed!(self, "queries.can-place", {
+            let t = self.unit_type(type_id)?;
+            self.charge(CALL + self.type_area(t))?;
+            Ok(self.queries().can_place(t, place(pos)))
+        })
     }
 
     fn snap_to_grid(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<wit::Vec3> {
-        let t = self.unit_type(type_id)?;
-        self.charge(CALL)?;
-        Ok(to_wit::vec3(self.queries().snap_to_grid(t, place(pos))))
+        timed!(self, "queries.snap-to-grid", {
+            let t = self.unit_type(type_id)?;
+            self.charge(CALL)?;
+            Ok(to_wit::vec3(self.queries().snap_to_grid(t, place(pos))))
+        })
     }
 
     fn placement_error_without(&mut self, type_id: u32, pos: wit::Vec3, gone: wit::UnitId) -> wasmtime::Result<Option<wit::PlacementError>> {
-        let t = self.unit_type(type_id)?;
-        self.charge(CALL + self.type_area(t))?;
-        Ok(self.queries().placement_error_without(t, place(pos), unit(gone)).map(to_wit::placement_error))
+        timed!(self, "queries.placement-error-without", {
+            let t = self.unit_type(type_id)?;
+            self.charge(CALL + self.type_area(t))?;
+            Ok(self.queries().placement_error_without(t, place(pos), unit(gone)).map(to_wit::placement_error))
+        })
     }
 
     fn reclaim_value(&mut self, def: u32) -> wasmtime::Result<(i64, i64)> {
-        self.charge(CALL)?;
-        let d = self.feature_def(def)?;
-        let (metal, energy) = self.queries().reclaim_value(d);
-        Ok((metal.0, energy.0))
+        timed!(self, "queries.reclaim-value", {
+            self.charge(CALL)?;
+            let d = self.feature_def(def)?;
+            let (metal, energy) = self.queries().reclaim_value(d);
+            Ok((metal.0, energy.0))
+        })
     }
 
     fn next_upgrade(&mut self, u: wit::UnitId) -> wasmtime::Result<Option<u32>> {
-        self.charge(CALL + 64)?;
-        Ok(self.queries().next_upgrade(unit(u)).map(|t| t as u32))
+        timed!(self, "queries.next-upgrade", {
+            self.charge(CALL + 64)?;
+            Ok(self.queries().next_upgrade(unit(u)).map(|t| t as u32))
+        })
     }
 
     fn self_work_progress(&mut self, u: wit::UnitId) -> wasmtime::Result<Option<(wit::SelfJob, i64)>> {
-        self.charge(CALL)?;
-        Ok(self.queries().self_work_progress(unit(u)).map(|(job, done)| (to_wit::self_job(job), done.0)))
+        timed!(self, "queries.self-work-progress", {
+            self.charge(CALL)?;
+            Ok(self.queries().self_work_progress(unit(u)).map(|(job, done)| (to_wit::self_job(job), done.0)))
+        })
     }
 
     fn room_to_become(&mut self, u: wit::UnitId, to: u32) -> wasmtime::Result<bool> {
-        let t = self.unit_type(to)?;
-        self.charge(CALL + self.type_area(t))?;
-        Ok(self.queries().room_to_become(unit(u), t))
+        timed!(self, "queries.room-to-become", {
+            let t = self.unit_type(to)?;
+            self.charge(CALL + self.type_area(t))?;
+            Ok(self.queries().room_to_become(unit(u), t))
+        })
     }
 
     fn enhancement_fit(&mut self, u: wit::UnitId, index: u16) -> wasmtime::Result<wit::EnhancementFit> {
-        self.charge(CALL)?;
-        Ok(to_wit::enhancement_fit(self.queries().enhancement_fit(unit(u), index)))
+        timed!(self, "queries.enhancement-fit", {
+            self.charge(CALL)?;
+            Ok(to_wit::enhancement_fit(self.queries().enhancement_fit(unit(u), index)))
+        })
     }
 
     fn adjacency_bonus(&mut self, giver: u32, receiver: wit::UnitId) -> wasmtime::Result<(Vec<i64>, u8)> {
-        let g = self.unit_type(giver)?;
-        self.charge(CALL + 4 * self.type_area(g))?;
-        let (change, bits) = self.queries().adjacency_bonus(g, unit(receiver));
-        Ok((to_wit::fxs(&change), bits))
+        timed!(self, "queries.adjacency-bonus", {
+            let g = self.unit_type(giver)?;
+            self.charge(CALL + 4 * self.type_area(g))?;
+            let (change, bits) = self.queries().adjacency_bonus(g, unit(receiver));
+            Ok((to_wit::fxs(&change), bits))
+        })
     }
 
     fn can_toggle(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().can_toggle(unit(u)))
+        timed!(self, "queries.can-toggle", {
+            self.charge(CALL)?;
+            Ok(self.queries().can_toggle(unit(u)))
+        })
     }
 
     fn unit_flows(&mut self, u: wit::UnitId) -> wasmtime::Result<wit::UnitFlows> {
-        self.charge(CALL)?;
-        Ok(to_wit::unit_flows(self.queries().unit_flows(unit(u))))
+        timed!(self, "queries.unit-flows", {
+            self.charge(CALL)?;
+            Ok(to_wit::unit_flows(self.queries().unit_flows(unit(u))))
+        })
     }
 
     fn stands_still(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().stands_still(unit(u)))
+        timed!(self, "queries.stands-still", {
+            self.charge(CALL)?;
+            Ok(self.queries().stands_still(unit(u)))
+        })
     }
 
     fn being_taken_apart(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().being_taken_apart(unit(u)))
+        timed!(self, "queries.being-taken-apart", {
+            self.charge(CALL)?;
+            Ok(self.queries().being_taken_apart(unit(u)))
+        })
     }
 
     fn submerged(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().submerged(unit(u)))
+        timed!(self, "queries.submerged", {
+            self.charge(CALL)?;
+            Ok(self.queries().submerged(unit(u)))
+        })
     }
 
     fn submerged_at(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<bool> {
-        let t = self.unit_type(type_id)?;
-        self.charge(CALL)?;
-        Ok(self.queries().submerged_at(t, place(pos)))
+        timed!(self, "queries.submerged-at", {
+            let t = self.unit_type(type_id)?;
+            self.charge(CALL)?;
+            Ok(self.queries().submerged_at(t, place(pos)))
+        })
     }
 
     fn in_water(&mut self, u: wit::UnitId) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        Ok(self.queries().in_water(unit(u)))
+        timed!(self, "queries.in-water", {
+            self.charge(CALL)?;
+            Ok(self.queries().in_water(unit(u)))
+        })
     }
 
     fn in_water_at(&mut self, type_id: u32, pos: wit::Vec3) -> wasmtime::Result<bool> {
-        let t = self.unit_type(type_id)?;
-        self.charge(CALL)?;
-        Ok(self.queries().in_water_at(t, place(pos)))
+        timed!(self, "queries.in-water-at", {
+            let t = self.unit_type(type_id)?;
+            self.charge(CALL)?;
+            Ok(self.queries().in_water_at(t, place(pos)))
+        })
     }
 
     fn clear_shot(&mut self, u: wit::UnitId, target: wit::Target) -> wasmtime::Result<bool> {
-        let u = unit(u);
-        // (A place taken as every question takes one: no further off than a map reaches.)
-        let target = match target {
-            wit::Target::Ground(p) => api::Target::Ground(place(p)),
-            other => to_api::target(other),
-        };
-        // (Charged the ground it looks at, before it looks: nothing past the call where the answer
-        // is false at once, as for a unit its side does not see.)
-        let queries = self.queries();
-        self.charge(CALL.saturating_add(queries.clear_shot_work(u, target)))?;
-        Ok(queries.clear_shot(u, target))
+        timed!(self, "queries.clear-shot", {
+            let u = unit(u);
+            // (A place taken as every question takes one: no further off than a map reaches.)
+            let target = match target {
+                wit::Target::Ground(p) => api::Target::Ground(place(p)),
+                other => to_api::target(other),
+            };
+            // (Charged the ground it looks at, before it looks: nothing past the call where the answer
+            // is false at once, as for a unit its side does not see.)
+            let queries = self.queries();
+            self.charge(CALL.saturating_add(queries.clear_shot_work(u, target)))?;
+            Ok(queries.clear_shot(u, target))
+        })
     }
 
     fn keeps_to_own_targets(&mut self, type_id: u32, slot: u32, weapon: u32, target_type: u32, owner: u8) -> wasmtime::Result<bool> {
-        self.charge(CALL)?;
-        let (t, s, w, target) = (self.unit_type(type_id)?, self.weapon_slot(slot)?, self.weapon_type(weapon)?, self.unit_type(target_type)?);
-        Ok(self.queries().keeps_to_own_targets(t, s, w, target, owner))
+        timed!(self, "queries.keeps-to-own-targets", {
+            self.charge(CALL)?;
+            let (t, s, w, target) = (self.unit_type(type_id)?, self.weapon_slot(slot)?, self.weapon_type(weapon)?, self.unit_type(target_type)?);
+            Ok(self.queries().keeps_to_own_targets(t, s, w, target, owner))
+        })
     }
 }
 

@@ -32,7 +32,10 @@ pub mod vision;
 pub mod voice;
 pub mod world;
 
-pub use battle::{Adjacency, Allowance, Battle, Boost, Contact, Economy, EnhancementFit, FileError, Launch, Lists, MapFigures, Player, Queries, Snapshot, Unit, UnitFlows, WeaponState};
+pub use battle::{
+    Adjacency, Allowance, Battle, Boost, Contact, Economy, EnhancementFit, FileError, Hit, Launch, Lists, MapFigures, Player, Queries, Snapshot, Unit, UnitFlows, WeaponState, rank_of,
+    veterancy_of,
+};
 pub use catalogue::{
     ADJACENCY_AFFECTS, Abilities, AdjacencyAffect, AdjacencyBonus, Aura, Catalogue, Enhancement, EnhancementDef, FeatureDef, GameData, MAX_STOCKPILE, MAX_WEAPONS, MapKeys,
     RemoteView, STRATEGIC_CLASS, Shield, Slot, Toggle, UnitDef, UnitType, UnitTypes, WeaponDef, WeaponType, WeaponTypes,
@@ -47,3 +50,9 @@ pub use unit::{BuildJob, Order, SelfJob, SelfWork, Target, UnitId};
 pub use vision::{Seen, Vision};
 pub use voice::{Answer, Audience, Blank, Line};
 pub use world::{CELL, MoveSpec, Occupant, PlacementError, Region, World};
+
+/// The version of the computer players' contract (`sdk/wit`) this crate goes with: a module made
+/// for it imports the contract's interfaces at this version (`ta-reborn:computer-player/battle@1.1.0`).
+/// The game runs modules made for its own version of the contract and every earlier one of the same
+/// major version: a later one adds to what an earlier one has, and changes none of it.
+pub const CONTRACT_VERSION: &str = "1.1.0";

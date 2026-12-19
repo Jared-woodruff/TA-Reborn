@@ -36,6 +36,7 @@ use wasmtime::component::{Component, HasSelf, Linker};
 
 pub use files::AiFiles;
 use imports::{Host, Stop, Trouble};
+pub use imports::{ImportTime, SNAPSHOT};
 
 /// The contract's types and the module's imports and exports, as wasmtime gives them.
 pub mod bindings {
@@ -247,9 +248,14 @@ fn link(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
     contract::debug::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::voice::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::log::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
-    linker.instance("ta-reborn:computer-player/allowances@1.0.0")?.func_wrap("left", |mut store: wasmtime::StoreContextMut<'_, Host>, (): ()| {
+    linker.instance(&format!("ta-reborn:computer-player/allowances@{}", ta_ai_api::CONTRACT_VERSION))?.func_wrap("left", |mut store: wasmtime::StoreContextMut<'_, Host>, (): ()| {
+        let started = store.data().timing();
         let fuel_left = store.get_fuel()?;
-        Ok((store.data_mut().allowance_left(fuel_left)?,))
+        let left = store.data_mut().allowance_left(fuel_left);
+        if let Some(started) = started {
+            store.data_mut().timed("allowances.left", started);
+        }
+        Ok((left?,))
     })?;
     Ok(())
 }
@@ -420,6 +426,21 @@ impl ModuleAi {
     /// How many things it said past the voice's allowance, all told: nobody heard them.
     pub fn not_heard(&mut self) -> u64 {
         self.host_mut().voice().not_heard()
+    }
+
+    /// Times its imports from now on (or no longer): each import's calls and the time the game
+    /// takes answering them, and the battle's snapshots, for its maker (`ta-tools soak --ai
+    /// --details`). It changes nothing the module is told; it costs a little time a call.
+    pub fn time_imports(&mut self, on: bool) {
+        self.host_mut().time_imports(on);
+    }
+
+    /// Its imports' times since [`ModuleAi::time_imports`], most time first (the battle's
+    /// snapshots as [`SNAPSHOT`]); none while they are not timed.
+    pub fn import_times(&self) -> Option<Vec<(&'static str, ImportTime)>> {
+        let mut times: Vec<_> = self.host().import_times()?.iter().map(|(&name, &t)| (name, t)).collect();
+        times.sort_by(|a, b| b.1.nanos.cmp(&a.1.nanos).then(a.0.cmp(b.0)));
+        Some(times)
     }
 
     /// A think's commands, checked and made the simulation's.
@@ -595,6 +616,13 @@ impl Computer {
 
     /// The module playing, or that stopped (with the game's own standing in).
     pub fn module_ai(&self) -> Option<&ModuleAi> {
+        match self {
+            Computer::BuiltIn(_) => None,
+            Computer::Module { ai, .. } => Some(ai),
+        }
+    }
+
+    pub fn module_ai_mut(&mut self) -> Option<&mut ModuleAi> {
         match self {
             Computer::BuiltIn(_) => None,
             Computer::Module { ai, .. } => Some(ai),

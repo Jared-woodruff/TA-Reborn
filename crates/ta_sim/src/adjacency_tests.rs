@@ -338,10 +338,10 @@ fn a_building_killed_gives_and_takes_no_more() {
     sim.step(&[]);
     let helped = |sim: &Sim| sim.adjacency_given(sim.unit(power).unwrap()).iter().map(|&(g, _)| g).collect::<Vec<_>>();
     assert_eq!(helped(&sim), [shop, radar]);
-    sim.damage_unit(radar, Fx::from_int(100_000), power, FxVec3::ZERO);
+    sim.damage_unit(radar, Fx::from_int(100_000), power, FxVec3::ZERO, None);
     sim.step(&[]);
     assert_eq!(helped(&sim), [shop], "the radar killed: the workshop alone");
-    sim.damage_unit(power, Fx::from_int(100_000), shop, FxVec3::ZERO);
+    sim.damage_unit(power, Fx::from_int(100_000), shop, FxVec3::ZERO, None);
     for _ in 0..3 {
         sim.step(&[]);
     }

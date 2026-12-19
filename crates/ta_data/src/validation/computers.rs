@@ -17,9 +17,10 @@ use crate::validation::{EngineUse, Issue, Own, Report, Severity, Support};
 use crate::words::{Fill, Words, en, enf};
 
 /// The contract's package, as a component's imports name its interfaces
-/// (`ta-reborn:computer-player/battle@1.0.0`), and the version of it this TA Reborn runs.
+/// (`ta-reborn:computer-player/battle@1.1.0`), and the version of it this TA Reborn runs: it runs
+/// modules made for that version and every earlier one of the same major version ([`runs`]).
 pub const CONTRACT: &str = "ta-reborn:computer-player";
-pub const CONTRACT_VERSION: &str = "1.0.0";
+pub const CONTRACT_VERSION: &str = ta_ai_api::CONTRACT_VERSION;
 /// The contract's interfaces a computer player may import (none it does not use), and the
 /// functions it exports.
 pub const INTERFACES: [&str; 8] = ["battle", "queries", "allowances", "files", "debug", "voice", "log", "types"];
@@ -92,7 +93,7 @@ pub fn inspect(bytes: &[u8]) -> Result<(), Problem> {
                     if !INTERFACES.contains(&interface) {
                         return Err(Problem::Imports(name.to_string()));
                     }
-                    if version != CONTRACT_VERSION {
+                    if !runs(version) {
                         return Err(Problem::Version(version.to_string()));
                     }
                 }
@@ -111,6 +112,23 @@ pub fn inspect(bytes: &[u8]) -> Result<(), Problem> {
     match EXPORTS.into_iter().find(|wanted| !exports.contains(wanted)) {
         Some(missing) => Err(Problem::Exports(missing)),
         None => Ok(()),
+    }
+}
+
+/// Whether this TA Reborn runs a module made for version `version` of the contract: one of the
+/// same major version as its own ([`CONTRACT_VERSION`]), and no later (a later one may call what
+/// this one does not have; an earlier one calls only what this one has too, a later version adding
+/// to what an earlier has and changing none of it). The engine's linker gives a module's imports
+/// of an earlier version this one's, as semantic versioning has it.
+pub fn runs(version: &str) -> bool {
+    fn parts(v: &str) -> Option<(u64, u64, u64)> {
+        let mut it = v.split('.').map(|p| p.parse::<u64>().ok());
+        let parts = (it.next()??, it.next()??, it.next()??);
+        it.next().is_none().then_some(parts)
+    }
+    match (parts(version), parts(CONTRACT_VERSION)) {
+        (Some(theirs), Some(ours)) => theirs.0 == ours.0 && theirs.0 > 0 && theirs <= ours,
+        _ => false,
     }
 }
 
@@ -354,6 +372,17 @@ mod tests {
             let (words, suggestion) = problem_words("ai/x.wasm", &problem);
             assert!(words.english().starts_with("ai/x.wasm "), "{}", words.english());
             assert!(!suggestion.is_empty());
+        }
+    }
+
+    #[test]
+    fn modules_of_every_earlier_version_of_the_same_major_run() {
+        assert_eq!(CONTRACT_VERSION, "1.1.0", "the cases below are this version's");
+        for older in ["1.0.0", "1.0.3", "1.1.0"] {
+            assert!(runs(older), "{older}");
+        }
+        for not in ["1.1.1", "1.2.0", "2.0.0", "0.9.0", "0.0.1", "1.0", "1", "1.0.0.0", "1.0.0-rc1", "v1.0.0", ""] {
+            assert!(!runs(not), "{not}");
         }
     }
 }

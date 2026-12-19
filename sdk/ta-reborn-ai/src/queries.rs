@@ -4,6 +4,11 @@
 //! still while a module thinks, and a computer player looking over sites for its buildings asks of
 //! the same cells again and again (the game's own, hundreds of thousands of times in a think late in
 //! a large battle), each a call into the game.
+//!
+//! The ground's regions are kept for the battle, a row of the map at a time as first asked
+//! (`component-row`, contract 1.1): the battle works them out from the ground as it loads and never
+//! changes them, and a computer player mapping the ground asks of every cell (a call each, but for
+//! this: on a large map more than a million).
 
 use std::cell::RefCell;
 
@@ -28,12 +33,52 @@ struct Cells {
     occupants: Vec<Occupant>,
 }
 
+/// The ground's regions by movement class, as asked: each class's rows of the map, those asked
+/// kept for the battle.
+#[derive(Default)]
+struct Regions {
+    width: u32,
+    height: u32,
+    classes: Vec<(MoveSpec, Vec<Option<Box<[Region]>>>)>,
+    /// The classes the game has no regions for in this call (it may have them by the next).
+    missing: Vec<MoveSpec>,
+}
+
+impl Regions {
+    /// `spec`'s region of the cell `anchor` as kept, its row asked for first; none for a cell off
+    /// the map, or a class the game has no regions for (the game answers those itself).
+    fn component(&mut self, spec: &MoveSpec, (cx, cz): (i32, i32)) -> Option<Region> {
+        if cx < 0 || cz < 0 || cx as u32 >= self.width || cz as u32 >= self.height || self.missing.contains(spec) {
+            return None;
+        }
+        let k = match self.classes.iter().position(|(s, _)| s == spec) {
+            Some(k) => k,
+            None => {
+                self.classes.push((*spec, vec![None; self.height as usize]));
+                self.classes.len() - 1
+            }
+        };
+        let row = &mut self.classes[k].1[cz as usize];
+        if row.is_none() {
+            match host::component_row(to_wit::move_spec(spec), cz) {
+                Some(cells) if cells.len() == self.width as usize => *row = Some(cells.into_boxed_slice()),
+                _ => {
+                    self.missing.push(*spec);
+                    return None;
+                }
+            }
+        }
+        row.as_ref().map(|cells| cells[cx as usize])
+    }
+}
+
 thread_local! {
     static CELLS: RefCell<Cells> = RefCell::new(Cells::default());
+    static REGIONS: RefCell<Regions> = RefCell::new(Regions::default());
 }
 
 /// A call of the game's begins, on a map `width` × `height` cells: what was kept of the last is
-/// forgotten (the battle has moved on since).
+/// forgotten (the battle has moved on since), but for the ground's regions.
 pub(crate) fn new_call(width: u32, height: u32) {
     CELLS.with_borrow_mut(|c| {
         if (c.width, c.height) != (width, height) {
@@ -45,6 +90,12 @@ pub(crate) fn new_call(width: u32, height: u32) {
             c.call = 1;
         }
     });
+    REGIONS.with_borrow_mut(|r| {
+        if (r.width, r.height) != (width, height) {
+            *r = Regions { width, height, ..Regions::default() };
+        }
+        r.missing.clear();
+    });
 }
 
 fn id(unit: UnitId) -> crate::wit::UnitId {
@@ -53,7 +104,7 @@ fn id(unit: UnitId) -> crate::wit::UnitId {
 
 impl Queries for HostQueries {
     fn component(&self, spec: &MoveSpec, anchor: (i32, i32)) -> Region {
-        host::component(to_wit::move_spec(spec), anchor)
+        REGIONS.with_borrow_mut(|r| r.component(spec, anchor)).unwrap_or_else(|| host::component(to_wit::move_spec(spec), anchor))
     }
 
     fn passable(&self, spec: &MoveSpec, anchor: (i32, i32), ignore: Option<u32>) -> bool {

@@ -114,7 +114,8 @@ enum Cmd {
         /// The report as JSON.
         #[arg(long)]
         json: bool,
-        /// Also print the battle as it goes, as the soak test does (for tuning).
+        /// Also print the battle as it goes, as the soak test does (for tuning), and where a mod's
+        /// computer player's thinks' time went, by the contract's import.
         #[arg(long)]
         details: bool,
         /// A mod's computer player plays P0 (and P2...): its id in its mod's mod.toml, or
@@ -129,6 +130,11 @@ enum Cmd {
         /// and `--ai` and `--against`, take turns round them.
         #[arg(long, default_value_t = 2)]
         players: usize,
+        /// The start positions by their number in the map's list (from 0), comma-separated, one
+        /// for each player in turn: `2,0` plays P0 from the map's third and P1 from its first.
+        /// Default: the map's first ones, in its order.
+        #[arg(long, value_delimiter = ',', value_name = "N,N...")]
+        starts: Vec<usize>,
         /// Play the battle once, though a mod's computer player plays.
         #[arg(long)]
         once: bool,
@@ -854,10 +860,10 @@ fn main() -> Result<()> {
         Cmd::Mod { cmd: ModCmd::Pack { folder, out, force } } => mod_pack::run(&folder, out.as_deref(), force)?,
         Cmd::Ai { cmd: AiCmd::New { folder, from, id, name } } => ai::new(&folder, from, id, name)?,
         Cmd::Ai { cmd: AiCmd::Build { folder } } => ai::build(&folder)?,
-        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, once } => {
+        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, starts, once } => {
             let ai = ai.as_deref().map(soak::Asked::parse).transpose()?;
             let against = against.as_deref().map(soak::Against::parse).transpose()?;
-            let options = soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, once };
+            let options = soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, starts, once };
             // (On a thread with the stack the game's battles have, 16 MiB: a module's calls nest on
             // it, up to `ta_ai_host::stack::STACK_BYTES`; Windows gives a program's own 1 MiB.)
             let played = std::thread::Builder::new().name("soak".into()).stack_size(16 << 20).spawn(move || soak::run(&options))?.join();

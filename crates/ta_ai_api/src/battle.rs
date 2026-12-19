@@ -65,9 +65,47 @@ pub struct Unit {
     pub toggled: bool,
     /// The unit it is a drone of.
     pub drone_of: Option<UnitId>,
+    /// The units it has destroyed, and the experience they make (each kill weighed by the
+    /// victim's worth against its own), which make its rank ([`Unit::rank`]). Of the player's own
+    /// units alone, as its interface shows them: zero for its allies' and the enemy's.
+    pub kills: u32,
+    pub xp: Fx,
+}
+
+/// How seasoned a unit of `xp` experience is, from 0 toward 1 (`xp / (xp + 3)`): a hit on it does
+/// that much less harm, up to three tenths, and its rank comes of it ([`rank_of`]).
+pub fn veterancy_of(xp: Fx) -> Fx {
+    xp / (xp + Fx::from_int(3))
+}
+
+/// The rank a unit of `xp` experience shows its player: 0 recruit, 1 veteran, 2 hardened, 3 elite
+/// (from about 1, 3 and 6 experience).
+pub fn rank_of(xp: Fx) -> u8 {
+    let v = veterancy_of(xp);
+    if v >= Fx::from_ratio(2, 3) {
+        3
+    } else if v >= Fx::from_ratio(1, 2) {
+        2
+    } else if v >= Fx::from_ratio(1, 4) {
+        1
+    } else {
+        0
+    }
 }
 
 impl Unit {
+    /// How seasoned it is, from 0 toward 1 ([`veterancy_of`]).
+    #[inline]
+    pub fn veterancy(&self) -> Fx {
+        veterancy_of(self.xp)
+    }
+
+    /// The rank its player sees: 0 recruit, 1 veteran, 2 hardened, 3 elite ([`rank_of`]).
+    #[inline]
+    pub fn rank(&self) -> u8 {
+        rank_of(self.xp)
+    }
+
     #[inline]
     pub fn is_complete(&self) -> bool {
         self.build_progress >= Fx::ONE
@@ -198,6 +236,20 @@ pub struct Contact {
     pub carried: bool,
 }
 
+/// One of a player's units hit since its computer player's last turn: the last hit it took, as
+/// the player learns of it (its unit under attack).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub unit: UnitId,
+    /// When it was hit last.
+    pub tick: u64,
+    /// The weapon type that hit it, if a weapon did (none: its own end, a fall, the ground).
+    pub weapon: Option<usize>,
+    /// Who fired, if the player may know: a unit of its side, an enemy's in sight, or one on its
+    /// radar or sonar (a [`Contact`]); none for one hidden from it, or gone.
+    pub attacker: Option<UnitId>,
+}
+
 /// The map's figures that hold for the battle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MapFigures {
@@ -239,6 +291,9 @@ pub struct Snapshot {
     pub signals: Vec<Signal>,
     /// The strategic missiles in flight.
     pub launches: Vec<Launch>,
+    /// The player's own units hit since its computer player's last turn (on its first, since the
+    /// battle began), in slot order: the last hit each took.
+    pub hits: Vec<Hit>,
 }
 
 /// What a battle keeps that a computer player reads where it is kept, not copied for its turn.
@@ -411,6 +466,8 @@ pub struct Battle<'a> {
     pub signals: &'a [Signal],
     pub contacts: &'a [Contact],
     pub launches: &'a [Launch],
+    /// Its own units hit since its last turn ([`Snapshot::hits`]).
+    pub hits: &'a [Hit],
     priority_targets: &'a [UnitId],
     units: &'a [Option<Unit>],
     ceasefire_left: Option<u64>,
@@ -438,6 +495,7 @@ impl<'a> Battle<'a> {
             signals: &snapshot.signals,
             contacts: &snapshot.contacts,
             launches: &snapshot.launches,
+            hits: &snapshot.hits,
             priority_targets: lists.priority_targets,
             units: &snapshot.units,
             ceasefire_left: snapshot.ceasefire_left,

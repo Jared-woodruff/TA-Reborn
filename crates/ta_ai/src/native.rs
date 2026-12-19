@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use ta_ai_api::{
-    Abilities, Adjacency, AdjacencyBonus, Aura, Battle, Boost, Catalogue, CategorySet, Command, Contact, Economy, Enhancement, EnhancementDef, EnhancementFit, FeatureDef, GameData,
+    Abilities, Adjacency, AdjacencyBonus, Aura, Battle, Boost, Catalogue, CategorySet, Command, Contact, Economy, Enhancement, EnhancementDef, EnhancementFit, FeatureDef, GameData, Hit,
     Launch, Lists, MapFigures, MoveSpec, Occupant, PlacementError, Player, Queries, Region, RemoteView, Seen, SelfJob, Shield, Snapshot, Target, Toggle, Unit, UnitDef,
     UnitFlows, UnitId, UnitType, UnitTypes, WeaponDef, WeaponState, WeaponType, WeaponTypes,
 };
@@ -411,6 +411,8 @@ fn feature_def(f: &ta_data::FeatureDef) -> FeatureDef {
 /// contacts; its side's signals; no enemy's economy), or all of it.
 fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
     let enemy = |owner: u8| eyes.is_some_and(|me| sim.is_enemy(me, owner));
+    // (The hits since the snapshot last taken into it: its computer player's last turn.)
+    let since = s.tick;
     s.tick = sim.tick;
     s.seed = sim.seed;
     s.wind = sim.wind;
@@ -430,6 +432,7 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
     let slots = sim.unit_slots();
     s.units.truncate(slots.len());
     s.contacts.clear();
+    s.hits.clear();
     for (k, slot) in slots.iter().enumerate() {
         // An enemy's: in sight, what a player sees of it; on radar alone, a contact (not once
         // dead: its blip goes); else nothing.
@@ -457,6 +460,21 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
             let me = eyes.unwrap_or_default();
             m.cargo.retain(|&c| sim.unit(c).is_some_and(|c| sim.seen_by(c, me) == Seen::Visible));
         }
+        // (Kills and experience the player's own units alone: its interface shows no other's rank.)
+        if let Some(Some(m)) = s.units.get_mut(k)
+            && eyes.is_some_and(|me| m.owner != me)
+        {
+            m.kills = 0;
+            m.xp = Fx::ZERO;
+        }
+        if let Some(u) = slot
+            && eyes.is_none_or(|me| u.owner == me)
+            && u.last_hit_tick > since
+        {
+            // (Not itself: a fall, its own end.)
+            let attacker = u.last_attacker.filter(|&a| a != u.id && known_attacker(sim, a, eyes));
+            s.hits.push(Hit { unit: u.id, tick: u.last_hit_tick, weapon: u.last_weapon, attacker });
+        }
     }
     s.signals.clear();
     s.signals.extend(sim.signals.iter().filter(|g| !enemy(g.player)).copied());
@@ -467,6 +485,22 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
             .filter(|p| !p.dead && sim.weapon_types.get(p.weapon).nuclear_launch())
             .map(|p| Launch { owner_player: p.owner_player, weapon: p.weapon, pos: p.pos }),
     );
+}
+
+/// Whether player `eyes` may know who fired at its unit (all may, for none: a test's look inside):
+/// a unit of its side, an enemy's in sight, or one on its radar or sonar (not once dead: its blip
+/// goes), as its snapshot has them.
+fn known_attacker(sim: &Sim, attacker: UnitId, eyes: Option<u8>) -> bool {
+    let Some(a) = sim.unit(attacker) else { return false };
+    let Some(me) = eyes else { return true };
+    if !sim.is_enemy(me, a.owner) {
+        return true;
+    }
+    match sim.seen_by(a, me) {
+        Seen::Visible => true,
+        Seen::Radar => !a.dead,
+        Seen::Hidden => false,
+    }
 }
 
 /// Of an enemy's unit in sight, what a player does not see: its orders and where they lead, its
@@ -545,6 +579,8 @@ fn new_unit(u: &ta_sim::Unit) -> Unit {
         self_destruct_at: u.self_destruct_at,
         toggled: u.toggled,
         drone_of: u.drone_of,
+        kills: u.kills.min(u64::from(u32::MAX)) as u32,
+        xp: u.xp,
     }
 }
 
@@ -586,6 +622,8 @@ fn fill_unit(m: &mut Unit, u: &ta_sim::Unit) {
         self_destruct_at,
         toggled,
         drone_of,
+        kills,
+        xp,
     } = m;
     *direct_control = u.direct_control.as_ref().map(|d| d.player);
     *id = u.id;
@@ -633,6 +671,8 @@ fn fill_unit(m: &mut Unit, u: &ta_sim::Unit) {
     *self_destruct_at = u.self_destruct_at;
     *toggled = u.toggled;
     *drone_of = u.drone_of;
+    *kills = u.kills.min(u64::from(u32::MAX)) as u32;
+    *xp = u.xp;
 }
 
 fn boost(b: &ta_sim::Boost) -> Boost {
