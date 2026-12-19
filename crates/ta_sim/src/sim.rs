@@ -4468,13 +4468,16 @@ impl Sim {
         let owner = self.unit(id).map_or(0, |u| u.owner);
         // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
         let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).transport_capacity > 0;
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && tu.owner == owner && tu.id != id && t.def.can_reclaim && !loaded(tu)) else {
+        // Ours, or an enemy's in sight, as in TA (taken apart for its metal under fire); not an
+        // ally's.
+        let takes = |tu: &Unit| tu.owner == owner || self.is_enemy(owner, tu.owner) && self.seen_by(tu, owner) != Seen::Hidden;
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && takes(tu) && tu.id != id && t.def.can_reclaim && !loaded(tu)) else {
             done(self);
             return;
         };
         let types = self.types.clone();
         let tt = types.get(tu.type_id);
-        let (target_pos, work, saved) = (tu.pos, tu.build_work, tu.metal_saved);
+        let (target_pos, work, saved, enemy) = (tu.pos, tu.build_work, tu.metal_saved, tu.owner != owner);
         let u = self.unit(id).unwrap();
         if !self.in_build_range(u, target_pos, tt.footprint) {
             if u.path_goal.is_none() && u.move_request == Some(target_pos) || t.locomotion == Locomotion::Static {
@@ -4568,10 +4571,19 @@ impl Sim {
             if let Some(tu) = self.unit_mut(target) {
                 tu.dead = true;
                 tu.reclaim_owed = Fx::ZERO;
-                // Gone without a Killed script, wreck or blast; taken apart by its own side,
-                // so no battle loss.
+                // Gone without a Killed script, wreck or blast. Taken apart by its own side, no
+                // battle loss; by an enemy, a loss to its side and the builder's kill.
                 tu.death_processed = true;
-                tu.removed = true;
+                tu.removed = !enemy;
+                if enemy {
+                    tu.killer = Some(id);
+                }
+            }
+            if enemy {
+                self.players[owner as usize].stats.kills += 1;
+                if let Some(u) = self.unit_mut(id) {
+                    u.kills += 1;
+                }
             }
             done(self);
         }

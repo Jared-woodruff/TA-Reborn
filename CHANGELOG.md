@@ -99,6 +99,9 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Builders reclaim enemy units, as in TA: Reclaim on an enemy in sight takes it apart, and its
+  metal comes to you. It counts as a kill for you and a loss for its owner. Allies' units are
+  left alone.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A
