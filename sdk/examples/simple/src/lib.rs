@@ -7,9 +7,12 @@
 //! gathers. Every order goes through the battle's own rules: the simulation refuses what a unit
 //! cannot do, so a computer player need not be sure, only sensible.
 //!
+//! It also marks for its maker what it is about, as the game shows with `TA_AI_DEBUG=1` ([`marks`]).
+//!
 //! Options: `wave` (armed units in a wave, 8 if not chosen).
 
-use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Locomotion, Options, Order, Unit, UnitId, UnitType, log};
+use ta_reborn_ai::mark::colours;
+use ta_reborn_ai::{Battle, Command, ComputerPlayer, Fx, FxVec3, Locomotion, Mark, Options, Order, Unit, UnitId, UnitType, log};
 
 struct Simple {
     player: u8,
@@ -18,6 +21,8 @@ struct Simple {
     deposits: Vec<FxVec3>,
     wave: usize,
     waves: u32,
+    /// Where the last wave went.
+    target: Option<FxVec3>,
 }
 
 /// What a unit type is good for, as this computer player sees it.
@@ -58,7 +63,7 @@ impl ComputerPlayer for Simple {
         let mut deposits: Vec<FxVec3> = battle.features.iter().filter(|f| f.alive && battle.data.features[f.def].is_metal_deposit()).map(|f| f.pos).collect();
         deposits.sort_by_key(|p| ((*p - home).xz().length_sq_raw(), p.x.0, p.z.0));
         log::info!("simple: player {player}, {} deposits known", deposits.len());
-        Ok(Simple { player, home, deposits, wave, waves: 0 })
+        Ok(Simple { player, home, deposits, wave, waves: 0, target: None })
     }
 
     fn think(&mut self, battle: &Battle) -> Vec<Command> {
@@ -110,14 +115,37 @@ impl ComputerPlayer for Simple {
             && let Some(&target) = battle.start_spots.iter().max_by_key(|p| ((**p - self.home).xz().length_sq_raw(), p.x.0, p.z.0))
         {
             self.waves += 1;
+            self.target = Some(target);
             log::info!("simple: wave {} of {} units", self.waves, idle.len());
-            out.push(Command::Order { player: me, units: idle, order: Order::Fight(target), queue: false });
+            out.push(Command::Order { player: me, units: idle.clone(), order: Order::Fight(target), queue: false });
         }
+        self.marks(battle, &mine, idle.len());
         out
     }
 }
 
 impl Simple {
+    /// Marks for its maker, a think's at a time (the game shows them with `TA_AI_DEBUG=1`, until
+    /// the next think; nothing changes in the battle): home, and how many stand ready for the next
+    /// wave; the deposits it means to take next; each builder's way to what it builds; the last
+    /// wave's way.
+    fn marks(&self, battle: &Battle, mine: &[&Unit], ready: usize) {
+        battle.mark(Mark::circle(self.home, Fx::from_int(160), colours::GREEN));
+        battle.mark(Mark::label(self.home, format!("{ready}/{} ready", self.wave), colours::GREEN));
+        for &d in self.deposits.iter().take(4) {
+            battle.mark(Mark::point(d, colours::YELLOW));
+        }
+        for u in mine {
+            if let Some(Order::Build { pos, .. }) = u.orders.front() {
+                battle.mark(Mark::line(u.pos, *pos, colours::CYAN));
+            }
+        }
+        if let Some(target) = self.target {
+            battle.mark(Mark::line(self.home, target, colours::RED));
+            battle.mark(Mark::label(target, format!("wave {}", self.waves), colours::RED));
+        }
+    }
+
     /// The nearest deposit home that a building of `type_id` fits on now.
     fn deposit_for(&self, battle: &Battle, type_id: usize) -> Option<FxVec3> {
         self.deposits.iter().take(12).map(|&d| battle.snap_to_grid(type_id, d)).find(|&at| battle.can_place(type_id, at))

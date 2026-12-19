@@ -177,6 +177,29 @@ pub(crate) fn circle(lens: &Lens, ground: &dyn Fn(f32, f32) -> f32, centre: Vec3
     runs.finish(true)
 }
 
+/// The straight line from `from` to `to` laid on the ground, `lift` over it, or over that where
+/// the line between their heights is higher (`ground(x, z)` the ground's height), as `lens` shows
+/// it: in runs of screen points, as [`circle`]'s.
+pub(crate) fn segment(lens: &Lens, ground: &dyn Fn(f32, f32) -> f32, from: Vec3, to: Vec3, lift: f32) -> Vec<Run> {
+    let point = |t: f32| {
+        let p = from.lerp(to, t);
+        lens.clip(Vec3::new(p.x, p.y.max(ground(p.x, p.z) + lift), p.z))
+    };
+    // (A side every 32 px of the ground at least, to follow its rises and falls; the sides in
+    // view are halved as the circle's are.)
+    let sides = ((Vec2::new(from.x, from.z).distance(Vec2::new(to.x, to.z)) / 32.0).ceil() as usize).clamp(1, SIDES);
+    let step = 1.0 / sides as f32;
+    let mut runs = Runs::default();
+    let mut last = point(0.0);
+    for k in 0..sides {
+        let (t0, t1) = (k as f32 * step, (k + 1) as f32 * step);
+        let next = point(t1);
+        runs.side(lens, &point, (t0, t1), (last, next), 0);
+        last = next;
+    }
+    runs.finish(false)
+}
+
 /// The circle's rim at `sides` points, each with its place on the screen where it is in front of
 /// the eye (else None), for a shading fan: unlike [`circle`], these may lie far off the screen.
 pub(crate) fn fan(lens: &Lens, ground: &dyn Fn(f32, f32) -> f32, centre: Vec3, radius: f32, lift: f32, sides: usize) -> Vec<Option<Pos2>> {
@@ -283,6 +306,40 @@ mod tests {
         let runs = circle(&lens, &|_, _| 0.0, Vec3::ZERO, 600.0, 0.0);
         assert!(!runs.is_empty());
         assert!(runs.iter().all(|r| r.start > 0.0), "the line begins out of view: {:?}", runs.iter().map(|r| r.start).collect::<Vec<_>>());
+    }
+
+    /// A line in view: one run from one end to the other, over the ground's rises (the line
+    /// between its ends' heights where that is higher); a line across the map from low down is cut
+    /// to the view; one out of view draws nothing.
+    #[test]
+    fn a_line_is_laid_on_the_ground() {
+        let lens = Lens::new(&camera(Vec3::ZERO, 1.0, 0.0, 63.0), 1.0);
+        // (Up a sheer plateau and down again.)
+        let plateau = |x: f32, _z: f32| if x.abs() < 40.0 { 60.0 } else { 0.0 };
+        let (a, b) = (Vec3::new(-200.0, 0.0, 0.0), Vec3::new(200.0, 0.0, 0.0));
+        let runs = segment(&lens, &plateau, a, b, 0.0);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let run = &runs[0];
+        assert!(run.points[0].distance(lens.project(a).unwrap()) < 0.01 && run.points.last().unwrap().distance(lens.project(b).unwrap()) < 0.01);
+        let top = lens.project(Vec3::new(0.0, 60.0, 0.0)).unwrap();
+        assert!(run.points.iter().any(|p| p.distance(top) < STEP), "over the plateau");
+        // (Above it, the line between its ends.)
+        let high = segment(&lens, &plateau, a + Vec3::Y * 100.0, b + Vec3::Y * 100.0, 0.0);
+        let mid = lens.project(Vec3::new(0.0, 100.0, 0.0)).unwrap();
+        assert!(high[0].points.iter().any(|p| p.distance(mid) < STEP), "over the ground");
+        // (Over a smooth hill, its points close together on the screen: only a cliff parts them
+        // further, the line climbing it at once.)
+        let hill = |x: f32, _z: f32| (60.0 - x.abs() * 0.5).max(0.0);
+        let smooth = segment(&lens, &hill, a, b, 0.0);
+        assert_eq!(smooth.len(), 1, "{smooth:?}");
+        assert!(smooth[0].points.iter().any(|p| p.distance(top) < STEP), "over the hill");
+        let longest = smooth[0].points.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f32::max);
+        assert!(longest <= STEP, "{longest}");
+        let far = Lens::new(&camera(Vec3::new(2000.0, 0.0, 2000.0), 8.0, 1.3, 8.0), 1.0);
+        let across = segment(&far, &|_, _| 0.0, Vec3::new(-30000.0, 0.0, 2000.0), Vec3::new(30000.0, 0.0, 2100.0), 2.0);
+        kept_near_the_view(&across);
+        assert!(points(&across) < 4_000, "{}", points(&across));
+        assert!(segment(&lens, &|_, _| 0.0, Vec3::new(9000.0, 0.0, 0.0), Vec3::new(9500.0, 0.0, 300.0), 0.0).is_empty());
     }
 
     /// The classic camera (an orthographic projection, w always 1) cuts the same way.

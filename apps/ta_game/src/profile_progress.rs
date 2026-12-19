@@ -285,6 +285,8 @@ pub fn ordinary_run(args: &crate::Args) -> bool {
     !scripted_args(args)
         && !["TA_UI_CLICKS", "TA_STAGE", "TA_REVEAL", "TA_CAPTURE_FPS", "TA_RENDER_FROM", "TA_GALLERY_TOUR", "TA_CAMERA_PATH"]
             .iter().any(|name| std::env::var_os(name).is_some())
+        // (A computer player's marks show what it knows: no career with them.)
+        && !crate::mod_ai::debugging()
 }
 
 fn scripted_args(args: &crate::Args) -> bool {

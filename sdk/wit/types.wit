@@ -477,6 +477,25 @@ interface types {
         schema: list<tuple<string, string>>,
     }
 
+    /// What a mark on the battlefield is (the contract's `debug`).
+    variant mark-shape {
+        /// A dot.
+        point(vec3),
+        /// A line from one place to another, laid on the ground.
+        line(tuple<vec3, vec3>),
+        /// A circle round a place, of a radius (pixels), laid on the ground.
+        circle(tuple<vec3, fx>),
+        /// Words at a place (their first 64 bytes).
+        label(tuple<vec3, string>),
+    }
+
+    /// A mark on the battlefield for the computer player's maker (the contract's `debug`): its
+    /// shape, and its colour (0xRRGGBB).
+    record mark {
+        shape: mark-shape,
+        colour: u32,
+    }
+
     // A turn: what changes in a battle.
 
     /// A unit's figures with the enhancements it has installed.

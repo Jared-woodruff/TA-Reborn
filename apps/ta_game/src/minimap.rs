@@ -940,6 +940,8 @@ impl Minimap {
             painter.circle_stroke(s, 3.0 + pulse * 12.0, Stroke::new(2.0, crate::signals::colour(ping.kind, a)));
             painter.circle_filled(s, 2.5, crate::signals::colour(ping.kind, a));
         }
+        // A computer player's marks for its maker, with `TA_AI_DEBUG=1`.
+        crate::hud::ai_marks::draw_on_minimap(&painter, game, &to_screen, unit);
         let primary_modifiers = ta_ui::widgets::click_modifiers(&response, egui::PointerButton::Primary);
         let targeted = game.command_mode.is_some() && game.can_order() && !watching;
         // Alt+click pings when no armed order owns the click, as on the battlefield.

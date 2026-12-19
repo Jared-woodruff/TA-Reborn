@@ -2349,7 +2349,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `ta-reborn:computer-player@1.0.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
   once; `turn`, on its turns), `queries` (every question `ta_ai_api::Queries` asks, under the same
   names), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
-  `read`: the battle's files under `ai/`) and `log`, and exports `init(setup)` (its player and
+  `read`: the battle's files under `ai/`), `log` and `debug` (`draw`: marks for its maker), and
+  exports `init(setup)` (its player and
   options; it may refuse, with a reason) and `think() -> list<command>`. The contract's types are `ta_ai_api`'s, field for field;
   one file of conversions (`sdk/ta-reborn-ai/src/convert.rs`) serves both sides (the kit compiles
   it over wit-bindgen's types, the host `include!`s it over wasmtime's), and `tests/convert.rs`
@@ -2473,6 +2474,19 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`full_commands`) runs no module (`Game::leave_modules_out`): their orders are in it. The
   battle's copies (highlights, the benchmark's, the replay scan's) copy the game's own computer
   players only: a module cannot be copied.
+* Marks for a module's maker (`debug.draw`, `ta_ai_api::Mark`: a point, a line, a circle or a
+  label, and a colour): the kit gathers a call's marks (`Battle::mark`) and hands them over once
+  as it ends; the host keeps the last call's, at most `MARKS_MAX` (1,024), a label's first
+  `LABEL_MAX` (64) bytes, cut where a character ends, charged a call, a unit a mark and a unit for
+  every 16 bytes of words (`ModuleAi::marks`, `Computer::marks`: none from a stopped module). They
+  change nothing in the battle. The game shows them only with `TA_AI_DEBUG=1`
+  (`mod_ai::debugging`; `hud/ai_marks.rs`): over the battlefield (lines and circles laid on the
+  ground, `ground_line::segment` and `circle`), on the minimap (no words), and in the view's
+  corner a line for each module (its thinks, its last think's share of its fuel and work
+  allowances, `ModuleAi::allowance`, its memory and marks, or why it stopped), for every module
+  alone, and in a multiplayer battle for those whose armies the interface shows the player
+  (`Game::debugged`, `may_inspect`). A battle played with the switch counts for no career
+  (`profile_progress::ordinary_run`).
 * Tests: `cargo test -p ta_ai_host` (they build the kit for `wasm32-unknown-unknown` into
   `target/ai-modules`, skipped where the target is not installed unless
   `TA_AI_MODULES_REQUIRED=1`, as CI sets it); `cargo test --release -p ta_ai_host --test parity

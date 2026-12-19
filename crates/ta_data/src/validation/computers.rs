@@ -21,7 +21,7 @@ pub const CONTRACT: &str = "ta-reborn:computer-player";
 pub const CONTRACT_VERSION: &str = "1.0.0";
 /// The contract's interfaces a computer player may import (none it does not use), and the
 /// functions it exports.
-pub const INTERFACES: [&str; 6] = ["battle", "queries", "allowances", "files", "log", "types"];
+pub const INTERFACES: [&str; 7] = ["battle", "queries", "allowances", "files", "debug", "log", "types"];
 pub const EXPORTS: [&str; 2] = ["init", "think"];
 /// The longest name a battle's seat carries, in bytes (`ta_net::MOD_AI_TEXT_MAX`): a longer one is
 /// cut there.

@@ -217,6 +217,7 @@ fn link(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
     contract::battle::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::queries::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::files::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::debug::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     contract::log::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
     linker.instance("ta-reborn:computer-player/allowances@1.0.0")?.func_wrap("left", |mut store: wasmtime::StoreContextMut<'_, Host>, (): ()| {
         let fuel_left = store.get_fuel()?;
@@ -315,6 +316,17 @@ impl ModuleAi {
     /// The memory it holds, all its memories together, in bytes.
     pub fn memory(&self) -> usize {
         self.store.data().memory()
+    }
+
+    /// The last call's allowances (its think's, or its start's) and what it left of them.
+    pub fn allowance(&self) -> ta_ai_api::Allowance {
+        self.store.data().allowance(self.fuel_left())
+    }
+
+    /// Its marks on the battlefield for its maker, from its last think (or its start), at most
+    /// [`ta_ai_api::MARKS_MAX`]: the contract's `debug`, shown with `TA_AI_DEBUG=1`.
+    pub fn marks(&self) -> &[ta_ai_api::Mark] {
+        self.store.data().marks()
     }
 
     /// A think's commands, checked and made the simulation's.
@@ -470,5 +482,22 @@ impl Computer {
     /// nothing but its signals, which are commands).
     pub fn take_answers(&mut self) -> Vec<ta_ai::Answer> {
         self.built_in().map(|ai| ai.take_answers()).unwrap_or_default()
+    }
+
+    /// The module playing, or that stopped (with the game's own standing in).
+    pub fn module_ai(&self) -> Option<&ModuleAi> {
+        match self {
+            Computer::BuiltIn(_) => None,
+            Computer::Module { ai, .. } => Some(ai),
+        }
+    }
+
+    /// A module's marks on the battlefield for its maker, from its last think (none from the
+    /// game's own computer player, nor from a module that stopped).
+    pub fn marks(&self) -> &[ta_ai_api::Mark] {
+        match self {
+            Computer::Module { ai, stand_in: None } => ai.marks(),
+            _ => &[],
+        }
     }
 }

@@ -161,6 +161,22 @@ fn every_command_goes_through_the_contract_unchanged() {
     }
 }
 
+/// Every shape of mark, through the contract and back.
+#[test]
+fn every_mark_goes_through_the_contract_unchanged() {
+    let at = FxVec3::new(Fx(-5 << 16), Fx(7), Fx(1 << 30));
+    let to = FxVec3::from_ints(300, 0, -40);
+    let marks = [
+        api::Mark::point(at, api::mark::colours::RED),
+        api::Mark::line(at, to, 0x12_34_56),
+        api::Mark::circle(to, Fx::from_int(120), 0),
+        api::Mark::label(at, "wave 3: ÉCLAIR", 0xFF_FF_FF),
+    ];
+    for m in &marks {
+        assert_eq!(&to_api::mark(to_wit::mark(m)), m);
+    }
+}
+
 /// The installed game's units, weapons and features, and a battle of them, through the contract
 /// and back (skipped without an install).
 #[test]
