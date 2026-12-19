@@ -8,10 +8,10 @@ use std::collections::VecDeque;
 
 use ta_fixed::{Fx, FxVec3};
 
-use crate::catalogue::{ADJACENCY_AFFECTS, Catalogue, GameData, MAX_WEAPONS, UnitType, UnitTypes, WeaponType, WeaponTypes};
+use crate::catalogue::{ADJACENCY_AFFECTS, Catalogue, GameData, MAX_WEAPONS, MapKeys, UnitType, UnitTypes, WeaponType, WeaponTypes};
 use crate::vision::Vision;
 use crate::world::World;
-use crate::{BuildJob, CategorySet, Feature, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
+use crate::{Answer, Audience, Blank, BuildJob, CategorySet, Feature, Line, Mark, MoveSpec, Occupant, Order, PlacementError, Region, Seen, SelfJob, SelfWork, Signal, Target, UnitId};
 
 /// A unit (the simulation's `Unit`, the fields the computer players read).
 #[derive(Clone, Debug, PartialEq)]
@@ -323,6 +323,71 @@ pub trait Queries {
     /// Whether weapon `weapon` in slot `slot` of a unit of type `type_id` keeps to its own targets
     /// on an attack order naming a unit of `target_type`, owned by `owner`.
     fn keeps_to_own_targets(&self, type_id: usize, slot: usize, weapon: usize, target_type: usize, owner: u8) -> bool;
+    /// Whether a weapon of `unit`'s (one of its side's) that can fire at `target` would send its
+    /// shot there over the ground from where the unit stands: straight shots along their line,
+    /// shells along their low arc, guided missiles and bombs always; range, fire arcs and reloads
+    /// aside. A weapon that can fire at it hits its kind (in flight or on the ground) and may take
+    /// it on: not one naming its only targets (`OnlyTargetCategory<n>`) at anything else, never an
+    /// interceptor. An attack order is fired at whatever the ground, as in TA: this asks first.
+    /// Only a unit its side sees, or a place, may be asked after: anything else is answered false.
+    fn clear_shot(&self, unit: UnitId, target: Target) -> bool;
+
+    // A module's sandbox (a computer player made as a mod): the game's own computer players run
+    // without it, and are answered none.
+    /// What is left of the allowances of the call under way (the module's think, or its start).
+    fn allowance(&self) -> Option<Allowance> {
+        None
+    }
+
+    /// Every file under `ai/` of the battle's content, by path (`ai/default.txt`: in lower case),
+    /// in order.
+    fn ai_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A file under `ai/` of the battle's content, whole (`path` as [`Queries::ai_files`] gives
+    /// it, its case ignored).
+    fn read_ai_file(&self, _path: &str) -> Result<Vec<u8>, FileError> {
+        Err(FileError::Missing)
+    }
+
+    /// A mark on the battlefield for the computer player's maker, with the think's others.
+    fn mark(&self, _mark: Mark) {}
+
+    /// An answer to an ally's signal, for the game to word.
+    fn answer(&self, _answer: Answer) {}
+
+    /// A line of the computer player's own, for the game to find and word.
+    fn say(&self, _line: Line) {}
+}
+
+/// Why a file under `ai/` was not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileError {
+    /// No file there.
+    Missing,
+    /// Not a path under `ai/`: outside it, or with an empty, `.` or `..` part.
+    Outside,
+    /// Larger than the game gives a module at once (16 MiB).
+    TooLarge,
+    /// It would take what the module has read of the battle's files past what it may (32 MiB in a
+    /// battle, each file counted once).
+    TooMuch,
+}
+
+/// What is left of a module's allowances for the call under way (its think, or its start): past
+/// either, the game stops it. The same on every computer at the same point of the call, so a
+/// computer player may weigh what to do with it (a search put off to its next think, a nearer
+/// look).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Allowance {
+    /// The fuel the call may burn (about a WebAssembly instruction a unit), and what is left of it.
+    pub fuel: u64,
+    pub fuel_left: u64,
+    /// The game's own work the call may ask for ([`Queries`]' answers, in units of about a map
+    /// cell looked at), and what is left of it.
+    pub work: u64,
+    pub work_left: u64,
 }
 
 /// A battle on a computer player's turn: the names the simulation's `Sim` gives what the
@@ -336,6 +401,8 @@ pub struct Battle<'a> {
     pub types: &'a UnitTypes,
     pub weapon_types: &'a WeaponTypes,
     pub data: &'a GameData,
+    /// The map's own keys (its OTA's): its computer players' profile, its meteors...
+    pub map_keys: &'a MapKeys,
     pub world: World<'a>,
     pub vision: Vision<'a>,
     pub players: &'a [Player],
@@ -362,6 +429,7 @@ impl<'a> Battle<'a> {
             types: &catalogue.types,
             weapon_types: &catalogue.weapon_types,
             data: &catalogue.data,
+            map_keys: &catalogue.map_keys,
             world: World::new(snapshot.map, queries),
             vision: Vision::new(queries),
             players: &snapshot.players,
@@ -407,6 +475,53 @@ impl<'a> Battle<'a> {
 
     pub fn tidal_strength(&self) -> Fx {
         self.tidal_strength
+    }
+
+    /// What is left of the allowances of the call under way, a module's: none for the game's own
+    /// computer players, which run without them.
+    pub fn allowance(&self) -> Option<Allowance> {
+        self.queries.allowance()
+    }
+
+    /// Every file under `ai/` of the battle's content (the game's install, TA Reborn's own files,
+    /// the mods turned on, as the game reads every file), by path (`ai/default.txt`: in lower
+    /// case), in order: the same on every computer of the battle. A module's: none for the game's
+    /// own computer players.
+    pub fn ai_files(&self) -> Vec<String> {
+        self.queries.ai_files()
+    }
+
+    /// A file under `ai/` of the battle's content, whole: TA's computer players' profiles (the one
+    /// the map names: [`MapKeys::ai_profile_file`]), a mod's own tables. A module's: none for the
+    /// game's own computer players.
+    pub fn read_ai_file(&self, path: &str) -> Result<Vec<u8>, FileError> {
+        self.queries.read_ai_file(path)
+    }
+
+    /// A mark on the battlefield for the computer player's maker (a dot, a line, a circle, words:
+    /// [`Mark`]), shown with the think's others until its next think, when the game runs with
+    /// `TA_AI_DEBUG=1`; nothing changes in the battle. A module's: the game's own computer players
+    /// draw none.
+    pub fn mark(&self, mark: Mark) {
+        self.queries.mark(mark);
+    }
+
+    /// Answers an ally's signal (`answer` names the ally), as the game's own computer players do:
+    /// the game words it in the ally's language. Heard by that ally (and by anyone watching the
+    /// battle), within the voice's allowance ([`SAID_A_CALL`](crate::voice::SAID_A_CALL) a think,
+    /// [`SAID_A_MINUTE`](crate::voice::SAID_A_MINUTE) a minute). A module's: the game's own computer
+    /// players keep theirs, which the game asks of them itself.
+    pub fn answer(&self, answer: Answer) {
+        self.queries.answer(answer);
+    }
+
+    /// Says the line its mod's `mod.toml` gives `key` among the computer player's lines
+    /// (`[computer_player.lines]`) to `to`, in each player's language (its mod's `lang/` translate
+    /// it), its blanks (`{name}`) filled by `blanks`; within the voice's allowance, as
+    /// [`Battle::answer`]. A key the computer player has not is not heard. A module's: the game's
+    /// own computer players have no lines.
+    pub fn say(&self, to: Audience, key: &str, blanks: &[(&str, Blank)]) {
+        self.queries.say(Line { to, key: key.to_string(), blanks: blanks.iter().map(|&(name, blank)| (name.to_string(), blank)).collect() });
     }
 
     pub fn is_enemy(&self, a: u8, b: u8) -> bool {
@@ -535,5 +650,10 @@ impl<'a> Battle<'a> {
 
     pub fn keeps_to_own_targets(&self, t: &UnitType, slot: usize, w: &WeaponType, target_type: usize, owner: u8) -> bool {
         self.queries.keeps_to_own_targets(t.id, slot, w.id, target_type, owner)
+    }
+
+    /// [`Queries::clear_shot`]: whether `u` has a shot at `target` the ground would not stop.
+    pub fn clear_shot(&self, u: &Unit, target: Target) -> bool {
+        self.queries.clear_shot(u.id, target)
     }
 }

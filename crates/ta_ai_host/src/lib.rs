@@ -17,8 +17,12 @@
 //! the same tick, the module is stopped for good and the game's own computer player takes its
 //! place ([`Computer`]).
 
+pub mod files;
 pub mod imports;
 pub mod stack;
+mod voice;
+
+pub use voice::PENDING_MAX;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -29,6 +33,7 @@ use ta_sim::Sim;
 use wasmtime::Store;
 use wasmtime::component::{Component, HasSelf, Linker};
 
+pub use files::AiFiles;
 use imports::{Host, Stop, Trouble};
 
 /// The contract's types and the module's imports and exports, as wasmtime gives them.
@@ -161,7 +166,7 @@ impl Engine {
     pub fn new(backend: Backend) -> Result<Engine, String> {
         let engine = wasmtime::Engine::new(&config(backend)?).map_err(|e| e.to_string())?;
         let mut linker = Linker::new(&engine);
-        bindings::Player::add_to_linker::<Host, HasSelf<Host>>(&mut linker, |h| h).map_err(|e| e.to_string())?;
+        link(&mut linker).map_err(|e| e.to_string())?;
         Ok(Engine { engine, linker, backend, compiled: Mutex::new(Vec::new()) })
     }
 
@@ -204,6 +209,27 @@ impl Engine {
     }
 }
 
+/// The contract's imports, answered by the module's side of the game ([`imports`]): each interface
+/// as `bindgen!` links it but `allowances`, whose fuel the store alone knows (a function `bindgen!`
+/// gives the store to needs wasmtime's asynchronous components). The fuel a module has burnt is
+/// written to the store before each of its calls, the game's among them, so what it is told is
+/// the same on every computer.
+fn link(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
+    use bindings::ta_reborn::computer_player as contract;
+    contract::types::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::battle::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::queries::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::files::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::debug::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::voice::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    contract::log::add_to_linker::<Host, HasSelf<Host>>(linker, |h| h)?;
+    linker.instance("ta-reborn:computer-player/allowances@1.0.0")?.func_wrap("left", |mut store: wasmtime::StoreContextMut<'_, Host>, (): ()| {
+        let fuel_left = store.get_fuel()?;
+        Ok((store.data_mut().allowance_left(fuel_left)?,))
+    })?;
+    Ok(())
+}
+
 /// A computer player made as a mod, in its sandbox.
 pub struct ModuleAi {
     player: u8,
@@ -214,18 +240,20 @@ pub struct ModuleAi {
 }
 
 impl ModuleAi {
-    /// Starts the module in `bytes` as player `player`'s computer player, with its options, for the
-    /// battle as it stands (as `SkirmishAi::with_persona` starts the game's own).
-    pub fn new(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], sim: &Sim) -> Result<ModuleAi, Failure> {
+    /// Starts the module in `bytes` as player `player`'s computer player, with its options and the
+    /// battle's files under `ai/` it may read, for the battle as it stands (as
+    /// `SkirmishAi::with_persona` starts the game's own).
+    pub fn new(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], files: &Arc<AiFiles>, sim: &Sim) -> Result<ModuleAi, Failure> {
         let component = engine.load(bytes)?;
-        let mut store = Store::new(&engine.engine, Host::new(player));
+        let mut store = Store::new(&engine.engine, Host::new(player, files.clone()));
         store.limiter(|h| h);
         store.set_hostcall_fuel(HOSTCALL_BYTES);
-        store.data_mut().begin(sim, INIT_WORK);
+        store.data_mut().begin(sim, INIT_WORK, INIT_FUEL);
         // Instantiating lays the module's data into its memory, a page at a time, and the pages
         // are the compiler's: 4 KiB here, 16 KiB on Apple's processors, 64 KiB for Pulley. The fuel
         // that takes differs from computer to computer, so it has an allowance of its own, and
-        // `init` starts again from a full one: from there on every computer counts the same.
+        // `init` starts again from a full one: from there on every computer counts the same. None
+        // of the module's code runs before (`stack::NO_START`), so none sees that fuel.
         store.set_fuel(INIT_FUEL).map_err(|e| Failure::Load(e.to_string()))?;
         let exports = match bindings::Player::instantiate(&mut store, &component, &engine.linker) {
             Ok(e) => e,
@@ -264,7 +292,7 @@ impl ModuleAi {
             return Ok(Vec::new());
         }
         self.thinks += 1;
-        self.store.data_mut().begin(sim, THINK_WORK);
+        self.store.data_mut().begin(sim, THINK_WORK, THINK_FUEL);
         let thought = self.store.set_fuel(THINK_FUEL).and_then(|()| self.exports.call_think(&mut self.store));
         let trouble = self.store.data_mut().end();
         let checked = match thought {
@@ -292,6 +320,32 @@ impl ModuleAi {
     /// The memory it holds, all its memories together, in bytes.
     pub fn memory(&self) -> usize {
         self.store.data().memory()
+    }
+
+    /// The last call's allowances (its think's, or its start's) and what it left of them.
+    pub fn allowance(&self) -> ta_ai_api::Allowance {
+        self.store.data().allowance(self.fuel_left())
+    }
+
+    /// Its marks on the battlefield for its maker, from its last think (or its start), at most
+    /// [`ta_ai_api::MARKS_MAX`]: the contract's `debug`, shown with `TA_AI_DEBUG=1`.
+    pub fn marks(&self) -> &[ta_ai_api::Mark] {
+        self.store.data().marks()
+    }
+
+    /// Its answers to its allies' signals since the game last asked (the contract's `voice`).
+    pub fn take_answers(&mut self) -> Vec<ta_ai_api::Answer> {
+        self.store.data_mut().voice().take_answers()
+    }
+
+    /// Its lines since the game last asked, for the game to find among its mod's and word.
+    pub fn take_lines(&mut self) -> Vec<ta_ai_api::Line> {
+        self.store.data_mut().voice().take_lines()
+    }
+
+    /// How many things it said past the voice's allowance, all told: nobody heard them.
+    pub fn not_heard(&mut self) -> u64 {
+        self.store.data_mut().voice().not_heard()
     }
 
     /// A think's commands, checked and made the simulation's.
@@ -378,10 +432,11 @@ pub enum Computer {
 }
 
 impl Computer {
-    /// The module in `bytes` as player `player`'s computer player; when it cannot start, the
-    /// game's own (normal) in its place, and why.
-    pub fn module(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], sim: &Sim) -> (Computer, Option<Failure>) {
-        match ModuleAi::new(engine, bytes, player, options, sim) {
+    /// The module in `bytes` as player `player`'s computer player (its options, the battle's
+    /// files: [`ModuleAi::new`]); when it cannot start, the game's own (normal) in its place, and
+    /// why.
+    pub fn module(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], files: &Arc<AiFiles>, sim: &Sim) -> (Computer, Option<Failure>) {
+        match ModuleAi::new(engine, bytes, player, options, files, sim) {
             Ok(ai) => (Computer::Module { ai: Box::new(ai), stand_in: None }, None),
             Err(f) => {
                 log::warn!("player {player}'s computer player {f}: the game's own plays in its place");
@@ -442,9 +497,42 @@ impl Computer {
         }
     }
 
-    /// What it told its allies since the game last asked (a module's computer player tells them
-    /// nothing but its signals, which are commands).
+    /// What it answered its allies' signals since the game last asked: the game's own computer
+    /// player's answers, a module's (the contract's `voice`), and those of the game's own standing
+    /// in for it once it stopped.
     pub fn take_answers(&mut self) -> Vec<ta_ai::Answer> {
-        self.built_in().map(|ai| ai.take_answers()).unwrap_or_default()
+        match self {
+            Computer::BuiltIn(ai) => ai.take_answers(),
+            Computer::Module { ai, stand_in } => {
+                let mut answers = ai.take_answers();
+                answers.extend(stand_in.as_mut().map(SkirmishAi::take_answers).unwrap_or_default());
+                answers
+            }
+        }
+    }
+
+    /// A module's lines since the game last asked (the game's own computer players have none).
+    pub fn take_lines(&mut self) -> Vec<ta_ai_api::Line> {
+        match self {
+            Computer::Module { ai, .. } => ai.take_lines(),
+            Computer::BuiltIn(_) => Vec::new(),
+        }
+    }
+
+    /// The module playing, or that stopped (with the game's own standing in).
+    pub fn module_ai(&self) -> Option<&ModuleAi> {
+        match self {
+            Computer::BuiltIn(_) => None,
+            Computer::Module { ai, .. } => Some(ai),
+        }
+    }
+
+    /// A module's marks on the battlefield for its maker, from its last think (none from the
+    /// game's own computer player, nor from a module that stopped).
+    pub fn marks(&self) -> &[ta_ai_api::Mark] {
+        match self {
+            Computer::Module { ai, stand_in: None } => ai.marks(),
+            _ => &[],
+        }
     }
 }

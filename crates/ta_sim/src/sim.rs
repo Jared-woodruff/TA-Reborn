@@ -490,6 +490,10 @@ pub struct Sim {
     /// have started, as a player choosing a start sees them (a computer player looks for its
     /// enemies there; which of them they took, it finds out).
     pub start_spots: Vec<FxVec3>,
+    /// The map's own keys (its OTA's header and those of the schema its start spots are taken
+    /// from), as the computer players made as mods are told them. Nothing in the battle reads
+    /// them.
+    pub map_keys: Arc<ta_ai_api::MapKeys>,
     pub features: Vec<Feature>,
     /// The features by square (`Sim::features_near`).
     pub(crate) feature_grid: crate::features::FeatureGrid,
@@ -669,11 +673,11 @@ impl Sim {
             features.push(Feature::new(def_id, origin, FxVec3::new(x, world.height_at(x, z), z), 0, Fx::from_f64(def.damage.max(1.0))));
         }
 
-        let start_spots: Vec<FxVec3> = info
-            .schemas
-            .get(schema)
-            .or_else(|| info.schemas.first())
-            .map_or_else(Vec::new, |s| s.start_positions.iter().map(|&(_, x, z)| FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z))).collect());
+        let chosen = info.schemas.get(schema).or_else(|| info.schemas.first());
+        let start_spots: Vec<FxVec3> =
+            chosen.map_or_else(Vec::new, |s| s.start_positions.iter().map(|&(_, x, z)| FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z))).collect());
+        let lower = |pairs: &[(String, String)]| pairs.iter().map(|(k, v)| (k.to_ascii_lowercase(), v.clone())).collect();
+        let map_keys = Arc::new(ta_ai_api::MapKeys { header: lower(&info.keys), schema: chosen.map_or_else(Vec::new, |s| lower(&s.keys)) });
         let players: Vec<Player> = players
             .iter()
             .enumerate()
@@ -738,6 +742,7 @@ impl Sim {
             free_slots: Vec::new(),
             players,
             start_spots,
+            map_keys,
             features,
             feature_grid,
             projectiles: Vec::new(),

@@ -464,6 +464,77 @@ interface types {
         unit-types: list<unit-type>,
         weapon-types: list<weapon-type>,
         feature-defs: list<feature-def>,
+        map-keys: map-keys,
+    }
+
+    /// The map's own keys for the battle, as its file (`maps/<name>.ota`) writes them, each key in
+    /// lower case: its header's (`[GlobalHeader]`: `planet`, `tidalstrength`...) and those of the
+    /// schema the battle is played by (`[Schema 0]` in a skirmish and a multiplayer battle:
+    /// `aiprofile`, `computermetal`, `meteorweapon`...), in the file's order, their subsections
+    /// (the start positions, a mission's units) left out. Every player has the same map.
+    record map-keys {
+        header: list<tuple<string, string>>,
+        schema: list<tuple<string, string>>,
+    }
+
+    /// What a mark on the battlefield is (the contract's `debug`).
+    variant mark-shape {
+        /// A dot.
+        point(vec3),
+        /// A line from one place to another, laid on the ground.
+        line(tuple<vec3, vec3>),
+        /// A circle round a place, of a radius (pixels), laid on the ground.
+        circle(tuple<vec3, fx>),
+        /// Words at a place (their first 64 bytes).
+        label(tuple<vec3, string>),
+    }
+
+    /// A mark on the battlefield for the computer player's maker (the contract's `debug`): its
+    /// shape, and its colour (0xRRGGBB).
+    record mark {
+        shape: mark-shape,
+        colour: u32,
+    }
+
+    /// An answer to an ally's signal (the contract's `voice`), as the game's own computer players
+    /// give them: the game words it.
+    variant answer {
+        /// Units are on their way to defend the spot the ally signalled.
+        defending,
+        /// Nothing to send to defend it.
+        cannot-defend,
+        /// Its army cannot get there (across water, up a cliff).
+        cannot-reach,
+        /// Its next attack goes where the ally signalled.
+        will-attack,
+        /// It attacks there now.
+        attacking,
+        /// Metal and energy sent to the ally, whole units (the answer says so; a share command
+        /// sends them).
+        sent(tuple<s32, s32>),
+        /// Nothing of what the ally needs to spare.
+        nothing-to-spare,
+    }
+
+    /// Whom a line is said to (the contract's `voice`).
+    variant audience {
+        /// One ally (said to anyone else, nobody hears it).
+        ally(u8),
+        /// Its allies.
+        allies,
+        /// Everyone in the battle (a player who turned the ENEMY TRANSMISSIONS setting off hears no
+        /// enemy's).
+        everyone,
+    }
+
+    /// What fills a blank of a line (`{name}` in its words).
+    variant blank {
+        /// A whole number.
+        number(s64),
+        /// A unit type, by its name as the player's language has it.
+        unit-type(unit-type-id),
+        /// A player, as the interface names them ("You", their name, "AI (Hard)").
+        player(u8),
     }
 
     // A turn: what changes in a battle.

@@ -3,7 +3,8 @@
 use crate::bindings::ta_reborn::computer_player::queries as host;
 use crate::convert::{to_api, to_wit};
 use ta_ai_api::{
-    ADJACENCY_AFFECTS, CategorySet, EnhancementFit, Fx, FxVec3, MoveSpec, Occupant, PlacementError, Queries, Region, Seen, SelfJob, UnitFlows, UnitId,
+    ADJACENCY_AFFECTS, Allowance, Answer, Blank, CategorySet, EnhancementFit, FileError, Fx, FxVec3, Line, Mark, MoveSpec, Occupant, PlacementError, Queries, Region, Seen, SelfJob, Target,
+    UnitFlows, UnitId,
 };
 
 /// The game, answering a module's computer player's questions as its side may know.
@@ -190,5 +191,34 @@ impl Queries for HostQueries {
 
     fn keeps_to_own_targets(&self, type_id: usize, slot: usize, weapon: usize, target_type: usize, owner: u8) -> bool {
         host::keeps_to_own_targets(type_id as u32, slot as u32, weapon as u32, target_type as u32, owner)
+    }
+
+    fn clear_shot(&self, unit: UnitId, target: Target) -> bool {
+        host::clear_shot(id(unit), to_wit::target(target))
+    }
+
+    fn allowance(&self) -> Option<Allowance> {
+        Some(crate::allowance())
+    }
+
+    fn ai_files(&self) -> Vec<String> {
+        crate::files::paths()
+    }
+
+    fn read_ai_file(&self, path: &str) -> Result<Vec<u8>, FileError> {
+        crate::files::read(path)
+    }
+
+    fn mark(&self, mark: Mark) {
+        crate::mark(mark);
+    }
+
+    fn answer(&self, answer: Answer) {
+        crate::answer(answer);
+    }
+
+    fn say(&self, line: Line) {
+        let blanks: Vec<(&str, Blank)> = line.blanks.iter().map(|(name, blank)| (name.as_str(), *blank)).collect();
+        crate::say(line.to, &line.key, &blanks);
     }
 }

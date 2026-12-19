@@ -26,20 +26,24 @@ pub mod command;
 pub mod defs;
 pub mod feature;
 pub mod signal;
+pub mod mark;
 pub mod unit;
 pub mod vision;
+pub mod voice;
 pub mod world;
 
-pub use battle::{Adjacency, Battle, Boost, Contact, Economy, EnhancementFit, Launch, Lists, MapFigures, Player, Queries, Snapshot, Unit, UnitFlows, WeaponState};
+pub use battle::{Adjacency, Allowance, Battle, Boost, Contact, Economy, EnhancementFit, FileError, Launch, Lists, MapFigures, Player, Queries, Snapshot, Unit, UnitFlows, WeaponState};
 pub use catalogue::{
-    ADJACENCY_AFFECTS, Abilities, AdjacencyAffect, AdjacencyBonus, Aura, Catalogue, Enhancement, EnhancementDef, FeatureDef, GameData, MAX_STOCKPILE, MAX_WEAPONS,
+    ADJACENCY_AFFECTS, Abilities, AdjacencyAffect, AdjacencyBonus, Aura, Catalogue, Enhancement, EnhancementDef, FeatureDef, GameData, MAX_STOCKPILE, MAX_WEAPONS, MapKeys,
     RemoteView, STRATEGIC_CLASS, Shield, Slot, Toggle, UnitDef, UnitType, UnitTypes, WeaponDef, WeaponType, WeaponTypes,
 };
 pub use command::Command;
+pub use mark::{LABEL_MAX, MARKS_MAX, Mark, MarkShape};
 pub use defs::{CategorySet, Locomotion, Trajectory};
 pub use feature::Feature;
 pub use signal::{Signal, SignalKind};
 pub use ta_fixed::{Fx, FxVec3, Rng, fixed, rng};
 pub use unit::{BuildJob, Order, SelfJob, SelfWork, Target, UnitId};
 pub use vision::{Seen, Vision};
+pub use voice::{Answer, Audience, Blank, Line};
 pub use world::{CELL, MoveSpec, Occupant, PlacementError, Region, World};

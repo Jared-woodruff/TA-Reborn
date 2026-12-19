@@ -6,13 +6,22 @@
 //! start or stops (on every computer of the battle alike).
 
 use egui::RichText;
-use ta_ai_host::{Computer, Failure};
+use std::sync::Arc;
+
+use ta_ai_host::{AiFiles, Computer, Failure};
 use ta_ui::i18n::{t, td, tf};
 use ta_ui::widgets as w;
 use ta_vfs::mods::{ComputerPlayer, ModInfo};
 
 use crate::setup::{Assets, ModComputer};
 use crate::theme::*;
+
+/// Whether the game shows what computer players made as mods draw for their makers, and how they
+/// are doing (`TA_AI_DEBUG=1`: `hud/ai_marks.rs`, [`crate::game::Game::debugged`]).
+pub fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TA_AI_DEBUG").is_ok_and(|v| v == "1"))
+}
 
 /// A mod's computer player the game offers: complete ([`ComputerPlayer::complete`]), its module
 /// among its mod's own files.
@@ -162,12 +171,22 @@ pub fn stopped_words(player: &str, failure: &Failure) -> String {
     tf("{player} stopped: {why}. TA Reborn's own computer player plays on in its place.", &[("player", &player), ("why", &why(failure))])
 }
 
+/// The files under `ai/` a battle's computer players made as mods may read: the game's files as
+/// they are mounted (the install, TA Reborn's own, the mods in play), listed now with their sizes,
+/// each read when a module first asks for it and kept for the battle. Every computer of a
+/// multiplayer battle has the same: its check of the game's files covers them.
+pub fn ai_files(vfs: &Arc<ta_vfs::Vfs>) -> Arc<AiFiles> {
+    let read = vfs.clone();
+    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
+    AiFiles::new(listed, move |path| read.read_opt(path))
+}
+
 /// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its
-/// mod's own files, given the choices made for its options (each of its options, in its order);
-/// TA Reborn's own (normal) in its place when it cannot be, and why (its mod not in play, its
-/// module missing or no component of the contract, its start refused): the same on every computer
-/// of a battle, which plays with the same mods.
-pub fn start(assets: &Assets, m: &ModComputer, player: u8, sim: &ta_sim::Sim) -> (Computer, Result<(), Failure>) {
+/// mod's own files, given the choices made for its options (each of its options, in its order) and
+/// the battle's `files`; TA Reborn's own (normal) in its place when it cannot be, and why (its mod
+/// not in play, its module missing or no component of the contract, its start refused): the same
+/// on every computer of a battle, which plays with the same mods.
+pub fn start(assets: &Assets, m: &ModComputer, player: u8, files: &Arc<AiFiles>, sim: &ta_sim::Sim) -> (Computer, Result<(), Failure>) {
     let stand_in = || Computer::BuiltIn(ta_ai::SkirmishAi::new(player, sim, ta_ai::Difficulty::Normal));
     let Some((info, own)) = m.find(assets.mods.mods()) else {
         log::warn!("player {player}'s computer player {}/{} is not among the mods in play: TA Reborn's own plays in its place", m.mod_id, m.id);
@@ -184,12 +203,114 @@ pub fn start(assets: &Assets, m: &ModComputer, player: u8, sim: &ta_sim::Sim) ->
     let options = own.settle(&m.options);
     let engine = ta_ai_host::Engine::shared();
     let started = std::time::Instant::now();
-    let (computer, failure) = Computer::module(engine, &bytes, player, &options, sim);
+    let (computer, failure) = Computer::module(engine, &bytes, player, &options, files, sim);
     match failure {
         None => {
             log::info!("player {player}'s computer player: {} of {} ({path}, {:?}, {options:?}), started in {:.0} ms", m.id, m.mod_id, engine.backend(), started.elapsed().as_secs_f64() * 1000.0);
             (computer, Ok(()))
         }
         Some(f) => (computer, Err(f)),
+    }
+}
+
+/// A mod's computer player's voice, as its manifest gives it: its lines, each one's words in
+/// English by its key (the mod's `lang/` translate them), and whether it follows its allies'
+/// signals (the game greets its allies for it then, and tells them how to signal it, as it does for
+/// its own). The game's own computer players have none: they follow signals, and their words are
+/// the game's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Voice {
+    pub lines: std::collections::BTreeMap<String, String>,
+    pub follows_signals: bool,
+}
+
+impl Voice {
+    pub fn of(player: &ComputerPlayer) -> Voice {
+        Voice { lines: player.lines.clone(), follows_signals: player.follows_signals }
+    }
+}
+
+/// The voice of the mod's computer player `m`, when the mods in play have it.
+pub fn voice(assets: &Assets, m: &ModComputer) -> Option<Voice> {
+    m.find(assets.mods.mods()).map(|(_, own)| Voice::of(own))
+}
+
+/// Whether this computer's player hears what player `from`'s computer player said to `to`: `me` the
+/// local player (none for someone watching, who hears whatever reaches anyone), `allied` whether
+/// two players are allies, `enemies_heard` whether enemies are heard speaking to everyone (the
+/// ENEMY TRANSMISSIONS setting). Said to one ally, only that ally hears it (and someone watching);
+/// said to a player who is no ally, nobody.
+pub fn hears(to: ta_ai_api::Audience, from: u8, me: Option<u8>, allied: impl Fn(u8, u8) -> bool, enemies_heard: bool) -> bool {
+    use ta_ai_api::Audience;
+    match (to, me) {
+        (Audience::Ally(p), None) => p != from && allied(p, from),
+        (Audience::Ally(p), Some(me)) => p == me && me != from && allied(me, from),
+        (Audience::Allies, None) | (Audience::Everyone, None) => true,
+        (Audience::Allies, Some(me)) => me != from && allied(me, from),
+        (Audience::Everyone, Some(me)) => me != from && (allied(me, from) || enemies_heard),
+    }
+}
+
+/// A line's words with their blanks (`{name}`) filled by `blanks`' words; a blank not given, or
+/// braces that make none, left as written; at most [`ComputerPlayer::LINE_MAX`] characters, the
+/// rest cut.
+pub fn fill(words: &str, blanks: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut rest = words;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let given = after.find('}').map(|j| &after[..j]).filter(|name| ta_ai_api::voice::is_key(name, ta_ai_api::voice::BLANK_NAME_MAX)).and_then(|name| blanks.iter().find(|(n, _)| n == name));
+        match given {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &after[name.len() + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out.trim();
+    match out.char_indices().nth(ComputerPlayer::LINE_MAX) {
+        Some((at, _)) => format!("{}…", out[..at].trim_end()),
+        None => out.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use ta_ai_api::Audience;
+
+    #[test]
+    fn a_line_is_heard_by_whom_it_is_said_to() {
+        // (Players 0 and 1 allies, 2 their enemy; 1 speaks.)
+        let allied = |a: u8, b: u8| a == b || (a < 2 && b < 2);
+        let heard = |to: Audience, me: Option<u8>, enemies: bool| hears(to, 1, me, allied, enemies);
+        assert!(heard(Audience::Ally(0), Some(0), false) && heard(Audience::Ally(0), None, false));
+        assert!(!heard(Audience::Ally(0), Some(2), true), "said to another");
+        assert!(!heard(Audience::Ally(2), Some(2), true) && !heard(Audience::Ally(2), None, true), "said to an enemy: nobody");
+        assert!(!heard(Audience::Ally(1), None, true), "said to itself: nobody");
+        assert!(heard(Audience::Allies, Some(0), false) && heard(Audience::Allies, None, false) && !heard(Audience::Allies, Some(2), true));
+        assert!(heard(Audience::Everyone, Some(0), false), "an ally, whatever the setting");
+        assert!(heard(Audience::Everyone, Some(2), true) && !heard(Audience::Everyone, Some(2), false), "an enemy, as the setting says");
+        assert!(heard(Audience::Everyone, None, false));
+        assert!(!hears(Audience::Everyone, 0, Some(0), allied, true), "the player's own computer player is the player");
+    }
+
+    #[test]
+    fn a_lines_blanks_are_filled_and_it_is_cut_to_what_the_chat_shows() {
+        let blanks = [("n".to_string(), "12".to_string()), ("who".to_string(), "{n} Zed".to_string())];
+        assert_eq!(fill(" Wave {n}, {who}: {n}! ", &blanks), "Wave 12, {n} Zed: 12!");
+        assert_eq!(fill("{missing} {n {n}} {} {a b}", &blanks), "{missing} {n 12} {} {a b}");
+        assert_eq!(fill("{", &blanks), "{");
+        let long = "é".repeat(ComputerPlayer::LINE_MAX + 5);
+        let cut = fill(&long, &[]);
+        assert_eq!(cut.chars().count(), ComputerPlayer::LINE_MAX + 1);
+        assert!(cut.ends_with("é…"));
+        assert_eq!(fill(&"é".repeat(ComputerPlayer::LINE_MAX), &[]).chars().count(), ComputerPlayer::LINE_MAX);
     }
 }

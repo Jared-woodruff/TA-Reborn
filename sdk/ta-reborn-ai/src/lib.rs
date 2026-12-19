@@ -58,7 +58,7 @@ mod convert {
 
 mod queries;
 
-use bindings::ta_reborn::computer_player::{battle as host_battle, log as host_log, types as wit};
+use bindings::ta_reborn::computer_player::{allowances as host_allowances, battle as host_battle, debug as host_debug, log as host_log, types as wit, voice as host_voice};
 use convert::to_api::Kept;
 
 /// The options chosen for a computer player (its mod's `[[computer_player.option]]`s), by id.
@@ -109,6 +109,8 @@ struct Kit {
 
 thread_local! {
     static KIT: RefCell<Option<Kit>> = const { RefCell::new(None) };
+    /// The marks of the call under way ([`mark`]), handed to the game as it ends.
+    static MARKS: RefCell<Vec<wit::Mark>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The battle as last taken.
@@ -130,20 +132,32 @@ impl<T: ComputerPlayer> bindings::Guest for Glue<T> {
         let options = Options { pairs: setup.options };
         let player = {
             let battle = battle(&catalogue, &kept);
-            T::new(setup.player, &options, &battle)?
+            T::new(setup.player, &options, &battle)
         };
+        hand_marks_over();
+        let player = player?;
         KIT.with_borrow_mut(|kit| *kit = Some(Kit { catalogue, kept, player: Box::new(player) }));
         Ok(())
     }
 
     fn think() -> Vec<wit::Command> {
-        KIT.with_borrow_mut(|kit| {
+        let out = KIT.with_borrow_mut(|kit| {
             let Some(kit) = kit.as_mut() else { return Vec::new() };
             convert::to_api::take_turn(host_battle::turn(), &mut kit.kept);
             let battle = battle(&kit.catalogue, &kit.kept);
             let out = kit.player.think(&battle);
             out.iter().map(convert::to_wit::command).collect()
-        })
+        });
+        hand_marks_over();
+        out
+    }
+}
+
+/// The call's marks, handed to the game at once (a call for them all), if it drew any.
+fn hand_marks_over() {
+    let marks = MARKS.with_borrow_mut(std::mem::take);
+    if !marks.is_empty() {
+        host_debug::draw(&marks);
     }
 }
 
@@ -155,6 +169,106 @@ macro_rules! export_computer_player {
         type __TaRebornAiComputerPlayer = $crate::Glue<$player>;
         $crate::bindings::export_player!(__TaRebornAiComputerPlayer with_types_in $crate::bindings);
     };
+}
+
+// ---- The allowances ---------------------------------------------------------------------
+
+/// What is left of the allowances of the call under way (the think, or the start): the fuel it
+/// may still burn and the game's work it may still ask for. Past either, the game stops the module
+/// and its own computer player takes over; with what is left in hand, a computer player may put a
+/// search off to its next think, or look less far. The same on every computer at the same point
+/// of the call (fuel is counted alike by every engine). Also [`Battle::allowance`], for code that
+/// runs in the game's own computer players too (none there: they run without allowances).
+pub fn allowance() -> Allowance {
+    let a = host_allowances::left();
+    Allowance { fuel: a.fuel, fuel_left: a.fuel_left, work: a.work, work_left: a.work_left }
+}
+
+// ---- The marks ---------------------------------------------------------------------------
+
+/// A mark on the battlefield for you, the computer player's maker: a dot, a line, a circle or
+/// words ([`Mark`]), drawn over the battlefield and the minimap when the game runs with
+/// `TA_AI_DEBUG=1`, with the others of the think (or the start) until the next think. They change
+/// nothing in the battle. The think's marks are handed to the game as it ends, charged as a call,
+/// and a unit for every mark and every 16 bytes of words; past [`MARKS_MAX`] a think, they are left
+/// out. Also [`Battle::mark`], for code that runs in the game's own computer players too (no marks
+/// there).
+pub fn mark(mark: Mark) {
+    MARKS.with_borrow_mut(|marks| {
+        if marks.len() < MARKS_MAX {
+            marks.push(convert::to_wit::mark(&mark.kept()));
+        }
+    });
+}
+
+// ---- The voice ---------------------------------------------------------------------------
+
+/// Answers an ally's signal (`answer` names the ally) as the game's own computer players do:
+/// the game words it in that ally's language ("Sending units to defend there."). Heard by that
+/// ally, and by anyone watching the battle. Also [`Battle::answer`], for code that runs in the game's
+/// own computer players too (whose answers the game takes from them itself).
+///
+/// A think (or the start) says at most [`voice::SAID_A_CALL`] things, answers and lines together,
+/// and a computer player [`voice::SAID_A_MINUTE`] in a minute of battle: the rest are not heard
+/// (the game logs how many). Each is charged as a call.
+pub fn answer(answer: Answer) {
+    let (to, answer) = convert::to_wit::answer(&answer);
+    host_voice::answer_ally(to, answer);
+}
+
+/// Says the line your mod's `mod.toml` gives `key` among the computer player's lines:
+///
+/// ```toml
+/// [[computer_player]]
+/// id = "mine"
+/// # ...
+/// [computer_player.lines]
+/// wave = "Wave {count} on its way to {target}."
+/// ```
+///
+/// to `to` ([`Audience`]: an ally, its allies or everyone), in each player's language (your mod's
+/// `lang/` translate it, as they do its other words), its blanks filled by `blanks`:
+/// `say(Audience::Allies, "wave", &[("count", Blank::Number(12)), ("target", Blank::Player(2))])`.
+/// A key the computer player has not, one that is not 1 to [`voice::KEY_MAX`] letters (a to z,
+/// either case), digits, hyphens and underscores, more than [`voice::BLANKS_MAX`] blanks, or a
+/// blank's name that is not 1 to [`voice::BLANK_NAME_MAX`] of them: not heard. A unit type or a
+/// player the battle has not stops the module, as an order naming one does. Within the voice's
+/// allowance, as [`answer`]; charged as a call, and a unit of work for every 16 bytes of the key and
+/// the blanks' names. Also [`Battle::say`], for code that runs in the game's own computer players
+/// too (no lines there).
+pub fn say(to: Audience, key: &str, blanks: &[(&str, Blank)]) {
+    let blanks: Vec<(String, wit::Blank)> = blanks.iter().map(|(name, blank)| (name.to_string(), convert::to_wit::blank(blank))).collect();
+    host_voice::say(convert::to_wit::audience(&to), key, &blanks);
+}
+
+// ---- The files ---------------------------------------------------------------------------
+
+/// The files under `ai/` of the battle's content, read whole: the game's install, TA Reborn's own
+/// files and the mods turned on, as the game reads every file (of one several have, the last mod's
+/// in their order): TA's computer players' profiles (`ai/<profile>.txt`, the one the map names:
+/// [`MapKeys::ai_profile_file`]), your mod's own tables. The same on every computer of a battle.
+/// Charged against the call's allowance of the game's work: a call, and a unit for every 16 bytes.
+/// Also [`Battle::ai_files`] and [`Battle::read_ai_file`], for code that runs in the game's own
+/// computer players too (no files there).
+pub mod files {
+    use crate::bindings::ta_reborn::computer_player::files as host;
+    pub use ta_ai_api::FileError;
+
+    /// Every file under `ai/`, by path (`ai/default.txt`: in lower case, `/` between folders), in
+    /// order.
+    pub fn paths() -> Vec<String> {
+        host::paths()
+    }
+
+    /// A file, whole: `path` as [`paths`] gives it (its case ignored, a `\` taken for `/`).
+    pub fn read(path: &str) -> Result<Vec<u8>, FileError> {
+        host::read(path).map_err(|e| match e {
+            host::ReadError::Missing => FileError::Missing,
+            host::ReadError::Outside => FileError::Outside,
+            host::ReadError::TooLarge => FileError::TooLarge,
+            host::ReadError::TooMuch => FileError::TooMuch,
+        })
+    }
 }
 
 // ---- The log ----------------------------------------------------------------------------

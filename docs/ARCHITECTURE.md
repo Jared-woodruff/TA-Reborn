@@ -1952,8 +1952,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   side's alone; about units, what a player sees of those in sight (standing still, under water,
   being taken apart), what only an owner knows (what a unit makes and uses, what it could become,
   the enhancements that fit it, its adjacency bonuses, what its place would take) of its own side's
-  alone, and a mission's rules of those it sees or senses; about anything else, as for nothing
-  there. What it may read past the fog of war, as a player learns it too: the map's start spots and
+  alone, a clear shot (`Sim::clear_shot`: the check automatic targeting makes before it fires, read
+  alone) from its own side's units at places and at units in sight, and a mission's rules of those
+  it sees or senses; about anything else, as for nothing there. What it may read past the fog of war, as a player learns it too: the map's start spots and
   the setup's starts, every feature (trees, rocks, wrecks), strategic missiles launched
   (`launches`: every player hears one), whether a building fits and the ground's occupants and
   regions (as a builder finds out by trying), who is out of the game; and, for missions without
@@ -2347,8 +2348,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * A computer player a mod brings is a WebAssembly component of the contract
   `ta-reborn:computer-player@1.0.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
   once; `turn`, on its turns), `queries` (every question `ta_ai_api::Queries` asks, under the same
-  names) and `log`, and exports `init(setup)` (its player and options; it may refuse, with a
-  reason) and `think() -> list<command>`. The contract's types are `ta_ai_api`'s, field for field;
+  names), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
+  `read`: the battle's files under `ai/`), `log`, `debug` (`draw`: marks for its maker) and `voice` (`answer-ally`, `say`: what it says in the battle's chat), and
+  exports `init(setup)` (its player and
+  options; it may refuse, with a reason) and `think() -> list<command>`. The contract's types are `ta_ai_api`'s, field for field;
   one file of conversions (`sdk/ta-reborn-ai/src/convert.rs`) serves both sides (the kit compiles
   it over wit-bindgen's types, the host `include!`s it over wasmtime's), and `tests/convert.rs`
   sends battles and every command there and back unchanged. A turn's units are sparse (the slots
@@ -2376,8 +2379,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Metal Heck; its heaviest start 10,748,244 and 1,007,364; `tests/parity.rs`,
   `the_heaviest_thinks`). Each import is charged before it works: a call, plus the cells a
   search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
-  simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`) or the
-  answer's length. A way's blockers are the exception, charged what their searches look at as
+  simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`), the ground a
+  clear shot looks at (a look every 16 px of the way for each of the unit's weapons,
+  `SimQueries::clear_shot_work`; nothing past the call where it may not ask), or the answer's
+  length. A way's blockers are the exception, charged what their searches look at as
   they look (`Sim::way_blockers_within`, which stops where the allowance ends, its answer
   otherwise the same). Cells and places further than 2^13 cells off are taken at that distance
   (no overflow, no answer changes). Memory 512 MiB all told, however many memories, and 2^20
@@ -2385,11 +2390,30 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   tables), counted in the module's own pages as it declares and grows them, the same on every
   computer; a think's commands at most 4,096 naming 65,536 units, their unit types and features
   ones the battle has; 16 MiB handed over a call (wasmtime's hostcall fuel); 64 log lines a call,
-  1,024 bytes each, written after it under the target `ta_ai_module`.
+  1,024 bytes each, written after it under the target `ta_ai_module`. `allowances.left` reads the
+  store's fuel, so it is linked by hand (`link`: wasmtime's generated linking gives a host function
+  its data alone), charged as a call; fuel left is the same everywhere because wasmtime saves it
+  before every call, on Cranelift and Pulley alike.
+* What a module reads besides the battle: the map's keys (`Sim::map_keys`, made as the battle
+  starts from `MapInfo::keys` and the chosen schema's `MapSchema::keys`, the keys in lower case,
+  in file order, read by nothing in the simulation; `ta_ai_api::MapKeys` in the catalogue, its
+  `get` the schema's before the header's) and the battle's files under `ai/` (`AiFiles`: listed
+  as the battle starts with their sizes, `mod_ai::ai_files` over the game's VFS, read when a
+  module first asks for one and kept for the battle, shared by its modules; a path is taken in
+  lower case with `/`, under `ai/` with no empty, `.` or `..` part (`files::under_ai`); a read is
+  charged a call and a unit for every 16 bytes of the path and of the file; past 16 MiB a file is
+  `too-large`, as a call carries no more; a module reads 32 MiB in a battle at most, each file
+  counted once (`files::Reading`; past it `too-much`, decided on the listed size, nothing read),
+  so what the game keeps for the modules outside their memories is bounded; a file whose bytes no
+  longer match its listed size reads as `missing`). Every computer of a multiplayer battle has the same: `Compatibility::load`'s
+  hash covers `ai/`, and a record's mods their files. The game's own computer players are given
+  neither (`Queries`' defaults: no files).
 * Fuel is counted the same on every computer from `init` on: instantiating lays the module's
   data into memory a page at a time, and the pages are the compiler's (4 KiB on x86-64, 16 on
   Apple's processors, 64 for Pulley), so instantiating has an allowance of its own and `init`
-  starts from a full one. `tests/sandbox.rs` plays a module and the example on Cranelift and
+  starts from a full one. No code of a module runs before `init`: a component whose core module
+  has a start function is refused as it loads (`stack::NO_START`, and the mod check's
+  `Problem::Start`), so nothing sees that fuel or could run out of it on one computer alone. `tests/sandbox.rs` plays a module and the example on Cranelift and
   Pulley side by side: the same commands, fuel and work left at every think, the same checksums.
 * The stack (`stack`): a frame's size is its compiler's, so a module nesting its calls as deep as
   wasmtime lets it would stop at another call on another computer. Before compiling, every core
@@ -2450,6 +2474,35 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`full_commands`) runs no module (`Game::leave_modules_out`): their orders are in it. The
   battle's copies (highlights, the benchmark's, the replay scan's) copy the game's own computer
   players only: a module cannot be copied.
+* Marks for a module's maker (`debug.draw`, `ta_ai_api::Mark`: a point, a line, a circle or a
+  label, and a colour): the kit gathers a call's marks (`Battle::mark`) and hands them over once
+  as it ends; the host keeps the last call's, at most `MARKS_MAX` (1,024), a label's first
+  `LABEL_MAX` (64) bytes, cut where a character ends, charged a call, a unit a mark and a unit for
+  every 16 bytes of words (`ModuleAi::marks`, `Computer::marks`: none from a stopped module). They
+  change nothing in the battle. The game shows them only with `TA_AI_DEBUG=1`
+  (`mod_ai::debugging`; `hud/ai_marks.rs`): over the battlefield (lines and circles laid on the
+  ground, `ground_line::segment` and `circle`), on the minimap (no words), and in the view's
+  corner a line for each module (its thinks, its last think's share of its fuel and work
+  allowances, `ModuleAi::allowance`, its memory and marks, or why it stopped), for every module
+  alone, and in a multiplayer battle for those whose armies the interface shows the player
+  (`Game::debugged`, `may_inspect`). A battle played with the switch counts for no career
+  (`profile_progress::ordinary_run`).
+* A module's voice (`voice.answer-ally`, `voice.say`; `ta_ai_api::voice`: `Answer`, moved there
+  from `ta_ai`, `Line`, `Audience`, `Blank`): the host keeps what it says until the game takes it
+  (`ModuleAi::take_answers`, `take_lines`; `Computer::take_answers` adds the stand-in's), at most
+  `SAID_A_CALL` (4) things a call and `SAID_A_MINUTE` (12) a minute of battle, counted in ticks
+  (`ta_ai_host::voice`), the rest counted (`not_heard`), a line's key and blanks' names held to
+  `voice::is_key`; a unit type or a player the battle has not stops it (`Trouble::NoSuch`). The
+  game hears them in `Game::hear_answers` as it hears its own computer players' answers: who hears
+  a line is `mod_ai::hears` (said to one ally, its allies or everyone; enemies' lines to everyone
+  as the ENEMY TRANSMISSIONS setting says, `Game::enemy_transmissions`), its words the voice's
+  (`mod_ai::Voice`, from the manifest's `[computer_player.lines]`; with the switch, the manifest
+  of the mod the module is in) through `td`, its blanks filled (`mod_ai::fill`, cut at
+  `ComputerPlayer::LINE_MAX`). A replay, a catch-up and a fast-forward hear none of it
+  (`forget_what_was_said`). `follows_signals` decides whether the game greets allies and hints
+  for it (`Game::follows_signals`), and lines of its own keep TA Reborn's enemy personas from
+  speaking for it (`Game::speaks_for_itself`, `meet_the_enemy`). Nothing said crosses the network
+  or changes the battle.
 * Tests: `cargo test -p ta_ai_host` (they build the kit for `wasm32-unknown-unknown` into
   `target/ai-modules`, skipped where the target is not installed unless
   `TA_AI_MODULES_REQUIRED=1`, as CI sets it); `cargo test --release -p ta_ai_host --test parity

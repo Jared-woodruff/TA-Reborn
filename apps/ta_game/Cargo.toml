@@ -22,6 +22,7 @@ ta_data.workspace = true
 ta_sim.workspace = true
 ta_config.workspace = true
 ta_ai.workspace = true
+ta_ai_api.workspace = true
 ta_ai_host.workspace = true
 ta_net.workspace = true
 ta_ui.workspace = true

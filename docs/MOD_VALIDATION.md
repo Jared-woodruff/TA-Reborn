@@ -157,7 +157,8 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
 | `engine.presets` | Mutator presets of its own (`mutators/*.toml`), by their names | Played: on the MUTATORS tab of a skirmish and of the lobby, after TA Reborn's own, under the mod's name |
 | `engine.computer_players` | Computer players of its own (`[[computer_player]]` in its `mod.toml`), by their names | Played: offered for the computer seats of skirmishes and multiplayer battles, after TA Reborn's own, each in its sandbox, seeing what its side sees; one that stops is replaced by TA Reborn's own, on every computer alike |
-| `engine.ai_profiles` | Files for TA's own computer players (`ai/`; not a computer player's module, `ai/*.wasm`) | Not used: TA Reborn's computer players are its own |
+| `engine.ai_profiles` | Files for TA's own computer players (`ai/`; not a computer player's module, `ai/*.wasm`), in a mod without computer players of its own | Not used by TA Reborn's own computer players; computer players made as mods may read them |
+| `engine.ai_files` | Files under `ai/` beside the modules of the mod's own computer players | Played: its computer players read them as they ask for them, as other mods' may; the same on every computer of a battle |
 | `engine.programs` | Programs and engine patches (a patched `TotalA.exe`, DLLs) | Not used: TA Reborn runs no program a mod brings |
 
 A script value TA Reborn does not answer is a finding of its own (`script.value`, below).
@@ -329,15 +330,22 @@ original game's).
   64 MiB (`computer_player.module_too_large`) or not a component of the computer players' contract
   that the game's engine runs (`computer_player.module`: not WebAssembly, a module as the
   compiler leaves it, WebAssembly of features the engine leaves out, imports of something else or
-  of another version of the contract, or without `init` and `think`, each told in words of its
-  own); more than 8 options (`computer_player.options`), an option's or a choice's id not sound
+  of another version of the contract, without `init` and `think`, or with a core module's start
+  function, which would run before `init`, each told in words of its own); more than 8 options (`computer_player.options`), an option's or a choice's id not sound
   or taken twice (`computer_player.option_id`, `computer_player.option_duplicate`,
   `computer_player.choice_id`, `computer_player.choice_duplicate`), or an option of no choices or
   more than 32 (`computer_player.choices`): errors, as the game would not offer it, or TA
   Reborn's own would play in its place. A default that is none of its choices
-  (`computer_player.default`: the seats start on the first) is a warning; a name past 256 bytes
-  (`computer_player.long_name`: cut where setups carry it) and a module in `ai/` no computer
-  player names (`computer_player.unused_module`), notes. The modules are read from the mod's own
+  (`computer_player.default`: the seats start on the first) is a warning, and so is a line of its
+  `[computer_player.lines]` nobody would hear as meant: a key its module cannot say it by
+  (`computer_player.line_key`: letters, digits, `-` and `_`, at most 64), no words
+  (`computer_player.line_empty`), braces that make no blank (`computer_player.line_braces`: shown
+  as written) or more than 8 blanks (`computer_player.line_blanks`: the module fills 8); a name past
+  256 bytes (`computer_player.long_name`: cut where setups carry it), a line longer than the chat
+  shows (`computer_player.line_long`: 200 characters, the rest cut) and a module in `ai/` no
+  computer player names (`computer_player.unused_module`), notes. Its words (names, options,
+  choices, lines) are the mod's to translate: the translations check counts them as shown with it,
+  and holds a line's translation to its blanks (`lang.placeholders`). The modules are read from the mod's own
   files as the game's engine reads them (`wasmparser`, its features the engine's). A mod of them
   alone is not one with nothing to check, and the fingerprint covers `ai/`.
 - **Limits:** footprints (a footprint of none is an upgrade module's, which takes no ground: kept), texture frames and layers (the textures the models in `objects3d`

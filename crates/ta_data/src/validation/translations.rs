@@ -85,10 +85,12 @@ pub fn check(report: &mut Report, dir: &Path, manifest: &ModManifest, layer: &st
     report.counts.own.get_or_insert_with(Own::default).translations = translated;
 }
 
-/// The text the game shows with the mod: its data's, and the mod's own name and description.
+/// The text the game shows with the mod: its data's, the mod's own name and description, and its
+/// computer players' words (their names, options and lines).
 fn texts(vfs: &Vfs, manifest: &ModManifest) -> BTreeSet<String> {
     let mut texts: BTreeSet<String> = lang::data_texts(vfs).into_iter().map(|t| t.text).collect();
     texts.extend([manifest.name.trim(), manifest.description.trim()].into_iter().filter(|t| !t.is_empty()).map(str::to_string));
+    texts.extend(manifest.computer_players.iter().flat_map(|p| p.words()).map(str::to_string));
     texts
 }
 
@@ -183,6 +185,24 @@ mod tests {
         let report = checked(&dir);
         let unused = report.issues.iter().find(|i| i.code == "lang.unused").expect("stale strings");
         assert!(unused.message.matches("\"Gone ").count() == 12 && unused.message.contains("18 more"), "{}", unused.message);
+    }
+
+    /// Its computer players' words are the mod's own to translate: their lines too, each
+    /// translation keeping its English's blanks.
+    #[test]
+    fn a_computer_players_lines_are_translated_with_their_blanks() {
+        let dir = Folder::new("computer");
+        dir.put("lang/de.toml", "[strings]\n\"Wave {count} on its way.\" = \"Welle {count} unterwegs.\"\n\"Ready.\" = \"Bereit, {who}.\"\n\"Bot\" = \"Bot\"\n\"Gone\" = \"Weg\"\n".as_bytes());
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&dir.0, "mod:tanks").unwrap();
+        let manifest: ModManifest = toml::from_str("id = \"tanks\"\nname = \"Tanks\"\n[[computer_player]]\nid = \"a\"\nname = \"Bot\"\nmodule = \"ai/a.wasm\"\n[computer_player.lines]\nwave = \"Wave {count} on its way.\"\nready = \"Ready.\"\n").unwrap();
+        let mut report = Report { complete: true, ..Report::default() };
+        check(&mut report, &dir.0, &manifest, "mod:tanks", &vfs);
+        let said = |code: &str| report.issues.iter().filter(|i| i.code == code).map(|i| i.message.clone()).collect::<Vec<_>>();
+        let unused = said("lang.unused");
+        assert!(unused.len() == 1 && unused[0].contains("\"Gone\"") && !unused[0].contains("Wave") && !unused[0].contains("Bot"), "{unused:?}");
+        let placeholders = said("lang.placeholders");
+        assert!(placeholders.len() == 1 && placeholders[0].contains("\"Ready.\"") && !placeholders[0].contains("Wave"), "{placeholders:?}");
     }
 
     #[test]

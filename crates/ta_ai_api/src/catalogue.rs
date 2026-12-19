@@ -20,6 +20,41 @@ pub struct Catalogue {
     pub types: UnitTypes,
     pub weapon_types: WeaponTypes,
     pub data: GameData,
+    pub map_keys: MapKeys,
+}
+
+/// The map's own keys for the battle, as its file (`maps/<name>.ota`) writes them, each key in
+/// lower case: its header's (`[GlobalHeader]`: `planet`, `tidalstrength`...) and those of the
+/// schema the battle is played by (`[Schema 0]` in a skirmish and a multiplayer battle:
+/// `aiprofile`, `computermetal`, `meteorweapon`...), in the file's order, their subsections (the
+/// start positions, a mission's units) left out. Every player has the same map, and may read them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MapKeys {
+    pub header: Vec<(String, String)>,
+    pub schema: Vec<(String, String)>,
+}
+
+impl MapKeys {
+    /// A key's value: the schema's, else the header's (the key's case ignored; of a key written
+    /// twice, the last, as TA reads it).
+    pub fn get(&self, key: &str) -> Option<&str> {
+        fn last<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+            pairs.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+        }
+        last(&self.schema, key).or_else(|| last(&self.header, key))
+    }
+
+    /// The profile the map names for its computer players (`aiprofile`: `DEFAULT`, `SeaBattle`...),
+    /// if it names one.
+    pub fn ai_profile(&self) -> Option<&str> {
+        self.get("aiprofile").map(str::trim).filter(|p| !p.is_empty())
+    }
+
+    /// The profile's file, as the game's files are named (`ai/seabattle.txt`), for
+    /// `Battle::read_ai_file`.
+    pub fn ai_profile_file(&self) -> Option<String> {
+        self.ai_profile().map(|p| format!("ai/{}.txt", p.to_ascii_lowercase()))
+    }
 }
 
 /// The unit types, by id.

@@ -79,8 +79,10 @@ pub mod translations;
 /// with nothing to check); 33: a mod's computer players (`computer_player.*`, their modules
 /// read as the game's engine would: `computers`), told among how it plays the mod
 /// (`engine.computer_players`), their modules no files of TA's own computer players; a mod of
-/// them alone not one with nothing to check.
-pub const SCHEMA_VERSION: u32 = 33;
+/// them alone not one with nothing to check; 34: the contract's allowances and files (a module
+/// importing them a computer player the game runs), and a mod's files under `ai/` beside its own
+/// computer players' modules theirs to read (`engine.ai_files`), not TA's own computer players'.
+pub const SCHEMA_VERSION: u32 = 34;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -2169,7 +2171,7 @@ impl<'a> Scan<'a> {
         if profiles > 0 {
             add("engine.ai_profiles", Support::Unused,
                 enf("Files for TA's own computer players (ai/): {n}.", [("n", Fill::number(profiles))]),
-                en("Not used: TA Reborn's computer players are its own. They build from the mod's build lists and menus."));
+                en("Not used by TA Reborn's own computer players, which build from the mod's build lists and menus. Computer players made as mods may read them."));
         }
         let programs: Vec<String> = files.iter().filter(|p| is_program(p)).map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         if !programs.is_empty() {
@@ -3670,7 +3672,13 @@ mod tests {
         let vfs = f.vfs(&["base", "mod"]);
         let mut report = validate(&vfs, &Options { target_layer: Some("mod".into()), ..Default::default() }, |_| true);
         assert!(report.empty && report.issues.iter().any(|i| i.code == "validation.nothing"), "{}", report.to_text());
-        let manifest: ta_vfs::mods::ModManifest = toml::from_str(r#"
+        // (Its lines: a key no module says, no words, braces that make no blank, more blanks than
+        // a module fills, more words than the chat shows; and one as it should be.)
+        let lines = format!(
+            "\n[computer_player.lines]\nready = \"Ready, {{who}}.\"\n\"two words\" = \"Hi.\"\nquiet = \"  \"\nodd = \"Hello {{there\"\nmany = \"{{a}}{{b}}{{c}}{{d}}{{e}}{{f}}{{g}}{{h}}{{i}}\"\nlong = \"{}\"\n",
+            "word ".repeat(41)
+        );
+        let manifest: ta_vfs::mods::ModManifest = toml::from_str(&r#"
 id = "m"
 name = "M"
 
@@ -3683,7 +3691,7 @@ module = "ai/good.wasm"
 id = "level"
 choices = ["a", "b"]
 default = "c"
-
+LINES
 [[computer_player]]
 id = "good"
 module = "ai/core.wasm"
@@ -3695,19 +3703,30 @@ module = "ai/lost.wasm"
 [[computer_player]]
 id = "far"
 module = "units/far.wasm"
-"#).unwrap();
+"#.replace("LINES", &lines)).unwrap();
         computers::check(&mut report, &manifest, "mod", &vfs);
         let mut found: Vec<String> = report.issues.iter().filter(|i| i.code.starts_with("computer_player.")).map(|i| format!("{} {} {:?}", i.code, i.path, i.severity)).collect();
         found.sort();
         assert_eq!(found, [
             "computer_player.default mod.toml Warning",
             "computer_player.duplicate mod.toml Error",
+            "computer_player.line_blanks mod.toml Warning",
+            "computer_player.line_braces mod.toml Warning",
+            "computer_player.line_empty mod.toml Warning",
+            "computer_player.line_key mod.toml Warning",
+            "computer_player.line_long mod.toml Info",
             "computer_player.module ai/core.wasm Error",
             "computer_player.module ai/good.wasm Error",
             "computer_player.module_missing mod.toml Error",
             "computer_player.module_place mod.toml Error",
             "computer_player.unused_module ai/stray.wasm Info",
         ], "{}", report.to_text());
+        let line = |code: &str| report.issues.iter().find(|i| i.code == code).unwrap().message.clone();
+        assert!(line("computer_player.line_key").contains("keyed two words"), "{}", line("computer_player.line_key"));
+        assert!(line("computer_player.line_empty").contains("line quiet"), "{}", line("computer_player.line_empty"));
+        assert!(line("computer_player.line_braces").contains("line odd"), "{}", line("computer_player.line_braces"));
+        assert!(line("computer_player.line_blanks").contains("9 blanks") && line("computer_player.line_blanks").contains("8 at most"), "{}", line("computer_player.line_blanks"));
+        assert!(line("computer_player.line_long").contains("204 characters") && line("computer_player.line_long").contains("shows 200"), "{}", line("computer_player.line_long"));
         let said = |code: &str, path: &str| report.issues.iter().find(|i| i.code == code && i.path == path).unwrap().message.clone();
         assert!(said("computer_player.module", "ai/core.wasm").contains("not a component"), "{}", said("computer_player.module", "ai/core.wasm"));
         assert!(said("computer_player.module", "ai/good.wasm").contains("does not export the contract's function init"), "{}", said("computer_player.module", "ai/good.wasm"));
@@ -3715,10 +3734,11 @@ module = "units/far.wasm"
         assert!(report.issues.iter().all(|i| i.code != "validation.nothing" && (!i.code.starts_with("computer_player.") || i.layer == "mod")));
         assert!(!report.empty && report.status() == Status::Errors);
         let codes: Vec<&str> = report.engine.iter().map(|e| e.code.as_str()).collect();
-        assert_eq!(codes, ["engine.computer_players", "engine.ai_profiles"], "{}", report.to_text());
+        assert_eq!(codes, ["engine.computer_players", "engine.ai_files"], "{}", report.to_text());
         assert_eq!(report.engine[0].support, Support::Played);
         assert!(report.engine[0].message.contains("Good") && report.engine[0].message.contains("lost"), "{}", report.engine[0].message);
-        assert!(report.engine[1].message.ends_with(": 1."), "the modules are no files of TA's own computer players: {}", report.engine[1].message);
+        assert!(report.engine[1].message.ends_with(": 1."), "the modules are no files its computer players read: {}", report.engine[1].message);
+        assert_eq!(report.engine[1].support, Support::Played, "its computer players read its files: {}", report.to_text());
         assert_eq!(report.counts.own.as_ref().map(|own| own.computer_players), Some(4));
         assert!(report.to_text().contains("Its computer players: 4."), "{}", report.to_text());
         // (A mod without any: nothing told, nothing changed.)
@@ -3726,7 +3746,8 @@ module = "units/far.wasm"
         let before = plain.to_text();
         computers::check(&mut plain, &toml::from_str("id = \"m\"\nname = \"M\"\n").unwrap(), "mod", &vfs);
         assert!(plain.empty && plain.engine.iter().all(|e| e.code != "engine.computer_players"));
-        assert!(plain.counts.own.as_ref().is_none_or(|own| own.computer_players == 0) && !plain.to_text().contains("computer players:"));
+        assert!(plain.engine.iter().any(|e| e.code == "engine.ai_profiles" && e.support == Support::Unused), "no computer player of its own reads them: {}", plain.to_text());
+        assert!(plain.counts.own.as_ref().is_none_or(|own| own.computer_players == 0) && !plain.to_text().contains("Its computer players:"));
         assert_eq!(plain.issues.iter().filter(|i| i.code.starts_with("computer_player.")).count(), 3, "its modules nothing names: {}", plain.to_text());
         assert!(before.contains("validation.nothing") && plain.to_text().contains("validation.nothing"));
     }

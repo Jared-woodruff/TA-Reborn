@@ -2,11 +2,21 @@
 //! (`crates/ta_ai_host/tests`): `mode` is what it does, from tick `at` on (0: at once); until
 //! then, and with `mode=echo`, it reads the battle through and orders its units to where that
 //! leads (the same on every engine, or the tests say otherwise). With `mode=deep`, its calls nest
-//! `depth` deep each think.
+//! `depth` deep each think. With `mode=shot`, it asks whether its unit `from` has a clear shot at
+//! each of `targets` ([`shots`]) and logs the answers. With `mode=careful`, it asks small questions
+//! for as long as its think's allowance of the game's work lasts, a little to spare, and logs what
+//! it was told of its allowances (its lines marked with `tag`). With `mode=data`, it logs at its
+//! start what it is told of the map's keys and of the battle's files under `ai/` ([`data`]). With
+//! `mode=marks`, it draws marks for its maker ([`marks`]): words as it starts, then on every other
+//! think `marks` dots after words too long to show whole (`raw=1`: handed straight to the game,
+//! past the kit's own limit). With `mode=voice`, it speaks ([`voice`]): an answer and a line as it
+//! starts, then `said` lines every think; on its first think, `bad` too: a line its voice cannot
+//! say (`key`), or one naming a unit type (`unit`) or a player (`player`) the battle has not, or an
+//! answer to such a player (`ally`).
 
 use std::hint::black_box;
 
-use ta_reborn_ai::{Battle, Command, ComputerPlayer, FxVec3, Options, Order, UnitId, log};
+use ta_reborn_ai::{Answer, Audience, Battle, Blank, Command, ComputerPlayer, Fx, FxVec3, Mark, Options, Order, Target, UnitId, log};
 
 struct Misbehave {
     player: u8,
@@ -14,6 +24,15 @@ struct Misbehave {
     at: u64,
     depth: u64,
     digest: u64,
+    /// With `mode=shot`: its unit and the targets it asks after.
+    shots: Option<(UnitId, Vec<Target>)>,
+    /// What its lines are marked with.
+    tag: String,
+    /// With `mode=marks`: how many dots a think, whether handed straight to the game, and its
+    /// thinks so far.
+    marks: (usize, bool, u64),
+    /// With `mode=voice`: lines a think, what it says wrong on its first, and its thinks so far.
+    voice: (usize, String, u64),
 }
 
 impl ComputerPlayer for Misbehave {
@@ -27,7 +46,25 @@ impl ComputerPlayer for Misbehave {
         if mode == "init-endless" {
             endless();
         }
-        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325 };
+        let shots = if mode == "shot" { Some(shots(options, battle)?) } else { None };
+        let tag = options.get("tag").unwrap_or_default().to_string();
+        if mode == "data" {
+            data(battle);
+        }
+        let marks = (options.get("marks").map_or(Ok(3), str::parse).map_err(|e| format!("marks: {e}"))?, options.get("raw") == Some("1"), 0);
+        if mode == "marks" {
+            battle.mark(Mark::label(FxVec3::from_ints(16, 0, 16), "start", 0xFF_FF_FF));
+        }
+        let voice = (options.get("said").map_or(Ok(3), str::parse).map_err(|e| format!("said: {e}"))?, options.get("bad").unwrap_or_default().to_string(), 0);
+        if mode == "voice" {
+            battle.answer(Answer::Defending { to: 1 });
+            battle.say(Audience::Everyone, "start", &[("n", Blank::Number(-7)), ("unit", Blank::UnitType(0)), ("who", Blank::Player(1))]);
+        }
+        if mode == "careful" {
+            let a = battle.allowance().ok_or("no allowance in a module")?;
+            log::info!("allowance {tag} start: {} {} {} {}", a.fuel, a.fuel_left, a.work, a.work_left);
+        }
+        let mut me = Misbehave { player, mode, at, depth, digest: 0xcbf2_9ce4_8422_2325, shots, tag, marks, voice };
         me.read(battle);
         Ok(me)
     }
@@ -40,6 +77,30 @@ impl ComputerPlayer for Misbehave {
         }
         match self.mode.as_str() {
             "endless" => endless(),
+            "marks" => {
+                self.marks.2 += 1;
+                if self.marks.2 % 2 == 1 {
+                    marks(battle, self.marks.0, self.marks.1, self.marks.2);
+                }
+                Vec::new()
+            }
+            "voice" => {
+                self.voice.2 += 1;
+                let think = self.voice.2;
+                if think == 1 {
+                    match self.voice.1.as_str() {
+                        "key" => battle.say(Audience::Allies, "two words", &[]),
+                        "unit" => battle.say(Audience::Allies, "unit", &[("t", Blank::UnitType(1_000_000))]),
+                        "player" => battle.say(Audience::Ally(200), "player", &[]),
+                        "ally" => battle.answer(Answer::Attacking { to: 200 }),
+                        _ => {}
+                    }
+                }
+                for i in 0..self.voice.0 {
+                    battle.say(Audience::Allies, &format!("t{think}_{i}"), &[("i", Blank::Number(i as i64))]);
+                }
+                Vec::new()
+            }
             "hog" => {
                 let mut hog: Vec<Vec<u8>> = Vec::new();
                 loop {
@@ -70,6 +131,34 @@ impl ComputerPlayer for Misbehave {
                 loop {
                     self.digest ^= battle.world.nearest_in_component(&spec, u32::MAX, (-1_000_000, -1_000_000), i32::MAX).map_or(0, |c| c.0 as u64);
                 }
+            }
+            "careful" => {
+                // (Small questions, again and again, as "flood" asks them, but only while the
+                // think's allowance of the game's work lasts with some to spare.)
+                let before = ta_reborn_ai::allowance();
+                let mut asked = 0u64;
+                while ta_reborn_ai::allowance().work_left > 1_000 {
+                    self.digest ^= battle.world.height_at(Fx::ZERO, Fx::ZERO).0 as u64;
+                    asked += 1;
+                }
+                let after = battle.allowance().expect("its allowance");
+                let tag = &self.tag;
+                log::info!("allowance {tag} before: {} {} {} {}", before.fuel, before.fuel_left, before.work, before.work_left);
+                log::info!("allowance {tag} after: {} {} {} {} ({asked} asked)", after.fuel, after.fuel_left, after.work, after.work_left);
+                self.orders(mine)
+            }
+            "data" => Vec::new(),
+            "shot" => {
+                let (from, targets) = self.shots.as_ref().expect("its shots");
+                match battle.units().find(|u| u.id == *from) {
+                    Some(u) => {
+                        for (k, &target) in targets.iter().enumerate() {
+                            log::info!("clear shot {k}: {}", battle.clear_shot(u, target));
+                        }
+                    }
+                    None => log::info!("clear shot: no unit {}.{} of its own", from.slot, from.generation),
+                }
+                Vec::new()
             }
             "other-player" => vec![Command::Order { player: self.player ^ 1, units: mine, order: Order::Stop, queue: false }],
             "bad-type" => vec![Command::Order { player: self.player, units: mine, order: Order::Build { type_id: 1_000_000, pos: FxVec3::ZERO }, queue: false }],
@@ -124,6 +213,77 @@ impl Misbehave {
         }
         let to = FxVec3::from_ints((self.digest % 1024) as i64, 0, (self.digest >> 32) as i64 % 1024);
         vec![Command::Order { player: self.player, units: mine, order: Order::Move(to), queue: false }]
+    }
+}
+
+/// `mode=shot`'s questions, from its options: `from`, a unit as `<slot>.<generation>`, and
+/// `targets`, split by `;`: `unit:<slot>.<generation>`, `ground:<x>,<z>` (on the ground there) or
+/// `projectile:<id>`.
+fn shots(options: &Options, battle: &Battle) -> Result<(UnitId, Vec<Target>), String> {
+    fn number<T: std::str::FromStr>(s: &str) -> Result<T, String> {
+        s.parse().map_err(|_| format!("not a number: {s}"))
+    }
+    fn unit(s: &str) -> Result<UnitId, String> {
+        let (slot, generation) = s.split_once('.').ok_or_else(|| format!("not a unit: {s}"))?;
+        Ok(UnitId { slot: number(slot)?, generation: number(generation)? })
+    }
+    let from = unit(options.get("from").ok_or("no unit to ask from")?)?;
+    let target = |t: &str| match t.split_once(':') {
+        Some(("unit", u)) => unit(u).map(Target::Unit),
+        Some(("ground", at)) => {
+            let (x, z) = at.split_once(',').ok_or_else(|| format!("not a place: {at}"))?;
+            let (x, z) = (Fx::from_int(number(x)?), Fx::from_int(number(z)?));
+            Ok(Target::Ground(FxVec3::new(x, battle.world.height_at(x, z), z)))
+        }
+        Some(("projectile", p)) => number(p).map(Target::Projectile),
+        _ => Err(format!("not a target: {t}")),
+    };
+    let targets = options.get("targets").unwrap_or_default().split(';').filter(|t| !t.is_empty()).map(target).collect::<Result<_, _>>()?;
+    Ok((from, targets))
+}
+
+/// `mode=data`: the map's keys as it is told them, the battle's files under `ai/`, each read (and
+/// some it may not read: another case, none there, outside `ai/`), logged.
+fn data(battle: &Battle) {
+    let keys = battle.map_keys;
+    let pairs = |pairs: &[(String, String)]| pairs.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";");
+    log::info!("data header: {}", pairs(&keys.header));
+    log::info!("data schema: {}", pairs(&keys.schema));
+    log::info!("data profile: {:?} {:?} {:?}", keys.ai_profile(), keys.ai_profile_file(), keys.get("ComputerMetal"));
+    let paths = battle.ai_files();
+    log::info!("data files: {}", paths.join(";"));
+    let mut asked = paths;
+    asked.extend(["AI\\SeaBattle.TXT", "ai/missing.txt", "units/armcom.fbi", "ai/../units/armcom.fbi"].map(String::from));
+    for path in &asked {
+        match battle.read_ai_file(path) {
+            Ok(bytes) => {
+                let digest = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+                log::info!("data read {path}: {} bytes, {digest:016x}", bytes.len());
+            }
+            Err(e) => log::info!("data read {path}: {e:?}"),
+        }
+    }
+}
+
+/// `mode=marks`: words too long to show whole, then `n` dots, on think `think`: through the kit
+/// ([`Battle::mark`]), or with `raw` handed straight to the game in a call.
+fn marks(battle: &Battle, n: usize, raw: bool, think: u64) {
+    let words = Mark::label(FxVec3::from_ints(0, 0, 0), "é".repeat(40), 0x12_34_56);
+    let dots = (0..n).map(|i| Mark::point(FxVec3::from_ints(i as i64, 0, think as i64), i as u32));
+    if raw {
+        use ta_reborn_ai::bindings::ta_reborn::computer_player::{debug, types as wit};
+        let wit_of = |m: Mark| match m.shape {
+            ta_reborn_ai::MarkShape::Point(at) => wit::Mark { shape: wit::MarkShape::Point(wit::Vec3 { x: at.x.0, y: at.y.0, z: at.z.0 }), colour: m.colour },
+            ta_reborn_ai::MarkShape::Label(at, words) => wit::Mark { shape: wit::MarkShape::Label((wit::Vec3 { x: at.x.0, y: at.y.0, z: at.z.0 }, words)), colour: m.colour },
+            _ => unreachable!(),
+        };
+        let all: Vec<wit::Mark> = std::iter::once(words).chain(dots).map(wit_of).collect();
+        debug::draw(&all);
+    } else {
+        battle.mark(words);
+        for dot in dots {
+            battle.mark(dot);
+        }
     }
 }
 

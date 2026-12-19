@@ -30,7 +30,7 @@ interface queries {
     use types.{
         fx, vec3, cell, footprint, unit-id, unit-type-id, weapon-type-id, feature-def-id,
         feature-index, region, move-spec, occupant as what-occupies, seen, category-set,
-        placement-error, self-job, enhancement-fit as fit, unit-flows as flows,
+        placement-error, self-job, enhancement-fit as fit, unit-flows as flows, target,
     };
 
     // The ground.
@@ -120,6 +120,102 @@ interface queries {
     /// Whether weapon `weapon` in slot `slot` (0..8) of a unit of type `type-id` keeps to its own
     /// targets on an attack order naming a unit of `target-type`, owned by `owner`.
     keeps-to-own-targets: func(type-id: unit-type-id, slot: u32, weapon: weapon-type-id, target-type: unit-type-id, owner: u8) -> bool;
+    /// Whether a weapon of `unit`'s (one of its side's) that can fire at `target` would send its
+    /// shot there over the ground from where the unit stands: straight shots along their line,
+    /// shells along their low arc, guided missiles and bombs always; range, fire arcs and reloads
+    /// aside. A weapon that can fire at it hits its kind (in flight or on the ground) and may take
+    /// it on: not one naming its only targets (`OnlyTargetCategory<n>`) at anything else, never an
+    /// interceptor. An attack order is fired at whatever the ground, as in TA: this asks first.
+    /// Only a unit its side sees, or a place, may be asked after: anything else is answered false.
+    /// Charged a look every 16 pixels of the way, for each of its weapons.
+    clear-shot: func(unit: unit-id, target: target) -> bool;
+}
+
+/// What is left of a call's allowances: the fuel it may burn and the game's work it may ask for
+/// (`queries`), its think's or its start's. Past either, the module is stopped. The same on every
+/// computer at the same point of a call, so a computer player may weigh what to do with it: put off
+/// a search to its next think, look less far. Charged as a call.
+interface allowances {
+    /// A call's allowances, and what is left of them.
+    record allowance {
+        /// The fuel (WebAssembly instructions, about) the call may burn, and what is left of it.
+        fuel: u64,
+        fuel-left: u64,
+        /// The game's own work the call may ask for (`queries`' units: about a map cell looked at),
+        /// and what is left of it.
+        work: u64,
+        work-left: u64,
+    }
+
+    /// The call's allowances, and what is left of them now.
+    left: func() -> allowance;
+}
+
+/// The files under `ai/` of the battle's content, read whole: the game's install, TA Reborn's own
+/// files and the mods turned on, as the game reads every file (of one several have, the last mod's
+/// in their order). TA's computer players' profiles (`ai/<profile>.txt`, the one the map names in
+/// its `aiprofile`), a mod's own tables. The same on every computer of a battle: a multiplayer
+/// battle checks the files under `ai/` alike before it starts. Charged as a call, and a unit for
+/// every 16 bytes.
+interface files {
+    /// Why a file was not read.
+    enum read-error {
+        /// No file there.
+        missing,
+        /// Not a path under `ai/`: outside it, or with an empty, `.` or `..` part.
+        outside,
+        /// Larger than a call carries (16 MiB).
+        too-large,
+        /// It would take what the computer player has read of the battle's files past 32 MiB
+        /// (each file counted once, however often it is read).
+        too-much,
+    }
+
+    /// Every file under `ai/`, by path (`ai/default.txt`: in lower case, `/` between folders), in
+    /// order.
+    paths: func() -> list<string>;
+    /// A file, whole: `path` as `paths` gives it (its case ignored, a `\` taken for `/`). A
+    /// computer player may read 32 MiB of them in a battle, each file counted once.
+    read: func(path: string) -> result<list<u8>, read-error>;
+}
+
+/// Marks on the battlefield for the computer player's maker: dots, lines, circles and words, drawn
+/// over the battlefield and the minimap when the game runs with `TA_AI_DEBUG=1`. A think's marks
+/// show until its next think (the start's, until the first). They change nothing in the battle,
+/// and nobody sees them without the switch; in a multiplayer battle, a player sees only the marks
+/// of the computer players whose armies the interface shows them (their allies', and everyone's
+/// once the battle is over). Charged all the same, the same on every computer.
+interface debug {
+    use types.{mark};
+
+    /// Adds marks to the think's (or the start's), at most 1,024 all told: those past it are left
+    /// out. A place lower than the ground there is drawn on the ground. Charged as a call, and a
+    /// unit for every mark and every 16 bytes of words.
+    draw: func(marks: list<mark>);
+}
+
+/// What the computer player says in the battle's chat: answers to its allies' signals, which the
+/// game words as its own computer players' (`answer-ally`), and lines of its own, which its mod's
+/// `mod.toml` gives (`say`), each in every player's language. Every computer of a battle runs the
+/// module, and shows what its player hears; nothing said changes the battle, and a saved game or a
+/// replay plays over none of it. A call (a think, or the start) says at most 4 things, answers and
+/// lines together, and a computer player 12 in a minute of battle: the rest are not heard (the game
+/// logs how many).
+interface voice {
+    use types.{answer, audience, blank};
+
+    /// Answers ally `to`'s signal: heard by that ally, and by anyone watching the battle. A player
+    /// the battle has not stops the module. Charged as a call.
+    answer-ally: func(to: u8, answer: answer);
+
+    /// Says the line its mod's `mod.toml` gives `line` among the computer player's lines
+    /// (`[computer_player.lines]`), to `to`, in each player's language (the mod's `lang/` translate
+    /// it), its blanks (`{name}`) filled by `blanks`. A line the computer player has not, a key
+    /// that is not 1 to 64 letters (a to z, either case), digits, hyphens and underscores, more
+    /// than 8 blanks, or a blank's name that is not 1 to 32 of them: not heard.
+    /// A unit type or a player the battle has not stops the module, as an order naming one does.
+    /// Charged as a call, and a unit for every 16 bytes of `line` and the blanks' names.
+    say: func(to: audience, line: string, blanks: list<tuple<string, blank>>);
 }
 
 /// The game's log.
@@ -139,11 +235,15 @@ interface log {
 
 /// A computer player: given the battle as its side sees it on its turn, it gives its orders.
 /// It runs in lockstep on every computer in the battle, so it must decide the same everywhere:
-/// nothing outside the battle reaches it (no clock, no files, no randomness but the battle's
-/// seed).
+/// nothing outside the battle reaches it (no clock, no files but the battle's own under `ai/`, no
+/// randomness but the battle's seed).
 world player {
     import battle;
     import queries;
+    import allowances;
+    import files;
+    import debug;
+    import voice;
     import log;
     use types.{setup, command};
 

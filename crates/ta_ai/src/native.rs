@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use ta_ai_api::{
     Abilities, Adjacency, AdjacencyBonus, Aura, Battle, Boost, Catalogue, CategorySet, Command, Contact, Economy, Enhancement, EnhancementDef, EnhancementFit, FeatureDef, GameData,
-    Launch, Lists, MapFigures, MoveSpec, Occupant, PlacementError, Player, Queries, Region, RemoteView, Seen, SelfJob, Shield, Snapshot, Toggle, Unit, UnitDef, UnitFlows,
-    UnitId, UnitType, UnitTypes, WeaponDef, WeaponState, WeaponType, WeaponTypes,
+    Launch, Lists, MapFigures, MoveSpec, Occupant, PlacementError, Player, Queries, Region, RemoteView, Seen, SelfJob, Shield, Snapshot, Target, Toggle, Unit, UnitDef,
+    UnitFlows, UnitId, UnitType, UnitTypes, WeaponDef, WeaponState, WeaponType, WeaponTypes,
 };
 use ta_ai_api::{Fx, FxVec3};
 use ta_sim::Sim;
@@ -33,7 +33,7 @@ const _: () = assert!(ta_ai_api::ADJACENCY_AFFECTS == ta_sim::unit::ADJACENCY_AF
 pub struct Window {
     /// The simulation's tables the catalogue was made from (held, so a table put in their place is
     /// never taken for them: a test's types changed, say).
-    made_from: Option<(Arc<ta_sim::UnitTypes>, Arc<ta_sim::WeaponTypes>, Arc<ta_data::GameData>)>,
+    made_from: Option<(Arc<ta_sim::UnitTypes>, Arc<ta_sim::WeaponTypes>, Arc<ta_data::GameData>, Arc<ta_ai_api::MapKeys>)>,
     catalogue: Arc<Catalogue>,
     snapshot: Snapshot,
 }
@@ -49,10 +49,14 @@ impl Window {
     /// Takes the battle as `sim` has it now, as player `eyes` sees it (none: the whole battle, for
     /// a test's look inside); the catalogue made again if its tables are others.
     pub fn take(&mut self, sim: &Sim, eyes: Option<u8>) {
-        let fresh = self.made_from.as_ref().is_some_and(|(t, w, d)| Arc::ptr_eq(t, &sim.types) && Arc::ptr_eq(w, &sim.weapon_types) && Arc::ptr_eq(d, &sim.data));
+        let fresh = self.made_from.as_ref().is_some_and(|(t, w, d, k)| {
+            Arc::ptr_eq(t, &sim.types) && Arc::ptr_eq(w, &sim.weapon_types) && Arc::ptr_eq(d, &sim.data) && Arc::ptr_eq(k, &sim.map_keys)
+        });
         if !fresh {
-            self.catalogue = Arc::new(catalogue(&sim.types, &sim.weapon_types, &sim.data));
-            self.made_from = Some((sim.types.clone(), sim.weapon_types.clone(), sim.data.clone()));
+            let mut made = catalogue(&sim.types, &sim.weapon_types, &sim.data);
+            made.map_keys = (*sim.map_keys).clone();
+            self.catalogue = Arc::new(made);
+            self.made_from = Some((sim.types.clone(), sim.weapon_types.clone(), sim.data.clone(), sim.map_keys.clone()));
         }
         take_snapshot(&mut self.snapshot, sim, eyes);
     }
@@ -108,6 +112,26 @@ impl<'a> SimQueries<'a> {
     /// Whether `player` is of `eyes`'s side (whose sight it may ask after).
     fn our_side(&self, player: u8) -> bool {
         self.eyes.is_none_or(|me| self.sim.allied(me, player))
+    }
+
+    /// Where a shot at `target` goes, if `eyes`'s side may ask after it: a unit it sees, or a
+    /// place (not a projectile).
+    fn aimed_at(&self, target: Target) -> Option<FxVec3> {
+        match target {
+            Target::Unit(id) => self.known(id).map(|u| u.pos),
+            Target::Ground(p) => Some(p),
+            Target::Projectile(_) => None,
+        }
+    }
+
+    /// The ground [`Queries::clear_shot`] looks at, for a sandbox to charge: a look every 16 px of
+    /// the way from `unit` to `target`, for each of its weapons; nothing where it is not its side's
+    /// to ask (the answer is false at once).
+    pub fn clear_shot_work(&self, unit: UnitId, target: Target) -> u64 {
+        let (Some(u), Some(to)) = (self.ours(unit), self.aimed_at(target)) else { return 0 };
+        let weapons = u.weapon_slots(self.sim.types.get(u.type_id)).iter().flatten().count() as u64;
+        let looks = (u.pos.distance_xz(to) / Fx::from_int(16)).to_int().max(0) as u64 + 1;
+        weapons * looks
     }
 }
 
@@ -212,6 +236,7 @@ fn catalogue(types: &ta_sim::UnitTypes, weapon_types: &ta_sim::WeaponTypes, data
         types: UnitTypes { types: types.types.iter().map(|t| unit_type(t, types, data)).collect() },
         weapon_types: WeaponTypes { types: weapon_types.types.iter().map(weapon_type).collect() },
         data: GameData { features: data.features.iter().map(feature_def).collect() },
+        map_keys: Default::default(),
     }
 }
 
@@ -844,6 +869,10 @@ impl Queries for SimQueries<'_> {
 
     fn keeps_to_own_targets(&self, type_id: usize, slot: usize, weapon: usize, target_type: usize, owner: u8) -> bool {
         self.sim.keeps_to_own_targets(self.sim.types.get(type_id), slot, self.sim.weapon_types.get(weapon), target_type, owner)
+    }
+
+    fn clear_shot(&self, unit: UnitId, target: Target) -> bool {
+        self.aimed_at(target).is_some() && self.ours(unit).is_some_and(|u| self.sim.clear_shot(u, target))
     }
 }
 

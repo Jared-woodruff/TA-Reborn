@@ -17,6 +17,7 @@ use ta_ui::i18n::{n, td};
 
 pub(crate) mod abilities;
 pub(crate) mod adjacency;
+pub(crate) mod ai_marks;
 pub(crate) mod anchors;
 mod cast;
 mod ground_line;
@@ -1775,6 +1776,9 @@ impl Hud {
                 }
             }
         }
+        // A computer player's marks for its maker, with `TA_AI_DEBUG=1`, and how each is doing.
+        ai_marks::draw(&painter, game, &lens, &ground_at);
+        ai_marks::figures(&painter, game, free.intersect(view));
         self.duty_tags(ctx, game, camera, &painter);
         self.idle_alerts(ctx, vfs, game, camera, view, &painter);
         if let Some((lo, hi)) = game.drag_rect {

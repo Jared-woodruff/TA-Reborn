@@ -8,6 +8,7 @@
 //! as a battle starts (TA Reborn's own computer player standing in for one that cannot start), and
 //! `ta-tools ai build` and `ta-tools soak --ai` run it.
 
+use ta_ai_api::voice::{BLANK_NAME_MAX, BLANKS_MAX, KEY_MAX, blanks, is_key};
 use ta_vfs::Vfs;
 use ta_vfs::mods::{ComputerPlayer, ModManifest};
 use wasmparser::{ComponentExternalKind, ComponentTypeRef, Parser, Payload, TypeBounds, Validator, WasmFeatures};
@@ -21,7 +22,7 @@ pub const CONTRACT: &str = "ta-reborn:computer-player";
 pub const CONTRACT_VERSION: &str = "1.0.0";
 /// The contract's interfaces a computer player may import (none it does not use), and the
 /// functions it exports.
-pub const INTERFACES: [&str; 4] = ["battle", "queries", "log", "types"];
+pub const INTERFACES: [&str; 8] = ["battle", "queries", "allowances", "files", "debug", "voice", "log", "types"];
 pub const EXPORTS: [&str; 2] = ["init", "think"];
 /// The longest name a battle's seat carries, in bytes (`ta_net::MOD_AI_TEXT_MAX`): a longer one is
 /// cut there.
@@ -42,6 +43,9 @@ pub enum Problem {
     Version(String),
     /// It does not export one of the contract's functions (its name).
     Exports(&'static str),
+    /// A core module of it has a start function, which would run as it is instantiated: the game
+    /// runs a computer player's code from its `init` on (`ta_ai_host`'s `stack::NO_START`).
+    Start,
 }
 
 /// The WebAssembly the game's engine runs (`ta_ai_host`'s, wasmtime as the game builds it):
@@ -73,6 +77,7 @@ pub fn inspect(bytes: &[u8]) -> Result<(), Problem> {
     for payload in Parser::new(0).parse_all(bytes) {
         match payload.map_err(|e| Problem::Invalid(e.to_string()))? {
             Payload::ModuleSection { .. } | Payload::ComponentSection { .. } => depth += 1,
+            Payload::StartSection { .. } => return Err(Problem::Start),
             Payload::End(_) => depth = depth.saturating_sub(1),
             Payload::ComponentImportSection(reader) if depth == 0 => {
                 for import in reader {
@@ -125,6 +130,8 @@ pub fn problem_words(path: &str, problem: &Problem) -> (Words, &'static str) {
             en("Build it against the kit of this TA Reborn's version, or update TA Reborn.")),
         Problem::Exports(name) => (enf("{path} does not export the contract's function {name}: the game cannot start it.", [("path", at()), ("name", Fill::name(*name))]),
             en("Export the computer player with the kit's export_computer_player! macro.")),
+        Problem::Start => (enf("{path} has a start function, which would run as it is instantiated: the game runs a computer player's code from its init on, and cannot start it.", [("path", at())]),
+            en("Take the start function out (do that work in init); ta-tools ai build makes modules without one.")),
     }
 }
 
@@ -216,6 +223,35 @@ pub fn check(report: &mut Report, manifest: &ModManifest, layer: &str, vfs: &Vfs
                     en("Make its default one of its choices' ids."));
             }
         }
+        // (Its lines: each a key its module says it by, words, their blanks well made.)
+        for (key, words) in &player.lines {
+            let line = || Fill::name(key.as_str());
+            if !is_key(key, KEY_MAX) {
+                find(Severity::Warning, "computer_player.line_key", "mod.toml", enf("The computer player {id} has a line keyed {line}, a key its module cannot say it by: nobody hears it.", [("id", id()), ("line", line())]),
+                    en("Key each line with 1 to 64 letters (a to z), digits, hyphens and underscores: its module says it by its key."));
+                continue;
+            }
+            if words.trim().is_empty() {
+                find(Severity::Warning, "computer_player.line_empty", "mod.toml", enf("The computer player {id}'s line {line} has no words: nobody hears it.", [("id", id()), ("line", line())]),
+                    en("Give the line its words, or leave it out."));
+                continue;
+            }
+            let (names, whole) = blanks(words);
+            if !whole {
+                find(Severity::Warning, "computer_player.line_braces", "mod.toml", enf("The computer player {id}'s line {line} has braces that make no blank: they are shown as written.", [("id", id()), ("line", line())]),
+                    en("Write each blank as its name in braces, the name of 1 to 32 letters (a to z), digits, hyphens and underscores, with no other braces in the line."));
+            }
+            if names.len() > BLANKS_MAX {
+                find(Severity::Warning, "computer_player.line_blanks", "mod.toml", enf("The computer player {id}'s line {line} has {n} blanks: its module fills {most} at most, and the rest are shown as written.", [("id", id()), ("line", line()), ("n", Fill::number(names.len())), ("most", Fill::number(BLANKS_MAX))]),
+                    en("Say it with fewer blanks, or in two lines."));
+            }
+            debug_assert!(names.iter().all(|n| n.len() <= BLANK_NAME_MAX));
+            let length = words.trim().chars().count();
+            if length > ComputerPlayer::LINE_MAX {
+                find(Severity::Info, "computer_player.line_long", "mod.toml", enf("The computer player {id}'s line {line} is {n} characters long: the chat shows {most} of a line, and cuts the rest.", [("id", id()), ("line", line()), ("n", Fill::number(length)), ("most", Fill::number(ComputerPlayer::LINE_MAX))]),
+                    en("Say it in fewer words, or in two lines."));
+            }
+        }
     }
     // (Modules no computer player names: the game never runs them.)
     for path in vfs.layer_list(layer, "ai", Some("wasm")) {
@@ -242,9 +278,21 @@ pub fn check(report: &mut Report, manifest: &ModManifest, layer: &str, vfs: &Vfs
         code: "engine.computer_players".into(), support: Support::Played, message: words.english(), words,
         how: en("Offered for the computer seats of skirmishes and multiplayer battles, after TA Reborn's own, each in its sandbox: it sees what its side sees, as TA Reborn's do. One that stops is replaced by TA Reborn's own, on every computer alike.").into(),
     };
-    // (Before TA's own computer players' files, the one of them the game does not use.)
+    // (Before its files under ai/ beside the modules.)
     let at = report.engine.iter().position(|e| e.code == "engine.ai_profiles").unwrap_or(report.engine.len());
     report.engine.insert(at, told);
+    // (Those files are its computer players' to read, as they ask for them: no files of TA's own
+    // computer players the game leaves unused.)
+    if let Some(at) = report.engine.iter().position(|e| e.code == "engine.ai_profiles") {
+        let files = vfs.list("ai", None, true).into_iter().filter(|p| !p.ends_with(".wasm") && vfs.origin(p).is_some_and(|o| o.layer == layer)).count();
+        if files > 0 {
+            let words = enf("Files its computer players may read (ai/): {n}.", [("n", Fill::number(files))]);
+            report.engine[at] = EngineUse {
+                code: "engine.ai_files".into(), support: Support::Played, message: words.english(), words,
+                how: en("Its computer players read them as they ask for them, as other mods' computer players may: the same files on every computer of a battle. TA Reborn's own computer players do not use them.").into(),
+            };
+        }
+    }
     report.sort();
 }
 
@@ -270,6 +318,22 @@ mod tests {
         assert_eq!(inspect(b"\0asm\x0d\0\x01\0"), Err(Problem::Exports("init")));
     }
 
+    /// A component whose core module has a start function: refused, whatever it exports.
+    #[test]
+    fn a_start_function_is_refused() {
+        let module: &[u8] = &[
+            0, b'a', b's', b'm', 1, 0, 0, 0, // a core module
+            1, 4, 1, 0x60, 0, 0, // a type: no parameters, no results
+            3, 2, 1, 0, // a function of it
+            8, 1, 0, // the start function: that one
+            10, 4, 1, 2, 0, 0x0b, // its body: nothing
+        ];
+        let mut component = b"\0asm\x0d\0\x01\0".to_vec();
+        component.extend([1, module.len() as u8]);
+        component.extend(module);
+        assert_eq!(inspect(&component), Err(Problem::Start));
+    }
+
     /// The game's engine runs no threads, relaxed SIMD, 64-bit memories, garbage collection or
     /// exceptions: refused here as there; the component model is there.
     #[test]
@@ -285,7 +349,7 @@ mod tests {
 
     #[test]
     fn every_problem_has_its_words() {
-        let problems = [Problem::NotWasm, Problem::Module, Problem::Invalid("why".into()), Problem::Imports("wasi:cli/environment@0.2.0".into()), Problem::Version("2.0.0".into()), Problem::Exports("think")];
+        let problems = [Problem::NotWasm, Problem::Module, Problem::Invalid("why".into()), Problem::Imports("wasi:cli/environment@0.2.0".into()), Problem::Version("2.0.0".into()), Problem::Exports("think"), Problem::Start];
         for problem in problems {
             let (words, suggestion) = problem_words("ai/x.wasm", &problem);
             assert!(words.english().starts_with("ai/x.wasm "), "{}", words.english());

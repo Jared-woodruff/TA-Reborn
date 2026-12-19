@@ -8,8 +8,8 @@ mod common;
 use std::sync::{Mutex, OnceLock};
 
 use ta_ai::{Difficulty, Persona, SkirmishAi};
-use ta_ai_host::{Backend, Computer, Engine, Failure, ModuleAi};
-use ta_sim::Sim;
+use ta_ai_host::{AiFiles, Backend, Computer, Engine, Failure, ModuleAi};
+use ta_sim::{FxVec3, Sim};
 
 fn engine(backend: Backend) -> &'static Engine {
     static CRANELIFT: OnceLock<Engine> = OnceLock::new();
@@ -66,7 +66,7 @@ fn misbehaving_on(backend: Backend, mode: &str, at: u64) -> Option<(Sim, Result<
 fn misbehaving_with(backend: Backend, opts: &[(&str, &str)]) -> Option<(Sim, Result<ModuleAi, Failure>)> {
     let module = common::modules()?.get("misbehave");
     let sim = common::synthetic(2, 3);
-    let ai = ModuleAi::new(engine(backend), &module, 0, &options(opts), &sim);
+    let ai = ModuleAi::new(engine(backend), &module, 0, &options(opts), &AiFiles::none(), &sim);
     Some((sim, ai))
 }
 
@@ -141,6 +141,182 @@ fn asking_the_game_too_much_is_stopped() {
             let Some((mut sim, ai)) = misbehaving(mode, 0) else { return };
             let (failure, _) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
             assert_eq!(failure, Failure::OverWork, "{mode}");
+        }
+    });
+}
+
+/// A module that minds what is left of its allowance asks as much as "flood" does and is never
+/// stopped; it is told its allowances as they are, the same by every engine.
+#[test]
+fn a_module_minding_its_allowance_plays_on() {
+    keep_lines();
+    common::with_stack(|| {
+        let mut told = Vec::new();
+        // (The same options for both: what a module is told is what it was given to do.)
+        let mark = "player 0: allowance minding ";
+        for backend in [Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "careful"), ("tag", "minding")]) else { return };
+            let mut ai = ai.unwrap();
+            assert!(until_it_fails(&mut sim, &mut ai, 2 * 15).is_none(), "{backend:?}: {:?}", ai.failure());
+            let lines: Vec<String> = {
+                let mut kept = lines();
+                let ours = kept.iter().filter_map(|l| l.strip_prefix(mark)).map(str::to_string).collect();
+                kept.retain(|l| !l.starts_with(mark));
+                ours
+            };
+            let figures = |line: &str| -> Vec<u64> { line.split(|c: char| !c.is_ascii_digit()).filter(|w| !w.is_empty()).map(|w| w.parse().unwrap()).collect() };
+            let start = lines.iter().find(|l| l.starts_with("start:")).expect("told at its start");
+            let s = figures(start);
+            assert_eq!((s[0], s[2]), (ta_ai_host::INIT_FUEL, ta_ai_host::INIT_WORK as u64), "{start}");
+            assert!(s[1] < s[0] && s[3] < s[2], "its start has taken some already: {start}");
+            let thinks: Vec<(Vec<u64>, Vec<u64>)> = lines
+                .iter()
+                .filter(|l| l.starts_with("before:"))
+                .zip(lines.iter().filter(|l| l.starts_with("after:")))
+                .map(|(b, a)| (figures(b), figures(a)))
+                .collect();
+            assert_eq!(thinks.len(), 2, "{lines:?}");
+            for (before, after) in &thinks {
+                assert_eq!((before[0], before[2]), (ta_ai_host::THINK_FUEL, ta_ai_host::THINK_WORK as u64));
+                assert_eq!((after[0], after[2]), (before[0], before[2]));
+                assert!(after[1] < before[1], "fuel burned: {before:?} {after:?}");
+                assert!(after[3] <= 1_000 && after[3] + 64 > 1_000, "the work asked for to the last: {after:?}");
+                assert!(after[4] > 1_000_000, "a million questions and more: {after:?}");
+            }
+            told.push(lines);
+        }
+        if told.len() == 2 {
+            assert_eq!(told[0], told[1], "every engine tells a module the same");
+        }
+    });
+}
+
+/// A module is told the map's own keys (its OTA's header and the battle's schema, the keys in lower
+/// case, the schema's subsections left out) and reads the battle's files under `ai/`: each whole,
+/// in another case and with `\` too, the largest a call carries, none larger, none outside `ai/`.
+#[test]
+fn a_module_reads_the_maps_keys_and_the_battles_files() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let ota = "[GlobalHeader]\n{\n\tmissionname=Made Up;\n\tplanet=Lava;\n\ttidalstrength=20;\n\t[Schema 0]\n\t{\n\t\tType=Network 1;\n\t\tAIProfile=SeaBattle;\n\t\tComputerMetal=500;\n\t\t[specials]\n\t\t{\n\t\t\t[special0]\n\t\t\t{\n\t\t\t\tspecialwhat=StartPos1;\n\t\t\t\tXPos=100;\n\t\t\t\tZPos=100;\n\t\t\t}\n\t\t}\n\t}\n}\n";
+        let info = ta_data::MapInfo::from_ota(&ta_formats::tdf::parse_bytes(ota.as_bytes()));
+        let sim = common::synthetic_on(2, 3, &info);
+        let profile = b"plan any\nLimit ARMCOM 1\n".to_vec();
+        let max = ta_ai_host::files::MAX_FILE;
+        let files = AiFiles::of(vec![("ai/seabattle.txt".into(), profile.clone()), ("ai/tables/full.bin".into(), vec![7; max]), ("ai/tables/over.bin".into(), vec![7; max + 1])]);
+        ModuleAi::new(engine(Backend::Cranelift), &modules.get("misbehave"), 0, &options(&[("mode", "data")]), &files, &sim).unwrap();
+        let fnv = |bytes: &[u8]| bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        let read = |path: &str, bytes: &[u8]| format!("data read {path}: {} bytes, {:016x}", bytes.len(), fnv(bytes));
+        let expected = [
+            "data header: missionname=Made Up;planet=Lava;tidalstrength=20".to_string(),
+            "data schema: type=Network 1;aiprofile=SeaBattle;computermetal=500".to_string(),
+            r#"data profile: Some("SeaBattle") Some("ai/seabattle.txt") Some("500")"#.to_string(),
+            "data files: ai/seabattle.txt;ai/tables/full.bin;ai/tables/over.bin".to_string(),
+            read("ai/seabattle.txt", &profile),
+            read("ai/tables/full.bin", &vec![7; max]),
+            "data read ai/tables/over.bin: TooLarge".to_string(),
+            read(r"AI\SeaBattle.TXT", &profile),
+            "data read ai/missing.txt: Missing".to_string(),
+            "data read units/armcom.fbi: Outside".to_string(),
+            "data read ai/../units/armcom.fbi: Outside".to_string(),
+        ];
+        let lines = lines().clone();
+        for line in expected {
+            let said = format!("player 0: {line}");
+            assert!(lines.contains(&said), "{said:?} in {lines:?}");
+        }
+    });
+}
+
+/// A module's marks for its maker are kept as it drew them: its start's, then each think's in place
+/// of the last (none after a think that drew none), at most `MARKS_MAX` (the kit holds them there,
+/// and the game holds a module handing them over itself), words cut where a character ends;
+/// charged alike on Cranelift and Pulley.
+#[test]
+fn a_modules_marks_are_kept_for_its_maker() {
+    use ta_ai_api::{MARKS_MAX, Mark};
+    common::with_stack(|| {
+        for raw in ["0", "1"] {
+            let mut charged = Vec::new();
+            for backend in [Backend::Cranelift, Backend::Pulley] {
+                let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "marks"), ("marks", "1500"), ("raw", raw)]) else { return };
+                let mut ai = ai.unwrap();
+                assert_eq!(ai.marks(), [Mark::label(FxVec3::from_ints(16, 0, 16), "start", 0xFF_FF_FF)], "its start's");
+                let mut thinks = Vec::new();
+                while thinks.len() < 4 {
+                    let before = ai.thinks();
+                    let commands = ai.think(&sim).unwrap();
+                    sim.step(&commands);
+                    if ai.thinks() > before {
+                        thinks.push((ai.marks().to_vec(), ai.work_left(), ai.fuel_left()));
+                    }
+                }
+                for (k, (marks, _, _)) in thinks.iter().enumerate() {
+                    let think = k as i64 + 1;
+                    if think % 2 == 0 {
+                        assert!(marks.is_empty(), "raw {raw}, think {think} drew none: {} kept", marks.len());
+                        continue;
+                    }
+                    assert_eq!(marks.len(), MARKS_MAX, "raw {raw}, think {think}");
+                    assert_eq!(marks[0], Mark::label(FxVec3::from_ints(0, 0, 0), "é".repeat(32), 0x12_34_56), "cut to 64 bytes");
+                    assert_eq!(marks[1], Mark::point(FxVec3::from_ints(0, 0, think), 0));
+                    let last = MARKS_MAX - 2;
+                    assert_eq!(marks[MARKS_MAX - 1], Mark::point(FxVec3::from_ints(last as i64, 0, think), last as u32));
+                }
+                charged.push(thinks.iter().map(|(_, work, fuel)| (*work, *fuel)).collect::<Vec<_>>());
+            }
+            assert_eq!(charged[0], charged[1], "raw {raw}: charged alike on every engine");
+        }
+    });
+}
+
+/// What a module says is held to its voice's allowance: four things a call (its start's too) and
+/// twelve a minute of battle, counted in ticks, the same on every computer; the rest are not
+/// heard, and counted. A line its voice cannot say is not heard; one naming a unit type or a player
+/// the battle has not, or an answer to such a player, stops it. Charged alike on every engine.
+#[test]
+fn a_modules_voice_is_held_to_its_allowance() {
+    use ta_ai_api::{Answer, Audience, Blank, Line};
+    common::with_stack(|| {
+        let mut charged = Vec::new();
+        for backend in [Backend::Cranelift, Backend::Pulley] {
+            let Some((mut sim, ai)) = misbehaving_with(backend, &[("mode", "voice"), ("said", "6"), ("bad", "key")]) else { return };
+            let mut ai = ai.unwrap();
+            assert_eq!(ai.take_answers(), [Answer::Defending { to: 1 }], "its start's answer");
+            let start = Line { to: Audience::Everyone, key: "start".into(), blanks: vec![("n".into(), Blank::Number(-7)), ("unit".into(), Blank::UnitType(0)), ("who".into(), Blank::Player(1))] };
+            assert_eq!(ai.take_lines(), [start], "its start's line");
+            assert!(ai.take_lines().is_empty() && ai.take_answers().is_empty(), "taken once");
+            let mut heard = Vec::new();
+            let mut costs = Vec::new();
+            while sim.tick < 1800 + 60 {
+                let before = ai.thinks();
+                let commands = ai.think(&sim).unwrap();
+                if ai.thinks() > before {
+                    heard.push((sim.tick, ai.take_lines().into_iter().map(|l| l.key).collect::<Vec<_>>()));
+                    costs.push((ai.work_left(), ai.fuel_left()));
+                }
+                sim.step(&commands);
+            }
+            // (Its start said two things at tick 0: the minute's room is ten more, four a think.)
+            let counts: Vec<usize> = heard.iter().map(|(_, keys)| keys.len()).collect();
+            assert_eq!(&counts[..4], [4, 4, 2, 0], "{backend:?}: {heard:?}");
+            assert_eq!(heard[0].1, ["t1_0", "t1_1", "t1_2", "t1_3"], "the first four, its line it cannot say not among them");
+            assert_eq!(heard[2].1, ["t3_0", "t3_1"]);
+            let in_the_minute: usize = heard.iter().filter(|(tick, _)| *tick < 1800).map(|(_, keys)| keys.len()).sum();
+            assert_eq!(in_the_minute, 10, "{heard:?}");
+            // (A minute after its first things, those have left the minute: four a think again.)
+            let again = heard.iter().find(|(tick, _)| *tick >= 1800).expect("a think a minute on");
+            assert_eq!(again.1.len(), 4, "{heard:?}");
+            let all: usize = heard.iter().map(|(_, keys)| keys.len()).sum();
+            assert_eq!(ai.not_heard(), (heard.len() * 6 - all) as u64, "the rest, counted");
+            charged.push(costs);
+        }
+        assert_eq!(charged[0], charged[1], "charged alike on every engine");
+        for (bad, what) in [("unit", "unit type 1000000"), ("player", "player 200"), ("ally", "player 200")] {
+            let Some((mut sim, ai)) = misbehaving_with(Backend::Cranelift, &[("mode", "voice"), ("bad", bad)]) else { return };
+            let (failure, _) = until_it_fails(&mut sim, &mut ai.unwrap(), 60).expect("it fails");
+            assert!(matches!(&failure, Failure::NoSuch(named) if named.starts_with(what)), "{bad}: {failure:?}");
         }
     });
 }
@@ -240,6 +416,67 @@ fn a_chatty_module_is_cut_short_and_plays_on() {
     });
 }
 
+/// The line-of-fire question through the contract: a module's answers are the game's own as its
+/// side may know them (the ground in the way over the hill, none in the open, an enemy it sees),
+/// and false for an enemy it does not see and for a projectile that is not there.
+#[test]
+fn a_module_asks_whether_the_ground_would_stop_a_shot() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let module = modules.get("misbehave");
+        let mut sim = common::synthetic(2, 3);
+        let raider = sim.types.id("RAIDER").unwrap();
+        // (In a stretch of level ground west of the hill in the middle (cells 16 to 31 east, 64
+        // to 79 south), an enemy raider in sight; the enemy Commander far off, out of it.)
+        let cell = |x: i64, z: i64| FxVec3::from_ints(x * 16 + 8, 0, z * 16 + 8);
+        let ours = sim.spawn_unit(raider, 0, cell(24, 64), 0, true).unwrap();
+        let seen = sim.spawn_unit(raider, 1, cell(24, 76), 0, true).unwrap();
+        let unseen = sim.units().find(|u| u.owner == 1 && u.id != seen).expect("the enemy Commander").id;
+        let units = vec![ours, seen, unseen];
+        sim.step(&[
+            ta_sim::Command::SetStates { player: 0, units: vec![ours], fire: Some(0), movement: Some(0) },
+            ta_sim::Command::SetStates { player: 1, units: vec![seen, unseen], fire: Some(0), movement: Some(0) },
+        ]);
+        let id = |u: ta_sim::UnitId| format!("{}.{}", u.slot, u.generation);
+        let (west, east) = (cell(24, 72), cell(104, 64));
+        let targets = [
+            ta_sim::Target::Ground(FxVec3::new(east.x, sim.world.height_at(east.x, east.z), east.z)),
+            ta_sim::Target::Ground(FxVec3::new(west.x, sim.world.height_at(west.x, west.z), west.z)),
+            ta_sim::Target::Unit(seen),
+            ta_sim::Target::Unit(unseen),
+            ta_sim::Target::Projectile(7),
+        ];
+        let asked = format!(
+            "unit:{};unit:{};ground:{},{};ground:{},{};projectile:7",
+            id(seen),
+            id(unseen),
+            east.x.to_int(),
+            east.z.to_int(),
+            west.x.to_int(),
+            west.z.to_int()
+        );
+        // (The module asks after them in its own order: the units, the places, the projectile.)
+        let order = [2, 3, 0, 1, 4];
+        let opts = options(&[("mode", "shot"), ("from", &id(ours)), ("targets", &asked)]);
+        let mut ai = ModuleAi::new(engine(Backend::Cranelift), &module, 0, &opts, &AiFiles::none(), &sim).unwrap();
+        while ai.thinks() == 0 {
+            assert!(ai.think(&sim).unwrap().is_empty());
+            if ai.thinks() == 0 {
+                sim.step(&[]);
+            }
+        }
+        let theirs = ta_ai::native::SimQueries { sim: &sim, eyes: Some(0) };
+        let answers: Vec<bool> = targets.iter().map(|&t| ta_ai_api::Queries::clear_shot(&theirs, ours, t)).collect();
+        assert_eq!(answers, [false, true, true, false, false], "the battle is not as the test expects: {units:?}");
+        let lines = lines().clone();
+        for (k, &t) in order.iter().enumerate() {
+            let said = format!("player 0: clear shot {k}: {}", answers[t]);
+            assert!(lines.iter().any(|l| *l == said), "{said:?} in {lines:?}");
+        }
+    });
+}
+
 /// A module stopped, the game's own computer player plays on in its place from the same tick on
 /// every computer.
 #[test]
@@ -248,7 +485,7 @@ fn the_games_own_computer_player_takes_a_stopped_modules_place() {
         let Some(modules) = common::modules() else { return };
         let module = modules.get("misbehave");
         let mut sim = common::synthetic(2, 5);
-        let (mut computer, failed) = Computer::module(engine(Backend::Cranelift), &module, 0, &options(&[("mode", "panic"), ("at", "200")]), &sim);
+        let (mut computer, failed) = Computer::module(engine(Backend::Cranelift), &module, 0, &options(&[("mode", "panic"), ("at", "200")]), &AiFiles::none(), &sim);
         assert!(failed.is_none());
         let mut ordered_after = 0;
         for _ in 0..900 {
@@ -272,7 +509,7 @@ fn the_example_plays_a_battle() {
         let Some(modules) = common::modules() else { return };
         let module = modules.get("simple");
         let mut sim = common::synthetic(2, 9);
-        let mut example = ModuleAi::new(engine(Backend::Cranelift), &module, 0, &options(&[("wave", "4")]), &sim).unwrap();
+        let mut example = ModuleAi::new(engine(Backend::Cranelift), &module, 0, &options(&[("wave", "4")]), &AiFiles::none(), &sim).unwrap();
         let mut theirs = SkirmishAi::with_persona(1, &sim, Difficulty::Easy, Persona::Balanced);
         let mut fights = 0;
         // Every unit of ours finished, by kind.
@@ -303,7 +540,7 @@ fn cranelift_and_pulley_decide_the_same() {
         for (name, opts) in [("misbehave", options(&[("mode", "echo")])), ("simple", options(&[("wave", "4")]))] {
             let module = modules.get(name);
             let mut sims = [common::synthetic(2, 13), common::synthetic(2, 13)];
-            let mut ais: Vec<ModuleAi> = [Backend::Cranelift, Backend::Pulley].iter().zip(&sims).map(|(&b, sim)| ModuleAi::new(engine(b), &module, 0, &opts, sim).unwrap()).collect();
+            let mut ais: Vec<ModuleAi> = [Backend::Cranelift, Backend::Pulley].iter().zip(&sims).map(|(&b, sim)| ModuleAi::new(engine(b), &module, 0, &opts, &AiFiles::none(), sim).unwrap()).collect();
             let mut theirs: Vec<SkirmishAi> = sims.iter().map(|sim| SkirmishAi::with_persona(1, sim, Difficulty::Normal, Persona::Balanced)).collect();
             assert_eq!(ais[0].fuel_left(), ais[1].fuel_left(), "{name}: its start's fuel");
             for _ in 0..3 * 60 * 30 {
@@ -343,7 +580,7 @@ fn the_starters_compile_and_start_times() {
             engine.load(&starter).unwrap();
             let compiled = t.elapsed();
             let t = std::time::Instant::now();
-            ModuleAi::new(&engine, &starter, 0, &[], &sim).unwrap();
+            ModuleAi::new(&engine, &starter, 0, &[], &AiFiles::none(), &sim).unwrap();
             println!("the starter kit ({} bytes) on {backend:?}: compiled in {:.0} ms, started in {:.1} ms", starter.len(), compiled.as_secs_f64() * 1000.0, t.elapsed().as_secs_f64() * 1000.0);
         }
     });
@@ -372,7 +609,7 @@ fn the_mod_check_reads_the_kits_modules_as_the_game_runs_them() {
         let other = replace(&simple, b"ta-reborn:computer-player", b"ta-reborn:computer-plaier");
         let component = wit_component::ComponentEncoder::default().module(&other).unwrap().validate(true).encode().unwrap();
         assert!(matches!(inspect(&component), Err(Problem::Imports(_))), "{:?}", inspect(&component));
-        assert!(ModuleAi::new(Engine::shared(), &component, 0, &[], &common::synthetic(2, 21)).is_err());
+        assert!(ModuleAi::new(Engine::shared(), &component, 0, &[], &AiFiles::none(), &common::synthetic(2, 21)).is_err());
     });
 }
 
