@@ -459,6 +459,12 @@ remember you: an enemy Commander you have fought before greets you by who won la
   in its last seconds and go in as it ends.
 - **Their transmissions** go quiet at once with Options, Gameplay: ENEMY TRANSMISSIONS (a
   scenario's story still comes in).
+- **Two to choose from, and more from mods**: each computer's seat plays Reborn AI, TA Reborn's
+  own, or **TA42 AI**, which comes with the game as a mod: it charts the map in zones, keeps a ledger
+  of the threats in each, sends its forces at your richest ground and calls them home when its base
+  is threatened, in eight styles. Mods can bring computer players of their own, each run in a
+  sandbox that sees only what its side sees; TA42 AI's source (`sdk/ta42`) is the example to start
+  from.
 - **Highlights**: after a battle, its decisive moments replay with a circling camera and slow
   motion; WATCH HIGHLIGHTS is a click away on the result page.
 - **Cheats** work in single player: TA's codes (`+atm`, `+nowisee`, `+radar`…) and new ones (`+god`,

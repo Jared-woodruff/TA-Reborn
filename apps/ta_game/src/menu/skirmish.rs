@@ -744,14 +744,18 @@ impl Menu {
                     bonus_combo(ui, ("skirmish_bonus", k), &mut slot.bonus, widths.bonus);
                 });
             }
+            // (Its options and then its bonus wrap within the card, as many lines as they take.)
             if slot.kind == SlotKind::ModAi {
                 let own = offered.iter().find(|o| slot.played_by(o));
                 ui.horizontal(|ui| {
                     ui.add_space(indent);
-                    if let (Some(own), Some(computer)) = (own, slot.computer.as_mut()) {
-                        crate::mod_ai::options_choice(ui, ("skirmish_mod_ai", k), &own.player, &mut computer.options);
-                    }
-                    bonus_combo(ui, ("skirmish_bonus", k), &mut slot.bonus, widths.bonus);
+                    ui.horizontal_wrapped(|ui| {
+                        if let (Some(own), Some(computer)) = (own, slot.computer.as_mut()) {
+                            crate::mod_ai::options_row(ui, ("skirmish_mod_ai", k), &own.player, &mut computer.options);
+                        }
+                        crate::mod_ai::room_for(ui, widths.bonus);
+                        bonus_combo(ui, ("skirmish_bonus", k), &mut slot.bonus, widths.bonus);
+                    });
                 });
             }
         });

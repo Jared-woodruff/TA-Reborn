@@ -371,10 +371,11 @@ computer player plays on in its place. docs/MODDING.md in TA Reborn's repository
 }
 
 /// Builds the project `dir` (as `ai new` made it): its crate for WebAssembly, the module made a
-/// component and loaded as the game loads it, written where its mod's `mod.toml` names it.
-pub fn build(dir: &Path) -> Result<()> {
+/// component and loaded as the game loads it, written where its mod's `mod.toml` names it. The
+/// mod is the project's `mod/`, or `mod_dir`.
+pub fn build(dir: &Path, mod_dir: Option<&Path>) -> Result<()> {
     anyhow::ensure!(dir.join("Cargo.toml").is_file(), "{} has no Cargo.toml: give the folder `ta-tools ai new` made", dir.display());
-    let mod_dir = dir.join("mod");
+    let mod_dir = mod_dir.map_or_else(|| dir.join("mod"), Path::to_path_buf);
     let read = ta_vfs::mods::read_mod(&mod_dir).map_err(|e| anyhow::anyhow!("{e}"))?.with_context(|| format!("{} has no mod.toml: the mod the computer player plays in", mod_dir.display()))?;
     let players = &read.manifest.computer_players;
     anyhow::ensure!(!players.is_empty(), "{}'s mod.toml names no computer player ([[computer_player]], docs/MODDING.md)", mod_dir.display());

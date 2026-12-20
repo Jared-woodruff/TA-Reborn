@@ -1,0 +1,36 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,
+# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the
+# translations; empty ones keep the English. A text is translated by its English as the game
+# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every
+# language.
+
+[language]
+name = "繁體中文"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "TA Reborn 內建的電腦玩家：Reborn AI 的進一步發展。它將地圖劃分為區域，記錄每個區域的威脅，建造戰局所需之物，派部隊進攻敵人最富饒的地區，在基地遇險時召回部隊，並把受損單位撤回維修。它可以像 TA 原本的電腦玩家那樣，遵守地圖 AI 設定檔中的單位上限。"
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "將地圖劃分為區域並記錄每個區域的威脅；建造戰局所需之物，召回部隊保衛基地，並把受損單位撤回維修。"
+"Difficulty" = "難度"
+"Easy" = "簡單"
+"Normal" = "普通"
+"Hard" = "困難"
+"Style" = "風格"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "基於同樣的區域與記錄的不同側重：均衡發展、早期速攻、固守堡壘、科技競賽，或空中、陸地、海上的戰爭。"
+"General" = "均衡"
+"Rush" = "速攻"
+"Turtle" = "龜縮"
+"Tech" = "科技"
+"Air" = "空軍"
+"Land" = "陸軍"
+"Naval" = "海軍"
+"Random" = "隨機"
+"Map's unit limits" = "地圖的單位上限"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "TA 的每張地圖都指定一個 AI 設定檔：其電腦玩家在各難度下每種單位最多可建造多少（海戰地圖上陸地單位很少）。遵守上限時，TA42 AI 會像 TA 原本的電腦玩家一樣依地圖主題作戰；不遵守時更強。"
+"Ignore them" = "忽略"
+"Keep to them" = "遵守"
+"Pushing into enemy ground with {count} units." = "正以 {count} 個單位攻入敵方領地。"
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 上線。已測繪 {zones} 個區域，其中有 {deposits} 個金屬礦床。"
+"Base under threat: {count} units called home to defend it." = "基地受到威脅：已召回 {count} 個單位防守。"

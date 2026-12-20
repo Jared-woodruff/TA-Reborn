@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- TA42 AI, a second computer player that comes with the game, as a mod (turned on in every
+  profile once; turn it off on the launcher's Mods page). Choose it for any computer's seat of a
+  skirmish or a multiplayer battle beside Reborn AI. It is Reborn AI taken further, by the design
+  of nl-saw's TA42 AI (pull request 248): it charts the map in zones and keeps a ledger of the
+  threats in each, builds what the fighting calls for, sends its forces at the enemy's richest
+  ground and calls them home when the base is threatened, and pulls damaged units back to be
+  repaired. It has Reborn AI's difficulties, eight styles (General, Rush, Turtle, Tech, Air, Land,
+  Naval, Random), and can keep to the unit limits of the map's AI profile, as TA's own computer
+  player did (off by default: it plays stronger without them). It tells its allies what it is
+  doing in the chat, in every language the game speaks. Its source is the example of a whole
+  computer player for modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod
+  assets/mods/ta42`.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page

@@ -1,0 +1,36 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,
+# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the
+# translations; empty ones keep the English. A text is translated by its English as the game
+# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every
+# language.
+
+[language]
+name = "Русский"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Компьютерный игрок, который поставляется с TA Reborn: Reborn AI, развитый дальше. Он делит карту на зоны, ведёт учёт угроз в каждой, строит то, чего требует бой, бросает силы на самые богатые земли врага, отзывает их домой, когда базе грозит опасность, и отводит повреждённые юниты на ремонт. Он может соблюдать лимиты юнитов из ИИ-профиля карты, как это делал компьютерный игрок самой TA."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Делит карту на зоны и ведёт учёт угроз в каждой; строит то, чего требует бой, отзывает силы на защиту базы и отводит повреждённые юниты на ремонт."
+"Difficulty" = "Сложность"
+"Easy" = "Лёгкий"
+"Normal" = "Обычный"
+"Hard" = "Сложный"
+"Style" = "Стиль"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Его приоритеты в тех же зонах и том же учёте: сбалансированная игра, ранний натиск, крепость, гонка по технологическим уровням или война в воздухе, на суше или на море."
+"General" = "Универсальный"
+"Rush" = "Натиск"
+"Turtle" = "Крепость"
+"Tech" = "Технологии"
+"Air" = "Авиация"
+"Land" = "Армия"
+"Naval" = "Флот"
+"Random" = "Случайно"
+"Map's unit limits" = "Лимиты юнитов карты"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Каждая карта TA указывает ИИ-профиль: сколько юнитов каждого типа может построить её компьютерный игрок в зависимости от сложности (на морской карте — мало наземных юнитов). Соблюдая их, TA42 AI играет в духе карты, как это делал игрок TA; без них он играет сильнее."
+"Ignore them" = "Игнорировать"
+"Keep to them" = "Соблюдать"
+"Pushing into enemy ground with {count} units." = "Наступление на вражеской территории, юнитов: {count}."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 в сети. Зон на карте: {zones}, залежей металла в них: {deposits}."
+"Base under threat: {count} units called home to defend it." = "База под угрозой: на защиту отозвано юнитов: {count}."

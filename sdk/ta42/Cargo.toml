@@ -1,0 +1,19 @@
+[package]
+name = "ta42"
+description = "TA42 AI: a computer player made as a mod, the one that comes with TA Reborn"
+# (Its own version, the mod's: assets/mods/ta42/mod.toml.)
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+authors = ["nl-saw", "TA Reborn contributors"]
+# TA Reborn's own computer player changed, and so the game's licence (the kit it builds on is
+# MIT OR Apache-2.0).
+license = "GPL-3.0-or-later"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ta-reborn-ai.workspace = true
+ta42_brain = { path = "brain" }

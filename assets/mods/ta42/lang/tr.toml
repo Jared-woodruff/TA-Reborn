@@ -1,0 +1,36 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,
+# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the
+# translations; empty ones keep the English. A text is translated by its English as the game
+# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every
+# language.
+
+[language]
+name = "Türkçe"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "TA Reborn ile gelen bir bilgisayar oyuncusu: Reborn AI'ın daha da ileri götürülmüş hâli. Haritayı bölgelere ayırır, her birindeki tehditlerin kaydını tutar, çarpışmanın gerektirdiğini inşa eder, kuvvetlerini düşmanın en zengin topraklarına gönderir, üs tehlikedeyken onları geri çağırır ve hasarlı birimlerini onarılmaları için geri çeker. Haritanın YZ profilindeki birim sınırlarına, TA'nın kendi bilgisayar oyuncusunun yaptığı gibi uyabilir."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Haritayı bölgelere ayırır ve her birindeki tehditlerin kaydını tutar; çarpışmanın gerektirdiğini inşa eder, kuvvetlerini üssü savunmaya çağırır ve hasarlı birimlerini onarılmaları için geri çeker."
+"Difficulty" = "Zorluk"
+"Easy" = "Kolay"
+"Normal" = "Normal"
+"Hard" = "Zor"
+"Style" = "Stil"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Aynı bölgeler ve aynı kayıt üzerindeki öncelikleri: dengeli bir oyun, erken bir akın, bir kale, teknoloji seviyelerinde bir yarış ya da havada, karada veya denizde bir savaş."
+"General" = "Dengeli"
+"Rush" = "Akın"
+"Turtle" = "Kale"
+"Tech" = "Teknoloji"
+"Air" = "Hava"
+"Land" = "Kara"
+"Naval" = "Deniz"
+"Random" = "Rastgele"
+"Map's unit limits" = "Haritanın birim sınırları"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "TA'nın her haritası bir YZ profili belirtir: bilgisayar oyuncusunun her birimden zorluğa göre kaç tane inşa edebileceği (deniz haritasında az sayıda kara birimi). Bunlara uyduğunda TA42 AI, TA'nın kendi oyuncusu gibi haritanın temasını oynar; onlarsız daha güçlü oynar."
+"Ignore them" = "Yok say"
+"Keep to them" = "Uy"
+"Pushing into enemy ground with {count} units." = "{count} birimle düşman topraklarına ilerleniyor."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 çevrimiçi. {zones} bölge haritalandı, içlerinde {deposits} metal yatağı var."
+"Base under threat: {count} units called home to defend it." = "Üs tehdit altında: savunmak için {count} birim geri çağrıldı."

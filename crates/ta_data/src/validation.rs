@@ -3750,6 +3750,13 @@ module = "units/far.wasm"
         assert!(plain.counts.own.as_ref().is_none_or(|own| own.computer_players == 0) && !plain.to_text().contains("Its computer players:"));
         assert_eq!(plain.issues.iter().filter(|i| i.code.starts_with("computer_player.")).count(), 3, "its modules nothing names: {}", plain.to_text());
         assert!(before.contains("validation.nothing") && plain.to_text().contains("validation.nothing"));
+        // (A mod of a computer player whose words it translates holds more than translations.)
+        f.put("mod", "lang/de.toml", b"[language]\nname = \"Deutsch\"\n\n[strings]\n\"Good\" = \"Gut\"\n");
+        let vfs = f.vfs(&["base", "mod"]);
+        let mut translated = validate(&vfs, &Options { target_layer: Some("mod".into()), ..Default::default() }, |_| true);
+        assert!(translated.issues.iter().any(|i| i.code == "validation.translations_only"), "{}", translated.to_text());
+        computers::check(&mut translated, &toml::from_str("id = \"m\"\nname = \"M\"\n\n[[computer_player]]\nid = \"good\"\nname = \"Good\"\nmodule = \"ai/good.wasm\"\n").unwrap(), "mod", &vfs);
+        assert!(!translated.empty && translated.issues.iter().all(|i| !i.code.starts_with("validation.")), "{}", translated.to_text());
     }
 
     #[test]

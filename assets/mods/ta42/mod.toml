@@ -1,0 +1,49 @@
+# TA42 AI: a computer player that comes with TA Reborn, made as a mod. Its source, and how to build
+# it: sdk/ta42/ in TA Reborn's repository (GPL-3.0-or-later).
+id = "ta42"
+name = "TA42 AI"
+version = "1.0.0"
+description = "A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did."
+authors = ["nl-saw", "TA Reborn contributors"]
+tags = ["computer player"]
+
+[[computer_player]]
+id = "ta42"
+name = "TA42 AI"
+description = "Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired."
+module = "ai/ta42.wasm"
+follows_signals = true
+
+[[computer_player.option]]
+id = "difficulty"
+name = "Difficulty"
+choices = [{ id = "easy", name = "Easy" }, { id = "normal", name = "Normal" }, { id = "hard", name = "Hard" }]
+default = "normal"
+
+[[computer_player.option]]
+id = "style"
+name = "Style"
+description = "Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea."
+choices = [
+    { id = "general", name = "General" },
+    { id = "rush", name = "Rush" },
+    { id = "turtle", name = "Turtle" },
+    { id = "tech", name = "Tech" },
+    { id = "air", name = "Air" },
+    { id = "land", name = "Land" },
+    { id = "naval", name = "Naval" },
+    { id = "random", name = "Random" },
+]
+default = "general"
+
+[[computer_player.option]]
+id = "profile"
+name = "Map's unit limits"
+description = "Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them."
+choices = [{ id = "ignore", name = "Ignore them" }, { id = "keep", name = "Keep to them" }]
+default = "ignore"
+
+[computer_player.lines]
+ready = "TA42 online. {zones} zones charted, {deposits} metal deposits among them."
+push = "Pushing into enemy ground with {count} units."
+recall = "Base under threat: {count} units called home to defend it."

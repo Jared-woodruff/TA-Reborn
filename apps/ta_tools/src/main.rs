@@ -349,6 +349,10 @@ enum AiCmd {
     Build {
         /// The project's folder, as `ai new` made it.
         folder: PathBuf,
+        /// The mod it plays in, when it is not the project's `mod/` (TA42 AI's, which comes with
+        /// the game: `ai build sdk/ta42 --mod assets/mods/ta42`).
+        #[arg(long = "mod", value_name = "FOLDER")]
+        mod_dir: Option<PathBuf>,
     },
 }
 
@@ -859,7 +863,7 @@ fn main() -> Result<()> {
         Cmd::Mod { cmd: ModCmd::New { folder, id, name } } | Cmd::ModNew { folder, id, name } => mod_new::run(&folder, id, name)?,
         Cmd::Mod { cmd: ModCmd::Pack { folder, out, force } } => mod_pack::run(&folder, out.as_deref(), force)?,
         Cmd::Ai { cmd: AiCmd::New { folder, from, id, name } } => ai::new(&folder, from, id, name)?,
-        Cmd::Ai { cmd: AiCmd::Build { folder } } => ai::build(&folder)?,
+        Cmd::Ai { cmd: AiCmd::Build { folder, mod_dir } } => ai::build(&folder, mod_dir.as_deref())?,
         Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, starts, once } => {
             let ai = ai.as_deref().map(soak::Asked::parse).transpose()?;
             let against = against.as_deref().map(soak::Against::parse).transpose()?;
