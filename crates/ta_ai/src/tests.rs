@@ -735,7 +735,8 @@ fn a_unit_taken_off_duty_mid_upgrade_is_left_alone() {
 /// no unfinished building to finish: nobody is sent to it (a builder would only mend it as it
 /// went). They were, and built it back up and finished it again every tick, for ever: TA:
 /// Enhanced's CAIACK upgrading a CORMEX on Coast To Coast, with the Commander and four CAICKs
-/// sent to finish it. Left part taken apart (its constructor gone), it is built back up.
+/// sent to finish it. Left part taken apart (its constructor gone), it is whole again by itself
+/// (`Sim::whole_again`): nothing to finish.
 #[test]
 fn an_extractor_being_taken_apart_for_an_upgrade_is_not_given_helpers() {
     let mut sim = fixture_edit(|data| {
@@ -763,8 +764,9 @@ fn an_extractor_being_taken_apart_for_an_upgrade_is_not_given_helpers() {
     for _ in 0..SECOND {
         sim.step(&[]);
     }
+    assert!(sim.unit(old).is_some_and(|u| u.is_complete()), "left part taken apart: whole again");
     let survey = ai.survey(&w(&sim));
-    assert!(matches!(ai.finish_task(&w(&sim), &survey, w(&sim).unit(helper).unwrap(), 1000), Some(Task::Repair(id)) if id == old), "left part taken apart: finished");
+    assert!(ai.finish_task(&w(&sim), &survey, w(&sim).unit(helper).unwrap(), 1000).is_none(), "and nothing to finish");
 }
 
 #[test]
