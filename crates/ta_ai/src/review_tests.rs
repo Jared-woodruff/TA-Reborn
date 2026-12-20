@@ -182,6 +182,41 @@ fn surface_guns_do_not_receive_concentrated_fire_orders_against_submarines() {
 }
 
 #[test]
+fn zone_groups_do_not_chase_submerged_targets_with_surface_guns() {
+    let base = fixture_edit(|d| {
+        let tank = d.unit_id("TANK").unwrap();
+        d.units[tank].max_water_depth = 1000.0;
+    });
+    let mut sim = base;
+    sim.los_enabled = false;
+    sim.world.sea_level = fx(500);
+    let tank = sim.types.id("TANK").unwrap();
+    let mut ours = Vec::new();
+    for i in 0..12 {
+        ours.push(sim.spawn_unit(tank, 0, FxVec3::from_ints(200 + i * 8, 60, 300), 0, true).unwrap());
+    }
+    let enemy = sim.spawn_unit(tank, 1, FxVec3::from_ints(360, 60, 300), 0, true).unwrap();
+    assert!(sim.submerged(sim.unit(enemy).unwrap()));
+    let mut ai = SkirmishAi::with_persona(0, &sim, Difficulty::Normal, Persona::Ta42Ai);
+    let s = ai.survey(&sim);
+    ai.update_zones(&sim, &s);
+    let s = ai.survey(&sim);
+    assert!(!ai.ta42ai_zone_targets(&s).is_empty(), "the submerged enemy's zone is a candidate");
+    let mut out = Vec::new();
+    ai.run_ta42ai_zone_forces(&sim, &s, &mut out);
+    assert!(ai.ta42ai_forces.is_empty(), "surface guns must not form a zone group against submerged enemies: {out:?}");
+    assert!(!out.iter().any(|c| matches!(c, Command::Order { order: Order::Fight(_), .. })), "no zone attack-move: {out:?}");
+
+    // A group that was formed before the target went under water is retired; its members
+    // must be released with a Fight back to the rally, not left on their old zone order.
+    let zone = ai.ta42ai_zone_targets(&s)[0].1;
+    ai.ta42ai_forces.push(crate::ta42ai_unit::ZoneForce { zone, units: ours[..2].to_vec(), raiding: false });
+    let mut out = Vec::new();
+    ai.run_ta42ai_zone_forces(&sim, &s, &mut out);
+    assert!(out.iter().any(|c| matches!(c, Command::Order { units, order: Order::Fight(p), queue: false, .. } if units == &ours[..2] && *p == ai.rally)), "released zone members return to the rally: {out:?}");
+}
+
+#[test]
 fn wave_targeting_skips_an_underwater_extractor_surface_guns_cannot_hit() {
     let base = fixture_edit(|d| {
         let tank = d.unit_id("TANK").unwrap();

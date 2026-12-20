@@ -539,7 +539,7 @@ impl SkirmishAi {
 
     /// Whether `u` can shoot `e` at all (its weapons favour the right layer and, for a
     /// ground target, can reach it where it stands: a surface gun cannot hit a submarine).
-    fn can_local_hit(&self, sim: &Sim, u: &Unit, e: &Unit) -> bool {
+    pub(crate) fn can_local_hit(&self, sim: &Sim, u: &Unit, e: &Unit) -> bool {
         let i = &self.info[u.type_id];
         if self.info[e.type_id].kind == Locomotion::Air { i.air_dps > 0 } else {
             i.ground_dps > 0 && self.ground_target_range(sim, u, e.type_id, e.pos).is_some()

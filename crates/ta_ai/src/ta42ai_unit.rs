@@ -29,6 +29,23 @@ impl SkirmishAi {
         self.ta42ai_forces.iter().flat_map(|g| g.units.iter().copied()).collect()
     }
 
+    /// Whether `u` can hit any enemy known in zone `zi`: visible unit traps (including
+    /// submerged ones) or remembered buildings. A zone group must not drive at a zone whose
+    /// only enemies it has no weapon for; its area move would leave it sitting there.
+    fn ta42ai_unit_can_hit_zone(&self, sim: &Sim, s: &Survey, zi: usize, u: &Unit) -> bool {
+        let in_zone = |e: &Unit| {
+            let kind = self.info[e.type_id].kind;
+            let ze = if kind == Locomotion::Static { self.zones.zone_at(e.pos) } else { self.zones.zone_for_kind(e.pos, kind) };
+            ze == Some(zi) && self.can_local_hit(sim, u, e)
+        };
+        if s.enemies.iter().any(|e| in_zone(e)) {
+            return true;
+        }
+        self.enemy_buildings.iter().any(|&(_, p, t, _)| {
+            self.zones.zone_at(p) == Some(zi) && self.ground_target_range(sim, u, t, p).is_some()
+        })
+    }
+
     /// Land zones worth attacking, best first: value and enemy holdings against the defence
     /// seen there, with distance from home as a penalty.
     pub(crate) fn ta42ai_zone_targets(&self, s: &Survey) -> Vec<(i64, usize)> {
@@ -349,6 +366,7 @@ impl SkirmishAi {
         }
         let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
         let retreating: FxHashSet<UnitId> = self.ta42ai_retreat.iter().map(|r| r.0).collect();
+        let mut released: Vec<UnitId> = Vec::new();
         for g in &mut self.ta42ai_forces {
             g.units.retain(|id| {
                 sim.unit(*id).is_some_and(|u| !u.dead && u.owner == self.player)
@@ -361,10 +379,37 @@ impl SkirmishAi {
                 (z.enemy_threat() > 0 || z.enemy_value > 0) && (!g.raiding || z.enemy_visible.iter().all(|&v| v == 0))
             });
             if !alive {
+                released.extend(g.units.iter().copied());
                 g.units.clear();
             }
         }
+        // A target that has since gone under water (or a group that was sent before the
+        // hittability filter existed) must not keep surface guns pinned to a zone they cannot
+        // damage. Drop those members; the group itself is retired when none remain.
+        let mut incompatible: Vec<(usize, UnitId)> = Vec::new();
+        for (gi, g) in self.ta42ai_forces.iter().enumerate() {
+            if self.zones.zone(g.zone).is_none() { continue; }
+            for &id in &g.units {
+                if let Some(u) = sim.unit(id) && !self.ta42ai_unit_can_hit_zone(sim, s, g.zone, u) {
+                    incompatible.push((gi, id));
+                }
+            }
+        }
+        for (gi, id) in incompatible {
+            released.push(id);
+            self.ta42ai_forces[gi].units.retain(|&x| x != id);
+        }
         self.ta42ai_forces.retain(|g| !g.units.is_empty());
+        // The subscription was only in the zone-force bookkeeping; the simulation still has
+        // the old Fight(zone center) order. Send released members back to the rally so a later
+        // wave can re-task them instead of letting them sit in an unusable zone.
+        let release: Vec<UnitId> = released
+            .into_iter()
+            .filter(|id| sim.unit(*id).is_some_and(|u| !u.dead && u.orders.front().is_none_or(|o| matches!(o, Order::Fight(_)))))
+            .collect();
+        if !release.is_empty() {
+            out.push(Command::Order { player: self.player, units: release, order: Order::Fight(self.rally), queue: false });
+        }
         let targets = self.ta42ai_zone_targets(s);
         if targets.is_empty() {
             return;
@@ -394,7 +439,7 @@ impl SkirmishAi {
                     break;
                 }
                 let Some(u) = sim.unit(id) else { continue };
-                if !self.unit_reaches(sim, u, target) {
+                if !self.unit_reaches(sim, u, target) || !self.ta42ai_unit_can_hit_zone(sim, s, zone, u) {
                     continue;
                 }
                 add.push(id);
@@ -431,7 +476,7 @@ impl SkirmishAi {
                     break;
                 }
                 let Some(u) = sim.unit(id) else { continue };
-                if !self.unit_reaches(sim, u, target) {
+                if !self.unit_reaches(sim, u, target) || !self.ta42ai_unit_can_hit_zone(sim, s, zi, u) {
                     continue;
                 }
                 picked.push(id);
@@ -484,7 +529,7 @@ impl SkirmishAi {
                 .copied()
                 .filter(|&id| {
                     let Some(u) = sim.unit(id) else { return false };
-                    matches!(self.info[u.type_id].kind, Locomotion::Ground | Locomotion::Hover) && self.unit_reaches(sim, u, target)
+                    matches!(self.info[u.type_id].kind, Locomotion::Ground | Locomotion::Hover) && self.unit_reaches(sim, u, target) && self.ta42ai_unit_can_hit_zone(sim, s, zi, u)
                 })
                 .max_by_key(|&id| {
                     let u = sim.unit(id).unwrap();
