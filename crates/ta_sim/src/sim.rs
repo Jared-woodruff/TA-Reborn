@@ -4469,8 +4469,9 @@ impl Sim {
         // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
         let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).transport_capacity > 0;
         // Ours, or an enemy's in sight, as in TA (taken apart for its metal under fire); not an
-        // ally's.
-        let takes = |tu: &Unit| tu.owner == owner || self.is_enemy(owner, tu.owner) && self.seen_by(tu, owner) != Seen::Hidden;
+        // ally's, nor one nothing harms (a mission's immune Gate to capture, a player's in god
+        // mode): its hull would go where no weapon could touch it.
+        let takes = |tu: &Unit| tu.owner == owner || self.is_enemy(owner, tu.owner) && self.seen_by(tu, owner) != Seen::Hidden && !self.beyond_harm(tu.id, tu.owner);
         let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && takes(tu) && tu.id != id && t.def.can_reclaim && !loaded(tu)) else {
             done(self);
             return;
@@ -4594,8 +4595,9 @@ impl Sim {
         let Some(tu) = self.unit(target) else { return true };
         let most = tu.max_health(tt).max(Fx::ONE);
         let taken = most.share(step, total.max(1)).max(Fx::EPSILON).min(tu.health.max(Fx::ZERO));
-        // (A frame is worth what has been put into it.)
-        let refund = (tt.cost_metal * tu.build_progress * taken / most).max(Fx::ZERO);
+        // (The hull taken's share of its metal. A frame is worth what has been put into it: its
+        // hull is as far along as its building, so a half built one gives back half.)
+        let refund = (tt.cost_metal * taken / most).max(Fx::ZERO);
         let gone = tu.health - taken <= Fx::ZERO;
         let e = &mut self.players[owner as usize].economy;
         e.metal = (e.metal + refund).min(e.metal_capacity.max(e.metal));

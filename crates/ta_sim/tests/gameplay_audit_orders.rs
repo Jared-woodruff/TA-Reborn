@@ -115,6 +115,24 @@ fn a_builder_reclaims_an_enemy_unit_for_its_metal_and_the_kill() {
     assert_eq!((sim.players[0].stats.kills, sim.players[1].stats.lost), (1, 1), "a kill for one side, a loss for the other");
 }
 
+/// One nothing harms is not taken apart either: a player's in god mode (a mission's immune units,
+/// as AC11's Gate to capture, the same way: `Sim::beyond_harm`).
+#[test]
+fn a_builder_does_not_reclaim_a_unit_nothing_harms() {
+    let mut sim = fixture();
+    sim.players[1].cheats.invulnerable = true;
+    let builder = spawn(&mut sim, "BUILDER", 0, 240);
+    let enemy = spawn(&mut sim, "PASSENGER", 1, 300);
+    sim.step(&[]);
+    let whole = sim.unit(enemy).unwrap().health;
+    order(&mut sim, 0, builder, Order::ReclaimUnit(enemy));
+    for _ in 0..60 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.unit(enemy).map(|u| u.health), Some(whole), "left whole");
+    assert!(sim.unit(builder).unwrap().orders.is_empty(), "the order given up");
+}
+
 #[test]
 fn a_builder_does_not_reclaim_an_allys_unit() {
     let mut sim = fixture();

@@ -711,6 +711,36 @@ fn a_frame_its_builder_has_in_hand_stays_while_it_steps_off_the_site() {
     assert!(sim.units().any(|u| u.type_id == hall && u.is_complete()), "and the building is finished");
 }
 
+/// An enemy's frame taken apart gives back what went into it: one half built, half its metal (its
+/// hull is as far along as its building, and the metal comes with the hull taken).
+#[test]
+fn an_enemy_frame_taken_apart_gives_back_what_went_into_it() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=300; CanMove=1; MaxVelocity=1; BuildDistance=128; CanReclamate=1; SightDistance=400; FootprintX=1; FootprintZ=1;"),
+        unit("SOLAR", "BuildTime=2495; BuildCostMetal=100; BuildCostEnergy=760; MaxDamage=1000; FootprintX=2; FootprintZ=2;"),
+    ]);
+    let mut sim = sim_of(with_menu(data, "BUILDER", &["SOLAR"]), 2);
+    sim.set_starting_resources(0, Fx::ZERO, Fx::from_int(1000));
+    let builder = put(&mut sim, "BUILDER", 0, 200, true);
+    let frame = put(&mut sim, "SOLAR", 1, 280, false);
+    let tt = sim.types.get(sim.unit(frame).unwrap().type_id).clone();
+    if let Some(u) = sim.unit_mut(frame) {
+        u.set_build_work(tt.build_work / 2, tt.build_work);
+        u.health = u.max_health(&tt) / 2;
+    }
+    sim.step(&[]);
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::ReclaimUnit(frame), queue: false }]);
+    for _ in 0..900 {
+        if sim.unit(frame).is_none() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(frame).is_none(), "taken apart");
+    let back = sim.players[0].economy.metal;
+    assert!((back - Fx::from_int(50)).abs() <= Fx::ONE, "half built, half its metal: {back:?}");
+}
+
 /// Taking one of its own units apart goes at TA's pace, by the unit's metal as a wreck's: a metal
 /// maker, which costs no metal, at once; a unit of 100 metal in twenty times that in worker time
 /// (a 300-worker builder: about seven seconds).
