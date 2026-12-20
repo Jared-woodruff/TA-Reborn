@@ -226,12 +226,14 @@ impl SkirmishAi {
                     plan.aa.push(pos);
                 }
                 out.push(order(Order::Build { type_id, pos }, false));
+                self.note_ordered(type_id);
                 self.issued.push((b.id, type_id, pos, s.now));
                 // Outlying extractors get a guard tower once they have been raided.
                 if towers && self.info[type_id].role == Role::Extractor && let Some((tower, site)) = self.outpost_tower(sim, s, b, pos, plan) {
                     plan.reserved.push((site, fx(sim.types.get(tower).radius.to_int() + 16)));
                     plan.pending[Role::Defense as usize] += 1;
                     out.push(order(Order::Build { type_id: tower, pos: site }, true));
+                    self.note_ordered(tower);
                 }
                 // And under bombers, anti-aircraft beside one where our cover does not reach.
                 if towers && self.info[type_id].role == Role::Extractor && let Some((aa, site)) = self.aa_beside(sim, s, b, pos, plan) {
@@ -239,6 +241,7 @@ impl SkirmishAi {
                     plan.pending[Role::AntiAir as usize] += 1;
                     plan.aa.push(site);
                     out.push(order(Order::Build { type_id: aa, pos: site }, true));
+                    self.note_ordered(aa);
                 }
             }
             Task::ReclaimBuild(feature, type_id, pos) => {
@@ -249,6 +252,7 @@ impl SkirmishAi {
                 plan.pending[self.info[type_id].role as usize] += 1;
                 out.push(order(Order::Reclaim(feature), false));
                 out.push(order(Order::Build { type_id, pos }, true));
+                self.note_ordered(type_id);
                 self.issued.push((b.id, type_id, pos, s.now));
                 self.issued_reclaims.push((b.id, feature, s.now));
                 if self.helper {
@@ -290,6 +294,7 @@ impl SkirmishAi {
                 out.push(order(Order::Move(at + back.scale(fx(110))), false));
                 plan.pending[Role::Extractor as usize] += 1;
                 self.upgrades.push(Upgrade { deposit, builder: b.id, old, new_type, since: s.now, reclaims: 0 });
+                self.note_ordered(new_type);
             }
         }
     }
@@ -2160,6 +2165,7 @@ impl SkirmishAi {
                     if let Some(t) = ship {
                         cons += 1;
                         out.push(Command::Produce { player: me, factory: f.id, type_id: t, count: 1 });
+                        self.note_ordered(t);
                         continue;
                     }
                 }
@@ -2169,6 +2175,7 @@ impl SkirmishAi {
                     if let Some(t) = boat {
                         boats += 1;
                         out.push(Command::Produce { player: me, factory: f.id, type_id: t, count: 1 });
+                        self.note_ordered(t);
                         continue;
                     }
                 }
@@ -2186,6 +2193,7 @@ impl SkirmishAi {
                     self.produced.push((f.id, s.now));
                 }
                 out.push(Command::Produce { player: me, factory: f.id, type_id: t, count: 1 });
+                self.note_ordered(t);
                 continue;
             }
             let mut choice = None;
@@ -2299,6 +2307,7 @@ impl SkirmishAi {
                 }
                 log::debug!("{} min: P{me}'s {} makes {}", s.minutes, sim.unit_type(f).name, sim.types.get(t).name);
                 out.push(Command::Produce { player: me, factory: f.id, type_id: t, count: 1 });
+                self.note_ordered(t);
                 if f.rally != [Order::Move(rally)] {
                     out.push(Command::SetRally { player: me, factory: f.id, pos: rally });
                 }

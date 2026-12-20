@@ -22,7 +22,7 @@ const SHIPPED: &[u8] = include_bytes!("../../../assets/mods/ta42/ai/ta42.wasm");
 /// What the module shipped was built from: the SHA-256 of TA42 AI's sources, as
 /// [`sources_digest`] reads them. After changing them, build the module again (`ta-tools ai build
 /// sdk/ta42 --mod assets/mods/ta42`) and set this to the digest the test prints.
-const SOURCES: &str = "ac7d893f450ebb703512181ea87dd97228ce1e2a39d0347f2aba7d6c21622a6d";
+const SOURCES: &str = "09907e7ee2600af4c4af5351bad3bb7873cfdb8a79a15f87a9b79cd5a09d2389";
 
 /// TA42 AI's sources (`sdk/ta42`: its crates' `Cargo.toml` and Rust files), each by its path in
 /// the folder (`/` between folders) in order, its line ends LF: the SHA-256 of them all.
@@ -65,11 +65,13 @@ fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// What `module` did as player 0 of `sim` for `seconds` of battle, its options `options` and the
 /// battle's files `files`: its orders tick by tick, the battle's checksum every second, the keys of
-/// what it said and the battle as it ended.
+/// what it said, the most units of each type it had at once (finished or not) and the battle as it
+/// ended.
 struct Played {
     orders: Vec<(u64, Vec<Command>)>,
     sums: Vec<u64>,
     said: Vec<String>,
+    most: Vec<usize>,
     sim: Sim,
 }
 
@@ -77,6 +79,7 @@ fn play(module: &[u8], mut sim: Sim, options: &[(String, String)], files: &std::
     let mut ai = ModuleAi::new(Engine::shared(), module, 0, options, files, &sim).unwrap_or_else(|e| panic!("it starts with {options:?}: {e:?}"));
     let mut said: Vec<String> = ai.take_lines().into_iter().map(|l| l.key).collect();
     let (mut orders, mut sums) = (Vec::new(), Vec::new());
+    let mut most = vec![0; sim.types.types.len()];
     while sim.tick < 30 * seconds {
         let commands = ai.think(&sim).unwrap_or_else(|e| panic!("it plays with {options:?}: {e:?}"));
         said.extend(ai.take_lines().into_iter().map(|l| l.key));
@@ -87,8 +90,15 @@ fn play(module: &[u8], mut sim: Sim, options: &[(String, String)], files: &std::
         if sim.tick.is_multiple_of(30) {
             sums.push(sim.checksum());
         }
+        let mut now = vec![0; most.len()];
+        for u in sim.units().filter(|u| u.owner == 0 && !u.dead) {
+            now[u.type_id] += 1;
+        }
+        for (most, now) in most.iter_mut().zip(now) {
+            *most = (*most).max(now);
+        }
     }
-    Played { orders, sums, said, sim }
+    Played { orders, sums, said, most, sim }
 }
 
 /// The module shipped is TA42 AI's sources as they are, built (their digest is the one it was built
@@ -138,7 +148,8 @@ fn it_plays_in_each_style_the_same_twice() {
 }
 
 /// On a map whose AI profile its install has, it builds none of what the profile's limits for its
-/// difficulty forbid, when asked to keep to them; ignoring them, as when not asked, it does.
+/// difficulty forbid, when asked to keep to them; ignoring them, as when not asked, it does. A limit
+/// of one holds too: never two at once, though three factories choose in the same turn.
 #[test]
 fn it_keeps_to_the_maps_profile_when_asked() {
     common::with_stack(|| {
@@ -154,5 +165,15 @@ fn it_keeps_to_the_maps_profile_when_asked() {
         let ignored = play(SHIPPED, common::synthetic_on(2, 5, &info), &options(&[("difficulty", "hard"), ("style", "land")]), &files, 360);
         assert_eq!(tanks(&kept), 0, "kept to: no tank");
         assert!(tanks(&ignored) > 0, "ignored: tanks");
+        // (Each also keeps a second unit waiting behind the one under way: counted as well.)
+        let mut sim = common::synthetic_on(2, 5, &info);
+        let (factory, start) = (sim.types.id("FACTORY").unwrap(), sim.players[0].start);
+        assert_eq!(sim.place_units(factory, 0, start, 3).len(), 3);
+        let one = AiFiles::of(vec![("ai/made.txt".into(), b"plan hard\nLimit BUILDER 1\nLimit TANK 1\n".to_vec())]);
+        let limited = play(SHIPPED, sim, &options(&[("difficulty", "hard"), ("style", "land"), ("profile", "keep")]), &one, 240);
+        for name in ["BUILDER", "TANK"] {
+            let t = limited.sim.types.id(name).unwrap();
+            assert_eq!(limited.most[t], 1, "kept to one {name} at a time");
+        }
     });
 }

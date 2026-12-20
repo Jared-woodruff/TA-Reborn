@@ -99,6 +99,7 @@ impl SkirmishAi {
                 });
             if let Some(type_id) = best {
                 out.push(Command::Produce { player: self.player, factory: u.id, type_id, count: 1 });
+                self.note_ordered(type_id);
             }
         }
     }

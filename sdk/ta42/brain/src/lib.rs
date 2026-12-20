@@ -704,6 +704,10 @@ pub struct SkirmishAi {
     /// The map's retail AI profile (`ai/*.txt`) per-unit limits for TA42AI only: -1 unlimited,
     /// 0 banned, n = at most n standing. Legacy personas keep -1 and ignore the profile.
     limits: Vec<i32>,
+    /// Units of each type ordered this think, built or produced, while a profile limit applies
+    /// (empty while none does): counted against it with those we have (`build_allowed`), so that
+    /// two factories, or two builders, cannot each take the last one allowed.
+    ordered: Vec<u32>,
     /// TA42AI-style static threat table, derived once from `info`.
     threat_profiles: Vec<threat::Profile>,
     /// TA42AI-style coarse map zones and their per-think threat/value ledger.
@@ -993,7 +997,8 @@ struct Survey<'a> {
     peace: bool,
     own: Vec<&'a Unit>,
     /// Our units of each type, finished and unfinished alike: profile limits count them as
-    /// standing units.
+    /// standing units. While a limit applies, those still to come count too: waiting in a
+    /// factory's queue, ordered built and not started, an extractor being upgraded to.
     type_counts: Vec<usize>,
     /// Finished mobile builders (commander included).
     builders: Vec<&'a Unit>,
@@ -1258,12 +1263,22 @@ impl SkirmishAi {
                 _ => -1,
             };
         }
+        self.ordered = if self.limits.iter().any(|&l| l >= 0) { vec![0; self.limits.len()] } else { Vec::new() };
     }
 
-    /// Whether a profile limit allows another unit of this type to stand.
+    /// Whether a profile limit allows another unit of this type: those we have, those under way or
+    /// waiting to be (`Survey::type_counts`) and those ordered earlier in this think count.
     pub(crate) fn build_allowed(&self, s: &Survey, o: usize) -> bool {
         let limit = self.limits.get(o).copied().unwrap_or(-1);
-        limit < 0 || s.type_counts.get(o).copied().unwrap_or(0) < limit as usize
+        let ordered = self.ordered.get(o).copied().unwrap_or(0) as usize;
+        limit < 0 || s.type_counts.get(o).copied().unwrap_or(0) + ordered < limit as usize
+    }
+
+    /// Notes a unit of this type ordered this think, to be built or produced (`build_allowed`).
+    pub(crate) fn note_ordered(&mut self, type_id: usize) {
+        if let Some(n) = self.ordered.get_mut(type_id) {
+            *n += 1;
+        }
     }
 
     /// Changes one of the level's parameters (for experiments such as the ladder's
@@ -1512,6 +1527,7 @@ impl SkirmishAi {
             zones,
             info,
             limits: vec![-1; sim.types.types.len()],
+            ordered: Vec::new(),
             wave: 0,
             last_attack_tick: 0,
             muster: None,
@@ -1605,6 +1621,8 @@ impl SkirmishAi {
         if s.own.is_empty() {
             return out;
         }
+        // (Nothing ordered yet this think: `build_allowed`.)
+        self.ordered.fill(0);
         self.remember(sim, &s);
         self.forget_defeated(sim);
         self.update_zones(sim, &s);
@@ -1894,6 +1912,25 @@ impl SkirmishAi {
         }
         // (A mission's `AiIgnore` units, and units hanging from a transport: as above.)
         s.contacts.extend(sim.contacts.iter().filter(|c| !c.carried && !sim.ai_ignores(c.id)).map(|c| c.pos));
+        // Those still to come, where a profile limit applies: a unit waiting in a factory's queue
+        // behind the one under way (whose nanoframe is counted), a building ordered and not
+        // started yet, an extractor being upgraded to (`build_allowed`).
+        if !self.ordered.is_empty() {
+            for u in &s.own {
+                for &t in u.factory_queue.iter().skip(u.build.is_some() as usize) {
+                    s.type_counts[t] += 1;
+                }
+                let under_way = u.build.is_some() && matches!(u.orders.front(), Some(Order::Build { .. }));
+                for o in u.orders.iter().skip(under_way as usize) {
+                    if let Order::Build { type_id, .. } = *o {
+                        s.type_counts[type_id] += 1;
+                    }
+                }
+            }
+            for up in &self.upgrades {
+                s.type_counts[up.new_type] += 1;
+            }
+        }
         s
     }
 

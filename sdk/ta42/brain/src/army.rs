@@ -193,10 +193,11 @@ impl SkirmishAi {
             }
             let eta = |u: &Unit| dist(u.pos, pos) * 1000 / self.info[u.type_id].speed.0.max(1) * 65536 / 1000;
             let fit = |u: &Unit| if self.ta42ai.ta42ai { self.ta42ai_defender_fit(u, pos) } else { 0 };
+            // (Not those falling back to recover, TA42AI's: a fight ordered now would undo it.)
             let mut cands: Vec<(i64, i64, UnitId, i64)> = s
                 .army
                 .iter()
-                .filter(|u| Some(u.id) != self.ground_scout && !attacking.contains(&u.id) && !ta42ai_held.contains(&u.id) && !fleet.contains(&u.id) && !defending.contains(&u.id) && !mending(u.id) && !lifted(u.id) && dist(u.pos, pos) < if ally_call { 9000 } else { 2600 })
+                .filter(|u| Some(u.id) != self.ground_scout && !attacking.contains(&u.id) && !ta42ai_held.contains(&u.id) && !fleet.contains(&u.id) && !defending.contains(&u.id) && !retreating.contains(&u.id) && !mending(u.id) && !lifted(u.id) && dist(u.pos, pos) < if ally_call { 9000 } else { 2600 })
                 .map(|u| (fit(u), eta(u), u.id, self.info[u.type_id].cost))
                 .collect();
             if pos.within_xz(self.base, fx(900)) {
