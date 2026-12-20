@@ -622,6 +622,10 @@ pub struct Unit {
     /// The formations it is in (the rule "modern movement", `formation.rs`): each one's id
     /// and the place in it its order goes to, one for each group order in its queue.
     pub formations: Vec<(u32, FxVec3)>,
+    /// Set by its owner to move free of formations (`Command::SetFormation`): sent with a group
+    /// under the rule "modern movement", it still goes to its own place in the group's shape, but
+    /// at its own speed, not held to the group's pace nor waited for.
+    pub free_moving: bool,
     /// The way to turn to once it stands (its formation's, on arriving; for units that turn
     /// standing).
     pub face: Option<i32>,
@@ -772,6 +776,7 @@ impl Unit {
             nano_piece: None,
             rng: unit_rng(0, id),
             formations: Vec::new(),
+            free_moving: false,
             face: None,
             toggled: false,
             remote_view: None,

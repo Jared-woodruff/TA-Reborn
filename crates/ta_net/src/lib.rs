@@ -1558,6 +1558,7 @@ pub fn command_player(c: &Command) -> u8 {
         | Command::DropOrder { player, .. }
         | Command::DirectControl { player, .. }
         | Command::SetToggle { player, .. }
+        | Command::SetFormation { player, .. }
         | Command::Formation { player, .. }
         | Command::Signal { player, .. }
         | Command::Abandon { player }

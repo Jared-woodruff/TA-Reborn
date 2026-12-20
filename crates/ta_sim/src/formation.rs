@@ -540,7 +540,8 @@ impl Sim {
             if !marching {
                 continue;
             }
-            let Some(u) = self.units[unit.slot as usize].as_mut().filter(|u| u.id == unit) else { continue };
+            // (One its owner has set free of formations goes to its place at its own speed.)
+            let Some(u) = self.units[unit.slot as usize].as_mut().filter(|u| u.id == unit && !u.free_moving) else { continue };
             u.formations.push((id, at));
             mates.push(Mate { id: unit, place, spot: at, form: forms.as_ref().map(|f| f.0[k]), out: false, best: Fx::MAX, still: 0 });
         }

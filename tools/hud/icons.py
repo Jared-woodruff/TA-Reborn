@@ -29,6 +29,7 @@ GLYPHS = [
     "resurrect", "reclaim", "dgun", "hold_fire", "return_fire", "fire_at_will", "hold_position",
     "maneuver", "roam", "cloaked", "visible", "power", "self_destruct", "area_mex", "perspective",
     "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed",
+    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "formation",
 ]
 # Pixel sizes: hud_icons::SIZES.
 SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
@@ -243,6 +244,10 @@ def glyph(name):
     if name == "mixed":
         # Set some ways and others: a ring, half of it filled.
         return ring(32, 32, 24, 6.5) + path("M32,8 A24,24 0 0,0 32,56 Z", 1, fill="white")
+    if name == "formation":
+        # Moving together: a block of units, two rows of three, under a chevron pointing the way.
+        blocks = "".join(poly([(x, y), (x + 12, y), (x + 12, y + 12), (x, y + 12)]) for y in (32, 50) for x in (8, 26, 44))
+        return path("M12,22 L32,7 L52,22", 7.5) + blocks
     raise KeyError(name)
 
 

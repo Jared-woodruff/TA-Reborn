@@ -60,6 +60,8 @@ pub enum Glyph {
     Teleport,
     /// A standing order set differently across the selection: a circle half filled.
     Mixed,
+    /// Formation: a block of units in rows under a forward chevron (moving together).
+    Formation,
 }
 
 #[cfg(test)]
@@ -70,6 +72,7 @@ impl Glyph {
         Glyph::Resurrect, Glyph::Reclaim, Glyph::DGun, Glyph::HoldFire, Glyph::ReturnFire, Glyph::FireAtWill, Glyph::HoldPosition, Glyph::Maneuver,
         Glyph::Roam, Glyph::Cloaked, Glyph::Visible, Glyph::Power, Glyph::SelfDestruct, Glyph::AreaMex, Glyph::Perspective,
         Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::Mixed,
+        Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::Formation,
     ];
 }
 

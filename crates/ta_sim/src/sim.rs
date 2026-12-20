@@ -246,6 +246,9 @@ pub enum Command {
     /// Switches the units' weapon toggles on (their `[TOGGLE]`'s weapons) or off (their own): see
     /// `sim/toggle.rs`. (Last: replays keep the earlier variants' numbers.)
     SetToggle { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, on: bool },
+    /// Units move in formation with the groups they are sent with (`free` false: as they start),
+    /// or free of them (`Unit::free_moving`). (Last: replays keep the earlier variants' numbers.)
+    SetFormation { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, free: bool },
 }
 
 /// The index nearest `index` (the lower first, of two as near) of those below `len` that `is`
@@ -2333,6 +2336,16 @@ impl Sim {
                 }
             }
             Command::SetToggle { player, units, on } => self.set_toggles(*player, units, *on),
+            Command::SetFormation { player, units, free } => {
+                for &id in units {
+                    let Some(u) = self.unit_mut(id).filter(|u| u.owner == *player && !u.dead) else { continue };
+                    u.free_moving = *free;
+                    // (Set free on the way: the formations it marches in let it go, its orders kept.)
+                    if *free && !u.formations.is_empty() {
+                        self.leave_formations(id);
+                    }
+                }
+            }
             Command::DropOrder { player, unit, index, order } => {
                 let Some(u) = self.unit(*unit).filter(|u| u.owner == *player) else { return };
                 let orders = &u.orders;
@@ -6608,6 +6621,7 @@ impl Sim {
             mix(u.face.map_or(-1, |v| v as i64));
             target(&mut mix, u.idle_anchor.map(Target::Ground));
             mix(u.formations.len() as i64);
+            mix(u.free_moving as i64);
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);
             mix(u.moving as i64);

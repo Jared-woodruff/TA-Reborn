@@ -806,6 +806,7 @@ mod tests {
             Command::SelfDestruct { player: 0, units: vec![] },
             Command::SetRepeat { player: 0, factories: vec![], on: true },
             Command::GiveUnits { player: 0, units: vec![], to: 1 },
+            Command::SetFormation { player: 0, units: vec![], free: true },
             Command::Formation { player: 0, units: vec![], order: ta_sim::Order::Stop, queue: false, shape: ta_sim::formation::Shape::Keep },
         ];
         for command in commands {

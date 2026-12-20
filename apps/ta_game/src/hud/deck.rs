@@ -1246,6 +1246,7 @@ impl Hud {
             Cloak,
             Toggle,
             Power,
+            Formation,
             Duty,
             Destruct,
         }
@@ -1284,6 +1285,17 @@ impl Hud {
             let (glyph, label, what) = if moves.count_ones() > 1 { (Glyph::Mixed, n("MIXED MOVE"), n("Mixed: the selection's units have different move orders")) } else { (glyph, label, what) };
             let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next move order ({key})"), "move_orders"));
             states.push(Button { state: State::Move, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((moves, 3)) });
+        }
+        // In formation with the group it is sent with, or free of it (the rule "modern movement").
+        let formation = game.selection_formation();
+        if let Some(f) = formation {
+            let (lit, mixed) = (f == crate::game::Power::On, matches!(f, crate::game::Power::Mixed { .. }));
+            let (label, what) = if f.pressed() {
+                (n("FREE MOVEMENT"), n("Free movement: goes at its own speed when sent with a group. Click to keep formation"))
+            } else {
+                (n("FORMATION"), n("Formation: keeps pace and shape with the group it is sent with. Click to move freely"))
+            };
+            states.push(Button { state: State::Formation, glyph: Glyph::Formation, label: t(label).to_string(), tip: t(what).to_string(), lit, mixed, warn: false, steps: None });
         }
         if let Some(tip) = cloak {
             let (glyph, label) = if cloak_on { (Glyph::Cloaked, t("CLOAKED")) } else { (Glyph::Visible, t("VISIBLE")) };
@@ -1356,6 +1368,7 @@ impl Hud {
                     game.set_active(power.pressed());
                 }
             }
+            Some(State::Formation) => game.toggle_formation(),
             Some(State::Destruct) => game.self_destruct_selection(),
             // (The duty button opens its menu by itself.)
             Some(State::Duty) | None => {}
