@@ -17,7 +17,7 @@
   assets/mods/ta42`.
 - A FORMATION / FREE MOVEMENT switch in the stance column (under modern movement): units set to
   free movement still go to their place in a group's shape, but at their own speed, not held to
-  the group's pace.
+  the group's pace. A selection of both shows as mixed, both its lamps lit.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page

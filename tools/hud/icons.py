@@ -29,8 +29,7 @@ GLYPHS = [
     "resurrect", "reclaim", "dgun", "hold_fire", "return_fire", "fire_at_will", "hold_position",
     "maneuver", "roam", "cloaked", "visible", "power", "self_destruct", "area_mex", "perspective",
     "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed",
-    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "formation",
-    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "formation", "free_movement",
+    "formation", "free_movement",
 ]
 # Pixel sizes: hud_icons::SIZES.
 SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
