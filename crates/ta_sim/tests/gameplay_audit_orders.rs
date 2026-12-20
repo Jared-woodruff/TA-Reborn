@@ -92,7 +92,18 @@ fn a_builder_reclaims_an_enemy_unit_for_its_metal_and_the_kill() {
     let before = sim.players[0].economy.metal;
     sim.step(&[]); // (Seen: an enemy is taken apart only in sight.)
     assert_eq!(sim.seen_by(sim.unit(enemy).unwrap(), 0), ta_sim::Seen::Visible);
+    order(&mut sim, 1, enemy, Order::Move(FxVec3::from_ints(320, 60, 300)));
     order(&mut sim, 0, builder, Order::ReclaimUnit(enemy));
+    // (A few ticks in: ten metal of it goes in under a second.)
+    for _ in 0..3 {
+        sim.step(&[]);
+    }
+    // Under it, the enemy fights on: whole, its orders its own, only its hull going.
+    let u = sim.unit(enemy).expect("not gone yet");
+    assert!(u.is_complete(), "it stays finished, free to move and fire");
+    assert!(matches!(u.orders.front(), Some(Order::Move(_))), "its orders left alone: {:?}", u.orders);
+    assert!(u.health < Fx::from_int(1000), "its hull going: {:?}", u.health);
+    assert!(sim.players[0].economy.metal > before, "its metal coming as it goes");
     for _ in 0..30 * 30 {
         if sim.unit(enemy).is_none() {
             break;

@@ -363,7 +363,8 @@ pub const RECORD_VERSION: u32 = 50;
 /// guns firing at what is on the sight's own line (`DirectInput::eye`).
 /// 142: a driven Commander's D-gun charged and let go, cooling down after its shot
 /// (`COOLDOWN_TICKS`), and its laser flying no farther than it sees, fizzling out there.
-/// 143: a builder takes an enemy's unit apart (in sight), for its metal, a kill to its side.
+/// 143: a builder takes an enemy's unit apart (in sight), its hull worn away while it fights on,
+/// its metal to the builder's side, a kill to it.
 pub const SIMULATION_VERSION: u32 = 143;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
