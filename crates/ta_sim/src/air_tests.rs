@@ -422,6 +422,36 @@ fn a_boom_transport_takes_aboard_a_unit_its_boom_falls_just_short_of() {
     assert!(load(40), "alongside, its boom just short: taken aboard");
 }
 
+/// A boom transport loads a unit alongside where it lies, the unit on the move or not: it does
+/// not go chasing it about (it went after one until it touched it, and one moving at all it
+/// chased for ever).
+#[test]
+fn a_boom_transport_loads_a_moving_unit_alongside_without_chasing_it() {
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = airfield();
+    let kind = sim.types.id("BOOMER").unwrap();
+    Arc::get_mut(&mut sim.types).unwrap().types[kind].script = Some(Arc::new(crate::cob::CobProgram::new(CobScript {
+        functions: vec![CobFunction { name: "TransportPickup".into(), offset: 0 }],
+        code: vec![op::PUSH_CONSTANT, 0, op::RETURN],
+        ..Default::default()
+    }, &[])));
+    let boat = put(&mut sim, "BOOMER", 0, 300);
+    let tank = put(&mut sim, "TANK", 0, 370);
+    sim.give_orders(tank, [Order::Move(FxVec3::from_ints(900, 60, 300))]);
+    sim.step(&[]);
+    let at = sim.unit(boat).unwrap().pos;
+    sim.give_orders(boat, [Order::Load(tank)]);
+    for _ in 0..30 {
+        sim.step(&[]);
+        if sim.unit(tank).unwrap().carried_by.is_some() {
+            break;
+        }
+    }
+    assert_eq!(sim.unit(tank).unwrap().carried_by, Some(boat), "taken aboard on the move");
+    let moved = (sim.unit(boat).unwrap().pos - at).length_xz();
+    assert!(moved <= Fx::from_int(4), "loaded where it lay: moved {moved:?}");
+}
+
 /// A 64 × 64-cell map whose heights `height(x, z)` gives (sea at `sea`).
 fn shaped_map(sea: i32, height: impl Fn(usize, usize) -> u8) -> TntMap {
     let mut map = flat_map();

@@ -1635,13 +1635,20 @@ impl Sim {
             return;
         }
         // Ships and hovercraft pull up as close as they can get (shallows may stop them
-        // short of the shore); the loading script then decides whether its boom reaches.
-        // (Booms reach only so far: a scripted transport comes alongside first.)
+        // short of the shore); the loading script then swings its boom over, and what it falls a
+        // little short of is taken aboard all the same (`BOOM_SLACK`). Alongside within that, it
+        // loads where it is: it chased the unit until it touched it, and one moving at all it
+        // chased for ever.
         let has_script = u.cob.as_ref().is_some_and(|c| c.has_function("TransportPickup"));
-        let reach = if has_script { t.radius + tt.radius } else { t.build_distance.max(Fx::from_int(48)) + t.radius + tt.radius };
-        let arrived = u.path_goal.is_none() && u.move_request == Some(target_pos);
+        let reach = if has_script { t.radius + tt.radius + Fx::from_int(BOOM_SLACK) } else { t.build_distance.max(Fx::from_int(48)) + t.radius + tt.radius };
+        // (Got as near as it can: its way ended where the unit was, or near it, the unit having
+        // moved a little since.)
+        let near_goal = |r: FxVec3| r.within_xz(target_pos, Fx::from_int(2 * CELL));
+        let arrived = u.path_goal.is_none() && u.move_request.is_some_and(near_goal);
         if u.transport_job.is_none() && !u.pos.within_xz(target_pos, reach) && !arrived {
-            if u.path_goal.is_none() {
+            // On its way, it goes after the unit as it moves, twice a second at most.
+            let moved = u.move_request.is_some_and(|r| !near_goal(r)) && (self.tick + id.slot as u64).is_multiple_of(15);
+            if u.path_goal.is_none() || moved {
                 self.move_to(id, t, target_pos, (reach.to_int() / CELL).max(1) as i32);
             }
             return;
