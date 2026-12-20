@@ -118,6 +118,10 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Builders reclaim enemy units, as in TA: Reclaim on an enemy in sight wears its hull away, and its
+  metal comes to you as it goes. The enemy fights on meanwhile, moving and firing, until nothing
+  of it is left: a kill for you and a loss for its owner. Allies' units are left alone, and so
+  are units no weapon can harm (a mission's immune ones).
 - With left-click orders, a quick right-click clears the selection even while the mouse is moving.
   Only a longer right-drag turns the view.
 - The top bar's metal and energy no longer flash as a store stalls and recovers many times a
