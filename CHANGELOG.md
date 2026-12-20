@@ -106,7 +106,8 @@
 - The top bar's metal and energy no longer flash as a store stalls and recovers many times a
   second (metal makers switching on and off as the energy comes and goes): a stall is shown at
   once and held a second and a half after it ends, and the warning (STALLING, FULL, EMPTY IN …)
-  has a place kept for it, so the bar keeps one width.
+  and the income and spending figures each have a place kept for them, so the bar keeps one width
+  and nothing in it shifts as the figures change.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A

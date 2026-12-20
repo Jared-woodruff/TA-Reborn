@@ -64,7 +64,7 @@ struct Spark<'a> {
 /// A resource: its caption, its store as a gauge with the amount in it, what comes in (green)
 /// and what is spent (red when it is more), a warning when it runs dry or overflows, and the
 /// sparkline when `spark` is. Returns where it stands.
-fn readout(ui: &mut egui::Ui, name: &str, s: &Store, color: Color32, spark: Option<&Spark>, tier: Tier, time: f64) -> Rect {
+fn readout(ui: &mut egui::Ui, name: &str, s: &Store, color: Color32, spark: Option<&Spark>, tier: Tier, time: f64, widths: &mut [f32; 2]) -> Rect {
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label(ta_ui::widgets::caption(name).color(color));
@@ -81,14 +81,14 @@ fn readout(ui: &mut egui::Ui, name: &str, s: &Store, color: Color32, spark: Opti
         metal::slab_text(ui.painter(), rect.center(), amount, true, pal().text_bright, false);
         // What comes in, and what goes out: the one that wins in its colour.
         let short = s.income < s.wanted - 0.05;
-        ui.label(RichText::new(format!("+{:.1}", s.income)).font(strong(12.0)).color(if s.income > 0.05 { pal().good } else { pal().steel }));
+        figure(ui, RichText::new(format!("+{:.1}", s.income)).font(strong(12.0)).color(if s.income > 0.05 { pal().good } else { pal().steel }), &mut widths[0]);
         let spend = match s.state {
             StoreState::Stalling => pal().bad,
             StoreState::Draining(secs) if secs < 20 => pal().bad,
             _ if short => pal().accent_bright,
             _ => pal().steel,
         };
-        ui.label(RichText::new(if s.wanted > 0.05 { format!("-{:.1}", s.wanted) } else { "0.0".to_string() }).font(strong(12.0)).color(spend));
+        figure(ui, RichText::new(if s.wanted > 0.05 { format!("-{:.1}", s.wanted) } else { "0.0".to_string() }).font(strong(12.0)).color(spend), &mut widths[1]);
         // Its warning, in a place kept for it whether or not there is one: the bar stays one width
         // as a store stalls and recovers (metal makers switching on and off as the energy comes
         // and goes stalled it many times a second, and the bar jumped back and forth with it).
@@ -113,6 +113,20 @@ fn readout(ui: &mut egui::Ui, name: &str, s: &Store, color: Color32, spark: Opti
         }
     });
     row.response.rect
+}
+
+/// A store's income or spending, right-aligned in a place of its own (`width`): as wide as a
+/// figure of hundreds to begin with, and as wide as the widest it has shown since (a place that
+/// only grows). Drawn as wide as each figure, the readouts shifted along with every change of a
+/// digit: metal makers switched on and off by the energy as it came and went flipped the spending
+/// between "0.0" and "-12.5" many times a second, and all to the right of it jittered.
+fn figure(ui: &mut egui::Ui, text: RichText, width: &mut f32) {
+    let least = ta_ui::widgets::galley(ui, RichText::new("-888.8").font(strong(12.0))).size().x;
+    let galley = ta_ui::widgets::galley(ui, text);
+    *width = width.max(least).max(galley.size().x);
+    let (rect, _) = ui.allocate_exact_size(EVec2::new(*width, galley.size().y), egui::Sense::hover());
+    let color = galley.job.sections.first().map_or(pal().text, |s| s.format.color);
+    ui.painter().galley(Pos2::new(rect.right() - galley.size().x, rect.top()), galley, color);
 }
 
 /// How wide a store's warning is at the most (in the player's language): the widest of those
@@ -162,9 +176,9 @@ impl Hud {
         let gap = if tier == Tier::Tight { 12.0 } else { 20.0 };
         let metal_store = self.stalls.hold(0, Store::of(e.metal, e.metal_capacity, e.metal_income, e.metal_expense, e.metal_wanted, rationed), time);
         let energy_store = self.stalls.hold(1, Store::of(e.energy, e.energy_capacity, e.energy_income, e.energy_expense, e.energy_wanted, rationed), time);
-        let metal = readout(ui, n("METAL"), &metal_store, pal().metal_bar, spark(0).as_ref(), tier, time);
+        let metal = readout(ui, n("METAL"), &metal_store, pal().metal_bar, spark(0).as_ref(), tier, time, &mut self.figure_widths[0]);
         ui.add_space(gap);
-        let energy = readout(ui, n("ENERGY"), &energy_store, pal().energy_bar, spark(2).as_ref(), tier, time);
+        let energy = readout(ui, n("ENERGY"), &energy_store, pal().energy_bar, spark(2).as_ref(), tier, time, &mut self.figure_widths[1]);
         self.economy_rect = Some(metal.union(energy));
         for (rect, name, store) in [(metal, "metal", &metal_store), (energy, "energy", &energy_store)] {
             let resp = ui.interact(rect, egui::Id::new(("economy_readout", name)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -252,17 +266,20 @@ mod tests {
     fn a_readout_keeps_its_width_as_its_store_stalls_and_recovers() {
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
-        let width = |state: StoreState| {
-            let store = Store { amount: 0.0, capacity: 1000.0, income: 12.5, wanted: 30.0, state };
+        // (Its figures' places, kept from frame to frame as the bar keeps them.)
+        let mut widths = [0.0; 2];
+        let mut width = |state: StoreState, income: f32, wanted: f32| {
+            let store = Store { amount: 0.0, capacity: 1000.0, income, wanted, state };
             let mut rect = Rect::NOTHING;
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-                rect = readout(ui, "ENERGY", &store, pal().accent, None, Tier::Wide, 0.0);
+                rect = readout(ui, "ENERGY", &store, pal().accent, None, Tier::Wide, 0.0, &mut widths);
             });
             rect.width()
         };
-        let steady = width(StoreState::Steady);
-        for state in [StoreState::Stalling, StoreState::Full, StoreState::Draining(7)] {
-            assert_eq!(width(state), steady, "{state:?}");
+        let steady = width(StoreState::Steady, 12.5, 0.0);
+        // Stalling and not, its spending flipping between none and some, its income coming and going.
+        for (state, income, wanted) in [(StoreState::Stalling, 1.5, 30.0), (StoreState::Steady, 112.5, 0.0), (StoreState::Full, 0.0, 7.25), (StoreState::Draining(7), 9.0, 130.5)] {
+            assert_eq!(width(state, income, wanted), steady, "{state:?} +{income} -{wanted}");
         }
     }
 }

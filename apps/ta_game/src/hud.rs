@@ -166,6 +166,9 @@ pub struct Hud {
     /// When metal and energy last stalled (the interface's clock, seconds): a stall is shown for
     /// [`STALL_HOLD`] after it ends (see [`StallHold`]).
     stalls: StallHold,
+    /// How wide the top bar's metal and energy income and spending figures are kept (each only
+    /// grows: see `economy::figure`).
+    figure_widths: [[f32; 2]; 2],
     /// Our idle constructors and factories, and since when they have been idle (interface
     /// clock), for their alerts.
     idle_alerts: idle::IdleAlerts,
