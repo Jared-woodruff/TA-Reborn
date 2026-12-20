@@ -43,6 +43,16 @@
   built with the kit's first version play on unchanged. `ta-tools soak --details` shows where a
   computer player's turns spend their time, question by question, and `--starts 2,0` chooses the
   players' start positions.
+- For modders, version 1.2 of the computer players' contract: computer players built with the kit's
+  version 1.2 take their turns together, on the first tick of each half second, and the game thinks
+  them side by side on the computer's cores, so a battle with several of them waits for the longest
+  turn instead of all of them one after another. Late in a battle on Red River with four of them at
+  the fastest speed, the time each frame spends running the battle fell by about a sixth against
+  the same turns thought one after another, and the frames over 12 ms from nearly a third to one in
+  seventeen. Computer players built with an earlier kit play on as before, each on a turn of its own,
+  and `ta-tools soak` says which turns a computer player takes.
+  A project made with an earlier kit moves to 1.2 by taking the new kit's crates (the starter kit's
+  `kit/ta_ai` included: its computer player no longer checks for its own turn).
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's

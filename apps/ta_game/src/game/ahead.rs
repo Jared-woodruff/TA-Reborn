@@ -2,7 +2,7 @@
 //!
 //! A computer player's turn reads the battle as the tick before it left it: the battle at tick
 //! `t` decides whose turn it is (`SkirmishAi::turn`), and the orders given are tick `t + 1`'s. So
-//! once a frame's ticks are done, the turns of the next tick are thought on a thread of their own
+//! once a frame's ticks are done, the turns of the next tick are thought on threads of their own
 //! ([`Computers::think_ahead`]), while the frame draws and the next one gathers the players'
 //! orders, and their orders wait for their tick ([`Computers::think`]).
 //!
@@ -15,10 +15,18 @@
 //! late. (What changes the battle between its ticks outside the players' orders, a staged scene's
 //! events or a demo's, reaches them on their next turn.) `TA_THINK_AHEAD=0` thinks every turn on
 //! its tick, as before, to compare.
+//!
+//! The turns that fall on one tick are thought side by side, each on a thread of its own
+//! ([`orders`]): those of mods' computer players made for contract 1.2 or later, which all think
+//! on the half second's first tick (`ta_ai::Schedule::Together`), with the game's own first
+//! player's. Each reads the battle alone and changes nothing but itself, so they decide as they
+//! would one after another, in any order: the battle waits for the longest turn rather than for
+//! them all. `TA_AI_THREADS=<n>` thinks on that many threads (1: one after another, to compare).
 
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, OnceLock, mpsc};
 
+use rayon::prelude::*;
 use ta_ai::SkirmishAi;
 use ta_ai_host::Computer;
 use ta_sim::{Command, Sim};
@@ -47,13 +55,24 @@ struct Ahead {
 /// taken as it is used.)
 const STACK: usize = 32 << 20;
 
+/// The most threads the computer players think on: a skirmish has at most ten players, rarely
+/// all computers, and each thread's stack takes address space.
+const MOST_THREADS: usize = 8;
+
+/// How many threads the computer players think on: `TA_AI_THREADS`, else the computer's cores
+/// but one (for the frame drawing as they think ahead), at least one and at most [`MOST_THREADS`].
+fn threads() -> usize {
+    let asked = std::env::var("TA_AI_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0);
+    asked.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1)).clamp(1, MOST_THREADS))
+}
+
 /// The threads the computer players think on (none when the system gives none: they think on
-/// their ticks).
+/// their ticks, one after another).
 fn pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
-        let built = rayon::ThreadPoolBuilder::new().num_threads(1).stack_size(STACK).thread_name(|_| "computer players".into()).build();
-        built.map_err(|e| log::warn!("no thread for the computer players to think ahead on ({e}): they think on their ticks")).ok()
+        let built = rayon::ThreadPoolBuilder::new().num_threads(threads()).stack_size(STACK).thread_name(|_| "computer players".into()).build();
+        built.map_err(|e| log::warn!("no thread for the computer players to think on ({e}): they think on their ticks, one after another")).ok()
     })
     .as_ref()
 }
@@ -90,15 +109,16 @@ impl Computers {
     }
 
     /// The computer players' orders for the tick after the battle as `sim` has it: those thought
-    /// ahead from it, the others' thought now. Every computer player is asked once a tick, its
-    /// turn or not, as the game's own computer players always have been.
+    /// ahead from it, the others' thought now (side by side, when several have their turn). Every
+    /// computer player is asked once a tick, its turn or not, as the game's own computer players
+    /// always have been.
     pub(crate) fn think(&mut self, sim: &Sim) -> Vec<Command> {
         self.wait();
         let thought = take_thought(&mut self.thought, sim);
-        merged(&mut self.here, thought, sim, Computer::player, Computer::think)
+        merged(orders(&mut self.here, thought, sim, pool(), Computer::player, Computer::due, Computer::think))
     }
 
-    /// The turns of the tick after `sim`'s thought ahead on a thread of their own, from the battle
+    /// The turns of the tick after `sim`'s thought ahead on threads of their own, from the battle
     /// as it stands, when one falls on it (none thought or thinking yet).
     pub(crate) fn think_ahead(&mut self, sim: &Arc<Sim>) {
         if self.ahead.is_some() || self.thought.is_some() || !self.here.iter().any(|c| c.due(sim)) {
@@ -111,7 +131,7 @@ impl Computers {
         let sim = Arc::clone(sim);
         pool.spawn(move || {
             let thought = std::panic::catch_unwind(AssertUnwindSafe(move || {
-                let orders = here.iter_mut().map(|c| (c.player(), c.think(&sim))).collect();
+                let orders = orders(&mut here, Vec::new(), &sim, Some(pool), Computer::player, Computer::due, Computer::think);
                 // (Let go before they are handed back: the battle is the game's alone again
                 // once they are, to change.)
                 drop(sim);
@@ -161,10 +181,11 @@ pub(crate) struct AiCopy {
 
 impl AiCopy {
     /// The copies' orders for the tick after the battle as `sim` has it, as
-    /// [`Computers::think`] gives theirs.
+    /// [`Computers::think`] gives theirs (one after another: the game's own take turns of their
+    /// own).
     pub(crate) fn think(&mut self, sim: &Sim) -> Vec<Command> {
         let thought = take_thought(&mut self.thought, sim);
-        merged(&mut self.ais, thought, sim, |ai| ai.player, SkirmishAi::think)
+        merged(orders(&mut self.ais, thought, sim, None, |ai| ai.player, |_, _| false, SkirmishAi::think))
     }
 }
 
@@ -181,16 +202,41 @@ fn take_thought(thought: &mut Option<(u64, Orders)>, sim: &Sim) -> Orders {
     }
 }
 
-/// Every computer player's orders, in their order: those thought ahead, the others' thought now.
-fn merged<C>(computers: &mut [C], mut thought: Orders, sim: &Sim, player: impl Fn(&C) -> u8, mut think: impl FnMut(&mut C, &Sim) -> Vec<Command>) -> Vec<Command> {
-    let mut out = Vec::new();
-    for c in computers {
-        match thought.iter().position(|(p, _)| *p == player(c)) {
-            Some(at) => out.extend(thought.swap_remove(at).1),
-            None => out.extend(think(c, sim)),
-        }
+/// Each computer player's orders from the battle as `sim` has it (its turn or not), in their
+/// order: those thought ahead from it (`thought`) as they were, the others' thought now, side by
+/// side on `pool`'s threads when more than one of those has its turn (`due`). Each reads the
+/// battle alone and changes nothing but itself, so they decide as they would one after another.
+fn orders<C: Send>(
+    computers: &mut [C],
+    mut thought: Orders,
+    sim: &Sim,
+    pool: Option<&rayon::ThreadPool>,
+    player: impl Fn(&C) -> u8,
+    due: impl Fn(&C, &Sim) -> bool,
+    think: impl Fn(&mut C, &Sim) -> Vec<Command> + Sync,
+) -> Orders {
+    let mut out: Vec<(u8, Option<Vec<Command>>)> = computers
+        .iter()
+        .map(|c| {
+            let p = player(c);
+            (p, thought.iter().position(|(q, _)| *q == p).map(|at| thought.swap_remove(at).1))
+        })
+        .collect();
+    let now: Vec<(usize, &mut C)> = computers.iter_mut().enumerate().filter(|(i, _)| out[*i].1.is_none()).collect();
+    let side_by_side = now.iter().filter(|(_, c)| due(c, sim)).count() > 1;
+    let thought_now: Vec<(usize, Vec<Command>)> = match pool {
+        Some(pool) if side_by_side && pool.current_num_threads() > 1 => pool.install(|| now.into_par_iter().map(|(i, c)| (i, think(c, sim))).collect()),
+        _ => now.into_iter().map(|(i, c)| (i, think(c, sim))).collect(),
+    };
+    for (i, orders) in thought_now {
+        out[i].1 = Some(orders);
     }
-    out
+    out.into_iter().map(|(p, orders)| (p, orders.unwrap_or_default())).collect()
+}
+
+/// Every computer player's orders as one tick's, in their order.
+fn merged(orders: Orders) -> Vec<Command> {
+    orders.into_iter().flat_map(|(_, orders)| orders).collect()
 }
 
 /// Whether turns are thought ahead (`TA_THINK_AHEAD=0`: each on its tick, as before).
@@ -202,7 +248,7 @@ pub(crate) fn on() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ta_ai::Difficulty;
+    use ta_ai::{Difficulty, Schedule};
 
     /// A battle of `players` on an installed map, their Commanders at their starts (none without
     /// an installed game: the tests are skipped).
@@ -291,6 +337,49 @@ mod tests {
             let (thought_ahead, ahead) = play(Arc::new(sim.clone()), computers(&sim), 2700, Some(3));
             assert!(ahead > 100, "frames thought ahead: {ahead}");
             assert_eq!(on_ticks, thought_ahead);
+        });
+    }
+
+    /// Turns that fall on one tick, thought side by side on threads of their own, decide as they
+    /// would one after another: the game's own computer players made to think as mods' made for
+    /// contract 1.2 do, all on the half second's first tick (`Schedule::Together`), four of them
+    /// on Red River for a minute and a half (`TA_TEST_MAP`, `TA_TEST_PLAYERS` and
+    /// `TA_TEST_MINUTES` play another battle), on four threads and on none.
+    #[test]
+    fn turns_thought_side_by_side_decide_as_one_after_another() {
+        with_stack(|| {
+            let map = std::env::var("TA_TEST_MAP").unwrap_or_else(|_| "Red River".into());
+            let players = std::env::var("TA_TEST_PLAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+            let ticks = std::env::var("TA_TEST_MINUTES").ok().and_then(|v| v.parse::<f64>().ok()).map_or(2700, |m| (m * 1800.0) as u64);
+            let Some(sim) = battle(&map, players, 13) else { return };
+            let threads = std::sync::Mutex::new(std::collections::HashSet::new());
+            let play = |pool: Option<&rayon::ThreadPool>| {
+                let mut sim = sim.clone();
+                let mut ais: Vec<SkirmishAi> = (0..players as u8).map(|p| SkirmishAi::new(p, &sim, Difficulty::Hard)).collect();
+                let mut sums = Vec::new();
+                let due = |ai: &SkirmishAi, sim: &Sim| Schedule::Together.turn(ai.player, sim.tick, sim.players.len(), false);
+                while sim.tick < ticks {
+                    let thought = orders(&mut ais, Vec::new(), &sim, pool, |ai| ai.player, due, |ai, sim| {
+                        if due(ai, sim) {
+                            threads.lock().unwrap().insert(std::thread::current().id());
+                        }
+                        ai.think_when(sim, Schedule::Together)
+                    });
+                    sim.step(&merged(thought));
+                    sim.take_events();
+                    if sim.tick.is_multiple_of(30) {
+                        sums.push(sim.checksum());
+                    }
+                }
+                sums
+            };
+            let one_after_another = play(None);
+            threads.lock().unwrap().clear();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(4).stack_size(STACK).build().unwrap();
+            let side_by_side = play(Some(&pool));
+            assert!(threads.lock().unwrap().len() > 1, "thought on {} threads", threads.lock().unwrap().len());
+            assert_eq!(one_after_another.len() as u64, ticks / 30);
+            assert_eq!(one_after_another, side_by_side);
         });
     }
 

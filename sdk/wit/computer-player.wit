@@ -1,4 +1,4 @@
-package ta-reborn:computer-player@1.1.0;
+package ta-reborn:computer-player@1.2.0;
 
 /// The battle as the computer player's side sees it.
 interface battle {
@@ -273,7 +273,11 @@ world player {
     /// leaves the battle to the game's own computer player.
     export init: func(setup: setup) -> result<_, string>;
 
-    /// The computer player's orders on its turn (every half second of the battle), each for its
-    /// own player.
+    /// The computer player's orders on its turn, each for its own player. It is called on its
+    /// turns alone, and thinks each time: every half second of the battle (15 ticks), on the
+    /// half second's first tick (the battle's ticks that are multiples of 15), the same tick as
+    /// every other computer player made for 1.2 or later, whose turns the game thinks side by
+    /// side. (One made for 1.0 or 1.1 has a turn of its own, the players' turns spread over the
+    /// half second as the game's own are.) Its orders are carried out from the next tick on.
     export think: func() -> list<command>;
 }

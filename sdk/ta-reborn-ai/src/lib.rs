@@ -1,8 +1,9 @@
 //! The kit for TA Reborn's computer players made as mods.
 //!
 //! A computer player is a WebAssembly module the game runs in a sandbox, in lockstep on every
-//! computer in the battle: on its turn (every half second of the battle) it reads the battle as
-//! its side sees it and gives its orders. This crate gives it the battle as the game's own
+//! computer in the battle: on its turn (every half second of the battle, on the half second's
+//! first tick, with the battle's other computer players made as mods) it reads the battle as its
+//! side sees it and gives its orders. This crate gives it the battle as the game's own
 //! computer players read it, [`Battle`] (the catalogue of unit and weapon types, the turn's units
 //! and players, and [`Queries`] answered by the game), and takes its [`Command`]s back.
 //!
@@ -85,7 +86,9 @@ pub trait ComputerPlayer: Sized + 'static {
     /// turn. An error leaves the battle to the game's own computer player.
     fn new(player: u8, options: &Options, battle: &Battle) -> Result<Self, String>;
 
-    /// Its orders on its turn, each for its own player.
+    /// Its orders on its turn, each for its own player. The game calls it on its turns alone
+    /// (every half second, on the half second's first tick: contract 1.2), and it thinks each
+    /// time: the battle's other computer players made as mods think on the same tick, side by side.
     fn think(&mut self, battle: &Battle) -> Vec<Command>;
 }
 

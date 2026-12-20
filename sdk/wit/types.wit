@@ -1,4 +1,4 @@
-package ta-reborn:computer-player@1.1.0;
+package ta-reborn:computer-player@1.2.0;
 
 /// The plain types of a battle as a computer player reads it, and of the orders it gives: the
 /// game's own (`ta_ai_api`'s, under the same names and with the same fields, in the same order).
