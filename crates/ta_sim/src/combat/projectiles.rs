@@ -186,6 +186,13 @@ impl Sim {
                 // A launched/dropped torpedo falls into the water before its seeker
                 // can steer it; it cannot fly a guided path through the air.
                 p.vel.y -= self.gravity;
+            } else if w.torpedo && p.age > w.guided_ticks {
+                // (Its run as TA's over, it goes on straight the rest of its way: `guided_ticks`.)
+                let speed = w.speed_after(p.vel.length()).max(Fx::ZERO);
+                let now = p.vel.length();
+                if now > Fx::ZERO {
+                    p.vel = p.vel.scale(speed / now);
+                }
             } else if w.trajectory == Trajectory::Guided || w.torpedo && (w.def.tracks || w.def.guidance) {
                 if w.vlaunch && p.age < w.launch_ticks {
                     // Straight up as it climbs (TA's speed after: down, launched at a negative

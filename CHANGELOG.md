@@ -143,6 +143,9 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Depth charges and torpedoes no longer circle round a submarine they missed. They steer for
+  their target only as long as their run lasted in TA (their `weapontimer`, 3 s for a depth
+  charge), then go on straight to the end of their range.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.
