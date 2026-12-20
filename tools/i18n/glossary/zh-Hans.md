@@ -840,3 +840,11 @@ Skirmish page (2026-12): the starts are dealt by the game unless the player choo
 | DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | 恢复默认 |
 | STANDARD (the rules tag: nothing changed) | 标准 |
 | {n} more set up, for a larger map | 另有 {n} 名已设置，留待更大的地图 |
+
+Mods page (2026-12): the load order is headed by the base game; the mods that are off wait under it.
+
+| English | 简体中文 |
+|---|---|
+| BASE (the plate at the head of the load order, standing for the base game) | 本体 |
+| OFF · {n} (the heading of the installed mods that are off, under the load order) | 已停用 · {n} |
+| No files in common with the other mods on | 与其他已启用的模组没有共同文件 |

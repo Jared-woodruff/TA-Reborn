@@ -837,6 +837,21 @@ pub fn ribbon(ui: &Ui, frame: Rect, text: &str, size: f32) {
 /// rises a little off the backdrop on a longer shadow, its plate and rim warm, and a gleam
 /// crosses its picture once; none of it moves under reduced motion.
 pub fn card(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, picture: impl FnOnce(&Ui, Rect)) -> Response {
+    card_keeping(ui, id, rect, well, card, 0.0, picture)
+}
+
+/// Where a control kept beside a card's words stands ([`card_keeping`]'s `room` wide): the middle
+/// of its words' right end, under its picture `well` tall.
+pub fn card_control(rect: Rect, well: f32, room: f32) -> egui::Pos2 {
+    pos2(rect.right() - 8.0 - room * 0.5, rect.top() + 6.0 + well + 6.0 + CARD_WORDS * 0.5)
+}
+
+/// How tall a card's two lines of words stand.
+const CARD_WORDS: f32 = 32.0;
+
+/// [`card`] keeping `room` points at the right of its words, past its lamps, for a control the
+/// caller puts there (a mod's switch, at [`card_control`]).
+pub fn card_keeping(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, room: f32, picture: impl FnOnce(&Ui, Rect)) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), card.selected, card.spoken));
     widgets::reveal_focus(ui, &response);
@@ -865,14 +880,14 @@ pub fn card(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, picture:
     let marks = card.lamps.len() as f32 * 14.0 + if card.star { 16.0 } else { 0.0 };
     let line = |text: &str, font: egui::FontId, colour: Color32, room: f32| egui::WidgetText::from(RichText::new(text).font(font).color(colour))
         .into_galley(ui, Some(egui::TextWrapMode::Truncate), room.max(1.0), egui::TextStyle::Body);
-    let title = line(card.title, strong(13.5), colour, rect.width() - 20.0 - marks);
-    let detail = line(card.detail, body(11.5), STEEL, rect.width() - 20.0);
+    let title = line(card.title, strong(13.5), colour, rect.width() - 20.0 - marks - room);
+    let detail = line(card.detail, body(11.5), STEEL, rect.width() - 20.0 - room);
     let top = frame.bottom() + 6.0;
     let middle = top + title.size().y * 0.5;
     let below = top + title.size().y + 1.0;
     painter.galley(pos2(rect.left() + 10.0, top), title, colour);
     painter.galley(pos2(rect.left() + 10.0, below), detail, STEEL);
-    let mut x = rect.right() - 13.0;
+    let mut x = rect.right() - 13.0 - room;
     if card.star {
         star(painter, pos2(x, middle), 5.5, AMBER_BRIGHT);
         x -= 16.0;

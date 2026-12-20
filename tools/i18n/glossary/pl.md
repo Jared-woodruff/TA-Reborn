@@ -941,3 +941,11 @@ Skirmish page (2026-12): the starts are dealt by the game unless the player choo
 | DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | DOMYŚLNE |
 | STANDARD (the rules tag: nothing changed) | STANDARDOWE |
 | {n} more set up, for a larger map | Jeszcze {n} – na większą mapę |
+
+Mods page (2026-12): the load order is headed by the base game; the mods that are off wait under it.
+
+| English | Polski |
+|---|---|
+| BASE (the plate at the head of the load order, standing for the base game) | BAZA |
+| OFF · {n} (the heading of the installed mods that are off, under the load order) | WYŁ. · {n} |
+| No files in common with the other mods on | Brak wspólnych plików z innymi włączonymi modami |

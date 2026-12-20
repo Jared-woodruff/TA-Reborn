@@ -71,6 +71,16 @@
     a dialog of their own.
   - **Fit:** the page fits the screen. The players' list scrolls instead of the whole page
     shrinking, and the map list marks maps with too few starts for the players set up.
+- The launcher's Mods page, easier to read at a glance.
+  - **Library:** each installed mod's card has a switch of its own, so a mod goes on or off
+    without opening it, and the pictures of the mods that are on are marked ON.
+  - **Load order:** each mod shows its picture, under a row for the base game (Total Annihilation's
+    and TA Reborn's own files, which every mod goes over). A line under each mod names the mods it
+    shares files with: those whose files it replaces (green, loaded before it) and those replacing
+    its own (amber, loaded after it), with how many files each. Pointing at a mod joins its row to
+    theirs.
+  - **Mods that are off:** the installed mods that are off wait under the load order, each with its
+    switch, to be turned on from there.
 - The computer players read a battle through a window of their own, which shows them only what
   their side sees: the groundwork for computer players that mods bring. They play exactly as
   before: they never looked past the fog of war.
