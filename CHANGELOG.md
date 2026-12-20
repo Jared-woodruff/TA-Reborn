@@ -13,8 +13,8 @@
   Naval, Random), and can keep to the unit limits of the map's AI profile, as TA's own computer
   player did (off by default: it plays stronger without them). It tells its allies what it is
   doing in the chat, in every language the game speaks. It keeps its turns within their limits on
-  the largest maps: eight of it on Supreme Commander's The Great Void, imported, take no turn of
-  more than a third of its allowance. Its source is the example of a whole computer player for
+  the largest maps: in an eight-player battle on Supreme Commander's The Great Void, imported, its
+  heaviest turns take under a third of its allowance. Its source is the example of a whole computer player for
   modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod assets/mods/ta42`.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
@@ -191,10 +191,11 @@
   would not offer, and builds with the kit's settings whatever `RUSTFLAGS` says; `ta-tools soak`
   reports a crash in its second playing, and reads a mod's id in any case. The launcher checks a
   mod again when a module in a folder below its `ai/` changes, and shows a module over 64 MiB as
-  one the game cannot start. The starter kit maps a sea in a sixth of a turn on the largest maps,
-  where it took most of one, and the modding guide tells how sweeps of the whole map stay within a
-  turn: the ground read by rows, and WebAssembly's SIMD, on in the sandbox, sixteen cells at once,
-  as TA42 AI's distance fields are made.
+  one the game cannot start. The starter kit no longer runs out of its turns on the largest maps:
+  four of it in an eight-player battle on Supreme Commander's The Great Void now play it through,
+  where all four stopped within eleven minutes. The modding guide tells how sweeps of the whole map stay within a turn: the
+  ground read by rows, and WebAssembly's SIMD, on in the sandbox, sixteen cells at once, as TA42
+  AI's distance fields are made.
 - The D-gun is heard again as its ball tears along the ground: its blasts sound all the way, where
   it slid in silence after the shot. It goes for every D-gun shot, ordered or fired by hand.
 - The Weasel rides on its wheels: up close, as from the first-person view, they were sunk in the
