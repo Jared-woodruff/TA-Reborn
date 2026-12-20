@@ -143,6 +143,9 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- A selection whose units have different fire or move orders shows them as mixed in the stance
+  column (a neutral icon, MIXED FIRE or MIXED MOVE, and a lamp lit for each order among them), as
+  TA's panel does; it showed only the first unit's.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.

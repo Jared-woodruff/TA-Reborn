@@ -1220,6 +1220,11 @@ impl Hud {
         let power = game.selection_power();
         let (armed, mobile) = (gunner.is_some(), mover.is_some());
         let fire = gunner.map_or(0, |x| x.fire_state);
+        // Every setting the selection's units have, one bit each: more than one, a mixed
+        // selection, shown as TA's panel shows it (no one setting; a lamp lit for each there is).
+        let settings = |f: &dyn Fn(&ta_sim::UnitType) -> bool, of: &dyn Fn(&ta_sim::Unit) -> u8| settings_lit(units.iter().copied().filter(|x| f(game.sim.unit_type(x))).map(of));
+        let fires = settings(&|t| t.weapons.iter().any(|w| w.is_some()), &|x| x.fire_state);
+        let moves = settings(&|t| t.weapons.iter().any(|w| w.is_some()) && t.locomotion != Locomotion::Static, &|x| x.move_state);
         let movement = mover.map_or(0, |x| x.move_state);
         let cloak_on = cloaker.is_some_and(|x| x.cloak_on);
         let counting = u.self_destruct_at.is_some() && u.self_destruct_manual;
@@ -1255,6 +1260,8 @@ impl Hud {
             lit: bool,
             mixed: bool,
             warn: bool,
+            /// Its settings: which are lit (a bit each; more than one, a mixed selection), of how
+            /// many.
             steps: Option<(u8, u8)>,
         }
         let mut states: Vec<Button> = Vec::new();
@@ -1264,8 +1271,9 @@ impl Hud {
                 (Glyph::ReturnFire, n("RETURN FIRE"), n("Return fire: shoots back when shot at")),
                 (Glyph::FireAtWill, n("FIRE AT WILL"), n("Fire at will: shoots whatever comes in range")),
             ][usize::from(fire.min(2))];
+            let (glyph, label, what) = if fires.count_ones() > 1 { (Glyph::Mixed, n("MIXED FIRE"), n("Mixed: the selection's units have different fire orders")) } else { (glyph, label, what) };
             let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next fire order ({key})"), "fire_orders"));
-            states.push(Button { state: State::Fire, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((fire.min(2), 3)) });
+            states.push(Button { state: State::Fire, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((fires, 3)) });
         }
         if armed && mobile {
             let (glyph, label, what) = [
@@ -1273,8 +1281,9 @@ impl Hud {
                 (Glyph::Maneuver, n("MANEUVER"), n("Maneuver: moves to answer fire nearby")),
                 (Glyph::Roam, n("ROAM"), n("Roam: chases the enemy anywhere")),
             ][usize::from(movement.min(2))];
+            let (glyph, label, what) = if moves.count_ones() > 1 { (Glyph::Mixed, n("MIXED MOVE"), n("Mixed: the selection's units have different move orders")) } else { (glyph, label, what) };
             let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next move order ({key})"), "move_orders"));
-            states.push(Button { state: State::Move, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((movement.min(2), 3)) });
+            states.push(Button { state: State::Move, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((moves, 3)) });
         }
         if let Some(tip) = cloak {
             let (glyph, label) = if cloak_on { (Glyph::Cloaked, t("CLOAKED")) } else { (Glyph::Visible, t("VISIBLE")) };
@@ -2250,8 +2259,25 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
     }
 }
 
+/// The settings (of three: fire or move orders) a selection's units are at, a bit each: one bit,
+/// all alike; more, a mixed selection, a lamp lit for each (as TA's panel lights them).
+fn settings_lit(values: impl Iterator<Item = u8>) -> u8 {
+    values.fold(0, |lit, v| lit | 1 << v.min(2))
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// A selection's standing orders: one setting lit when its units agree, each of theirs when
+    /// they don't (TA's mixed panel), the setting past the last taken as the last.
+    #[test]
+    fn a_mixed_selection_lights_each_of_its_settings() {
+        assert_eq!(super::settings_lit([2, 2, 2].into_iter()), 0b100);
+        assert_eq!(super::settings_lit([0, 2, 0].into_iter()), 0b101);
+        assert_eq!(super::settings_lit([0, 1, 2].into_iter()), 0b111);
+        assert_eq!(super::settings_lit([7].into_iter()), 0b100);
+        assert_eq!(super::settings_lit(std::iter::empty()), 0);
+    }
     use super::*;
 
     #[test]
