@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Arc;
 
-fn assets() -> Assets {
+pub(super) fn assets() -> Assets {
     let vfs = Arc::new(ta_vfs::Vfs::new());
     let data = Arc::new(ta_data::GameData::load(&vfs));
     let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
@@ -60,7 +60,7 @@ module = "ai/ta42.wasm"
 }
 
 fn seat(kind: SlotKind, color: u8) -> Slot {
-    Slot { kind, side: 0, color, team: color, persona: Default::default(), bonus: Default::default(), computer: None }
+    Slot { kind, side: 0, color, team: color, persona: Default::default(), bonus: Default::default(), computer: None, start: None }
 }
 
 fn colours(seats: &[Slot]) -> Vec<u8> {
@@ -125,6 +125,7 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     menu.slots[1].kind = SlotKind::AiHard;
     menu.slots[1].persona = ta_ai::Persona::Turtle;
     menu.slots[1].bonus = ta_sim::AiBonus::Plus50;
+    menu.slots[1].start = Some(1);
     menu.keep_skirmish(&assets, "First map");
     assert!(store.data_dir(&first.id).unwrap().join(KEPT_SKIRMISH).is_file());
     assert!(!root.join(KEPT_SKIRMISH).exists(), "skirmish preferences must not be shared across profiles");
@@ -144,6 +145,10 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     assert_eq!(menu.slots[1].kind, SlotKind::AiHard);
     assert_eq!(menu.slots[1].persona, ta_ai::Persona::Turtle);
     assert_eq!(menu.slots[1].bonus, ta_sim::AiBonus::Plus50);
+    assert_eq!((menu.slots[0].start, menu.slots[1].start), (None, Some(1)), "the start chosen on the map kept with it");
+    assert_eq!(menu.starts_map, "First map");
+    let setup = menu.build_setup(&assets, "First map", 2);
+    assert_eq!((setup.players[0].start, setup.players[1].start), (0, 1), "the chosen start played");
     // (A skirmish kept before personas: its computers play Balanced.)
     let path = ta_config::player_data_dir().join(KEPT_SKIRMISH);
     let text = std::fs::read_to_string(&path).unwrap().replace("persona = \"turtle\"", "");
@@ -244,8 +249,7 @@ fn play_against_it_seats_the_computer_player_against_the_player() {
     let mut menu = Menu::new(&assets);
     // (The player, an ally, two enemies: one TA Reborn's hard, one the mod's already, its options chosen.)
     (menu.slots[1].kind, menu.slots[1].team) = (SlotKind::AiEasy, 0);
-    (menu.slots[2].kind, menu.slots[2].team) = (SlotKind::AiHard, 2);
-    (menu.slots[3].kind, menu.slots[3].team) = (SlotKind::ModAi, 3);
+    menu.slots.extend([seat(SlotKind::AiHard, 2), seat(SlotKind::ModAi, 3)]);
     menu.slots[3].computer = Some(crate::setup::ModComputer { options: vec![("zones".into(), "on".into())], ..offered.seat() });
     assert!(!menu.choose_skirmish_computer(&assets, "ta42ai/ghost"), "its module missing: not on offer");
     assert!(!menu.choose_skirmish_computer(&assets, "ta42"), "not named as <mod>/<id>");
@@ -268,10 +272,11 @@ fn play_against_it_seats_the_computer_player_against_the_player() {
     // ally in the second plays against the player.)
     for map in &mut assets.selectable_maps { map.start_positions = 2; }
     let mut menu = Menu::new(&assets);
-    (menu.slots[1].team, menu.slots[2].kind, menu.slots[2].team) = (0, SlotKind::AiHard, 1);
+    menu.slots[1].team = 0;
+    menu.slots.push(seat(SlotKind::AiHard, 1));
     assert!(menu.choose_skirmish_computer(&assets, "ta42ai/ta42"));
     let kinds: Vec<SlotKind> = menu.slots.iter().map(|s| s.kind).collect();
-    assert_eq!(kinds, [SlotKind::Human, SlotKind::ModAi, SlotKind::AiHard, SlotKind::Closed], "within the map's seats");
+    assert_eq!(kinds, [SlotKind::Human, SlotKind::ModAi, SlotKind::AiHard], "within the map's seats");
     assert!(menu.slots[1].team != 0, "against the player");
 }
 
@@ -315,9 +320,52 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
     assert_eq!(menu.scenario_selected, 1, "the scenario that can't be played is chosen, its page shows why");
 }
 
+/// 1 V 1 clicked with four seats on a map with four starts takes the two computers it leaves out
+/// away, and the page goes on with the two seats left (it showed the four it had counted before
+/// the click, and crashed on the first of those gone).
+#[test]
+fn a_smaller_match_up_takes_seats_away_as_the_page_shows_them() {
+    let mut assets = assets();
+    for map in assets.maps.iter_mut().chain(assets.selectable_maps.iter_mut()) {
+        map.start_positions = 4;
+    }
+    let mut menu = Menu::new(&assets);
+    menu.page = Page::Skirmish;
+    menu.slots = vec![seat(SlotKind::Human, 0), seat(SlotKind::AiNormal, 1), seat(SlotKind::AiNormal, 2), seat(SlotKind::AiNormal, 3)];
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    ctx.enable_accesskit();
+    let mut time = 0.0;
+    let mut frame = |menu: &mut Menu, events: Vec<egui::Event>| {
+        time += 1.0 / 30.0;
+        let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            menu.skirmish(ui, &assets);
+        });
+        let update = out.platform_output.accesskit_update.take();
+        out.drop_without_applying_deltas();
+        update
+    };
+    let mut tree = None;
+    for _ in 0..45 {
+        tree = frame(&mut menu, Vec::new()).or(tree);
+    }
+    let tree = tree.expect("the page's accessibility tree");
+    let one = tree.nodes.iter().filter(|(_, node)| node.label() == Some("1 V 1")).map(|(id, _)| *id).collect::<Vec<_>>();
+    assert_eq!(one.len(), 1, "the match-ups offered for four starts");
+    let click = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: one[0], data: None };
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click)]);
+    for _ in 0..3 {
+        frame(&mut menu, Vec::new());
+    }
+    assert_eq!(menu.slots.iter().map(|s| s.kind).collect::<Vec<_>>(), [SlotKind::Human, SlotKind::AiNormal], "the player and the first computer kept");
+    assert_ne!(menu.slots[0].team, menu.slots[1].team, "one against one");
+}
+
 /// A computer's seat says who plays it ("Computer") and, on a line under it, its difficulty, the
 /// three side by side, and its persona, its bonus on the next: a click on HARD makes it Hard and
-/// keeps its persona, a click on +50% gives it that bonus, and the battle set up carries them all.
+/// keeps its persona, +50% chosen in its bonus's drop-down gives it that bonus, and the battle set
+/// up carries them all.
 #[test]
 fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
     let assets = assets();
@@ -343,17 +391,25 @@ fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
         tree = frame(&mut menu, Vec::new()).or(tree);
     }
     let tree = tree.expect("the page's accessibility tree");
-    let named = |name: &str| tree.nodes.iter().filter(|(_, node)| node.label() == Some(name) || node.value() == Some(name)).map(|(id, _)| *id).collect::<Vec<_>>();
-    assert_eq!(named("HARD").len(), 1, "one computer seat, one row of difficulties");
-    assert!(!named("Turtle").is_empty(), "its persona shown beside them");
-    assert!(named("Computer — Normal").is_empty(), "who plays a seat and how well are no longer one choice");
-    assert_eq!(named("+50%").len(), 1, "one computer seat, one row of bonuses");
-    assert!(!named("BONUS").is_empty(), "the row says what it chooses");
+    let named = |tree: &egui::accesskit::TreeUpdate, name: &str| tree.nodes.iter().filter(|(_, node)| node.label() == Some(name) || node.value() == Some(name)).map(|(id, _)| *id).collect::<Vec<_>>();
+    assert_eq!(named(&tree, "HARD").len(), 1, "one computer seat, one row of difficulties");
+    assert!(!named(&tree, "Turtle").is_empty(), "its persona shown beside them");
+    assert!(named(&tree, "Computer — Normal").is_empty(), "who plays a seat and how well are no longer one choice");
+    assert_eq!(named(&tree, "No bonus").len(), 1, "one computer seat, one choice of bonus");
     let click = |node| egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: node, data: None };
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named("HARD")[0]))]);
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "HARD")[0]))]);
     frame(&mut menu, Vec::new());
     assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Off));
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named("+50%")[0]))]);
+    // (The bonus's drop-down opened, +50% chosen in it.)
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "No bonus")[0]))]);
+    let mut open = None;
+    for _ in 0..3 {
+        open = frame(&mut menu, Vec::new()).or(open);
+    }
+    let open = open.expect("the page's accessibility tree, the drop-down open");
+    let fifty = named(&open, "Bonus +50%");
+    assert_eq!(fifty.len(), 1, "the bonuses offered in the drop-down");
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(fifty[0]))]);
     frame(&mut menu, Vec::new());
     assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
     let setup = menu.build_setup(&assets, "First map", 2);

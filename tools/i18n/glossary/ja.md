@@ -823,3 +823,17 @@ the folder is aiフォルダー.
 | Computer players of its own: {names} | 独自のコンピューター：{names} |
 | PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | 対戦する / 対戦する… / {name}と対戦 |
 | FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | 合図に従う / チャットで話す |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Japanese |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | 再割り当て |
+| Let the game deal every start again | すべての開始位置をゲームが割り当て直します |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | 開始位置を選択 |
+| RANDOM STARTS | 開始位置ランダム |
+| A free start (a start no player has) | 空いている開始位置 |
+| {n} V {n} (a match-up chip: players against players) | {n}対{n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | 既定値に戻す |
+| STANDARD (the rules tag: nothing changed) | 標準 |
+| {n} more set up, for a larger map | さらに{n}人設定済み（より大きなマップ用） |

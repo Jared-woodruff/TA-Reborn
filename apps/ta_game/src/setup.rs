@@ -1007,6 +1007,47 @@ pub fn assign_starts(players: &mut [SlotSetup], available: usize, seed: u64, ran
     }
 }
 
+/// The starts the player chose (`pins`, a player's own by its place in `players`: the skirmish
+/// page's, a click on the map) put over those [`assign_starts`] dealt: each chosen start taken by
+/// its player (the first to choose it, where two did; none past the map's `available`), and a
+/// player who did not choose keeps the start dealt to it where nobody chose that one, else takes
+/// the free start nearest to it (by the map's `spots`, where they are known; else the first
+/// free). Everyone ends with a start of their own.
+pub fn pin_starts(players: &mut [SlotSetup], pins: &[Option<usize>], available: usize, spots: &[(f32, f32)]) {
+    let total = available.max(players.len());
+    let mut taken = vec![false; total];
+    let mut pinned = vec![false; players.len()];
+    for (i, pin) in pins.iter().enumerate().take(players.len()) {
+        if let Some(start) = pin.filter(|&s| s < total && !taken[s]) {
+            players[i].start = start;
+            taken[start] = true;
+            pinned[i] = true;
+        }
+    }
+    // (Those whose dealt start is free keep it, before any who must move takes one.)
+    let mut moving = Vec::new();
+    for i in (0..players.len()).filter(|&i| !pinned[i]) {
+        let start = players[i].start;
+        if start < total && !taken[start] {
+            taken[start] = true;
+        } else {
+            moving.push(i);
+        }
+    }
+    let distance = |a: usize, b: usize| match (spots.get(a), spots.get(b)) {
+        (Some(&(ax, az)), Some(&(bx, bz))) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz),
+        _ => 0.0,
+    };
+    for i in moving {
+        let from = players[i].start;
+        let nearest = (0..total).filter(|&s| !taken[s]).min_by(|&a, &b| distance(from, a).total_cmp(&distance(from, b)).then(a.cmp(&b)));
+        if let Some(start) = nearest {
+            players[i].start = start;
+            taken[start] = true;
+        }
+    }
+}
+
 /// The spots' indices round their middle, one way round from one place: with integer
 /// arithmetic only, so every machine of a multiplayer game deals the same.
 fn angular_order(spots: &[(f32, f32)]) -> Vec<usize> {
@@ -1328,6 +1369,47 @@ mod tests {
         let mut ffa = players(4);
         assign_starts(&mut ffa, 4, 1, false, &corners);
         assert_eq!(ffa.iter().map(|p| p.start).collect::<Vec<_>>(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn chosen_starts_are_kept_and_the_others_move_to_the_nearest_free_one() {
+        // Four corners, two teams sitting in turn: dealt 0 and 1 to team 0's, 2 and 3 to team 1's.
+        let corners = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)];
+        let dealt = || {
+            let mut ps = players(4);
+            for (i, p) in ps.iter_mut().enumerate() {
+                p.team = (i % 2) as u8;
+            }
+            assign_starts(&mut ps, 4, 0, false, &corners);
+            ps
+        };
+        let starts = |ps: &[SlotSetup]| ps.iter().map(|p| p.start).collect::<Vec<_>>();
+        let before = starts(&dealt());
+        // Nothing chosen: as dealt.
+        let mut ps = dealt();
+        pin_starts(&mut ps, &[None; 4], 4, &corners);
+        assert_eq!(starts(&ps), before);
+        // The player chose the start player 3 was dealt: they swap places, nobody else moves.
+        let mut ps = dealt();
+        let theirs = before[3];
+        pin_starts(&mut ps, &[Some(theirs), None, None, None], 4, &corners);
+        assert_eq!(ps[0].start, theirs, "the start chosen");
+        assert_eq!(ps[3].start, before[0], "the one moved takes the start left free");
+        assert_eq!((ps[1].start, ps[2].start), (before[1], before[2]), "the others keep theirs");
+        // Two chose one start: the first to choose has it; a choice past the map's starts is none.
+        let mut ps = dealt();
+        pin_starts(&mut ps, &[Some(2), Some(2), Some(9), None], 4, &corners);
+        assert_eq!(ps[0].start, 2);
+        let mut all = starts(&ps);
+        all.sort_unstable();
+        assert_eq!(all, [0, 1, 2, 3], "every player a start of their own");
+        // On a map with more starts than players, the one moved goes to the nearest free start.
+        let line = [(0.0, 0.0), (100.0, 0.0), (150.0, 0.0), (900.0, 0.0)];
+        let mut two = players(2);
+        assign_starts(&mut two, 4, 0, false, &line);
+        assert_eq!(starts(&two), [0, 1]);
+        pin_starts(&mut two, &[Some(1), None], 4, &line);
+        assert_eq!(starts(&two), [1, 2], "player 2, put out of the second start, goes to the free one nearest it: the third, not the first or the last");
     }
 
     #[test]

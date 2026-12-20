@@ -967,3 +967,17 @@ neighbours.
 | A seat starts with this choice (an option's default) | Les places sont d'abord réglées sur ce choix (as the mod check's "les places sont d'abord réglées sur son premier choix") |
 | TA Reborn's own computer player plays its seats instead | le joueur ordinateur de TA Reborn joue à sa place |
 | the battle's chat | la discussion de la bataille |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | French |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | REDISTRIBUER |
+| Let the game deal every start again | Laisser le jeu redistribuer toutes les positions de départ |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | CHOISIR LES DÉPARTS |
+| RANDOM STARTS | DÉPARTS ALÉATOIRES |
+| A free start (a start no player has) | Une position de départ libre |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | PAR DÉFAUT |
+| STANDARD (the rules tag: nothing changed) | STANDARD |
+| {n} more set up, for a larger map | {n} en réserve, pour une carte plus grande |

@@ -925,3 +925,17 @@ apostrophes, as the validator's other strings.
 | things of its own (said in the battle's chat) | battute tutte sue (battuta, as a line of its own) |
 | A seat starts with this choice (the option's lit choice) | I posti partono con questa scelta |
 | opponents and allies of their own (what such mods bring) | avversari e alleati propri |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Italiano |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | RIASSEGNA |
+| Let the game deal every start again | Fai riassegnare dal gioco tutte le posizioni di partenza |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | SCEGLI PARTENZE |
+| RANDOM STARTS | PARTENZE CASUALI |
+| A free start (a start no player has) | Una posizione di partenza libera |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | PREDEFINITE |
+| STANDARD (the rules tag: nothing changed) | STANDARD |
+| {n} more set up, for a larger map | {n} in riserva, per una mappa più grande |

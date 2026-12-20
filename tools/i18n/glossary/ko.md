@@ -924,3 +924,17 @@ keys stay as written, the folder is ai 폴더.
 | Computer players of its own: {names} | 자체 컴퓨터 플레이어: {names} |
 | PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | 대결하기 / 대결하기… / {name} 상대로 대결 |
 | FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | 내 신호를 따름 / 채팅에서 말함 |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Korean |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | 다시 배정 |
+| Let the game deal every start again | 모든 시작 위치를 게임이 다시 배정합니다 |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | 시작 위치 선택 |
+| RANDOM STARTS | 무작위 시작 위치 |
+| A free start (a start no player has) | 빈 시작 위치 |
+| {n} V {n} (a match-up chip: players against players) | {n}대{n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | 기본값 |
+| STANDARD (the rules tag: nothing changed) | 표준 |
+| {n} more set up, for a larger map | {n}명 더 설정됨 (더 큰 맵용) |

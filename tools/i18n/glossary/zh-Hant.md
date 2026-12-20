@@ -808,3 +808,17 @@ Chinese; the folder is ai 資料夾.
 | COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod | 電腦玩家 · {n} (as HIDDEN · {n} 已隱藏 · {n}) / 返回全部模組 (as ALL MODS 全部模組) |
 | bring computer players (a mod) / opponents and allies of their own | 帶來電腦玩家 / 自有的對手與盟友 |
 | reach (your files, the internet: a sandbox) | 存取（你的檔案或網際網路） |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | 繁體中文 |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | 重新分配 |
+| Let the game deal every start again | 讓遊戲重新分配所有起始位置 |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | 選擇起始位置 |
+| RANDOM STARTS | 隨機起始位置 |
+| A free start (a start no player has) | 未佔用的起始位置 |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | 還原預設 |
+| STANDARD (the rules tag: nothing changed) | 標準 |
+| {n} more set up, for a larger map | 另有 {n} 名已設定，留待更大的地圖 |

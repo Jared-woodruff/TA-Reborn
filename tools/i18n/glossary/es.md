@@ -947,3 +947,17 @@ wit-component, wasm32-unknown-unknown, relaxed SIMD, WASI, export_computer_playe
 | A seat starts with this choice (el valor por defecto de una opción) | Cada puesto empieza con esta alternativa (como «los puestos empiezan con la primera») |
 | TA Reborn's own computer player plays its seats instead | el jugador IA de TA Reborn ocupa sus puestos en su lugar |
 | the battle's chat | el chat de la batalla |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Español |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | REDISTRIBUIR |
+| Let the game deal every start again | Dejar que el juego redistribuya todas las posiciones iniciales |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | ELEGIR INICIOS |
+| RANDOM STARTS | INICIOS AL AZAR |
+| A free start (a start no player has) | Una posición inicial libre |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | POR DEFECTO |
+| STANDARD (the rules tag: nothing changed) | ESTÁNDAR |
+| {n} more set up, for a larger map | {n} en reserva, para un mapa más grande |

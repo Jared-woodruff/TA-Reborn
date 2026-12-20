@@ -881,3 +881,17 @@ Its options are параметри, an option's choices варіанти (gen. �
 | written as one table, [{key}], where a list is wanted, [[{key}]] | записано однією таблицею, [{key}], а потрібен список таблиць, [[{key}]] |
 | PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | ЗІГРАТИ ПРОТИ НЬОГО / ЗІГРАТИ ПРОТИ… / ЗІГРАТИ ПРОТИ {name} |
 | FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | ДІЄ ЗА ВАШИМИ СИГНАЛАМИ / ГОВОРИТЬ У ЧАТІ |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Ukrainian |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | РОЗДАТИ ЗНОВУ |
+| Let the game deal every start again | Нехай гра знову роздасть усі стартові позиції |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | ВИБРАТИ СТАРТИ |
+| RANDOM STARTS | ВИПАДКОВІ СТАРТИ |
+| A free start (a start no player has) | Вільна стартова позиція |
+| {n} V {n} (a match-up chip: players against players) | {n} НА {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | ТИПОВІ |
+| STANDARD (the rules tag: nothing changed) | СТАНДАРТНІ |
+| {n} more set up, for a larger map | Ще {n} — для більшої карти |

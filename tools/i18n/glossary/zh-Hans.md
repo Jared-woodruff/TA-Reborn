@@ -826,3 +826,17 @@ names, file names and keys stay as written, spaced from the Chinese; the folder 
 | COMPUTER PLAYERS · {n} (the library's filter chip) / Back to every mod | 电脑玩家 · {n} (as HIDDEN · {n} 已隐藏 · {n}) / 返回全部模组 (as ALL MODS 全部模组) |
 | bring computer players (a mod) / opponents and allies of their own | 带来电脑玩家 / 自有的对手和盟友 |
 | reach (your files, the internet: a sandbox) | 访问（你的文件或互联网） |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | 简体中文 |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | 重新分配 |
+| Let the game deal every start again | 让游戏重新分配所有出生点 |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | 选择出生点 |
+| RANDOM STARTS | 随机出生点 |
+| A free start (a start no player has) | 未占用的出生点 |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | 恢复默认 |
+| STANDARD (the rules tag: nothing changed) | 标准 |
+| {n} more set up, for a larger map | 另有 {n} 名已设置，留待更大的地图 |

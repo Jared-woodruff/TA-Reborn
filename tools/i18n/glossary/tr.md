@@ -850,3 +850,17 @@ kimlik ("{choice} kimlikli"). Build it = Onu … derle; import / export = içe a
 | written as one table, [{key}], where a list is wanted, [[{key}]] | bir liste ([[{key}]]) beklenirken tek bir tablo ([{key}]) olarak yazılmış |
 | PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | ONA KARŞI OYNA / KARŞI OYNA… / KARŞI OYNA: {name} |
 | FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | İŞARETLERİNİ İZLER / SOHBETTE KONUŞUR |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Türkçe |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | YENİDEN DAĞIT |
+| Let the game deal every start again | Oyun tüm başlangıç noktalarını yeniden dağıtsın |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | BAŞLANGIÇLARI SEÇ |
+| RANDOM STARTS | RASTGELE BAŞLANGIÇ |
+| A free start (a start no player has) | Boş bir başlangıç noktası |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | VARSAYILANLAR |
+| STANDARD (the rules tag: nothing changed) | STANDART |
+| {n} more set up, for a larger map | Daha büyük bir harita için {n} oyuncu daha ayarlandı |

@@ -7,12 +7,12 @@ use ta_ui::scroll::{self, Behind};
 use ta_ui::sound::{self, UiSound};
 use ta_ui::widgets::{self as w, ActionButton};
 
-use crate::palette::team_color;
 use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
 use crate::theme::*;
 
 mod record_prompt;
 mod scenarios;
+mod skirmish;
 
 #[cfg(test)]
 mod tests;
@@ -134,6 +134,9 @@ struct Slot {
     /// The mod's computer player playing it (a seat of the kind `ModAi`): which, and the choices
     /// made for its options (its bonus is the seat's).
     computer: Option<crate::setup::ModComputer>,
+    /// The start the player chose for it on the skirmish's map (its index among the map's
+    /// starts); none: dealt as the others are ([`crate::setup::pin_starts`]).
+    start: Option<usize>,
 }
 
 impl Slot {
@@ -206,6 +209,9 @@ struct KeptSlot {
     computer: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     options: Vec<(String, String)>,
+    /// The start chosen for it on the map (none: dealt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<usize>,
 }
 
 // (One action a frame at most: the size difference between its variants costs nothing.)
@@ -485,6 +491,10 @@ pub struct Menu {
     /// The maps the list shows: words, origins, order.
     map_choice: crate::map_list::Choice,
     slots: Vec<Slot>,
+    /// The map the seats' chosen starts are on (chosen on another, they are dealt again).
+    starts_map: String,
+    /// The skirmish's rules are open in their dialog.
+    rules_open: bool,
     seed: u64,
     pub rules: ta_sim::GameRules,
     /// The newest saved game, for "Continue": its file, when it was written, and its title
@@ -742,11 +752,11 @@ impl Menu {
             selected_map: default_map,
             map_choice: Default::default(),
             slots: vec![
-                Slot { kind: SlotKind::Human, side: 0, color: 0, team: 0, persona: Default::default(), bonus: Default::default(), computer: None },
-                Slot { kind: SlotKind::AiNormal, side: 1, color: 1, team: 1, persona: Default::default(), bonus: Default::default(), computer: None },
-                Slot { kind: SlotKind::Closed, side: 0, color: 2, team: 2, persona: Default::default(), bonus: Default::default(), computer: None },
-                Slot { kind: SlotKind::Closed, side: 1, color: 3, team: 3, persona: Default::default(), bonus: Default::default(), computer: None },
+                Slot { kind: SlotKind::Human, side: 0, color: 0, team: 0, persona: Default::default(), bonus: Default::default(), computer: None, start: None },
+                Slot { kind: SlotKind::AiNormal, side: 1, color: 1, team: 1, persona: Default::default(), bonus: Default::default(), computer: None, start: None },
             ],
+            starts_map: String::new(),
+            rules_open: false,
             // A new series of games every session (the computer players draw from it).
             seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64),
             rules: Default::default(),
@@ -1168,7 +1178,7 @@ impl Menu {
         let playing = |s: &&Slot| s.kind != SlotKind::Closed;
         let color = (0..10u8).find(|c| !self.slots.iter().filter(playing).any(|s| s.color == *c)).unwrap_or(0);
         let team = (0..10u8).find(|t| !self.slots.iter().filter(playing).any(|s| s.team == *t)).unwrap_or(0);
-        let opened = |at: usize| Slot { kind: SlotKind::ModAi, side: at % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: Some(seat(None)) };
+        let opened = |at: usize| Slot { kind: SlotKind::ModAi, side: at % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: Some(seat(None)), start: None };
         match self.slots.iter().take(room).position(|s| s.kind == SlotKind::Closed) {
             Some(at) => self.slots[at] = opened(at),
             None if self.slots.len() < room => self.slots.push(opened(self.slots.len())),
@@ -1739,340 +1749,6 @@ impl Menu {
         }
     }
 
-    fn skirmish(&mut self, ui: &mut egui::Ui, assets: &Assets) -> MenuAction {
-        let mut action = MenuAction::None;
-        self.selected_map = self.selected_map.min(assets.selectable_maps.len().saturating_sub(1));
-        let ctx = ui.ctx().clone();
-        let max_players = self.seats_room(assets);
-        // The seats in view (as many as the map has starts, two at least) each a colour of
-        // their own: a seat back in view on a map with more starts, or a skirmish kept from
-        // before, may share one.
-        let seats_shown = self.slots.len().min(max_players.max(2));
-        settle_colours(&mut self.slots[..seats_shown], None);
-        let page = Panel::new("SKIRMISH").subtitle("CHOOSE A BATTLEFIELD AND YOUR OPPONENTS").width(1100.0).exit(Exit::Back);
-        // The players' column's foot (START BATTLE's) as it was laid out last, below the columns'
-        // top: the map list reaches down level with it. (Measured from the columns' top, not the
-        // screen's: the page stands in the middle of the screen by its height, which the list's
-        // makes, so a foot on the screen moved with every height the page took, and the page
-        // took four layouts to settle.)
-        let foot_id = egui::Id::new("skirmish_column_foot");
-        let foot = ctx.data(|d| d.get_temp::<f32>(foot_id));
-        let reveal = std::mem::take(&mut self.reveal);
-        let response = panel::page(&ctx, "skirmish", page, |ui| {
-            let columns_top = ui.cursor().top();
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 24.0;
-                // Map list.
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let maps = &assets.selectable_maps;
-                    let shown = self.map_choice.shown(maps);
-                    let title = if self.map_choice.narrowed() {
-                        tf("MAPS · {shown} OF {n}", &[("shown", &shown.len()), ("n", &maps.len())])
-                    } else {
-                        tf("MAPS · {n}", &[("n", &maps.len())])
-                    };
-                    panel::section(ui, &title);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let search = w::search_field(ui, &mut self.map_choice.words, t("Search maps and planets…"), 300.0 - 6.0 - 32.0, None);
-                        // (A map at random, of those with room for the players.)
-                        let size = vec2(32.0, search.rect.height());
-                        if w::glyph_button(ui, w::Glyph::Shuffle, size, w::Tone::Secondary, maps.len() > 1).on_hover_text(t("A map at random, with room for these players")).clicked() {
-                            self.random_map(assets);
-                        }
-                    });
-                    ui.add_space(4.0);
-                    // Where the maps come from, and their order (the map chosen brought into
-                    // view after a change, where the list shows it).
-                    if self.map_choice.controls(ui, "skirmish_maps", maps, 300.0) {
-                        self.reveal = true;
-                    }
-                    ui.add_space(4.0);
-                    panel::well(ui, |ui| {
-                        // Down to the foot (the well's margin under it), in whole rows; the
-                        // well keeps on to the foot under the last of them.
-                        let room = foot.map_or_else(|| panel::fit_height(&ctx, 330.0, 260.0, 468.0), |foot| (columns_top + foot - 6.0 - ui.cursor().top()).max(260.0));
-                        ui.set_min_height(room);
-                        let height = scroll::whole_rows(room, panel::LIST_ROW + 1.0, 1.0);
-                        let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
-                        scroll::show(ui, area, Behind::Well, |ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            // (As chosen this frame.)
-                            let shown = self.map_choice.shown(maps);
-                            if shown.is_empty() && self.map_choice.narrowed() {
-                                ui.add_space(8.0);
-                                ui.add(egui::Label::new(RichText::new(t("No map matches. Try another word, or clear the search.")).color(STEEL)).wrap());
-                                if ui.add(ActionButton::secondary("CLEAR")).clicked() {
-                                    self.map_choice.clear();
-                                }
-                            }
-                            // (The favourites first under their heading; put in order by origin,
-                            // each origin's name over its maps.)
-                            let (headings, counts) = self.map_choice.headings(maps, &shown);
-                            let mut last = None;
-                            for (at, &i) in shown.iter().enumerate() {
-                                let m = &maps[i];
-                                if let Some(heading) = headings[at].filter(|heading| last != Some(*heading)) {
-                                    last = Some(heading);
-                                    crate::map_list::heading(ui, heading, counts.iter().find(|(h, _)| *h == heading).map_or(0, |(_, n)| *n));
-                                }
-                                let players = RichText::new(format!("{}P", m.start_positions)).font(strong(11.5));
-                                let row = crate::map_list::row(ui, m, i == self.selected_map, players);
-                                if reveal && i == self.selected_map {
-                                    row.scroll_to_me(Some(egui::Align::Center));
-                                }
-                                if row.clicked() {
-                                    self.selected_map = i;
-                                }
-                            }
-                        });
-                    });
-                });
-                // Map details.
-                ui.vertical(|ui| {
-                    ui.set_width(340.0);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    panel::section(ui, "BATTLEFIELD");
-                    let Some(m) = assets.selectable_maps.get(self.selected_map).cloned() else { return };
-                    let (frame, _) = ui.allocate_exact_size(vec2(340.0, 340.0), Sense::hover());
-                    match crate::map_preview::picture(&ctx, assets, &m.name, 330.0) {
-                        Some(picture) => {
-                            let painter = ui.painter();
-                            let placed = crate::map_preview::show(painter, &picture, frame);
-                            // Start positions, in the colour of the player starting there
-                            // (unknown until the battle with random starts).
-                            let random = self.rules.random_starts;
-                            let mut seats: Vec<crate::setup::SlotSetup> = self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed && !random).enumerate()
-                                .map(|(i, s)| crate::setup::SlotSetup { side: String::new(), color: s.color, controller: Controller::Human, start: i, team: s.team, name: String::new() }).collect();
-                            if !seats.is_empty() {
-                                crate::setup::assign_starts(&mut seats, max_players, 0, false, &crate::setup::start_spots(assets, &m.name));
-                            }
-                            for (i, &(_, x, z)) in m.info.schemas.first().map(|sc| sc.start_positions.as_slice()).unwrap_or_default().iter().enumerate().take(m.start_positions) {
-                                let fill = seats.iter().find(|s| s.start == i).map_or(Color32::from_gray(58), |s| team_color(s.color));
-                                crate::map_preview::start_marker(painter, placed.marker_at(x, z, 10.0), fill, &format!("{}", i + 1));
-                            }
-                        }
-                        None => {
-                            ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
-                        }
-                    }
-                    ui.add_space(10.0);
-                    w::fitted_title(ui, &m.title, 26.0, TEXT_BRIGHT);
-                    ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-                    if !m.description.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(&m.description).color(TEXT));
-                    }
-                    ui.add_space(8.0);
-                    let i = &m.info;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                        let whole = |v: f64| format!("{v:.0}");
-                        w::tag(ui, &tf("WIND {low}–{high}", &[("low", &whole(i.min_wind / 100.0)), ("high", &whole(i.max_wind / 100.0))]), STEEL);
-                        w::tag(ui, &tf("TIDAL {n}", &[("n", &whole(i.tidal_strength))]), STEEL);
-                        w::tag(ui, &tf("GRAVITY {n}", &[("n", &whole(i.gravity))]), STEEL);
-                        // (Acid seas eat what goes in them: TA's `waterdoesdamage`.)
-                        if i.water_does_damage && i.water_damage > 0.0 {
-                            w::tag(ui, &tf("ACID SEA · {n} DAMAGE A SECOND", &[("n", &whole(i.water_damage))]), RED);
-                        }
-                    });
-                    // What the mutators make of the battle (set under the players).
-                    let mutators = mutator_tags(&self.rules.mutators);
-                    if !mutators.is_empty() {
-                        ui.add_space(6.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                            for tag in &mutators {
-                                w::tag(ui, tag, AMBER);
-                            }
-                        });
-                    }
-                });
-                // Players and rules.
-                let players = ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    panel::section(ui, "PLAYERS");
-                    let sides = crate::setup::side_choices(&assets.data);
-                    // Each column of drop-downs one width, the widest of what it can show, so the
-                    // rows line up. (Who plays each seat: you, the computer or nobody; a
-                    // computer's difficulty and persona on a line of their own under it, its
-                    // bonus on the next.)
-                    let kinds = [SlotKind::Human, SlotKind::AiNormal, SlotKind::Closed];
-                    // (The computer players the mods in play bring, after TA Reborn's own.)
-                    let offered = crate::mod_ai::on_offer(assets);
-                    let kind_width = w::combo_width(ui, kinds.map(SlotKind::label).into_iter().map(String::from).chain(offered.iter().map(|o| o.name())), 112.0).min(220.0);
-                    let persona_width = persona_width(ui);
-                    let side_width = w::combo_width(ui, sides.iter().map(|s| s.label.clone()), 84.0);
-                    let team_width = w::combo_width(ui, (1..=5u8).map(|n| tf("Team {n}", &[("n", &n)])), 86.0);
-                    // (The colours the seats have, for a click to pass over those taken.)
-                    let colours: Vec<(u8, bool)> = self.slots.iter().take(max_players.max(2)).map(|s| (s.color, s.kind != SlotKind::Closed)).collect();
-                    // (A seat opened from its drop-down this frame: its colour is settled after.)
-                    let mut opened = None;
-                    for (n, slot) in self.slots.iter_mut().enumerate().take(max_players.max(2)) {
-                        ui.horizontal(|ui| {
-                            let open = slot.kind != SlotKind::Closed;
-                            let (badge, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                            let painter = ui.painter();
-                            painter.rect(badge, CornerRadius::same(2), if open { PANEL_HI } else { INSET }, Stroke::new(1.0, if open { team_color(slot.color) } else { LINE }), StrokeKind::Inside);
-                            painter.text(badge.center(), Align2::CENTER_CENTER, format!("{}", n + 1), strong(13.0), if open { TEXT_BRIGHT } else { STEEL_DIM });
-                            egui::ComboBox::from_id_salt(("kind", n)).selected_text(slot.label()).width(kind_width).show_ui(ui, |ui| {
-                                for k in kinds {
-                                    if n == 0 && k == SlotKind::Closed {
-                                        continue;
-                                    }
-                                    // (A computer of any difficulty is "Computer": choosing it
-                                    // again keeps its difficulty.)
-                                    let chosen = slot.kind == k || slot.kind.difficulty().is_some() && k.difficulty().is_some();
-                                    if ui.selectable_label(chosen, k.label()).clicked() && !chosen {
-                                        slot.kind = k;
-                                    }
-                                }
-                                for offered in offered {
-                                    let chosen = slot.played_by(offered);
-                                    if ui.selectable_label(chosen, offered.name()).on_hover_text(offered.hint()).clicked() && !chosen {
-                                        slot.kind = SlotKind::ModAi;
-                                        slot.computer = Some(offered.seat());
-                                    }
-                                }
-                            });
-                            if !open && slot.kind != SlotKind::Closed {
-                                opened = Some(n);
-                            }
-                            if open {
-                                slot.side = slot.side.min(sides.len() - 1);
-                                egui::ComboBox::from_id_salt(("side", n)).selected_text(&sides[slot.side].label).width(side_width).show_ui(ui, |ui| {
-                                    for (i, s) in sides.iter().enumerate() {
-                                        ui.selectable_value(&mut slot.side, i, &s.label);
-                                    }
-                                });
-                                let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
-                                let border = if resp.hovered() { AMBER_BRIGHT } else { Color32::from_black_alpha(180) };
-                                ui.painter().add(Shape::convex_polygon(w::chamfer(r, 6.0), team_color(slot.color), Stroke::new(1.0, border)));
-                                if resp.on_hover_text(ta_ui::i18n::t("Click to change colour")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    slot.color = crate::palette::next_free_colour(slot.color, |c| colours.iter().enumerate().any(|(i, &(other, open))| i != n && open && other == c));
-                                }
-                                egui::ComboBox::from_id_salt(("team", n)).selected_text(tf("Team {n}", &[("n", &(slot.team + 1))])).width(team_width).show_ui(ui, |ui| {
-                                    // (As many teams as there can be players: everyone on their own.)
-                                    for team in 0..10u8 {
-                                        ui.selectable_value(&mut slot.team, team, tf("Team {n}", &[("n", &(team + 1))]));
-                                    }
-                                });
-                            }
-                        });
-                        // A computer player's difficulty and persona, under the drop-down saying
-                        // who plays the seat; its bonus under them.
-                        if let Some(mut difficulty) = slot.kind.difficulty() {
-                            let indent = 26.0 + ui.spacing().item_spacing.x;
-                            ui.horizontal(|ui| {
-                                ui.add_space(indent);
-                                if ai_choice(ui, ("skirmish_persona", n), &mut difficulty, &mut slot.persona, persona_width) {
-                                    slot.kind = SlotKind::computer(difficulty);
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.add_space(indent);
-                                bonus_choice(ui, &mut slot.bonus);
-                            });
-                            ui.add_space(4.0);
-                        }
-                        // A mod's computer player's options, where TA Reborn's has its difficulty
-                        // and persona; its bonus under them.
-                        if slot.kind == SlotKind::ModAi {
-                            let indent = 26.0 + ui.spacing().item_spacing.x;
-                            let own = offered.iter().find(|o| slot.played_by(o));
-                            if let (Some(own), Some(computer)) = (own, slot.computer.as_mut()) {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(indent);
-                                    crate::mod_ai::options_choice(ui, ("skirmish_mod_ai", n), &own.player, &mut computer.options);
-                                });
-                            }
-                            ui.horizontal(|ui| {
-                                ui.add_space(indent);
-                                bonus_choice(ui, &mut slot.bonus);
-                            });
-                            ui.add_space(4.0);
-                        }
-                    }
-                    if opened.is_some() {
-                        let shown = self.slots.len().min(max_players.max(2));
-                        settle_colours(&mut self.slots[..shown], opened);
-                    }
-                    ui.add_space(2.0);
-                    // Another seat, at the foot of the seats it adds to. (A closed seat is opened
-                    // first: it added a seat after the closed ones.)
-                    let closed = self.slots.iter().take(max_players).position(|s| s.kind == SlotKind::Closed);
-                    if (closed.is_some() || self.slots.len() < max_players) && ui.add(ActionButton::secondary("+ ADD PLAYER")).clicked() {
-                        let playing = |s: &&Slot| s.kind != SlotKind::Closed;
-                        let color = (0..10u8).find(|c| !self.slots.iter().filter(playing).any(|s| s.color == *c)).unwrap_or(0);
-                        let team = (0..10u8).find(|t| !self.slots.iter().filter(playing).any(|s| s.team == *t)).unwrap_or(0);
-                        match closed {
-                            Some(seat) => self.slots[seat] = Slot { kind: SlotKind::AiNormal, side: seat % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: None },
-                            None => self.slots.push(Slot { kind: SlotKind::AiNormal, side: self.slots.len() % 2, color, team, persona: Default::default(), bonus: Default::default(), computer: None }),
-                        }
-                    }
-                    ui.add_space(4.0);
-                    // Teams at a click, three equal buttons across (wrapping where a translation
-                    // will not fit them).
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                        let preset = ((ui.available_width() - 12.0) / 3.0).floor();
-                        // Everyone for themselves, or the player against the rest.
-                        let open: Vec<usize> = (0..self.slots.len().min(max_players)).filter(|&i| self.slots[i].kind != SlotKind::Closed).collect();
-                        if ui.add(ActionButton::secondary("FREE FOR ALL").min_width(preset)).on_hover_text(t("Everyone on a team of their own")).clicked() {
-                            for (team, &i) in open.iter().enumerate() {
-                                self.slots[i].team = team as u8;
-                            }
-                        }
-                        let human = open.iter().any(|&i| self.slots[i].kind == SlotKind::Human);
-                        if ui.add_enabled(human, ActionButton::secondary("YOU VS ALL").min_width(preset)).on_hover_text(t("Every computer player on one team against you"))
-                            .on_disabled_hover_text(t("One of the seats must be yours (You)")).clicked() {
-                            for &i in &open {
-                                self.slots[i].team = u8::from(self.slots[i].kind != SlotKind::Human);
-                            }
-                        }
-                        // Allies: seats taken in turn by two teams (with you, a computer ally).
-                        if ui.add_enabled(open.len() >= 3, ActionButton::secondary("TWO TEAMS").min_width(preset)).on_hover_text(t("Seats taken in turn by Team 1 and Team 2; allies start side by side"))
-                            .on_disabled_hover_text(t("Needs three players or more")).clicked() {
-                            for (k, &i) in open.iter().enumerate() {
-                                self.slots[i].team = (k % 2) as u8;
-                            }
-                        }
-                    });
-                    ui.add_space(14.0);
-                    battle_options(ui, "skirmish", &mut self.rules, true, assets.mods.presets(&assets.vfs));
-                    ui.add_space(14.0);
-                    let humans = self.slots.iter().take(max_players).filter(|s| s.kind == SlotKind::Human).count();
-                    let active = self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed).count();
-                    let teams: std::collections::BTreeSet<u8> = self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed).map(|s| s.team).collect();
-                    let ok = !assets.selectable_maps.is_empty() && humans <= 1 && active >= 2 && teams.len() >= 2;
-                    if assets.selectable_maps.is_empty() {
-                        ui.label(RichText::new(t("Activate a map in the launcher before starting a new battle.")).color(RED));
-                    } else if !ok {
-                        let why = t(if teams.len() < 2 && active >= 2 { n("Everyone is on one team: nobody to fight.") } else { n("Need at least two players and at most one human.") });
-                        ui.label(RichText::new(why).color(RED));
-                        ui.add_space(4.0);
-                    }
-                    if panel::hero_button(ui, "START BATTLE", vec2(ui.available_width(), 58.0), ok).clicked() && let Some(m) = assets.selectable_maps.get(self.selected_map) {
-                        self.keep_skirmish(assets, &m.name);
-                        action = MenuAction::Start(self.build_setup(assets, &m.name, max_players));
-                    }
-                });
-                let bottom = players.response.rect.bottom() - columns_top;
-                if foot.is_none_or(|f| (f - bottom).abs() > 0.5) {
-                    ctx.data_mut(|d| d.insert_temp(foot_id, bottom));
-                    ctx.request_discard("the skirmish list follows its page's foot");
-                }
-            });
-        });
-        if response.exit {
-            self.page = Page::Title;
-        }
-        action
-    }
-
     /// A map at random (not the one chosen) with a start for each player set up, or for two.
     fn random_map(&mut self, assets: &Assets) {
         let players = self.slots.iter().filter(|s| s.kind != SlotKind::Closed).count().max(2);
@@ -2119,6 +1795,7 @@ impl Menu {
                         mod_id: computer.map_or_else(String::new, |m| m.mod_id.clone()),
                         computer: computer.map_or_else(String::new, |m| m.id.clone()),
                         options: computer.map_or_else(Vec::new, |m| m.options.clone()),
+                        start: s.start,
                     }
                 })
                 .collect(),
@@ -2148,6 +1825,8 @@ impl Menu {
         if let Some(i) = assets.selectable_maps.iter().position(|m| m.name.eq_ignore_ascii_case(&kept.map)) {
             self.selected_map = i;
         }
+        // (The starts kept were chosen on the map kept.)
+        self.starts_map = kept.map.clone();
         let sides = crate::setup::side_choices(&assets.data);
         let slots: Vec<Slot> = kept
             .slots
@@ -2166,7 +1845,7 @@ impl Menu {
                     log::info!("the skirmish kept from last time had the computer player {:?} of the mod {:?}, not on offer now: TA Reborn's own plays its seat", k.computer, k.mod_id);
                     kind = SlotKind::AiNormal;
                 }
-                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus, computer })
+                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus, computer, start: k.start.filter(|&s| s < 10) })
             })
             .collect();
         // (One of them the player's, at most, and the first.)
@@ -2201,8 +1880,12 @@ impl Menu {
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let sides = crate::setup::side_choices(&assets.data);
         let mut players = Vec::new();
+        let mut pins = Vec::new();
         let mut local = None;
+        // (Starts chosen on another map are no choice on this one.)
+        let chosen_here = self.starts_map.eq_ignore_ascii_case(map);
         for slot in self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed) {
+            pins.push(slot.start.filter(|_| chosen_here));
             let controller = match (slot.kind, &slot.computer) {
                 (SlotKind::Human, _) => {
                     local = Some(players.len() as u8);
@@ -2220,7 +1903,12 @@ impl Menu {
             players.push(SlotSetup { side, color: slot.color, controller, start: players.len(), team: slot.team, name: String::new() });
         }
         let seed = self.seed ^ 0x5EED;
-        crate::setup::assign_starts(&mut players, max_players, seed, self.rules.random_starts, &crate::setup::start_spots(assets, map));
+        let spots = crate::setup::start_spots(assets, map);
+        crate::setup::assign_starts(&mut players, max_players, seed, self.rules.random_starts, &spots);
+        // (The starts the player chose on the map: none with random starts.)
+        if !self.rules.random_starts {
+            crate::setup::pin_starts(&mut players, &pins, max_players, &spots);
+        }
         GameSetup { map: map.to_string(), players, local_player: local, seed, mission: None, rules: self.rules.clone(), conquest: None, scenario: None }
     }
 }

@@ -230,7 +230,7 @@ impl<'a> Panel<'a> {
                             Exit::Close => exit = icon_button(ui, Glyph::Close, true).hover_tip(t("Close")).clicked(),
                             Exit::Back => {
                                 exit = back_button(ui, "BACK").hover_tip(t("Back (Esc)")).clicked();
-                                if escape_goes_back(ui.ctx()) {
+                                if escape_goes_back(ui.ctx(), ui.layer_id()) {
                                     sound::play(ui.ctx(), UiSound::Back);
                                     exit = true;
                                 }
@@ -278,10 +278,13 @@ fn typing_id() -> Id {
 }
 
 /// Escape was pressed to go back: not to leave a text field (egui has already let go of its
-/// focus, so this asks about the frame before) or to close a drop-down.
-fn escape_goes_back(ctx: &Context) -> bool {
+/// focus, so this asks about the frame before), to close a drop-down, or to close a dialog over
+/// the page (`layer` the page's: a dialog open over it last frame, other than itself, takes the
+/// key; the page went back under the dialog closing).
+fn escape_goes_back(ctx: &Context, layer: egui::LayerId) -> bool {
     let typing = ctx.data(|d| d.get_temp::<bool>(typing_id())).unwrap_or(false);
-    !typing && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    let dialog_over = ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer);
+    !typing && !dialog_over && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
 }
 
 // ---- Transitions ---------------------------------------------------------------------------
