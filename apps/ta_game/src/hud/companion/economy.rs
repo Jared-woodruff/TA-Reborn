@@ -94,9 +94,9 @@ impl Hud {
         let Some(p) = game.sim.players.get(owner as usize) else { return };
         let e = &p.economy;
         let rationed = e.build_factor < ta_sim::Fx::from_ratio(97, 100);
-        let metal = Store::of(e.metal, e.metal_capacity, e.metal_income, e.metal_expense, e.metal_wanted, rationed);
-        let energy = Store::of(e.energy, e.energy_capacity, e.energy_income, e.energy_expense, e.energy_wanted, rationed);
         let time = ui.input(|i| i.time);
+        let metal = self.stalls.hold(0, Store::of(e.metal, e.metal_capacity, e.metal_income, e.metal_expense, e.metal_wanted, rationed), time);
+        let energy = self.stalls.hold(1, Store::of(e.energy, e.energy_capacity, e.energy_income, e.energy_expense, e.energy_wanted, rationed), time);
         stores(ui, [(n("METAL"), &metal, pal().metal_bar), (n("ENERGY"), &energy, pal().energy_bar)], time);
         ui.add_space(6.0);
         // What is left: the charts take what the spenders and what is being built leave them.
