@@ -143,6 +143,9 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- On lava worlds, units no longer walk, hover or sail into the lava, and nothing can be built in
+  it. As in TA, the lava is impassable however shallow: kbots waded into it as into water, and
+  hovercraft crossed it.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.
