@@ -1282,9 +1282,6 @@ impl Scene {
             })
             .collect();
         let sway = &sway;
-        // (Frames laid for a builder still on its way, or turning to them: not drawn yet.)
-        let sprayed = sprayed_frames(sim);
-        let sprayed = &sprayed;
         // Who is drawn, posed: each unit its own work, on all cores when a big battle is in
         // view (the visual of each slot is only its unit's).
         let draw = |(slot, visual): (usize, &mut Option<Visual>)| -> Option<usize> {
@@ -1295,7 +1292,7 @@ impl Scene {
             let variants = if sim.is_enemy(u.owner, skin_viewer) { enemy_models } else { models };
             v.model = variants.get(&u.type_id).copied().flatten();
             v.model?;
-            if u.carried_by.is_some() && u.carry_piece.is_none() || !begun(u, sprayed) {
+            if u.carried_by.is_some() && u.carry_piece.is_none() {
                 return None;
             }
             let t = sim.types.get(u.type_id);
@@ -1393,24 +1390,6 @@ impl Scene {
         }
         out
     }
-}
-
-/// The units being built that a builder sprays now (in its build stance, its job begun).
-pub fn sprayed_frames(sim: &Sim) -> rustc_hash::FxHashSet<UnitId> {
-    sprayed_by(sim.units())
-}
-
-fn sprayed_by<'a>(units: impl Iterator<Item = &'a Unit>) -> rustc_hash::FxHashSet<UnitId> {
-    units.filter(|b| b.in_build_stance && !b.dead).filter_map(|b| b.build.filter(|j| j.started && j.target != b.id).map(|j| j.target)).collect()
-}
-
-/// Whether a unit is to be seen: all but a frame laid for a builder not yet at work on it (on its
-/// way, or turning and raising its arm to it), as in TA, where a building's frame appears as the
-/// nanolathe's spray first reaches it. (The simulation lays it once the builder is in reach, to
-/// hold the site; until then nothing of it shows.) One in a factory, or with any work in it,
-/// shows: the work stopped (resources run out, the builder called away), it stays.
-pub fn begun(u: &Unit, sprayed: &rustc_hash::FxHashSet<UnitId>) -> bool {
-    u.is_complete() || u.build_progress > ta_sim::Fx::ZERO || u.factory.is_some() || sprayed.contains(&u.id)
 }
 
 /// A big walker's feet brought to the ground as it is drawn (see [`footing`]): its pieces' world
@@ -1662,34 +1641,6 @@ mod tests {
         let ground = Ground { world: &world, drawn: Some(std::sync::Arc::new(field)) };
         assert!(!ground.clear_above(pos, 2.0, -30.0), "a raised pad at the edge must reach the exact contact test");
         assert!(ground.clear_above(Vec3::new(31.0, 103.0, 31.0), 2.0, -30.0));
-    }
-
-    /// A building's frame, laid while its builder is still turning to it, shows once the builder
-    /// sprays it, and stays once there is work in it (the builder gone, or the stores run dry).
-    #[test]
-    fn a_frame_shows_once_its_builder_sprays_it() {
-        use ta_sim::{Fx, FxVec3};
-        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
-        for text in ["[UNITINFO] { UnitName=CON; Builder=1; WorkerTime=100; CanMove=1; MaxVelocity=1; }", "[UNITINFO] { UnitName=HUT; MaxDamage=500; BuildTime=600; FootprintX=2; FootprintZ=2; }"] {
-            data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
-        }
-        let data = std::sync::Arc::new(data);
-        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
-        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![20; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
-        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false };
-        let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &[player], 7);
-        let con = sim.spawn_unit(0, 0, FxVec3::from_ints(400, 20, 400), 0, true).unwrap();
-        let hut = sim.spawn_unit(1, 0, FxVec3::from_ints(460, 20, 400), 0, false).unwrap();
-        let (mut builder, mut frame) = (sim.unit(con).unwrap().clone(), sim.unit(hut).unwrap().clone());
-        let shown = |builder: &Unit, frame: &Unit| begun(frame, &sprayed_by([builder].into_iter()));
-        assert!(!shown(&builder, &frame), "laid, no builder at it yet");
-        builder.build = Some(ta_sim::unit::BuildJob { target: hut, started: true });
-        assert!(!shown(&builder, &frame), "its builder turning to it, its arm not yet raised");
-        builder.in_build_stance = true;
-        assert!(shown(&builder, &frame), "sprayed");
-        builder.in_build_stance = false;
-        frame.build_progress = Fx::from_ratio(1, 100);
-        assert!(shown(&builder, &frame), "begun, and left");
     }
 
     /// Lasers and lightning give no kick, beam weapons or not; shells and missiles do.
