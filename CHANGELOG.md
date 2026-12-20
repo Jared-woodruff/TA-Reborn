@@ -12,9 +12,10 @@
   repaired. It has Reborn AI's difficulties, eight styles (General, Rush, Turtle, Tech, Air, Land,
   Naval, Random), and can keep to the unit limits of the map's AI profile, as TA's own computer
   player did (off by default: it plays stronger without them). It tells its allies what it is
-  doing in the chat, in every language the game speaks. Its source is the example of a whole
-  computer player for modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod
-  assets/mods/ta42`.
+  doing in the chat, in every language the game speaks. It keeps its turns within their limits on
+  the largest maps: eight of it on Supreme Commander's The Great Void, imported, take no turn of
+  more than a third of its allowance. Its source is the example of a whole computer player for
+  modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod assets/mods/ta42`.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page
@@ -182,6 +183,18 @@
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A
   module larger than 64 MiB is refused as the mod check says it is. `ta-tools soak --ai` runs on a
   thread with the stack the game gives them.
+- Computer players from mods, for modders: where the enemy's forces stand, the one read past the
+  fog of war, is answered at a computer player's start alone, for the missions without start spots
+  it is for. The kit's `World::component_row` reads a row of the ground's regions at once, and the
+  kit answers a cell of a kind of movement with no regions without asking the game every turn.
+  `ta-tools ai build` takes `--mod` as the other commands do, refuses a computer player the game
+  would not offer, and builds with the kit's settings whatever `RUSTFLAGS` says; `ta-tools soak`
+  reports a crash in its second playing, and reads a mod's id in any case. The launcher checks a
+  mod again when a module in a folder below its `ai/` changes, and shows a module over 64 MiB as
+  one the game cannot start. The starter kit maps a sea in a sixth of a turn on the largest maps,
+  where it took most of one, and the modding guide tells how sweeps of the whole map stay within a
+  turn: the ground read by rows, and WebAssembly's SIMD, on in the sandbox, sixteen cells at once,
+  as TA42 AI's distance fields are made.
 - The D-gun is heard again as its ball tears along the ground: its blasts sound all the way, where
   it slid in silence after the shot. It goes for every D-gun shot, ordered or fired by hand.
 - The Weasel rides on its wheels: up close, as from the first-person view, they were sunk in the

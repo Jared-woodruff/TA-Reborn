@@ -65,8 +65,9 @@ pub struct Asked {
 impl Asked {
     pub fn parse(text: &str) -> Result<Asked> {
         let (name, options) = text.split_once(':').unwrap_or((text, ""));
+        // (A mod's id is read in lower case, whatever its mod.toml says: so is it here.)
         let (mod_id, id) = match name.rsplit_once('/') {
-            Some((m, id)) => (Some(m.trim().to_string()).filter(|m| !m.is_empty()), id.trim()),
+            Some((m, id)) => (Some(m.trim().to_lowercase()).filter(|m| !m.is_empty()), id.trim()),
             None => (None, name.trim()),
         };
         anyhow::ensure!(!id.is_empty(), "{text:?}: a computer player's id (its [[computer_player]]'s in the mod's mod.toml), or <mod id>/<id>, then its options: ta42:difficulty=hard");
@@ -432,7 +433,7 @@ pub fn run(options: &Options) -> Result<i32> {
     }
     let twice = !seats.is_empty() && !options.once;
     let (played, computers, checksums) = play(&vfs, &seat_only, setup.clone(), options.json, options.details, &seats, twice);
-    let (report, crash) = match played {
+    let (report, mut crash) = match played {
         Played::Ended(report) => (Some(report), None),
         Played::Crashed(report, crash) => (report, Some(crash)),
         Played::NotStarted(error) => anyhow::bail!("{error}"),
@@ -447,6 +448,10 @@ pub fn run(options: &Options) -> Result<i32> {
         drop(std::mem::take(&mut *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
         let parted = checksums.iter().zip(&checksums_again).position(|(a, b)| a != b);
         let ended = matches!(again, Played::Ended(_)) && checksums.len() == checksums_again.len();
+        // (A crash the second time is the battle's crash all the same: told, and the exit its.)
+        if let Played::Crashed(_, again) = again {
+            crash = Some(again);
+        }
         Twice { same: parted.is_none() && ended, parted_by: parted.map(|i| (i as u64 + 1) * CHECKED_EVERY) }
     });
     let (script_faults, logged): (Vec<Logged>, Vec<Logged>) = collected.lines.into_iter().partition(Logged::script_fault);
@@ -1144,6 +1149,8 @@ mod tests {
         assert_eq!(Asked::parse("ta42").unwrap(), asked(None, "ta42", &[]));
         assert_eq!(Asked::parse("ta42ai/ta42:difficulty=hard, zones=on").unwrap(), asked(Some("ta42ai"), "ta42", &[("difficulty", "hard"), ("zones", "on")]));
         assert_eq!(Asked::parse("ta42:").unwrap(), asked(None, "ta42", &[]));
+        // (A mod's id as the game reads it, in lower case; a computer player's as given.)
+        assert_eq!(Asked::parse("TA42/TA42:Difficulty=Hard").unwrap(), asked(Some("ta42"), "TA42", &[("Difficulty", "Hard")]));
         for wrong in ["", ":difficulty=hard", "ta42:hard", "ta42ai/"] {
             assert!(Asked::parse(wrong).is_err(), "{wrong:?}");
         }

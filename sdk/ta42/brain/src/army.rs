@@ -101,10 +101,11 @@ impl SkirmishAi {
                 .enemies
                 .iter()
                 .filter(|e| {
+                    // (The cheap checks first: what is seen asks the game.)
                     e.is_complete()
-                        && sim.seen_by(e, me) == Seen::Visible
                         && e.pos.within_xz(u.pos, fx(LOCAL_ATTACK_RADIUS))
                         && (self.info[e.type_id].ground_dps > 0 || self.info[e.type_id].air_dps > 0)
+                        && sim.seen_by(e, me) == Seen::Visible
                 })
                 .map(|e| self.info[e.type_id].worth)
                 .sum();
@@ -584,14 +585,18 @@ impl SkirmishAi {
     fn local_offender(&self, sim: &Battle, s: &Survey, u: &Unit) -> Option<UnitId> {
         let scan = self.local_scan(u);
         let ur = sim.unit_type(u).radius.to_int();
-        let mut best: Option<((i32, i64, Reverse<i64>, u32), UnitId)> = None;
+        // (Who shoots first, then the nearest, then the most valuable, then the lowest id.)
+        type Rank = (i32, i64, Reverse<i64>, u32);
+        let mut best: Option<(Rank, UnitId)> = None;
         for e in &s.enemies {
-            if !e.is_complete() || e.owner == self.player || sim.seen_by(e, self.player) != Seen::Visible || !self.can_local_hit(sim, u, e) || !sim.clear_shot(u, Target::Unit(e.id)) {
+            if !e.is_complete() || e.owner == self.player {
                 continue;
             }
+            // (The distance first: what is seen, and a clear shot above all, ask the game, of
+            // every enemy in sight across the map.)
             let d = dist(u.pos, e.pos);
             let er = sim.unit_type(e).radius.to_int();
-            if d > scan + er || !self.unit_reaches(sim, u, e.pos) {
+            if d > scan + er || sim.seen_by(e, self.player) != Seen::Visible || !self.can_local_hit(sim, u, e) || !sim.clear_shot(u, Target::Unit(e.id)) || !self.unit_reaches(sim, u, e.pos) {
                 continue;
             }
             let ei = &self.info[e.type_id];
@@ -1494,7 +1499,7 @@ impl SkirmishAi {
                 match c.orders.front() {
                     Some(&Order::Reclaim(f)) => self.unreachable_features.push((f, s.now + 3 * MINUTE)),
                     Some(&Order::Build { type_id, pos }) => {
-                        self.failed.push((type_id, pos, s.now));
+                        note_failed(&mut self.failed, (type_id, pos, s.now));
                         self.avoid_deposit(pos, s.now + 3 * MINUTE);
                     }
                     _ => {}

@@ -768,7 +768,10 @@ struct FileStamp { path: PathBuf, len: u64, modified: u128, created: u128 }
 type Snapshot = Vec<(String, Vec<FileStamp>)>;
 
 fn snapshot(roots: &[(String, PathBuf, bool)], cancel: &AtomicBool) -> Result<Snapshot, String> {
-    fn visit(path: &Path, depth: usize, skip_root_files: bool, files: &mut Vec<FileStamp>, total: &mut u64, limit: usize, cancel: &AtomicBool) -> Result<(), String> {
+    // (`in_ai`: below the content's `ai/`, where a mod's computer players' modules lie, in folders
+    // of their own too, `ai/<folder>/<name>.wasm`.)
+    #[allow(clippy::too_many_arguments)]
+    fn visit(path: &Path, depth: usize, skip_root_files: bool, in_ai: bool, files: &mut Vec<FileStamp>, total: &mut u64, limit: usize, cancel: &AtomicBool) -> Result<(), String> {
         check_cancel(cancel)?;
         if depth > 64 || files.len() >= limit { return Err(n("Content exceeds the validation directory/file limit.").into()); }
         // (A root may be a link, the game on another drive behind a junction: what is below it
@@ -790,7 +793,7 @@ fn snapshot(roots: &[(String, PathBuf, bool)], cancel: &AtomicBool) -> Result<Sn
         let above = path.parent().and_then(Path::parent).and_then(|p| p.file_name()).and_then(|n| n.to_str()).map_or(String::new(), str::to_ascii_lowercase);
         let read = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
             let name = n.to_ascii_lowercase();
-            is_archive(path) || validation::checked_file(&name) || validation::noted_file(&folder, &name) || validation::content_file(&above, &folder, &name)
+            is_archive(path) || validation::checked_file(&name) || validation::noted_file(&folder, &name) || validation::content_file(&above, &folder, &name) || in_ai
         });
         if !directory && read {
             files.push(FileStamp { path: path.to_path_buf(), len: metadata.len(), modified: time(metadata.modified()), created: time(metadata.created()) });
@@ -807,7 +810,10 @@ fn snapshot(roots: &[(String, PathBuf, bool)], cancel: &AtomicBool) -> Result<Sn
                 children.push(entry.path());
             }
             children.sort();
-            for child in children { visit(&child, depth + 1, skip_root_files, files, total, limit, cancel)?; }
+            for child in children {
+                let ai = in_ai || (depth == 0 && child.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("ai")));
+                visit(&child, depth + 1, skip_root_files, ai, files, total, limit, cancel)?;
+            }
         }
         Ok(())
     }
@@ -818,7 +824,7 @@ fn snapshot(roots: &[(String, PathBuf, bool)], cancel: &AtomicBool) -> Result<Sn
     let folders: Vec<&Path> = roots.iter().map(|(_, path, _)| path.as_path()).collect();
     for (layer, path, skip_root_files) in roots {
         let mut files = Vec::new();
-        visit(path, 0, *skip_root_files, &mut files, &mut total, MAX_FILES - files_seen, cancel).map_err(|e| without_folders(&e, &folders))?;
+        visit(path, 0, *skip_root_files, false, &mut files, &mut total, MAX_FILES - files_seen, cancel).map_err(|e| without_folders(&e, &folders))?;
         files_seen += files.len();
         snapshot.push((layer.clone(), files));
     }
@@ -1206,7 +1212,15 @@ mod tests {
         assert_ne!(added, program, "a program added is another report");
         std::fs::create_dir(dir.0.join("AI")).unwrap();
         std::fs::write(dir.0.join("AI").join("boost.txt"), "profile").unwrap();
-        assert_ne!(program, snapshot(&roots, &cancel).unwrap(), "a computer players' file added is another report");
+        let profile = snapshot(&roots, &cancel).unwrap();
+        assert_ne!(program, profile, "a computer players' file added is another report");
+        // (A mod's computer player's module, in a folder of its own: rebuilt, it is checked again.)
+        std::fs::create_dir(dir.0.join("AI").join("mine")).unwrap();
+        std::fs::write(dir.0.join("AI").join("mine").join("player.wasm"), "a module").unwrap();
+        let module = snapshot(&roots, &cancel).unwrap();
+        assert_ne!(profile, module, "a module added below ai/ is another report");
+        std::fs::write(dir.0.join("AI").join("mine").join("player.wasm"), "a module, rebuilt").unwrap();
+        assert_ne!(module, snapshot(&roots, &cancel).unwrap(), "a module rebuilt below ai/ is another report");
     }
 
     #[test]

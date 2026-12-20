@@ -118,6 +118,12 @@ impl SkirmishAi {
             if self.leave_alone(s, b, power_out, out) {
                 continue;
             }
+            // (Past half the think's allowance, the builders still to be given work wait for the
+            // next think: a module that runs out of it stops for the rest of the battle.)
+            if Self::past_half(sim) {
+                log::debug!("{} min {}: P{me} leaves its other builders to the next think: half its allowance spent", s.minutes, s.now);
+                break;
+            }
             let task = self.builder_task(sim, s, b, &mut plan);
             if log::log_enabled!(log::Level::Debug) {
                 let name = |t: usize| sim.types.get(t).name.clone();
@@ -131,6 +137,13 @@ impl SkirmishAi {
             let Some(task) = task else { continue };
             self.give_task(sim, s, b, task, true, &mut plan, out);
         }
+    }
+
+    /// Whether this think has spent half its allowance, of fuel or of the game's work (a module's:
+    /// the game's own computer players have none). The same on every computer of a battle, as the
+    /// allowance is counted.
+    pub(crate) fn past_half(sim: &Battle) -> bool {
+        sim.allowance().is_some_and(|a| a.fuel_left < a.fuel / 2 || a.work_left < a.work / 2)
     }
 
     /// What the builders' jobs this think start from: the sites and jobs already in hand (from
@@ -174,7 +187,7 @@ impl SkirmishAi {
         let fleeing = matches!(b.orders.front(), Some(Order::Move(p)) if p.within_xz(self.base, fx(64)));
         if !commander && !fleeing && !b.pos.within_xz(self.base, fx(600)) && self.enemies_near(s, b.pos, 380) >= 100 {
             if let Some(Order::Build { type_id, pos }) = b.orders.front() {
-                self.failed.push((*type_id, *pos, s.now));
+                note_failed(&mut self.failed, (*type_id, *pos, s.now));
                 self.avoid_deposit(*pos, s.now + 90 * SECOND);
             }
             out.push(Command::Order { player: me, units: vec![b.id], order: Order::Move(self.base), queue: false });
@@ -190,7 +203,7 @@ impl SkirmishAi {
                 let lost_here = self.lost_spots.iter().any(|(p, t)| s.now < t + 20 * SECOND && p.within_xz(*pos, fx(64)));
                 let contested = (b.build.is_none() || !pos.within_xz(self.base, fx(500))) && self.enemies_near(s, *pos, 400) > 0;
                 if lost_here || contested {
-                    self.failed.push((*type_id, *pos, s.now));
+                    note_failed(&mut self.failed, (*type_id, *pos, s.now));
                     self.avoid_deposit(*pos, s.now + 90 * SECOND);
                     out.push(Command::Order { player: me, units: vec![b.id], order: Order::Stop, queue: false });
                     return true;
@@ -346,7 +359,7 @@ impl SkirmishAi {
             if self.boxed_in(id, at) {
                 continue;
             }
-            self.failed.push((type_id, pos, s.now));
+            note_failed(&mut self.failed, (type_id, pos, s.now));
             if self.info[type_id].role == Role::Extractor {
                 self.avoid_deposit(pos, s.now + 2 * MINUTE);
             }
@@ -439,7 +452,7 @@ impl SkirmishAi {
                 };
                 let strikes = self.feature_strikes[k].1;
                 self.feature_strikes[k].1 = strikes.saturating_add(1);
-                3 * MINUTE << (2 * strikes.min(4))
+                (3 * MINUTE) << (2 * strikes.min(4))
             } else {
                 3 * MINUTE
             };
@@ -494,7 +507,7 @@ impl SkirmishAi {
             return false;
         }
         if let Order::Build { type_id, pos } = front {
-            self.failed.push((*type_id, *pos, s.now));
+            note_failed(&mut self.failed, (*type_id, *pos, s.now));
             self.avoid_deposit(*pos, s.now + 2 * MINUTE);
         }
         self.stuck.retain(|e| e.0 != b.id);
@@ -1355,9 +1368,8 @@ impl SkirmishAi {
                 continue;
             }
             let reaches = i.kind == Locomotion::Air || self.factory_reaches(sim, o);
-            let key = if first {
-                (false, false, false, false, false, i.cost)
-            } else if air_first && i.kind == Locomotion::Air {
+            // (The first factory, and an air plant while the air comes first, by their cost alone.)
+            let key = if first || (air_first && i.kind == Locomotion::Air) {
                 (false, false, false, false, false, i.cost)
             } else {
                 (air_first, s.factory_types.contains(&o), !reaches, i.kind == Locomotion::Air && (!air_ok || s.kinds.contains(&Locomotion::Air)), i.kind == Locomotion::Air, i.cost)
@@ -1459,7 +1471,7 @@ impl SkirmishAi {
         let adv_like = |o: usize| self.advanced_factory(sim, o) || (naval && self.adv_yard(sim, o));
         let cands: Vec<usize> = opts.iter().copied().filter(|&o| adv_like(o)).collect();
         let toward = self.toward_experimentals(sim, s);
-        let upgrades_into = |want: &dyn Fn(usize) -> bool| s.factories.iter().any(|f| (!naval || self.info[f.type_id].kind == Locomotion::Naval) && sim.next_upgrade(f).is_some_and(|to| want(to)));
+        let upgrades_into = |want: &dyn Fn(usize) -> bool| s.factories.iter().any(|f| (!naval || self.info[f.type_id].kind == Locomotion::Naval) && sim.next_upgrade(f).is_some_and(want));
         if toward && upgrades_into(&|to| self.leads_to_experimentals(sim, to)) {
             return None;
         }
@@ -1779,7 +1791,7 @@ impl SkirmishAi {
             let toward = (attacker.pos - f.pos).xz().normalize();
             let r = fx(sim.types.get(tower).radius.to_int() + 16);
             let near = f.pos + toward.scale(fx(sim.unit_type(f).footprint.0.max(sim.unit_type(f).footprint.1) as i64 * 8 + 64));
-            if let Some(site) = self.find_site(sim, tower, near, 8, &|p| plan.free(p, r) && self.builder_reaches(sim, b, p, tower)) {
+            if let Some(site) = self.find_site_for(sim, b, tower, near, 8, &|p| plan.free(p, r) && self.builder_reaches(sim, b, p, tower)) {
                 log::debug!("{} min: P{} puts a tower by its {} under fire", s.minutes, self.player, sim.unit_type(f).name);
                 return Some(Task::Build(tower, site));
             }
@@ -1821,7 +1833,7 @@ impl SkirmishAi {
         }
         let (_, at) = best?;
         let toward = self.nearest_enemy_base(at).map_or(FxVec3::ZERO, |e| (e - at).xz().normalize());
-        let site = self.find_site(sim, tower, at + toward.scale(fx(72)), 6, &|p| self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, tower))?;
+        let site = self.find_site_for(sim, b, tower, at + toward.scale(fx(72)), 6, &|p| self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, tower))?;
         Some(Task::Build(tower, site))
     }
 

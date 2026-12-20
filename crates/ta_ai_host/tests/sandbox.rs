@@ -233,6 +233,29 @@ fn a_module_reads_the_maps_keys_and_the_battles_files() {
     });
 }
 
+/// The one read past the fog of war a module may make, where its enemies stand (for a mission
+/// without start spots), is answered at its start alone: on a think it knows nothing, or it could
+/// follow the enemy's army through the fog all battle.
+#[test]
+fn the_enemys_middle_is_told_at_the_start_alone() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let mut sim = common::synthetic(2, 3);
+        let mut ai = ModuleAi::new(engine(Backend::Cranelift), &modules.get("misbehave"), 0, &options(&[("mode", "enemy-centre")]), &AiFiles::none(), &sim).unwrap();
+        for _ in 0..30 {
+            let commands = ai.think(&sim).expect("it plays on");
+            sim.step(&commands);
+        }
+        let lines = lines().clone();
+        let start = lines.iter().find(|l| l.starts_with("player 0: enemy centre at the start: ")).expect("the start's line");
+        assert!(start.ends_with(")") && start.contains("Some("), "{start}");
+        let thinks: Vec<&String> = lines.iter().filter(|l| l.starts_with("player 0: enemy centre on a think: ")).collect();
+        assert!(!thinks.is_empty(), "{lines:?}");
+        assert!(thinks.iter().all(|l| l.ends_with(": None")), "{thinks:?}");
+    });
+}
+
 /// A module's marks for its maker are kept as it drew them: its start's, then each think's in place
 /// of the last (none after a think that drew none), at most `MARKS_MAX` (the kit holds them there,
 /// and the game holds a module handing them over itself), words cut where a character ends;

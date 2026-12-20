@@ -793,6 +793,12 @@ pub struct SkirmishAi {
     /// Per movement class and sea (warships, hover and naval transports): how far every
     /// cell lies from it.
     reaches: Vec<map::Reach>,
+    /// The distance fields of the plans before (`replan` starts the list again), for
+    /// `prepare_reaches` to take up: a field is the ground's, the same all battle, and on the
+    /// largest maps takes a sixth of a module's think to work out (the starter kit's). Kept until
+    /// taken up, however many plans later: a class whose ships were all being repaired at a
+    /// re-plan needs its field again once they sail.
+    kept_reaches: Vec<map::Reach>,
     /// Per unit type: whether it can get from home to the nearest enemy base by itself
     /// (aircraft and ships always count as able; ships are the fleet's business).
     crosses: Vec<bool>,
@@ -1356,6 +1362,7 @@ impl SkirmishAi {
             fleet_anchor: None,
             fleet_avoid: Vec::new(),
             reaches: Vec::new(),
+            kept_reaches: Vec::new(),
             crosses,
             lift: None,
             riders: Vec::new(),
@@ -2396,7 +2403,8 @@ impl SkirmishAi {
             .collect();
         self.island = !self.info.iter().enumerate().any(|(t, i)| i.role == Role::Combat && i.kind == Locomotion::Ground && i.tech == 1 && self.crosses[t]);
         self.reach.iter_mut().for_each(|r| *r = None);
-        self.reaches.clear();
+        let fields = std::mem::take(&mut self.reaches);
+        self.kept_reaches.extend(fields);
         if let Some(n) = &self.naval {
             let reaches = self.yard_reaches(sim, n.yard, n.site);
             self.naval.as_mut().unwrap().reaches = reaches;

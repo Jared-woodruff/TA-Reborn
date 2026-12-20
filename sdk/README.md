@@ -224,7 +224,8 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   questions are answered as a player of its side would learn the answers. Units come sparse, with
   the number of unit slots; features come once, then as they change. The ground's regions never
   change once the battle has loaded: the kit keeps them a row of the map at a time as first asked
-  (`battle.world.component`), so mapping the whole ground costs a call a row, not a call a cell.
+  (`battle.world.component`), so mapping the whole ground costs a call a row, not a call a cell;
+  `battle.world.component_row` hands a kept row over whole, for sweeps of the whole map.
 - **Versions.** `wit/` names the contract's version. A later one adds to an earlier one and
   changes nothing in it: the game runs a module made with an earlier kit of the same first number
   as it was (1.0's plays on 1.2, on its own turns: from 1.2 on, every module thinks on the half

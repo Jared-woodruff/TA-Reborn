@@ -195,6 +195,10 @@ fn take_thought(thought: &mut Option<(u64, Orders)>, sim: &Sim) -> Orders {
     match thought.take() {
         Some((read, orders)) if read == sim.tick => orders,
         Some((read, _)) => {
+            // (Never meant to be: the battle goes on a tick at a time, and a copy restored brings
+            // the orders of its own tick. The turns thought are lost, and a battle whose computer
+            // players thought a turn more than another computer's parts from it.)
+            debug_assert_eq!(read, sim.tick, "computer players' orders thought from another tick");
             log::warn!("computer players' orders thought from tick {read} left unused at tick {}", sim.tick);
             Vec::new()
         }

@@ -115,7 +115,10 @@ impl SkirmishAi {
             if region == 0 || self.reaches.iter().any(|r| r.spec == spec && r.region == region) {
                 continue;
             }
-            let mut r = map::Reach::new(&sim.world, &spec, region);
+            let mut r = match self.kept_reaches.iter().position(|r| r.spec == spec && r.region == region) {
+                Some(k) => self.kept_reaches.swap_remove(k),
+                None => map::Reach::new(&sim.world, &spec, region),
+            };
             r.coast = self
                 .enemy_bases
                 .iter()

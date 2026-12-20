@@ -26,6 +26,11 @@ pub(crate) struct Naval {
 /// Looks for a shipyard site this many times (a minute apart) before giving up.
 const NAVAL_TRIES: u8 = 3;
 
+/// The rings round home within which a yard's search from home (`plan_navy`) asks place by place
+/// whether a ship of the yard floats beside it, of the few places the game's own checks leave;
+/// beyond, it asks first, from squares of the regions the module keeps, made once it gets there.
+const YARD_NEAR_HOME: i32 = 24;
+
 /// The strongest single enemy navy we have seen lately. In a free-for-all the combined navies
 /// of every opponent are not the force that will meet this one fleet: a strike must be measured
 /// against the opponent it is going to fight, not against all of them at once.
@@ -93,10 +98,9 @@ impl SkirmishAi {
     fn naval_post(&self, sim: &Battle, yard: usize, site: FxVec3) -> Option<FxVec3> {
         let t = sim.types.get(yard);
         let mut specs = Vec::new();
-        for &o in t.ai_build_options.iter().filter(|&&o| sim.is_allowed(o) && self.info[o].kind == Locomotion::Naval) {
-            let Some(spec) = self.info[o].spec else { continue };
+        for spec in self.yard_ships(sim, yard) {
             let region = map::region_at(&sim.world, &spec, site);
-            if region != 0 && !specs.contains(&(spec, region)) { specs.push((spec, region)); }
+            if region != 0 { specs.push((spec, region)); }
         }
         let &(spec, _) = specs.iter().max_by_key(|(s, _)| (s.footprint.0 * s.footprint.1, s.min_depth))?;
         let want = site + FxVec3::new(Fx::ZERO, Fx::ZERO, fx(t.footprint.1 as i64 * 8 + 120));
@@ -117,6 +121,18 @@ impl SkirmishAi {
             }
         }
         None
+    }
+
+    /// The movement classes of the ships `yard` builds (those allowed), each once, in the order of
+    /// its build options.
+    fn yard_ships(&self, sim: &Battle, yard: usize) -> Vec<MoveSpec> {
+        let mut specs = Vec::new();
+        for &o in sim.types.get(yard).ai_build_options.iter().filter(|&&o| sim.is_allowed(o) && self.info[o].kind == Locomotion::Naval) {
+            if let Some(spec) = self.info[o].spec && !specs.contains(&spec) {
+                specs.push(spec);
+            }
+        }
+        specs
     }
 
     /// Whether any warship this yard builds can get within gun range of an enemy base.
@@ -150,15 +166,27 @@ impl SkirmishAi {
     }
 
     /// Distance fields (and the enemy's nearest coast) for the seas our ships sail in, one
-    /// per movement class and sea, made the first time a ship of it needs one.
-    pub(crate) fn prepare_reaches(&mut self, sim: &Battle, ships: &[&Unit]) {
+    /// per movement class and sea, made the first time a ship of it needs one. With `wait`, a
+    /// field still to make once half the think's allowance is spent is left to a later think
+    /// (a twenty-fifth of a think on the largest maps; a few at once more), as builders' searches
+    /// are: whether every ship
+    /// has its field.
+    pub(crate) fn prepare_reaches(&mut self, sim: &Battle, ships: &[&Unit], wait: bool) -> bool {
+        let mut ready = true;
         for u in ships {
             let Some(spec) = self.info[u.type_id].spec else { continue };
             let region = map::region_at(&sim.world, &spec, u.pos);
             if region == 0 || self.reaches.iter().any(|r| r.spec == spec && r.region == region) {
                 continue;
             }
-            let mut r = map::Reach::new(&sim.world, &spec, region);
+            let mut r = match self.kept_reaches.iter().position(|r| r.spec == spec && r.region == region) {
+                Some(k) => self.kept_reaches.swap_remove(k),
+                None if wait && Self::past_half(sim) => {
+                    ready = false;
+                    continue;
+                }
+                None => map::Reach::new(&sim.world, &spec, region),
+            };
             r.coast = self
                 .enemy_bases
                 .iter()
@@ -166,6 +194,7 @@ impl SkirmishAi {
                 .collect();
             self.reaches.push(r);
         }
+        ready
     }
 
     /// Whether a ship can get within gun range of `to`.
@@ -217,7 +246,27 @@ impl SkirmishAi {
         // planner, not in the blocked-site fallback that meets every builder every think.)
         let (w, h) = (sim.world.width as i64, sim.world.height as i64);
         let radius = if self.p.naval_first || self.navy_map { 72.max(((w * w + h * h).isqrt() / 8) as i32) } else { 56 };
-        let Some(site) = self.find_site(sim, yard, self.base, radius, &|p| self.builder_reaches(sim, b, p, yard)) else {
+        // A site none of the yard's ships floats beside is turned down below (`naval_post`): the
+        // search turns such places down itself (the same site where one of them floats beside the
+        // first it took; else the first where one does), near home after the game's own checks,
+        // farther out before them (`YARD_NEAR_HOME`). From home on the largest maps it asked the
+        // game of every place on the land between, some 130,000 of them: half a think's allowance.
+        let ships = self.yard_ships(sim, yard);
+        let fp = sim.types.get(yard).footprint;
+        let home = World::pos_to_anchor(self.base, fp);
+        let squares: std::cell::OnceCell<Vec<map::Near>> = std::cell::OnceCell::new();
+        let floats = |p: FxVec3, squares: Option<&Vec<map::Near>>| {
+            ships.iter().enumerate().any(|(i, spec)| squares.and_then(|s| s[i].within(World::pos_to_anchor(p, spec.footprint))).unwrap_or_else(|| map::region_at(&sim.world, spec, p) != 0))
+        };
+        let far = |p: FxVec3| {
+            let a = World::pos_to_anchor(p, fp);
+            (a.0 - home.0).abs().max((a.1 - home.1).abs()) >= YARD_NEAR_HOME
+        };
+        let first = |p: FxVec3| {
+            !far(p) || floats(p, Some(squares.get_or_init(|| ships.iter().map(|spec| map::Near::any(&sim.world, spec, World::pos_to_anchor(self.base, spec.footprint), radius.max(0) + 3, 3)).collect())))
+        };
+        let ok = |p: FxVec3| floats(p, squares.get()) && self.builder_reaches(sim, b, p, yard);
+        let Some(site) = self.find_site_for_where(sim, b, yard, self.base, radius, &first, &ok) else {
             log::debug!("P{} found no {} site near home", self.player, sim.types.get(yard).name);
             return;
         };
@@ -238,6 +287,18 @@ impl SkirmishAi {
         } else {
             false
         }
+    }
+
+    /// Whether builder `b` can get within building reach of any place of the search for a `yard`
+    /// site within `cells` of `near` (`find_site`): whether its ground comes that near at all.
+    /// Where it does not, the search would find every one of its thousands of places out of
+    /// reach: it is not made.
+    fn builder_near(&self, sim: &Battle, b: &Unit, near: FxVec3, cells: i32, yard: usize) -> bool {
+        let Some(spec) = self.info[b.type_id].spec else { return true };
+        let region = map::region_at(&sim.world, &spec, b.pos);
+        // (The search's places are anchors of the yard's footprint, the reach check's of the
+        // builder's: two cells apart at most, from the rounding; three to be sure.)
+        region != 0 && sim.world.region_within(&spec, region, World::pos_to_anchor(near, spec.footprint), cells + Self::build_slack(sim, b, yard) + 3)
     }
 
     /// Whether a placement of `yard` recently failed at a spot this near `p`.
@@ -374,15 +435,25 @@ impl SkirmishAi {
         } else {
             96
         };
-        let site = {
+        // (A builder whose last search found nothing looks again after half a minute, and one
+        // builder searches a think.)
+        self.yard_search_waits.retain(|&(_, until)| s.now < until);
+        if self.yard_searched == Some(s.now) || self.yard_search_waits.iter().any(|&(id, _)| id == b.id) {
+            return None;
+        }
+        self.yard_searched = Some(s.now);
+        let site = if self.builder_near(sim, b, n.site, reach, n.yard) {
             let ok = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p) && self.builder_reaches(sim, b, p, n.yard);
-            self.find_site(sim, n.yard, n.site, reach, &ok)
+            self.find_site_for(sim, b, n.yard, n.site, reach, &ok)
+        } else {
+            None
         };
         let Some(site) = site else {
+            self.yard_search_waits.push((b.id, s.now + 30 * SECOND));
             // (Nothing free and reachable near it: the spot goes on the failed list for the
             // three minutes that keeps them, and a fresh preferred site is looked for from
             // home, so the next tick is not aimed at the same clogged water.)
-            self.failed.push((n.yard, n.site, s.now));
+            note_failed(&mut self.failed, (n.yard, n.site, s.now));
             if self.site_stuck == 0 {
                 self.site_stuck = s.now;
             }
@@ -393,17 +464,19 @@ impl SkirmishAi {
             // every builder on every think costs ~137 ms per call on Debris; the one-time
             // map-wide search in `plan_navy` still finds starts far from water.)
             let radius = 56;
-            let alt = {
+            let alt = if self.builder_near(sim, b, self.base, radius, n.yard) {
                 let ok = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p) && self.builder_reaches(sim, b, p, n.yard);
-                self.find_site(sim, n.yard, self.base, radius, &ok)
+                self.find_site_for(sim, b, n.yard, self.base, radius, &ok)
+            } else {
+                None
             };
-            if let Some(alt) = alt {
-                if let Some(post) = self.naval_post(sim, n.yard, alt) {
-                    log::debug!("P{} shipyard site ({}, {}) blocked: moving to ({}, {})", self.player, n.site.x.to_int(), n.site.z.to_int(), alt.x.to_int(), alt.z.to_int());
-                    if let Some(n) = self.naval.as_mut() {
-                        n.site = alt;
-                        n.post = post;
-                    }
+            if let Some(alt) = alt
+                && let Some(post) = self.naval_post(sim, n.yard, alt)
+            {
+                log::debug!("P{} shipyard site ({}, {}) blocked: moving to ({}, {})", self.player, n.site.x.to_int(), n.site.z.to_int(), alt.x.to_int(), alt.z.to_int());
+                if let Some(n) = self.naval.as_mut() {
+                    n.site = alt;
+                    n.post = post;
                 }
             }
             return None;
@@ -440,7 +513,7 @@ impl SkirmishAi {
     /// with it.
     fn torpedo_probe<'a>(&self, sim: &Battle, ships: &[&'a Unit]) -> Option<&'a Unit> {
         ships.iter().copied().find(|u| {
-            sim.unit_type(*u)
+            sim.unit_type(u)
                 .weapons
                 .iter()
                 .any(|w| w.is_some_and(|i| { let wt = sim.weapon_types.get(i); wt.torpedo || wt.water }))
@@ -466,7 +539,11 @@ impl SkirmishAi {
         if ships.iter().any(|u| self.info[u.type_id].role == Role::Combat) {
             self.navy_seen = true;
         }
-        self.prepare_reaches(sim, &ships);
+        // (A ship without its field would be asked of the game target by target, the most
+        // costly way: the fleet waits for its fields.)
+        if !self.prepare_reaches(sim, &ships, true) {
+            return;
+        }
         let cost = |u: &Unit| self.info[u.type_id].cost;
         let post = self.naval.as_ref().map_or(self.rally, |n| n.post);
         let (sailing, home): (Vec<&Unit>, Vec<&Unit>) = ships.iter().partition(|u| self.fleet.contains(&u.id));

@@ -345,14 +345,12 @@ enum AiCmd {
     /// Builds the crate for WebAssembly (`cargo build --release`: Rust and its target,
     /// `rustup target add wasm32-unknown-unknown`), makes the module a component of the
     /// computer players' contract, loads it as the game does, and writes it where the mod's
-    /// mod.toml names it (`mod/ai/<name>.wasm`).
+    /// mod.toml names it (`mod/ai/<name>.wasm`). With `--mod <folder>`, into that mod instead of
+    /// the project's `mod/` (TA42 AI's, which comes with the game: `ai build sdk/ta42 --mod
+    /// assets/mods/ta42`).
     Build {
         /// The project's folder, as `ai new` made it.
         folder: PathBuf,
-        /// The mod it plays in, when it is not the project's `mod/` (TA42 AI's, which comes with
-        /// the game: `ai build sdk/ta42 --mod assets/mods/ta42`).
-        #[arg(long = "mod", value_name = "FOLDER")]
-        mod_dir: Option<PathBuf>,
     },
 }
 
@@ -863,7 +861,11 @@ fn main() -> Result<()> {
         Cmd::Mod { cmd: ModCmd::New { folder, id, name } } | Cmd::ModNew { folder, id, name } => mod_new::run(&folder, id, name)?,
         Cmd::Mod { cmd: ModCmd::Pack { folder, out, force } } => mod_pack::run(&folder, out.as_deref(), force)?,
         Cmd::Ai { cmd: AiCmd::New { folder, from, id, name } } => ai::new(&folder, from, id, name)?,
-        Cmd::Ai { cmd: AiCmd::Build { folder, mod_dir } } => ai::build(&folder, mod_dir.as_deref())?,
+        Cmd::Ai { cmd: AiCmd::Build { folder } } => {
+            let mods = MODS.get().map_or(&[][..], Vec::as_slice);
+            anyhow::ensure!(mods.len() <= 1, "ai build writes into one mod: give --mod once (or not at all, for the project's mod/)");
+            ai::build(&folder, mods.first().map(PathBuf::as_path))?
+        }
         Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, starts, once } => {
             let ai = ai.as_deref().map(soak::Asked::parse).transpose()?;
             let against = against.as_deref().map(soak::Against::parse).transpose()?;
@@ -1239,4 +1241,14 @@ fn archives_in(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect();
     v.sort();
     Ok(v)
+}
+
+#[cfg(test)]
+mod command_tests {
+    /// The command line holds together as clap checks it in a debug build: each flag's name once
+    /// in every command, the global ones (`--mod`, `--config`) among them.
+    #[test]
+    fn the_command_line_is_sound() {
+        super::command().debug_assert();
+    }
 }

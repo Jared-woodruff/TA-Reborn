@@ -157,35 +157,19 @@ pub(crate) struct Reach {
 impl Reach {
     pub fn new(world: &World, spec: &MoveSpec, region: Region) -> Reach {
         let (w, h) = (world.width as i32, world.height as i32);
-        let mut dist = vec![u8::MAX; (w * h).max(0) as usize];
-        let mut queue = std::collections::VecDeque::new();
-        for z in 0..h {
-            for x in 0..w {
-                if world.component(spec, (x, z)) == region {
-                    dist[(z * w + x) as usize] = 0;
-                    queue.push_back((x, z));
+        let mut dist = vec![u8::MAX; (w.max(0) * h.max(0)) as usize];
+        // (The map's regions a row at a time: a module asking cell by cell spends most of a
+        // think on the largest maps' million cells.)
+        let mut row = Vec::new();
+        for (z, line) in dist.chunks_exact_mut(w.max(1) as usize).enumerate() {
+            world.component_row(spec, z as i32, &mut row);
+            for (d, &c) in line.iter_mut().zip(&row) {
+                if c == region {
+                    *d = 0;
                 }
             }
         }
-        while let Some((x, z)) = queue.pop_front() {
-            let d = dist[(z * w + x) as usize];
-            if d >= u8::MAX - 1 {
-                continue;
-            }
-            for dz in -1..=1 {
-                for dx in -1..=1 {
-                    let (nx, nz) = (x + dx, z + dz);
-                    if nx < 0 || nz < 0 || nx >= w || nz >= h {
-                        continue;
-                    }
-                    let i = (nz * w + nx) as usize;
-                    if dist[i] == u8::MAX {
-                        dist[i] = d + 1;
-                        queue.push_back((nx, nz));
-                    }
-                }
-            }
-        }
+        spread(&mut dist, w.max(0) as usize, h.max(0) as usize);
         Reach { spec: *spec, region, w, h, dist, coast: Vec::new() }
     }
 
@@ -197,6 +181,55 @@ impl Reach {
         let (x, z) = World::pos_to_anchor(pos, self.spec.footprint);
         let (x, z) = (x.clamp(0, self.w - 1), z.clamp(0, self.h - 1));
         self.dist.get((z * self.w + x) as usize).map_or(i32::MAX, |&d| d as i32)
+    }
+}
+
+/// Spreads the distances out from the cells at 0 of a `w` by `h` grid (the others at 255): each
+/// cell's distance in cells to the nearest of them (Chebyshev: a diagonal step counts one), 255
+/// for 255 and beyond (every cell, when none is at 0). Two sweeps, from the top left and back
+/// from the bottom right, each cell taking the least of its neighbours' behind it, plus one: exact
+/// for this measure, and on the largest maps a small part of the work of spreading out a cell at
+/// a time (as this once did), which took a module's whole think there. Each sweep a row at a
+/// time, the row before it read alongside: a module's field of the largest maps (the starter
+/// kit's) costs a sixth of its think, where a cell at a time with each neighbour asked in turn cost
+/// a quarter. (TA42 AI's, `sdk/ta42/brain/src/map.rs`, sweeps sixteen cells at a time.)
+pub(crate) fn spread(d: &mut [u8], w: usize, h: usize) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    for z in 0..h {
+        let (done, rest) = d.split_at_mut(z * w);
+        let line = (z > 0).then(|| done[(z - 1) * w..].iter().copied());
+        sweep_row(rest[..w].iter_mut(), line);
+    }
+    for z in (0..h).rev() {
+        let (head, below) = d.split_at_mut((z + 1) * w);
+        let line = (z + 1 < h).then(|| below[..w].iter().rev().copied());
+        sweep_row(head[z * w..].iter_mut().rev(), line);
+    }
+}
+
+/// One row of a sweep: each cell, in the order given, takes the least of itself, the cell before
+/// it plus one and, with the row swept before (`line`, in the same order), the three cells of
+/// that row beside it plus one (255 for a cell beyond the map's edge, adding nothing).
+fn sweep_row<'a>(cells: impl Iterator<Item = &'a mut u8>, line: Option<impl Iterator<Item = u8>>) {
+    let mut last = u8::MAX;
+    match line {
+        Some(mut line) => {
+            let (mut a, mut b) = (u8::MAX, line.next().unwrap_or(u8::MAX));
+            for cell in cells {
+                let c = line.next().unwrap_or(u8::MAX);
+                last = (*cell).min(a.min(b).min(c).saturating_add(1)).min(last.saturating_add(1));
+                *cell = last;
+                (a, b) = (b, c);
+            }
+        }
+        None => {
+            for cell in cells {
+                last = (*cell).min(last.saturating_add(1));
+                *cell = last;
+            }
+        }
     }
 }
 
@@ -288,5 +321,69 @@ impl Grid {
     pub fn at(&self, pos: FxVec3) -> i64 {
         let (x, z) = self.cell(pos);
         self.v[(z * self.w + x) as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The spread the two sweeps replaced: out from the cells at 0 a cell at a time, breadth
+    /// first, no further than 254.
+    fn spread_a_cell_at_a_time(d: &mut [u8], w: i32, h: i32) {
+        let mut queue = std::collections::VecDeque::new();
+        for z in 0..h {
+            for x in 0..w {
+                if d[(z * w + x) as usize] == 0 {
+                    queue.push_back((x, z));
+                }
+            }
+        }
+        while let Some((x, z)) = queue.pop_front() {
+            let d0 = d[(z * w + x) as usize];
+            if d0 >= u8::MAX - 1 {
+                continue;
+            }
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let (nx, nz) = (x + dx, z + dz);
+                    if nx < 0 || nz < 0 || nx >= w || nz >= h {
+                        continue;
+                    }
+                    let i = (nz * w + nx) as usize;
+                    if d[i] == u8::MAX {
+                        d[i] = d0 + 1;
+                        queue.push_back((nx, nz));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_two_sweeps_measure_as_the_spread_a_cell_at_a_time_did() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        // (Grids with no cell inside, one, a few, many; distances past 255; a line, a column.)
+        for (w, h) in [(1, 1), (1, 9), (9, 1), (7, 5), (40, 30), (300, 290), (600, 3), (2, 700)] {
+            for inside in [0, 1, 5, 50, 1000] {
+                let mut swept: Vec<u8> = (0..w * h).map(|_| if next() % 1000 < inside { 0 } else { u8::MAX }).collect();
+                let mut spread = swept.clone();
+                super::spread(&mut swept, w, h);
+                spread_a_cell_at_a_time(&mut spread, w as i32, h as i32);
+                assert_eq!(swept, spread, "{w} by {h}, {inside} cells in 1,000 inside");
+            }
+        }
+        for (w, h, x, z) in [(400, 400, 0, 0), (400, 400, 399, 399), (520, 260, 260, 130), (513, 1, 256, 0)] {
+            let mut swept = vec![u8::MAX; w * h];
+            swept[z * w + x] = 0;
+            let mut spread = swept.clone();
+            super::spread(&mut swept, w, h);
+            spread_a_cell_at_a_time(&mut spread, w as i32, h as i32);
+            assert_eq!(swept, spread, "{w} by {h}, the cell ({x}, {z}) alone inside");
+        }
     }
 }

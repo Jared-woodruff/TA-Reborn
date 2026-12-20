@@ -968,11 +968,9 @@ impl World {
 
     /// World position of a footprint anchored at `anchor` (centre of the footprint).
     pub fn anchor_to_pos(&self, anchor: (i32, i32), fp: (u32, u32)) -> FxVec3 {
-        let (x0, z0) = Self::footprint_origin(anchor, fp);
-        let x = Fx::from_int(x0 as i64 * CELL) + Fx::from_int(fp.0 as i64 * CELL) / 2;
-        let z = Fx::from_int(z0 as i64 * CELL) + Fx::from_int(fp.1 as i64 * CELL) / 2;
+        let (x, z) = ta_ai_api::world::anchor_xz(anchor, fp);
         // Where a building of that footprint stands (see `footprint_top`).
-        FxVec3::new(x, self.footprint_top((x0, z0), fp), z)
+        FxVec3::new(x, self.footprint_top(Self::footprint_origin(anchor, fp), fp), z)
     }
 
     /// Anchor cell for a unit centred at `pos` with footprint `fp` (inverse of anchor_to_pos).
