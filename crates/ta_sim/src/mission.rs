@@ -9,7 +9,7 @@ use ta_data::mission::{Goal, MissionCommand, Toward};
 use crate::defs::{Locomotion, UnitType, UnitTypes};
 use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, heading_of};
-use crate::sim::Sim;
+use crate::sim::{Command, Sim};
 use crate::unit::{Order, Target, Unit, UnitId};
 use crate::vision;
 
@@ -175,7 +175,16 @@ pub struct MissionRules {
     pub priority_targets: Vec<UnitId>,
     /// Unit types computer players build first (`BuildPriority`): (player, type).
     pub build_priority: Vec<(u8, usize)>,
+    /// The player's placed units the mission keeps in hand, in order: their scripts drive them and
+    /// the player's commands pass them by, as though another player of the same colour had them
+    /// (see [`HELD_MISSIONS`]).
+    pub held: Vec<UnitId>,
 }
+
+/// Missions whose player's scripted units are the mission's, not the player's to command: Ambush!'s
+/// convoy (the Core campaign's third mission), transports, trucks and builders going up and down
+/// Thoroughfare 405 on their own while the player rescues as many of them as they can.
+const HELD_MISSIONS: &[&str] = &["CC03.ota"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaHold {
@@ -413,6 +422,10 @@ impl MissionRules {
             }
         }
         for units in [&self.immune, &self.ai_ignored, &self.priority_targets] { ids(mix, units); }
+        // (Only a mission that keeps units in hand has any: every other's hashes as before it could.)
+        if !self.held.is_empty() {
+            ids(mix, &self.held);
+        }
         mix(self.build_priority.len() as i64);
         for &(owner, unit) in &self.build_priority { mix(owner as i64); mix(unit as i64); }
     }
@@ -817,6 +830,45 @@ impl Sim {
     /// Whether a unit still follows its mission script (computer players leave it to it).
     pub fn runs_mission_script(&self, id: UnitId) -> bool {
         self.mission.as_ref().is_some_and(|m| m.scripts.binary_search_by_key(&id, |s| s.unit).is_ok())
+    }
+
+    /// Whether the mission keeps a unit in hand: its owner's commands pass it by (see
+    /// [`MissionRules::held`]).
+    pub fn held_by_mission(&self, id: UnitId) -> bool {
+        self.mission.as_ref().is_some_and(|m| m.held.binary_search(&id).is_ok())
+    }
+
+    /// `c` with the units the mission keeps in hand taken out: `None` when nothing is left of it
+    /// to do; as it is when it names none of them.
+    pub(crate) fn without_held<'a>(&self, c: &'a Command) -> Option<std::borrow::Cow<'a, Command>> {
+        use std::borrow::Cow;
+        if self.mission.as_ref().is_none_or(|m| m.held.is_empty()) {
+            return Some(Cow::Borrowed(c));
+        }
+        let one = |id: &UnitId| (!self.held_by_mission(*id)).then_some(Cow::Borrowed(c));
+        let many = |units: &[UnitId], with: &dyn Fn(Vec<UnitId>) -> Command| {
+            if !units.iter().any(|&id| self.held_by_mission(id)) {
+                return Some(Cow::Borrowed(c));
+            }
+            let left: Vec<UnitId> = units.iter().copied().filter(|&id| !self.held_by_mission(id)).collect();
+            (!left.is_empty()).then(|| Cow::Owned(with(left)))
+        };
+        match c {
+            Command::Order { player, units, order, queue } => many(units, &|units| Command::Order { player: *player, units, order: order.clone(), queue: *queue }),
+            Command::Formation { player, units, order, queue, shape } => {
+                many(units, &|units| Command::Formation { player: *player, units, order: order.clone(), queue: *queue, shape: shape.clone() })
+            }
+            Command::SetActive { player, units, on } => many(units, &|units| Command::SetActive { player: *player, units, on: *on }),
+            Command::SetCloak { player, units, on } => many(units, &|units| Command::SetCloak { player: *player, units, on: *on }),
+            Command::SetToggle { player, units, on } => many(units, &|units| Command::SetToggle { player: *player, units, on: *on }),
+            Command::SetStates { player, units, fire, movement } => many(units, &|units| Command::SetStates { player: *player, units, fire: *fire, movement: *movement }),
+            Command::SelfDestruct { player, units } => many(units, &|units| Command::SelfDestruct { player: *player, units }),
+            Command::SetRepeat { player, factories, on } => many(factories, &|factories| Command::SetRepeat { player: *player, factories, on: *on }),
+            Command::GiveUnits { player, units, to } => many(units, &|units| Command::GiveUnits { player: *player, units, to: *to }),
+            Command::Produce { factory, .. } | Command::SetRally { factory, .. } | Command::QueueFront { factory, .. } => one(factory),
+            Command::EditQueue { unit, .. } | Command::DropOrder { unit, .. } | Command::DirectControl { unit, .. } => one(unit),
+            _ => Some(Cow::Borrowed(c)),
+        }
     }
 
     /// Whether the mission makes a unit immune to harm (but its own blast).
@@ -1341,6 +1393,8 @@ pub fn setup_mission(
         placed.push((id, pu));
     }
     let mut scripts = Vec::new();
+    let mut held = Vec::new();
+    let holds = HELD_MISSIONS.iter().any(|m| m.eq_ignore_ascii_case(&mission.file));
     // The units each flag of the placed units marks, in order.
     let marked = |flag: fn(&ta_data::mission::PlacedUnit) -> bool| {
         let mut ids: Vec<UnitId> = placed.iter().filter(|(_, pu)| flag(pu)).map(|(id, _)| *id).collect();
@@ -1372,9 +1426,13 @@ pub fn setup_mission(
             let owner = sim.unit(id).map_or(0, |u| u.owner);
             let doing = if transport.is_some() { Doing::Aboard } else { Doing::Next };
             scripts.push(UnitScript { unit: id, owner, since: sim.tick, steps, doing, watch: Vec::new() });
+            if holds && owner == 0 {
+                held.push(id);
+            }
         }
     }
     scripts.sort_by_key(|s| s.unit);
+    held.sort();
     let goals: Vec<ta_data::mission::Goal> = mission.victory.iter().chain(&mission.defeat).cloned().collect();
     let mut rules = MissionRules::new(0, &goals, &sim.types);
     rules.all_victory = true;
@@ -1384,6 +1442,7 @@ pub fn setup_mission(
     rules.ai_ignored = ai_ignored;
     rules.priority_targets = priority_targets;
     rules.build_priority = build_priority;
+    rules.held = held;
     // `maxunits`: each player's unit limit (the missions without one have none).
     if let Some(n) = mission.max_units {
         sim.unit_limit = n.max(1);

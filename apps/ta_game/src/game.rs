@@ -2230,13 +2230,14 @@ impl Game {
                 None => self.countdown_said = None,
             }
         }
-        // (A beaten player watching their team keeps only what the team sees.)
+        // (A beaten player watching their team keeps only what the team sees. Units a mission keeps
+        // in hand, Ambush!'s convoy, are not the player's to pick, though they are of their colour.)
         let mut selection = std::mem::take(&mut self.selection);
-        selection.retain(|&id| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player || self.spectator && self.may_pick_watching(u)));
+        selection.retain(|&id| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player && !self.sim.held_by_mission(id) || self.spectator && self.may_pick_watching(u)));
         self.selection = selection;
         let (sim, me, spectator) = (&self.sim, self.local_player, self.spectator);
         for group in &mut self.groups {
-            group.retain(|&id| sim.unit(id).is_some_and(|u| spectator || u.owner == me));
+            group.retain(|&id| sim.unit(id).is_some_and(|u| spectator || u.owner == me && !sim.held_by_mission(id)));
         }
         // Watching our team fight on: its victory is ours too.
         if self.outcome.is_none() && self.watching_team {
@@ -3843,7 +3844,7 @@ impl Game {
         let me = self.local_player;
         let hovered = self.hovered.and_then(|h| self.sim.unit(h));
         if self.selection.is_empty() || self.spectator {
-            return if hovered.is_some_and(|u| u.owner == me) { C::Select } else { C::Normal };
+            return if hovered.is_some_and(|u| u.owner == me && !self.sim.held_by_mission(u.id)) { C::Select } else { C::Normal };
         }
         // (With left-button orders, a click on our own unit selects it.)
         if self.order_button == ta_config::OrderButton::Left && hovered.is_some_and(|u| self.clicks_select(u.id, self.shift_held)) {

@@ -157,7 +157,8 @@ pub use transport::{Client, Host, HostEvent};
 /// second's first tick (`ta_ai::Schedule::Together`), where a game of the contract's 1.1 would
 /// think them on turns of their own.
 /// 152: simulation 143, builders reclaim enemy units.
-pub const PROTOCOL: u32 = 152;
+/// 153: simulation 144, Ambush!'s convoy is the mission's.
+pub const PROTOCOL: u32 = 153;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

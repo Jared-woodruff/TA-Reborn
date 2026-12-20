@@ -118,6 +118,9 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Core campaign, mission 3 (Ambush!): the convoy on Thoroughfare 405 (the transports, trucks and
+  builders you start with that go their own way) is no longer yours to command. It keeps to its
+  route in your colour while you rescue as many of its transports as you can.
 - Builders reclaim enemy units, as in TA: Reclaim on an enemy in sight wears its hull away, and its
   metal comes to you as it goes. The enemy fights on meanwhile, moving and firing, until nothing
   of it is left: a kill for you and a loss for its owner. Allies' units are left alone, and so
