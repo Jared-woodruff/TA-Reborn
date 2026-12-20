@@ -456,6 +456,7 @@ fn taking_apart(sim: &mut Sim) -> (UnitId, UnitId, UnitId) {
 fn reclaim_data() -> GameData {
     data_of(&[
         unit("RECLAIMER", "Builder=1; WorkerTime=100; CanMove=1; MaxVelocity=1; BuildDistance=128; CanReclamate=1; FootprintX=1; FootprintZ=1;"),
+        unit("WALKER", "CanMove=1; MaxVelocity=1; Acceleration=0.5; BrakeRate=0.5; TurnRate=900; BuildTime=600; BuildCostMetal=60; MaxDamage=500; FootprintX=1; FootprintZ=1;"),
         unit("HELPER", "Builder=1; WorkerTime=1000; CanMove=1; MaxVelocity=1; BuildDistance=128; FootprintX=1; FootprintZ=1;"),
         // (Switched on and set to hold fire as it is finished: TA's extractors, Big Bertha.)
         unit("TOWER", "BuildTime=600; BuildCostMetal=60; BuildCostEnergy=600; FootprintX=2; FootprintZ=2; OnOffable=1; ActivateWhenBuilt=1; Weapon1=SHELL; NoAutoFire=1;"),
@@ -508,14 +509,16 @@ fn a_unit_taken_apart_while_another_builder_repairs_it_is_finished_once() {
     assert_eq!((e.metal, e.energy), (metal + cost, energy), "its metal back, the repair free");
 }
 
-/// One left part taken apart (its reclaimer stopped) is built back up at a build's price, and
-/// is whole again without being finished a second time: no `UnitCompleted`, and not switched
-/// back on nor set to hold fire again (the player switched it off and set it to fire at will).
+/// One left part taken apart (its reclaimer stopped) is whole again a second later, free: its
+/// metal was never paid out, so nothing is paid back. It is not finished a second time (no
+/// `UnitCompleted`, not switched back on nor set to hold fire again: the player switched it off
+/// and set it to fire at will), and it takes orders again. (It stood as a frame refusing every
+/// order until a builder built it back up, at a build's price.)
 #[test]
-fn a_unit_left_part_taken_apart_is_built_back_up_without_being_finished_again() {
+fn a_unit_left_part_taken_apart_is_whole_again_and_free() {
     let mut sim = sim_of(reclaim_data(), 1);
     sim.set_starting_resources(0, Fx::from_int(500), Fx::from_int(5000));
-    let (target, reclaimer, helper) = taking_apart(&mut sim);
+    let (target, reclaimer, _) = taking_apart(&mut sim);
     assert!(sim.unit(target).is_some_and(|u| u.finished && u.activated && u.fire_state == 0), "switched on and holding fire as finished");
     sim.step(&[
         Command::SetActive { player: 0, units: vec![target], on: false },
@@ -530,33 +533,54 @@ fn a_unit_left_part_taken_apart_is_built_back_up_without_being_finished_again() 
         sim.step(&[]);
     }
     assert!(sim.unit(target).is_some_and(|u| u.build_work <= total / 2), "half taken apart");
-    sim.step(&[Command::Order { player: 0, units: vec![reclaimer], order: Order::Stop, queue: false }]);
-    for _ in 0..TICKS_PER_SECOND {
-        sim.step(&[]);
-    }
-    assert!(sim.unit(target).is_some_and(|u| !u.is_complete() && !sim.being_taken_apart(u)), "left part taken apart");
-    assert_eq!(completions(&mut sim, target), 0);
     let (metal, energy) = (sim.players[0].economy.metal, sim.players[0].economy.energy);
-    let left = sim.unit(target).unwrap().build_work;
-    let tt = sim.types.get(sim.unit(target).unwrap().type_id).clone();
-    sim.step(&[Command::Order { player: 0, units: vec![helper], order: Order::Repair(target), queue: false }]);
-    let mut finished = completions(&mut sim, target);
-    for _ in 0..600 {
-        if sim.unit(target).is_some_and(|u| u.is_complete()) {
-            break;
-        }
+    sim.step(&[Command::Order { player: 0, units: vec![reclaimer], order: Order::Stop, queue: false }]);
+    assert!(sim.unit(target).is_some_and(|u| !u.is_complete()), "still in parts the moment it is let go");
+    let mut finished = 0;
+    for _ in 0..TICKS_PER_SECOND {
         sim.step(&[]);
         finished += completions(&mut sim, target);
     }
     let u = sim.unit(target).unwrap();
-    assert!(u.is_complete(), "built back up");
+    assert!(u.is_complete() && u.taken_apart_at.is_none() && u.reclaim_owed == Fx::ZERO, "whole again a second later");
     assert_eq!(finished, 0, "whole again, not finished again");
     assert_eq!((u.activated, u.fire_state), (false, 2), "as the player left it");
     assert_eq!(sim.players[0].stats.built, 0);
+    // (Nothing came in for the half taken apart, so nothing goes out for it either: what the
+    // economy did meanwhile is its income alone.)
     let e = &sim.players[0].economy;
-    let price = |of: Fx| of.share(total, total) - of.share(left, total);
-    assert_eq!(e.metal, metal - price(tt.cost_metal), "the metal its reclaim gave back paid again");
-    assert_eq!(e.energy, energy - price(tt.cost_energy), "and the energy, as a build pays it");
+    assert!(e.metal >= metal && e.energy >= energy, "free: {} {} from {metal} {energy}", e.metal, e.energy);
+}
+
+/// An order to one of ours its own builders are taking apart lets it go at once: the reclaim
+/// is given up, it is whole again, and it carries the order out. (Taken apart, it refused every
+/// order: a constructor reclaimed and then told to build stood frozen.)
+#[test]
+fn an_order_to_a_unit_being_taken_apart_lets_it_go() {
+    let mut sim = sim_of(reclaim_data(), 1);
+    sim.set_starting_resources(0, Fx::from_int(500), Fx::from_int(5000));
+    let (_, reclaimer, _) = taking_apart(&mut sim);
+    let walker = put(&mut sim, "WALKER", 0, 260, true);
+    sim.step(&[Command::Order { player: 0, units: vec![reclaimer], order: Order::ReclaimUnit(walker), queue: false }]);
+    for _ in 0..120 {
+        if sim.unit(walker).is_some_and(|u| !u.is_complete()) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(walker).is_some_and(|u| sim.being_taken_apart(u)), "the reclaim has begun");
+    let from = sim.unit(walker).unwrap().pos;
+    let to = from + FxVec3::from_ints(0, 0, 200);
+    sim.step(&[Command::Order { player: 0, units: vec![walker], order: Order::Move(to), queue: false }]);
+    let u = sim.unit(walker).unwrap();
+    assert!(u.is_complete() && !sim.being_taken_apart(u), "whole again at once");
+    assert!(matches!(u.orders.front(), Some(Order::Move(_))), "and it takes the order: {:?}", u.orders);
+    assert!(!sim.unit(reclaimer).unwrap().orders.contains(&Order::ReclaimUnit(walker)), "its reclaimer has let it go");
+    for _ in 0..90 {
+        sim.step(&[]);
+    }
+    let u = sim.unit(walker).unwrap();
+    assert!(u.is_complete() && (u.pos - from).length() > Fx::from_int(20), "and goes: {:?} from {:?}", u.pos, from);
 }
 
 /// A patrolling constructor passes over a building its side is taking apart (work on it would

@@ -143,6 +143,11 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- One of your own units you have begun reclaiming is no longer stuck as a frame when the reclaim
+  stops: left alone a second, it is whole again (fading back in), free, and back at work. Giving
+  it any order lets it go at once and calls its reclaimers off. (A constructor reclaimed and then
+  told to build stood frozen.)
+- A building's frame laid on its site flares a bright green for a moment, to show where it went.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.

@@ -2094,6 +2094,9 @@ impl Sim {
                 if let Order::Build { type_id, .. } = order && !self.is_allowed(*type_id) {
                     return;
                 }
+                for &id in units {
+                    self.spare_from_reclaim(*player, id);
+                }
                 // Under the rule, a group sent somewhere goes as a formation.
                 if self.group_formations && units.len() >= 2 && crate::formation::order_point(order).is_some() {
                     self.form(*player, units, order, *queue, &crate::formation::Shape::Rows { facing: None });
@@ -2109,6 +2112,9 @@ impl Sim {
             Command::Formation { player, units, order, queue, shape } => {
                 if crate::formation::order_point(order).is_none() {
                     return;
+                }
+                for &id in units {
+                    self.spare_from_reclaim(*player, id);
                 }
                 if self.group_formations {
                     self.form(*player, units, order, *queue, shape);
@@ -2447,6 +2453,7 @@ impl Sim {
         self.update_drones();
         let t3 = std::time::Instant::now();
         self.decay_abandoned_frames();
+        self.whole_again();
         self.process_deaths();
         self.check_defeat();
         self.check_mission();
@@ -4685,6 +4692,59 @@ impl Sim {
     /// construction is (paid for), whole again without being finished a second time.
     pub fn being_taken_apart(&self, u: &Unit) -> bool {
         u.finished && !u.is_complete() && u.taken_apart_at.is_some_and(|at| self.tick < at + TICKS_PER_SECOND as u64)
+    }
+
+    /// One of ours its own side had begun taking apart, left alone a second (its builders gone
+    /// off or stopped, or kept off it by an order of its own: `Sim::spare_from_reclaim`): whole
+    /// again, its health what the taking apart left it, and at work again. (It stood as a frame,
+    /// orders refused, until a builder built it back up.) Nothing of its metal was paid for it.
+    fn whole_again(&mut self) {
+        let tick = self.tick;
+        let left: Vec<UnitId> = self
+            .units
+            .iter()
+            .flatten()
+            .filter(|u| !u.dead && u.finished && !u.is_complete() && u.factory.is_none() && u.taken_apart_at.is_some_and(|at| tick >= at + TICKS_PER_SECOND as u64))
+            .map(|u| u.id)
+            .collect();
+        for id in left {
+            self.restore(id);
+        }
+    }
+
+    /// Makes one of ours that its own side had begun taking apart whole again (`whole_again`).
+    fn restore(&mut self, id: UnitId) {
+        let types = self.types.clone();
+        let Some(u) = self.unit_mut(id).filter(|u| !u.dead && u.finished && !u.is_complete()) else { return };
+        let t = types.get(u.type_id);
+        u.set_build_work(t.build_work, t.build_work);
+        u.taken_apart_at = None;
+        u.reclaim_owed = Fx::ZERO;
+        u.health = u.health.max(Fx::ONE).min(u.max_health(t));
+    }
+
+    /// An order of its owner's to one of theirs that their own builders are taking apart: they
+    /// let it go (their reclaim of it given up), and it is whole again at once, to carry the
+    /// order out. (Taken apart, it refused every order till it was built back up.)
+    pub(crate) fn spare_from_reclaim(&mut self, player: u8, id: UnitId) {
+        if !self.unit(id).is_some_and(|u| u.owner == player && !u.dead && u.finished && !u.is_complete()) {
+            return;
+        }
+        let takers: Vec<UnitId> = self.units.iter().flatten().filter(|b| !b.dead && b.owner == player && b.orders.contains(&Order::ReclaimUnit(id))).map(|b| b.id).collect();
+        for b in takers {
+            let front = self.unit(b).is_some_and(|b| b.orders.front() == Some(&Order::ReclaimUnit(id)));
+            if front {
+                self.finish_build_job(b);
+                self.stop(b);
+            }
+            if let Some(b) = self.unit_mut(b) {
+                b.orders.retain(|o| *o != Order::ReclaimUnit(id));
+                if front && !b.stance_is_scripted() {
+                    b.in_build_stance = false;
+                }
+            }
+        }
+        self.restore(id);
     }
 
     /// Construction left with nobody at it ([`Unit::worked_at`] [`FRAME_GRACE`] ago or more; not

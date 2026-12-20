@@ -725,6 +725,9 @@ pub struct Remnant {
     pub flying: bool,
 }
 
+/// Ticks a unit let go whole again takes to be drawn whole (half a second).
+const MENDED_TICKS: u32 = 15;
+
 #[derive(Default)]
 pub struct Scene {
     /// Per unit slot of the simulation, the unit there and how it is drawn (twenty thousand
@@ -770,6 +773,12 @@ pub struct Scene {
     /// Staged scenes: frames drawn as far built as the scene has them rather than as far as the
     /// game has them (at the tick before and at this one, drawn between; see `stage.rs`).
     pub build_shown: HashMap<UnitId, (f32, f32)>,
+    /// Units of a side's own that it is taking apart, as far built as they were last tick; and
+    /// those let go, whole again (`Sim::whole_again`), with how far built they were drawn when
+    /// let go and the ticks they have been whole: drawn filling back in over [`MENDED_TICKS`]
+    /// rather than whole at once.
+    in_parts: HashMap<UnitId, f32>,
+    mended: HashMap<UnitId, (f32, u32)>,
     /// The ground levelled under the buildings put down since the renderer last took them (see
     /// [`ground_pad`], [`Scene::take_pads`]).
     pads: Vec<ta_render::GroundPad>,
@@ -1035,12 +1044,55 @@ impl Scene {
         Some(root)
     }
 
+    /// Follows the units their own side is taking apart, and those let go (`in_parts`, `mended`).
+    fn mend(&mut self, sim: &Sim, jump: bool) {
+        if jump {
+            self.in_parts.clear();
+            self.mended.clear();
+        }
+        self.mended.retain(|id, (_, ticks)| {
+            *ticks += 1;
+            *ticks < MENDED_TICKS && sim.unit(*id).is_some_and(|u| !u.dead && u.is_complete())
+        });
+        let in_parts = std::mem::take(&mut self.in_parts);
+        for (id, was) in in_parts {
+            match sim.unit(id).filter(|u| !u.dead) {
+                Some(u) if u.is_complete() => {
+                    self.mended.insert(id, (was, 0));
+                }
+                Some(u) if u.finished => {
+                    self.in_parts.insert(id, u.build_progress.to_f32());
+                }
+                _ => {}
+            }
+        }
+        for u in sim.units() {
+            if !u.dead && u.finished && !u.is_complete() {
+                self.in_parts.entry(u.id).or_insert(u.build_progress.to_f32());
+            }
+        }
+    }
+
+    /// How far built a unit is drawn: as far as it is, but one just let go whole again filling
+    /// back in from where it was left (`mend`).
+    fn drawn_built(&self, u: &Unit, alpha: f32) -> f32 {
+        match self.mended.get(&u.id) {
+            Some(&(from, ticks)) => {
+                let k = ((ticks as f32 + alpha) / MENDED_TICKS as f32).clamp(0.0, 1.0);
+                let k = k * k * (3.0 - 2.0 * k);
+                from + (1.0 - from) * k
+            }
+            None => u.build_progress.to_f32(),
+        }
+    }
+
     /// Call after every simulation tick: records poses for interpolation. (Called twice at
     /// the same tick, as after a load or a seek, it settles every unit where it stands.)
     pub fn after_tick(&mut self, sim: &Sim) {
         use rayon::prelude::*;
         let jump = self.last_tick.is_none_or(|t| t + 1 != sim.tick);
         self.last_tick = Some(sim.tick);
+        self.mend(sim, jump);
         // (A pose for the shots is the frame's: the tick's states and springs.)
         self.muzzle_posed = None;
         let slots = sim.unit_slots();
@@ -1383,7 +1435,7 @@ impl Scene {
             flags |= (run.round() as u32).min(255) << ta_render::model::FLAG_RUN_SHIFT;
             // Its lights out as far as it has stopped working (bits 24-31).
             flags |= lights_out(v.lights, alpha) << ta_render::model::FLAG_LIGHTS_OUT_SHIFT;
-            let build = self.build_shown.get(&u.id).map_or(u.build_progress.to_f32(), |&(before, now)| before + (now - before) * alpha);
+            let build = self.build_shown.get(&u.id).map_or_else(|| self.drawn_built(u, alpha), |&(before, now)| before + (now - before) * alpha);
             // Its animated textures play where its script lets them (TA's `dont-cache`).
             let playing = u.textures_playing(t);
             out.push(DrawInstance { model, pieces: &v.matrices, team: color, flags, build, damage, piece: None, travel, playing, key: DrawInstance::unit_key(u.id.slot, u.id.generation) });
@@ -1805,6 +1857,54 @@ mod tests {
         if module.is_none() {
             assert_eq!(raised, ["CORFAV"], "of TA's own vehicles, the Weasel alone hangs below where it stands");
         }
+    }
+
+    /// One of ours its own side was taking apart, let go whole again: drawn filling back in
+    /// from where it was left over half a second, not whole at once.
+    #[test]
+    fn a_unit_let_go_whole_again_fills_back_in() {
+        use ta_sim::{Command, Fx, FxVec3, Order};
+        let data = std::sync::Arc::new(data_of(&[
+            ("units/test.fbi", "[UNITINFO]{UnitName=TEST;MaxDamage=1000;BuildTime=600;BuildCostMetal=60;FootprintX=1;FootprintZ=1;}"),
+            ("units/rec.fbi", "[UNITINFO]{UnitName=REC;Builder=1;WorkerTime=100;CanMove=1;MaxVelocity=1;BuildDistance=128;CanReclamate=1;FootprintX=1;FootprintZ=1;}"),
+        ]));
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 32, height: 32, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![10; 1024], features: vec![ta_formats::tnt::FEATURE_NONE; 1024], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players = [ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false }];
+        let mut sim = Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
+        let kind = sim.types.id("TEST").unwrap();
+        let id = sim.spawn_unit(kind, 0, FxVec3::from_ints(200, 10, 200), 0, true).unwrap();
+        let rec = sim.spawn_unit(sim.types.id("REC").unwrap(), 0, FxVec3::from_ints(160, 10, 200), 0, true).unwrap();
+        let mut scene = Scene::default();
+        scene.models.insert(kind, Some(0));
+        let drawn = |scene: &mut Scene, sim: &Sim| scene.instances(sim, 0.0, &|_| false, &|_| true, (Vec2::ZERO, Vec2::splat(512.0)), 0.0).iter().find(|d| d.key == DrawInstance::unit_key(id.slot, id.generation)).unwrap().build;
+        scene.after_tick(&sim);
+        // Taken apart to about half...
+        let mut order = vec![Command::Order { player: 0, units: vec![rec], order: Order::ReclaimUnit(id), queue: false }];
+        for _ in 0..600 {
+            sim.step(&std::mem::take(&mut order));
+            scene.after_tick(&sim);
+            if sim.unit(id).unwrap().build_progress.to_f32() < 0.6 {
+                break;
+            }
+        }
+        let left = sim.unit(id).unwrap().build_progress.to_f32();
+        assert!(left < 0.6, "half taken apart: {left}");
+        // ...and let go: whole again a second later.
+        sim.step(&[Command::Order { player: 0, units: vec![rec], order: Order::Stop, queue: false }]);
+        scene.after_tick(&sim);
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            sim.step(&[]);
+            scene.after_tick(&sim);
+            if sim.unit(id).unwrap().is_complete() {
+                seen.push(drawn(&mut scene, &sim));
+            }
+        }
+        assert!(seen.len() > MENDED_TICKS as usize, "whole again: {seen:?}");
+        assert!((seen[0] - left).abs() < 0.05, "from where it was left ({left}): {seen:?}");
+        assert!(seen.windows(2).all(|w| w[1] >= w[0]) && seen[MENDED_TICKS as usize / 2] < 0.95, "filling in by degrees: {seen:?}");
+        assert_eq!(seen[MENDED_TICKS as usize], 1.0, "whole within half a second: {seen:?}");
     }
 
     /// Quality comparisons restore a snapshot from before the battle. A later hit must not
