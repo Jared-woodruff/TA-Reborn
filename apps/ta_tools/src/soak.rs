@@ -131,7 +131,10 @@ fn find(asked: &Asked, given: &[ta_vfs::mods::ModInfo], vfs: &ta_vfs::Vfs) -> Re
     let label = format!("{}/{}", info.manifest.id, player.id);
     anyhow::ensure!(player.complete(), "{label}: the game would not offer it (`ta-tools validate-mod` says why)");
     let path = player.module_path().ok_or_else(|| anyhow::anyhow!("{label}: its module is no ai/<name>.wasm"))?;
-    let module = vfs.read_layer(&info.manifest.id, &path).map_err(|_| anyhow::anyhow!("{label}: its module, {path}, is not in the mod (`ta-tools ai build` makes it)"))?;
+    // (As the game reads it: a mod that counts only where seated, whatever a mod after it replaces
+    // `ai/` with.)
+    let read = if ta_vfs::mods::counts_only_where_seated(info) { vfs.read_layer_whole(&info.manifest.id, &path) } else { vfs.read_layer(&info.manifest.id, &path) };
+    let module = read.map_err(|_| anyhow::anyhow!("{label}: its module, {path}, is not in the mod (`ta-tools ai build` makes it)"))?;
     for (option, choice) in &asked.options {
         let Some(o) = player.options.iter().find(|o| o.id == *option) else {
             let theirs: Vec<&str> = player.options.iter().map(|o| o.id.as_str()).collect();

@@ -141,6 +141,11 @@ pub struct Vfs {
     /// reads each layer's files of a kind (a mod's scenarios, [`Vfs::layer_list`]) finds those
     /// too, where two mods have a file of the same name.
     shadowed: Vec<(String, FileRef)>,
+    /// The files a later layer's folder took the place of, whole ([`Vfs::hide`]): no longer the
+    /// game's, nor their layer's ([`Vfs::layer_list`]), but still read by a mod that counts only
+    /// where a battle seats its computer players ([`Vfs::read_layer_whole`]): its modules, the same
+    /// whatever another mod replaces the folder with, in whichever order the two are mounted.
+    hidden: Vec<(String, FileRef)>,
 }
 
 /// Normalises a path for lookup: lowercase, forward slashes, no leading or doubled slashes.
@@ -271,6 +276,7 @@ impl Vfs {
             (path, file)
         };
         self.shadowed.extend(staged.shadowed.into_iter().map(moved));
+        self.hidden.extend(staged.hidden.into_iter().map(moved));
         for (path, file) in staged.index.into_iter().map(moved) {
             if let Some(before) = self.index.insert(path.clone(), file) {
                 self.shadowed.push((path, before));
@@ -294,7 +300,8 @@ impl Vfs {
         Ok(())
     }
 
-    /// Hides what the layers mounted so far have in the folders a mod replaces.
+    /// Hides what the layers mounted so far have in the folders a mod replaces (kept as their
+    /// layers' own, `hidden`).
     fn hide(&mut self, renames: &Renames) {
         for (_, to) in &renames.0 {
             let hidden: Vec<String> = self.index.range(to.clone()..).take_while(|(k, _)| k.starts_with(to.as_str())).map(|(k, _)| k.clone()).collect();
@@ -302,9 +309,13 @@ impl Vfs {
                 log::info!("hiding {} files in {to} (a mod replaces the folder)", hidden.len());
             }
             for k in hidden {
-                self.index.remove(&k);
+                if let Some(r) = self.index.remove(&k) {
+                    self.hidden.push((k, r));
+                }
             }
-            self.shadowed.retain(|(k, _)| !k.starts_with(to.as_str()));
+            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.shadowed).into_iter().partition(|(k, _)| k.starts_with(to.as_str()));
+            self.shadowed = kept;
+            self.hidden.extend(gone);
         }
     }
 
@@ -432,21 +443,41 @@ impl Vfs {
     /// their sizes: those a later layer's file of the same path hides too, as the layer has them.
     /// Normalised and sorted.
     pub fn layer_tree(&self, layer: &str, dir: &str) -> Vec<(String, u64)> {
+        self.layer_tree_of(layer, dir, false)
+    }
+
+    /// [`Vfs::layer_tree`], with those a later layer's folder replaced too (see `hidden`).
+    pub fn layer_tree_whole(&self, layer: &str, dir: &str) -> Vec<(String, u64)> {
+        self.layer_tree_of(layer, dir, true)
+    }
+
+    fn layer_tree_of(&self, layer: &str, dir: &str, whole: bool) -> Vec<(String, u64)> {
         let mut prefix = normalize(dir);
         if !prefix.is_empty() && !prefix.ends_with('/') {
             prefix.push('/');
         }
         let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
         let mut keys: Vec<&String> = self.index.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).filter(|(_, r)| of_layer(r)).map(|(k, _)| k)
-            .chain(self.shadowed.iter().filter(|(k, r)| k.starts_with(&prefix) && of_layer(r)).map(|(k, _)| k))
+            .chain(self.beneath(whole).filter(|(k, r)| k.starts_with(&prefix) && of_layer(r)).map(|(k, _)| k))
             .collect();
         keys.sort();
         keys.dedup();
-        keys.into_iter().filter_map(|key| {
-            let r = self.index.get(key).filter(|r| of_layer(r)).copied()
-                .or_else(|| self.shadowed.iter().rev().find(|(k, r)| k == key && of_layer(r)).map(|(_, r)| *r))?;
-            Some((key.clone(), self.size_of(r)?))
-        }).collect()
+        keys.into_iter().filter_map(|key| Some((key.clone(), self.size_of(self.layer_file(layer, key, whole)?)?))).collect()
+    }
+
+    /// The files later layers took the place of, earliest first: those of the same path, and with
+    /// `whole`, those whose folder they replaced.
+    fn beneath(&self, whole: bool) -> impl DoubleEndedIterator<Item = &(String, FileRef)> {
+        self.shadowed.iter().chain(if whole { &self.hidden[..] } else { &[] })
+    }
+
+    /// The file at `key` (normalised) as the layer `layer` has it: the one the game reads, else
+    /// the latest a later layer's file of the same path hides (or, with `whole`, its folder).
+    fn layer_file(&self, layer: &str, key: &str, whole: bool) -> Option<FileRef> {
+        let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
+        self.index.get(key).filter(|r| of_layer(r)).copied()
+            .or_else(|| self.shadowed.iter().rev().find(|(k, r)| k == key && of_layer(r)).map(|(_, r)| *r))
+            .or_else(|| self.hidden.iter().rev().filter(|_| whole).find(|(k, r)| k == key && of_layer(r)).map(|(_, r)| *r))
     }
 
     /// Reads a whole file.
@@ -521,6 +552,15 @@ impl Vfs {
     /// Normalised and sorted. (What a kind of file each mod keeps apart reads: two mods'
     /// scenarios of one file name are two scenarios.)
     pub fn layer_list(&self, layer: &str, dir: &str, ext: Option<&str>) -> Vec<String> {
+        self.layer_list_of(layer, dir, ext, false)
+    }
+
+    /// [`Vfs::layer_list`], with those a later layer's folder replaced too (see `hidden`).
+    pub fn layer_list_whole(&self, layer: &str, dir: &str, ext: Option<&str>) -> Vec<String> {
+        self.layer_list_of(layer, dir, ext, true)
+    }
+
+    fn layer_list_of(&self, layer: &str, dir: &str, ext: Option<&str>, whole: bool) -> Vec<String> {
         let mut prefix = normalize(dir);
         if !prefix.is_empty() && !prefix.ends_with('/') {
             prefix.push('/');
@@ -531,7 +571,7 @@ impl Vfs {
                 && self.sources[r.source as usize].info.layer == layer
         };
         let mut out: Vec<String> = self.index.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone())
-            .chain(self.shadowed.iter().filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone()))
+            .chain(self.beneath(whole).filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone()))
             .collect();
         out.sort();
         out.dedup();
@@ -554,11 +594,18 @@ impl Vfs {
     /// Reads the file at `path` as the layer `layer` has it, whether a later layer's file of the
     /// same path hides it or not (see [`Vfs::layer_list`]).
     pub fn read_layer(&self, layer: &str, path: &str) -> Result<Vec<u8>> {
+        self.read_layer_of(layer, path, false)
+    }
+
+    /// [`Vfs::read_layer`], where a later layer's folder replaced the file's too (see `hidden`):
+    /// how a mod that counts only where a battle seats its computer players reads its own files.
+    pub fn read_layer_whole(&self, layer: &str, path: &str) -> Result<Vec<u8>> {
+        self.read_layer_of(layer, path, true)
+    }
+
+    fn read_layer_of(&self, layer: &str, path: &str, whole: bool) -> Result<Vec<u8>> {
         let key = normalize(path);
-        let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
-        let found = self.index.get(&key).filter(|r| of_layer(r)).copied()
-            .or_else(|| self.shadowed.iter().rev().find(|(k, r)| *k == key && of_layer(r)).map(|(_, r)| *r));
-        let r = found.ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        let r = self.layer_file(layer, &key, whole).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
         self.read_ref(key, r)
     }
 
@@ -922,6 +969,37 @@ mod tests {
             assert!(!vfs.exists("guim/armcom1.gui"));
             assert!(vfs.exists("units/armcom.fbi"), "other folders stay");
         }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_layers_own_files_are_still_read_whole_once_a_later_one_replaces_their_folder() {
+        let base = std::env::temp_dir().join(format!("ta_vfs_hidden_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (game, bots, tables) = (base.join("game"), base.join("bots"), base.join("tables"));
+        for (dir, file, text) in [(&game, "ai/default.txt", "base"), (&bots, "ai/bots.wasm", "module"), (&bots, "ai/bots/plan.txt", "plan"), (&tables, "myai/default.txt", "tables")] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&game, "base").unwrap();
+        vfs.mount_mod_dir(&bots, "bots").unwrap();
+        vfs.mount_mod_dir_renamed(&tables, "tables", &Renames::new(&BTreeMap::from([("myai".to_string(), "ai".to_string())]))).unwrap();
+        // The game reads the folder that replaced theirs...
+        assert_eq!(vfs.read("ai/default.txt").unwrap(), b"tables");
+        assert!(!vfs.exists("ai/bots.wasm"));
+        assert_eq!(vfs.list("ai", None, true), ["ai/default.txt"]);
+        // ...and its layer's listings, as they always were...
+        assert!(vfs.read_layer("bots", "ai/bots.wasm").is_err());
+        assert!(vfs.layer_list("bots", "ai", Some("wasm")).is_empty());
+        assert!(vfs.layer_tree("bots", "ai").is_empty());
+        // ...but a mod that counts only where seated reads its own, as mounted the other way round.
+        assert_eq!(vfs.read_layer_whole("bots", "ai/bots.wasm").unwrap(), b"module");
+        assert_eq!(vfs.layer_list_whole("bots", "ai", Some("wasm")), ["ai/bots.wasm"]);
+        assert_eq!(vfs.layer_tree_whole("bots", "ai"), [("ai/bots.wasm".to_string(), 6), ("ai/bots/plan.txt".to_string(), 4)]);
+        assert_eq!(vfs.read_layer_whole("base", "ai/default.txt").unwrap(), b"base");
+        assert_eq!(vfs.read_layer_whole("tables", "ai/default.txt").unwrap(), b"tables");
         let _ = std::fs::remove_dir_all(base);
     }
 }

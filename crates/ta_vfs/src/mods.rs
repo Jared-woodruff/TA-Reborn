@@ -1512,8 +1512,10 @@ impl BattleAiFiles {
     pub fn new(vfs: &crate::Vfs, seat_only: &BTreeSet<String>, seated: &BTreeSet<String>) -> BattleAiFiles {
         let mut sizes: BTreeMap<String, u64> = vfs.list_without("ai", true, seat_only).into_iter().filter_map(|p| Some((p.clone(), vfs.size_without(&p, seat_only)?))).collect();
         let mut from = BTreeMap::new();
+        // (Each its own files whole, whatever a mod mounted after it replaces their folder with:
+        // the same on every computer, in whichever order its mods are on.)
         for id in seated.iter().filter(|id| seat_only.contains(*id)) {
-            for (path, size) in vfs.layer_tree(id, "ai") {
+            for (path, size) in vfs.layer_tree_whole(id, "ai") {
                 if sizes.get(&path).is_none() || from.contains_key(&path) {
                     sizes.insert(path.clone(), size);
                     from.insert(path, id.clone());
@@ -1527,7 +1529,7 @@ impl BattleAiFiles {
     /// not read (logged).
     pub fn read(&self, vfs: &crate::Vfs, path: &str) -> Option<Vec<u8>> {
         let read = match self.from.get(path) {
-            Some(id) => vfs.read_layer(id, path),
+            Some(id) => vfs.read_layer_whole(id, path),
             None => vfs.read_without(path, &self.seat_only),
         };
         match read {

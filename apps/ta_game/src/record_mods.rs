@@ -69,7 +69,7 @@ impl InPlay {
     /// The computer players they bring that the game offers (`crate::mod_ai::offered`), from
     /// `vfs`, the game's files they are mounted in: found once.
     pub fn computer_players(&self, vfs: &ta_vfs::Vfs) -> &[crate::mod_ai::Offered] {
-        self.computers.get_or_init(|| crate::mod_ai::offered(&self.mods, vfs))
+        self.computers.get_or_init(|| crate::mod_ai::offered(&self.mods, &self.seated_only, vfs))
     }
 
     /// Has the interface show the game's data in the player's language where these mods translate
@@ -94,10 +94,11 @@ impl InPlay {
     }
 
     /// What a record of the battle `setup` keeps of them: every mod but those that count only where
-    /// a battle seats one of their computer players and that this one does not.
+    /// a battle seats one of their computer players and that this one does not, unless a mod it
+    /// keeps depends on one (the record's mods, put back on, must mount: `resolve_load_order`).
     pub fn record_for(&self, setup: &crate::setup::GameSetup) -> Vec<RecordMod> {
-        let seated = setup.seated_mods();
-        self.record().into_iter().zip(self.seated_only.iter()).filter(|(m, only)| !**only || seated.contains(&m.id.as_str())).map(|(m, _)| m).collect()
+        let kept = kept_for(&self.mods, &self.seated_only, &setup.seated_mods());
+        self.record().into_iter().zip(kept).filter(|(_, kept)| *kept).map(|(m, _)| m).collect()
     }
 
     /// The mods that are the game's data wherever they are on: all but those that count only where
@@ -222,6 +223,27 @@ impl InPlay {
     /// play.
     pub fn ties(&self, id: &str) -> Option<ta_config::records::mods::Ties> {
         self.mods.iter().find(|m| m.manifest.id == id).map(|m| ta_config::records::mods::Ties { depends: m.manifest.depends.clone(), conflicts: m.manifest.conflicts.clone() })
+    }
+}
+
+/// Which of `mods` (in load order; `seated_only[i]`: whether mod i counts only where seated) a
+/// record of a battle seating the computer players of the mods `seated` keeps: those that count
+/// wherever they are on, those it seats, and what the mods kept depend on, all the way down.
+fn kept_for(mods: &[ModInfo], seated_only: &[bool], seated: &[&str]) -> Vec<bool> {
+    let mut kept: Vec<bool> = mods.iter().zip(seated_only).map(|(m, only)| !*only || seated.contains(&m.manifest.id.as_str())).collect();
+    loop {
+        let wanted: Vec<usize> = (0..mods.len())
+            .filter(|&i| kept[i])
+            .flat_map(|i| mods[i].manifest.depends.iter())
+            .filter_map(|dep| mods.iter().position(|m| m.manifest.id == *dep))
+            .filter(|&j| !kept[j])
+            .collect();
+        if wanted.is_empty() {
+            return kept;
+        }
+        for j in wanted {
+            kept[j] = true;
+        }
     }
 }
 
@@ -389,6 +411,25 @@ fn no_console(command: &mut std::process::Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_keeps_what_its_mods_depend_on_though_it_counts_only_where_seated() {
+        let m = |id: &str, depends: &[&str]| {
+            let mut manifest: ta_vfs::mods::ModManifest = toml::from_str(&format!("id = \"{id}\"\nname = \"{id}\"\n")).unwrap();
+            manifest.depends = depends.iter().map(|d| d.to_string()).collect();
+            ModInfo { manifest, path: PathBuf::from(id), kind: ta_vfs::mods::ModKind::Directory }
+        };
+        // `tuned` depends on `bots`, whose computer players this battle does not seat; `spare`
+        // counts only where seated too, and nothing needs it; `base` needs `tuned`.
+        let mods = [m("bots", &[]), m("spare", &[]), m("tuned", &["bots"]), m("base", &["tuned"])];
+        let only = [true, true, false, false];
+        assert_eq!(kept_for(&mods, &only, &[]), [true, false, true, true]);
+        // Seated, a mod is kept whatever needs it; a chain of them is followed all the way down.
+        assert_eq!(kept_for(&mods, &only, &["spare"]), [true, true, true, true]);
+        let chain = [m("a", &[]), m("b", &["a"]), m("c", &["b"])];
+        assert_eq!(kept_for(&chain, &[true, true, false], &[]), [true, true, true]);
+        assert_eq!(kept_for(&chain, &[true, true, true], &[]), [false, false, false]);
+    }
 
     #[test]
     fn starting_again_keeps_the_install_and_profile_and_opens_the_record() {

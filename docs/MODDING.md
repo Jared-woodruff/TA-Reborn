@@ -1037,9 +1037,10 @@ search finds a mod by its computer players' names.
   a multiplayer lobby asks for it only from those in a lobby that seats one of its computer players
   (each person's seat says when they lack it, or have another version, and the battle waits; a
   player coming back to the battle is checked as well), a saved game or replay names it only when
-  its battle seated one, and having it on or off never keeps anyone out of other battles. A mod
-  that brings anything more (units, a map, a profile under `ai/` any computer player may read)
-  counts in every battle, as every mod does.
+  its battle seated one (or when another mod it keeps depends on it), and having it on or off never
+  keeps anyone out of other battles. Its files are read as it has them, whatever a mod after it
+  replaces `ai/` with. A mod that brings anything more (units, a map, a profile under `ai/` any
+  computer player may read) counts in every battle, as every mod does.
 - **Marks for its maker.** It may draw on the battlefield for you, its maker, what it is about:
   dots, lines and circles laid on the ground, and words (`Battle::mark`, `Mark::point`, `line`,
   `circle`, `label`; up to 1,024 a think, a label's first 64 bytes). The game shows them over the

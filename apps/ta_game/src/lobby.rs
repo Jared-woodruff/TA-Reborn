@@ -120,6 +120,8 @@ pub struct NetLobby {
     /// (told with the lobby, for those without a copy).
     own_maps: BTreeMap<String, u64>,
     titles: BTreeMap<String, String>,
+    /// Host: each map's seats (`max_slots`), by name: the slots a battle plays.
+    seats: BTreeMap<String, usize>,
     /// Host: the mods we have on that count only where a battle seats one of their computer
     /// players (id, name, digest), what each person's are checked against.
     own_computer_mods: Vec<(String, String, [u8; 16])>,
@@ -143,9 +145,11 @@ fn map_status(host: &Host, state: &Lobby, ours: Option<u64>) -> Vec<(u8, MapStat
 
 /// Host: whether each person in the lobby (by peer, in order) has the mods the seated computer
 /// players come with that count only where seated (`own`: ours, id, name and digest), from what
-/// they told us of theirs: the first they lack or have another version of, with its name.
-fn computer_mods(host: &Host, state: &Lobby, own: &[(String, String, [u8; 16])]) -> Vec<(u8, MapStatus, String)> {
-    let seated: Vec<&(String, String, [u8; 16])> = own.iter().filter(|(id, ..)| state.slots.iter().any(|s| matches!(&s.kind, SlotKind::ModAi { mod_id, .. } if mod_id == id))).collect();
+/// they told us of theirs: the first they lack or have another version of, with its name. Only
+/// the first `max` slots are seated: those the map has no room for play no part (the battle
+/// starts without them, `NetLobby::start`).
+fn computer_mods(host: &Host, state: &Lobby, own: &[(String, String, [u8; 16])], max: usize) -> Vec<(u8, MapStatus, String)> {
+    let seated: Vec<&(String, String, [u8; 16])> = own.iter().filter(|(id, ..)| state.slots.iter().take(max).any(|s| matches!(&s.kind, SlotKind::ModAi { mod_id, .. } if mod_id == id))).collect();
     let mut status: Vec<(u8, MapStatus, String)> = host.peers().into_iter().map(|(peer, _)| {
         let worst = seated.iter().map(|(id, name, digest)| (MapStatus::of(Some(*digest), host.peer_computer_mod(peer, id)), name)).find(|(status, _)| *status != MapStatus::Ready);
         worst.map_or((peer, MapStatus::Ready, String::new()), |(status, name)| (peer, status, name.clone()))
@@ -205,8 +209,9 @@ impl NetLobby {
         let address = local_address(host.port);
         let own_maps = assets.compatibility.map_digests().into_iter().collect();
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();
+        let seats = assets.maps.iter().map(|m| (m.name.clone(), start_positions(assets, &m.name))).collect();
         let own_computer_mods = data::our_computer_mods(assets);
-        NetLobby { beacon, address, seed, own_maps, titles, own_computer_mods, sides: side_keys(assets), seen: state.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
+        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
     }
 
     fn joined(client: Client, name: &str, key: reconnect::Key, address: Option<String>) -> NetLobby {
@@ -291,6 +296,7 @@ impl NetLobby {
             closing: false,
             own_maps: BTreeMap::new(),
             titles: BTreeMap::new(),
+            seats: BTreeMap::new(),
             own_computer_mods: Vec::new(),
         }
     }
@@ -395,7 +401,8 @@ impl NetLobby {
             self.state.map_status = map_status(h, &self.state, self.own_maps.get(&self.state.map.to_ascii_lowercase()).copied());
             self.state.map_title = self.titles.get(&self.state.map).cloned().unwrap_or_default();
             // (And who has the mods the seated computer players come with.)
-            self.state.computer_mods = computer_mods(h, &self.state, &self.own_computer_mods);
+            let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
+            self.state.computer_mods = computer_mods(h, &self.state, &self.own_computer_mods, max);
             h.broadcast(&Msg::Lobby(self.state.clone()));
         }
     }
@@ -503,7 +510,8 @@ impl NetLobby {
                 // Who has the battle's map, as they have told us their maps: told when it
                 // changes (that alone calls off no countdown: it can only have become ready).
                 let status = map_status(host, &self.state, self.own_maps.get(&self.state.map.to_ascii_lowercase()).copied());
-                let found = status != self.state.map_status || computer_mods(host, &self.state, &self.own_computer_mods) != self.state.computer_mods;
+                let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
+                let found = status != self.state.map_status || computer_mods(host, &self.state, &self.own_computer_mods, max) != self.state.computer_mods;
                 if pictures {
                     self.broadcast_portraits();
                 }
