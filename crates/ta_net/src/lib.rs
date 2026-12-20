@@ -159,7 +159,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 152: simulation 143, builders reclaim enemy units.
 /// 153: simulation 144, Ambush!'s convoy is the mission's.
 /// 154: simulation 145, transports pick up any side's units.
-pub const PROTOCOL: u32 = 154;
+/// 155: simulation 146, scripted mission units are the mission's until their `s`.
+pub const PROTOCOL: u32 = 155;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

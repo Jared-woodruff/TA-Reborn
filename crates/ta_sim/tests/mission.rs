@@ -870,6 +870,8 @@ fn made_up_data() -> GameData {
         unit("TANK2", "Weapon1=GUN;\nMaxVelocity=1;\nCanMove=1;"),
         unit("LIFT", "CanFly=1;\nCanMove=1;\nMaxVelocity=1;\nCruiseAlt=60;\nTransportCapacity=1;\nTransportSize=1;"),
         unit("BIG", "MaxVelocity=1;\nCanMove=1;\nFootprintX=6;\nFootprintZ=6;"),
+        // (A vehicle that steers: the others above only creep the way they face.)
+        unit("ROVER", "MaxVelocity=2;\nAcceleration=1;\nBrakeRate=1;\nTurnRate=2048;\nCanMove=1;\nFootprintX=2;\nFootprintZ=2;"),
         unit("PLANT", "Builder=1;\nWorkerTime=100;\nFootprintX=4;\nFootprintZ=4;"),
         // (A gun TA builds on hold fire, though its file says fire at will: the Annihilator.)
         unit("ANNI", "Weapon1=GUN;\nNoAutoFire=1;\nStandingFireOrder=2;\nBuildTime=300;\nFootprintX=2;\nFootprintZ=2;"),
@@ -930,15 +932,21 @@ fn mission_attack_scripts_resolve_complete_idents_before_unit_types() {
     }
 }
 
-/// Ambush!'s convoy (the player's scripted units) is the mission's: the player's orders pass it by,
-/// and it keeps to its script. The player's other units, and another mission's scripted ones,
-/// take orders as ever.
+/// Ambush!'s convoy (the player's scripted units, on patrol with no `s`) is the mission's for good:
+/// the player's orders pass it by, and it keeps to its script. The player's other units take
+/// orders as ever.
 #[test]
 fn ambushs_convoy_keeps_to_its_script_whatever_the_player_says() {
-    let units = [("LIFT", 1, 100, 100, "InitialMission=p 900 100;"), ("TANK", 1, 100, 300, ""), ("TARGET", 2, 900, 900, "")];
+    let units = [
+        ("LIFT", 1, 100, 100, "InitialMission=p 900 100;"),
+        ("TANK", 1, 100, 300, ""),
+        ("TARGET", 2, 900, 900, ""),
+        // (An `s` after a patrol never comes.)
+        ("LIFT", 1, 100, 500, "InitialMission=p 900 500,s;"),
+    ];
     let (mut sim, _) = made_up_mission_in("CC03.ota", "", &units);
     let placed = placed_units(&sim);
-    let (convoy, tank) = (placed[0], placed[1]);
+    let (convoy, tank, late) = (placed[0], placed[1], placed[3]);
     assert!(sim.held_by_mission(convoy) && !sim.held_by_mission(tank));
     let away = FxVec3::from_ints(100, 0, 900);
     sim.step(&[Command::Order { player: 0, units: vec![convoy, tank], order: Order::Move(away), queue: false }]);
@@ -946,8 +954,63 @@ fn ambushs_convoy_keeps_to_its_script_whatever_the_player_says() {
     assert_eq!(sim.unit(tank).unwrap().orders.front(), Some(&Order::Move(away)), "the player's own unit moves");
     sim.step(&[Command::SelfDestruct { player: 0, units: vec![convoy] }]);
     assert!(sim.unit(convoy).unwrap().self_destruct_at.is_none(), "nor is it the player's to blow up");
-    let (other, _) = made_up_mission_in("CC02.ota", "", &units);
-    assert!(!other.held_by_mission(placed_units(&other)[0]), "another mission's scripted unit is the player's");
+    // (A patrol never ends: two minutes on, round it more than once, the convoy is still the
+    // mission's.)
+    for _ in 0..30 * 120 {
+        sim.step(&[]);
+    }
+    assert!(sim.held_by_mission(convoy) && sim.held_by_mission(late));
+    assert!(matches!(sim.unit(convoy).unwrap().orders.front(), Some(Order::Patrol(_))), "on patrol: {:?}", sim.unit(convoy).unwrap().orders);
+}
+
+/// TA's rule for a player's unit given a script (its editor's notes, `TAEread.txt`, 4.3.2.1): the
+/// player can't take it over until the script is done, unless an `s` in it hands the unit over
+/// sooner, where it comes. The script goes on after the `s` until the player gives the unit
+/// orders of their own. A computer player's scripted units are left as they were.
+#[test]
+fn a_players_scripted_unit_is_the_missions_until_its_s_or_its_end() {
+    let (mut sim, _) = made_up_mission("", &[
+        // No `s`: the mission's until it gets there.
+        ("ROVER", 1, 100, 100, "InitialMission=m 300 100;"),
+        // `s` first, as most of TA's are: the player's from the start.
+        ("ROVER", 1, 100, 300, "InitialMission=s,m 300 300;"),
+        // `s` after a wait (Cutoff in Sector 6895's Atlas): two seconds on.
+        ("ROVER", 1, 100, 500, "InitialMission=w 2,s,m 300 500;"),
+        ("ROVER", 2, 100, 700, "InitialMission=m 300 700;"),
+        ("TARGET", 2, 900, 900, ""),
+    ]);
+    let placed = placed_units(&sim);
+    let (on_its_way, free, waiting, theirs) = (placed[0], placed[1], placed[2], placed[3]);
+    assert!(sim.held_by_mission(on_its_way), "held while its move goes on");
+    assert!(!sim.held_by_mission(free), "an `s` first: the player's from the start");
+    assert!(sim.held_by_mission(waiting), "held until its `s`");
+    assert!(!sim.held_by_mission(theirs), "a computer player's units are not held");
+    // The `s` is no stop: the unit sets off as its script says.
+    sim.step(&[]);
+    assert!(matches!(sim.unit(free).unwrap().orders.front(), Some(Order::Move(_))), "it moves on: {:?}", sim.unit(free).unwrap().orders);
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    assert!(sim.held_by_mission(waiting), "a second in, its wait goes on");
+    for _ in 0..40 {
+        sim.step(&[]);
+    }
+    assert!(!sim.held_by_mission(waiting), "its `s` came");
+    assert!(sim.unit(waiting).unwrap().orders.iter().any(|o| matches!(o, Order::Move(_))), "its script goes on: {:?}", sim.unit(waiting).unwrap().orders);
+    // Orders of the player's: the one let go takes them, the one still on its way does not.
+    let away = FxVec3::from_ints(100, 0, 900);
+    sim.step(&[Command::Order { player: 0, units: vec![waiting, on_its_way], order: Order::Move(away), queue: false }]);
+    assert_eq!(sim.unit(waiting).unwrap().orders.front(), Some(&Order::Move(away)), "the player's to command");
+    assert!(!sim.unit(on_its_way).unwrap().orders.contains(&Order::Move(away)), "not the player's yet");
+    // There, its script done: the player's.
+    for _ in 0..30 * 60 {
+        if !sim.held_by_mission(on_its_way) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(!sim.held_by_mission(on_its_way), "its script over, it is the player's: at {:?}, {:?}", sim.unit(on_its_way).unwrap().pos, sim.unit(on_its_way).unwrap().orders);
+    assert!(sim.unit(on_its_way).unwrap().pos.within_xz(FxVec3::from_ints(300, 0, 100), Fx::from_int(32)), "where its script took it");
 }
 
 #[test]
@@ -987,6 +1050,16 @@ fn mission_passengers_share_available_transports_without_exceeding_capacity() {
         assert_eq!(sim.units().filter(|u| u.carried_by.is_some()).count(), 2, "both transports take one passenger");
         let waiting = sim.units().find(|u| sim.unit_type(u).name == "TANK" && u.carried_by.is_none()).unwrap();
         assert!(!waiting.orders.is_empty(), "a passenger without a free transport still runs its own script");
+        // (Their scripts have no `s`: aboard or not, they are the mission's until done.)
+        assert!(sim.units().filter(|u| sim.unit_type(u).name == "TANK").all(|u| sim.held_by_mission(u.id)));
+        assert!(sim.units().filter(|u| sim.unit_type(u).name == "LIFT").all(|u| !sim.held_by_mission(u.id)), "a transport with no script is the player's");
+    }
+    // An `s` first: the player's from the start, aboard too (Kaki Island Assault's Bulldogs).
+    for script in ["InitialMission=s,i LIFT,w 2,m 800 800;", "InitialMission=i LIFT,s,w 2,m 800 800;"] {
+        let (sim, _) = made_up_mission("", &[("LIFT", 1, 100, 100, ""), ("TANK", 1, 150, 100, script)]);
+        let tank = placed_units(&sim)[1];
+        assert!(sim.unit(tank).unwrap().carried_by.is_some(), "{script}: aboard");
+        assert!(!sim.held_by_mission(tank), "{script}: the player's from the start");
     }
 }
 
@@ -999,6 +1072,136 @@ fn named_mission_transports_must_be_friendly_and_able_to_carry_the_passenger() {
         ]);
         assert!(sim.units().all(|u| u.carried_by.is_none()), "a {passenger} cannot board player {player}'s {carrier}");
     }
+}
+
+/// Which of the player's units each campaign mission keeps in hand (`Sim::held_by_mission`: TA's
+/// rule, scripts without an `s` not the player's until they end), and for how long: at the start,
+/// half a minute, one, five and fifteen minutes in, the computer players playing and the player's
+/// units left to their scripts (a report: `cargo test --release -p ta_sim --test mission
+/// the_players_held_units -- --ignored --nocapture`; `TA_TEST_MINUTES` for a shorter run,
+/// `TA_TEST_DIFFICULTY=Easy|Medium|Hard`).
+#[test]
+#[ignore]
+fn the_players_held_units_in_every_mission() {
+    let Some(vfs) = game_vfs() else { return };
+    let data = Arc::new(GameData::load(&vfs));
+    let types = Arc::new(UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+    let minutes: u64 = std::env::var("TA_TEST_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(15);
+    let difficulty = std::env::var("TA_TEST_DIFFICULTY").unwrap_or_else(|_| "Medium".into());
+    let marks: Vec<u64> = [30, 60, 300, 900].into_iter().filter(|&s| s <= minutes * 60).collect();
+    // "3 CORCOM, 2 ARMCK": the held units by type, most first.
+    let kinds = |sim: &Sim| {
+        let mut count: std::collections::BTreeMap<String, usize> = Default::default();
+        for u in sim.units().filter(|u| sim.held_by_mission(u.id)) {
+            *count.entry(sim.unit_type(u).name.clone()).or_default() += 1;
+        }
+        let mut list: Vec<(String, usize)> = count.into_iter().collect();
+        list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        list.iter().map(|(name, n)| format!("{n} {name}")).collect::<Vec<_>>().join(", ")
+    };
+    // What the held units are doing: their first orders, by kind.
+    let doing = |sim: &Sim| {
+        let mut count: std::collections::BTreeMap<&'static str, usize> = Default::default();
+        for u in sim.units().filter(|u| sim.held_by_mission(u.id)) {
+            let what = match u.orders.front() {
+                None => "idle",
+                Some(Order::Patrol(_)) => "patrol",
+                Some(Order::Wait(n)) if *n > u32::MAX / 2 => "between steps",
+                Some(Order::Wait(_)) => "wait",
+                Some(Order::WaitAttacked(_)) => "wait attacked",
+                Some(Order::Move(_)) => "move",
+                Some(Order::Guard(_)) => "guard",
+                Some(Order::Attack(_) | Order::AttackType(_)) => "attack",
+                Some(Order::Build { .. }) => "build",
+                Some(_) => "other",
+            };
+            *count.entry(if u.carried_by.is_some() { "aboard" } else { what }).or_default() += 1;
+        }
+        count.iter().map(|(what, n)| format!("{n} {what}")).collect::<Vec<_>>().join(", ")
+    };
+    let (mut none, mut some) = (0, 0);
+    for c in mission::campaigns(&vfs) {
+        for entry in &c.missions {
+            let Some(Loaded { mut sim, mission, .. }) = load_from(&vfs, data.clone(), types.clone(), &entry.file, &difficulty) else {
+                continue;
+            };
+            let held = |sim: &Sim| sim.units().filter(|u| sim.held_by_mission(u.id)).count();
+            let at_start: Vec<UnitId> = sim.units().filter(|u| sim.held_by_mission(u.id)).map(|u| u.id).collect();
+            if at_start.is_empty() {
+                none += 1;
+                continue;
+            }
+            some += 1;
+            let ours = sim.units().filter(|u| u.owner == 0).count();
+            let start_kinds = kinds(&sim);
+            // Each held unit's script, as the schema has it (the placed unit of its type nearest it).
+            let schema = mission.schema(&difficulty).expect("the schema played");
+            let mut scripts: std::collections::BTreeMap<String, usize> = Default::default();
+            for &id in &at_start {
+                let u = sim.unit(id).unwrap();
+                let name = sim.unit_type(u).name.clone();
+                let placed = schema
+                    .units
+                    .iter()
+                    .filter(|pu| pu.player == 1 && pu.name.eq_ignore_ascii_case(&name))
+                    .min_by_key(|pu| ((pu.x - u.pos.x.to_f32()).powi(2) + (pu.z - u.pos.z.to_f32()).powi(2)) as i64);
+                *scripts.entry(format!("{name}: {:?}", placed.map(|pu| &pu.script))).or_default() += 1;
+            }
+            let mut ais: Vec<ta_ai::SkirmishAi> =
+                (1..sim.players.len() as u8).map(|p| ta_ai::SkirmishAi::new(p, &sim, ta_ai::Difficulty::Normal)).collect();
+            let mut seen = Vec::new();
+            let mut ended = None;
+            // When each was let go (alive, no longer held), or died.
+            let mut fate: Vec<Option<String>> = vec![None; at_start.len()];
+            for tick in 1..=minutes * 60 * 30 {
+                let mut cmds = Vec::new();
+                for ai in &mut ais {
+                    cmds.extend(ai.think(&sim));
+                }
+                sim.step(&cmds);
+                for e in sim.take_events() {
+                    if let SimEvent::MissionEnded { victory } = e {
+                        ended = Some((if victory { "won" } else { "lost" }, tick / 30));
+                    }
+                }
+                for (i, &id) in at_start.iter().enumerate() {
+                    if fate[i].is_none() {
+                        match sim.unit(id) {
+                            None => fate[i] = Some(format!("died {}", tick / 30)),
+                            Some(_) if !sim.held_by_mission(id) => fate[i] = Some(format!("let go {}", tick / 30)),
+                            _ => {}
+                        }
+                    }
+                }
+                if tick % 30 == 0 && marks.contains(&(tick / 30)) {
+                    seen.push(format!("{}: {}", tick / 30, held(&sim)));
+                }
+                if ended.is_some() || fate.iter().all(Option::is_some) {
+                    break;
+                }
+            }
+            let left = held(&sim);
+            let end = match ended {
+                Some((how, s)) => format!(", {how} at {s} s"),
+                None => String::new(),
+            };
+            let title = if mission.name.is_empty() { entry.name.as_str() } else { mission.name.as_str() };
+            println!("{} ({title}, {} campaign): {ours} of the player's units, {} held ({start_kinds})", entry.file, c.side, at_start.len());
+            for (script, n) in &scripts {
+                println!("    {n} x {script}");
+            }
+            let mut fates: std::collections::BTreeMap<String, usize> = Default::default();
+            for f in &fate {
+                *fates.entry(f.clone().unwrap_or_else(|| "held still".into())).or_default() += 1;
+            }
+            let fates: Vec<String> = fates.iter().map(|(f, n)| format!("{n} {f}")).collect();
+            println!("    held at seconds {}{end}; {}", seen.join(", "), fates.join(", "));
+            if left > 0 {
+                println!("    still held: {} ({})", kinds(&sim), doing(&sim));
+            }
+        }
+    }
+    println!("{some} missions keep some of the player's units in hand at the start; {none} none ({difficulty})");
 }
 
 /// The placed units, in the order they were placed.

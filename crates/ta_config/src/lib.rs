@@ -369,7 +369,9 @@ pub const RECORD_VERSION: u32 = 50;
 /// 145: a transport picks up an enemy's unit (in sight) or an ally's, as one of its own side's; a
 /// unit carried takes no orders and is told it has stopped; an air transport with cargo lands over
 /// it; a boom transport takes aboard a unit alongside its boom falls short of (`BOOM_SLACK`).
-pub const SIMULATION_VERSION: u32 = 145;
+/// 146: a player's unit given a mission script is the mission's until the script reaches an `s`
+/// or ends, as in TA (`MissionRules::held`); `s` no longer stops it.
+pub const SIMULATION_VERSION: u32 = 146;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

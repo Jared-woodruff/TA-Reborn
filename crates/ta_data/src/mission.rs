@@ -197,8 +197,11 @@ pub enum MissionCommand {
     Guard(String),
     /// `i ident` — start aboard that transport.
     Load(String),
-    /// `s` — stop.
-    Stop,
+    /// `s` — the unit may be taken over before its list is done: "Makes the Unit selectable even
+    /// though the initial command list isn't completed yet, allowing the AI or player to take
+    /// control of the Unit" (TA's editor's notes). Until then, a player's unit with a script is the
+    /// mission's (`ta_sim::mission::MissionRules::held`).
+    Selectable,
     /// `b TYPE [count]` — a factory builds that many (one if no count is given);
     /// `b TYPE [1] x z` — a constructor builds one there (`b TYPE` alone: where it stands).
     Build { unit: String, count: u32, at: Option<(f32, f32)> },
@@ -244,7 +247,7 @@ fn parse_script(script: &str) -> (Vec<MissionCommand>, Vec<String>) {
             "o" if nums.len() >= 2 => out.push(MissionCommand::States { movement: nums[0].clamp(0.0, 2.0) as u8, fire: nums[1].clamp(0.0, 2.0) as u8 }),
             "g" => out.extend(ident.map(MissionCommand::Guard)),
             "i" => out.extend(ident.map(MissionCommand::Load)),
-            "s" => out.push(MissionCommand::Stop),
+            "s" => out.push(MissionCommand::Selectable),
             "b" => {
                 // The type, then numbers: a count, a point, or both.
                 let mut parts = args.splitn(2, char::is_whitespace);
@@ -668,7 +671,7 @@ mod tests {
                 MissionCommand::WaitAttacked(Some("DOOM1".into())),
                 MissionCommand::Attack("ARMCOM".into()),
                 MissionCommand::Load("TRANSPORT5".into()),
-                MissionCommand::Stop,
+                MissionCommand::Selectable,
             ]
         );
         assert_eq!(parse_initial_mission("wa"), vec![MissionCommand::WaitAttacked(None)]);
@@ -711,7 +714,7 @@ mod tests {
         assert_eq!(parse_initial_mission("a Power Mike"), vec![Attack("Power Mike".into())]);
         // Pieces TA's missions got wrong: a missing letter, a list of types after one `a`, a
         // missing comma (what comes after the first command is lost).
-        assert_eq!(parse_initial_mission("0 1 2,a CORREAP,CORINT,w 300 b CORFAV,S"), vec![Attack("CORREAP".into()), Wait(300), Stop]);
+        assert_eq!(parse_initial_mission("0 1 2,a CORREAP,CORINT,w 300 b CORFAV,S"), vec![Attack("CORREAP".into()), Wait(300), Selectable]);
     }
 
     #[test]

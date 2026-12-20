@@ -2231,13 +2231,14 @@ impl Game {
             }
         }
         // (A beaten player watching their team keeps only what the team sees. Units a mission keeps
-        // in hand, Ambush!'s convoy, are not the player's to pick, though they are of their colour.)
+        // in hand while their scripts run are not the player's to pick, though they are of their
+        // colour; their control groups keep them for when the mission lets go of them.)
         let mut selection = std::mem::take(&mut self.selection);
         selection.retain(|&id| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player && !self.sim.held_by_mission(id) || self.spectator && self.may_pick_watching(u)));
         self.selection = selection;
         let (sim, me, spectator) = (&self.sim, self.local_player, self.spectator);
         for group in &mut self.groups {
-            group.retain(|&id| sim.unit(id).is_some_and(|u| spectator || u.owner == me && !sim.held_by_mission(id)));
+            group.retain(|&id| sim.unit(id).is_some_and(|u| spectator || u.owner == me));
         }
         // Watching our team fight on: its victory is ours too.
         if self.outcome.is_none() && self.watching_team {
@@ -3925,12 +3926,13 @@ impl Game {
         self.issue(Command::GiveUnits { player: self.local_player, units, to });
     }
 
-    /// The units of control group `g` still ours (the group forgets the others).
+    /// The units of control group `g` still ours (the group forgets the others), but those a
+    /// mission keeps in hand for now (`Sim::held_by_mission`: the group keeps them for later).
     pub fn group_units(&mut self, g: usize) -> Vec<UnitId> {
         let sim = &self.sim;
         let me = self.local_player;
         self.groups[g].retain(|&id| sim.unit(id).is_some_and(|u| u.owner == me && !u.dead));
-        self.groups[g].clone()
+        self.groups[g].iter().copied().filter(|&id| !sim.held_by_mission(id)).collect()
     }
 
     /// Control group `g` becomes the selection (Ctrl+digit).

@@ -134,6 +134,13 @@
 - Core campaign, mission 3 (Ambush!): the convoy on Thoroughfare 405 (the transports, trucks and
   builders you start with that go their own way) is no longer yours to command. It keeps to its
   route in your colour while you rescue as many of its transports as you can.
+- Campaign missions: a unit you start with that follows a script of the mission's is yours once
+  the script lets you take it over or ends, as in TA. Most scripts let you at once. In Core mission
+  1 the Commander stays out of the fight while it is reactivated, and in Arm mission 1 the Galactic
+  Gate is not yours to pick. Hunting Nhanons' six Hawks join you after six minutes, and the Atlas
+  of Cutoff in Sector 6895 after nearly ten. Rock Candy Mountains' construction kbot keeps to its
+  patrol, and Prasad Firebase's A.K. keeps guarding The Can. A few transports and scouts finish
+  their first flight before they are yours.
 - Builders reclaim enemy units, as in TA: Reclaim on an enemy in sight wears its hull away, and its
   metal comes to you as it goes. The enemy fights on meanwhile, moving and firing, until nothing
   of it is left: a kill for you and a loss for its owner. Allies' units are left alone, and so

@@ -175,16 +175,16 @@ pub struct MissionRules {
     pub priority_targets: Vec<UnitId>,
     /// Unit types computer players build first (`BuildPriority`): (player, type).
     pub build_priority: Vec<(u8, usize)>,
-    /// The player's placed units the mission keeps in hand, in order: their scripts drive them and
-    /// the player's commands pass them by, as though another player of the same colour had them
-    /// (see [`HELD_MISSIONS`]).
+    /// The player's placed units the mission keeps in hand while their scripts run, in order: their
+    /// scripts drive them and the player's commands pass them by, as though another player of the
+    /// same colour had them. TA's rule (its editor's notes, `TAEread.txt`, 4.3.2.1): a player's unit
+    /// given an initial command list is not selectable until the list is done, unless an `s` in it
+    /// hands the unit over sooner (`MissionCommand::Selectable`). Most of the player's scripted
+    /// units in TA's missions start their lists with `s`. The others are the mission's until their
+    /// lists end, and a patrol never does: Ambush!'s convoy, transports, trucks and builders going
+    /// up and down Thoroughfare 405 while the player rescues as many of them as they can.
     pub held: Vec<UnitId>,
 }
-
-/// Missions whose player's scripted units are the mission's, not the player's to command: Ambush!'s
-/// convoy (the Core campaign's third mission), transports, trucks and builders going up and down
-/// Thoroughfare 405 on their own while the player rescues as many of them as they can.
-const HELD_MISSIONS: &[&str] = &["CC03.ota"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaHold {
@@ -241,6 +241,8 @@ enum Step {
     Nearest { among: Among, attack: bool },
     /// Wait until any of these units (a group's) is attacked.
     WaitAttacked(Vec<UnitId>),
+    /// `s`: the player may take the unit over from here (see [`MissionRules::held`]).
+    Release,
 }
 
 /// The units a script command names when it names more than one.
@@ -418,11 +420,12 @@ impl MissionRules {
                         match among { Among::Units(units) => { mix(0); ids(mix, units); } Among::Type(t) => { mix(1); mix(*t as i64); } }
                     }
                     Step::WaitAttacked(units) => { mix(6); ids(mix, units); }
+                    Step::Release => mix(7),
                 }
             }
         }
         for units in [&self.immune, &self.ai_ignored, &self.priority_targets] { ids(mix, units); }
-        // (Only a mission that keeps units in hand has any: every other's hashes as before it could.)
+        // (Mixed while the mission keeps any in hand.)
         if !self.held.is_empty() {
             ids(mix, &self.held);
         }
@@ -833,9 +836,9 @@ impl Sim {
     }
 
     /// Whether the mission keeps a unit in hand: its owner's commands pass it by (see
-    /// [`MissionRules::held`]).
+    /// [`MissionRules::held`]). (One taken by another side is theirs.)
     pub fn held_by_mission(&self, id: UnitId) -> bool {
-        self.mission.as_ref().is_some_and(|m| m.held.binary_search(&id).is_ok())
+        self.mission.as_ref().is_some_and(|m| m.held.binary_search(&id).is_ok() && self.unit(id).is_some_and(|u| u.owner == m.human))
     }
 
     /// `c` with the units the mission keeps in hand taken out: `None` when nothing is left of it
@@ -905,9 +908,29 @@ impl Sim {
             return;
         }
         let mut scripts = std::mem::take(&mut rules.scripts);
-        scripts.retain_mut(|s| self.run_unit_script(s));
+        scripts.retain_mut(|s| {
+            let on = self.run_unit_script(s);
+            // Its list done (or its unit gone, or taken over): no longer the mission's. But a
+            // patrol never ends ("once on patrol, it will ignore all later commands", TA's editor's
+            // notes): the script lets go of a unit once round its patrol, and the unit patrols on,
+            // still held.
+            if !on && !self.unit(s.unit).is_some_and(|u| !u.dead && u.owner == s.owner && u.orders.iter().any(|o| matches!(o, Order::Patrol(_)))) {
+                self.release(s.unit);
+            }
+            on
+        });
         if let Some(rules) = &mut self.mission {
             rules.scripts = scripts;
+        }
+    }
+
+    /// The player may take a unit over from now on: its script came to an `s`, or is over (see
+    /// [`MissionRules::held`]).
+    fn release(&mut self, id: UnitId) {
+        if let Some(rules) = &mut self.mission
+            && let Ok(i) = rules.held.binary_search(&id)
+        {
+            rules.held.remove(i);
         }
     }
 
@@ -995,11 +1018,15 @@ impl Sim {
                 Some(target) => Step::Orders(vec![if attack { Order::Attack(Target::Unit(target)) } else { Order::Guard(target) }]),
                 None => return Doing::Next,
             },
+            Step::Release => {
+                self.release(id);
+                return Doing::Next;
+            }
             other => other,
         };
         let Some(u) = self.unit_mut(id) else { return Doing::Next };
         match step {
-            Step::Nearest { .. } => Doing::Next,
+            Step::Nearest { .. } | Step::Release => Doing::Next,
             Step::WaitAttacked(units) => {
                 u.orders.push_back(Order::Wait(END_MARK));
                 *watch = units;
@@ -1124,6 +1151,8 @@ fn compile_script(sim: &Sim, id: UnitId, script: &[MissionCommand], names: &Miss
     let mut orders = Vec::new();
     // Where the unit will be when the next command comes (a patrol loops back there).
     let mut at = u.pos;
+    // On patrol: a mobile unit's patrol never ends.
+    let mut patrolling = false;
     for c in script {
         match c {
             MissionCommand::Move(x, z) if factory => {
@@ -1138,7 +1167,10 @@ fn compile_script(sim: &Sim, id: UnitId, script: &[MissionCommand], names: &Miss
                 at = point((*x, *z));
                 orders.push(Order::Move(at));
             }
-            MissionCommand::Patrol(x, z) if mobile => patrol(&mut orders, point((*x, *z)), at),
+            MissionCommand::Patrol(x, z) if mobile => {
+                patrol(&mut orders, point((*x, *z)), at);
+                patrolling = true;
+            }
             MissionCommand::Move(..) | MissionCommand::Patrol(..) => {}
             // TA's waits are seconds of game time (see docs/FORMATS.md).
             MissionCommand::Wait(secs) if *secs > 0 => orders.push(Order::Wait(secs.saturating_mul(crate::cob::TICKS_PER_SECOND as u32).min(LONGEST_WAIT))),
@@ -1196,7 +1228,14 @@ fn compile_script(sim: &Sim, id: UnitId, script: &[MissionCommand], names: &Miss
                 }
                 None => {}
             },
-            MissionCommand::Stop => orders.push(Order::Stop),
+            // (After a patrol it never comes: "once on patrol, it will ignore all later commands".)
+            MissionCommand::Selectable if patrolling => {}
+            // (Not a stop: the orders before it are carried out first, and those after it go on
+            // unless the player gives the unit others.)
+            MissionCommand::Selectable => {
+                flush(&mut steps, &mut orders);
+                steps.push_back(Step::Release);
+            }
             MissionCommand::Build { unit, count, at: spot } => {
                 let Some(b) = sim.types.id(unit).filter(|b| t.ai_build_options.contains(b)) else { continue };
                 if factory {
@@ -1394,7 +1433,6 @@ pub fn setup_mission(
     }
     let mut scripts = Vec::new();
     let mut held = Vec::new();
-    let holds = HELD_MISSIONS.iter().any(|m| m.eq_ignore_ascii_case(&mission.file));
     // The units each flag of the placed units marks, in order.
     let marked = |flag: fn(&ta_data::mission::PlacedUnit) -> bool| {
         let mut ids: Vec<UnitId> = placed.iter().filter(|(_, pu)| flag(pu)).map(|(id, _)| *id).collect();
@@ -1421,12 +1459,19 @@ pub fn setup_mission(
             // choose among transports that still have room (in a slot, on one with slots).
             sim.board(t, id);
         }
-        let steps = compile_script(sim, id, &pu.script, &setup);
+        let mut steps = compile_script(sim, id, &pu.script, &setup);
+        // An `s` first, as most of the player's scripted units in TA's missions have: theirs from
+        // the start, aboard a transport or not (Kaki Island Assault's Bulldogs, `s,i transport`).
+        let free = steps.front() == Some(&Step::Release);
+        if free {
+            steps.pop_front();
+        }
         if !steps.is_empty() {
             let owner = sim.unit(id).map_or(0, |u| u.owner);
             let doing = if transport.is_some() { Doing::Aboard } else { Doing::Next };
             scripts.push(UnitScript { unit: id, owner, since: sim.tick, steps, doing, watch: Vec::new() });
-            if holds && owner == 0 {
+            // Others of the player's: the mission's until their scripts reach an `s` or end.
+            if owner == 0 && !free {
                 held.push(id);
             }
         }
