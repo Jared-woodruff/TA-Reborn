@@ -144,6 +144,11 @@ impl Menu {
         if self.map_choice.controls(ui, "skirmish_maps", maps, LIST) {
             self.reveal = true;
         }
+        // Up and down the list, the arrow keys (the map chosen brought into view).
+        if let Some(next) = panel::step_through(&self.map_choice.shown(maps), self.selected_map, panel::list_arrows(ui)) {
+            self.selected_map = next;
+            self.reveal = true;
+        }
         ui.add_space(4.0);
         // (The players set up, those a map without room for them all leaves out included: its
         // count of players is shown dim.)

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- The up and down arrow keys move through the lists of the menus: the skirmish maps, the
+  campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page
   and the multiplayer lobby offer them for any computer's seat after TA Reborn's own, with their
   options and an income and build power bonus. Each runs in a sandbox, sees only what its side
