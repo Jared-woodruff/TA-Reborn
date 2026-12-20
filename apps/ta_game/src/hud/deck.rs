@@ -1289,13 +1289,15 @@ impl Hud {
         // In formation with the group it is sent with, or free of it (the rule "modern movement").
         let formation = game.selection_formation();
         if let Some(f) = formation {
-            let (lit, mixed) = (f == crate::game::Power::On, matches!(f, crate::game::Power::Mixed { .. }));
-            let (label, what) = if f.pressed() {
-                (n("FREE MOVEMENT"), n("Free movement: goes at its own speed when sent with a group. Click to keep formation"))
+            // (Two settings, its dots as the fire and move orders have theirs; a mixed selection
+            // shows its first unit's, and a click sets them all to the other.)
+            let free = f.pressed();
+            let (glyph, label, what) = if free {
+                (Glyph::FreeMovement, n("FREE MOVEMENT"), n("Free movement: goes at its own speed when sent with a group. Click to keep formation"))
             } else {
-                (n("FORMATION"), n("Formation: keeps pace and shape with the group it is sent with. Click to move freely"))
+                (Glyph::Formation, n("FORMATION"), n("Formation: keeps pace and shape with the group it is sent with. Click to move freely"))
             };
-            states.push(Button { state: State::Formation, glyph: Glyph::Formation, label: t(label).to_string(), tip: t(what).to_string(), lit, mixed, warn: false, steps: None });
+            states.push(Button { state: State::Formation, glyph, label: t(label).to_string(), tip: t(what).to_string(), lit: false, mixed: false, warn: false, steps: Some((free as u8, 2)) });
         }
         if let Some(tip) = cloak {
             let (glyph, label) = if cloak_on { (Glyph::Cloaked, t("CLOAKED")) } else { (Glyph::Visible, t("VISIBLE")) };

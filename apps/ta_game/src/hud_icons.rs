@@ -62,17 +62,20 @@ pub enum Glyph {
     Mixed,
     /// Formation: a block of units in rows under a forward chevron (moving together).
     Formation,
+    /// Free movement: circles scattered, each its own way.
+    FreeMovement,
 }
 
 #[cfg(test)]
 impl Glyph {
     /// Every glyph, in the atlas's order.
-    pub const ALL: [Glyph; 35] = [
+    pub const ALL: [Glyph; 36] = [
         Glyph::Stop, Glyph::Move, Glyph::Attack, Glyph::Fight, Glyph::Patrol, Glyph::Guard, Glyph::Capture, Glyph::Repair, Glyph::Load, Glyph::Unload,
         Glyph::Resurrect, Glyph::Reclaim, Glyph::DGun, Glyph::HoldFire, Glyph::ReturnFire, Glyph::FireAtWill, Glyph::HoldPosition, Glyph::Maneuver,
         Glyph::Roam, Glyph::Cloaked, Glyph::Visible, Glyph::Power, Glyph::SelfDestruct, Glyph::AreaMex, Glyph::Perspective,
         Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::Mixed,
         Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::Formation,
+        Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::Formation, Glyph::FreeMovement,
     ];
 }
 

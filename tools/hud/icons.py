@@ -30,6 +30,7 @@ GLYPHS = [
     "maneuver", "roam", "cloaked", "visible", "power", "self_destruct", "area_mex", "perspective",
     "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed",
     "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "formation",
+    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "formation", "free_movement",
 ]
 # Pixel sizes: hud_icons::SIZES.
 SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
@@ -248,6 +249,9 @@ def glyph(name):
         # Moving together: a block of units, two rows of three, under a chevron pointing the way.
         blocks = "".join(poly([(x, y), (x + 12, y), (x + 12, y + 12), (x, y + 12)]) for y in (32, 50) for x in (8, 26, 44))
         return path("M12,22 L32,7 L52,22", 7.5) + blocks
+    if name == "free_movement":
+        # Each its own way: circles scattered, of a size with the formation's blocks.
+        return "".join(circle(x, y, 7.5) for x, y in ((13, 12), (45, 10), (29, 30), (54, 36), (10, 45), (35, 54)))
     raise KeyError(name)
 
 
