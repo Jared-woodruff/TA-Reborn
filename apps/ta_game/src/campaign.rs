@@ -132,6 +132,12 @@ impl CampaignPage {
                     });
                     ui.add_space(6.0);
                     let height = scroll::whole_rows(panel::fit_height(&ctx, 290.0, 260.0, 532.0), panel::LIST_ROW + 1.0, 1.0);
+                    // Up and down the missions open to play, the arrow keys (brought into view).
+                    let open: Vec<usize> = (0..=unlocked).collect();
+                    if let Some(next) = panel::step_through(&open, self.mission, panel::list_arrows(ui)) {
+                        self.mission = next;
+                        self.reveal = true;
+                    }
                     let reveal = std::mem::take(&mut self.reveal);
                     // (Where the list's well ends of itself, its rows and margins.)
                     missions_foot = ui.cursor().top() + height + 12.0;

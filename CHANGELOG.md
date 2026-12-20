@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- The up and down arrow keys move through the lists of the menus: the skirmish maps, the
+  campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page
   and the multiplayer lobby offer them for any computer's seat after TA Reborn's own, with their
   options and an income and build power bonus. Each runs in a sandbox, sees only what its side
@@ -43,6 +45,16 @@
   built with the kit's first version play on unchanged. `ta-tools soak --details` shows where a
   computer player's turns spend their time, question by question, and `--starts 2,0` chooses the
   players' start positions.
+- For modders, version 1.2 of the computer players' contract: computer players built with the kit's
+  version 1.2 take their turns together, on the first tick of each half second, and the game thinks
+  them side by side on the computer's cores, so a battle with several of them waits for the longest
+  turn instead of all of them one after another. Late in a battle on Red River with four of them at
+  the fastest speed, the time each frame spends running the battle fell by about a sixth against
+  the same turns thought one after another, and the frames over 12 ms from nearly a third to one in
+  seventeen. Computer players built with an earlier kit play on as before, each on a turn of its own,
+  and `ta-tools soak` says which turns a computer player takes.
+  A project made with an earlier kit moves to 1.2 by taking the new kit's crates (the starter kit's
+  `kit/ta_ai` included: its computer player no longer checks for its own turn).
 - Alternate fire for a unit you drive from inside it: the right mouse button, or B on a controller.
   Each weapon has its button: a destroyer's cannon is on the left and its depth charges on the
   right, a Krogoth's Annihilator on the right and its other weapons on the left, a Commander's
@@ -90,6 +102,13 @@
   River): the kit keeps what occupies each cell for the rest of a turn, and the fixed-point
   arithmetic they share with the simulation works in 64 bits where the result fits, exactly as
   before.
+- Computer players think while the frame before draws, on a thread of their own, instead of in the
+  middle of the next frame: a turn reads the battle as the tick before left it, so it can start as
+  soon as that tick is done, and its orders wait for their tick. They make the same moves as before,
+  so replays, saved games and multiplayer are unaffected. Late in a large battle against four
+  computer players from a mod, the time each frame spends running the battle fell by about a
+  seventh on average and by a third in its slower frames (4.8 ms to 3.3 ms at the 95th
+  percentile), and turns that held a frame up for several milliseconds no longer do.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),
@@ -102,6 +121,13 @@
 - Builders reclaim enemy units, as in TA: Reclaim on an enemy in sight wears its hull away, and its
   metal comes to you as it goes. The enemy fights on meanwhile, moving and firing, until nothing
   of it is left: a kill for you and a loss for its owner. Allies' units are left alone.
+- With left-click orders, a quick right-click clears the selection even while the mouse is moving.
+  Only a longer right-drag turns the view.
+- The top bar's metal and energy no longer flash as a store stalls and recovers many times a
+  second (metal makers switching on and off as the energy comes and goes): a stall is shown at
+  once and held a second and a half after it ends, and the warning (STALLING, FULL, EMPTY IN …)
+  and the income and spending figures each have a place kept for them, so the bar keeps one width
+  and nothing in it shifts as the figures change.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A

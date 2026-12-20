@@ -531,7 +531,7 @@ impl Tutorial {
         game.tutorial = true;
         game.used = Used::default();
         let mut outpost = Vec::new();
-        let sim = &mut game.sim;
+        let sim = game.sim_mut();
         let base = sim.units().find(|u| u.owner == me && sim.unit_type(u).def.is_commander).map(|u| u.pos);
         if let (1, Some(base)) = (lesson, base) {
             let id = |sim: &ta_sim::Sim, n: &str| sim.types.id(n);
@@ -631,7 +631,7 @@ impl Tutorial {
             Enter::Raid => self.send_raid(game),
             Enter::Damage => {
                 let me = game.local_player;
-                let sim = &mut game.sim;
+                let sim = game.sim_mut();
                 let buildings: Vec<(UnitId, Fx, Fx, bool)> = sim
                     .units()
                     .filter(|u| u.owner == me && !u.dead && u.is_complete() && sim.unit_type(u).locomotion == Locomotion::Static)
@@ -654,7 +654,7 @@ impl Tutorial {
     fn send_raid(&mut self, game: &mut Game) {
         let me = game.local_player;
         let Some(approach) = self.approach else { return };
-        let sim = &mut game.sim;
+        let sim = game.sim_mut();
         let Some(base) = sim.units().find(|u| u.owner == me && sim.unit_type(u).def.is_commander).map(|u| Vec3::from_array(u.pos.to_f32())) else { return };
         let Some(ak) = sim.types.id("CORAK") else { return };
         let dir = (approach - base).normalize_or_zero();

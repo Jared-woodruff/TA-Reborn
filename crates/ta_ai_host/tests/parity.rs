@@ -1,6 +1,7 @@
 //! The starter kit (`sdk/starter`: the game's own computer player, built as a module) plays as
-//! the game's own does: the same commands at every think, the same answers to its allies' signals,
-//! the same battle tick for tick. On a
+//! the game's own does on a module's turns (contract 1.2: every player's on the half second's first
+//! tick, `Schedule::Together`, where the game's own take turns of their own): the same commands at
+//! every think, the same answers to its allies' signals, the same battle tick for tick. On a
 //! made-up battle (no install needed: what CI runs), and on the installed game's maps
 //! (`--ignored`), which also measure the heaviest thinks, the yardstick of the modules' allowances
 //! (`TA_PARITY_MAPS=a,b` those battles; `TA_AI_PULLEY=1` the modules interpreted).
@@ -9,14 +10,14 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use ta_ai::{Difficulty, Persona, SkirmishAi};
+use ta_ai::{Difficulty, Persona, Schedule, SkirmishAi};
 use ta_ai_host::{AiFiles, Backend, Engine, Failure, INIT_FUEL, INIT_WORK, ModuleAi, THINK_FUEL, THINK_WORK, stack};
 use ta_sim::{Command, Fx, FxVec3, SignalKind, Sim, SimEvent};
 
 /// The made-up battle's checksum after ten minutes of the starter kit against itself. The game's
-/// own computer players and the simulation decide it: a change to either changes it (the test
-/// prints the new one), and every computer must come to the same.
-const MADE_UP_CHECKSUM: u64 = 0xe391_c136_47ae_5246;
+/// own computer players (on a module's turns) and the simulation decide it: a change to either
+/// changes it (the test prints the new one), and every computer must come to the same.
+const MADE_UP_CHECKSUM: u64 = 0x8379_6c19_1808_0863;
 
 /// A computer player, as the game's own takes it and as the starter's options.
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +104,7 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
         played.native += t.elapsed();
         let t = Instant::now();
         let ai = ModuleAi::new(engine, module, p as u8, &player.options(), &AiFiles::none(), &theirs).unwrap_or_else(|f| panic!("{label}: P{p}'s start: {f}"));
+        assert_eq!((ai.made_for(), ai.schedule()), (ta_ai_api::CONTRACT_VERSION.to_string(), Schedule::Together), "{label}: the kit's starter, made for this contract");
         played.module += t.elapsed();
         played.start_fuel = played.start_fuel.max(INIT_FUEL - ai.fuel_left());
         played.start_work = played.start_work.max(INIT_WORK - ai.work_left());
@@ -116,7 +118,7 @@ fn both_ways(label: &str, sim: &Sim, engine: &Engine, module: &[u8], players: &[
         let mut b = a.clone();
         for p in 0..players.len() {
             let t = Instant::now();
-            let native = natives[p].think(&ours);
+            let native = natives[p].think_when(&ours, Schedule::Together);
             played.native += t.elapsed();
             played.native_most = played.native_most.max(t.elapsed());
             let before = modules[p].thinks();

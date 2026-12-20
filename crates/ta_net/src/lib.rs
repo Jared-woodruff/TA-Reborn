@@ -153,8 +153,11 @@ pub use transport::{Client, Host, HostEvent};
 /// 150: the computer players' contract 1.1 (`ta_ai_api::CONTRACT_VERSION`): a module made for it
 /// would not start on a game of 1.0, whose own computer player would play in its place, out of
 /// step with the others.
-/// 151: simulation 143, builders reclaim enemy units.
-pub const PROTOCOL: u32 = 151;
+/// 151: the computer players' contract 1.2: modules made for it think together, on the half
+/// second's first tick (`ta_ai::Schedule::Together`), where a game of the contract's 1.1 would
+/// think them on turns of their own.
+/// 152: simulation 143, builders reclaim enemy units.
+pub const PROTOCOL: u32 = 152;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

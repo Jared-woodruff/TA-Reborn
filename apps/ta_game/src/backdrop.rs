@@ -467,9 +467,9 @@ impl Film {
         }
         self.current = self.queue.pop().unwrap_or(0);
         // What the last scene left goes: its fires, its wrecks and heaps, its effects.
-        game.sim.extinguish_fires();
+        game.sim_mut().extinguish_fires();
         let first = self.features;
-        game.sim.clear_features_where(|i, _| i >= first);
+        game.sim_mut().clear_features_where(|i, _| i >= first);
         game.effects.clear_battle();
         let stage = self.scenes[self.current].1.clone();
         self.run = start_scene(&stage, game, false);
