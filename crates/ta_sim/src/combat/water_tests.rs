@@ -168,3 +168,39 @@ fn a_depth_charge_steers_only_for_tas_run_and_then_runs_straight() {
         }
     }
 }
+
+/// A depth charge fired at a spot of open water, with no enemy to go for, runs on straight the way
+/// it was fired, at its depth, until its time is up: it steered for the spot, passed over it with
+/// nothing there to burst on, and circled round it.
+#[test]
+fn a_depth_charge_fired_at_open_water_runs_straight_till_its_time_is_up() {
+    let Some(mut sim) = tas_battle(150, 60) else {
+        eprintln!("TA install not found; skipping");
+        return;
+    };
+    sim.los_enabled = false;
+    let ship = put_at(&mut sim, "CORROY", 0, 800, 1000);
+    sim.step(&[crate::Command::Order { player: 0, units: vec![ship], order: Order::Attack(Target::Ground(FxVec3::from_ints(800, 150, 1250))), queue: false }]);
+    let mut track: Vec<(u32, FxVec3)> = Vec::new();
+    let mut charge = None;
+    for _ in 0..600 {
+        sim.step(&[]);
+        let p = sim.projectiles.iter().find(|p| !p.dead && sim.weapon_types.get(p.weapon).def.name.contains("DEPTH") && charge.is_none_or(|c| c == p.id));
+        match p {
+            Some(p) => {
+                charge = Some(p.id);
+                track.push((p.age, p.pos));
+            }
+            None if charge.is_some() => break,
+            None => {}
+        }
+    }
+    let w = sim.weapon_types.types.iter().find(|w| w.def.name == "COREDEPTHCHARGE").unwrap();
+    let (last_age, _) = *track.last().expect("it fired");
+    assert!(last_age + 2 >= w.flight_ticks, "it runs till its time is up: {last_age} of {} ticks", w.flight_ticks);
+    let xs: Vec<i64> = track.iter().map(|(_, p)| p.x.to_int()).collect();
+    assert!(xs.iter().all(|&x| (x - 800).abs() <= 2), "straight on the way it was fired, past the spot: {xs:?}");
+    let zs: Vec<i64> = track.iter().map(|(_, p)| p.z.to_int()).collect();
+    assert!(zs.windows(2).all(|z| z[1] > z[0]), "never turning back: {zs:?}");
+    assert!(*zs.last().unwrap() > 1300, "on past the spot: {zs:?}");
+}

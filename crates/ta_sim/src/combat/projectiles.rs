@@ -211,7 +211,14 @@ impl Sim {
                         p.vel.scale(w.speed_after(speed) / speed)
                     };
                 } else {
-                    let to = p.target_pos - p.pos;
+                    let mut to = p.target_pos - p.pos;
+                    // A torpedo with no unit to go for (fired at a spot, or its target gone) runs on
+                    // straight the way it was going, at its depth: steering for the spot, it passed
+                    // over it with nothing there to burst on and circled round it for its life.
+                    let level = FxVec3::new(p.vel.x, Fx::ZERO, p.vel.z);
+                    if w.torpedo && !matches!(p.target, Some(Target::Unit(_))) && !level.length().is_zero() {
+                        to = level.scale(Fx::from_int(TORPEDO_RUN_UP) / level.length()) + FxVec3::new(Fx::ZERO, p.target_pos.y - p.pos.y, Fx::ZERO);
+                    }
                     // TA's `cruise` missiles launched upright (its strategic ones: the nukes, the
                     // EMP and tactical missiles) cross the map level, high over everything, and
                     // dive onto their target from above (see `cruise_aim`); a missile that flies in
