@@ -1,0 +1,158 @@
+//! TA42 AI, the computer player that comes with TA Reborn as a mod (`assets/mods/ta42`, its source
+//! `sdk/ta42`): the module the game ships is the one its sources make, the mod check takes it, and
+//! it starts and plays a battle in each of its styles, the same twice, keeping to the map's AI
+//! profile when asked. Its profile reader's own tests run here too (the kit's workspace builds for
+//! WebAssembly alone). The tests that build the kit's modules skip where the toolchain has no
+//! WebAssembly target, unless `TA_AI_MODULES_REQUIRED=1`.
+
+mod common;
+
+#[path = "../../../sdk/ta42/brain/src/profile.rs"]
+#[allow(dead_code)]
+mod profile;
+
+use std::path::Path;
+
+use ta_ai_host::{AiFiles, Engine, ModuleAi};
+use ta_sim::{Command, Sim};
+
+/// The module the game ships.
+const SHIPPED: &[u8] = include_bytes!("../../../assets/mods/ta42/ai/ta42.wasm");
+
+/// What the module shipped was built from: the SHA-256 of TA42 AI's sources, as
+/// [`sources_digest`] reads them. After changing them, build the module again (`ta-tools ai build
+/// sdk/ta42 --mod assets/mods/ta42`) and set this to the digest the test prints.
+const SOURCES: &str = "ac7d893f450ebb703512181ea87dd97228ce1e2a39d0347f2aba7d6c21622a6d";
+
+/// TA42 AI's sources (`sdk/ta42`: its crates' `Cargo.toml` and Rust files), each by its path in
+/// the folder (`/` between folders) in order, its line ends LF: the SHA-256 of them all.
+fn sources_digest() -> String {
+    use sha2::{Digest, Sha256};
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, std::path::PathBuf)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).map(|e| e.unwrap().path()).collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "target" {
+                    walk(root, &path, out);
+                }
+            } else if name == "Cargo.toml" || name.ends_with(".rs") {
+                let rel = path.strip_prefix(root).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                out.push((rel, path));
+            }
+        }
+    }
+    let root = common::workspace().join("sdk/ta42");
+    let mut files = Vec::new();
+    walk(&root, &root, &mut files);
+    files.sort();
+    assert!(files.iter().any(|(rel, _)| rel == "brain/src/lib.rs"), "TA42 AI's sources: {files:?}");
+    let mut hash = Sha256::new();
+    for (rel, path) in files {
+        let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        hash.update(rel.as_bytes());
+        hash.update([0]);
+        hash.update((text.len() as u64).to_le_bytes());
+        hash.update(text.as_bytes());
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// What `module` did as player 0 of `sim` for `seconds` of battle, its options `options` and the
+/// battle's files `files`: its orders tick by tick, the battle's checksum every second, the keys of
+/// what it said and the battle as it ended.
+struct Played {
+    orders: Vec<(u64, Vec<Command>)>,
+    sums: Vec<u64>,
+    said: Vec<String>,
+    sim: Sim,
+}
+
+fn play(module: &[u8], mut sim: Sim, options: &[(String, String)], files: &std::sync::Arc<AiFiles>, seconds: u64) -> Played {
+    let mut ai = ModuleAi::new(Engine::shared(), module, 0, options, files, &sim).unwrap_or_else(|e| panic!("it starts with {options:?}: {e:?}"));
+    let mut said: Vec<String> = ai.take_lines().into_iter().map(|l| l.key).collect();
+    let (mut orders, mut sums) = (Vec::new(), Vec::new());
+    while sim.tick < 30 * seconds {
+        let commands = ai.think(&sim).unwrap_or_else(|e| panic!("it plays with {options:?}: {e:?}"));
+        said.extend(ai.take_lines().into_iter().map(|l| l.key));
+        if !commands.is_empty() {
+            orders.push((sim.tick, commands.clone()));
+        }
+        sim.step(&commands);
+        if sim.tick.is_multiple_of(30) {
+            sums.push(sim.checksum());
+        }
+    }
+    Played { orders, sums, said, sim }
+}
+
+/// The module shipped is TA42 AI's sources as they are, built (their digest is the one it was built
+/// from), and plays as they do built now: the same orders, the same battle.
+#[test]
+fn the_module_shipped_is_its_sources_as_they_are() {
+    let digest = sources_digest();
+    assert_eq!(
+        digest, SOURCES,
+        "TA42 AI's sources have changed since its module was built: build it again (`ta-tools ai build sdk/ta42 --mod assets/mods/ta42`), raise its mod's version (assets/mods/ta42/mod.toml) and set SOURCES in crates/ta_ai_host/tests/ta42.rs to {digest}"
+    );
+    ta_data::validation::computers::inspect(SHIPPED).expect("the mod check takes it");
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let hard = options(&[("difficulty", "hard")]);
+        let shipped = play(SHIPPED, common::synthetic(2, 11), &hard, &AiFiles::none(), 180);
+        let built = play(&modules.get("ta42"), common::synthetic(2, 11), &hard, &AiFiles::none(), 180);
+        assert_eq!(shipped.orders.len(), built.orders.len(), "as many orders shipped as built now");
+        for (shipped, built) in shipped.orders.iter().zip(&built.orders) {
+            assert_eq!(shipped, built, "the same orders shipped as built now");
+        }
+        assert_eq!(shipped.sums, built.sums, "the same battle");
+    });
+}
+
+/// It starts and plays a battle in each of its styles and difficulties, saying it is ready as it
+/// starts; the same battle twice is the same, order for order.
+#[test]
+fn it_plays_in_each_style_the_same_twice() {
+    common::with_stack(|| {
+        let plays = ["general", "rush", "turtle", "tech", "air", "land", "naval", "random"].map(|style| (style, "hard")).into_iter().chain([("general", "easy"), ("general", "normal")]);
+        for (style, difficulty) in plays {
+            let options = options(&[("difficulty", difficulty), ("style", style)]);
+            let first = play(SHIPPED, common::synthetic(2, 5), &options, &AiFiles::none(), 120);
+            assert!(first.orders.len() > 10, "{style}, {difficulty}: {} orders", first.orders.len());
+            assert_eq!(first.said.first().map(String::as_str), Some("ready"), "{style}, {difficulty}: {:?}", first.said);
+            if difficulty == "hard" {
+                let again = play(SHIPPED, common::synthetic(2, 5), &options, &AiFiles::none(), 120);
+                assert_eq!(first.orders, again.orders, "{style}: the same orders twice");
+                assert_eq!(first.sums, again.sums, "{style}: the same battle twice");
+            }
+        }
+        // (An option it does not know a choice of: it refuses to start, saying why.)
+        let sim = common::synthetic(2, 5);
+        assert!(ModuleAi::new(Engine::shared(), SHIPPED, 0, &options(&[("style", "sneaky")]), &AiFiles::none(), &sim).is_err());
+    });
+}
+
+/// On a map whose AI profile its install has, it builds none of what the profile's limits for its
+/// difficulty forbid, when asked to keep to them; ignoring them, as when not asked, it does.
+#[test]
+fn it_keeps_to_the_maps_profile_when_asked() {
+    common::with_stack(|| {
+        let ota = "[GlobalHeader]\n{\n\tmissionname=Made Up;\n\t[Schema 0]\n\t{\n\t\tType=Network 1;\n\t\tAIProfile=Made;\n\t}\n}\n";
+        let info = ta_data::MapInfo::from_ota(&ta_formats::tdf::parse_bytes(ota.as_bytes()));
+        let profile = b"plan easy\nLimit TANK 5\nplan hard\nLimit TANK 0 // none\nLimit RAIDER -1\n".to_vec();
+        let files = AiFiles::of(vec![("ai/made.txt".into(), profile)]);
+        let tanks = |played: &Played| {
+            let tank = played.sim.types.id("TANK").unwrap();
+            played.sim.units().filter(|u| u.owner == 0 && u.type_id == tank).count()
+        };
+        let kept = play(SHIPPED, common::synthetic_on(2, 5, &info), &options(&[("difficulty", "hard"), ("style", "land"), ("profile", "keep")]), &files, 360);
+        let ignored = play(SHIPPED, common::synthetic_on(2, 5, &info), &options(&[("difficulty", "hard"), ("style", "land")]), &files, 360);
+        assert_eq!(tanks(&kept), 0, "kept to: no tank");
+        assert!(tanks(&ignored) > 0, "ignored: tanks");
+    });
+}

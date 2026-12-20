@@ -1,0 +1,36 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,
+# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the
+# translations; empty ones keep the English. A text is translated by its English as the game
+# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every
+# language.
+
+[language]
+name = "Italiano"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Un giocatore computer incluso in TA Reborn: Reborn AI portato oltre. Divide la mappa in zone, tiene un registro delle minacce in ciascuna, costruisce ciò che il combattimento richiede, manda le sue forze contro il territorio più ricco del nemico, le richiama quando la base è in pericolo e ritira le unità danneggiate per farle riparare. Può attenersi ai limiti di unità del profilo IA della mappa, come faceva il giocatore computer di TA."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Divide la mappa in zone e tiene un registro delle minacce in ciascuna; costruisce ciò che il combattimento richiede, richiama le sue forze a difendere la base e ritira le unità danneggiate per farle riparare."
+"Difficulty" = "Difficoltà"
+"Easy" = "Facile"
+"Normal" = "Normale"
+"Hard" = "Difficile"
+"Style" = "Stile"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Le sue priorità sulle stesse zone e sullo stesso registro: una partita equilibrata, un assalto precoce, una fortezza, una corsa ai livelli tecnologici o una guerra in aria, a terra o in mare."
+"General" = "Equilibrato"
+"Rush" = "Assalto"
+"Turtle" = "Fortezza"
+"Tech" = "Tecnologia"
+"Air" = "Aria"
+"Land" = "Terra"
+"Naval" = "Navale"
+"Random" = "Casuale"
+"Map's unit limits" = "Limiti di unità della mappa"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Ogni mappa di TA indica un profilo IA: quante unità di ciascun tipo può costruire il suo giocatore computer, per difficoltà (su una mappa marina, poche unità terrestri). Rispettandoli, TA42 AI gioca il tema della mappa, come faceva quello di TA; senza, gioca più forte."
+"Ignore them" = "Ignorarli"
+"Keep to them" = "Rispettarli"
+"Pushing into enemy ground with {count} units." = "Avanzata in territorio nemico con {count} unità."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 online. {zones} zone mappate, con {deposits} giacimenti di metallo."
+"Base under threat: {count} units called home to defend it." = "Base minacciata: {count} unità richiamate a difenderla."

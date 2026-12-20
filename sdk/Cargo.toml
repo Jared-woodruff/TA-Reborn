@@ -3,7 +3,7 @@
 # from the game's.
 [workspace]
 resolver = "3"
-members = ["ta-reborn-ai", "examples/simple", "starter", "tests/misbehave"]
+members = ["ta-reborn-ai", "examples/simple", "starter", "ta42", "ta42/brain", "tests/misbehave"]
 
 [workspace.package]
 # (The contract's version, `wit/`: the kit speaks it.)
@@ -11,8 +11,9 @@ version = "1.2.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["TA Reborn contributors"]
-# The kit and its example: under either licence, as its user chooses. The starter kit is the
-# game's own computer player, and so the game's licence (`starter/Cargo.toml`).
+# The kit and its example: under either licence, as its user chooses. The starter kit and TA42 AI
+# are the game's own computer player, and so the game's licence (`starter/Cargo.toml`,
+# `ta42/Cargo.toml`).
 license = "MIT OR Apache-2.0"
 publish = false
 

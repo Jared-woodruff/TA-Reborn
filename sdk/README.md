@@ -14,6 +14,7 @@ battle (docs/MODDING.md, "Computer players of a mod's own").
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
 | `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
 | `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move, on a module's turns (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
+| `ta42/` | TA42 AI, the computer player that comes with TA Reborn as a mod (`assets/mods/ta42`): the starter kit taken further, by nl-saw's design (zones and a ledger of their threats, demand-led building, zone forces, retreat and repair, the map's AI profile, styles, its voice). The example to read for a whole computer player; its README tells what it adds | GPL-3.0-or-later, as the game |
 | `tests/misbehave/` | A module that misbehaves as its options say, for the game's tests | MIT OR Apache-2.0 |
 
 ## Writing one

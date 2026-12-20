@@ -220,6 +220,11 @@ updated with the game, so the launcher neither updates nor removes them: a mod o
 another folder is not used while the game's own copy is there. `TA_REBORN_BUNDLED_MODS=<folder>`
 makes the game and the launcher take that folder for them instead (empty: none), for tests.
 
+One comes with it now: **TA42 AI** (`assets/mods/ta42`), a computer player of its own offered for
+the computers' seats beside Reborn AI, TA Reborn's own ([computer players of a mod's
+own](#computer-players-of-a-mods-own); its source and how it is built: `sdk/ta42` in the game's
+repository).
+
 ### Turning mods on and off
 
 The switch in a mod's details or in its row of the list (or **TURN ON** and **TURN OFF** in its
@@ -923,12 +928,16 @@ computer players do. Each is offered for every computer's seat when a skirmish o
 battle is set up, after TA Reborn's own, with its options. It is a WebAssembly component the game
 runs in a sandbox, the same on every computer of the battle.
 
+TA42 AI, the computer player that comes with TA Reborn, is one (`assets/mods/ta42`, built from
+`sdk/ta42`, whose README tells how it plays). Its manifest, its `style` option's choices cut short:
+
 ```toml
 [[computer_player]]
 id = "ta42"
-name = "TA42"
-description = "Holds the map in zones, keeps a ledger of threats, repairs at home."
+name = "TA42 AI"
+description = "Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired."
 module = "ai/ta42.wasm"
+follows_signals = true
 
 [[computer_player.option]]
 id = "difficulty"
@@ -937,15 +946,22 @@ choices = [{ id = "easy", name = "Easy" }, { id = "normal", name = "Normal" }, {
 default = "normal"
 
 [[computer_player.option]]
-id = "zones"
-name = "Zones"
-description = "Whether it divides the map into zones to hold."
-choices = ["off", "on"]
-default = "on"
+id = "style"
+name = "Style"
+choices = ["general", "rush", "turtle", "tech", "air", "land", "naval", "random"]
+default = "general"
+
+[[computer_player.option]]
+id = "profile"
+name = "Map's unit limits"
+description = "Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them."
+choices = [{ id = "ignore", name = "Ignore them" }, { id = "keep", name = "Keep to them" }]
+default = "ignore"
 
 [computer_player.lines]
-ready = "TA42 online. Zones drawn, {count} of them."
-retreat = "Pulling back to repair: hold {where} for me."
+ready = "TA42 online. {zones} zones charted, {deposits} metal deposits among them."
+push = "Pushing into enemy ground with {count} units."
+recall = "Base under threat: {count} units called home to defend it."
 ```
 
 | Key | What it does |
@@ -2688,7 +2704,7 @@ given (without resolving dependencies).
 | `ta-tools info` | The install found, its folders, and the mods in TA's folder left out of it |
 | `ta-tools [--mod <dependency>] i18n mod <mod folder> [--all]` | Writes the mod's `lang/template.toml` and adds new texts to its languages ([translations](#translations)) |
 | `ta-tools ai new <folder> [--from example\|starter] [--id <id>] [--name "<name>"]` | Makes a computer player's project, with the mod it plays in ([computer players](#computer-players-of-a-mods-own)) |
-| `ta-tools ai build <folder>` | Builds it for WebAssembly, makes the module a component, loads it as the game does and writes it into its mod |
+| `ta-tools ai build <folder> [--mod <mod folder>]` | Builds it for WebAssembly, makes the module a component, loads it as the game does and writes it into its mod (`--mod`: into that mod's `ai/`, for a project whose mod is elsewhere) |
 
 ### Installing a package as the launcher does
 

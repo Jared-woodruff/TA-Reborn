@@ -59,7 +59,7 @@ assets/reborn/  TA Reborn's own maps (`maps/*.tnt, *.ota`), grown by `ta-tools m
 sdk/            the computer players' kit (a Cargo workspace of its own, built for WebAssembly;
                 MIT OR Apache-2.0 but the starter kit, GPL): the contract (`wit/`), the kit's
                 crate (`ta-reborn-ai/`), an example, the game's own computer player as a starter
-                kit, `README.md`
+                kit, TA42 AI (`ta42/`, GPL: the module `assets/mods/ta42` ships), `README.md`
 docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's banners and captures
                 (filmed from the game: `--screenshot` strips with `TA_CAPTURE_FPS`)
 README.md, CHANGELOG.md, LICENSE (GPL-3.0-or-later)
@@ -2394,7 +2394,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `ComputerPlayer` trait; `examples/simple`; `starter`, the game's own computer player (`ta_ai`
   without `native`, GPL) as a module, its options the difficulty and persona. `tests/parity.rs`
   plays it against the game's own on a module's turns (`think_when(sim, Schedule::Together)`):
-  the same commands every think and the same battle tick for tick.
+  the same commands every think and the same battle tick for tick. `ta42` (GPL) is the starter
+  kit taken further (`ta42/brain`, its `README.md`), built into the mod that comes with the game
+  (`ta-tools ai build sdk/ta42 --mod assets/mods/ta42`); `tests/ta42.rs` holds the module shipped
+  to its sources (their digest, and the same battle as the module built from them now) and plays
+  it in every style, the same twice.
 * The host (`ta_ai_host`): wasmtime 48 (the LTS release that builds with Rust 1.95), Cranelift by
   default, Pulley (its interpreter) with `TA_AI_PULLEY=1` or where Cranelift cannot compile.
   Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs

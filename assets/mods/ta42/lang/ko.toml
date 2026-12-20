@@ -1,0 +1,36 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,
+# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the
+# translations; empty ones keep the English. A text is translated by its English as the game
+# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every
+# language.
+
+[language]
+name = "한국어"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "TA Reborn에 포함된 컴퓨터 플레이어: Reborn AI를 한층 발전시킨 것입니다. 맵을 구역으로 나누고 구역마다 위협을 기록하며, 전투에 필요한 것을 건설하고, 적의 가장 풍부한 땅으로 병력을 보내고, 기지가 위험하면 불러들이며, 손상된 유닛을 수리하러 후퇴시킵니다. TA 본래의 컴퓨터 플레이어처럼 맵의 AI 프로필에 있는 유닛 한도를 지킬 수도 있습니다."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "맵을 구역으로 나누고 구역마다 위협을 기록합니다. 전투에 필요한 것을 건설하고, 기지 방어를 위해 병력을 불러들이며, 손상된 유닛을 수리하러 후퇴시킵니다."
+"Difficulty" = "난이도"
+"Easy" = "쉬움"
+"Normal" = "보통"
+"Hard" = "어려움"
+"Style" = "스타일"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "같은 구역과 기록을 바탕으로 한 우선순위: 균형 잡힌 운영, 초반 러시, 요새, 테크 단계 경쟁, 또는 공중·지상·해상 전쟁."
+"General" = "균형"
+"Rush" = "러시"
+"Turtle" = "수비"
+"Tech" = "테크"
+"Air" = "공군"
+"Land" = "육군"
+"Naval" = "해군"
+"Random" = "무작위"
+"Map's unit limits" = "맵의 유닛 한도"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "TA의 각 맵은 AI 프로필을 지정합니다: 난이도별로 그 컴퓨터 플레이어가 각 유닛을 몇 기까지 건설할 수 있는지입니다(해상 맵에서는 지상 유닛이 적음). 한도를 지키면 TA42 AI는 TA 본래의 컴퓨터처럼 맵의 테마대로 싸웁니다. 지키지 않을 때 더 강합니다."
+"Ignore them" = "무시"
+"Keep to them" = "준수"
+"Pushing into enemy ground with {count} units." = "유닛 {count}기로 적 영토에 진격 중."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 가동. 구역 {zones}개를 파악했고, 금속 매장지 {deposits}곳이 있습니다."
+"Base under threat: {count} units called home to defend it." = "기지 위협: 방어를 위해 유닛 {count}기를 불러들였습니다."

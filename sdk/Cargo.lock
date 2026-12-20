@@ -220,6 +220,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ta42"
+version = "1.0.0"
+dependencies = [
+ "ta-reborn-ai",
+ "ta42_brain",
+]
+
+[[package]]
+name = "ta42_brain"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "rustc-hash",
+ "serde",
+ "ta_ai_api",
+]
+
+[[package]]
 name = "ta_ai"
 version = "1.1.5"
 dependencies = [

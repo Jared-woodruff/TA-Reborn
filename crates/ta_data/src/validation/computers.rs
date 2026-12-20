@@ -282,10 +282,11 @@ pub fn check(report: &mut Report, manifest: &ModManifest, layer: &str, vfs: &Vfs
     if players.is_empty() {
         return;
     }
-    // (A mod of computer players alone has something to check, and it was checked.)
+    // (A mod of computer players alone, their words translated or not, has something to check,
+    // and it was checked.)
     report.empty = false;
     report.counts.own.get_or_insert_with(Own::default).computer_players = players.len() as u64;
-    report.issues.retain(|i| i.code != "validation.nothing" && i.code != "validation.manifest_only");
+    report.issues.retain(|i| !matches!(i.code.as_str(), "validation.nothing" | "validation.manifest_only" | "validation.translations_only"));
     let names: Vec<Fill> = players.iter().take(3).map(|p| Fill::name(if p.name.trim().is_empty() { p.id.as_str() } else { p.name.as_str() })).collect();
     let mut named = names;
     if players.len() > 3 {
