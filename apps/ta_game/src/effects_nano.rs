@@ -98,6 +98,17 @@ impl Effects {
         }
     }
 
+    /// How much of its spray a builder's work gets of what it asks of its side's stores (TA's
+    /// stall: `Economy::build_factor`, 0 with a store empty): its stream thins with it, and stops
+    /// with the work. (Taking apart, reclaiming, pays: its stream runs on. A repair pad's mending
+    /// is paid as building is.)
+    fn paid_share(sim: &Sim, u: &Unit, reclaiming: bool) -> f32 {
+        if reclaiming {
+            return 1.0;
+        }
+        sim.players.get(u.owner as usize).map_or(1.0, |p| p.economy.build_factor.to_f32().clamp(0.0, 1.0))
+    }
+
     /// Spawns and moves nano particles; draws the ones in view.
     pub(super) fn update_nano(&mut self, sim: &Sim, now: f32, dt: f32) {
         let view = self.view;
@@ -112,11 +123,14 @@ impl Effects {
             }
             let Some(target) = Self::nano_target(sim, u) else { continue };
             let t = sim.unit_type(u);
-            streams.push((u.id, u.type_id, target, t.worker_rate.to_f32() * 30.0));
+            streams.push((u.id, u.type_id, target, t.worker_rate.to_f32() * 30.0, Self::paid_share(sim, u, target.2)));
         }
         self.nano_lights.clear();
-        for (id, type_id, (to, radius, reverse), worker) in streams {
-            self.nano_lights.push((to, radius));
+        for (id, type_id, (to, radius, reverse), worker, paid) in streams {
+            // (Its glow on the work goes out with the spray.)
+            if paid > 0.0 {
+                self.nano_lights.push((to, radius));
+            }
             let Some(u) = sim.unit(id) else { continue };
             let t = sim.unit_type(u);
             // The piece the unit's script names (factories alternate between two), else one
@@ -127,8 +141,8 @@ impl Effects {
                 None => Vec3::from_array(u.pos.to_f32()) + Vec3::Y * t.model.height.to_f32(),
             };
             // More workers, thicker stream (a Commander's 300 sprays three times a
-            // constructor's 100).
-            let rate = NANO_RATE * (worker / 100.0).clamp(0.5, 4.0);
+            // constructor's 100), as much of it as is paid for (none in a stall).
+            let rate = NANO_RATE * (worker / 100.0).clamp(0.5, 4.0) * paid;
             let mut n = rate * dt + self.rand();
             while n >= 1.0 && self.ambient_nano_len() < NANO_MAX {
                 n -= 1.0;
@@ -199,6 +213,28 @@ mod tests {
         builder.build.as_mut().unwrap().started = true;
         sim.remove_unit(target);
         assert!(Effects::nano_target(&sim, &builder).is_none(), "no beam to a removed target");
+    }
+
+    /// A builder's stream is as thick as its work is paid for: none in a stall (a store empty),
+    /// part while the stores give part of what the builders ask. Reclaiming runs on regardless.
+    #[test]
+    fn the_spray_thins_and_stops_as_the_stores_run_dry() {
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse("[UNITINFO] { UnitName=CON; Builder=1; WorkerTime=100; }").sections[0]).unwrap());
+        let data = Arc::new(data);
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![20; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false };
+        let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &[player], 7);
+        let con = sim.spawn_unit(0, 0, FxVec3::from_ints(400, 20, 400), 0, true).unwrap();
+        let share = |sim: &Sim, reclaiming| Effects::paid_share(sim, sim.unit(con).unwrap(), reclaiming);
+        sim.players[0].economy.build_factor = Fx::ONE;
+        assert_eq!(share(&sim, false), 1.0, "paid in full: the whole stream");
+        sim.players[0].economy.build_factor = Fx::from_ratio(1, 4);
+        assert_eq!(share(&sim, false), 0.25, "a quarter paid: a quarter of it");
+        sim.players[0].economy.build_factor = Fx::ZERO;
+        assert_eq!(share(&sim, false), 0.0, "a stall: none");
+        assert_eq!(share(&sim, true), 1.0, "reclaiming pays: it runs on");
     }
 
     #[test]
