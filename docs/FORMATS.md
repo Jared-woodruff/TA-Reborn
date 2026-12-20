@@ -368,7 +368,14 @@ recognises; TA's own files never begin with one.
     points (`p 2600 5950 2760 5750 2930 5930`, 290 times; `m` 3 times).
   * `w n` wait n seconds; `wa [name]` wait until this unit (or the one named) is attacked;
     `a TYPE` attack the nearest enemy unit of a type ("or a unique identifier (for example
-    'a FRED')", TAE); `s` stop.
+    'a FRED')", TAE); `s` "Makes the Unit selectable even though the initial command list isn't
+    completed yet, allowing the AI or player to take control of the Unit" (TAE). It is not a
+    stop: the commands after it go on until the unit is given others. A player's unit with a
+    script is not theirs to command until the script reaches an `s` or is done ("If it is a
+    Player controlled Unit and you want the Player to be able to interrupt the initial commands,
+    insert a "s""). Nearly every scripted unit of the player's in TA's missions starts its
+    script with `s`; a patrol is never done ("once on patrol, it will ignore all later
+    commands"), so Ambush!'s patrolling convoy is never the player's.
   * `o move fire` standing orders: the move order (0 hold position, 1 maneuver, 2 roam), then
     the fire order (0 hold fire, 1 return fire, 2 fire at will). TAE's help leaves `o` out;
     the missions show the order. Of its 1,029 uses (placed units of every schema), 906 are

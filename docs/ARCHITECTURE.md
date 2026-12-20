@@ -4797,7 +4797,7 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   `w n` wait n seconds, `wa [ident]` wait until attacked, `a name` attack a complete ident or
   group before treating it as a unit type, `o move fire` standing orders (move order first),
   `g ident` guard,
-  `s` stop, `i ident` start aboard that
+  `s` the player may take the unit over from here (below), `i ident` start aboard that
   transport, `b TYPE [n]` a factory builds (`b TYPE x z` a constructor), `bw n` missiles,
   `u [x z]` set one unit down, `d` self-destruct. `ta-tools missions` lists what it can't
   read (TA's own slips). A schema's units are its `[units]`, or where it has none, the section
@@ -4825,7 +4825,12 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   automatic fire, and `ta_ai`'s waves, air strikes and focused fire, go for it first),
   `BuildPriority` (`Sim::build_priority`: `ta_ai`'s factories make it where they would a
   combat unit). The player's `InitialGroup` digits come back as `MissionSetup::
-  control_groups`, which the client makes its control groups. Every computer player of a
+  control_groups`, which the client makes its control groups. A unit of the player's with a
+  script is the mission's until the script reaches an `s` or ends, as TA's editor's notes give
+  the rule (`MissionRules::held`, `Sim::held_by_mission`): the player's commands pass it by
+  (`Sim::without_held`), no one loads or takes it apart, and the client neither selects it nor
+  forgets it from its control group. A patrol never ends, so a patrolling unit with no `s`
+  before its patrol (Ambush!'s convoy) stays the mission's. Every computer player of a
   mission has a `SkirmishAi` (`GameSetup::mission`); it sets its placed guns that hold their
   fire (the Big Berthas, Intimidators, Doomsday Machines TA builds on hold fire) going as it
   does its own (`SkirmishAi::arm_defenses`), once no script runs them. The player's placed

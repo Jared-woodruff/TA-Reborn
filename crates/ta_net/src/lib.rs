@@ -163,7 +163,8 @@ pub use transport::{Client, Host, HostEvent};
 /// the data hash, its digest told to the host (`Msg::ComputerPlayers`), checked seat by seat
 /// (`Lobby::computer_mods`), a player coming back without it turned away
 /// (`Refusal::ComputerPlayer`).
-pub const PROTOCOL: u32 = 156;
+/// 157: simulation 146, scripted mission units are the mission's until their `s`.
+pub const PROTOCOL: u32 = 157;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
