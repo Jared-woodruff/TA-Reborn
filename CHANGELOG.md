@@ -146,6 +146,14 @@
 - A selection whose units have different fire or move orders shows them as mixed in the stance
   column (a neutral icon, MIXED FIRE or MIXED MOVE, and a lamp lit for each order among them), as
   TA's panel does; it showed only the first unit's.
+- With modern movement, a group sent somewhere no longer slows to a crawl behind one of its
+  units held up on the way. The group was paced to arrive together, and each time one unit was
+  stalled, jostled or turned about, everyone was slowed to wait for it, down to half their speed
+  and less. The time is now set once, as the group sets off; one that falls behind catches up at
+  its own pace.
+- Units no longer walk through K-Bot labs, vehicle plants and other factories while their doors
+  are open. The open yard is the way out for the units the factory builds, and everyone else
+  goes round, as round any other building.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.

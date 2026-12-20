@@ -644,7 +644,11 @@ impl World {
         let (x0, z0) = Self::footprint_origin(anchor, spec.footprint);
         for z in z0..z0 + spec.footprint.1 as i32 {
             for x in x0..x0 + spec.footprint.0 as i32 {
-                match self.occupancy[self.idx(x, z)] {
+                let i = self.idx(x, z);
+                match self.occupancy[i] {
+                    // (A factory's yard, open, is its products' way out and nobody else's: see
+                    // `World::reserved`.)
+                    Occupant::Free if self.reservations[i].is_some_and(|r| Some(r) != ignore) => return false,
                     Occupant::Free => {}
                     Occupant::Unit(u) if Some(u) == ignore => {}
                     _ => return false,
@@ -652,6 +656,14 @@ impl World {
             }
         }
         true
+    }
+
+    /// Whether a cell is a building's, though nothing stands on it now: a factory's yard while it
+    /// is open (TA's `YardMap` `c`). No unit goes through it but those the factory makes, on their
+    /// way out (the factory `ignore`d): others went through an open K-Bot lab or vehicle plant as
+    /// over open ground, and stood in its way.
+    pub fn reserved(&self, cx: i32, cz: i32) -> bool {
+        self.in_bounds(cx, cz) && self.reservations[self.idx(cx, cz)].is_some()
     }
 
     /// `passable(spec, c, None)` for every anchor cell, row by row — the same answers at a
@@ -681,7 +693,7 @@ impl World {
         for r in 0..rows {
             let line = (rz0 as usize + r) * w as usize + cx0 as usize;
             for i in 0..cols {
-                prefix[i + 1] = prefix[i] + (self.occupancy[line + i] != Occupant::Free) as u32;
+                prefix[i + 1] = prefix[i] + (self.occupancy[line + i] != Occupant::Free || self.reservations[line + i].is_some()) as u32;
             }
             for (k, x) in (x0..x1).enumerate() {
                 let s = x - fx / 2;
