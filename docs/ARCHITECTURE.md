@@ -2384,8 +2384,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   default, Pulley (its interpreter) with `TA_AI_PULLEY=1` or where Cranelift cannot compile.
   Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs
   made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack at most
-  2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS; tests
-  run modules on threads of 32; `ta-tools soak` on one of 16), its depth counted as below. `Engine`
+  2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS, and
+  its computer players think ahead on a thread of 32; tests run modules on threads of 32;
+  `ta-tools soak` on one of 16), its depth counted as below. `Engine`
   refuses a module past `MODULE_MAX` (64 MiB, the mod check's `ComputerPlayer::MODULE_MAX`), counts
   a component's frames and compiles it once for the same bytes, keeping the last 8 in memory and,
   in the game, on disk (`compiled`: `<config>/cache/computer-players`, a file a module under the
@@ -2592,7 +2593,22 @@ interface draws and goes by reads the copy (routes, plans, queues, switches; a s
 queued after the first), and the game is put back before anything goes on (`Game::settle`: a tick,
 a copy of it taken, another put in its place), so replays, saves and every machine have the orders
 at their tick as before; in multiplayer those on their way (`Game::in_flight`, dropped as they come
-back in a bundle) are shown until they do. The viewer's fog of war hides enemy units, effects
+back in a bundle) are shown until they do. The computer players' turns are thought ahead
+(`game/ahead.rs`): a turn reads the battle as the tick before it left it, so once a frame's ticks
+are done, those whose turn falls on the next tick think on a thread of their own (a pool of one,
+with a 32 MiB stack) from the battle as it really stands (`Game::held` while orders show ahead)
+while the frame draws, and their orders wait for their tick (`Computers::think`, which waits for
+them if they are still thinking). `Game::sim` is an `Arc` they share: whatever changes the battle
+goes through `Game::sim_mut`, which waits for them first, and whatever reaches the computer
+players goes through `Computers` (`get_mut`, `copy`, `restore` wait too). They decide what they
+would have on the tick, from the same battle and the same state of their own, so a battle plays
+the same either way, frames early or late (`game::ahead::tests`: checksums every second, turns on
+their ticks against turns thought ahead at the end of frames of 0 to 3 ticks, the game's own and a
+module; `TA_TEST_MAP`, `TA_TEST_PLAYERS`, `TA_TEST_MINUTES` for a longer battle); a copy of the
+battle (the highlights', the benchmark's, a replay's scan) takes their orders thought ahead with
+it (`AiCopy`). What changes the battle between ticks outside the players' orders (a demo's or a
+staged scene's events, the tutorial's) reaches them on their next turn. `TA_THINK_AHEAD=0` thinks
+every turn on its tick, as `TA_AI_DEBUG` does (the frame draws their marks). The viewer's fog of war hides enemy units, effects
 and projectiles outside sight; radar contacts show as blips, and the enemy structures seen
 before stand where they were as ghosts (`fog.rs`). `scene.rs` interpolates poses
 and the scripts' piece states between ticks and poses only units inside the view (its

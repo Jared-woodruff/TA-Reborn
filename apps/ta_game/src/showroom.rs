@@ -185,7 +185,7 @@ pub fn place(game: &mut Game, name: &str) -> Result<Placed, Missing> {
     let type_id = game.sim.types.id(name).ok_or(Missing::Unit)?;
     let ids: Vec<UnitId> = game.sim.units().map(|u| u.id).collect();
     for id in ids {
-        game.sim.remove_unit(id);
+        game.sim_mut().remove_unit(id);
     }
     let (wet, sea, depth, reach, radius, height, side) = {
         let ty = game.sim.types.get(type_id);
@@ -201,15 +201,15 @@ pub fn place(game: &mut Game, name: &str) -> Result<Placed, Missing> {
     };
     let spot = level_spot(game, wet.then_some((depth, sea == Sea::Under)), reach).ok_or(Missing::Sea)?;
     // In its side's colours (the scene reads them each frame).
-    if let Some(p) = game.sim.players.get_mut(PLAYER as usize) {
+    if let Some(p) = game.sim_mut().players.get_mut(PLAYER as usize) {
         p.color = side_colour(&side);
     }
     let at = FxVec3::new(Fx::from_f32(spot.x), Fx::ZERO, Fx::from_f32(spot.y));
     // A clear stage: no rock, tree or crystal between the camera, wherever it goes round, and
     // the unit.
-    game.sim.clear_features(at, Fx::from_f32(radius * 9.0 + 120.0));
+    game.sim_mut().clear_features(at, Fx::from_f32(radius * 9.0 + 120.0));
     // (TA's headings: 0 faces south, towards the camera's start.)
-    let id = game.sim.spawn_unit(type_id, PLAYER, at, 0, true).ok_or(Missing::Unit)?;
+    let id = game.sim_mut().spawn_unit(type_id, PLAYER, at, 0, true).ok_or(Missing::Unit)?;
     // Switched on (solar panels open, radar dishes turn), its stores always full and its own
     // shots harmless to it, whatever it is set doing.
     give(game, vec![

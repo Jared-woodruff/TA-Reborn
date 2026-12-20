@@ -11,7 +11,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ta_ai::SkirmishAi;
 use ta_sim::{Command, Sim};
 
 use crate::highlights::{Moment, Tally};
@@ -46,7 +45,7 @@ impl ReplayScan {
     /// Starts scanning `record` from `sim` (the battle at its first tick) and `ais` (its computer
     /// players, which think along with it: a record of only the humans' orders needs their
     /// orders, and any record their state; see `game.rs`, `commands_for_tick`).
-    pub fn start(record: Arc<Record>, sim: Sim, ais: Vec<SkirmishAi>) -> ReplayScan {
+    pub(crate) fn start(record: Arc<Record>, sim: Sim, ais: crate::game::AiCopy) -> ReplayScan {
         let state: SharedScan = Arc::new(Mutex::new(ScanState::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (thread_record, thread_state, thread_stop) = (record.clone(), state.clone(), stop.clone());
@@ -77,7 +76,7 @@ impl Drop for ReplayScan {
     }
 }
 
-fn scan(record: &Record, mut sim: Sim, mut ais: Vec<SkirmishAi>, state: &SharedScan, stop: &AtomicBool) {
+fn scan(record: &Record, mut sim: Sim, mut ais: crate::game::AiCopy, state: &SharedScan, stop: &AtomicBool) {
     let full = record.metadata.as_ref().is_some_and(|m| m.full_commands);
     let mut tally = Tally::default();
     let mut action = crate::clips::ActionRecorder::default();
@@ -90,7 +89,7 @@ fn scan(record: &Record, mut sim: Sim, mut ais: Vec<SkirmishAi>, state: &SharedS
         let tick = sim.tick + 1;
         // (The computer players think every tick, as in the replay, whether their orders are
         // the record's or theirs.)
-        let ai_orders: Vec<Command> = ais.iter_mut().flat_map(|ai| ai.think(&sim)).collect();
+        let ai_orders: Vec<Command> = ais.think(&sim);
         let mut commands = match next.peek() {
             Some((t, c)) if *t == tick => {
                 let c = c.clone();

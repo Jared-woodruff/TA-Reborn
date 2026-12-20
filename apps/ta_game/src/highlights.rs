@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use egui::{Align2, Color32, Id, LayerId, Order, Rect, RichText, pos2, vec2};
 use glam::{Vec2, Vec3};
-use ta_ai::SkirmishAi;
 use ta_render::{Camera, CameraMode};
 use ta_sim::{Sim, SimEvent};
 use ta_ui::i18n::{n, t, tf};
@@ -49,7 +48,7 @@ const SLOW_MOTION: f32 = 0.35;
 pub struct Snapshot {
     pub tick: u64,
     pub sim: Sim,
-    pub ais: Vec<SkirmishAi>,
+    pub ais: crate::game::AiCopy,
     /// The losses in the fights it can show (see `WORTH_FROM`).
     worth: f32,
 }
@@ -143,12 +142,12 @@ impl Tally {
 
     /// After a tick: every `SNAPSHOT_TICKS`, a copy of the game, and the least useful copies
     /// dropped beyond the budget.
-    pub fn after_tick(&mut self, sim: &Sim, ais: &[ta_ai_host::Computer]) {
+    pub(crate) fn after_tick(&mut self, sim: &Sim, ais: &mut crate::game::ahead::Computers) {
         if !self.enabled || sim.tick == 0 || !sim.tick.is_multiple_of(SNAPSHOT_TICKS) || self.snapshots.last().is_some_and(|s| s.tick >= sim.tick) {
             return;
         }
         // (A computer player made as a mod cannot be copied: the copy goes on without it.)
-        let ais = ais.iter().filter_map(ta_ai_host::Computer::copy).collect();
+        let ais = ais.copy();
         self.snapshots.push(Snapshot { tick: sim.tick, sim: sim.clone(), ais, worth: 0.0 });
         // (The copy's shared terrain costs nothing; its cells' occupants, its units.)
         let bytes = (sim.world.width * sim.world.height) as usize * 30 + sim.unit_count() * 4096 + (1 << 20);

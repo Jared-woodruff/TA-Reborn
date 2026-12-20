@@ -90,6 +90,13 @@
   River): the kit keeps what occupies each cell for the rest of a turn, and the fixed-point
   arithmetic they share with the simulation works in 64 bits where the result fits, exactly as
   before.
+- Computer players think while the frame before draws, on a thread of their own, instead of in the
+  middle of the next frame: a turn reads the battle as the tick before left it, so it can start as
+  soon as that tick is done, and its orders wait for their tick. They make the same moves as before,
+  so replays, saved games and multiplayer are unaffected. Late in a large battle against four
+  computer players from a mod, the time each frame spends running the battle fell by about a
+  seventh on average and by a third in its slower frames (4.8 ms to 3.3 ms at the 95th
+  percentile), and turns that held a frame up for several milliseconds no longer do.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),

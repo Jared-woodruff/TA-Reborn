@@ -1,6 +1,8 @@
 //! Client-side game controller: owns the simulation, turns input into commands, runs the
 //! fixed 30 Hz tick loop and exposes state to the renderer and HUD.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
 use ta_data::MapInfo;
@@ -11,6 +13,7 @@ use ta_sim::world::{PlacementError, SiteCell};
 use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Seen, Sim, SimEvent, Unit, UnitId};
 use winit::keyboard::KeyCode;
 
+pub(crate) use ahead::AiCopy;
 use crate::battle_history::Topic;
 use crate::input::{DRAG_THRESHOLD, Input, MouseButtonId};
 use crate::scene::Scene;
@@ -451,11 +454,13 @@ pub struct Game {
     pub debrief: crate::result::Debrief,
     /// A test battle on a map the editor is editing (its way home is the editor).
     pub from_editor: bool,
-    pub sim: Sim,
+    /// The battle: shared with the computer players while they think ahead of its next tick
+    /// (`game/ahead.rs`); changed through [`Game::sim_mut`] alone, which waits for them.
+    pub sim: Arc<Sim>,
     pub scene: Scene,
     pub features: crate::features::FeatureView,
     pub effects: crate::effects::Effects,
-    ais: Vec<ta_ai_host::Computer>,
+    ais: ahead::Computers,
     /// Mods' computer players that could not start (TA Reborn's own plays in their places), to
     /// tell the players of as the battle begins.
     ai_unstarted: Vec<(u8, ta_ai_host::Failure)>,
@@ -666,7 +671,7 @@ pub struct Game {
     /// that wait for their tick already given (the battle paused, or in multiplayer on their way
     /// back from the host after a pause): what they tell the units shows at once, as given (see
     /// [`Game::show_orders_ahead`]). Put back before anything goes on ([`Game::settle`]).
-    held: Option<Box<Sim>>,
+    held: Option<Arc<Sim>>,
     /// Multiplayer: our orders sent to the host and not yet back in a tick's bundle (those
     /// shown before their tick: [`shown_ahead`]), and the tick each was given on.
     in_flight: Vec<(Command, u64)>,
@@ -1055,11 +1060,11 @@ impl Game {
             career_record: None,
             debrief: Default::default(),
             from_editor: false,
-            sim,
+            sim: Arc::new(sim),
             scene,
             features,
             effects,
-            ais,
+            ais: ahead::Computers::new(ais),
             ai_unstarted,
             ai_told: Vec::new(),
             computer_voices,
@@ -1226,16 +1231,14 @@ impl Game {
         self.settle();
         for _ in 0..ticks {
             let mut commands = std::mem::take(&mut self.commands);
-            for ai in &mut self.ais {
-                commands.extend(ai.think(&self.sim));
-            }
+            commands.extend(self.ais.think(&self.sim));
             self.tell_stopped_computers();
-            self.sim.step(&commands);
+            self.sim_mut().step(&commands);
             // (The battle's record keeps up, where it is kept.)
-            for e in self.sim.take_events() {
+            for e in self.sim_mut().take_events() {
                 self.tally.note(&e, &self.sim);
             }
-            self.tally.after_tick(&self.sim, &self.ais);
+            self.tally.after_tick(&self.sim, &mut self.ais);
         }
         // (What was said meanwhile, nobody heard; nor need the allies' greeting come so late.)
         self.forget_what_was_said();
@@ -1329,7 +1332,7 @@ impl Game {
     /// No computer player commands `player`'s units any more (a staged demo's side, whose
     /// lines would otherwise be sent off to attack).
     pub fn retire_ai(&mut self, player: u8) {
-        self.ais.retain(|ai| ai.player() != player);
+        self.ais.get_mut().retain(|ai| ai.player() != player);
     }
 
     /// What the interface keeps of unit `from` passed on to `to`, which took its place (upgraded
@@ -1383,7 +1386,8 @@ impl Game {
         // What it tells the units shows at once while their orders are shown ahead of their tick.
         let ahead = shown_ahead(&c);
         if ahead && self.held.is_some() {
-            self.sim.preview(&c);
+            // (The copy shown: the game's alone, never the computer players'.)
+            Arc::make_mut(&mut self.sim).preview(&c);
             self.shown_version += 1;
         }
         match &mut self.net {
@@ -1442,13 +1446,33 @@ impl Game {
         if ahead.is_empty() {
             return;
         }
-        // (The game itself held, not a copy of it: what goes on from it is the game as it was.)
-        let shown = self.sim.clone();
-        self.held = Some(Box::new(std::mem::replace(&mut self.sim, shown)));
+        // (The game itself held, not a copy of it: what goes on from it is the game as it was,
+        // and the computer players thinking ahead think on it.)
+        let mut shown = Sim::clone(&self.sim);
         for c in &ahead {
-            self.sim.preview(c);
+            shown.preview(c);
         }
+        self.held = Some(std::mem::replace(&mut self.sim, Arc::new(shown)));
         self.shown_version += 1;
+    }
+
+    /// The battle, to change: the computer players thinking ahead of its next tick waited for
+    /// first, their orders thought from it as it stood kept for that tick (`game/ahead.rs`).
+    pub fn sim_mut(&mut self) -> &mut Sim {
+        self.ais.wait();
+        Arc::make_mut(&mut self.sim)
+    }
+
+    /// The computer players whose turn falls on the battle's next tick think on a thread of
+    /// their own while the frame draws (`game/ahead.rs`), from the battle as it really stands
+    /// (not the copy showing orders ahead of their tick). Not while their marks are shown
+    /// (`TA_AI_DEBUG`: the frame draws them), nor once a replay has ended.
+    fn think_ahead(&mut self) {
+        if !ahead::on() || crate::mod_ai::debugging() || self.replay_finished() {
+            return;
+        }
+        let real = self.held.as_ref().unwrap_or(&self.sim);
+        self.ais.think_ahead(real);
     }
 
     /// The game as it really stands put back in place of the copy that showed orders ahead of
@@ -1456,7 +1480,7 @@ impl Game {
     /// True when one was shown.
     fn settle(&mut self) -> bool {
         let Some(real) = self.held.take() else { return false };
-        self.sim = *real;
+        self.sim = real;
         self.shown_version += 1;
         true
     }
@@ -1581,6 +1605,7 @@ impl Game {
             self.accumulator = self.accumulator.min(TICK_SECONDS);
         }
         self.after_update();
+        self.think_ahead();
     }
 
     /// Multiplayer: the host seals a bundle every tick; everyone steps with the bundles in
@@ -1704,13 +1729,14 @@ impl Game {
             self.show_orders_ahead();
         }
         self.after_update();
+        self.think_ahead();
     }
 
     /// All orders for the next tick: historical decisions during playback, live player
     /// and AI orders otherwise. The complete stream is recorded for replays and saves.
     fn tick_orders(&mut self, live: Vec<Command>) -> Vec<Command> {
         let tick = self.sim.tick + 1;
-        let ai_orders = self.ais.iter_mut().flat_map(|ai| ai.think(&self.sim));
+        let ai_orders = self.ais.think(&self.sim);
         let commands = commands_for_tick(self.playback.as_mut(), tick, live, ai_orders);
         self.tell_stopped_computers();
         self.hear_answers();
@@ -1726,7 +1752,7 @@ impl Game {
     /// place.
     fn tell_stopped_computers(&mut self) {
         let mut stopped = std::mem::take(&mut self.ai_unstarted);
-        stopped.extend(self.ais.iter().filter_map(|ai| Some((ai.player(), ai.failure()?.clone()))).filter(|(player, _)| !self.ai_told.contains(player)));
+        stopped.extend(self.ais.get_mut().iter().filter_map(|ai| Some((ai.player(), ai.failure()?.clone()))).filter(|(player, _)| !self.ai_told.contains(player)));
         for (player, failure) in stopped {
             if self.ai_told.contains(&player) {
                 continue;
@@ -1780,8 +1806,8 @@ impl Game {
                 return false;
             }
             let commands = self.tick_orders(Vec::new());
-            self.sim.step(&commands);
-            for e in self.sim.take_events() {
+            self.sim_mut().step(&commands);
+            for e in self.sim_mut().take_events() {
                 if let SimEvent::FeatureCreated { index, .. } = &e {
                     self.features.created(*index, self.sim.tick as f32 / 30.0);
                 }
@@ -1789,7 +1815,7 @@ impl Game {
                 self.tally.note(&e, &self.sim);
             }
             self.profile_progress.sample(&self.sim, self.local_player);
-            self.tally.after_tick(&self.sim, &self.ais);
+            self.tally.after_tick(&self.sim, &mut self.ais);
             if self.probe_tick == Some(self.sim.tick) {
                 self.probe_hash = Some(self.sim.checksum());
             }
@@ -1820,9 +1846,10 @@ impl Game {
     }
 
     /// Copies of the computer players, to copy the game with for [`Game::restore`]: the game's
-    /// own (a computer player made as a mod cannot be copied: the copy goes on without it).
-    pub fn ais(&self) -> Vec<ta_ai::SkirmishAi> {
-        self.ais.iter().filter_map(ta_ai_host::Computer::copy).collect()
+    /// own (a computer player made as a mod cannot be copied: the copy goes on without it), with
+    /// the orders they thought ahead of the battle's next tick.
+    pub(crate) fn ais(&mut self) -> AiCopy {
+        self.ais.copy()
     }
 
     /// Watching a replay that keeps every order (`Playback::full_commands`): the mods' computer
@@ -1830,18 +1857,18 @@ impl Game {
     /// replay where they stalled the battle, nor tell of stopping). The game's own think on, their
     /// orders set aside, as they always have.
     pub fn leave_modules_out(&mut self) {
-        self.ais.retain(|ai| !matches!(ai, ta_ai_host::Computer::Module { .. }));
+        self.ais.get_mut().retain(|ai| !matches!(ai, ta_ai_host::Computer::Module { .. }));
         self.ai_unstarted.clear();
     }
 
     /// The highlights (and the benchmark's settings test): back (or ahead) to a copy of the game
     /// (`sim` and its computer players' `ais` at `tick`), with the replay's orders from there on
     /// (`record`, when one plays). The battle's effects so far are forgotten.
-    pub fn restore(&mut self, sim: &Sim, ais: &[ta_ai::SkirmishAi], tick: u64, record: Option<&crate::replay::Record>, renderer: &mut ta_render::Renderer) {
+    pub(crate) fn restore(&mut self, sim: &Sim, ais: &AiCopy, tick: u64, record: Option<&crate::replay::Record>, renderer: &mut ta_render::Renderer) {
         // (Orders shown ahead of their tick were the game's that is left.)
         self.settle();
-        self.sim = sim.clone();
-        self.ais = ais.iter().cloned().map(ta_ai_host::Computer::BuiltIn).collect();
+        self.ais.restore(ais);
+        self.sim = Arc::new(sim.clone());
         self.ai_unstarted.clear();
         self.duty = None;
         self.accumulator = 0.0;
@@ -1894,7 +1921,7 @@ impl Game {
             // (The constructors on duty are sent to work with orders like the player's.)
             self.duty_orders(&mut commands);
             let commands = self.tick_orders(commands);
-            self.sim.step(&commands);
+            self.sim_mut().step(&commands);
             self.guard_commander_on_duty();
             if self.probe_tick == Some(self.sim.tick) {
                 self.probe_hash = Some(self.sim.checksum());
@@ -1907,7 +1934,7 @@ impl Game {
             self.frame_tick_ms += ms;
             let now = self.sim.tick as f32 / 30.0;
             self.effects.viewer = self.viewer();
-            let events = self.sim.take_events();
+            let events = self.sim_mut().take_events();
             self.scene.jolt(&self.sim, &events);
             self.profile_progress.sample(&self.sim, self.local_player);
             // Pieces the dead threw clear this tick (they fly as debris, not with the rest), and
@@ -2149,7 +2176,7 @@ impl Game {
                     self.events_out.push(e);
                 }
             }
-            self.tally.after_tick(&self.sim, &self.ais);
+            self.tally.after_tick(&self.sim, &mut self.ais);
         }
     }
 
@@ -3663,7 +3690,7 @@ impl Game {
         }
         let mut answers = Vec::new();
         let mut lines = Vec::new();
-        for ai in &mut self.ais {
+        for ai in self.ais.get_mut() {
             let player = ai.player();
             answers.extend(ai.take_answers().into_iter().map(|a| (player, a)));
             lines.extend(ai.take_lines().into_iter().map(|l| (player, l)));
@@ -3685,7 +3712,7 @@ impl Game {
 
     /// What the computer players said, set aside unheard (a replay, a battle fast-forwarded).
     fn forget_what_was_said(&mut self) {
-        for ai in &mut self.ais {
+        for ai in self.ais.get_mut() {
             ai.take_answers();
             ai.take_lines();
         }
@@ -3763,7 +3790,8 @@ impl Game {
     /// everyone's once the battle is over); none without the switch.
     pub fn debugged(&self) -> impl Iterator<Item = &ta_ai_host::Computer> + '_ {
         let on = crate::mod_ai::debugging();
-        self.ais.iter().filter(move |c| on && c.module_ai().is_some() && (self.net.is_none() || self.may_inspect(c.player())))
+        // (None think ahead while the marks are shown: `Game::think_ahead`.)
+        self.ais.here().iter().filter(move |c| on && c.module_ai().is_some() && (self.net.is_none() || self.may_inspect(c.player())))
     }
 
     /// The cursor TA would show: the pending order's, else what a click with the order button
@@ -5462,6 +5490,7 @@ fn type_supports_mode(sim: &Sim, t: &ta_sim::UnitType, mode: CommandMode) -> boo
 }
 
 mod abilities;
+pub(crate) mod ahead;
 mod clicks;
 mod computers;
 pub(crate) mod nuclear;

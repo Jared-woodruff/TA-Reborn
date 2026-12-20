@@ -101,7 +101,7 @@ pub fn scene_icons() -> Option<bool> {
 /// The battle copied as the tests start each pass from it.
 pub struct Copy {
     pub sim: ta_sim::Sim,
-    pub ais: Vec<ta_ai::SkirmishAi>,
+    pub ais: crate::game::AiCopy,
     pub run: StageRun,
 }
 
