@@ -52,7 +52,9 @@ pub use voice::{Answer, Audience, Blank, Line};
 pub use world::{CELL, MoveSpec, Occupant, PlacementError, Region, World};
 
 /// The version of the computer players' contract (`sdk/wit`) this crate goes with: a module made
-/// for it imports the contract's interfaces at this version (`ta-reborn:computer-player/battle@1.1.0`).
+/// for it imports the contract's interfaces at this version (`ta-reborn:computer-player/battle@1.2.0`).
 /// The game runs modules made for its own version of the contract and every earlier one of the same
-/// major version: a later one adds to what an earlier one has, and changes none of it.
-pub const CONTRACT_VERSION: &str = "1.1.0";
+/// major version: a later one adds to what an earlier one has, and changes none of it. (1.2 added
+/// no call: its modules think together, on the half second's first tick, those made for an earlier
+/// version on turns of their own, as they always have.)
+pub const CONTRACT_VERSION: &str = "1.2.0";

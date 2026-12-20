@@ -4,8 +4,11 @@
 //!
 //! A module reads the battle as its side sees it, through the same window as the game's own
 //! computer players (`ta_ai::native::Window`, `SimQueries`): the catalogue once, a turn on each of
-//! its turns (the players' turns as `SkirmishAi::turn` spreads them), and the questions it asks,
-//! answered by the simulation. Its commands come back as the game's own computer players' do.
+//! its turns, and the questions it asks, answered by the simulation. Its commands come back as the
+//! game's own computer players' do. Its turns are those of the contract it was made for
+//! ([`ModuleAi::made_for`]): from 1.2 on, every module's on the half second's first tick, for the
+//! game to think side by side (`ta_ai::Schedule::Together`); before, a turn of its own, the
+//! players' turns spread over the half second as the game's own are (`SkirmishAi::turn`).
 //!
 //! Every computer in a battle runs every module and must decide the same, so nothing the module
 //! does may depend on the computer: no clock, no files, no randomness but the battle's, floats
@@ -28,7 +31,7 @@ pub use voice::PENDING_MAX;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ta_ai::native::to_sim;
-use ta_ai::{Difficulty, SkirmishAi};
+use ta_ai::{Difficulty, Schedule, SkirmishAi};
 use ta_ai_api as api;
 use ta_sim::Sim;
 use wasmtime::Store;
@@ -234,6 +237,25 @@ impl Engine {
     }
 }
 
+/// The first version of the contract whose modules think together ([`Schedule::Together`]).
+pub const TOGETHER_SINCE: (u64, u64, u64) = (1, 2, 0);
+
+/// The version of the contract `component` was made for: the latest its imports of the contract's
+/// interfaces name (`ta-reborn:computer-player/battle@1.2.0`, as the kit it was built with named
+/// them all), 1.0.0 if it imports none. (One made for a later version than the game's is not
+/// offered: the mod check refuses it, `ta_data::validation::computers::runs`. The linker would give
+/// its imports the game's own, as semantic versioning has it, and calls the game lacks would stop
+/// it as it starts.)
+fn made_for(engine: &wasmtime::Engine, component: &Component) -> (u64, u64, u64) {
+    let version = |name: &str| {
+        let (_, version) = name.strip_prefix("ta-reborn:computer-player/")?.split_once('@')?;
+        let mut parts = version.split('.').map(|p| p.parse::<u64>().ok());
+        let parsed = (parts.next()??, parts.next()??, parts.next()??);
+        parts.next().is_none().then_some(parsed)
+    };
+    component.component_type().imports(engine).filter_map(|(name, _)| version(name)).max().unwrap_or((1, 0, 0))
+}
+
 /// The contract's imports, answered by the module's side of the game ([`imports`]): each interface
 /// as `bindgen!` links it but `allowances`, whose fuel the store alone knows (a function `bindgen!`
 /// gives the store to needs wasmtime's asynchronous components). The fuel a module has burnt is
@@ -263,6 +285,9 @@ fn link(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
 /// A computer player made as a mod, in its sandbox.
 pub struct ModuleAi {
     player: u8,
+    /// The version of the contract it was made for, and so its turns.
+    made_for: (u64, u64, u64),
+    schedule: Schedule,
     state: State,
     failed: Option<Failure>,
     thinks: u64,
@@ -281,6 +306,8 @@ impl ModuleAi {
     /// `SkirmishAi::with_persona` starts the game's own).
     pub fn new(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], files: &Arc<AiFiles>, sim: &Sim) -> Result<ModuleAi, Failure> {
         let component = engine.load(bytes)?;
+        let made_for = made_for(&engine.engine, &component);
+        let schedule = if made_for >= TOGETHER_SINCE { Schedule::Together } else { Schedule::Staggered };
         // (The battle's files read now, before any module thinks: `files`.)
         files.read_all();
         let mut store = Store::new(&engine.engine, Host::new(player, files.clone()));
@@ -305,7 +332,7 @@ impl ModuleAi {
         let started = exports.call_init(&mut store, &setup);
         let trouble = store.data_mut().end();
         match started {
-            Ok(Ok(())) => Ok(ModuleAi { player, state: State::Running { store: Box::new(store), exports }, failed: None, thinks: 0 }),
+            Ok(Ok(())) => Ok(ModuleAi { player, made_for, schedule, state: State::Running { store: Box::new(store), exports }, failed: None, thinks: 0 }),
             Ok(Err(refused)) => Err(Failure::Start(refused)),
             Err(e) => Err(Failure::Start(failure(&e, trouble).to_string())),
         }
@@ -313,6 +340,25 @@ impl ModuleAi {
 
     pub fn player(&self) -> u8 {
         self.player
+    }
+
+    /// The version of the contract it was made for (`1.2.0`): the latest its imports of the
+    /// contract's interfaces name, as the kit it was built with named them.
+    pub fn made_for(&self) -> String {
+        let (major, minor, patch) = self.made_for;
+        format!("{major}.{minor}.{patch}")
+    }
+
+    /// Its turns, as the contract it was made for has them.
+    pub fn schedule(&self) -> Schedule {
+        self.schedule
+    }
+
+    /// Whether it thinks on the battle as `sim` has it: on its turn, while its player is in the
+    /// battle and it runs (one stopped thinks no more).
+    pub fn due(&self, sim: &Sim) -> bool {
+        let defeated = sim.players.get(self.player as usize).is_none_or(|p| p.defeated);
+        self.failed.is_none() && self.schedule.turn(self.player, sim.tick, sim.players.len(), defeated)
     }
 
     /// Why it stopped, if it has.
@@ -330,8 +376,7 @@ impl ModuleAi {
         if let Some(f) = &self.failed {
             return Err(f.clone());
         }
-        let defeated = sim.players.get(self.player as usize).is_none_or(|p| p.defeated);
-        if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), defeated) {
+        if !self.due(sim) {
             return Ok(Vec::new());
         }
         let State::Running { store, exports } = &mut self.state else {
@@ -575,11 +620,18 @@ impl Computer {
     }
 
     /// Whether it thinks on the battle as `sim` has it (its orders the next tick's): on its turn
-    /// alone, as [`Computer::think`] does; on others it gives none and nothing of it changes.
+    /// alone, as [`Computer::think`] does (a module's as the contract it was made for has them,
+    /// [`ModuleAi::due`]; the game's own, standing in for one too, as `SkirmishAi::turn` spreads
+    /// them); on others it gives none and nothing of it changes.
     pub fn due(&self, sim: &Sim) -> bool {
-        let player = self.player();
-        let defeated = sim.players.get(player as usize).is_none_or(|p| p.defeated);
-        SkirmishAi::turn(player, sim.tick, sim.players.len(), defeated)
+        match self {
+            Computer::Module { ai, stand_in: None } => ai.due(sim),
+            _ => {
+                let player = self.player();
+                let defeated = sim.players.get(player as usize).is_none_or(|p| p.defeated);
+                SkirmishAi::turn(player, sim.tick, sim.players.len(), defeated)
+            }
+        }
     }
 
     /// The game's own computer player playing, its own or standing in for a module: what the

@@ -2,6 +2,8 @@
 //! experience, its units hit and by whom, the ground's regions a row at a time, which the kit
 //! keeps), and a module made for 1.0 played on as it was (`fixtures/example-contract-1.0.wasm`:
 //! the kit's example as `ta-tools ai new --from example` and `ta-tools ai build` made it at 1.0).
+//! Contract 1.2: the turns of a module made for it, every module's on the half second's first
+//! tick, and those of one made for an earlier version, its own as they were.
 //! The tests that run the kit's own modules skip where the toolchain has no WebAssembly target,
 //! unless `TA_AI_MODULES_REQUIRED=1`.
 
@@ -9,6 +11,7 @@ mod common;
 
 use std::sync::Mutex;
 
+use ta_ai::Schedule;
 use ta_ai_api::{Fx, MoveSpec};
 use ta_ai_host::{AiFiles, Engine, ModuleAi};
 use ta_sim::{Command, FxVec3, Sim, UnitId};
@@ -111,6 +114,42 @@ fn a_module_made_for_contract_1_0_plays_on_as_it_did() {
             assert_eq!(then, now, "the same orders made for 1.0 as for 1.1");
         }
         assert_eq!(sums, sums_now, "the same battle");
+    });
+}
+
+/// A module's turns are those of the contract it was made for: one made for 1.0 (the fixture) has
+/// a turn of its own, the players' turns spread over the half second as the game's own are; one
+/// made for this contract (the kit's example as it is built now) thinks on the half second's first
+/// tick, whichever player it plays, with every other made so.
+#[test]
+fn a_modules_turns_are_those_of_the_contract_it_was_made_for() {
+    common::with_stack(|| {
+        let sim = common::synthetic(4, 7);
+        // The ticks of its first three seconds it thought on.
+        let turns = |module: &[u8], player: u8| {
+            let mut sim = sim.clone();
+            let mut ai = ModuleAi::new(Engine::shared(), module, player, &[], &AiFiles::none(), &sim).expect("it starts");
+            let mut thought = Vec::new();
+            while sim.tick < 90 {
+                let before = ai.thinks();
+                let commands = ai.think(&sim).expect("it plays");
+                if ai.thinks() > before {
+                    thought.push(sim.tick);
+                }
+                assert_eq!(ai.due(&sim), ai.thinks() > before, "due on the ticks it thinks on alone (tick {})", sim.tick);
+                sim.step(&commands);
+            }
+            (ai.made_for(), ai.schedule(), thought)
+        };
+        // (The second of four players: three ticks before the half second's first, as the game's
+        // own second player of four thinks.)
+        assert_eq!(turns(EXAMPLE_1_0, 1), ("1.0.0".to_string(), Schedule::Staggered, vec![12, 27, 42, 57, 72, 87]));
+        assert!((0..90).filter(|&t| ta_ai::SkirmishAi::turn(1, t, 4, false)).eq([12, 27, 42, 57, 72, 87]));
+        let Some(modules) = common::modules() else { return };
+        for player in [1, 3] {
+            let made_now = (ta_ai_api::CONTRACT_VERSION.to_string(), Schedule::Together, vec![0, 15, 30, 45, 60, 75]);
+            assert_eq!(turns(&modules.get("simple"), player), made_now, "player {player}");
+        }
     });
 }
 

@@ -152,8 +152,16 @@ impl SkirmishAi {
 
     /// Returns this tick's commands (none but on its turn: the battle is read then alone).
     pub fn think(&mut self, sim: &Sim) -> Vec<ta_sim::Command> {
+        self.think_when(sim, crate::Schedule::Staggered)
+    }
+
+    /// Returns this tick's commands, its turns as `schedule` has them (as the game thinks a
+    /// module's of that schedule; the game's own think on [`Schedule::Staggered`]'s).
+    ///
+    /// [`Schedule::Staggered`]: crate::Schedule::Staggered
+    pub fn think_when(&mut self, sim: &Sim, schedule: crate::Schedule) -> Vec<ta_sim::Command> {
         let defeated = sim.players.get(self.player as usize).is_none_or(|p| p.defeated);
-        if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), defeated) {
+        if !schedule.turn(self.player, sim.tick, sim.players.len(), defeated) {
             return Vec::new();
         }
         let mut window = self.window.take().unwrap_or_default();

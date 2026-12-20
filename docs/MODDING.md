@@ -989,6 +989,12 @@ search finds a mod by its computer players' names.
   lockstep: their orders never cross the network. Nothing outside the battle reaches one: no
   clock, no files but the battle's own under `ai/` (below), no network, no randomness but the
   battle's seed. Its arithmetic is exact, floats too.
+- **Its turns.** It thinks every half second of the battle (15 ticks), on the half second's
+  first tick, with every other computer player of a mod made with the kit of 1.2 or later
+  (TA Reborn's own take turns spread over the half second). The game thinks those turns side by
+  side, each on a core of its own, so the battle waits for the longest of their turns rather than
+  for them all one after another. Its orders are carried out from the next
+  tick on. One made with a kit of 1.0 or 1.1 keeps the turn of its own it had.
 - **Its side's view.** It sees its own units and its allies' whole, its enemies as its side sees
   them (in sight, or as radar and sonar contacts), every feature and the map; its questions are
   answered as its side would learn the answers. It gives orders to its own units only. It knows
@@ -1047,14 +1053,18 @@ search finds a mod by its computer players' names.
   change once the battle has loaded, so mapping the whole ground costs a call a row.
   `ta-tools soak --ai` says how long each think took, and with `--details` which questions took it.
 - **Versions.** The kit and the game speak a contract (`sdk/wit`), its version in the kit's
-  `wit` folder (`ta-reborn:computer-player@1.1.0`). A later version adds to an earlier one and
+  `wit` folder (`ta-reborn:computer-player@1.2.0`). A later version adds to an earlier one and
   changes nothing in it, so the game runs computer players made with an earlier kit of the same
-  first number as they were: one made with the kit of 1.0 plays on. One made for a later version
-  than the game's is not offered: the mod check says to update TA Reborn. A project builds with
-  the kit it was made with, its `kit/` folder: to give a computer player what a later version adds
-  (1.1: its units' kills and hits, the ground's regions a row at a time), put the `kit/` of a
-  project a later `ta-tools ai new` makes in place of its own (from the starter kit, with your
-  changes to `kit/ta_ai` carried over) and build it again. What it did before, it does the same.
+  first number as they were: one made with the kit of 1.0 plays on, on its own turns. One made for
+  a later version than the game's is not offered: the mod check says to update TA Reborn. A
+  project builds with the kit it was made with, its `kit/` folder: to give a computer player what
+  a later version adds (1.1: its units' kills and hits, the ground's regions a row at a time;
+  1.2: its turns with the others', above), put the `kit/` of a project a later `ta-tools ai new`
+  makes in place of its own (from the starter kit, with your changes to `kit/ta_ai` carried over)
+  and build it again. What it did before, it does the same, on the turns of the kit's version.
+  From the starter kit, keep the new `kit/ta_ai`'s `SkirmishAi::think_on`, which leaves the turn to
+  the game: the one before 1.2 looked at the turn itself, and built with the kit of 1.2 it would
+  think only when it plays the battle's first player.
 - **Where it plays.** In skirmishes and multiplayer battles. Campaign missions, scenarios,
   Conquest and the launcher's quick battle keep TA Reborn's own. A saved game's computer players
   start again as it loads and play the battle over to where it was saved; a replay needs none
