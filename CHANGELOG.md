@@ -101,7 +101,16 @@
 ### Fixed
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
-  down still theirs. Unload can be queued after a Load, before anything is aboard.
+  down still theirs.
+- An empty transport can be given Load and then Unload, queued, to pick something up and set it
+  down as its next job.
+- A unit carried is still: it takes no orders, its legs stop and its guns stand down, and it hangs
+  square under an air transport as the transport sways, rather than sliding about beneath it.
+- An air transport with cargo aboard lands when it has nothing to do, as low as its cargo lets it,
+  the cargo still aboard on the ground under it. (It hovered for good.)
+- Ship and hovercraft transports take aboard a unit alongside that their boom falls a little short
+  of: it is measured from the boom's turret, and the way the transport lay to, or a bank the unit
+  stood on, often left it just out of reach.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A

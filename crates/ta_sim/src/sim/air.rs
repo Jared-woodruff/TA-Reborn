@@ -46,6 +46,14 @@ impl Sim {
         self.world.air_landing_height(pos, &t.landing())
     }
 
+    /// How high above the ground a transport with cargo aboard comes down to land: its cargo, still
+    /// aboard, standing on the ground under it (as it hovers to set it down, `update_unload_order`).
+    /// None aboard, nothing.
+    fn cargo_lift(&self, u: &Unit, t: &UnitType) -> Fx {
+        let Some(tallest) = u.cargo.iter().filter_map(|&c| self.unit(c)).map(|c| self.types.get(c.type_id).model.height).max() else { return Fx::ZERO };
+        if t.has_slots() { self.slot_pickup_height(t, tallest) - Fx::from_int(2) } else { tallest + Fx::from_int(6) }
+    }
+
     /// Where an aircraft has taken the ground to land on, if it has: landed there (not on a
     /// deck), or with nothing to do flying to a place of its own to set down (its goal), or
     /// past its idle delay over where it is (`true`: coming down, or hovering where there is no
@@ -57,7 +65,7 @@ impl Sim {
         if o.landed {
             return Some((o.pos, false));
         }
-        let idle = (o.orders.is_empty() || o.holding()) && o.build.is_none() && o.cargo.is_empty() && o.weapons.iter().all(|w| w.target.is_none());
+        let idle = (o.orders.is_empty() || o.holding()) && o.build.is_none() && o.weapons.iter().all(|w| w.target.is_none());
         match o.path_goal {
             _ if !idle || !o.is_complete() => None,
             Some(goal) => Some((goal, false)),
@@ -331,7 +339,9 @@ impl Sim {
         // turning to bring its guns to bear: only a hovering aircraft, a gunship, stays up over its
         // targets, strafing round them, `sim/strafe.rs`, or turning to them where it holds.)
         let aiming = !t.is_plane() && current.weapons.iter().any(|w| w.target.is_some());
-        let external = !trip && (ordered || current.build.is_some() || !current.cargo.is_empty() || aiming);
+        // (Cargo aboard keeps it in the air no longer: idle, it lands as low as its cargo lets it,
+        // `cargo_lift`, the cargo standing on the ground under it, still aboard.)
+        let external = !trip && (ordered || current.build.is_some() || aiming);
         let old_pad = current.air_pad;
         let lost_pad = old_pad.is_some_and(|pad| self.air_pad_point(current.owner, pad).is_none());
         if old_pad.is_some() && (external || lost_pad) && let Some(u) = self.unit_mut(id) {
@@ -341,7 +351,8 @@ impl Sim {
             if lost_pad && !ordered { u.path_goal = None; u.move_request = None; }
         }
         let Some(current) = self.unit(id) else { return };
-        let mut ground_landing = self.air_ground_height(t, current.pos);
+        let lift = self.cargo_lift(current, t);
+        let mut ground_landing = self.air_ground_height(t, current.pos).map(|h| h + lift);
         if current.landed && current.air_pad.is_none() && ground_landing.is_none() && let Some(u) = self.unit_mut(id) {
             u.landed = false;
             released = true;
@@ -420,10 +431,9 @@ impl Sim {
         if u.air_pass && !matches!(u.orders.front(), Some(Order::Attack(_) | Order::ManualFire(_) | Order::Fight(_) | Order::Patrol(_))) {
             u.air_pass = false;
         }
-        // Carrying a passenger keeps the aircraft in flight even after Move or Stop.
-        // Landing would drag the unit hanging below it through the terrain. (On a repair trip
-        // only its way to the deck keeps it up.)
-        let busy = u.path_goal.is_some() || !trip && (!u.orders.is_empty() && !u.holding() || u.build.is_some() || !u.cargo.is_empty() || aiming);
+        // (On a repair trip only its way to the deck keeps it up. A transport with cargo lands
+        // only as low as its cargo lets it: `cargo_lift`.)
+        let busy = u.path_goal.is_some() || !trip && (!u.orders.is_empty() && !u.holding() || u.build.is_some() || aiming);
         // A self-chosen parking approach is part of landing, not a new external
         // task that restarts the idle delay after reaching the clear footprint.
         u.idle_ticks = if external { 0 } else { u.idle_ticks.saturating_add(1) };

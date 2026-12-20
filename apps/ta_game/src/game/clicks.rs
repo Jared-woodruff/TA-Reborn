@@ -64,10 +64,13 @@ pub(super) fn allied_target(sim: &Sim, me: u8, hovered: Option<UnitId>) -> Optio
     hovered.filter(|&id| sim.unit(id).is_some_and(|u| !u.dead && sim.allied(me, u.owner)))
 }
 
-/// Whether a transport has cargo to set down: aboard, or to be picked up first (a pickup queued:
-/// the unloading can be queued after it).
+/// Whether a transport may be told to set its cargo down: one with cargo aboard, or one that goes
+/// to pick it up, empty as it is (its unloading queued after a pickup: the pickup may not have
+/// reached the battle yet, over the network; with nothing aboard when its turn comes, it is done
+/// at once). Not a building that carries the module it upgraded with and nothing else.
 pub(crate) fn sets_down(sim: &Sim, u: &ta_sim::Unit) -> bool {
-    sim.unit_type(u).transport_capacity > 0 && (!u.cargo.is_empty() || u.orders.iter().any(|o| matches!(o, ta_sim::Order::Load(_))))
+    let t = sim.unit_type(u);
+    t.transport_capacity > 0 && (!u.cargo.is_empty() || t.locomotion != ta_sim::Locomotion::Static)
 }
 
 /// What a click on `target` does to the selection, or `None` when it does nothing to the unit
@@ -256,10 +259,11 @@ mod tests {
     fn an_unloading_can_be_queued_after_a_pickup() {
         let mut y = Yard::new();
         let (lift, tank) = (y.put("TRANSPORT", 0, 100, true), y.put("TANK", 0, 400, true));
-        assert!(!sets_down(&y.sim, y.sim.unit(lift).unwrap()), "nothing aboard, nothing to come");
-        y.sim.step(&[ta_sim::Command::Order { player: 0, units: vec![lift], order: ta_sim::Order::Load(tank), queue: false }]);
-        assert!(y.sim.unit(lift).unwrap().cargo.is_empty(), "still on its way");
-        assert!(sets_down(&y.sim, y.sim.unit(lift).unwrap()), "a pickup queued: its unloading can follow");
+        assert!(sets_down(&y.sim, y.sim.unit(lift).unwrap()), "empty: its unloading can follow a pickup not yet given");
+        let load = ta_sim::Command::Order { player: 0, units: vec![lift], order: ta_sim::Order::Load(tank), queue: false };
+        let unload = ta_sim::Command::Order { player: 0, units: vec![lift], order: ta_sim::Order::Unload(ta_sim::FxVec3::from_ints(100, 0, 400)), queue: true };
+        y.sim.step(&[load, unload]);
+        assert!(matches!(y.sim.unit(lift).unwrap().orders.iter().collect::<Vec<_>>()[..], [ta_sim::Order::Load(_), ta_sim::Order::Unload(_)]), "both queued: {:?}", y.sim.unit(lift).unwrap().orders);
         assert!(!sets_down(&y.sim, y.sim.unit(tank).unwrap()), "no transport");
     }
 

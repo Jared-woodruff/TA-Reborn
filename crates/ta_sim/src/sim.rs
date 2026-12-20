@@ -38,6 +38,10 @@ mod toggle;
 pub mod transport;
 mod upgrade;
 
+/// How much farther from a ship or hovercraft transport than its own and its cargo's radii a unit
+/// alongside may be and still be taken aboard, where its loading script's boom fell short
+/// (`update_load_order`).
+const BOOM_SLACK: i64 = 64;
 /// Base resource storage every player has regardless of buildings (TA default).
 const BASE_STORAGE: i64 = 1000;
 /// The most work capturing a unit takes, in worker time by seconds: what a Commander (300)
@@ -1438,9 +1442,28 @@ impl Sim {
             return;
         }
         let newly = u.carried_by.is_none();
+        // (What it was doing as it is taken aboard: moving, its guns trained.)
+        let (moving, aimed, cleared) = (u.moving, (0..u.weapons.len()).filter(|&s| u.weapons[s].target.is_some()).collect::<Vec<_>>(), self.types.get(u.type_id).callins.target_cleared);
         if newly {
             self.finish_build_job(unit);
             self.cancel_self_work(unit, true);
+        }
+        // Taken aboard, it is still: its script told it has stopped (a kbot picked up in its
+        // stride walked on in the air) and its guns that had a target, that they have none (they
+        // stayed trained on it, turning after it).
+        if newly {
+            if let Some(u) = self.unit_mut(unit) {
+                u.moving = false;
+                u.forget_aims();
+            }
+            if moving {
+                self.start_script(unit, "StopMoving", &[]);
+            }
+            if cleared {
+                for slot in aimed {
+                    self.start_script(unit, "TargetCleared", &[slot as i32 + 1]);
+                }
+            }
         }
         let Some(u) = self.unit_mut(unit) else { return };
         u.carried_by = Some(transport);
@@ -1634,7 +1657,15 @@ impl Sim {
                 }
             }
             (true, Some((_, since))) => {
-                if self.tick > since + 30 * 12 || !self.transport_script_running(id) {
+                // Its script done without taking it (its boom measures from its turret, off the
+                // hull's middle: as the transport lay to, or the unit stood high on the bank, a
+                // little too far), but alongside, within `BOOM_SLACK` more: taken aboard as the
+                // script would have, into the hold.
+                let near = self.unit(id).is_some_and(|u| u.pos.within_xz(target_pos, t.radius + tt.radius + Fx::from_int(BOOM_SLACK)));
+                if near && !self.transport_script_running(id) {
+                    self.attach(id, target, None);
+                    done(self);
+                } else if self.tick > since + 30 * 12 || !self.transport_script_running(id) {
                     // The script never took it (out of the boom's reach).
                     self.events.push(SimEvent::OrderFailed { unit: id, reason: "out of reach" });
                     done(self);
@@ -1875,6 +1906,11 @@ impl Sim {
             return;
         }
         let Some(type_id) = self.unit(id).filter(|u| u.owner == player && u.is_complete() && !u.dead).map(|u| u.type_id) else { return };
+        // (Carried, a unit can do nothing till it is set down: orders given it then would wait to
+        // be carried out where it lands. A building's module, which rides on it, works on.)
+        if self.unit(id).is_some_and(|u| u.carried_by.is_some()) && self.types.get(type_id).locomotion != Locomotion::Static {
+            return;
+        }
         if !queue && let Some(u) = self.unit_mut(id) {
             u.fan = 0;
         }

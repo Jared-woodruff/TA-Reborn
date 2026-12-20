@@ -363,7 +363,9 @@ pub const RECORD_VERSION: u32 = 50;
 /// guns firing at what is on the sight's own line (`DirectInput::eye`).
 /// 142: a driven Commander's D-gun charged and let go, cooling down after its shot
 /// (`COOLDOWN_TICKS`), and its laser flying no farther than it sees, fizzling out there.
-/// 143: a transport picks up an enemy's unit (in sight) or an ally's, as one of its own side's.
+/// 143: a transport picks up an enemy's unit (in sight) or an ally's, as one of its own side's; a
+/// unit carried takes no orders and is told it has stopped; an air transport with cargo lands over
+/// it; a boom transport takes aboard a unit alongside its boom falls short of (`BOOM_SLACK`).
 pub const SIMULATION_VERSION: u32 = 143;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.

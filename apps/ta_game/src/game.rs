@@ -4191,7 +4191,7 @@ impl Game {
             .filter(|&id| Some(id) != exclude)
             .filter(|&id| match order {
                 Order::Capture(_) => can(id, &|_, t| t.def.can_capture),
-                Order::Unload(_) => can(id, &|u, t| !u.cargo.is_empty() && t.transport_capacity > 0),
+                Order::Unload(_) => self.sim.unit(id).is_some_and(|u| clicks::sets_down(&self.sim, u)),
                 Order::Resurrect(_) => can(id, &|_, t| t.def.can_resurrect),
                 Order::Reclaim(_) | Order::ReclaimUnit(_) => can(id, &|_, t| t.def.can_reclaim),
                 Order::Repair(_) => can(id, &|_, t| t.is_builder && !t.is_factory),
