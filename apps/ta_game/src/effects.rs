@@ -479,9 +479,6 @@ pub struct Effects {
     /// green on what it builds.
     nano_lights: Vec<(Vec3, f32)>,
     nano_pieces: HashMap<usize, Option<usize>>,
-    /// Building frames lately laid (by unit), and when (seconds of the game): each flares as it
-    /// appears (`Effects::frames_laid`).
-    frames_laid: HashMap<UnitId, f32>,
     /// This frame's GPU particle bursts (handed over by `submit_particles`).
     bursts: Vec<ParticleBurst>,
     /// Per weapon: some unit blows up with it when it dies (a bigger shower of sparks).
@@ -797,7 +794,6 @@ impl Effects {
             nano: Vec::new(),
             nano_lights: Vec::new(),
             nano_pieces: HashMap::new(),
-            frames_laid: HashMap::new(),
             bursts: Vec::new(),
             death_weapons,
             lava_world: false,
@@ -2009,7 +2005,6 @@ impl Effects {
         self.track_decals(now);
         self.update_ambient(sim, now, dt, alpha, land);
         self.update_nano(sim, now, dt);
-        self.frames_laid(sim, now);
         self.collect_lights(sim, now, alpha);
 
         // Missile smoke trails: a puff every ~40 ms per projectile (its `smokedelay`'s pace),

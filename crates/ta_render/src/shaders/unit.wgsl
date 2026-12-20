@@ -308,7 +308,8 @@ fn vs_main(in: VIn) -> VOut {
         let run = in.tread.x * (in.travel.x - in.tread.y * in.travel.y);
         // How many of its marks pass a second (the fine ones; the coarse ones are a fifth or a
         // sixth of them), from how fast it drives (bits 16-23 of the flags).
-        let speed = f32((in.flags >> 16u) & 255u) * abs(in.tread.x);
+        // (Not on a frame under construction, which stands: its bits are its flare, `FLAG_FLARE_SHIFT`.)
+        let speed = select(f32((in.flags >> 16u) & 255u), 0.0, (in.flags & 2u) != 0u) * abs(in.tread.x);
         var passing = speed * round(in.uv.y * 255.0);
         if ((out.emissive & 2u) != 0u) {
             let c = in.uv - 0.5;
@@ -1090,6 +1091,9 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         if (frame.detail.w > 0.5) {
             tint = select(vec3<f32>(0.25, 0.65, 1.0), vec3<f32>(1.0, 0.5, 0.0), (flags & 8u) != 0u);
         }
+        // A frame just laid on its site flares once, its lattice and outline brighter, fading
+        // (bits 16-23: model.rs `FLAG_FLARE_SHIFT`).
+        tint *= 1.0 + 1.5 * f32((flags >> 16u) & 255u) / 255.0;
         let rise = in.local.y * 0.15 - t * 1.5;
         let width = max(fwidth(rise), 1e-4);
         let scan = 1.0 - smoothstep(0.04, 0.04 + width * 1.5, abs(fract(rise + 0.5) - 0.5));

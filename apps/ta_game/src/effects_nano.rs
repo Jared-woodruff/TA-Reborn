@@ -26,18 +26,6 @@ const NANO_MAX: usize = 4_000;
 /// Particles per second from a builder with TA's typical 100 worker time.
 const NANO_RATE: f32 = 24.0;
 
-/// Seconds a new frame's flare lasts.
-const FRAME_FLARE: f32 = 1.2;
-
-/// A new frame's flare `age` seconds in (0 to 1): up at once, held a moment, then fading out.
-fn flare(age: f32) -> f32 {
-    if !(0.0..FRAME_FLARE).contains(&age) {
-        return 0.0;
-    }
-    let fade = ((FRAME_FLARE - age) / (FRAME_FLARE - 0.15)).min(1.0);
-    fade * fade
-}
-
 /// Emitter pieces by preference.
 fn emitter_rank(name: &str) -> Option<u8> {
     let n = name.to_ascii_lowercase();
@@ -186,38 +174,6 @@ impl Effects {
         }
     }
 
-    /// A building's frame as it is laid on its site (its builder there, not yet spraying it): a
-    /// bright green flare over the whole of it, fading over [`FRAME_FLARE`] seconds, that says
-    /// where it has been put. (Not a factory's product, in its yard, nor one begun long ago, a
-    /// saved game's.)
-    pub(super) fn frames_laid(&mut self, sim: &Sim, now: f32) {
-        for u in sim.units() {
-            if u.dead || u.is_complete() || u.factory.is_some() || u.build_progress > ta_sim::Fx::ZERO || self.frames_laid.contains_key(&u.id) {
-                continue;
-            }
-            if self.viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {
-                continue;
-            }
-            self.frames_laid.insert(u.id, now);
-        }
-        self.frames_laid.retain(|id, born| now - *born < FRAME_FLARE && sim.unit(*id).is_some_and(|u| !u.dead));
-        for (&id, &born) in &self.frames_laid {
-            let Some(u) = sim.unit(id) else { continue };
-            let t = sim.unit_type(u);
-            let k = flare(now - born);
-            if k <= 0.0 {
-                continue;
-            }
-            let at = Self::unit_centre(sim, u);
-            // (The glow sprite is 64 px across at scale 1: a wide soft halo over the footprint,
-            // and a brighter heart.)
-            let across = t.radius.to_f32().max(16.0) * 2.0;
-            self.additive.push(SpriteInstance::new(at.to_array(), self.glow).scale(across * 1.6 / 64.0).tint([0.35, 1.0, 0.45]).brightness(3.0 * k));
-            self.additive.push(SpriteInstance::new(at.to_array(), self.glow).scale(across * 0.7 / 64.0).tint([0.7, 1.0, 0.75]).brightness(5.0 * k));
-            self.nano_lights.push((at, t.radius.to_f32() * k));
-        }
-    }
-
     fn ambient_nano_len(&self) -> usize {
         self.nano.len()
     }
@@ -279,15 +235,6 @@ mod tests {
         sim.players[0].economy.build_factor = Fx::ZERO;
         assert_eq!(share(&sim, false), 0.0, "a stall: none");
         assert_eq!(share(&sim, true), 1.0, "reclaiming pays: it runs on");
-    }
-
-    /// A frame laid flares at once, holds a moment, and fades out within its time.
-    #[test]
-    fn a_new_frame_flares_and_fades() {
-        assert_eq!((flare(0.0), flare(0.1)), (1.0, 1.0), "at once, at its brightest");
-        let (mid, late) = (flare(0.6), flare(1.1));
-        assert!(mid < 1.0 && late < mid && late > 0.0, "fading: {mid} then {late}");
-        assert_eq!((flare(FRAME_FLARE), flare(-0.1)), (0.0, 0.0));
     }
 
     #[test]
