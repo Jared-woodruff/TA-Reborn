@@ -1319,6 +1319,7 @@ impl Hud {
         let eta_strength = (1.0 - crate::strategic::amount(camera, ppp) * 2.0).clamp(0.0, 1.0);
         // (How fast each build goes at full pace: found once a frame, when something shows one.)
         let mut paces: Option<HashMap<UnitId, f32>> = None;
+        let mut sprayed = None;
         for u in game.sim.units() {
             let selected = !selection.is_empty() && selection.contains(&u.id);
             let t = game.sim.unit_type(u);
@@ -1334,6 +1335,8 @@ impl Hud {
                 ta_config::HealthBars::Selected => false,
             };
             let bar = selected || capturing || game.hovered == Some(u.id) || shown || remaking.is_some() && close;
+            // (Nor over a frame not yet shown: `scene::begun`.)
+            let bar = bar && (u.is_complete() || crate::scene::begun(u, sprayed.get_or_insert_with(|| crate::scene::sprayed_frames(&game.sim))));
             // (The viewer's sight is asked only of those with something to show.)
             if !(countdown || group.is_some() || bar) || game.seen(u) != ta_sim::Seen::Visible {
                 continue;

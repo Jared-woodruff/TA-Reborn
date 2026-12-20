@@ -143,6 +143,11 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- A builder's nanolathe spray thins as the metal or energy runs short and stops when the work
+  stalls, coming back as the stores do. It sprayed at full flow while nothing was being built.
+- A building's frame no longer appears on its site before its builder starts work on it: it
+  shows as the nanolathe's spray first reaches it, as in TA. It stood there, empty, while the
+  builder walked the last of the way and turned to it.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.
