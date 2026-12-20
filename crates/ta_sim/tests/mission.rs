@@ -897,6 +897,11 @@ fn made_up_data() -> GameData {
 /// A made-up mission on a flat 1024 × 1024 map: the player (TA player 1) against one computer
 /// player (2). `units` are (type, player, x, z, more keys); `header` holds the goals.
 fn made_up_mission(header: &str, units: &[(&str, u32, i32, i32, &str)]) -> (Sim, MissionSetup) {
+    made_up_mission_in("Made Up.ota", header, units)
+}
+
+/// [`made_up_mission`] under a file name of its own (one of TA's missions').
+fn made_up_mission_in(file: &str, header: &str, units: &[(&str, u32, i32, i32, &str)]) -> (Sim, MissionSetup) {
     let data = Arc::new(made_up_data());
     let types = Arc::new(UnitTypes::compile(&data, &|_| None));
     let cells = 64 * 64;
@@ -904,7 +909,7 @@ fn made_up_mission(header: &str, units: &[(&str, u32, i32, i32, &str)]) -> (Sim,
     let players: Vec<PlayerSetup> = (0..2).map(|i| PlayerSetup { side: "ARM".into(), color: i as u8, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: i == 1 }).collect();
     let mut sim = Sim::new(types, data, &map, &MapInfo::default(), 0, &players, 7);
     let placed: String = units.iter().enumerate().map(|(i, (name, player, x, z, more))| format!("[unit{i}]{{Unitname={name};XPos={x};ZPos={z};Player={player};{more}}}")).collect();
-    let mission = Mission::from_ota("Made Up.ota", &tdf::parse(&format!("[GlobalHeader]{{{header}[Schema 0]{{Type=Easy;[units]{{{placed}}}}}}}")));
+    let mission = Mission::from_ota(file, &tdf::parse(&format!("[GlobalHeader]{{{header}[Schema 0]{{Type=Easy;[units]{{{placed}}}}}}}")));
     let setup = ta_sim::mission::setup_mission(&mut sim, &mission, &mission.schemas[0], None);
     sim.cheats_allowed = true;
     (sim, setup)
@@ -923,6 +928,26 @@ fn mission_attack_scripts_resolve_complete_idents_before_unit_types() {
         sim.step(&[]);
         assert!(matches!(sim.unit(units[0]).unwrap().orders.front(), Some(Order::Attack(Target::Unit(target))) if *target == units[2]), "a {ident} must attack that named unit");
     }
+}
+
+/// Ambush!'s convoy (the player's scripted units) is the mission's: the player's orders pass it by,
+/// and it keeps to its script. The player's other units, and another mission's scripted ones,
+/// take orders as ever.
+#[test]
+fn ambushs_convoy_keeps_to_its_script_whatever_the_player_says() {
+    let units = [("LIFT", 1, 100, 100, "InitialMission=p 900 100;"), ("TANK", 1, 100, 300, ""), ("TARGET", 2, 900, 900, "")];
+    let (mut sim, _) = made_up_mission_in("CC03.ota", "", &units);
+    let placed = placed_units(&sim);
+    let (convoy, tank) = (placed[0], placed[1]);
+    assert!(sim.held_by_mission(convoy) && !sim.held_by_mission(tank));
+    let away = FxVec3::from_ints(100, 0, 900);
+    sim.step(&[Command::Order { player: 0, units: vec![convoy, tank], order: Order::Move(away), queue: false }]);
+    assert!(matches!(sim.unit(convoy).unwrap().orders.front(), Some(Order::Patrol(_))), "the convoy patrols on: {:?}", sim.unit(convoy).unwrap().orders);
+    assert_eq!(sim.unit(tank).unwrap().orders.front(), Some(&Order::Move(away)), "the player's own unit moves");
+    sim.step(&[Command::SelfDestruct { player: 0, units: vec![convoy] }]);
+    assert!(sim.unit(convoy).unwrap().self_destruct_at.is_none(), "nor is it the player's to blow up");
+    let (other, _) = made_up_mission_in("CC02.ota", "", &units);
+    assert!(!other.held_by_mission(placed_units(&other)[0]), "another mission's scripted unit is the player's");
 }
 
 #[test]

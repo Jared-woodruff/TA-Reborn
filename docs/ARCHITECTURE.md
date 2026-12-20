@@ -2346,7 +2346,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 ## Computer players made as mods (`ta_ai_host`, `sdk/`)
 
 * A computer player a mod brings is a WebAssembly component of the contract
-  `ta-reborn:computer-player@1.1.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
+  `ta-reborn:computer-player@1.2.0` (`sdk/wit/`): the world `player` imports `battle` (`catalogue`,
   once; `turn`, on its turns; since 1.1 `veterans`, its own units' kills and experience, and `hits`,
   its units hit since its last turn), `queries` (every question `ta_ai_api::Queries` asks, under the
   same names, and since 1.1 `component-row`, a row of the map's regions), `allowances` (`left`: the call's fuel and work, as given and as left), `files` (`paths`,
@@ -2362,10 +2362,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   and types (`@since` in the WIT) and changes none, so the game runs modules made for its own
   version and every earlier one of the same major (`validation::computers::runs`; the mod check
   refuses a later one, which may call what the game lacks). wasmtime's linker gives a component's
-  imports of `@1.0.0` the host's `@1.1.0`, as semantic versioning has it; `tests/contract.rs`
+  imports of `@1.0.0` the host's `@1.2.0`, as semantic versioning has it; `tests/contract.rs`
   plays the example made for 1.0 (`tests/fixtures/example-contract-1.0.wasm`, kept as `ta-tools
-  ai build` made it) and the same example made for 1.1 side by side: the same orders and
-  checksums. What 1.1 added is told beside 1.0's records, never in them: a unit's kills and
+  ai build` made it) and the same example made now side by side: the same orders and
+  checksums (as the first player, whose turns are the same on both schedules, below). What 1.1 added is told beside 1.0's records, never in them: a unit's kills and
   experience (`ta_ai_api::Unit::kills`, `xp`, `rank()`) come in `battle.veterans` (the player's
   own units alone, as its interface shows ranks: `take_snapshot` leaves the others' at zero), and
   its units hit since its last turn in `battle.hits` (`Snapshot::hits`: the last hit each took,
@@ -2373,19 +2373,35 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   and left out of its checksum, and the attacker when the player may know it: a unit of its side,
   an enemy's in sight or on its radar, as the player's "under attack" warnings go; those destroyed
   since too, the blow that ended them, from `Sim::lost`, where `remove_dead` keeps a unit's last hit
-  two seconds once its slot is empty, read by nothing in the simulation). A new version
-  of the contract bumps `ta_net::PROTOCOL`: a module made for it fails to start on an older game,
-  where the game's own computer player would play in its place, out of step with the others.
+  two seconds once its slot is empty, read by nothing in the simulation). 1.2 added no call: it
+  moved its modules' turns (`ModuleAi::made_for`, the latest version its imports of the contract
+  name, `TOGETHER_SINCE`). A module made for 1.2 or later thinks on the half second's first tick
+  (`tick % 15 == 0`, `ta_ai::Schedule::Together`), every such module of the battle on the same
+  tick, for the game to think side by side (`game/ahead.rs`, below); one made for 1.0 or 1.1
+  keeps the turn of its own it had, the players' turns spread over the half second as the game's
+  own are (`Schedule::Staggered`, `SkirmishAi::turn`). The host decides a module's turns
+  (`ModuleAi::due`) and calls it on them alone; the starter kit's `SkirmishAi::think_on` used to
+  check the turn itself, as the game's own (staggered), which would have silenced every module of
+  it but the first player's on the shared tick: it no longer does (`SkirmishAi::think`, and
+  `think_when` with a schedule, check before), and a module of 1.1 keeps its own check, on its
+  own turns. The game's own computer players, and one standing in for a stopped module, keep
+  their staggered turns. A new version of the contract bumps `ta_net::PROTOCOL`: an older game
+  would not play a module made for it as this one does, out of step with the others (one calling
+  what the older game lacks fails to start, the game's own playing in its place; one made for 1.2
+  would think on its old turns).
 * The kit (`sdk/`, MIT OR Apache-2.0, `sdk/README.md`): `ta-reborn-ai` builds a `ta_ai_api::Battle`
   from the imports (the catalogue kept, the queries answered by the game) behind a
   `ComputerPlayer` trait; `examples/simple`; `starter`, the game's own computer player (`ta_ai`
-  without `native`, GPL) as a module, its options the difficulty and persona.
+  without `native`, GPL) as a module, its options the difficulty and persona. `tests/parity.rs`
+  plays it against the game's own on a module's turns (`think_when(sim, Schedule::Together)`):
+  the same commands every think and the same battle tick for tick.
 * The host (`ta_ai_host`): wasmtime 48 (the LTS release that builds with Rust 1.95), Cranelift by
   default, Pulley (its interpreter) with `TA_AI_PULLEY=1` or where Cranelift cannot compile.
   Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs
   made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack at most
-  2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS; tests
-  run modules on threads of 32; `ta-tools soak` on one of 16), its depth counted as below. `Engine`
+  2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS, and
+  its computer players think on threads of 32; tests run modules on threads of 32;
+  `ta-tools soak` on one of 16), its depth counted as below. `Engine`
   refuses a module past `MODULE_MAX` (64 MiB, the mod check's `ComputerPlayer::MODULE_MAX`), counts
   a component's frames and compiles it once for the same bytes, keeping the last 8 in memory and,
   in the game, on disk (`compiled`: `<config>/cache/computer-players`, a file a module under the
@@ -2592,7 +2608,29 @@ interface draws and goes by reads the copy (routes, plans, queues, switches; a s
 queued after the first), and the game is put back before anything goes on (`Game::settle`: a tick,
 a copy of it taken, another put in its place), so replays, saves and every machine have the orders
 at their tick as before; in multiplayer those on their way (`Game::in_flight`, dropped as they come
-back in a bundle) are shown until they do. The viewer's fog of war hides enemy units, effects
+back in a bundle) are shown until they do. The computer players' turns are thought ahead
+(`game/ahead.rs`): a turn reads the battle as the tick before it left it, so once a frame's ticks
+are done, those whose turn falls on the next tick think on the computer players' threads (a pool
+of the computer's cores but one, at most 8, `TA_AI_THREADS=<n>` that many, with 32 MiB stacks)
+from the battle as it really stands (`Game::held` while orders show ahead) while the frame draws,
+and their orders wait for their tick (`Computers::think`, which waits for them if they are still
+thinking). The turns that fall on one tick are thought side by side there, on the tick or ahead
+(`orders`): those of the mods' computer players made for contract 1.2 or later, all on the half
+second's first tick, with the game's own first player's; each reads the battle alone and changes
+nothing but itself, so they decide as one after another would (`turns_thought_side_by_side_decide_as_one_after_another`,
+four of the game's own on that schedule on four threads and on none), and at raised speeds,
+where a frame's later ticks think on their tick, the battle waits for the longest turn rather
+than for them all (`TA_AI_THREADS=1` thinks them one after another, to compare). `Game::sim` is an `Arc` they share: whatever changes the battle
+goes through `Game::sim_mut`, which waits for them first, and whatever reaches the computer
+players goes through `Computers` (`get_mut`, `copy`, `restore` wait too). They decide what they
+would have on the tick, from the same battle and the same state of their own, so a battle plays
+the same either way, frames early or late (`game::ahead::tests`: checksums every second, turns on
+their ticks against turns thought ahead at the end of frames of 0 to 3 ticks, the game's own and a
+module; `TA_TEST_MAP`, `TA_TEST_PLAYERS`, `TA_TEST_MINUTES` for a longer battle); a copy of the
+battle (the highlights', the benchmark's, a replay's scan) takes their orders thought ahead with
+it (`AiCopy`). What changes the battle between ticks outside the players' orders (a demo's or a
+staged scene's events, the tutorial's) reaches them on their next turn. `TA_THINK_AHEAD=0` thinks
+every turn on its tick, as `TA_AI_DEBUG` does (the frame draws their marks). The viewer's fog of war hides enemy units, effects
 and projectiles outside sight; radar contacts show as blips, and the enemy structures seen
 before stand where they were as ghosts (`fog.rs`). `scene.rs` interpolates poses
 and the scripts' piece states between ticks and poses only units inside the view (its

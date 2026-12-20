@@ -1008,6 +1008,31 @@ pub fn menu_back_entry(ui: &mut Ui, label: &str, compact: bool) -> Response {
 /// The height of a [`list_row`].
 pub const LIST_ROW: f32 = 28.0;
 
+/// The step the Up and Down arrow keys take through a list this frame (-1 up, 1 down, 0), while
+/// nothing else has the keyboard: no widget focused (a search or a chat being typed in), no
+/// drop-down open.
+pub fn list_arrows(ui: &Ui) -> isize {
+    if ui.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ui.ctx()) {
+        return 0;
+    }
+    ui.input(|i| i.key_pressed(Key::ArrowDown) as isize - i.key_pressed(Key::ArrowUp) as isize)
+}
+
+/// The entry of `order` (a list's entries that may be chosen, in the order it shows them) `step`
+/// on from `current`: from none of them, the first going down and the last going up; none past
+/// either end, or with no step.
+pub fn step_through<T: PartialEq + Copy>(order: &[T], current: T, step: isize) -> Option<T> {
+    if step == 0 || order.is_empty() {
+        return None;
+    }
+    let to = match order.iter().position(|&e| e == current) {
+        Some(at) => at.checked_add_signed(step).filter(|&to| to < order.len())?,
+        None if step > 0 => 0,
+        None => order.len() - 1,
+    };
+    Some(order[to])
+}
+
 /// A full-width selectable row: `label` on the left, `detail` right-aligned. Selected rows
 /// get a brass lead and tint; disabled ones are dimmed and inert.
 pub fn list_row(ui: &mut Ui, selected: bool, enabled: bool, label: RichText, detail: Option<RichText>) -> Response {
@@ -1407,6 +1432,19 @@ pub fn fit_height(ctx: &egui::Context, reserved: f32, min: f32, max: f32) -> f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrow_keys_step_through_a_lists_choices_in_its_order() {
+        let shown = [4, 1, 7];
+        assert_eq!(step_through(&shown, 1, 1), Some(7));
+        assert_eq!(step_through(&shown, 1, -1), Some(4));
+        assert_eq!(step_through(&shown, 7, 1), None, "no further than the end");
+        assert_eq!(step_through(&shown, 4, -1), None);
+        assert_eq!(step_through(&shown, 9, 1), Some(4), "from one not shown: the first going down");
+        assert_eq!(step_through(&shown, 9, -1), Some(7), "the last going up");
+        assert_eq!(step_through(&shown, 1, 0), None);
+        assert_eq!(step_through::<i32>(&[], 1, 1), None);
+    }
 
     /// A body taller than the panel scrolls; the footer under it stays inside the panel.
     #[test]

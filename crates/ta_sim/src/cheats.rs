@@ -135,6 +135,13 @@ impl Sim {
         }
     }
 
+    /// Whether nothing another does harms a unit of `owner`'s: its player's god mode, or a
+    /// mission's immunity (`Sim::is_immune`). Weapons do it no damage (`Sim::cheat_damage`), and
+    /// builders do not take it apart.
+    pub(crate) fn beyond_harm(&self, unit: UnitId, owner: u8) -> bool {
+        self.players.get(owner as usize).is_some_and(|p| p.cheats.invulnerable) || self.is_immune(unit)
+    }
+
     /// Damage a hit does after the cheats of the players involved: `source`'s owner's weapons
     /// (double or half), `victim_owner`'s god mode (and a mission's immune units). A unit's own
     /// blast (self-destruct, the defeat) is never changed.
@@ -142,7 +149,7 @@ impl Sim {
         if source == victim {
             return damage;
         }
-        if self.players.get(victim_owner as usize).is_some_and(|p| p.cheats.invulnerable) || self.is_immune(victim) {
+        if self.beyond_harm(victim, victim_owner) {
             return Fx::ZERO;
         }
         match self.unit(source).and_then(|s| self.players.get(s.owner as usize)).map_or(0, |p| p.cheats.damage) {

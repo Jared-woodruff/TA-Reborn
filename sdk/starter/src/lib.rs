@@ -1,5 +1,7 @@
 //! The starter kit: TA Reborn's own computer player (`crates/ta_ai`), built as a module. Built as
-//! it is, it plays as the game's own does, move for move; change it as you like.
+//! it is, it plays as the game's own does, move for move, on a module's turns (the half second's
+//! first tick, with the battle's other modules, where the game's own take turns spread over the
+//! half second); change it as you like.
 //!
 //! Its options: `difficulty` (`easy`, `normal`, `hard`; normal if not chosen) and `persona`
 //! (`balanced`, `rush`, `turtle`, `tech`, `air`, `naval`, `random`; balanced if not chosen).
@@ -31,6 +33,7 @@ impl ComputerPlayer for Starter {
     }
 
     fn think(&mut self, battle: &Battle) -> Vec<Command> {
+        // (Called on its turns alone: it thinks each time.)
         let commands = self.0.think_on(battle);
         // (Its answers to its allies' signals, for the game to word, as it words the game's own.)
         for answer in self.0.take_answers() {

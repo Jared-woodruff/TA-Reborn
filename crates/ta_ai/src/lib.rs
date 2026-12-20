@@ -104,7 +104,7 @@ const CONTACT_WORTH: i64 = 150;
 /// Missiles an enemy anti-missile defence seen is taken to stop (how many it holds is not seen).
 const ANTI_STOCK: u32 = 2;
 
-/// Decisions are made every this many ticks (staggered by player).
+/// Decisions are made every this many ticks (staggered by player: [`Schedule`]).
 const THINK_TICKS: u64 = 15;
 const SECOND: u64 = 30;
 const MINUTE: u64 = 60 * SECOND;
@@ -561,6 +561,30 @@ impl Params {
             }
         }
         self
+    }
+}
+
+/// When a computer player thinks: every half second of the battle (15 ticks), on one tick of the
+/// half second or another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Schedule {
+    /// Players take turns spread evenly over the half second ([`SkirmishAi::turn`]): none sees the
+    /// others' moves sooner, and no tick carries every turn. The game's own computer players
+    /// think so, and those of mods made for contracts 1.0 and 1.1.
+    #[default]
+    Staggered,
+    /// Every player on the half second's first tick, their turns thought side by side: the
+    /// computer players of mods made for contract 1.2 or later.
+    Together,
+}
+
+impl Schedule {
+    /// Whether `player` (of `players`) thinks on this tick; the defeated think no more.
+    pub fn turn(self, player: u8, tick: u64, players: usize, defeated: bool) -> bool {
+        match self {
+            Schedule::Staggered => SkirmishAi::turn(player, tick, players, defeated),
+            Schedule::Together => tick.is_multiple_of(THINK_TICKS) && !defeated,
+        }
     }
 }
 
@@ -1353,19 +1377,19 @@ impl SkirmishAi {
     }
 
     /// Whether `player` thinks on this tick: players take turns spread evenly over the cycle
-    /// (`players` of them), and the defeated think no more.
+    /// (`players` of them), and the defeated think no more. ([`Schedule::Staggered`].)
     pub fn turn(player: u8, tick: u64, players: usize, defeated: bool) -> bool {
         let phase = player as u64 * THINK_TICKS / players.max(1) as u64;
         (tick + phase).is_multiple_of(THINK_TICKS) && !defeated
     }
 
-    /// Returns this tick's commands.
+    /// Its orders on its turn, from the battle as it stands. Whose turn it is is for the caller
+    /// to say: the game's own computer players think on theirs as [`SkirmishAi::turn`] spreads
+    /// them (`SkirmishAi::think`, over the game's battle); a module, when the game calls it, on
+    /// its turn alone (the starter kit). (Before contract 1.2 this looked at the turn itself, as
+    /// the game's own.)
     pub fn think_on(&mut self, sim: &Battle) -> Vec<Command> {
         let mut out = Vec::new();
-        // Players take turns spread evenly over the cycle (none sees the others' moves sooner).
-        if !SkirmishAi::turn(self.player, sim.tick, sim.players.len(), sim.players.get(self.player as usize).is_none_or(|p| p.defeated)) {
-            return out;
-        }
         let s = self.survey(sim);
         if s.own.is_empty() {
             return out;

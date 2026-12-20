@@ -72,7 +72,7 @@ impl State {
         spy.planes.retain(|&id| self.game.sim.unit(id).is_some_and(|u| !u.dead && u.owner == me));
         while spy.planes.len() < spy.count {
             let offset = ta_sim::FxVec3::from_ints(64 * (spy.sent % 5) as i64 - 128, 0, 96);
-            let Some(id) = self.game.sim.spawn_airborne(spy.kind, me, spy.home + offset, 0, None) else { break };
+            let Some(id) = self.game.sim_mut().spawn_airborne(spy.kind, me, spy.home + offset, 0, None) else { break };
             spy.planes.push(id);
             spy.sent += 1;
             spy.next_orders = 0;

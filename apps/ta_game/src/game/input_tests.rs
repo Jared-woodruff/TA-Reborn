@@ -153,17 +153,17 @@ fn native_a_host_is_asked_before_leaving_a_battle_others_fight() {
     assert!(host_game.hosting_others() && host_game.leaving_asks(), "the host, playing");
     assert!(!guest_game.hosting_others() && guest_game.leaving_asks(), "a player in a live battle is asked as ever");
     // Beaten, its result on the screen, or watching on: the others still fight.
-    host_game.sim.players[0].defeated = true;
+    host_game.sim_mut().players[0].defeated = true;
     host_game.outcome = Some(Outcome::Defeat);
     assert!(host_game.hosting_others() && host_game.leaving_asks(), "the beaten host");
     host_game.outcome = None;
     host_game.spectator = true;
     assert!(host_game.leaving_asks(), "the host watching on");
-    guest_game.sim.players[1].defeated = true;
+    guest_game.sim_mut().players[1].defeated = true;
     guest_game.outcome = Some(Outcome::Defeat);
     assert!(!guest_game.leaving_asks(), "a beaten player's leaving costs nobody anything");
     // One side standing: over for everyone.
-    host_game.sim.players[1].defeated = true;
+    host_game.sim_mut().players[1].defeated = true;
     assert!(!host_game.hosting_others() && !host_game.leaving_asks(), "the battle is over");
 }
 
@@ -189,7 +189,7 @@ fn native_watching_a_skirmish_team_requires_a_survivor_for_victory() {
     // A minute in, beaten and watching on (KEEP WATCHING: a spectator now): the battle was
     // ours, and its replay is kept as we leave.
     for _ in 0..30 * 60 {
-        game.sim.step(&[]);
+        game.sim_mut().step(&[]);
     }
     assert!(game.keeps_replay());
     game.spectator = true;
@@ -198,9 +198,9 @@ fn native_watching_a_skirmish_team_requires_a_survivor_for_victory() {
         (false, false, None), (false, true, Some(Outcome::Victory)),
         (true, false, Some(Outcome::Defeat)), (true, true, Some(Outcome::Defeat)),
     ] {
-        game.sim.players[0].defeated = true;
-        game.sim.players[1].defeated = ally_lost;
-        game.sim.players[2].defeated = enemy_lost;
+        game.sim_mut().players[0].defeated = true;
+        game.sim_mut().players[1].defeated = ally_lost;
+        game.sim_mut().players[2].defeated = enemy_lost;
         game.spectator = true;
         game.watching_team = true;
         game.team_won = false;
@@ -247,7 +247,8 @@ fn native_entire_unit_roster_has_its_contextual_commands() {
     let mut checked = 0;
     let mut silos = 0;
     for type_id in 0..game.sim.types.types.len() {
-        let id = game.sim.spawn_unit(type_id, game.local_player, origin, 0, true).unwrap();
+        let me = game.local_player;
+        let id = game.sim_mut().spawn_unit(type_id, me, origin, 0, true).unwrap();
         game.selection = vec![id];
         let mut ring = Radial::open(id, glam::Vec2::ZERO, false);
         let mut shown = Vec::new();
@@ -271,13 +272,14 @@ fn native_entire_unit_roster_has_its_contextual_commands() {
             assert_eq!(game.units_for(&order, None), [id], "{} dispatches Attack", ty.name);
         }
         checked += 1;
-        game.sim.remove_unit(id);
+        game.sim_mut().remove_unit(id);
     }
     assert!(checked > 100 && silos > 0, "checked {checked} unit types, including {silos} silos");
 
     // A building's role must not hide the other selected units' commands.
     let solar = game.sim.types.id("ARMSOLAR").unwrap();
-    let solar = game.sim.spawn_unit(solar, game.local_player, origin, 0, true).unwrap();
+    let me = game.local_player;
+    let solar = game.sim_mut().spawn_unit(solar, me, origin, 0, true).unwrap();
     game.selection = vec![solar, commander];
     let mut ring = Radial::open(solar, glam::Vec2::ZERO, false);
     let mut shown = Vec::new();
@@ -413,7 +415,8 @@ fn an_order_of_the_officers_that_is_refused_is_no_news_to_the_player() {
     let commander = game.local_commander().unwrap();
     let solar = game.sim.types.id("ARMSOLAR").expect("a solar collector");
     let site = game.sim.unit(commander).unwrap().pos + ta_sim::FxVec3::from_ints(70, 0, 0);
-    game.sim.spawn_unit(solar, game.local_player, site, 0, true).expect("a building on the site");
+    let me = game.local_player;
+    game.sim_mut().spawn_unit(solar, me, site, 0, true).expect("a building on the site");
     let refused = Command::Order { player: game.local_player, units: vec![commander], order: Order::Build { type_id: solar, pos: site }, queue: false };
     let told = |game: &Game| game.messages.iter().any(|m| m.text.starts_with("Cannot comply"));
 
@@ -656,7 +659,7 @@ fn native_a_building_goes_down_over_trees() {
     for (name, why) in [("CrystalSpire01", "what is in the way cannot be reclaimed"), ("DragonsTeeth", "reclaim what is in the way first")] {
         let mut blocked = game.sim.clone();
         std::mem::swap(&mut game.sim, &mut blocked);
-        game.sim.place_feature(name, other, 0).unwrap_or_else(|| panic!("{name} in TA's features"));
+        game.sim_mut().place_feature(name, other, 0).unwrap_or_else(|| panic!("{name} in TA's features"));
         hold(&mut game, &mut input, other);
         let pl = game.placement.as_ref().unwrap();
         assert!(!pl.valid && pl.cells.contains(&SiteCell::Barred), "{name}: {:?}", pl.cells);
@@ -686,9 +689,9 @@ fn native_minimap_orders_aim_at_the_units_marked_there() {
     let (raider, builder) = (game.sim.types.id("CORAK").expect("an A.K."), game.sim.types.id("ARMCK").expect("a construction kbot"));
     let site = |game: &Game, kind, dx, dz| game.sim.find_build_site(kind, origin + FxVec3::from_ints(dx, 0, dz), 10).unwrap();
     let enemy_at = site(&game, raider, 160, 0);
-    let enemy = game.sim.spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
+    let enemy = game.sim_mut().spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
     let friend_at = site(&game, builder, -120, 60);
-    let friend = game.sim.spawn_unit(builder, me, friend_at, 0, true).unwrap();
+    let friend = game.sim_mut().spawn_unit(builder, me, friend_at, 0, true).unwrap();
     game.run_tick(Vec::new());
     assert_eq!(game.seen(game.sim.unit(enemy).unwrap()), Seen::Visible, "the enemy in the Commander's sight");
     game.selection = vec![commander];
@@ -757,7 +760,7 @@ fn native_shift_giving_a_queued_reclaim_or_move_again_takes_it_back() {
     // A wreck to reclaim, given again with Shift: taken back.
     let wreck = [(200.0, 0.0), (0.0, 200.0), (-200.0, 0.0), (0.0, -200.0)]
         .into_iter()
-        .find_map(|(dx, dz)| game.sim.place_feature("ARMSOLAR_DEAD", fx_vec(origin + Vec3::new(dx, 0.0, dz)), 0))
+        .find_map(|(dx, dz)| game.sim_mut().place_feature("ARMSOLAR_DEAD", fx_vec(origin + Vec3::new(dx, 0.0, dz)), 0))
         .expect("a solar collector's wreck put down");
     let at = Vec3::from_array(game.sim.features[wreck].pos.to_f32());
     click(&mut game, at);
@@ -785,7 +788,8 @@ fn native_shift_giving_a_queued_reclaim_or_move_again_takes_it_back() {
     // alone. Sent together: a Shift-click on one's place takes back the group's.
     let kbot = game.sim.types.id("ARMCK").expect("a construction kbot");
     let site = game.sim.find_build_site(kbot, fx_vec(origin + Vec3::new(-80.0, 0.0, 80.0)), 10).unwrap();
-    let builder = game.sim.spawn_unit(kbot, game.local_player, site, 0, true).unwrap();
+    let me = game.local_player;
+    let builder = game.sim_mut().spawn_unit(kbot, me, site, 0, true).unwrap();
     let stop = |game: &mut Game| {
         let units = vec![commander, builder];
         game.issue(Command::Order { player: game.local_player, units, order: Order::Stop, queue: false });
@@ -1117,7 +1121,7 @@ fn native_the_minimaps_buttons_follow_the_order_button() {
     let origin = game.sim.unit(commander).unwrap().pos;
     let raider = game.sim.types.id("CORAK").expect("an A.K.");
     let enemy_at = game.sim.find_build_site(raider, origin + FxVec3::from_ints(160, 0, 0), 10).unwrap();
-    let enemy = game.sim.spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
+    let enemy = game.sim_mut().spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
     game.run_tick(Vec::new());
     assert_eq!(game.seen(game.sim.unit(enemy).unwrap()), Seen::Visible, "the enemy in the Commander's sight");
     game.selection = vec![commander];
@@ -1199,7 +1203,7 @@ fn native_showranges_shows_every_range_with_shift_held() {
     let origin = game.sim.unit(commander).unwrap().pos;
     let raider = game.sim.types.id("CORAK").expect("an A.K.");
     let enemy_at = game.sim.find_build_site(raider, origin + FxVec3::from_ints(160, 0, 0), 10).unwrap();
-    let enemy = game.sim.spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
+    let enemy = game.sim_mut().spawn_unit(raider, foe, enemy_at, 0, true).unwrap();
     game.run_tick(Vec::new());
     game.selection = vec![commander];
     game.shift_down = true;

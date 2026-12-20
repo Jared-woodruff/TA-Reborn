@@ -1986,7 +1986,7 @@ impl StageRun {
     /// Sets the scene up in `game` (see [`StageRun::start`]): its computer players retired unless
     /// the scene wants them, the fog of war, the weather, nothing to decide the battle.
     pub fn begin(stage: &Stage, game: &mut Game) -> StageRun {
-        let run = StageRun::start(stage, &mut game.sim);
+        let run = StageRun::start(stage, &mut game.sim_mut());
         game.staged = true;
         game.chatter = None;
         game.selection.clear();
@@ -1998,7 +1998,8 @@ impl StageRun {
         if stage.reveal {
             game.set_reveal(crate::chat::Reveal::All);
         } else {
-            game.sim.reveal_map_for(game.local_player);
+            let me = game.local_player;
+            game.sim_mut().reveal_map_for(me);
         }
         if let Some(on) = stage.rain
             && std::env::var_os("TA_RAIN").is_none()
@@ -2460,7 +2461,7 @@ impl StageRun {
                 }
             }
         }
-        for c in self.commands(&mut game.sim) {
+        for c in self.commands(&mut game.sim_mut()) {
             game.direct(c);
         }
         if let Some(units) = self.select.take() {
@@ -2475,7 +2476,7 @@ impl StageRun {
     /// the scene has them, and what finishes them goes in.
     pub fn after_update(&mut self, game: &mut Game) {
         let (commands, blasts) = self.after_ticks(&game.sim);
-        self.finish_risen(&mut game.sim);
+        self.finish_risen(&mut game.sim_mut());
         for c in commands {
             game.direct(c);
         }
