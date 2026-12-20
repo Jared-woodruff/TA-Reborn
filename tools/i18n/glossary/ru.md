@@ -867,3 +867,13 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | ОСНОВА |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | ВЫКЛ · {n} |
 | No files in common with the other mods on | Нет общих файлов с другими включёнными модами |
+
+Mods that come with TA Reborn and its own computer player (2026-12: `setup.rs`, `lobby/*.rs`, `modlist.rs`, `pages/mods.rs`).
+
+| English | Russian |
+|---|---|
+| Reborn AI (TA Reborn's own computer player, a name beside the mods' "TA42 AI") | Reborn AI, untranslated ("Reborn AI ({level})", "Вместо него дальше играет Reborn AI") |
+| comes with TA Reborn (a mod bundled with the game) / COMES WITH TA REBORN (tag) / the folder's label | входит в комплект TA Reborn, обновляется вместе с игрой / В КОМПЛЕКТЕ TA REBORN / В комплекте TA Reborn (beside Папка программы) |
+| the mod a computer player here comes with / the mods these computer players come with | мод {name}, нужный компьютерному игроку в лобби (одному из компьютерных игроков этой битвы) / моды этих компьютерных игроков |
+| a person's status in the lobby (as the map's) | "{person}: нет мода {name}…", "{name}: другая версия мода {mod}", "{person}: моды компьютерных игроков есть"; tags НЕТ {name} / ДРУГАЯ ВЕРСИЯ {name} / ПРОВЕРКА КОМПЬЮТЕРНЫХ ИГРОКОВ… |
+| the host seats another computer player | хост выберет другого компьютерного игрока |

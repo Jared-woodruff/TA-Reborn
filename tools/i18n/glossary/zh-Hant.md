@@ -830,3 +830,13 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | 本體 |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | 已停用 · {n} |
 | No files in common with the other mods on | 與其他已啟用的模組沒有共同檔案 |
+
+Reborn AI and the mods that come with TA Reborn (2026-12: `setup.rs`, `lobby/page.rs`, `modlist.rs`, `pages/mods.rs`).
+
+| English | 繁體中文 |
+|---|---|
+| Reborn AI (TA Reborn's own computer player's name, beside mods' "TA42 AI") | Reborn AI (kept, Latin letters: Reborn AI（{level}，{persona}）, as AI（{level}）) |
+| comes with TA Reborn (a mod shipped with the game) / COMES WITH TA REBORN (tag) / Comes with TA Reborn (folder label) | 隨附於 TA Reborn / 隨附於 TA REBORN / 隨附於 TA Reborn (not 內建: "built into the game" is Reborn AI's 內建於遊戲中) |
+| the mods the computer players come with / the mod a computer player here comes with | 這些電腦玩家所屬的模組 / 大廳中有電腦玩家來自該模組 (as 來自模組 {name} 的電腦玩家) |
+| seat (verb: the host seats another computer player) | 換上（其他電腦玩家） |
+| NO {name} / OTHER VERSION OF {name} (a seat's red line: a mod) | 沒有 {name} / {name} 版本不同 (as 沒有地圖, 地圖版本不同) |

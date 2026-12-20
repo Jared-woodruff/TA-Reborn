@@ -131,7 +131,10 @@ fn find(asked: &Asked, given: &[ta_vfs::mods::ModInfo], vfs: &ta_vfs::Vfs) -> Re
     let label = format!("{}/{}", info.manifest.id, player.id);
     anyhow::ensure!(player.complete(), "{label}: the game would not offer it (`ta-tools validate-mod` says why)");
     let path = player.module_path().ok_or_else(|| anyhow::anyhow!("{label}: its module is no ai/<name>.wasm"))?;
-    let module = vfs.read_layer(&info.manifest.id, &path).map_err(|_| anyhow::anyhow!("{label}: its module, {path}, is not in the mod (`ta-tools ai build` makes it)"))?;
+    // (As the game reads it: a mod that counts only where seated, whatever a mod after it replaces
+    // `ai/` with.)
+    let read = if ta_vfs::mods::counts_only_where_seated(info) { vfs.read_layer_whole(&info.manifest.id, &path) } else { vfs.read_layer(&info.manifest.id, &path) };
+    let module = read.map_err(|_| anyhow::anyhow!("{label}: its module, {path}, is not in the mod (`ta-tools ai build` makes it)"))?;
     for (option, choice) in &asked.options {
         let Some(o) = player.options.iter().find(|o| o.id == *option) else {
             let theirs: Vec<&str> = player.options.iter().map(|o| o.id.as_str()).collect();
@@ -397,6 +400,9 @@ pub fn run(options: &Options) -> Result<i32> {
     }
     let order = mounted.mods.map_err(|e| anyhow::anyhow!("the game would not load these mods together: {e}"))?;
     let vfs = std::sync::Arc::new(mounted.vfs);
+    // (Those of them that count only where a battle seats their computer players: as in the game,
+    // their files are there for its computer players only when it seats one.)
+    let seat_only: std::collections::BTreeSet<String> = given.iter().filter(|m| order.contains(&m.manifest.id) && ta_vfs::mods::counts_only_where_seated(m)).map(|m| m.manifest.id.clone()).collect();
     let mods: Vec<ModLine> = order.iter().filter_map(|id| given.iter().find(|m| m.manifest.id == *id)).map(|m| ModLine { id: m.manifest.id.clone(), name: m.manifest.name.clone(), version: m.manifest.version.clone() }).collect();
     let mod_units = mod_units(&vfs, &order);
     // (The mods' computer players asked for, found in the mods given: the even players', then
@@ -425,7 +431,7 @@ pub fn run(options: &Options) -> Result<i32> {
         eprintln!("Playing {} of battle on {}…", counted(options.minutes as usize, "minute", "minutes"), options.map);
     }
     let twice = !seats.is_empty() && !options.once;
-    let (played, computers, checksums) = play(&vfs, setup.clone(), options.json, options.details, &seats, twice);
+    let (played, computers, checksums) = play(&vfs, &seat_only, setup.clone(), options.json, options.details, &seats, twice);
     let (report, crash) = match played {
         Played::Ended(report) => (Some(report), None),
         Played::Crashed(report, crash) => (report, Some(crash)),
@@ -437,7 +443,7 @@ pub fn run(options: &Options) -> Result<i32> {
         if !options.json {
             eprintln!("Playing it again, to prove it plays the same…");
         }
-        let (again, _, checksums_again) = play(&vfs, setup, options.json, false, &seats, true);
+        let (again, _, checksums_again) = play(&vfs, &seat_only, setup, options.json, false, &seats, true);
         drop(std::mem::take(&mut *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
         let parted = checksums.iter().zip(&checksums_again).position(|(a, b)| a != b);
         let ended = matches!(again, Played::Ended(_)) && checksums.len() == checksums_again.len();
@@ -494,7 +500,7 @@ enum Played {
 /// Sets the battle up and plays it to its end, what the game logs collected, a panic caught: the
 /// mods' computer players `seats` seated in their sandboxes (measured), and with `checked` the
 /// simulation's checksum every [`CHECKED_EVERY`] ticks.
-fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, setup: Setup, json: bool, details: bool, seats: &[(usize, &Found)], checked: bool) -> (Played, Vec<Measures>, Vec<u64>) {
+fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, seat_only: &std::collections::BTreeSet<String>, setup: Setup, json: bool, details: bool, seats: &[(usize, &Found)], checked: bool) -> (Played, Vec<Measures>, Vec<u64>) {
     let catcher = Catcher::install();
     TICK.store(SETTING_UP, Ordering::Relaxed);
     *LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Collected::default();
@@ -509,7 +515,7 @@ fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, setup: Setup, json: bool, details: bo
     let played = match catcher.run(|| Battle::new(vfs, setup, &mut out)) {
         Err(message) => Played::Crashed(None, Crash { tick: None, doing: "setting_up".into(), player: None, message }),
         Ok(Err(error)) => Played::NotStarted(error.to_string()),
-        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &ai_files(vfs), details, &mut measures) {
+        Ok(Ok(mut battle)) => match seat(&mut battle, seats, &ai_files(vfs, seat_only, seats), details, &mut measures) {
             Err(error) => Played::NotStarted(error),
             Ok(()) => played(&catcher, battle, &mut out, checked.then_some(&mut checksums)),
         },
@@ -519,11 +525,13 @@ fn play(vfs: &std::sync::Arc<ta_vfs::Vfs>, setup: Setup, json: bool, details: bo
 }
 
 /// The files under `ai/` the battle's modules may read, as the game gives them (its `mod_ai::ai_files`):
-/// those mounted, each read when first asked for.
-fn ai_files(vfs: &std::sync::Arc<ta_vfs::Vfs>) -> std::sync::Arc<ta_ai_host::AiFiles> {
+/// those mounted, but those of the mods that count only where seated (`seat_only`) that `seats`
+/// do not seat, theirs beneath the others' (`ta_vfs::mods::BattleAiFiles`).
+fn ai_files(vfs: &std::sync::Arc<ta_vfs::Vfs>, seat_only: &std::collections::BTreeSet<String>, seats: &[(usize, &Found)]) -> std::sync::Arc<ta_ai_host::AiFiles> {
+    let seated = seats.iter().map(|(_, found)| found.mod_id.clone()).collect();
+    let battle = ta_vfs::mods::BattleAiFiles::new(vfs, seat_only, &seated);
     let read = vfs.clone();
-    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
-    ta_ai_host::AiFiles::new(listed, move |path| read.read_opt(path))
+    ta_ai_host::AiFiles::new(battle.listed.clone(), move |path| battle.read(&read, path))
 }
 
 /// Seats the mods' computer players `seats` in the battle, each in its sandbox, as the game

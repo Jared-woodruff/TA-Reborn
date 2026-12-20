@@ -887,3 +887,15 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | BASE |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | DESLIGADOS · {n} |
 | No files in common with the other mods on | Nenhum arquivo em comum com os outros mods ativados |
+
+## A Reborn AI e os mods que vêm com o jogo (`setup.rs`, `game.rs`, `mod_ai.rs`, `lobby/page.rs`, `lobby/chat.rs`, `lobby.rs`, `modlist.rs`, `pages/mods.rs`)
+
+| English | pt-BR |
+|---|---|
+| Reborn AI (TA Reborn's own computer player's name, beside a mod's "TA42 AI") | Reborn AI, kept as written; feminine in sentences, as "a Meta AI": "A Reborn AI continua em seu lugar" ("Reborn AI ({level})" as is) |
+| comes with TA Reborn (a mod bundled with the game) / COMES WITH TA REBORN (tag, card line, folder caption) | vem com o TA Reborn / VEM COM O TA REBORN (no participle to agree: it follows kinds of both genders, "CONVERSÃO TOTAL · VEM COM O TA REBORN", and the folder captions) |
+| the mod a computer player here comes with (a lobby's) / of this battle's | o mod que traz um jogador da IA desta sala / um dos jogadores da IA desta batalha (as "mods que trazem jogadores da IA") |
+| seat (verb: put a computer player in a seat) | escolher ("ou quando o anfitrião escolher outro jogador da IA", as the map's "escolher outro") |
+| NO {name} / OTHER VERSION OF {name} (under a person's seat, as SEM O MAPA, OUTRA VERSÃO DO MAPA) | SEM {name} / OUTRA VERSÃO DE {name}; in the list: "{name}: sem {mod}" |
+| remove them (the people listed, after the mods) | remova-as, after "essas pessoas" ("remova-os" would read as the mods) |
+| choose how hard it plays and how (difficulty and persona) | escolha a dificuldade e o estilo de jogo dele |

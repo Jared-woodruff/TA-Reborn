@@ -448,7 +448,7 @@ remember you: an enemy Commander you have fought before greets you by who won la
   lobby's computer seats; QUICK BATTLE ▾ gives its opponents one): more metal and energy from its
   buildings and what it reclaims, and builders and factories that build faster. Its units' health,
   speed and weapons are unchanged, and the battle, its result and the list of saved games and
-  replays say who had one ("AI (Hard +50%)"). Campaign missions, scenarios and Conquest have none.
+  replays say who had one ("Reborn AI (Hard +50%)"). Campaign missions, scenarios and Conquest have none.
 - **They guard their economy from the air**: once they have seen your bombers or gunships (or an
   air plant of yours), anti-aircraft goes up by their extractors, power and factories, with fighters
   on patrol. Playing Supreme Commander's factions, they climb its tiers, upgrading their factories

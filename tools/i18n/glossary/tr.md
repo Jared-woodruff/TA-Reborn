@@ -872,3 +872,13 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | TEMEL |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | KAPALI · {n} |
 | No files in common with the other mods on | Açık diğer modlarla ortak dosya yok |
+
+Reborn AI and the mods that come with the game (2026-12: `setup.rs`, `lobby/page.rs`, `lobby/chat.rs`, `modlist.rs`, `pages/mods.rs`).
+
+| English | Türkçe |
+|---|---|
+| Reborn AI (TA Reborn's own computer player, named beside the mods' "TA42 AI") | Reborn AI, never translated ("Reborn AI (Zor, Akın)"; the lobby's seat chip AI stays YZ) |
+| the mod a computer player here comes with | buradaki bir bilgisayar oyuncusunu getiren {name} modu ("… {name} moduna sahip değil", "… {name} modunun başka bir sürümüne sahip"; as "bilgisayar oyuncusu getiren modlar") |
+| NO {name} / OTHER VERSION OF {name} (under a person's name in the lobby) | {name} YOK / FARKLI {name} SÜRÜMÜ (as HARİTA YOK / FARKLI HARİTA SÜRÜMÜ) |
+| seat (a computer player: the host puts one in a seat) | seçmek ("başka bir bilgisayar oyuncusu seçene kadar", as "başka bir harita seç") |
+| comes with TA Reborn (a mod installed with the game; also its folder's label) / COMES WITH TA REBORN | TA Reborn ile gelir / TA REBORN İLE GELİR ("onunla birlikte güncellenir"; turn it off instead: kaldırmak yerine kapat) |

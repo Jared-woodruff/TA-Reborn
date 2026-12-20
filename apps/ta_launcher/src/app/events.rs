@@ -234,8 +234,8 @@ impl LauncherApp {
             let Some(Stage::Replaces { id, name }) = self.installer.stages.remove(&key) else { continue };
             self.installer.packages.remove(&key);
             let source = crate::getmods::Source::Package { path, id, name };
-            if self.mods.in_game_folder(source.id()) {
-                self.notify(t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it."), AMBER);
+            if let Some(why) = self.mods.not_updated_here(source.id()) {
+                self.notify(why, AMBER);
             } else {
                 self.ask_to_replace(source);
             }

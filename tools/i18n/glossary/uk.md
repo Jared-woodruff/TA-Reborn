@@ -903,3 +903,15 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | ОСНОВА |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | ВИМК. · {n} |
 | No files in common with the other mods on | Немає спільних файлів з іншими ввімкненими модами |
+
+Reborn AI and the mods that come with the game (2026-12): TA Reborn's own computer player has a name of its own, shown beside the mods' ("TA42 AI").
+
+| English | Ukrainian |
+|---|---|
+| Reborn AI (TA Reborn's own computer player: a proper name) | Reborn AI, untranslated ("Reborn AI ({level})" replaces the old "ШІ ({level})"; "Замість нього далі грає Reborn AI") |
+| the mod a computer player here comes with / one of this battle's computer players comes with | мод, з якого походить комп'ютерний гравець у цьому лобі / один із комп'ютерних гравців цієї битви ("немає моду {name}, з якого походить…") |
+| the mods these computer players come with | моди цих комп'ютерних гравців |
+| the lobby's lines about a person's copy (as the map's "{name}: немає цієї карти") | "{person}: немає моду {name}…", "{person}: інша версія моду {name}…", "{person}: моди комп'ютерних гравців є"; labels НЕМАЄ {name} / ІНША ВЕРСІЯ {name} (as НЕМАЄ КАРТИ / ІНША ВЕРСІЯ КАРТИ) |
+| the host seats another computer player | хост вибере іншого комп'ютерного гравця (as "хост не вибере іншу карту") |
+| how hard it plays and how (Reborn AI's difficulty and persona) | складність і стиль гри |
+| comes with TA Reborn (a mod bundled with the game) | входить до складу TA Reborn, оновлюється разом із грою (no gender for TA Reborn); tag and folder label У СКЛАДІ TA REBORN / У складі TA Reborn (beside Тека програми, Тека користувача) |

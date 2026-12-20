@@ -673,7 +673,7 @@ impl LauncherApp {
             let version = installed.as_ref().map(|entry| entry.info.manifest.version.clone());
             let offline = self.downloads_wait();
             let held = running.then(|| t("Close the game first: it may be using this mod."))
-                .or_else(|| self.mods.in_game_folder(id).then(|| t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")));
+                .or_else(|| self.mods.not_updated_here(id));
             let update = entry.file.filter(|file| file.can_download() && mod_library::update(entry, version.as_deref()).is_some());
             if manual {
                 menu.add_text(website(entry), Icon::Web, ModChoice::Do(Action::OpenUrl(entry.page()))).main();
@@ -805,7 +805,9 @@ impl LauncherApp {
                 mod_library::Kind::ComputerPlayer => t(mod_library::computer_players_word(mod_library::computer_players(&self.mods, &item.id))).to_string(),
                 kind => t(kind.label()).to_string(),
             };
+            // (One that comes with TA Reborn says so: it is the game's, updated with it.)
             match version.filter(|version| !version.is_empty()) {
+                _ if self.mods.comes_with_the_game(&item.id) => format!("{kind} · {}", t("COMES WITH TA REBORN")),
                 Some(version) => format!("{kind} · {version}"),
                 None => kind,
             }
@@ -964,9 +966,10 @@ impl LauncherApp {
     }
 
     /// Why the mod `id` cannot be removed now, if it cannot: [`Self::removal_blocked`], or its copy
-    /// is in TA Reborn's program folder, which only an administrator may change.
+    /// is the game's own (it comes with TA Reborn, or is in its program folder, which only an
+    /// administrator may change).
     pub(crate) fn removal_blocked_for(&self, id: &str) -> Option<&'static str> {
-        self.removal_blocked().or_else(|| self.mods.in_game_folder(id).then(|| t("This copy is in TA Reborn's program folder, which only an administrator may change: remove it there.")))
+        self.removal_blocked().or_else(|| self.mods.not_removed_here(id))
     }
 
     /// The chosen mod: its banner, what it is, what can be done with it, what it changes; in two
@@ -1057,7 +1060,7 @@ impl LauncherApp {
                 let stage = self.installer.stages.get(entry.id);
                 let blocked = self.removal_blocked_for(&item.id);
                 let held = self.game_running().then(|| t("Close the game first: it may be using this mod."))
-                    .or_else(|| self.mods.in_game_folder(&item.id).then(|| t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")));
+                    .or_else(|| self.mods.not_updated_here(&item.id));
                 if let Some(action) = getmods::footer_ui(ui, entry, version.as_deref(), on, stage, self.downloads_wait(), self.game_running(), blocked, held) {
                     actions.push(match action {
                         CardAction::Get => Action::GetMod(entry.id),
@@ -1177,8 +1180,14 @@ impl LauncherApp {
                     ui.add(egui::Label::new(RichText::new(t("Made by an older TA Reborn: UPDATE… imports it again from your copy of the game.")).color(AMBER)).wrap());
                 }
                 let shown = if manifest.version.is_empty() { t("Unknown") } else { &manifest.version };
+                let bundled = self.mods.comes_with_the_game(&item.id);
                 tags(ui, &|ui: &mut Ui| {
-                    widgets::tag(ui, if entry.is_archive() { "ARCHIVE" } else { "FOLDER" }, STEEL);
+                    // (One that comes with TA Reborn: the game's own, turned off rather than removed.)
+                    if bundled {
+                        widgets::tag(ui, "COMES WITH TA REBORN", GREEN).on_hover_text(t("This mod comes with TA Reborn and is updated with it. Turn it off if you would rather not have it."));
+                    } else {
+                        widgets::tag(ui, if entry.is_archive() { "ARCHIVE" } else { "FOLDER" }, STEEL);
+                    }
                     // (A mod that brings computer players among other things: its kind does not say so.)
                     if !manifest.computer_players.is_empty() && item.kind(&self.mods) != mod_library::Kind::ComputerPlayer {
                         widgets::tag(ui, mod_library::computer_players_word(manifest.computer_players.len()), SKY);
@@ -1608,8 +1617,8 @@ impl LauncherApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(widgets::caption(&ta_ui::i18n::upper(folder_label(folder.label))));
                     widgets::tag(ui, if folder.exists { "FOUND" } else { "NOT CREATED" }, if folder.exists { GREEN } else { STEEL });
-                    // The program's own folder may need admin rights, so it is never created here.
-                    let can_open = folder.exists || folder.label != modlist::APP_FOLDER_LABEL;
+                    // The program's own folders may need admin rights, so they are never created here.
+                    let can_open = folder.exists || !matches!(folder.label, modlist::APP_FOLDER_LABEL | modlist::BUNDLED_FOLDER_LABEL);
                     if ui.add_enabled(can_open, ActionButton::secondary("OPEN").height(26.0)).clicked() { actions.push(Action::OpenFolder(folder.path.clone())); }
                 });
                 path_label(ui, &folder.path, if folder.exists { TEXT } else { STEEL });
@@ -1802,6 +1811,7 @@ fn lightbox_back_id() -> Id {
 /// A mod folder's label, translated (`ta_vfs` names them in English).
 pub(super) fn folder_label(label: &str) -> &str {
     match label {
+        "Comes with TA Reborn" => t("Comes with TA Reborn"),
         "Program folder" => t("Program folder"),
         "User folder" => t("User folder"),
         "Extra folder" => t("Extra folder"),

@@ -197,6 +197,7 @@ as TA read them.
 
 | Folder | Where | Notes |
 | --- | --- | --- |
+| COMES WITH TA REBORN | `assets\mods` in TA Reborn's own folder (`Contents/Resources/assets/mods` in the macOS app) | The mods that come with the game, updated with it ([below](#mods-that-come-with-ta-reborn)). The launcher does not update or remove them: turn one off instead. |
 | PROGRAM FOLDER | `mods` in TA Reborn's own folder, beside `ta-reborn.exe` (`Contents/Resources/mods` in the macOS app) | Under Program Files it needs an administrator to change. The launcher never creates it, and does not update or remove the mods in it. |
 | USER FOLDER | `%APPDATA%\TA Reborn\mods` | Where the launcher installs. |
 | EXTRA FOLDER | A folder you choose with **ADD EXTRA FOLDER…** | Optional; **REMOVE EXTRA FOLDER** forgets it. It cannot be TA's own folder, nor one where most of the folders are not mods (a library of games: each would be taken for a mod); an empty one is taken. |
@@ -209,6 +210,15 @@ read: **PROBLEMS** names it, and **MOD FOLDERS…** lists it under its folder wi
 
 **REMOVE EXTRA FOLDER** asks first: nothing in the folder is moved or deleted, and the mods in it
 that are on go off (with the mods that need them), as the question says.
+
+#### Mods that come with TA Reborn
+
+Mods may come with the game itself. They are in the library marked **COMES WITH TA
+REBORN**, and go on once for each commander profile as the launcher or the game first finds them
+(the settings' `[mods] offered` lists those turned on so); turned off since, they stay off. They are
+updated with the game, so the launcher neither updates nor removes them: a mod of the same id in
+another folder is not used while the game's own copy is there. `TA_REBORN_BUNDLED_MODS=<folder>`
+makes the game and the launcher take that folder for them instead (empty: none), for tests.
 
 ### Turning mods on and off
 
@@ -473,6 +483,7 @@ folder; installed mods are shared by all of them. The settings' `[mods]` section
 [mods]
 enabled = ["totalmayhem", "naval-additions"]  # the mods that are on, in load order (ids)
 hidden = ["czta"]                              # left out of the library
+offered = ["ta42"]                             # the mods that come with the game, turned on once
 extra_dir = 'D:\TA mods'                       # the extra folder, if one is set
 ```
 
@@ -1009,13 +1020,27 @@ search finds a mod by its computer players' names.
   writes them, the header's and those of the battle's schema (`Battle::map_keys`: the profile the
   map names for TA's computer players, `aiprofile`, among them), and may read every file under
   `ai/` of the battle's content, whole: the game's install, TA Reborn's own files and the mods
-  turned on, of a file several have the last mod's, as the game reads every file: up to 32 MiB of
+  turned on, of a file several have the last mod's, as the game reads every file; beneath them, the
+  files of the mods of computer players alone whose computer players the battle seats (below), in
+  the order of those mods' ids (a file one of the others also has is the other's); a mod of
+  computer players alone the battle does not seat brings none. Up to 32 MiB of
   them in a battle, each file counted once however often it is read. TA's AI profiles are there
   (`ai/<profile>.txt`), and so are tables of the mod's own: a computer player can be tuned by files
   its mod, or another mod, brings. Every computer of a multiplayer battle has the same files, as the
   lobby makes sure; the game reads them all as the battle's first computer player of a mod starts,
   never in the middle of the battle (up to 64 MiB of them, in the order of their names: those past
   it are missing on every computer alike).
+- **A mod of computer players alone counts only where they play.** A mod that brings computer
+  players and nothing else of a battle's (`ta_vfs::mods::counts_only_where_seated`: its files under
+  `ai/` only its modules and those in `ai/<its id>/`, a folder for its own tables) changes no
+  battle that seats none of its computer players: such a battle is the same with it on as off. So
+  a multiplayer lobby asks for it only from those in a lobby that seats one of its computer players
+  (each person's seat says when they lack it, or have another version, and the battle waits; a
+  player coming back to the battle is checked as well), a saved game or replay names it only when
+  its battle seated one (or when another mod it keeps depends on it), and having it on or off never
+  keeps anyone out of other battles. Its files are read as it has them, whatever a mod after it
+  replaces `ai/` with. A mod that brings anything more (units, a map, a profile under `ai/` any
+  computer player may read) counts in every battle, as every mod does.
 - **Marks for its maker.** It may draw on the battlefield for you, its maker, what it is about:
   dots, lines and circles laid on the ground, and words (`Battle::mark`, `Mark::point`, `line`,
   `circle`, `label`; up to 1,024 a think, a label's first 64 bytes). The game shows them over the

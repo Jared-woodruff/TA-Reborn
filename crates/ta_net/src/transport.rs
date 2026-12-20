@@ -318,6 +318,7 @@ fn cleaned(reason: &Refusal) -> Refusal {
     match reason {
         Refusal::Data { mods } => Refusal::Data { mods: mods.iter().take(crate::MAX_MODS).map(NetMod::cleaned).collect() },
         Refusal::Map { map, other } => Refusal::Map { map: crate::clean(map, crate::MAP_NAME_MAX), other: *other },
+        Refusal::ComputerPlayer { name, other } => Refusal::ComputerPlayer { name: crate::clean(name, crate::MOD_TEXT_MAX), other: *other },
         other => other.clone(),
     }
 }
@@ -553,6 +554,9 @@ struct Peer {
     /// The maps it told us it has, by file stem (lower case), with their digests (none yet:
     /// not told). Kept as long as the connection, battles included.
     maps: Option<BTreeMap<String, u64>>,
+    /// The mods it told us it has that count only where a computer player of theirs is seated,
+    /// by id (lower case), with their digests (none yet: not told). Kept as the maps are.
+    computers: Option<BTreeMap<String, [u8; 16]>>,
 }
 
 /// The hosting end: accepts peers and relays messages.
@@ -605,6 +609,14 @@ impl Host {
         Some(maps.get(&name.trim().to_ascii_lowercase()).copied())
     }
 
+    /// What `peer` told us of the mod `id` that counts only where a computer player of its is
+    /// seated: `None` before it has told them, `Some(None)` when it has no such mod on, else its
+    /// digest of it.
+    pub fn peer_computer_mod(&self, peer: u8, id: &str) -> Option<Option<[u8; 16]>> {
+        let mods = self.peers.iter().find(|p| p.id == peer && p.greeted)?.computers.as_ref()?;
+        Some(mods.get(&id.to_lowercase()).copied())
+    }
+
     /// The lobby's password (none, or an empty one: anybody may join).
     pub fn set_password(&mut self, password: Option<&str>) {
         self.password = password.map(|p| crate::clean(p.trim(), 64)).filter(|p| !p.is_empty());
@@ -648,7 +660,7 @@ impl Host {
             match Connection::with_budget(stream, self.incoming.clone(), false) {
                 Ok(conn) => {
                     self.next_peer = id.wrapping_add(1).max(1);
-                    self.peers.push(Peer { id, name: String::new(), conn, greeted: false, accepted: Instant::now(), ping: None, rtt: None, maps: None });
+                    self.peers.push(Peer { id, name: String::new(), conn, greeted: false, accepted: Instant::now(), ping: None, rtt: None, maps: None, computers: None });
                 }
                 Err(e) => log::warn!("connection setup failed: {e}"),
             }
@@ -740,6 +752,14 @@ impl Host {
                         break;
                     }
                     p.maps = Some(maps.into_iter().map(|(name, digest)| (name.trim().to_ascii_lowercase(), digest)).collect());
+                } else if let Msg::ComputerPlayers(mods) = msg {
+                    // The mods of computer players it has: kept for the connection (the lobby asks
+                    // `peer_computer_mod`).
+                    if mods.len() > crate::MAX_MODS || mods.iter().any(|(id, _)| id.len() > crate::MOD_TEXT_MAX) {
+                        p.conn.open = false;
+                        break;
+                    }
+                    p.computers = Some(mods.into_iter().map(|(id, digest)| (id.to_lowercase(), digest)).collect());
                 } else if let Msg::Chat { text, .. } = msg {
                     events.push(HostEvent::Message(p.id, Msg::Chat { from: p.name.clone(), text: crate::clean(&text, crate::CHAT_MAX) }));
                 } else {
@@ -1047,7 +1067,7 @@ mod tests {
             let (outgoing, frames) = mpsc::sync_channel(1);
             let queued = Arc::new(AtomicUsize::new(0));
             let conn = Connection { socket, outgoing: Some(outgoing), queued: queued.clone(), failed: Arc::new(AtomicBool::new(false)), rx, incoming: Arc::new(AtomicUsize::new(0)), pending: None, open: true, welcomed: Arc::new(AtomicBool::new(true)) };
-            host.peers.push(Peer { id: 2, name: String::new(), conn, greeted: false, accepted: Instant::now(), ping: None, rtt: None, maps: None });
+            host.peers.push(Peer { id: 2, name: String::new(), conn, greeted: false, accepted: Instant::now(), ping: None, rtt: None, maps: None, computers: None });
             host.accepting = false;
             host.rejoin.push("Guest".into());
             let token = ReconnectToken::generate().unwrap();
@@ -1376,7 +1396,7 @@ mod tests {
                 open: true,
                 welcomed: Arc::new(AtomicBool::new(greeted)),
             };
-            (Peer { id, name: if greeted { "Ann".into() } else { String::new() }, conn, greeted, accepted: Instant::now(), ping: None, rtt: None, maps: None }, tx, out_rx)
+            (Peer { id, name: if greeted { "Ann".into() } else { String::new() }, conn, greeted, accepted: Instant::now(), ping: None, rtt: None, maps: None, computers: None }, tx, out_rx)
         };
         let hello = || Msg::Hello { name: "Ann".into(), protocol: PROTOCOL, data_hash: 1, reconnect: Some(token), password: String::new() };
 

@@ -621,9 +621,20 @@ fn run() -> Result<()> {
     })?;
     log::info!("using TA install at {} ({})", install.root.display(), install.source);
     let _ = INSTALL_ROOT.set(install.root.clone());
+    let app_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    // The mods that come with TA Reborn, on once for these settings (as the launcher turns them
+    // on; turned off since, they stay off). Not in a capture: it plays with the settings as they are.
+    if args.screenshot.is_none() {
+        let bundled: Vec<String> = ta_vfs::mods::bundled_dir(app_dir.as_deref()).map_or_else(Vec::new, |dir| ta_vfs::mods::scan_folders(&[dir]).0.into_iter().map(|m| m.manifest.id).collect());
+        if config.mods.adopt(&bundled) {
+            log::info!("the mods that come with TA Reborn turned on: {bundled:?}");
+            if let Err(e) = config.save() {
+                log::warn!("settings not saved: {e}");
+            }
+        }
+    }
     // (The benchmark plays without mods: every run the same game.)
     let (enabled, available, problems) = if !args.no_mods && args.benchmark.is_none() && !config.mods.enabled.is_empty() {
-        let app_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
         let folders = ta_vfs::mods::default_folders(app_dir.as_deref(), &ta_config::config_dir(), config.mods.extra_dir.as_deref());
         let (available, problems) = ta_vfs::mods::scan_folders(&folders);
         for p in &problems {

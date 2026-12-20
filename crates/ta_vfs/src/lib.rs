@@ -28,7 +28,7 @@ pub mod install;
 pub mod mods;
 pub mod package;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ta_formats::hpi::HpiArchive;
@@ -141,6 +141,11 @@ pub struct Vfs {
     /// reads each layer's files of a kind (a mod's scenarios, [`Vfs::layer_list`]) finds those
     /// too, where two mods have a file of the same name.
     shadowed: Vec<(String, FileRef)>,
+    /// The files a later layer's folder took the place of, whole ([`Vfs::hide`]): no longer the
+    /// game's, nor their layer's ([`Vfs::layer_list`]), but still read by a mod that counts only
+    /// where a battle seats its computer players ([`Vfs::read_layer_whole`]): its modules, the same
+    /// whatever another mod replaces the folder with, in whichever order the two are mounted.
+    hidden: Vec<(String, FileRef)>,
 }
 
 /// Normalises a path for lookup: lowercase, forward slashes, no leading or doubled slashes.
@@ -271,6 +276,7 @@ impl Vfs {
             (path, file)
         };
         self.shadowed.extend(staged.shadowed.into_iter().map(moved));
+        self.hidden.extend(staged.hidden.into_iter().map(moved));
         for (path, file) in staged.index.into_iter().map(moved) {
             if let Some(before) = self.index.insert(path.clone(), file) {
                 self.shadowed.push((path, before));
@@ -294,7 +300,8 @@ impl Vfs {
         Ok(())
     }
 
-    /// Hides what the layers mounted so far have in the folders a mod replaces.
+    /// Hides what the layers mounted so far have in the folders a mod replaces (kept as their
+    /// layers' own, `hidden`).
     fn hide(&mut self, renames: &Renames) {
         for (_, to) in &renames.0 {
             let hidden: Vec<String> = self.index.range(to.clone()..).take_while(|(k, _)| k.starts_with(to.as_str())).map(|(k, _)| k.clone()).collect();
@@ -302,9 +309,13 @@ impl Vfs {
                 log::info!("hiding {} files in {to} (a mod replaces the folder)", hidden.len());
             }
             for k in hidden {
-                self.index.remove(&k);
+                if let Some(r) = self.index.remove(&k) {
+                    self.hidden.push((k, r));
+                }
             }
-            self.shadowed.retain(|(k, _)| !k.starts_with(to.as_str()));
+            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.shadowed).into_iter().partition(|(k, _)| k.starts_with(to.as_str()));
+            self.shadowed = kept;
+            self.hidden.extend(gone);
         }
     }
 
@@ -377,11 +388,96 @@ impl Vfs {
     /// A file's size (unpacked), without reading it.
     pub fn size(&self, path: &str) -> Option<u64> {
         let r = *self.index.get(&normalize(path))?;
+        self.size_of(r)
+    }
+
+    /// The size of the file `r` is (unpacked), without reading it.
+    fn size_of(&self, r: FileRef) -> Option<u64> {
         let source = &self.sources[r.source as usize];
         match &source.data {
             SourceData::Archive(a) => Some(u64::from(a.files()[r.index as usize].size)),
             SourceData::Loose(files) => std::fs::metadata(source.info.path.join(&files[r.index as usize])).ok().map(|m| m.len()),
         }
+    }
+
+    /// The file at `key` (normalised) as the file system would have it were the layers
+    /// `left_out` not mounted: the latest other layer's, where one of theirs hid it. (A layer's
+    /// file is pushed among the hidden ones when a later layer's takes its place, so the last of
+    /// them a layer kept has is that layer's: every later one is a left-out layer's.)
+    fn file_without(&self, key: &str, left_out: &BTreeSet<String>) -> Option<FileRef> {
+        let kept = |r: &FileRef| !left_out.contains(&self.sources[r.source as usize].info.layer);
+        self.index.get(key).copied().filter(kept)
+            .or_else(|| self.shadowed.iter().rev().find(|(k, r)| k == key && kept(r)).map(|(_, r)| *r))
+    }
+
+    /// [`Vfs::list`] (every extension) as the file system would be were the layers `left_out` (by
+    /// name) not mounted: a path only they have is not there, and one they hid is (what the game's
+    /// data leaves out of the mods that count only where a battle seats their computer players).
+    pub fn list_without(&self, dir: &str, recursive: bool, left_out: &BTreeSet<String>) -> Vec<String> {
+        let listed = self.list(dir, None, recursive);
+        if left_out.is_empty() {
+            return listed;
+        }
+        listed.into_iter().filter(|path| self.file_without(path, left_out).is_some()).collect()
+    }
+
+    /// [`Vfs::read`] as the file system would be were the layers `left_out` not mounted.
+    pub fn read_without(&self, path: &str, left_out: &BTreeSet<String>) -> Result<Vec<u8>> {
+        let key = normalize(path);
+        let r = self.file_without(&key, left_out).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        self.read_ref(key, r)
+    }
+
+    /// [`Vfs::size`] as the file system would be were the layers `left_out` not mounted.
+    pub fn size_without(&self, path: &str, left_out: &BTreeSet<String>) -> Option<u64> {
+        self.size_of(self.file_without(&normalize(path), left_out)?)
+    }
+
+    /// [`Vfs::origin`] as the file system would be were the layers `left_out` not mounted.
+    pub fn origin_without(&self, path: &str, left_out: &BTreeSet<String>) -> Option<&SourceInfo> {
+        let r = self.file_without(&normalize(path), left_out)?;
+        Some(&self.sources[r.source as usize].info)
+    }
+
+    /// The files under `dir`, in folders below too, of the layer `layer` alone (a mod's id), with
+    /// their sizes: those a later layer's file of the same path hides too, as the layer has them.
+    /// Normalised and sorted.
+    pub fn layer_tree(&self, layer: &str, dir: &str) -> Vec<(String, u64)> {
+        self.layer_tree_of(layer, dir, false)
+    }
+
+    /// [`Vfs::layer_tree`], with those a later layer's folder replaced too (see `hidden`).
+    pub fn layer_tree_whole(&self, layer: &str, dir: &str) -> Vec<(String, u64)> {
+        self.layer_tree_of(layer, dir, true)
+    }
+
+    fn layer_tree_of(&self, layer: &str, dir: &str, whole: bool) -> Vec<(String, u64)> {
+        let mut prefix = normalize(dir);
+        if !prefix.is_empty() && !prefix.ends_with('/') {
+            prefix.push('/');
+        }
+        let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
+        let mut keys: Vec<&String> = self.index.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).filter(|(_, r)| of_layer(r)).map(|(k, _)| k)
+            .chain(self.beneath(whole).filter(|(k, r)| k.starts_with(&prefix) && of_layer(r)).map(|(k, _)| k))
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys.into_iter().filter_map(|key| Some((key.clone(), self.size_of(self.layer_file(layer, key, whole)?)?))).collect()
+    }
+
+    /// The files later layers took the place of, earliest first: those of the same path, and with
+    /// `whole`, those whose folder they replaced.
+    fn beneath(&self, whole: bool) -> impl DoubleEndedIterator<Item = &(String, FileRef)> {
+        self.shadowed.iter().chain(if whole { &self.hidden[..] } else { &[] })
+    }
+
+    /// The file at `key` (normalised) as the layer `layer` has it: the one the game reads, else
+    /// the latest a later layer's file of the same path hides (or, with `whole`, its folder).
+    fn layer_file(&self, layer: &str, key: &str, whole: bool) -> Option<FileRef> {
+        let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
+        self.index.get(key).filter(|r| of_layer(r)).copied()
+            .or_else(|| self.shadowed.iter().rev().find(|(k, r)| k == key && of_layer(r)).map(|(_, r)| *r))
+            .or_else(|| self.hidden.iter().rev().filter(|_| whole).find(|(k, r)| k == key && of_layer(r)).map(|(_, r)| *r))
     }
 
     /// Reads a whole file.
@@ -456,6 +552,15 @@ impl Vfs {
     /// Normalised and sorted. (What a kind of file each mod keeps apart reads: two mods'
     /// scenarios of one file name are two scenarios.)
     pub fn layer_list(&self, layer: &str, dir: &str, ext: Option<&str>) -> Vec<String> {
+        self.layer_list_of(layer, dir, ext, false)
+    }
+
+    /// [`Vfs::layer_list`], with those a later layer's folder replaced too (see `hidden`).
+    pub fn layer_list_whole(&self, layer: &str, dir: &str, ext: Option<&str>) -> Vec<String> {
+        self.layer_list_of(layer, dir, ext, true)
+    }
+
+    fn layer_list_of(&self, layer: &str, dir: &str, ext: Option<&str>, whole: bool) -> Vec<String> {
         let mut prefix = normalize(dir);
         if !prefix.is_empty() && !prefix.ends_with('/') {
             prefix.push('/');
@@ -466,7 +571,7 @@ impl Vfs {
                 && self.sources[r.source as usize].info.layer == layer
         };
         let mut out: Vec<String> = self.index.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone())
-            .chain(self.shadowed.iter().filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone()))
+            .chain(self.beneath(whole).filter(|(k, r)| wanted(k, r)).map(|(k, _)| k.clone()))
             .collect();
         out.sort();
         out.dedup();
@@ -489,11 +594,18 @@ impl Vfs {
     /// Reads the file at `path` as the layer `layer` has it, whether a later layer's file of the
     /// same path hides it or not (see [`Vfs::layer_list`]).
     pub fn read_layer(&self, layer: &str, path: &str) -> Result<Vec<u8>> {
+        self.read_layer_of(layer, path, false)
+    }
+
+    /// [`Vfs::read_layer`], where a later layer's folder replaced the file's too (see `hidden`):
+    /// how a mod that counts only where a battle seats its computer players reads its own files.
+    pub fn read_layer_whole(&self, layer: &str, path: &str) -> Result<Vec<u8>> {
+        self.read_layer_of(layer, path, true)
+    }
+
+    fn read_layer_of(&self, layer: &str, path: &str, whole: bool) -> Result<Vec<u8>> {
         let key = normalize(path);
-        let of_layer = |r: &FileRef| self.sources[r.source as usize].info.layer == layer;
-        let found = self.index.get(&key).filter(|r| of_layer(r)).copied()
-            .or_else(|| self.shadowed.iter().rev().find(|(k, r)| *k == key && of_layer(r)).map(|(_, r)| *r));
-        let r = found.ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        let r = self.layer_file(layer, &key, whole).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
         self.read_ref(key, r)
     }
 
@@ -708,6 +820,17 @@ mod tests {
         assert_eq!(builtin_dir_from_exe(&app.join("MacOS/ta-reborn")), Some(app.join("Resources/assets/reborn")));
         let mods = crate::mods::default_folders(Some(&app.join("MacOS")), &root.join("user"), None);
         assert_eq!(mods, [app.join("Resources/mods"), root.join("user/mods")]);
+        // The mods that come with the game, first: their copy is the one played.
+        std::fs::create_dir_all(app.join("Resources/assets/mods")).unwrap();
+        if std::env::var_os("TA_REBORN_BUNDLED_MODS").is_none() {
+            let mods = crate::mods::standard_folders(Some(&app.join("MacOS")), &root.join("user"), None);
+            assert_eq!(mods[0], crate::mods::ModFolder { label: crate::mods::BUNDLED_FOLDER_LABEL, path: app.join("Resources/assets/mods") });
+            assert_eq!(mods.len(), 3);
+            let dev = root.join("dev-bundled");
+            std::fs::create_dir_all(dev.join("assets/mods")).unwrap();
+            assert_eq!(crate::mods::bundled_dir(Some(&dev.join("target/release"))), Some(dev.join("assets/mods")), "a build folder's source tree");
+            assert_eq!(crate::mods::bundled_dir(Some(&root.join("elsewhere"))), None);
+        }
         assert!(bundle_resource_dir(&root.join("other/Contents/MacOS")).is_none(), "Only actual .app structure gets a Resources sibling");
         let portable = root.join("portable");
         std::fs::create_dir_all(portable.join("assets/reborn/maps")).unwrap();
@@ -718,6 +841,37 @@ mod tests {
         // A test built for a named target (the release workflow's): `target/<triple>/<profile>/deps`.
         assert_eq!(builtin_dir_from_exe(&dev.join("target/x86_64-unknown-linux-gnu/ci/deps/ta_launcher-0123")), Some(dev.join("assets/reborn")));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Read without some layers, the file system is as it would be had they not been mounted: a
+    /// file they alone have is not there, one of theirs hid is, the latest other layer's; one
+    /// layer's own files are listed whole, those hidden too.
+    #[test]
+    fn reads_as_if_layers_were_not_mounted() {
+        let root = std::env::temp_dir().join(format!("ta_vfs_without_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, text) in [("a/ai/shared.txt", "a"), ("a/ai/a.txt", "a only"), ("s/ai/shared.txt", "s"), ("s/ai/s/deep/own.toml", "s own"), ("c/ai/shared.txt", "c"), ("t/ai/shared.txt", "t")] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let mut vfs = Vfs::new();
+        for layer in ["a", "s", "c", "t"] {
+            vfs.mount_mod_dir(&root.join(layer), layer).unwrap();
+        }
+        let out = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+        assert_eq!(vfs.list_without("ai", true, &out(&[])), vfs.list("ai", None, true));
+        assert_eq!(vfs.list_without("ai", true, &out(&["s"])), ["ai/a.txt", "ai/shared.txt"]);
+        assert_eq!(vfs.read_without("ai/shared.txt", &out(&["s"])).unwrap(), b"t");
+        assert_eq!(vfs.read_without("ai/shared.txt", &out(&["t", "c"])).unwrap(), b"s");
+        assert_eq!(vfs.read_without("ai/shared.txt", &out(&["t", "s"])).unwrap(), b"c");
+        assert_eq!(vfs.origin_without("ai/shared.txt", &out(&["t", "c", "s"])).unwrap().layer, "a");
+        assert_eq!(vfs.size_without("ai/shared.txt", &out(&["t", "c", "s"])), Some(1));
+        assert!(vfs.read_without("ai/s/deep/own.toml", &out(&["s"])).is_err() && vfs.size_without("ai/s/deep/own.toml", &out(&["s"])).is_none());
+        assert!(vfs.read_without("ai/shared.txt", &out(&["a", "s", "c", "t"])).is_err());
+        assert_eq!(vfs.layer_tree("s", "ai"), [("ai/s/deep/own.toml".to_string(), 5), ("ai/shared.txt".to_string(), 1)]);
+        assert_eq!(vfs.layer_tree("s", "ai/s"), [("ai/s/deep/own.toml".to_string(), 5)]);
+        assert_eq!(vfs.read_layer("s", "ai/shared.txt").unwrap(), b"s");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -815,6 +969,37 @@ mod tests {
             assert!(!vfs.exists("guim/armcom1.gui"));
             assert!(vfs.exists("units/armcom.fbi"), "other folders stay");
         }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_layers_own_files_are_still_read_whole_once_a_later_one_replaces_their_folder() {
+        let base = std::env::temp_dir().join(format!("ta_vfs_hidden_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (game, bots, tables) = (base.join("game"), base.join("bots"), base.join("tables"));
+        for (dir, file, text) in [(&game, "ai/default.txt", "base"), (&bots, "ai/bots.wasm", "module"), (&bots, "ai/bots/plan.txt", "plan"), (&tables, "myai/default.txt", "tables")] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&game, "base").unwrap();
+        vfs.mount_mod_dir(&bots, "bots").unwrap();
+        vfs.mount_mod_dir_renamed(&tables, "tables", &Renames::new(&BTreeMap::from([("myai".to_string(), "ai".to_string())]))).unwrap();
+        // The game reads the folder that replaced theirs...
+        assert_eq!(vfs.read("ai/default.txt").unwrap(), b"tables");
+        assert!(!vfs.exists("ai/bots.wasm"));
+        assert_eq!(vfs.list("ai", None, true), ["ai/default.txt"]);
+        // ...and its layer's listings, as they always were...
+        assert!(vfs.read_layer("bots", "ai/bots.wasm").is_err());
+        assert!(vfs.layer_list("bots", "ai", Some("wasm")).is_empty());
+        assert!(vfs.layer_tree("bots", "ai").is_empty());
+        // ...but a mod that counts only where seated reads its own, as mounted the other way round.
+        assert_eq!(vfs.read_layer_whole("bots", "ai/bots.wasm").unwrap(), b"module");
+        assert_eq!(vfs.layer_list_whole("bots", "ai", Some("wasm")), ["ai/bots.wasm"]);
+        assert_eq!(vfs.layer_tree_whole("bots", "ai"), [("ai/bots.wasm".to_string(), 6), ("ai/bots/plan.txt".to_string(), 4)]);
+        assert_eq!(vfs.read_layer_whole("base", "ai/default.txt").unwrap(), b"base");
+        assert_eq!(vfs.read_layer_whole("tables", "ai/default.txt").unwrap(), b"tables");
         let _ = std::fs::remove_dir_all(base);
     }
 }

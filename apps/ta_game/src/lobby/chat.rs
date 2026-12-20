@@ -5,7 +5,7 @@
 use egui::text::LayoutJob;
 use egui::{RichText, TextFormat};
 use ta_net::{Lobby, MapStatus, SlotKind};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, td, tf};
 
 use crate::palette::team_color;
 use crate::theme::*;
@@ -32,6 +32,10 @@ pub enum What {
     /// This person does not have the battle's map, or has another version of it.
     NoMap(String),
     OtherMap(String),
+    /// This person does not have the mod a seated computer player comes with (its name), or has
+    /// another version of it.
+    NoComputerMod(String, String),
+    OtherComputerMod(String, String),
     /// The battle starts in this many seconds.
     Starting(u8),
     CalledOff,
@@ -57,6 +61,8 @@ impl What {
             What::Map(title) => tf("The battlefield is now {map}", &[("map", title)]),
             What::NoMap(name) => tf("{name} does not have this map", &[("name", name)]),
             What::OtherMap(name) => tf("{name} has another version of this map", &[("name", name)]),
+            What::NoComputerMod(name, m) => tf("{name} does not have {mod}, the mod a computer player here comes with", &[("name", name), ("mod", &td(m))]),
+            What::OtherComputerMod(name, m) => tf("{name} has another version of {mod}, the mod a computer player here comes with", &[("name", name), ("mod", &td(m))]),
             What::Starting(n) => tf("The battle starts in {n} seconds", &[("n", n)]),
             What::CalledOff => t("The countdown was called off").to_string(),
         }
@@ -134,9 +140,18 @@ impl Chat {
             let was = if before.map == after.map { before.map_status_of(peer) } else { MapStatus::Checking };
             match after.map_status_of(peer) {
                 now if now == was => {}
-                MapStatus::Missing => self.push(What::NoMap(name)),
-                MapStatus::Other => self.push(What::OtherMap(name)),
+                MapStatus::Missing => self.push(What::NoMap(name.clone())),
+                MapStatus::Other => self.push(What::OtherMap(name.clone())),
                 _ => {}
+            }
+            // (And the mods of the computer players seated, told once for each.)
+            let (was, now) = (before.computer_mods_of(peer), after.computer_mods_of(peer));
+            if now != was {
+                match now {
+                    (MapStatus::Missing, m) => self.push(What::NoComputerMod(name, m.to_string())),
+                    (MapStatus::Other, m) => self.push(What::OtherComputerMod(name, m.to_string())),
+                    _ => {}
+                }
             }
         }
         match (before.countdown, after.countdown) {

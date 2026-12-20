@@ -947,3 +947,23 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | BASE |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | OFF · {n} |
 | No files in common with the other mods on | Nessun file in comune con le altre mod attive |
+
+## Reborn AI e le mod incluse nel gioco (`setup.rs`, `game.rs`, `mod_ai.rs`, `lobby/`, `modlist.rs`, `pages/mods.rs`)
+
+TA Reborn's own computer player is a name, Reborn AI, kept in English beside the mods' ("TA42 AI"):
+"Reborn AI (Difficile, Assalto)", "Dopo di lui sono elencati i giocatori computer delle mod". The
+battle's notice is now "{player} ha smesso di giocare: {why}. Al suo posto subentra Reborn AI." The mod
+a computer player comes with is the one it comes from: "la mod da cui proviene un giocatore computer di
+questa lobby" ("here" in the lobby), "le mod da cui provengono questi giocatori computer". A mod that
+comes with TA Reborn fa parte di TA Reborn: its tag follows the card's kind (GIOCATORE COMPUTER · PARTE
+DI TA REBORN) and the same words label a mods folder, so no participle (inclusa) has to agree with them.
+Straight apostrophes, as the lobby's other strings.
+
+| English | Italiano |
+|---|---|
+| Reborn AI (TA Reborn's own computer player, a name) | Reborn AI (kept) |
+| the mod a computer player (here) comes with | la mod da cui proviene un giocatore computer (di questa lobby) |
+| NO {name} / OTHER VERSION OF {name} (under a person's name in the lobby) / {name}: no {mod} | SENZA {name} / ALTRA VERSIONE DI {name} (as ALTRA VERSIONE DELLA MAPPA) / {name}: senza {mod} |
+| seat another computer player (the host) | scegliere un altro giocatore computer |
+| COMES WITH TA REBORN / Comes with TA Reborn (tag; a mods folder's label) / This mod comes with TA Reborn | PARTE DI TA REBORN / Parte di TA Reborn / Questa mod fa parte di TA Reborn |
+| is updated with it (the game) / turn it off instead (of removing it) | viene aggiornata insieme al gioco / disattivala anziché rimuoverla |

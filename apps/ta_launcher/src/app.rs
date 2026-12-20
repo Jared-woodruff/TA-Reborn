@@ -619,7 +619,15 @@ impl LauncherApp {
             first.language = languages.iter().find(|(c, _)| *c == code).map(|(_, name)| name.clone());
         }
         // (Scanned in the menus' language: a mod's problems are told in it.)
-        let mods = ModList::scan(mod_folders(&config, &store), &config.mods.enabled);
+        let mut mods = ModList::scan(mod_folders(&config, &store), &config.mods.enabled);
+        // The mods that come with TA Reborn, on once for these settings (turned off since, they
+        // stay off: `ta_config::Mods::adopt`; saved as any change of the settings is). Not in a
+        // capture or a film: they show the settings as they are.
+        let bundled = mods.bundled_ids();
+        if args.screenshot.is_none() && args.film.is_none() && config.mods.adopt(&bundled) {
+            log::info!("the mods that come with TA Reborn turned on: {bundled:?}");
+            mods.refresh(&config.mods.enabled);
+        }
         let game_folder_mods = detection.install().map(|i| ta_vfs::mods::game_folder_mods(&i.root)).unwrap_or_default();
         let mut mod_validation = crate::validation::ModValidation::new(store.dir().join("cache/mod-validation"));
         mod_validation.sync(detection.install().map(|i| i.root.clone()), mods.mods.iter().map(|m| m.info.clone()).collect(), false);
@@ -2139,8 +2147,8 @@ impl LauncherApp {
             // the mod is installed (its on or off kept, the other conversions left alone), and
             // never behind the game folder's copy, which would hide it.
             Some(Source::Catalogue(entry, from)) => {
-                if self.mods.in_game_folder(entry.id) {
-                    self.notify(ta_ui::i18n::t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it."), AMBER);
+                if let Some(why) = self.mods.not_updated_here(entry.id) {
+                    self.notify(why, AMBER);
                     return;
                 }
                 self.install_catalogue(entry, from);
@@ -2148,15 +2156,17 @@ impl LauncherApp {
             // Another release of a catalogue mod (a newer one, by its name): asked about first, as an
             // update of the mod where it is installed.
             Some(source @ Source::Release(..)) => {
-                if self.mods.in_game_folder(source.id()) {
-                    self.notify(ta_ui::i18n::t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it."), AMBER);
+                if let Some(why) = self.mods.not_updated_here(source.id()) {
+                    self.notify(why, AMBER);
                     return;
                 }
                 self.ask_to_replace(source);
             }
             // (Behind the game folder's copy of its id it would change nothing: replaced there.)
             Some(source) if self.mods.in_game_folder(source.id()) => {
-                self.notify(ta_ui::i18n::t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it."), AMBER);
+                if let Some(why) = self.mods.not_updated_here(source.id()) {
+                    self.notify(why, AMBER);
+                }
                 return;
             }
             // (Over an installed mod of its id: asked first.)
@@ -3406,7 +3416,13 @@ fn sweep_working_folders(cache: &Path, mods_dir: &Path, extra: Option<&Path>, ag
 }
 
 pub(crate) fn mod_folders(config: &Config, store: &ConfigStore) -> Vec<ModFolder> {
-    modlist::mod_folders(launch::app_dir().as_deref(), &store.dir(), config.mods.extra_dir.as_deref())
+    let mut folders = modlist::mod_folders(launch::app_dir().as_deref(), &store.dir(), config.mods.extra_dir.as_deref());
+    // (The launcher's tests see their own mods alone, not those that come with the game in the
+    // source tree above them.)
+    if cfg!(test) {
+        folders.retain(|f| f.label != modlist::BUNDLED_FOLDER_LABEL);
+    }
+    folders
 }
 
 /// The game this launcher last started, when it crashed while no launcher watched (the launcher

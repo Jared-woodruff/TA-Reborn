@@ -326,16 +326,17 @@ pub fn publish_in(saved: &Saved, assets: &mut crate::setup::Assets, settings: &m
         let mut order = mounted;
         order.push(saved.id.clone());
         let (fresh, in_play) = remount(&assets.vfs, &order, settings, folders)?;
-        assets.compatibility = ta_data::Compatibility::load(&fresh);
+        // (Saved games and replays made from now on name the map's mod too.)
+        let mods = crate::record_mods::InPlay::new(in_play);
+        assets.compatibility = ta_data::Compatibility::load_leaving_out(&fresh, &mods.seated_only());
         assets.data_hash = assets.compatibility.global();
         assets.vfs = Arc::new(fresh);
-        // (Saved games and replays made from now on name the map's mod too.)
-        assets.mods = crate::record_mods::InPlay::new(in_play);
+        assets.mods = mods;
         assets.mods.translate();
     } else {
         // Loose files were replaced in place: the VFS still reads them, but records and
         // subsequent network games must no longer advertise the old terrain's hash.
-        assets.compatibility = ta_data::Compatibility::load(&assets.vfs);
+        assets.compatibility = ta_data::Compatibility::load_leaving_out(&assets.vfs, &assets.mods.seated_only());
         assets.data_hash = assets.compatibility.global();
     }
     assets.maps = crate::setup::MapEntry::catalogue(&assets.vfs);

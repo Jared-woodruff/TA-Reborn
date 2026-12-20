@@ -848,3 +848,15 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | 本体 |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | 已停用 · {n} |
 | No files in common with the other mods on | 与其他已启用的模组没有共同文件 |
+
+Reborn AI and the mods that come with TA Reborn (2026-12: `setup.rs`, `game.rs`, `mod_ai.rs`, `lobby/*.rs`, `modlist.rs`, `pages/mods.rs`).
+
+| English | 简体中文 |
+|---|---|
+| Reborn AI (TA Reborn's own computer player's name, beside the mods' "TA42 AI") | Reborn AI (kept in Latin letters: Reborn AI（{level}，{persona}）; in sentences TA Reborn 自带的电脑玩家 stays) |
+| comes with TA Reborn (a mod shipped with the game) / COMES WITH TA REBORN (tag) / Comes with TA Reborn (its folder's label) | 此模组为 TA Reborn 自带 / TA REBORN 自带 / TA Reborn 自带 |
+| updated with it / turn it off instead (it cannot be removed) | 随其一同更新 / 请改为将其停用 |
+| the mod a computer player here comes with (a clause) / the mods these computer players come with (a noun) | 这里有电脑玩家来自该模组 (as 来自模组 {name} 的电脑玩家) / 这些电脑玩家所属的模组 |
+| seat another computer player (the host) | 换用其他电脑玩家 |
+| NO {name} / OTHER VERSION OF {name} (under a guest's name) | 没有 {name} / {name} 版本不同 (as 没有地图 / 地图版本不同) |
+| Your copy (of a mod) | 你的副本 |
