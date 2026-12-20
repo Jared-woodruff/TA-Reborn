@@ -50,21 +50,23 @@ const DIGEST: [u8; 16] = [4; 16];
 
 /// The guest comes back on a new connection with its credential and tells the mods of computer
 /// players it has (as its lobby does on the welcome, when `mods` is some); what the host answers,
-/// the host's session polled meanwhile.
+/// the host's session polled meanwhile. (Let straight back in, as where no mod is checked, the
+/// battle so far comes with the welcome.)
 fn come_back(session: &mut Session, address: std::net::SocketAddr, token: Option<ta_net::ReconnectToken>, mods: Option<Vec<(String, [u8; 16])>>) -> (Client, bool) {
     let mut back = Client::connect_with_token(address, "Guest", 7, token, None).unwrap();
+    let mut resumed = false;
+    let resume = |back: &mut Client| back.poll().iter().any(|m| matches!(m, Msg::Resume { player: 1, .. }));
     until(|| {
         session.poll();
-        back.poll();
+        resumed |= resume(&mut back);
         back.peer.is_some() || back.rejected.is_some()
     });
     if let Some(mods) = mods {
         back.send(&Msg::ComputerPlayers(mods));
     }
-    let mut resumed = false;
     until(|| {
         session.poll();
-        resumed |= back.poll().iter().any(|m| matches!(m, Msg::Resume { player: 1, .. }));
+        resumed |= resume(&mut back);
         resumed || back.rejected.is_some()
     });
     (back, resumed)
