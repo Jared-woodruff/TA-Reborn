@@ -4878,6 +4878,9 @@ mod tests {
         render_all_pages(&ctx, &mut app);
 
         // An unreadable settings file is reported on the Settings page and in the status bar.
+        // (The launcher above let go first: a save of its settings under way on its worker
+        // would write over the broken file.)
+        drop(app);
         std::fs::write(dir.join("config.toml"), "vsync = = maybe").unwrap();
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
         assert!(app.store.load_error.is_some());

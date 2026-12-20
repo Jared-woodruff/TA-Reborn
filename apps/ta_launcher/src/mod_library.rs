@@ -274,11 +274,13 @@ pub struct Changes {
     pub overrides: Vec<(String, usize)>,
     /// The mods after it that replace files of its own, with how many.
     pub loses_to: Vec<(String, usize)>,
-    /// The mods before it whose files it replaces, by id, with how many: where the load order
-    /// decides between it and another mod, for it.
+    /// The mods before it holding files it has, by id, with how many: those it goes over. Each is
+    /// counted whether or not its copy is the one loaded under it: of three mods on holding one
+    /// file, the last goes over the first's copy as well as the middle one's. The load order's
+    /// rows.
     pub over: Vec<(String, usize)>,
-    /// The mods after it that replace files of its own, by id, with how many: the order decides
-    /// for them.
+    /// The mods after it holding files it has, by id, with how many: those going over it, each
+    /// counted as [`Changes::over`] counts them.
     pub under: Vec<(String, usize)>,
     /// The original game's archives it takes the place of, as the install names them: with it
     /// on, they are not read at all (`ta_vfs::mods::replaced_archives`).
@@ -352,28 +354,32 @@ pub fn changes(request: &ChangesRequest) -> Result<Changes, String> {
         names.extend(earlier.iter().map(|info| (format!("mod:{}", info.manifest.id), info.manifest.name.clone())));
     }
     let before = mounted.vfs;
-    for id in request.order.iter().skip(place + 1) {
-        let Some(info) = request.mods.iter().find(|info| info.manifest.id == *id) else { continue };
-        if mount(&mut after, info).is_ok() { names.insert(format!("mod:{id}"), info.manifest.name.clone()); }
+    let later: Vec<&ModInfo> = request.order.iter().skip(place + 1)
+        .filter_map(|id| request.mods.iter().find(|info| info.manifest.id == *id)).collect();
+    for info in &later {
+        if mount(&mut after, info).is_ok() { names.insert(format!("mod:{}", info.manifest.id), info.manifest.name.clone()); }
     }
     let mut overrides: BTreeMap<String, usize> = BTreeMap::new();
     let mut loses_to: BTreeMap<String, usize> = BTreeMap::new();
-    let mut over: BTreeMap<String, usize> = BTreeMap::new();
-    let mut under: BTreeMap<String, usize> = BTreeMap::new();
     for file in &files {
-        if let Some(origin) = before.origin(file) && let Some(name) = names.get(&origin.layer) {
-            *overrides.entry(name.clone()).or_default() += 1;
-            if let Some(id) = origin.layer.strip_prefix("mod:") {
-                *over.entry(id.to_string()).or_default() += 1;
-            }
-        }
-        if let Some(origin) = after.origin(file) && let Some(name) = names.get(&origin.layer) {
-            *loses_to.entry(name.clone()).or_default() += 1;
-            if let Some(id) = origin.layer.strip_prefix("mod:") {
-                *under.entry(id.to_string()).or_default() += 1;
+        for (stack, counts) in [(&before, &mut overrides), (&after, &mut loses_to)] {
+            if let Some(name) = stack.origin(file).and_then(|origin| names.get(&origin.layer)) {
+                *counts.entry(name.clone()).or_default() += 1;
             }
         }
     }
+    // Each mod on that holds files of its own, before it and after it, each mounted alone: the
+    // stacks above see only the copy loaded, and with three mods on holding one file, the first
+    // and the last share it all the same.
+    let sharing = |mods: &[&ModInfo]| -> BTreeMap<String, usize> {
+        mods.iter().filter_map(|info| {
+            let mut alone = Vfs::new();
+            mount(&mut alone, info).ok()?;
+            let shared = files.iter().filter(|file| alone.exists(file)).count();
+            (shared > 0).then(|| (info.manifest.id.clone(), shared))
+        }).collect()
+    };
+    let (over, under) = (sharing(&earlier), sharing(&later));
     let ranked = |counts: BTreeMap<String, usize>| {
         let mut counts: Vec<_> = counts.into_iter().collect();
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -727,6 +733,14 @@ mod tests {
         assert_eq!(changes_of_first.loses_to, [("Mod second".to_string(), 1)]);
         assert_eq!(changes_of_first.under, [("second".to_string(), 1)]);
         assert_eq!(changes_of_first.docs.len(), 1, "its read-me is found");
+        // (Three mods on holding one file: the first and the last share it too, the middle
+        // one's copy between theirs.)
+        let changes_of_first = changes(&request(&["first", "second", "third"], "first")).unwrap();
+        assert_eq!(changes_of_first.loses_to, [("Mod third".to_string(), 1)], "the copy loaded");
+        assert_eq!(changes_of_first.under, [("second".to_string(), 1), ("third".to_string(), 1)]);
+        let changes_of_third = changes(&request(&["first", "second", "third"], "third")).unwrap();
+        assert_eq!(changes_of_third.overrides, [("Mod second".to_string(), 1)]);
+        assert_eq!(changes_of_third.over, [("first".to_string(), 1), ("second".to_string(), 1)]);
         let off = changes(&request(&["first"], "third")).unwrap();
         assert_eq!(off.overrides, [("Mod first".to_string(), 1)], "a mod that is off counts as loaded last");
         assert!(off.loses_to.is_empty());
