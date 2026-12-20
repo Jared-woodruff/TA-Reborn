@@ -7,7 +7,7 @@ use ta_ui::scroll::{self, Behind};
 use ta_ui::sound::{self, UiSound};
 use ta_ui::widgets::{self as w, ActionButton};
 
-use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
+use crate::setup::{Assets, Controller, GameSetup, REBORN_AI, SlotSetup};
 use crate::theme::*;
 
 mod record_prompt;
@@ -88,13 +88,14 @@ impl SlotKind {
         [SlotKind::Closed, SlotKind::Human, SlotKind::AiEasy, SlotKind::AiNormal, SlotKind::AiHard, SlotKind::ModAi].into_iter().find(|k| k.key() == key)
     }
 
-    /// Who plays the seat, as its drop-down names them (a computer's difficulty is chosen under
-    /// it; a mod's computer player goes by its own name, [`Slot::label`]).
+    /// Who plays the seat, as its drop-down names them: TA Reborn's own computer player is
+    /// "Reborn AI" (its difficulty is chosen under it); a mod's goes by its own name, [`Slot::label`].
     fn label(self) -> &'static str {
         match self {
             SlotKind::Closed => t("Closed"),
             SlotKind::Human => t("You"),
-            SlotKind::AiEasy | SlotKind::AiNormal | SlotKind::AiHard | SlotKind::ModAi => t("Computer"),
+            SlotKind::AiEasy | SlotKind::AiNormal | SlotKind::AiHard => t(REBORN_AI),
+            SlotKind::ModAi => t("Computer"),
         }
     }
 

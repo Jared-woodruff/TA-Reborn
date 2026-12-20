@@ -845,3 +845,17 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | 本編 |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | オフ · {n} |
 | No files in common with the other mods on | 有効なほかのMODと共通するファイルはありません |
+
+Reborn AI and the mods that come with the game (2026-12: `setup.rs`, `game.rs`, `lobby/page.rs`, `lobby/chat.rs`,
+`lobby.rs`, `modlist.rs`, `pages/mods.rs`). A mod's name in these sentences sits in 「」 after MOD (as MOD「{name}」);
+in the short labels it stands bare ({name}なし).
+
+| English | Japanese |
+|---|---|
+| Reborn AI (TA Reborn's own computer player's name, beside a mod's "TA42 AI") | Reborn AI (never translated; Reborn AI（{level}）, Reborn AI（{level}・{persona}）, as AI（{level}・{persona}） was) |
+| the mod a computer player here comes with / the mod one of this battle's computer players comes with | このロビーのコンピューターに必要なMOD「{name}」 / この戦闘のコンピューターに必要なMOD「{name}」 |
+| NO {name} / OTHER VERSION OF {name} (under a person's seat, as マップなし / マップのバージョン違い) | {name}なし / {name}のバージョン違い |
+| (the host) seats another computer player | 別のコンピューターを選ぶ |
+| your copy is not the host's version | あなたのものとホストのものでバージョンが異なります |
+| comes with TA Reborn (a mod bundled with the game) / COMES WITH TA REBORN (tag), Comes with TA Reborn (folder label) | TA Rebornに同梱されています / TA Reborn同梱 |
+| (a mod) is updated with it (with TA Reborn) | TA Rebornのアップデートで更新されます |

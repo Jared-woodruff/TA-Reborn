@@ -946,3 +946,19 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | 기본 |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | 꺼짐 · {n} |
 | No files in common with the other mods on | 켜진 다른 모드와 공통된 파일이 없습니다 |
+
+## Reborn AI, mods that come with the game, the mods a lobby's computer players need (`setup.rs`, `game.rs`, `lobby/*.rs`, `modlist.rs`, `pages/mods.rs`)
+
+"Reborn AI" is a proper name (TA Reborn's own computer player, beside mods' "TA42 AI"): never
+translated (Reborn AI ({level}), Reborn AI가). "Comes with" is 포함되다 both ways: the mod a
+computer player comes with is 컴퓨터 플레이어가 포함된 {mod} 모드; a mod that comes with TA Reborn
+is TA Reborn에 기본으로 포함된 모드. Seating a computer player (the host) is 배치 (as 상대 자리에
+… 배치한). The lobby's badges follow 맵 없음 / 다른 맵 버전.
+
+| English | 한국어 |
+|---|---|
+| the mod a computer player here comes with / one of this battle's | 이 로비의 컴퓨터 플레이어가 포함된 {name} 모드 / 이 전투의 컴퓨터 플레이어 중 하나가 포함된 |
+| NO {name} / OTHER VERSION OF {name} (badges); {name}: no {mod} / another version of {mod} | {name} 없음 / 다른 {name} 버전; {name}: {mod} 없음 / 다른 {mod} 버전 |
+| seat another computer player (the host) | 다른 컴퓨터 플레이어를 배치하다 |
+| COMES WITH TA REBORN (tag) / Comes with TA Reborn (folder label) | TA REBORN 기본 포함 / TA Reborn 기본 포함 |
+| turn it off instead (of removing it) | 제거하는 대신 끄세요 |

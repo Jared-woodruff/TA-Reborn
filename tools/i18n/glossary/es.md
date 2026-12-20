@@ -969,3 +969,18 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | BASE |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | DESACTIVADOS · {n} |
 | No files in common with the other mods on | Ningún archivo en común con los otros mods activados |
+
+## Reborn AI y los mods incluidos en TA Reborn (`setup.rs`, `game.rs`, `mod_ai.rs`, `lobby.rs`, `lobby/page.rs`, `lobby/chat.rs`, `modlist.rs`, `pages/mods.rs`)
+
+«Reborn AI» es un nombre propio (el jugador IA de TA Reborn, junto a los de los mods, como «TA42 AI»):
+sin traducir y sin artículo. Un mod que viene con el juego está «incluido en TA Reborn» (masculino,
+como el mod; el rótulo de su carpeta, igual).
+
+| English | Español |
+|---|---|
+| Reborn AI / Reborn AI ({level}) | Reborn AI / Reborn AI ({level}); "Reborn AI sigue jugando en su lugar" |
+| choose how hard it plays and how (difficulty and persona) | elige su dificultad y su estilo de juego |
+| comes with TA Reborn / COMES WITH TA REBORN (tag; folder label Comes with TA Reborn) | incluido en TA Reborn / INCLUIDO EN TA REBORN; "Este mod está incluido en TA Reborn y se actualiza con él" |
+| the mod a computer player here comes with / the mods these computer players come with | el mod de un jugador IA de esta sala / los mods de estos jugadores IA |
+| NO {name} / OTHER VERSION OF {name} (a mod, under a person in the lobby) | SIN {name} / OTRA VERSIÓN DE {name} (como SIN EL MAPA / OTRA VERSIÓN DEL MAPA) |
+| seat another computer player (the host) | elegir otro jugador IA |

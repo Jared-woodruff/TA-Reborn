@@ -692,10 +692,10 @@ impl Menu {
                     if ui.selectable_label(slot.kind == SlotKind::Human, t("You")).clicked() && slot.kind != SlotKind::Human {
                         slot.kind = SlotKind::Human;
                     }
-                    // (A computer of any difficulty is "Computer": choosing it again keeps its
-                    // difficulty.)
+                    // (TA Reborn's own computer player of any difficulty is "Reborn AI": choosing
+                    // it again keeps its difficulty. The mods' after it, by their own names.)
                     let computer = slot.kind.difficulty().is_some();
-                    if ui.selectable_label(computer, t("Computer")).on_hover_text(t("TA Reborn's own computer player")).clicked() && !computer {
+                    if ui.selectable_label(computer, t(crate::setup::REBORN_AI)).on_hover_text(t(crate::setup::REBORN_AI_HINT)).clicked() && !computer {
                         slot.kind = SlotKind::AiNormal;
                     }
                     for offered in offered {
@@ -805,7 +805,7 @@ struct SeatWidths {
 impl SeatWidths {
     fn new(ui: &Ui, sides: &[crate::setup::SideChoice], offered: &[crate::mod_ai::Offered]) -> SeatWidths {
         SeatWidths {
-            kind: w::combo_width(ui, [t("You").to_string(), t("Computer").to_string()].into_iter().chain(offered.iter().map(|o| o.name())), 112.0).min(220.0),
+            kind: w::combo_width(ui, [t("You").to_string(), t(crate::setup::REBORN_AI).to_string()].into_iter().chain(offered.iter().map(|o| o.name())), 112.0).min(220.0),
             side: w::combo_width(ui, sides.iter().map(|s| s.label.clone()), 84.0),
             team: w::combo_width(ui, (1..=10u8).map(|n| tf("Team {n}", &[("n", &n)])), 86.0),
             persona: persona_width(ui),

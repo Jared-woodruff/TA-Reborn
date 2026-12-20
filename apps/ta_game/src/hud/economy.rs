@@ -271,9 +271,11 @@ mod tests {
         let mut width = |state: StoreState, income: f32, wanted: f32| {
             let store = Store { amount: 0.0, capacity: 1000.0, income, wanted, state };
             let mut rect = Rect::NOTHING;
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // (The frame's textures go nowhere: dropped as such, or egui takes it for a mistake.)
+            ctx.run_ui(egui::RawInput::default(), |ui| {
                 rect = readout(ui, "ENERGY", &store, pal().accent, None, Tier::Wide, 0.0, &mut widths);
-            });
+            })
+            .drop_without_applying_deltas();
             rect.width()
         };
         let steady = width(StoreState::Steady, 12.5, 0.0);

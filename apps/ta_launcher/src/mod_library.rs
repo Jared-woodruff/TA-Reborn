@@ -867,6 +867,7 @@ description = "Naval maps"
             folder: 0,
             gives_battle_nothing: false,
             computer_players_only: false,
+            counts_only_where_seated: false,
             modules_found: Vec::new(),
         };
         assert!(installed_matches(&entry, "builder naval"));

@@ -1009,7 +1009,7 @@ impl Game {
         // their orders.)
         let modules = computers::ModuleSwitch::from_env();
         let switch_voice = modules.as_ref().and_then(computers::ModuleSwitch::voice);
-        let ai_files = crate::mod_ai::ai_files(&assets.vfs);
+        let ai_files = crate::mod_ai::ai_files(assets, setup);
         let mut ai_unstarted = Vec::new();
         let mut computer_voices = std::collections::BTreeMap::new();
         let ais = setup
@@ -3760,9 +3760,10 @@ impl Game {
         }
     }
 
-    /// A player as the interface names them: "You", their multiplayer name, "AI (Hard)"
-    /// (a computer player of a persona other than Balanced: "AI (Hard, Rush)", as chosen: one
-    /// drawn at random stays "Random"; with a bonus, after its difficulty: "AI (Hard +50%)") or
+    /// A player as the interface names them: "You", their multiplayer name, "Reborn AI (Hard)"
+    /// (a computer player of a persona other than Balanced: "Reborn AI (Hard, Rush)", as chosen:
+    /// one drawn at random stays "Random"; with a bonus, after its difficulty: "Reborn AI (Hard
+    /// +50%)"; a mod's by its own name: "TA42 AI") or
     /// "Player 3".
     pub fn player_label(&self, i: u8) -> String {
         match self.setup.players.get(i as usize) {
@@ -3771,14 +3772,14 @@ impl Game {
             Some(crate::setup::SlotSetup { controller: crate::setup::Controller::Ai(d, persona, _), .. }) => {
                 let level = crate::setup::level_words(*d, self.setup.bonus_of(i as usize));
                 if *persona == ta_ai::Persona::Balanced {
-                    ta_ui::i18n::tf("AI ({level})", &[("level", &level)])
+                    ta_ui::i18n::tf("Reborn AI ({level})", &[("level", &level)])
                 } else {
-                    ta_ui::i18n::tf("AI ({level}, {persona})", &[("level", &level), ("persona", &ta_ui::i18n::t(crate::setup::persona_name(*persona)))])
+                    ta_ui::i18n::tf("Reborn AI ({level}, {persona})", &[("level", &level), ("persona", &ta_ui::i18n::t(crate::setup::persona_name(*persona)))])
                 }
             }
-            // (A mod's computer player: its name, with its bonus: "AI (TA42 +50%)".)
+            // (A mod's computer player: its name, with its bonus: "TA42 AI", "TA42 AI +50%".)
             Some(crate::setup::SlotSetup { controller: crate::setup::Controller::ModAi(m), .. }) => {
-                ta_ui::i18n::tf("AI ({level})", &[("level", &crate::mod_ai::level_words(m, self.setup.bonus_of(i as usize)))])
+                crate::mod_ai::level_words(m, self.setup.bonus_of(i as usize))
             }
             _ => ta_ui::i18n::tf("Player {n}", &[("n", &(i + 1))]),
         }

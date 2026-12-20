@@ -2966,7 +2966,7 @@ impl State {
                 setup.local_player = None;
                 let title = format!("{} (AI battle)", setup.map);
                 let hash = state.assets.record_data_hash(&setup);
-                let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, hash, state.assets.mods.record(), setup, Vec::new(), minutes * 30 * 60, title);
+                let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, hash, state.assets.mods.record_for(&setup), setup, Vec::new(), minutes * 30 * 60, title);
                 state.pending = Some(Transition::Play(record));
                 state.highlights_capture = open == "highlights";
                 state.cast_capture = open == "cast";
@@ -3171,7 +3171,7 @@ impl State {
                             self.game.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
                             return Ok(());
                         };
-                        Arc::new(crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, record_title(g, &self.assets)).with_profile(g))
+                        Arc::new(crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, record_title(g, &self.assets)).with_profile(g))
                     }
                 };
                 if let Some(net) = self.game.net.as_mut() {
@@ -5796,7 +5796,7 @@ impl State {
         let Some(ticks) = g.record.snapshot() else { return false };
         // (Its title the battle's alone: the file, `autosave`, says it is the autosave.)
         let title = record_title(g, &self.assets);
-        let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
+        let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
         match record.write_as("autosave") {
             Ok(_) => true,
             Err(e) => {
@@ -6351,7 +6351,7 @@ impl State {
         if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && self.script.is_empty() {
             if self.autosave.due(g.sim.tick, now) && let Some(ticks) = g.record.snapshot() {
                 let title = record_title(g, &self.assets);
-                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
+                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
                 match record.write_as("autosave") {
                     Ok(_) => {
                         self.autosave.saved(self.game.sim.tick);
@@ -6371,7 +6371,7 @@ impl State {
             let g = &self.game;
             if g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && let Some(ticks) = g.record.snapshot() {
                 let title = ta_ui::i18n::tf("Quick save · {game}", &[("game", &record_title(g, &self.assets))]);
-                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
+                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
                 match record.write_as("quicksave") {
                     Ok(_) => {
                         self.game.saved_at = Some(self.game.sim.tick);
@@ -8013,7 +8013,7 @@ fn save_battle(game: &mut Game, assets: &Assets) -> bool {
         return false;
     };
     let title = record_title(game, assets);
-    let record = crate::replay::Record::new(crate::replay::RecordKind::Save, assets.data_hash, assets.mods.record(), game.setup.clone(), ticks, game.sim.tick, title).with_profile(game).with_duties(game);
+    let record = crate::replay::Record::new(crate::replay::RecordKind::Save, assets.data_hash, assets.mods.record_for(&game.setup), game.setup.clone(), ticks, game.sim.tick, title).with_profile(game).with_duties(game);
     match record.write() {
         Ok(_) => {
             game.saved_at = Some(game.sim.tick);
@@ -9544,7 +9544,7 @@ impl State {
         }
         let Some(ticks) = g.record.snapshot() else { return };
         let title = record_title(g, &self.assets);
-        let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g);
+        let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g);
         self.game.replay_kept = true;
         match record.write() {
             Ok(p) => log::info!("replay saved to {}", p.display()),
@@ -9564,7 +9564,7 @@ impl State {
             return None;
         }
         let ticks = g.record.snapshot()?;
-        let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record(), g.setup.clone(), ticks, g.sim.tick, record_title(g, &self.assets)).with_profile(g);
+        let record = crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, record_title(g, &self.assets)).with_profile(g);
         record.write().inspect_err(|e| log::warn!("could not keep the crashed battle's replay: {e}")).ok()
     }
 }

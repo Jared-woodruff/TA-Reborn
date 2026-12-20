@@ -26,6 +26,30 @@ fn map_words(status: MapStatus) -> Option<(&'static str, Color32)> {
     }
 }
 
+/// What is said under a person's name of their copy of the mod a seated computer player comes
+/// with (`name`, the first they lack or have another version of), in its colour (none: they have
+/// them all).
+fn computer_mod_words(status: MapStatus, name: &str) -> Option<(String, Color32)> {
+    let name = td(name).to_uppercase();
+    match status {
+        MapStatus::Ready => None,
+        MapStatus::Checking => Some((t("CHECKING THE COMPUTER PLAYERS…").to_string(), STEEL)),
+        MapStatus::Missing => Some((tf("NO {name}", &[("name", &name)]), RED)),
+        MapStatus::Other => Some((tf("OTHER VERSION OF {name}", &[("name", &name)]), RED)),
+    }
+}
+
+/// The same, told in full (a pointer over it, a list of names).
+fn computer_mod_tip(person: &str, status: MapStatus, name: &str) -> String {
+    let name = td(name);
+    match status {
+        MapStatus::Ready => tf("{person} has the mods the computer players come with", &[("person", &person)]),
+        MapStatus::Checking => tf("{person} has not yet told the host which computer players they have", &[("person", &person)]),
+        MapStatus::Missing => tf("{person} does not have {name}, the mod a computer player here comes with", &[("person", &person), ("name", &name)]),
+        MapStatus::Other => tf("{person} has another version of {name}, the mod a computer player here comes with", &[("person", &person), ("name", &name)]),
+    }
+}
+
 /// What is said under a computer player's name: its difficulty, with its bonus where it has
 /// one, and its persona ("HARD · RUSH", "HARD +50% · RUSH").
 fn computer_words(difficulty: u8, persona: u8, bonus: ta_sim::AiBonus) -> String {
@@ -390,6 +414,14 @@ impl NetLobby {
             SlotKind::Human { peer, .. } => self.state.map_status_of(*peer),
             _ => MapStatus::Ready,
         }).collect();
+        // (And the mods the seated computer players come with.)
+        let computer_mods: Vec<(MapStatus, String)> = self.state.slots.iter().map(|s| match &s.kind {
+            SlotKind::Human { peer, .. } => {
+                let (status, name) = self.state.computer_mods_of(*peer);
+                (status, name.to_string())
+            }
+            _ => (MapStatus::Ready, String::new()),
+        }).collect();
         for i in 0..self.state.slots.len() {
             let pings = &self.pings;
             let slot = &mut self.state.slots[i];
@@ -440,17 +472,19 @@ impl NetLobby {
                         let label = match &slot.kind {
                             SlotKind::Open => t("Open seat").to_string(),
                             SlotKind::Closed => t("Closed").to_string(),
-                            SlotKind::Ai { .. } => t("Computer").to_string(),
+                            SlotKind::Ai { .. } => t(crate::setup::REBORN_AI).to_string(),
                             SlotKind::ModAi { name, .. } => td(name).to_string(),
                             SlotKind::Human { .. } => String::new(),
                         };
-                        // (Who sits there: a computer's difficulty and persona are chosen on a
-                        // line of their own under the seat; the mods' computer players after TA
+                        // (Who sits there: Reborn AI's difficulty and persona are chosen on a line
+                        // of their own under the seat; the mods' computer players after TA
                         // Reborn's own, their options under them.)
                         egui::ComboBox::from_id_salt(("mp_kind", i)).selected_text(label).width(NAME).show_ui(ui, |ui| {
-                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0, bonus: seat_bonus(&slot.kind) }, n("Computer"))] {
+                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0, bonus: seat_bonus(&slot.kind) }, crate::setup::REBORN_AI)] {
                                 let chosen = std::mem::discriminant(&slot.kind) == std::mem::discriminant(&kind);
-                                if ui.selectable_label(chosen, t(text)).clicked() && !chosen {
+                                let option = ui.selectable_label(chosen, t(text));
+                                let option = if matches!(kind, SlotKind::Ai { .. }) { option.on_hover_text(t(crate::setup::REBORN_AI_HINT)) } else { option };
+                                if option.clicked() && !chosen {
                                     requests.push(Request::Kind(i, kind));
                                 }
                             }
@@ -466,7 +500,7 @@ impl NetLobby {
                             // ("LOBBY HOST": the noun; "HOST" is the connect page's button.)
                             SlotKind::Human { peer, name } => (name.clone(), if *peer == 0 { t("LOBBY HOST").to_string() } else if outside { t("WATCHES: NO ROOM").to_string() } else { String::new() }),
                             // (A computer: its difficulty, bonus and persona under it.)
-                            SlotKind::Ai { difficulty, persona, bonus } => (t("Computer").to_string(), computer_words(*difficulty, *persona, *bonus)),
+                            SlotKind::Ai { difficulty, persona, bonus } => (t(crate::setup::REBORN_AI).to_string(), computer_words(*difficulty, *persona, *bonus)),
                             // (A mod's: its name, its options' choices and bonus under it.)
                             SlotKind::ModAi { mod_id, id, name, options, bonus } => {
                                 let own = offered.iter().find(|o| o.mod_id == *mod_id && o.player.id == *id).map(|o| &o.player);
@@ -475,20 +509,23 @@ impl NetLobby {
                             SlotKind::Open => (t("Open seat").to_string(), t("WAITING FOR A PLAYER").to_string()),
                             SlotKind::Closed => (t("Closed").to_string(), String::new()),
                         };
-                        // A person without the battle's map (or with another version of it): said
-                        // under their name, in red, before anything else.
-                        let map = map_words(maps[i]);
-                        let (sub, sub_colour) = match map {
-                            Some((words, colour)) => (t(words).to_string(), colour),
-                            None => (sub, STEEL_DIM),
+                        // A person without the battle's map (or with another version of it), or
+                        // without the mod a seated computer player comes with: said under their
+                        // name, in red, before anything else (the map first).
+                        let (status, mod_name) = &computer_mods[i];
+                        let alert = map_words(maps[i]).map(|(words, colour)| (t(words).to_string(), colour, map_tip(&name, maps[i])))
+                            .or_else(|| computer_mod_words(*status, mod_name).map(|(words, colour)| (words, colour, computer_mod_tip(&name, *status, mod_name))));
+                        let (sub, sub_colour, tip) = match alert {
+                            Some((words, colour, tip)) => (words, colour, Some(tip)),
+                            None => (sub, STEEL_DIM, None),
                         };
                         ui.add_space(if sub.is_empty() { 8.0 } else { 2.0 });
                         let colour = if own { AMBER } else if filled { TEXT_BRIGHT } else { STEEL };
                         ui.add(egui::Label::new(RichText::new(&name).font(strong(14.0)).color(colour)).truncate());
                         if !sub.is_empty() {
                             let line = ui.add(egui::Label::new(RichText::new(sub).font(strong(9.5)).color(sub_colour).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).truncate());
-                            if map.is_some() {
-                                line.on_hover_text(map_tip(&name, maps[i]));
+                            if let Some(tip) = tip {
+                                line.on_hover_text(tip);
                             }
                         }
                     }
@@ -667,9 +704,13 @@ impl NetLobby {
                     }
                     job.append(name, 0.0, egui::TextFormat::simple(body(13.0), if *peer == me { AMBER } else { TEXT_BRIGHT }));
                     let status = self.state.map_status_of(*peer);
+                    let (computers, mod_name) = self.state.computer_mods_of(*peer);
                     if let Some((words, colour)) = map_words(status) {
                         job.append(&format!(" · {}", t(words)), 0.0, egui::TextFormat::simple(strong(10.5), colour));
                         tips.push(map_tip(name, status));
+                    } else if let Some((words, colour)) = computer_mod_words(computers, mod_name) {
+                        job.append(&format!(" · {words}"), 0.0, egui::TextFormat::simple(strong(10.5), colour));
+                        tips.push(computer_mod_tip(name, computers, mod_name));
                     }
                 }
                 let line = ui.add(egui::Label::new(job).wrap());
@@ -720,19 +761,30 @@ impl NetLobby {
                 MapStatus::Ready | MapStatus::Checking => None,
             }).unzip();
             let has_map = self.state.everyone_has_the_map();
-            let ok = playing.len() >= 2 && teams.len() >= 2 && ready == humans.len() && map_available && has_map;
+            // And the mods the seated computer players come with (every computer runs them all).
+            let (without_mods, lacking_mods): (Vec<u8>, Vec<String>) = guests(&self.state).into_iter().filter_map(|(peer, name)| match self.state.computer_mods_of(peer) {
+                (MapStatus::Missing, m) => Some((peer, tf("{name}: no {mod}", &[("name", &name), ("mod", &td(m))]))),
+                (MapStatus::Other, m) => Some((peer, tf("{name}: another version of {mod}", &[("name", &name), ("mod", &td(m))]))),
+                (MapStatus::Ready | MapStatus::Checking, _) => None,
+            }).unzip();
+            let has_mods = self.state.everyone_has_the_computer_players();
+            let ok = playing.len() >= 2 && teams.len() >= 2 && ready == humans.len() && map_available && has_map && has_mods;
             let why = if !map_available {
                 Some((t("Activate a map in the launcher before starting a new battle.").to_string(), STEEL))
             } else if playing.len() < 2 {
                 Some((t("Needs two players: open a seat for a friend, or add a computer.").to_string(), STEEL))
             } else if !lacking.is_empty() {
                 Some((tf("Not everyone has this map ({names}): choose another, wait while they get it, or remove them.", &[("names", &lacking.join(", "))]), RED))
+            } else if !lacking_mods.is_empty() {
+                Some((tf("Not everyone has the mods these computer players come with ({names}): seat other computer players, wait while they turn the mods on, or remove them.", &[("names", &lacking_mods.join(", "))]), RED))
             } else if teams.len() < 2 {
                 Some((t("Everyone is on one team: nobody to fight.").to_string(), STEEL))
             } else if ready < humans.len() {
                 Some((t("Waiting for everyone to be ready.").to_string(), STEEL))
             } else if !has_map {
                 Some((t("Checking that everyone has this map…").to_string(), STEEL))
+            } else if !has_mods {
+                Some((t("Checking that everyone has these computer players…").to_string(), STEEL))
             } else {
                 None
             };
@@ -747,12 +799,28 @@ impl NetLobby {
                     requests.extend(without.iter().map(|&peer| Request::Remove(peer)));
                 }
                 ui.add_space(4.0);
+            } else if !without_mods.is_empty() && playing.len() >= 2 && map_available {
+                if ui.add(ActionButton::secondary("REMOVE THEM")).on_hover_text(t("Those without the host's copies of the mods these computer players come with are taken out of the lobby")).clicked() {
+                    requests.extend(without_mods.iter().map(|&peer| Request::Remove(peer)));
+                }
+                ui.add_space(4.0);
             }
             if panel::hero_button(ui, "START BATTLE", vec2(width, 56.0), ok).on_hover_text(t("Everyone gets five seconds' warning")).clicked() {
                 requests.push(Request::Countdown(true));
             }
         } else {
             let me = self.me;
+            // Without the mod a seated computer player comes with, a guest is told so, and what it
+            // takes: their own copy of it (the host's version), or other computer players.
+            let missing = match self.state.computer_mods_of(me) {
+                (MapStatus::Missing, m) => Some(tf("You do not have {name}, the mod a computer player here comes with: the battle cannot start until you turn it on in the launcher, or the host seats another computer player.", &[("name", &td(m))])),
+                (MapStatus::Other, m) => Some(tf("Your copy of {name}, the mod a computer player here comes with, is not the host's version: the battle cannot start until you have the host's, or the host seats another computer player.", &[("name", &td(m))])),
+                (MapStatus::Ready | MapStatus::Checking, _) => None,
+            };
+            if let Some(why) = missing {
+                ui.add(egui::Label::new(RichText::new(why).color(RED)).wrap());
+                ui.add_space(4.0);
+            }
             let slot = self.state.slots.iter_mut().find(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer == me));
             match slot {
                 Some(slot) => {

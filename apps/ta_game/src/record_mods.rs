@@ -25,6 +25,10 @@ pub struct InPlay {
     /// Which of them give a battle nothing (`ta_vfs::mods::gives_battle_nothing`), known before
     /// their digests are worked out ([`InPlay::gives_nothing`]).
     nothing: Arc<Vec<bool>>,
+    /// Which of them count only in a battle that seats one of their computer players
+    /// (`ta_vfs::mods::counts_only_where_seated`): left out of the game's data, named by a record
+    /// only when its battle seats one ([`InPlay::record_for`], [`InPlay::seated_digest`]).
+    seated_only: Arc<Vec<bool>>,
     digests: Arc<OnceLock<Vec<([u8; 16], [u8; 16])>>>,
     worker: Arc<Mutex<Option<std::thread::JoinHandle<Vec<([u8; 16], [u8; 16])>>>>>,
     /// Their mutator presets, read from the game's files the first time asked for.
@@ -40,6 +44,7 @@ impl InPlay {
     pub fn new(mods: Vec<ModInfo>) -> InPlay {
         // (By their files' names, nothing read: a moment.)
         let nothing = Arc::new(mods.iter().map(ta_vfs::mods::gives_battle_nothing).collect());
+        let seated_only = Arc::new(mods.iter().map(ta_vfs::mods::counts_only_where_seated).collect());
         let mods = Arc::new(mods);
         let list = mods.clone();
         let worker = if mods.is_empty() {
@@ -47,7 +52,7 @@ impl InPlay {
         } else {
             std::thread::Builder::new().name("mod digests".into()).spawn(move || digests(&list)).ok()
         };
-        InPlay { mods, nothing, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default(), computers: Default::default(), computers_digest: Default::default() }
+        InPlay { mods, nothing, seated_only, digests: Default::default(), worker: Arc::new(Mutex::new(worker)), presets: Default::default(), computers: Default::default(), computers_digest: Default::default() }
     }
 
     /// The mods mounted, in load order (their manifests and folders).
@@ -75,13 +80,71 @@ impl InPlay {
         ta_ui::i18n::set_data_sources(folders);
     }
 
-    /// What a record made now keeps of them (waiting for their digests if they are not done).
-    pub fn record(&self) -> Vec<RecordMod> {
-        let digests = self.digests.get_or_init(|| {
+    /// Their digests, in load order (waiting for them if they are not done).
+    fn digests_now(&self) -> &[([u8; 16], [u8; 16])] {
+        self.digests.get_or_init(|| {
             let worker = self.worker.lock().ok().and_then(|mut w| w.take());
             worker.and_then(|w| w.join().ok()).unwrap_or_else(|| digests(&self.mods))
-        });
-        self.mods.iter().zip(digests).map(|(m, (digest, _))| as_record(m, *digest)).collect()
+        })
+    }
+
+    /// What a record made now keeps of them all (waiting for their digests if they are not done).
+    pub fn record(&self) -> Vec<RecordMod> {
+        self.mods.iter().zip(self.digests_now()).map(|(m, (digest, _))| as_record(m, *digest)).collect()
+    }
+
+    /// What a record of the battle `setup` keeps of them: every mod but those that count only where
+    /// a battle seats one of their computer players and that this one does not.
+    pub fn record_for(&self, setup: &crate::setup::GameSetup) -> Vec<RecordMod> {
+        let seated = setup.seated_mods();
+        self.record().into_iter().zip(self.seated_only.iter()).filter(|(m, only)| !**only || seated.contains(&m.id.as_str())).map(|(m, _)| m).collect()
+    }
+
+    /// The mods that are the game's data wherever they are on: all but those that count only where
+    /// a battle seats one of their computer players (what a lobby refusing another's data names).
+    pub fn counted(&self) -> Vec<RecordMod> {
+        self.record().into_iter().zip(self.seated_only.iter()).filter(|(_, only)| !**only).map(|(m, _)| m).collect()
+    }
+
+    /// The ids of the mods that count only where a battle seats one of their computer players
+    /// (`ta_vfs::mods::counts_only_where_seated`): the game's data leaves them out.
+    pub fn seated_only(&self) -> std::collections::BTreeSet<String> {
+        self.mods.iter().zip(self.seated_only.iter()).filter(|(_, only)| **only).map(|(m, _)| m.manifest.id.clone()).collect()
+    }
+
+    /// Whether the mod `id` in play counts only where a battle seats one of its computer players.
+    pub fn counts_only_where_seated(&self, id: &str) -> bool {
+        self.mods.iter().zip(self.seated_only.iter()).any(|(m, only)| *only && m.manifest.id == id)
+    }
+
+    /// `battle`, a record's data hash of the battle `setup` (its rules, map and mission), with the
+    /// mods it seats computer players of that count only where seated: each by its digest, or as
+    /// not in play (a record seating one opened without it is not this battle). As it is for a
+    /// battle that seats none, or only computer players of mods that count wherever they are on
+    /// (the game's data has those).
+    pub fn seated_digest(&self, battle: u64, setup: &crate::setup::GameSetup) -> u64 {
+        use sha2::{Digest, Sha256};
+        let seated: Vec<(&str, Option<usize>)> = setup.seated_mods().into_iter().filter_map(|id| match self.mods.iter().position(|m| m.manifest.id == id) {
+            Some(i) if self.seated_only[i] => Some((id, Some(i))),
+            Some(_) => None,
+            None => Some((id, None)),
+        }).collect();
+        if seated.is_empty() {
+            return battle;
+        }
+        let digests = self.digests_now();
+        let mut hash = Sha256::new();
+        hash.update(b"TA Reborn battle and its computer players' mods v1\0");
+        hash.update(battle.to_le_bytes());
+        for (id, index) in seated {
+            hash.update((id.len() as u64).to_le_bytes());
+            hash.update(id.as_bytes());
+            match index.and_then(|i| digests.get(i)) {
+                Some((digest, _)) => { hash.update([1]); hash.update(digest); }
+                None => hash.update([0]),
+            }
+        }
+        u64::from_le_bytes(hash.finalize()[..8].try_into().expect("eight bytes"))
     }
 
     /// What multiplayer peers compare, the game's data without its maps (`network`, `ta_data`'s
@@ -93,7 +156,8 @@ impl InPlay {
     pub fn network_hash(&self, network: u64, vfs: &ta_vfs::Vfs) -> u64 {
         use sha2::{Digest, Sha256};
         let computers = self.computers_digest.get_or_init(|| {
-            let bringing: Vec<&ModInfo> = self.mods.iter().filter(|m| !m.manifest.computer_players.is_empty()).collect();
+            // (Those of mods that count only where seated: a lobby checks them seat by seat.)
+            let bringing: Vec<&ModInfo> = self.mods.iter().zip(self.seated_only.iter()).filter(|(m, only)| !**only && !m.manifest.computer_players.is_empty()).map(|(m, _)| m).collect();
             if bringing.is_empty() {
                 return None;
             }
@@ -204,7 +268,7 @@ impl Verdict {
         Verdict {
             data: recorded == assets.expected_record_hash(version, setup),
             simulation: ta_config::records::simulation_compatible(version, metadata),
-            mods: mods.map(|mods| ta_config::records::mods::check_against(mods, &assets.mods.known(), installed, &assets.mods.earlier()).knowing_what_gives_nothing(|id| assets.mods.gives_nothing(id))),
+            mods: mods.map(|mods| ta_config::records::mods::check_against(mods, &assets.mods.known(), installed, &assets.mods.earlier()).knowing_what_gives_nothing(|id| assets.mods.gives_nothing(id)).knowing_what_counts_only_where_seated(|id| assets.mods.counts_only_where_seated(id))),
         }
     }
 

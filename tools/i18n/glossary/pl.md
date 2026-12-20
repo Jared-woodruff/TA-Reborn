@@ -949,3 +949,20 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | BAZA |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | WYŁ. · {n} |
 | No files in common with the other mods on | Brak wspólnych plików z innymi włączonymi modami |
+
+## Reborn AI and the mods that come with TA Reborn (`setup.rs`, `game.rs`, `mod_ai.rs`, `lobby/*.rs`, launcher `modlist.rs`, `pages/mods.rs`)
+
+"Reborn AI" is a proper name, never translated nor declined: it replaces SI in the players' names
+(„Reborn AI ({level})”) and stands as the subject in the present in sentences („Zamiast niego dalej
+gra Reborn AI”). A lobby's lines on a person without a computer player's mod follow the map's
+(„{name}: brak tej mapy”).
+
+| English | Polski |
+|---|---|
+| Reborn AI (TA Reborn's own computer player, beside a mod's „TA42 AI”) | Reborn AI |
+| the mod a computer player (here / of this battle) comes with | mod, z którego pochodzi gracz komputerowy (w tym lobby / tej bitwy) (as „Gracz komputerowy z moda {name}”) |
+| {name} does not have / has another version of {mod} (chat, tips, the host's list) | „{name}: brak moda {mod}” / „{name}: inna wersja moda {mod}” |
+| NO {name} / OTHER VERSION OF {name} (a seat's red line; {name} a mod's) | BRAK {name} / INNA WERSJA {name} (as BRAK MAPY, INNA WERSJA MAPY) |
+| the host seats another computer player | gospodarz wybierze innego gracza komputerowego (as „gospodarz nie wybierze innej mapy”) |
+| comes with TA Reborn (a mod; the folder label beside Folder programu) / COMES WITH TA REBORN (tag) | dołączony do TA Reborn (m.: agrees with mod and folder) / DOŁĄCZONY DO TA REBORN |
+| updated with it (with TA Reborn) | „aktualizuje się razem z grą” |

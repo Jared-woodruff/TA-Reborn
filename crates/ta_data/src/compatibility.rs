@@ -56,6 +56,37 @@ mod tests {
         assert_eq!(battle, original.for_match("battle", Some("mission.ota")));
     }
 
+    /// A mod that counts only where a battle seats one of its computer players, left out, leaves
+    /// every digest as it is without the mod: what peers and records compare, and the layers that
+    /// give the game data.
+    #[test]
+    fn a_layer_left_out_changes_no_digest() {
+        let root = std::env::temp_dir().join(format!("ta_match_left_out_{}", std::process::id()));
+        for (path, text) in [("base/units/armcom.fbi", "unit"), ("base/ai/default.txt", "profile"), ("base/maps/battle.tnt", "map"), ("bots/ai/bot.wasm", "module"), ("bots/ai/bots/tables.toml", "tables")] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let mut without = Vfs::new();
+        without.mount_mod_dir(&root.join("base"), "base").unwrap();
+        let mut with = Vfs::new();
+        with.mount_mod_dir(&root.join("base"), "base").unwrap();
+        with.mount_mod_dir(&root.join("bots"), "bots").unwrap();
+        let (alone, counted) = (Compatibility::load(&without), Compatibility::load(&with));
+        assert_ne!(alone.network(), counted.network(), "counted, the mod is data");
+        let left_out = Compatibility::load_leaving_out(&with, &BTreeSet::from(["bots".to_string()]));
+        assert_eq!((left_out.global(), left_out.network(), left_out.for_match("battle", None)), (alone.global(), alone.network(), alone.for_match("battle", None)));
+        assert!(!left_out.gives_data("bots") && counted.gives_data("bots"));
+        // (One that hid another layer's file: that file is there again, as without it.)
+        std::fs::write(root.join("bots/ai/default.txt"), "its own profile").unwrap();
+        let mut hiding = Vfs::new();
+        hiding.mount_mod_dir(&root.join("base"), "base").unwrap();
+        hiding.mount_mod_dir(&root.join("bots"), "bots").unwrap();
+        let left_out = Compatibility::load_leaving_out(&hiding, &BTreeSet::from(["bots".to_string()]));
+        assert_eq!((left_out.global(), left_out.network()), (alone.global(), alone.network()));
+        assert!(left_out.gives_data("base") && !left_out.gives_data("bots"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The sound tables keep no players apart: TA's own changed, what peers compare stays (what
     /// records compare changes, as it always did); a sound add-on is in nothing, and a mod of it
     /// alone gives the game no data.
@@ -271,16 +302,25 @@ impl Compatibility {
     /// a mod's archive) is digested as such, the same way on every computer with the same files,
     /// and left out of the game as its loaders leave it out: it never stops the game starting.
     pub fn load(vfs: &Vfs) -> Self {
+        Self::load_leaving_out(vfs, &BTreeSet::new())
+    }
+
+    /// [`Compatibility::load`], but the files of the layers `left_out` (mods' ids): the mods that
+    /// count only where a battle seats one of their computer players
+    /// (`ta_vfs::mods::counts_only_where_seated`), which a battle's record and a lobby account for
+    /// seat by seat. With none of them seated, the game's data is what it would be without them.
+    pub fn load_leaving_out(vfs: &Vfs, left_out: &BTreeSet<String>) -> Self {
         const FOLDERS: &[&str] = &["ai", "camps", "download", "features", "gamedata", "guis", "maps", "objects3d", "scripts", "units", "weapons"];
-        let paths: Vec<_> = vfs.list("", None, true).into_iter()
+        // (Of a file they hid, the latest other layer's: as the game would be without them.)
+        let paths: Vec<_> = vfs.list_without("", true, left_out).into_iter()
             .filter(|path| path.split_once('/').is_some_and(|(folder, _)| FOLDERS.contains(&folder)))
             // (The sound add-ons, TA Reborn's, play on the speakers alone: no input of anything.)
             .filter(|path| !sound_add_on(path)).collect();
         let read = |path: &String| -> (u64, [u8; 32]) {
-            match vfs.read(path) {
+            match vfs.read_without(path, left_out) {
                 Ok(bytes) => (bytes.len() as u64, Sha256::digest(&bytes).into()),
                 Err(e) => {
-                    let from = vfs.origin(path).map_or(String::new(), |o| format!(" ({})", o.layer));
+                    let from = vfs.origin_without(path, left_out).map_or(String::new(), |o| format!(" ({})", o.layer));
                     log::warn!("{e}{from}: left out of the game data");
                     UNREADABLE
                 }
@@ -314,7 +354,7 @@ impl Compatibility {
             if !sound_table {
                 feed(&mut network, &path, len, &digest);
             }
-            if let Some(origin) = vfs.origin(&path)
+            if let Some(origin) = vfs.origin_without(&path, left_out)
                 && !sound_table
                 && !data_layers.contains(&origin.layer)
             {

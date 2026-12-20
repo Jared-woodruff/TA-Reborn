@@ -989,3 +989,23 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | BASE |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | DÉSACTIVÉS · {n} |
 | No files in common with the other mods on | Aucun fichier en commun avec les autres mods activés |
+
+## Reborn AI et les mods inclus dans le jeu (`setup.rs`, `game.rs`, `mod_ai.rs`, `lobby/`, `modlist.rs`, `pages/mods.rs`)
+
+TA Reborn's own computer player is named Reborn AI: kept in English everywhere, with no article ("Reborn AI
+prend le relais", "Reborn AI (Difficile)"). The mod a computer player comes with is the mod it is issu de; the
+lobby's "here" is du salon. A mod's name after version or copie goes behind "du mod" (autre version du mod
+{name}, votre copie du mod {name}), never "de {name}": names may begin with a vowel. Straight apostrophes and
+no-break spaces, as the lobby's and the launcher's other strings.
+
+| English | Français |
+|---|---|
+| Reborn AI (the name) | Reborn AI |
+| the mod a computer player here comes with / the mods these computer players come with | le mod dont est issu un joueur ordinateur du salon / les mods dont sont issus ces joueurs ordinateur |
+| Computer players from mods | Les joueurs ordinateur issus de mods |
+| CHECKING THE COMPUTER PLAYERS… (under a person's name in the lobby: 136 px) | VÉRIFICATION DES IA… |
+| NO {name} / OTHER VERSION OF {name} (a mod, under a person's name) | SANS {name} / AUTRE VERSION : {name} (the state first: the line is cut at the column's end) |
+| {name}: no {mod} / {name}: another version of {mod} (the host's list) | {name} : sans le mod {mod} / {name} : autre version du mod {mod} |
+| seat other computer players | choisissez d'autres joueurs ordinateur |
+| COMES WITH TA REBORN (tag, also after "{kind} ·") / Comes with TA Reborn (a mod's folder) | INCLUS DANS TA REBORN / Inclus dans TA Reborn (inclus: masculine singular and plural alike, after JOUEURS ORDINATEUR · as after MOD ·) |
+| This mod comes with TA Reborn and is updated with it / if you would rather not have it | Ce mod est inclus dans TA Reborn et mis à jour avec lui / si vous préférez vous en passer |

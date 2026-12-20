@@ -166,19 +166,22 @@ fn why(failure: &Failure) -> &'static str {
 }
 
 /// What the players are told when the mod's computer player playing `player` (as the battle
-/// names them: "AI (TA42)") stops, or cannot start.
+/// names them: "TA42 AI") stops, or cannot start.
 pub fn stopped_words(player: &str, failure: &Failure) -> String {
-    tf("{player} stopped: {why}. TA Reborn's own computer player plays on in its place.", &[("player", &player), ("why", &why(failure))])
+    tf("{player} stopped: {why}. Reborn AI plays on in its place.", &[("player", &player), ("why", &why(failure))])
 }
 
-/// The files under `ai/` a battle's computer players made as mods may read: the game's files as
-/// they are mounted (the install, TA Reborn's own, the mods in play), listed now with their sizes,
-/// each read when a module first asks for it and kept for the battle. Every computer of a
-/// multiplayer battle has the same: its check of the game's files covers them.
-pub fn ai_files(vfs: &Arc<ta_vfs::Vfs>) -> Arc<AiFiles> {
-    let read = vfs.clone();
-    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
-    AiFiles::new(listed, move |path| read.read_opt(path))
+/// The files under `ai/` the battle `setup`'s computer players made as mods may read: the game's
+/// files as they are mounted (the install, TA Reborn's own, the mods in play), but those of the
+/// mods that count only where seated that it does not seat, theirs beneath the others'
+/// (`ta_vfs::mods::BattleAiFiles`), listed now with their sizes and read as its first module
+/// starts, kept for the battle. Every computer of a multiplayer battle has the same: its check of
+/// the game's files covers them, and the lobby's of the mods it seats.
+pub fn ai_files(assets: &Assets, setup: &crate::setup::GameSetup) -> Arc<AiFiles> {
+    let seated = setup.seated_mods().into_iter().map(String::from).collect();
+    let battle = ta_vfs::mods::BattleAiFiles::new(&assets.vfs, &assets.mods.seated_only(), &seated);
+    let read = assets.vfs.clone();
+    AiFiles::new(battle.listed.clone(), move |path| battle.read(&read, path))
 }
 
 /// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its

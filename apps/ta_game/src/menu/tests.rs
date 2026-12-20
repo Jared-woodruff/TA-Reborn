@@ -362,7 +362,7 @@ fn a_smaller_match_up_takes_seats_away_as_the_page_shows_them() {
     assert_ne!(menu.slots[0].team, menu.slots[1].team, "one against one");
 }
 
-/// A computer's seat says who plays it ("Computer") and, on a line under it, its difficulty, the
+/// A computer's seat says who plays it ("Reborn AI", TA Reborn's own) and, on a line under it, its difficulty, the
 /// three side by side, and its persona, its bonus on the next: a click on HARD makes it Hard and
 /// keeps its persona, +50% chosen in its bonus's drop-down gives it that bonus, and the battle set
 /// up carries them all.
@@ -395,6 +395,7 @@ fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
     assert_eq!(named(&tree, "HARD").len(), 1, "one computer seat, one row of difficulties");
     assert!(!named(&tree, "Turtle").is_empty(), "its persona shown beside them");
     assert!(named(&tree, "Computer — Normal").is_empty(), "who plays a seat and how well are no longer one choice");
+    assert!(!named(&tree, "Reborn AI").is_empty(), "TA Reborn's own computer player goes by its name");
     assert_eq!(named(&tree, "No bonus").len(), 1, "one computer seat, one choice of bonus");
     let click = |node| egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: node, data: None };
     frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "HARD")[0]))]);

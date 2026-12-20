@@ -69,6 +69,19 @@
   Commander ordered to D-gun from the battle's view fires and loads as in TA.
 
 ### Changed
+- TA Reborn's own computer player is now called Reborn AI. The skirmish page and the multiplayer
+  lobby offer it for each computer's seat, then the computer players of the mods turned on, by
+  their own names, and a battle names its players so: "Reborn AI (Hard)", or a mod's by its name.
+- A mod that brings computer players and nothing else counts only in a battle that seats one of
+  them. Having it on or off no longer keeps anyone out of other multiplayer lobbies, and saved
+  games and replays name it only when their battle seated one. A lobby that seats one shows, on
+  each person's seat, who lacks the mod or has another version of it, and waits for them; a player
+  coming back to the battle is checked as well. A mod that brings anything more counts in every
+  battle, as before.
+- Mods can come with the game: the launcher marks them COMES WITH TA REBORN, turns each on once
+  for every commander profile, and neither updates nor removes them (turn one off instead).
+- `ta-tools ai build` keeps no path of the computer it ran on in the module it builds: a panic's
+  place names the crate's own files, and a module comes out the same wherever it is built.
 - The skirmish page, laid out anew to set a battle up at a glance.
   - **Starts:** the battlefield is a large picture of the map with every player's start marked in
     their colour. Click a start to begin there, or drag any player's start onto another to move

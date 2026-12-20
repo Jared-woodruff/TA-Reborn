@@ -1328,6 +1328,34 @@ pub struct Mods {
     /// its mods in order, as `enabled`'s.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<ModSet>,
+    /// The mods that come with TA Reborn (`ta_vfs::mods::bundled_dir`) these settings have turned
+    /// on once already ([`Mods::adopt`]), ids as `enabled`'s: one the player turned off since stays
+    /// off.
+    #[serde(deserialize_with = "mod_ids", skip_serializing_if = "Vec::is_empty")]
+    pub offered: Vec<String>,
+}
+
+impl Mods {
+    /// Turns on, at the end of the load order, each of the mods that come with TA Reborn
+    /// (`bundled`, their ids, those found) these settings have not turned on before, and notes
+    /// them so ([`Mods::offered`]): a mod that comes with the game is on until the player turns it
+    /// off, and stays off then, through every later version. Whether anything changed (the
+    /// settings are to be saved then).
+    pub fn adopt(&mut self, bundled: &[String]) -> bool {
+        let mut changed = false;
+        for id in bundled {
+            let id = id.to_lowercase();
+            if self.offered.contains(&id) {
+                continue;
+            }
+            self.offered.push(id.clone());
+            if !self.enabled.contains(&id) {
+                self.enabled.push(id);
+            }
+            changed = true;
+        }
+        changed
+    }
 }
 
 /// A load order saved by name ([`Mods::sets`]).
@@ -2386,6 +2414,30 @@ mod tests {
     fn enabled_mod_ids_read_in_lower_case_once() {
         let config: Config = toml::from_str("[mods]\nenabled = [\"MyMod\", \"other\", \"mymod\"]\n").unwrap();
         assert_eq!(config.mods.enabled, ["mymod", "other"]);
+    }
+
+    /// A mod that comes with TA Reborn is turned on once, at the end of the load order, for new
+    /// settings and old alike; turned off since, it stays off; and the settings keep what they
+    /// turned on (an older file has none).
+    #[test]
+    fn mods_that_come_with_the_game_are_turned_on_once() {
+        let mut old: Config = toml::from_str("[mods]\nenabled = [\"escalation\"]\n").unwrap();
+        assert!(old.mods.offered.is_empty());
+        assert!(old.mods.adopt(&["TA42".into()]));
+        assert_eq!(old.mods.enabled, ["escalation", "ta42"]);
+        assert!(!old.mods.adopt(&["ta42".into()]), "once only");
+        old.mods.enabled.retain(|id| id != "ta42");
+        assert!(!old.mods.adopt(&["ta42".into()]) && old.mods.enabled == ["escalation"], "turned off, it stays off");
+        let mut fresh = Config::default();
+        assert!(fresh.mods.adopt(&["ta42".into(), "other".into()]));
+        assert_eq!((fresh.mods.enabled.as_slice(), fresh.mods.offered.as_slice()), (["ta42".to_string(), "other".to_string()].as_slice(), ["ta42".to_string(), "other".to_string()].as_slice()));
+        let mut on = Config::default();
+        on.mods.enabled = vec!["ta42".into()];
+        assert!(on.mods.adopt(&["ta42".into()]) && on.mods.enabled == ["ta42"], "on already: noted, not twice");
+        let written = toml::to_string(&old).unwrap();
+        let read: Config = toml::from_str(&written).unwrap();
+        assert_eq!(read.mods.offered, ["ta42"]);
+        assert!(!toml::to_string(&Config::default()).unwrap().contains("offered"), "none: not written");
     }
 
     /// Mods hidden from the library are kept as the enabled ones are (lower case, once), are
