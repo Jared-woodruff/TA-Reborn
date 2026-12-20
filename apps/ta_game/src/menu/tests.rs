@@ -320,6 +320,48 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
     assert_eq!(menu.scenario_selected, 1, "the scenario that can't be played is chosen, its page shows why");
 }
 
+/// 1 V 1 clicked with four seats on a map with four starts takes the two computers it leaves out
+/// away, and the page goes on with the two seats left (it showed the four it had counted before
+/// the click, and crashed on the first of those gone).
+#[test]
+fn a_smaller_match_up_takes_seats_away_as_the_page_shows_them() {
+    let mut assets = assets();
+    for map in assets.maps.iter_mut().chain(assets.selectable_maps.iter_mut()) {
+        map.start_positions = 4;
+    }
+    let mut menu = Menu::new(&assets);
+    menu.page = Page::Skirmish;
+    menu.slots = vec![seat(SlotKind::Human, 0), seat(SlotKind::AiNormal, 1), seat(SlotKind::AiNormal, 2), seat(SlotKind::AiNormal, 3)];
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    ctx.enable_accesskit();
+    let mut time = 0.0;
+    let mut frame = |menu: &mut Menu, events: Vec<egui::Event>| {
+        time += 1.0 / 30.0;
+        let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            menu.skirmish(ui, &assets);
+        });
+        let update = out.platform_output.accesskit_update.take();
+        out.drop_without_applying_deltas();
+        update
+    };
+    let mut tree = None;
+    for _ in 0..45 {
+        tree = frame(&mut menu, Vec::new()).or(tree);
+    }
+    let tree = tree.expect("the page's accessibility tree");
+    let one = tree.nodes.iter().filter(|(_, node)| node.label() == Some("1 V 1")).map(|(id, _)| *id).collect::<Vec<_>>();
+    assert_eq!(one.len(), 1, "the match-ups offered for four starts");
+    let click = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: one[0], data: None };
+    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click)]);
+    for _ in 0..3 {
+        frame(&mut menu, Vec::new());
+    }
+    assert_eq!(menu.slots.iter().map(|s| s.kind).collect::<Vec<_>>(), [SlotKind::Human, SlotKind::AiNormal], "the player and the first computer kept");
+    assert_ne!(menu.slots[0].team, menu.slots[1].team, "one against one");
+}
+
 /// A computer's seat says who plays it ("Computer") and, on a line under it, its difficulty, the
 /// three side by side, and its persona, its bonus on the next: a click on HARD makes it Hard and
 /// keeps its persona, +50% chosen in its bonus's drop-down gives it that bonus, and the battle set

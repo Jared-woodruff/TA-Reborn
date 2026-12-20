@@ -509,6 +509,8 @@ impl Menu {
         let shown = self.slots.len().min(room.max(2));
         panel::section(ui, &tf("PLAYERS · {n} OF {room}", &[("n", &shown), ("room", &room)]));
         self.match_ups(ui, room);
+        // (A match-up clicked has taken seats away or added some.)
+        let shown = self.slots.len().min(room.max(2));
         ui.add_space(8.0);
         // The seats, down to what goes under them (measured last frame), scrolling past that.
         let under = ui.ctx().data(|d| d.get_temp::<f32>(kept("under_seats"))).unwrap_or(110.0);
