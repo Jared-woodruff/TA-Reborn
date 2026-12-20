@@ -895,3 +895,11 @@ Skirmish page (2026-12): the starts are dealt by the game unless the player choo
 | DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | ТИПОВІ |
 | STANDARD (the rules tag: nothing changed) | СТАНДАРТНІ |
 | {n} more set up, for a larger map | Ще {n} — для більшої карти |
+
+Mods page (2026-12): the load order is headed by the base game; the mods that are off wait under it.
+
+| English | Ukrainian |
+|---|---|
+| BASE (the plate at the head of the load order, standing for the base game) | ОСНОВА |
+| OFF · {n} (the heading of the installed mods that are off, under the load order) | ВИМК. · {n} |
+| No files in common with the other mods on | Немає спільних файлів з іншими ввімкненими модами |

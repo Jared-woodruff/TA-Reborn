@@ -1,10 +1,12 @@
 //! The Mods page's load order: the mods that are on, in the order the game loads them (where two
-//! change the same file, the later one wins), to drag into place or move with the keys or the
-//! buttons; under them the order the game will use, or what is wrong with it and its quick fixes.
+//! change the same file, the later one wins), over the game itself, to drag into place or move
+//! with the keys or the buttons; each saying which of the others it shares files with, and who
+//! wins them (with the pointer on it, those mods' rows are joined to it); under them the order
+//! the game will use, or what is wrong with it and its quick fixes.
 //! Over them, the mod sets: load orders saved by name, one chosen to make it the order on (the
 //! Play page's banner has the chooser too).
 
-use egui::{Align, Align2, Id, Layout, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
 
@@ -15,7 +17,28 @@ use crate::theme::*;
 use crate::widgets::{self, Glyph, Mark};
 
 /// A row's height.
-const ROW: f32 = 56.0;
+const ROW: f32 = 68.0;
+/// The game's row's height, over the mods.
+const BASE_ROW: f32 = 46.0;
+/// A row's picture: the mod's banner, 2:1, past the grip and the number.
+const THUMB: egui::Vec2 = vec2(84.0, 42.0);
+const THUMB_AT: f32 = 64.0;
+/// Where a row's words start, past its picture.
+const WORDS_AT: f32 = THUMB_AT + 84.0 + 12.0;
+/// A mod's picture in the tray of those off, under the order (in the middle of where a mod's in
+/// the order is).
+const OFF_THUMB: egui::Vec2 = vec2(64.0, 32.0);
+
+/// Which of the other mods on a mod shares files with, as far as it is known.
+enum Shared {
+    /// Being worked out.
+    Working,
+    /// It could not be worked out (the mod could not be read).
+    Unknown,
+    /// The mods before it whose files it replaces, and those after it replacing its own, by id,
+    /// with how many.
+    Known { over: Vec<(String, usize)>, under: Vec<(String, usize)> },
+}
 
 impl LauncherApp {
     pub(super) fn load_order_view(&mut self, ui: &mut Ui) {
@@ -37,6 +60,15 @@ impl LauncherApp {
         if enabled.is_empty() {
             super::wrapped(ui, t("No mods are on: the game runs as it is. Turn mods on in the library."), STEEL);
             if widgets::text_link(ui, "TO THE LIBRARY").clicked() { self.mods_tab = ModsTab::Library; }
+            // (Or here: those installed, each with its switch.)
+            let mut actions = Vec::new();
+            let area = egui::ScrollArea::vertical().id_salt("mod_load_order").auto_shrink([false, true]);
+            ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                self.off_rows(ui, &enabled, &mut actions);
+            });
+            for action in actions { self.push(action); }
+            self.mod_menu(ui, ui.available_width() >= super::mods::SPLIT, true);
             return;
         }
         // (The order the game will use, or what is wrong, takes the foot of the page.)
@@ -48,13 +80,24 @@ impl LauncherApp {
         let mut actions = Vec::new();
         ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            base_row(ui);
             let mut rows = Vec::new();
+            // (The row the pointer is on, and the mods it shares files with: their rows joined to
+            // it once all are drawn.)
+            let mut pointed = None;
             for (index, id) in enabled.iter().enumerate() {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                 rows.push(rect);
-                if let Some(action) = self.load_order_row(ui, rect, index, id, enabled.len(), &mut moves) { actions.push(action); }
+                // (What it shares, asked for the rows in view: worked out one mod at a time.)
+                let shared = if ui.is_rect_visible(rect) { self.shared_files(id) } else { Shared::Working };
+                if let Some(action) = self.load_order_row(ui, rect, index, id, enabled.len(), &shared, &mut moves) { actions.push(action); }
+                if self.mod_library.dragging.is_none() && ui.rect_contains_pointer(rect) && let Shared::Known { over, under } = shared {
+                    pointed = Some((index, over, under));
+                }
             }
+            if let Some((index, over, under)) = pointed { join_shared(ui, &rows, &enabled, index, &over, &under); }
             self.drag_rows(ui, &rows, &mut moves);
+            self.off_rows(ui, &enabled, &mut actions);
         });
         if let Some((from, to)) = moves {
             modlist::move_to(&mut self.config.mods.enabled, from, to);
@@ -199,8 +242,22 @@ impl LauncherApp {
         }
     }
 
-    /// One mod of the order: where it is, what it is, its check, and its moves.
-    fn load_order_row(&mut self, ui: &mut Ui, rect: Rect, index: usize, id: &str, count: usize, moves: &mut Option<(usize, usize)>) -> Option<Action> {
+    /// Which of the other mods on the mod `id` shares files with, asked for if it is not known.
+    fn shared_files(&mut self, id: &str) -> Shared {
+        if self.mods.get(id).is_none() { return Shared::Unknown; }
+        let request = self.changes_request(id);
+        let key = request.key();
+        match self.mod_library.changes.get(move || request, &key) {
+            None => Shared::Working,
+            Some(Err(_)) => Shared::Unknown,
+            Some(Ok(changes)) => Shared::Known { over: changes.over.clone(), under: changes.under.clone() },
+        }
+    }
+
+    /// One mod of the order: where it is, its picture, what it is and which of the others it
+    /// shares files with, its check, and its moves.
+    #[allow(clippy::too_many_arguments)]
+    fn load_order_row(&mut self, ui: &mut Ui, rect: Rect, index: usize, id: &str, count: usize, shared: &Shared, moves: &mut Option<(usize, usize)>) -> Option<Action> {
         let row = ui.interact(rect, Id::new(("load_order_row", id)), Sense::click_and_drag());
         let entry = self.mods.get(id).cloned();
         let name = entry.as_ref().map_or(id.to_string(), |entry| crate::supcom::mod_name(&entry.info.manifest).to_string());
@@ -244,10 +301,11 @@ impl LauncherApp {
                 }
             }
             painter.text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, format!("{:02}", index + 1), display(22.0), AMBER_DIM);
+            self.mod_thumbnail(ui, Rect::from_min_size(pos2(rect.left() + THUMB_AT, rect.center().y - THUMB.y * 0.5), THUMB), id);
             widgets::focus_ring(ui, &row, rect.shrink(3.0));
         }
         // The controls at the right, the words in what is left.
-        let controls = Rect::from_min_max(pos2(rect.left() + 64.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom()));
+        let controls = Rect::from_min_max(pos2(rect.left() + WORDS_AT, rect.top()), pos2(rect.right() - 8.0, rect.bottom()));
         let mut used = 0.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(controls).layout(Layout::right_to_left(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -287,31 +345,167 @@ impl LauncherApp {
             }
             used = controls.width() - ui.available_width();
         });
-        let words = Rect::from_min_max(pos2(rect.left() + 64.0, rect.top()), pos2((rect.right() - 8.0 - used - 10.0).max(rect.left() + 100.0), rect.bottom()));
+        let words = Rect::from_min_max(pos2(rect.left() + WORDS_AT, rect.top()), pos2((rect.right() - 8.0 - used - 10.0).max(rect.left() + WORDS_AT + 60.0), rect.bottom()));
         if ui.is_rect_visible(words) {
             let detail = match &entry {
-                Some(entry) => {
-                    let mut parts = vec![super::mods::folder_label(self.mods.folder_label(entry)).to_string()];
-                    if !entry.info.manifest.version.is_empty() { parts.push(entry.info.manifest.version.clone()); }
-                    // (A mod of computer players alone: what it is, where the order says little of
-                    // it, as it changes nothing another mod does.)
-                    if entry.computer_players_only {
-                        parts.insert(0, ta_ui::i18n::upper(t(crate::mod_library::computer_players_word(entry.info.manifest.computer_players.len()))));
-                    }
-                    parts.join(" · ")
-                }
+                Some(entry) => self.order_detail(entry),
                 None => t("Enabled in your settings, but not installed in any mod folder.").to_string(),
             };
             let line = |text: &str, font: egui::FontId, colour| egui::WidgetText::from(RichText::new(text).font(font).color(colour))
                 .into_galley(ui, Some(egui::TextWrapMode::Truncate), words.width().max(1.0), egui::TextStyle::Body);
             let title = line(&name, strong(15.0), TEXT_BRIGHT);
             let under = line(&detail, body(12.0), STEEL);
-            let top = words.center().y - (title.size().y + under.size().y + 1.0) * 0.5;
+            // (A third line, of the mods it shares files with, for a mod that is installed.)
+            let third = if entry.is_some() { CHIP + 4.0 } else { 0.0 };
+            let top = words.center().y - (title.size().y + under.size().y + 1.0 + third) * 0.5;
             let below = top + title.size().y + 1.0;
+            let chips = below + under.size().y + 4.0;
             ui.painter().galley(pos2(words.left(), top), title, TEXT_BRIGHT);
             ui.painter().galley(pos2(words.left(), below), under, STEEL);
+            if entry.is_some() { self.shared_chips(ui, id, pos2(words.left(), chips), words.width(), shared); }
         }
         action
+    }
+
+    /// The mods the mod `id` shares files with, as chips from `at` across `width`: those before it
+    /// whose files it replaces, green, an arrow up; those after it replacing its own, amber, an
+    /// arrow down; how many files each under the pointer. None: said, dim.
+    fn shared_chips(&self, ui: &Ui, id: &str, at: Pos2, width: f32, shared: &Shared) {
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(Rect::from_min_size(at, vec2(width, CHIP + 2.0))));
+        let (over, under) = match shared {
+            Shared::Working => {
+                painter.text(pos2(at.x, at.y + CHIP * 0.5), Align2::LEFT_CENTER, t("Working it out…"), body(11.5), STEEL_DIM);
+                return;
+            }
+            Shared::Unknown => return,
+            Shared::Known { over, under } => (over, under),
+        };
+        if over.is_empty() && under.is_empty() {
+            painter.text(pos2(at.x, at.y + CHIP * 0.5), Align2::LEFT_CENTER, t("No files in common with the other mods on"), body(11.5), STEEL_DIM);
+            return;
+        }
+        let mut x = at.x;
+        let all: Vec<(bool, &String, usize)> = over.iter().map(|(other, n)| (true, other, *n)).chain(under.iter().map(|(other, n)| (false, other, *n))).collect();
+        for (k, &(up, other, n)) in all.iter().enumerate() {
+            let name = self.mod_name(other);
+            let colour = if up { GREEN } else { AMBER };
+            let words = widgets::galley(ui, RichText::new(&name).font(body(11.5)).color(TEXT));
+            let count = widgets::galley(ui, RichText::new(n.to_string()).font(strong(11.0)).color(colour));
+            let wide = 8.0 + 8.0 + 5.0 + words.size().x.min(150.0) + 6.0 + count.size().x + 8.0;
+            // (What does not fit: how many more, the rest under the pointer.)
+            let left = all.len() - k;
+            if x + wide > at.x + width - if left > 1 { 34.0 } else { 0.0 } {
+                let more = all[k..].iter().map(|&(up, other, n)| if up {
+                    tf("Files of {source} it replaces: {n}", &[("n", &n), ("source", &self.mod_name(other))])
+                } else {
+                    tf("Its files {source} replaces (loaded later): {n}", &[("n", &n), ("source", &self.mod_name(other))])
+                }).collect::<Vec<_>>().join("\n");
+                let rect = Rect::from_min_size(pos2(x, at.y), vec2(30.0, CHIP));
+                painter.rect_filled(rect, CornerRadius::same(3), Color32::from_black_alpha(90));
+                painter.text(rect.center(), Align2::CENTER_CENTER, format!("+{left}"), strong(11.0), STEEL);
+                ui.interact(rect, Id::new(("load_order_more", id)), Sense::hover()).hover_tip(more);
+                break;
+            }
+            let rect = Rect::from_min_size(pos2(x, at.y), vec2(wide, CHIP));
+            painter.rect_filled(rect, CornerRadius::same(3), Color32::from_black_alpha(110));
+            painter.rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, colour.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+            // (Up: it loads after that mod, and its files win; down: that one's win over its own.)
+            let tip = pos2(rect.left() + 12.0, rect.center().y);
+            let arrow = if up {
+                vec![pos2(tip.x, tip.y - 4.0), pos2(tip.x + 4.0, tip.y + 3.0), pos2(tip.x - 4.0, tip.y + 3.0)]
+            } else {
+                vec![pos2(tip.x, tip.y + 4.0), pos2(tip.x - 4.0, tip.y - 3.0), pos2(tip.x + 4.0, tip.y - 3.0)]
+            };
+            painter.add(egui::Shape::convex_polygon(arrow, colour, Stroke::NONE));
+            let name_at = pos2(rect.left() + 21.0, rect.center().y - words.size().y * 0.5);
+            painter.with_clip_rect(painter.clip_rect().intersect(Rect::from_min_size(name_at, vec2(150.0, CHIP)))).galley(name_at, words.clone(), TEXT);
+            painter.galley(pos2(rect.right() - 8.0 - count.size().x, rect.center().y - count.size().y * 0.5), count, colour);
+            let tip = if up {
+                tf("Files of {source} it replaces: {n}", &[("n", &n), ("source", &name)])
+            } else {
+                tf("Its files {source} replaces (loaded later): {n}", &[("n", &n), ("source", &name)])
+            };
+            ui.interact(rect, Id::new(("load_order_shared", id, other.as_str())), Sense::hover()).hover_tip(tip);
+            x += wide + 6.0;
+        }
+    }
+
+    /// What an installed mod is, under its name in the order: where it is installed and its
+    /// version; a mod of computer players alone said to be one (the order says little else of it,
+    /// as it changes nothing another mod does).
+    fn order_detail(&self, entry: &modlist::ModEntry) -> String {
+        let mut parts = vec![super::mods::folder_label(self.mods.folder_label(entry)).to_string()];
+        if !entry.info.manifest.version.is_empty() { parts.push(entry.info.manifest.version.clone()); }
+        if entry.computer_players_only {
+            parts.insert(0, ta_ui::i18n::upper(t(crate::mod_library::computer_players_word(entry.info.manifest.computer_players.len()))));
+        }
+        parts.join(" · ")
+    }
+
+    /// The mods installed but off, under the order, by name (those hidden from the library left
+    /// out, as there): a heading, then a row each to turn it on from here. Nothing where none is.
+    fn off_rows(&mut self, ui: &mut Ui, enabled: &[String], actions: &mut Vec<Action>) {
+        let mut off: Vec<(String, String)> = self.mods.mods.iter().map(|entry| entry.id().to_string())
+            .filter(|id| !enabled.iter().any(|on| on == id) && !self.config.mods.is_hidden(id))
+            .map(|id| (self.mod_name(&id), id))
+            .collect();
+        if off.is_empty() { return; }
+        off.sort_by(|a, b| ta_ui::i18n::sort_key(&a.0).cmp(&ta_ui::i18n::sort_key(&b.0)).then_with(|| a.1.cmp(&b.1)));
+        ui.add_space(space::L);
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+        if ui.is_rect_visible(head) {
+            let width = (head.width() - 24.0).max(1.0);
+            let line = |text: RichText| egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), width, egui::TextStyle::Body);
+            let title = line(RichText::new(tf("OFF · {n}", &[("n", &off.len())])).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+            let under = line(RichText::new(t("Installed, not loaded: turn one on to add it to the order.")).font(body(12.0)).color(STEEL_DIM));
+            let painter = ui.painter();
+            painter.add(ta_ui::metal::seam(head.x_range().shrink(4.0), head.top()));
+            painter.galley(pos2(head.left() + 12.0, head.top() + 6.0), title, STEEL);
+            painter.galley(pos2(head.left() + 12.0, head.top() + 22.0), under, STEEL_DIM);
+        }
+        for (name, id) in off {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BASE_ROW), Sense::hover());
+            if let Some(action) = self.off_row(ui, rect, &id, &name) { actions.push(action); }
+        }
+    }
+
+    /// A mod installed but off, in the tray under the order: its picture, dimmed, its name and
+    /// what it is, its switch at the right to turn it on (back where it was in the order, else at
+    /// its end), its menu on a right-click.
+    fn off_row(&mut self, ui: &mut Ui, rect: Rect, id: &str, name: &str) -> Option<Action> {
+        let row = ui.interact(rect, Id::new(("load_order_off", id)), Sense::click());
+        row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, name));
+        widgets::reveal_focus(ui, &row);
+        if let Some((at, keys)) = crate::library::menu::asked(ui, &row) {
+            crate::library::menu::open(ui.ctx(), super::mods::mod_menu_id(), id, at, keys.then_some(row.id));
+        }
+        if ui.is_rect_visible(rect) {
+            ta_ui::panel::row_state(ui.painter(), rect, false, row.hovered());
+            ui.painter().add(ta_ui::metal::seam(rect.x_range().shrink(4.0), rect.bottom() - 1.0));
+            let thumb = Rect::from_min_size(pos2(rect.left() + THUMB_AT + (THUMB.x - OFF_THUMB.x) * 0.5, rect.center().y - OFF_THUMB.y * 0.5), OFF_THUMB);
+            self.mod_thumbnail(ui, thumb, id);
+            ui.painter().rect_filled(thumb, CornerRadius::same(2), Color32::from_black_alpha(110));
+            widgets::focus_ring(ui, &row, rect.shrink(3.0));
+        }
+        // The switch, at the right; the words in what is left.
+        let spot = Rect::from_center_size(pos2(rect.right() - 8.0 - 24.0, rect.center().y), vec2(48.0, 22.0));
+        let why = self.switch_blocked(id);
+        let mut on = false;
+        let response = ui.put(spot, |ui: &mut Ui| ui.add_enabled_ui(why.is_none(), |ui| widgets::toggle_named(ui, &mut on, name)).inner);
+        let response = match why { Some(why) => response.disabled_tip(why), None => response.hover_tip(t("Turn the mod on or off for the next game")) };
+        let words = Rect::from_min_max(pos2(rect.left() + WORDS_AT, rect.top()), pos2((spot.left() - 12.0).max(rect.left() + WORDS_AT + 60.0), rect.bottom()));
+        if ui.is_rect_visible(words) {
+            let detail = self.mods.get(id).map(|entry| self.order_detail(entry)).unwrap_or_default();
+            let line = |text: &str, font: egui::FontId, colour| egui::WidgetText::from(RichText::new(text).font(font).color(colour))
+                .into_galley(ui, Some(egui::TextWrapMode::Truncate), words.width().max(1.0), egui::TextStyle::Body);
+            let title = line(name, strong(14.0), STEEL);
+            let under = line(&detail, body(12.0), STEEL_DIM);
+            let top = words.center().y - (title.size().y + under.size().y + 1.0) * 0.5;
+            let below = top + title.size().y + 1.0;
+            ui.painter().galley(pos2(words.left(), top), title, STEEL);
+            ui.painter().galley(pos2(words.left(), below), under, STEEL_DIM);
+        }
+        (response.changed() && on).then(|| Action::EnableMod(id.to_string()))
     }
 
     /// A row being dragged: a brass line where it would land, and the move when it is let go.
@@ -411,6 +605,51 @@ impl LauncherApp {
                         }
                     }
                 });
+            }
+        }
+    }
+}
+
+/// A chip's height, on a row's third line.
+const CHIP: f32 = 18.0;
+
+/// The game itself, at the head of the order: what every mod goes over.
+fn base_row(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BASE_ROW), Sense::hover());
+    if !ui.is_rect_visible(rect) { return; }
+    let painter = ui.painter();
+    painter.rect_filled(rect.shrink2(vec2(2.0, 3.0)), CornerRadius::same(3), Color32::from_black_alpha(70));
+    painter.add(ta_ui::metal::seam(rect.x_range().shrink(4.0), rect.bottom() - 1.0));
+    // (Where a mod's number and picture are: a plate of the game's, held in place.)
+    let plate = Rect::from_min_size(pos2(rect.left() + THUMB_AT, rect.center().y - 15.0), vec2(THUMB.x, 30.0));
+    painter.add(ta_ui::metal::well(plate, INSET));
+    painter.text(plate.center(), Align2::CENTER_CENTER, t("BASE"), strong(11.0), STEEL);
+    let words = Rect::from_min_max(pos2(rect.left() + WORDS_AT, rect.top()), pos2(rect.right() - 12.0, rect.bottom()));
+    let line = |text: &str, font: egui::FontId, colour| egui::WidgetText::from(RichText::new(text).font(font).color(colour))
+        .into_galley(ui, Some(egui::TextWrapMode::Truncate), words.width().max(1.0), egui::TextStyle::Body);
+    let title = line(t("Base game"), strong(14.0), TEXT);
+    let under = line(t("Total Annihilation and TA Reborn's own files, loaded first: every mod goes over them."), body(12.0), STEEL);
+    let top = words.center().y - (title.size().y + under.size().y + 1.0) * 0.5;
+    let below = top + title.size().y + 1.0;
+    painter.galley(pos2(words.left(), top), title, TEXT);
+    painter.galley(pos2(words.left(), below), under, STEEL);
+}
+
+/// The rows of the mods the pointed mod (the row `index`) shares files with, joined to its own
+/// down the rows' left edge: green to those whose files it replaces, amber to those replacing
+/// its own; their rows lit a little.
+fn join_shared(ui: &Ui, rows: &[Rect], order: &[String], index: usize, over: &[(String, usize)], under: &[(String, usize)]) {
+    let Some(&from) = rows.get(index) else { return };
+    let painter = ui.painter();
+    let x = from.left() + 4.0;
+    for (others, colour) in [(over, GREEN), (under, AMBER)] {
+        for (other, _) in others {
+            let Some(&to) = order.iter().position(|id| id == other).and_then(|at| rows.get(at)) else { continue };
+            painter.rect_filled(to.shrink(1.0), CornerRadius::same(2), colour.gamma_multiply(0.07));
+            painter.rect_filled(Rect::from_min_size(pos2(to.left() + 1.0, to.top() + 4.0), vec2(3.0, to.height() - 8.0)), CornerRadius::same(1), colour);
+            painter.line_segment([pos2(x, from.center().y), pos2(x, to.center().y)], Stroke::new(1.5, colour.gamma_multiply(0.8)));
+            for y in [from.center().y, to.center().y] {
+                painter.circle_filled(pos2(x, y), 2.5, colour);
             }
         }
     }

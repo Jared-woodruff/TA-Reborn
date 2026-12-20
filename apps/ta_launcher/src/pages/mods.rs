@@ -29,6 +29,8 @@ pub(super) const SPLIT: f32 = 760.0;
 const WELL: f32 = 0.5;
 /// The room a row of the list keeps at its right for an installed mod's switch.
 const ROW_SWITCH: f32 = 60.0;
+/// The room a card keeps beside its words for an installed mod's switch.
+const CARD_SWITCH: f32 = 52.0;
 
 /// The Mods page's context menu (the library's cards and rows, the load order's rows).
 pub(super) fn mod_menu_id() -> Id {
@@ -536,9 +538,9 @@ impl LauncherApp {
             let on = this.config.mods.enabled.contains(&item.id);
             let state = t(if on { "ON" } else if item.installed { "OFF" } else { "NOT INSTALLED" });
             let spoken = match check { Some(check) => format!("{}, {state}, {detail}, {}", item.name, t(check)), None => format!("{}, {state}, {detail}", item.name) };
-            // (A row of the list has the switch of an installed mod at its right: its lamp for on or
-            // off is the switch's own.)
-            let switch = view == View::List && item.installed;
+            // (An installed mod has its switch at its right, past a row's words or beside a card's:
+            // its lamp for on or off is the switch's own.)
+            let switch = item.installed;
             if switch { lamps.retain(|lamp| *lamp != GREEN && *lamp != STEEL); }
             // (In HIDDEN each card says so, and has its way back.)
             let card = Card { title: &item.name, detail: &detail, lamps: &lamps, star: false, selected: item.id == this.mod_library.selected, spoken: &spoken,
@@ -547,11 +549,15 @@ impl LauncherApp {
             let over = ui.rect_contains_pointer(rect);
             let paint = |ui: &Ui, frame: Rect| { this.paint_banner(ui, frame, item, false, over); };
             let response = match view {
-                View::Grid => library::card(ui, id, rect, well, card, paint),
+                View::Grid => library::card_keeping(ui, id, rect, well, card, if switch { CARD_SWITCH } else { 0.0 }, paint),
                 View::List => library::picture_row_keeping(ui, id, rect, 1.8, card, if switch { ROW_SWITCH } else { 0.0 }, paint),
             };
             if switch {
-                let spot = Rect::from_center_size(pos2(rect.right() - 12.0 - 24.0, rect.center().y), vec2(48.0, 22.0));
+                let at = match view {
+                    View::Grid => library::card_control(rect, well, CARD_SWITCH),
+                    View::List => pos2(rect.right() - 12.0 - 24.0, rect.center().y),
+                };
+                let spot = Rect::from_center_size(at, vec2(48.0, 22.0));
                 let why = this.switch_blocked(&item.id);
                 let mut turned = on;
                 let response = ui.put(spot, |ui: &mut Ui| ui.add_enabled_ui(why.is_none(), |ui| widgets::toggle_named(ui, &mut turned, &item.name)).inner);
@@ -880,6 +886,10 @@ impl LauncherApp {
         if badge {
             let (label, colour) = self.fit_badge(item);
             getmods::badge(ui, &painter, frame.left_top() + vec2(10.0, 10.0), t(label), colour, egui::Align2::LEFT_TOP);
+        } else if self.config.mods.enabled.contains(&item.id) && item.installed && !self.mod_library.hidden_view && frame.height() > 60.0 {
+            // (On a card, a mod that is on says so over its picture, where a glance down the
+            // library finds it.)
+            on_mark(ui, &painter, frame.right_top() + vec2(-8.0, 8.0));
         }
         // A preview: on the details, a button to stop it as it plays (or is read to play), or to
         // play it; a card's mark in its corner while it does not play.
@@ -1508,14 +1518,39 @@ impl LauncherApp {
 
     /// What the mod changes of the game and of the other mods on (worked out in the
     /// background), and its documents.
-    fn mod_changes(&mut self, ui: &mut Ui, id: &str, on: bool) {
-        let request = mod_library::ChangesRequest {
+    /// What to work out the changes of the mod `id` against: the game, Reborn's own and the mods
+    /// on, in the order the game will load them.
+    pub(super) fn changes_request(&self, id: &str) -> mod_library::ChangesRequest {
+        mod_library::ChangesRequest {
             game_dir: self.detection.install().map(|install| install.root.clone()),
             builtin: ta_vfs::builtin_dir(),
             mods: self.mods.mods.iter().map(|entry| entry.info.clone()).collect(),
             order: match &self.mods.resolution { Resolution::Ok(order) => order.clone(), Resolution::Err(_) => self.config.mods.enabled.clone() },
             target: id.to_string(),
+        }
+    }
+
+    /// A mod's picture small, filling `rect` (the load order's rows): its own banner, else the
+    /// catalogue's, else its plate.
+    pub(super) fn mod_thumbnail(&self, ui: &Ui, rect: Rect, id: &str) {
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+        let Some(item) = mod_library::Item::of(&self.mods, id) else {
+            painter.add(ta_ui::metal::well(rect, INSET));
+            return;
         };
+        let own = self.mods.get(id).map(|entry| &entry.info);
+        let mut media = self.mod_media.borrow_mut();
+        let banner = own.and_then(|info| media.banner(info));
+        let icon = own.and_then(|info| media.icon(info));
+        drop(media);
+        let texture = banner.or_else(|| item.catalogue.and_then(|entry| self.media.pictures.get(entry.id)).cloned());
+        let plate = getmods::Plate { id: &item.id, name: &item.name, kind: item.kind(&self.mods), icon: icon.as_ref() };
+        getmods::paint_picture(&painter, rect, texture.as_ref(), false, 0.0, &plate);
+        painter.add(ta_ui::metal::well(rect, Color32::TRANSPARENT));
+    }
+
+    fn mod_changes(&mut self, ui: &mut Ui, id: &str, on: bool) {
+        let request = self.changes_request(id);
         let key = request.key();
         ui.label(widgets::caption("WHAT IT CHANGES"));
         match self.mod_library.changes.get(move || request, &key) {
@@ -1749,6 +1784,17 @@ impl LauncherApp {
 
 /// Where the screenshots on the whole window keep, as they close, the screenshot of the details'
 /// row to give the keys back to.
+/// "ON" lit green on a dark plate, its top right corner at `at`: a mod that is on, on its card.
+fn on_mark(ui: &Ui, painter: &egui::Painter, at: Pos2) {
+    let words = widgets::galley(ui, RichText::new(t("ON")).font(strong(10.5)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+    let plate = Rect::from_min_max(pos2(at.x - words.size().x - 28.0, at.y), pos2(at.x, at.y + words.size().y + 8.0));
+    painter.rect_filled(plate.translate(vec2(0.0, 1.0)), 3.0, Color32::from_black_alpha(120));
+    painter.rect_filled(plate, 3.0, Color32::from_black_alpha(200));
+    painter.rect_stroke(plate, 3.0, Stroke::new(1.0, GREEN.gamma_multiply(0.55)), StrokeKind::Inside);
+    painter.add(ta_ui::metal::lamp(pos2(plate.left() + 11.0, plate.center().y), 3.6, GREEN, 1.0));
+    painter.galley(pos2(plate.left() + 20.0, plate.top() + 4.0), words, TEXT_BRIGHT);
+}
+
 fn lightbox_back_id() -> Id {
     Id::new("mod_lightbox_back_to")
 }
@@ -2910,6 +2956,97 @@ preview = \"media/moving.gif\"
         for events in click(problems) { whole_frame(&ctx, &mut app, events); }
         let shown = settle(&ctx, &mut app);
         assert!(at(&shown, "Fix the files, then press Rescan. Broken mods are skipped.").is_some(), "unfolded");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A card of the grid has the switch of an installed mod beside its words, as a row of the list
+    /// does at its end, and a mod that is on says ON over its picture.
+    #[test]
+    fn a_cards_switch_turns_its_mod_on_or_off() {
+        let (ctx, mut app, dir) = launcher("cards", &[("naval", "", &[])]);
+        app.config.mods.enabled = ids(&["naval"]);
+        app.mod_library.view = View::Grid;
+        app.mod_library.query = "naval".into();
+        let shown = settle(&ctx, &mut app);
+        let card = ctx.read_response(Id::new(("mod_card", "naval"))).expect("its card").rect;
+        let well = ((card.width() - 12.0) * WELL).round();
+        // (Not the filter's ON over the library: the card's own.)
+        let on_card = |shown: &[(String, Rect)]| shown.iter().find(|(text, rect)| text == "ON" && card.contains(rect.center())).map(|(_, rect)| rect.center());
+        let on = on_card(&shown).expect("ON over its picture");
+        assert!(on.y < card.top() + 6.0 + well, "over the picture: {on:?} in {card:?}");
+        // (The switch where the card keeps room for it, beside its words under the picture.)
+        let switch = library::card_control(card, well, CARD_SWITCH);
+        for events in click(switch) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.config.mods.enabled.is_empty(), "turned off by its card's switch: {:?}", app.config.mods.enabled);
+        let shown = settle(&ctx, &mut app);
+        assert!(on_card(&shown).is_none(), "off, it says nothing over its picture");
+        for events in click(switch) { whole_frame(&ctx, &mut app, events); }
+        assert_eq!(app.config.mods.enabled, ["naval"], "and on again");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Each row of the load order says which of the other mods on it shares files with: a mod
+    /// replacing files of one before it names that one, one whose files a later mod replaces names
+    /// the later one, and a mod sharing none says so; the game itself heads the order.
+    #[test]
+    fn the_load_order_names_the_mods_sharing_files() {
+        let (ctx, mut app, dir) = launcher("shared", &[("hulls", "", &[]), ("naval", "", &[]), ("tweaks", "", &[])]);
+        for (id, files) in [("hulls", &["units/hull.fbi"][..]), ("naval", &["units/hull.fbi", "units/boat.fbi"]), ("tweaks", &["units/other.fbi"])] {
+            for file in files {
+                let path = dir.join("mods").join(id).join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, id).unwrap();
+            }
+        }
+        app.refresh_mods();
+        app.config.mods.enabled = ids(&["hulls", "naval", "tweaks"]);
+        app.mods.refresh(&app.config.mods.enabled);
+        app.mods_tab = ModsTab::LoadOrder;
+        // (Each mod's changes are worked out on a worker, one at a time.)
+        let mut shown = settle(&ctx, &mut app);
+        for _ in 0..500 {
+            if at(&shown, "Working it out…").is_none() && app.mod_library.changes.idle() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            shown = settle(&ctx, &mut app);
+        }
+        assert!(at(&shown, "Base game").is_some(), "the game heads the order");
+        let row = |id: &str| ctx.read_response(Id::new(("load_order_row", id))).expect("its row").rect;
+        let named_in = |name: &str, id: &str| shown.iter().any(|(text, rect)| text == name && row(id).contains(rect.center()));
+        assert!(named_in("hulls mod", "naval"), "naval replaces a file of hulls, before it: {shown:?}");
+        assert!(named_in("naval mod", "hulls"), "hulls loses a file to naval, after it");
+        let alone = at(&shown, "No files in common with the other mods on").expect("tweaks shares nothing");
+        assert!(row("tweaks").contains(alone));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The mods installed but off are listed under the load order, each with its switch: turned on
+    /// there, a mod joins the order at its end (and leaves the list); with no mod on, the list is
+    /// there all the same, under the words that say so.
+    #[test]
+    fn the_mods_installed_but_off_wait_under_the_load_order() {
+        let (ctx, mut app, dir) = launcher("off_tray", &[("first", "", &[]), ("second", "", &[]), ("spare", "", &[])]);
+        app.config.mods.enabled = ids(&["first", "second"]);
+        app.mods.refresh(&app.config.mods.enabled);
+        app.mods_tab = ModsTab::LoadOrder;
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "OFF · 1").is_some(), "the heading counts them: {shown:?}");
+        let tray = |ctx: &egui::Context, id: &str| ctx.read_response(Id::new(("load_order_off", id))).map(|response| response.rect);
+        let order = ctx.read_response(Id::new(("load_order_row", "second"))).expect("the last row of the order").rect;
+        let spare = tray(&ctx, "spare").expect("the mod off, in the tray");
+        assert!(spare.top() > order.bottom(), "under the order");
+        assert!(tray(&ctx, "first").is_none(), "a mod on is in the order only");
+        for events in click(pos2(spare.right() - 32.0, spare.center().y)) { whole_frame(&ctx, &mut app, events); }
+        assert_eq!(app.config.mods.enabled, ids(&["first", "second", "spare"]), "turned on, at the end of the order");
+        settle(&ctx, &mut app);
+        assert!(tray(&ctx, "spare").is_none(), "and out of the tray");
+        // (No mod on: the tray under the words saying so.)
+        app.config.mods.enabled.clear();
+        app.mods.refresh(&app.config.mods.enabled);
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "OFF · 3").is_some(), "every mod installed: {shown:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

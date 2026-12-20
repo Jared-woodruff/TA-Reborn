@@ -72,6 +72,19 @@ pub struct Item {
 }
 
 impl Item {
+    /// The library's item for the mod `id`: the catalogue's where it names it, else an installed
+    /// one's; none for a mod neither has.
+    pub fn of(mods: &ModList, id: &str) -> Option<Item> {
+        let catalogue = catalogue::get(id);
+        let installed = mods.get(id);
+        let name = match (installed, catalogue) {
+            (Some(entry), _) => crate::supcom::mod_name(&entry.info.manifest).to_string(),
+            (None, Some(entry)) => entry.name.to_string(),
+            (None, None) => return None,
+        };
+        Some(Item { id: id.to_string(), name, catalogue, installed: installed.is_some(), order: 0 })
+    }
+
     pub fn kind(&self, mods: &ModList) -> Kind {
         if let Some(entry) = self.catalogue {
             return match entry.kind {
@@ -261,6 +274,14 @@ pub struct Changes {
     pub overrides: Vec<(String, usize)>,
     /// The mods after it that replace files of its own, with how many.
     pub loses_to: Vec<(String, usize)>,
+    /// The mods before it holding files it has, by id, with how many: those it goes over. Each is
+    /// counted whether or not its copy is the one loaded under it: of three mods on holding one
+    /// file, the last goes over the first's copy as well as the middle one's. The load order's
+    /// rows.
+    pub over: Vec<(String, usize)>,
+    /// The mods after it holding files it has, by id, with how many: those going over it, each
+    /// counted as [`Changes::over`] counts them.
+    pub under: Vec<(String, usize)>,
     /// The original game's archives it takes the place of, as the install names them: with it
     /// on, they are not read at all (`ta_vfs::mods::replaced_archives`).
     pub replaces: Vec<String>,
@@ -333,9 +354,10 @@ pub fn changes(request: &ChangesRequest) -> Result<Changes, String> {
         names.extend(earlier.iter().map(|info| (format!("mod:{}", info.manifest.id), info.manifest.name.clone())));
     }
     let before = mounted.vfs;
-    for id in request.order.iter().skip(place + 1) {
-        let Some(info) = request.mods.iter().find(|info| info.manifest.id == *id) else { continue };
-        if mount(&mut after, info).is_ok() { names.insert(format!("mod:{id}"), info.manifest.name.clone()); }
+    let later: Vec<&ModInfo> = request.order.iter().skip(place + 1)
+        .filter_map(|id| request.mods.iter().find(|info| info.manifest.id == *id)).collect();
+    for info in &later {
+        if mount(&mut after, info).is_ok() { names.insert(format!("mod:{}", info.manifest.id), info.manifest.name.clone()); }
     }
     let mut overrides: BTreeMap<String, usize> = BTreeMap::new();
     let mut loses_to: BTreeMap<String, usize> = BTreeMap::new();
@@ -346,13 +368,25 @@ pub fn changes(request: &ChangesRequest) -> Result<Changes, String> {
             }
         }
     }
+    // Each mod on that holds files of its own, before it and after it, each mounted alone: the
+    // stacks above see only the copy loaded, and with three mods on holding one file, the first
+    // and the last share it all the same.
+    let sharing = |mods: &[&ModInfo]| -> BTreeMap<String, usize> {
+        mods.iter().filter_map(|info| {
+            let mut alone = Vfs::new();
+            mount(&mut alone, info).ok()?;
+            let shared = files.iter().filter(|file| alone.exists(file)).count();
+            (shared > 0).then(|| (info.manifest.id.clone(), shared))
+        }).collect()
+    };
+    let (over, under) = (sharing(&earlier), sharing(&later));
     let ranked = |counts: BTreeMap<String, usize>| {
         let mut counts: Vec<_> = counts.into_iter().collect();
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         counts
     };
     let replaces = request.game_dir.as_deref().map(|dir| ta_vfs::mods::replaced_archives(dir, &[target])).unwrap_or_default();
-    Ok(Changes { files: files.len(), overrides: ranked(overrides), loses_to: ranked(loses_to), replaces, docs: docs(target) })
+    Ok(Changes { files: files.len(), overrides: ranked(overrides), loses_to: ranked(loses_to), over: ranked(over), under: ranked(under), replaces, docs: docs(target) })
 }
 
 /// A mod folder's documents: its read-me files and those in its `docs` folder (a few).
@@ -690,10 +724,23 @@ mod tests {
         let changes_of_second = changes(&request(&["first", "second", "third"], "second")).unwrap();
         assert_eq!(changes_of_second.overrides, [("Mod first".to_string(), 1)], "it replaces what the mod before it has");
         assert_eq!(changes_of_second.loses_to, [("Mod third".to_string(), 1)], "and loses what the mod after it has");
+        // (The mods alone, by id: the load order's rows.)
+        assert_eq!(changes_of_second.over, [("first".to_string(), 1)]);
+        assert_eq!(changes_of_second.under, [("third".to_string(), 1)]);
         let changes_of_first = changes(&request(&["first", "second"], "first")).unwrap();
         assert_eq!(changes_of_first.overrides, [("TA Reborn".to_string(), 1)]);
+        assert!(changes_of_first.over.is_empty(), "the game's files are no mod's");
         assert_eq!(changes_of_first.loses_to, [("Mod second".to_string(), 1)]);
+        assert_eq!(changes_of_first.under, [("second".to_string(), 1)]);
         assert_eq!(changes_of_first.docs.len(), 1, "its read-me is found");
+        // (Three mods on holding one file: the first and the last share it too, the middle
+        // one's copy between theirs.)
+        let changes_of_first = changes(&request(&["first", "second", "third"], "first")).unwrap();
+        assert_eq!(changes_of_first.loses_to, [("Mod third".to_string(), 1)], "the copy loaded");
+        assert_eq!(changes_of_first.under, [("second".to_string(), 1), ("third".to_string(), 1)]);
+        let changes_of_third = changes(&request(&["first", "second", "third"], "third")).unwrap();
+        assert_eq!(changes_of_third.overrides, [("Mod second".to_string(), 1)]);
+        assert_eq!(changes_of_third.over, [("first".to_string(), 1), ("second".to_string(), 1)]);
         let off = changes(&request(&["first"], "third")).unwrap();
         assert_eq!(off.overrides, [("Mod first".to_string(), 1)], "a mod that is off counts as loaded last");
         assert!(off.loses_to.is_empty());
