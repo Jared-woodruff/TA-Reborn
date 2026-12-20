@@ -25,7 +25,8 @@
 //!   where it is from -1 (left) to 1 (right), `gains` the left and right channels' factors (the
 //!   pan law applied to `gain`, as the mixer plays it); `pitch` its playback rate; `at` the
 //!   seconds into it it starts from and `fade` the seconds it fades in over (a loop resumed);
-//!   `pos` where it is in the world (placed sounds). A sound the game makes itself (the wind)
+//!   `pos` where it is in the world (placed sounds), `muffle` the hertz its highs are cut off
+//!   above where it is heard muffled (a blast on the water). A sound the game makes itself (the wind)
 //!   is in none of its files: `file` names a WAV of it beside the log.
 //! * `{"t":..,"frame":..,"ev":"gains","id":17,"gain":..,"pan":..,"gains":[..,..]}`: new gains,
 //!   reached over the mixer's next block (about 10 ms): the camera moved, or another request
@@ -245,6 +246,9 @@ impl SoundLog {
                 );
                 if let Some([x, y, z]) = p.position {
                     let _ = write!(s, r#","pos":[{},{},{}]"#, num(x as f64, 1), num(y as f64, 1), num(z as f64, 1));
+                }
+                if p.muffle > 0.0 {
+                    let _ = write!(s, r#","muffle":{}"#, num(p.muffle as f64, 1));
                 }
                 if let Some(file) = self.made_file(&p.path, &p.sound, p.kind, engine) {
                     let _ = write!(s, r#","file":{}"#, json_str(&file));

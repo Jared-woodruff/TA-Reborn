@@ -49,6 +49,8 @@ pub(crate) enum Command {
         start: f64,
         /// Fade-in length in output frames (0 = start at full level).
         fade_in: u32,
+        /// The muffling low-pass's coefficient per output frame (0: none; see [`lowpass`]).
+        muffle: f32,
     },
     /// New target gains, reached by a 10 ms linear ramp.
     SetGains { slot: u16, generation: u32, gains: [f32; 2] },
@@ -160,6 +162,9 @@ struct Voice {
     stopping: bool,
     /// Finished but its end event has not been delivered yet (event queue full).
     finished: bool,
+    /// Its muffling low-pass's coefficient (0: none) and the state of its two poles, each channel.
+    muffle: f32,
+    lows: [[f32; 2]; 2],
 }
 
 struct Deck {
@@ -295,7 +300,7 @@ impl Mixer {
     fn process_commands(&mut self) {
         while let Ok(command) = self.commands.pop() {
             match command {
-                Command::Play { slot, generation, sound, bus, gains, step, looping, start, fade_in } => {
+                Command::Play { slot, generation, sound, bus, gains, step, looping, start, fade_in, muffle } => {
                     let Some(entry) = self.voices.get_mut(slot as usize) else {
                         // Cannot happen with a well-behaved game thread; hand the sound back.
                         let _ = self.events.push(Event::VoiceEnded { slot, generation, sound });
@@ -319,6 +324,8 @@ impl Mixer {
                         envelope_step: if fade_in > 0 { 1.0 / fade_in as f32 } else { 0.0 },
                         stopping: false,
                         finished: false,
+                        muffle,
+                        lows: [[0.0; 2]; 2],
                     });
                 }
                 Command::SetGains { slot, generation, gains } => {
@@ -476,6 +483,15 @@ impl Mixer {
 }
 
 /// Mixes one voice into `out` (stereo, `frames` long). Returns `true` when the voice is done.
+/// The coefficient a one-pole low-pass cutting off above `hertz` has at `rate` frames a second
+/// (0 where `hertz` is 0: no filter).
+pub(crate) fn lowpass(hertz: f32, rate: f32) -> f32 {
+    if hertz <= 0.0 || rate <= 0.0 {
+        return 0.0;
+    }
+    1.0 - (-std::f32::consts::TAU * hertz / rate).exp()
+}
+
 fn render_voice(v: &mut Voice, out: &mut [f32], frames: usize) -> bool {
     let data = v.sound.samples();
     let channels = v.sound.channels() as usize;
@@ -516,12 +532,20 @@ fn render_voice(v: &mut Voice, out: &mut [f32], frames: usize) -> bool {
                 hermite(fetch(i - 1, channel), fetch(i, channel), fetch(i + 1, channel), fetch(i + 2, channel), t)
             }
         };
-        let (left, right) = if channels == 1 {
+        let (mut left, mut right) = if channels == 1 {
             let s = sample(0);
             (s, s)
         } else {
             (sample(0), sample(1))
         };
+        // Muffled: through two one-pole low-passes a channel (12 dB an octave above the cut).
+        if v.muffle > 0.0 {
+            for (s, lows) in [&mut left, &mut right].into_iter().zip(v.lows.iter_mut()) {
+                lows[0] += v.muffle * (*s - lows[0]);
+                lows[1] += v.muffle * (lows[0] - lows[1]);
+                *s = lows[1];
+            }
+        }
         let gains = [v.gains[0].next(), v.gains[1].next()];
         let env = v.envelope;
         out[2 * f] += left * gains[0] * env;
@@ -690,6 +714,7 @@ pub(crate) mod tests {
             looping: false,
             start: 0.0,
             fade_in: 0,
+            muffle: 0.0,
         }
     }
 
@@ -756,6 +781,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_muffled_sound_loses_its_highs_and_keeps_its_lows() {
+        let heard = |freq: f32, muffle: f32| {
+            let mut h = harness(48_000, 2);
+            let sound = tone(48_000, freq, 0.5, 0.5);
+            let mut command = play(&sound, 0, [1.0, 1.0], 48_000);
+            if let Command::Play { muffle: m, .. } = &mut command {
+                *m = lowpass(muffle, 48_000.0);
+            }
+            h.send(command);
+            let out = h.render(12_000);
+            rms(out.iter().skip(4_800).step_by(2).copied())
+        };
+        let (high, low) = (heard(4_000.0, 0.0), heard(100.0, 0.0));
+        assert!(heard(4_000.0, 500.0) < high * 0.05, "a high tone all but gone");
+        assert!(heard(100.0, 500.0) > low * 0.9, "a low one heard as ever");
+        assert_eq!(lowpass(0.0, 48_000.0), 0.0, "no muffle, no filter");
+    }
+
+    #[test]
     fn loops_wrap_and_limiter_bounds_output() {
         let mut h = harness(48_000, 32);
         let sound = Arc::new(SoundData::mono(48_000, vec![0.9; 100]));
@@ -770,6 +814,7 @@ pub(crate) mod tests {
                 looping: true,
                 start: 0.0,
                 fade_in: 0,
+                muffle: 0.0,
             });
         }
         let out = h.render(4800);

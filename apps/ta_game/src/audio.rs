@@ -78,6 +78,22 @@ pub struct GameAudio {
 
 /// Ticks between two announcements of a strategic missile's launch (a salvo is one).
 const LAUNCH_ANNOUNCED_EVERY: u64 = 150;
+/// A shot's blast on the water, from a weapon with no sound of its own for there (`soundwater`,
+/// which all but two of TA's weapons are without): its own blast heard as through the water, its
+/// highs cut off above this many hertz, at this share of its level, under a splash.
+const WATER_MUFFLE: f32 = 600.0;
+const WATER_HIT_LEVEL: f32 = 0.6;
+/// The splash's level, against the blast's.
+const SPLASH_LEVEL: f32 = 0.8;
+
+/// TA's splash for a blast `area` across (its `areaofeffect`): small, middling or large.
+fn splash(area: f64) -> &'static str {
+    match area {
+        a if a <= 48.0 => "splssml",
+        a if a <= 128.0 => "splsmed",
+        _ => "splslrg",
+    }
+}
 
 /// A soundtrack beside TA's music, as its list gives it (`ta_data::soundtrack`).
 pub use ta_data::soundtrack::Soundtrack;
@@ -251,6 +267,22 @@ fn synth_wind() -> Option<ta_audio::SoundData> {
 }
 
 impl GameAudio {
+    /// A shot's blast (its `soundhit`); on the water its `soundwater`, or, where it has none,
+    /// its blast muffled as heard through the water under TA's splash as big as the blast.
+    pub(crate) fn play_hit(&mut self, w: &ta_data::WeaponDef, water: bool, pos: [f32; 3], volume: f32) {
+        if !water || !w.sound_water.is_empty() {
+            let name = if water { &w.sound_water } else { &w.sound_hit };
+            if !name.is_empty() {
+                self.engine.play_at(name, pos, volume);
+            }
+            return;
+        }
+        if !w.sound_hit.is_empty() {
+            self.engine.play(&w.sound_hit, PlayParams::at(pos, volume * WATER_HIT_LEVEL).muffled(WATER_MUFFLE));
+        }
+        self.engine.play_at(splash(w.area_of_effect), pos, volume * SPLASH_LEVEL);
+    }
+
     pub fn new(vfs: Arc<Vfs>, config: &ta_config::Audio) -> GameAudio {
         let bank = Arc::new(SoundBank::from_vfs(vfs.clone()));
         let settings = AudioSettings::from(config);
@@ -519,10 +551,7 @@ impl GameAudio {
                     }
                     None => {
                         let w = &sim.weapon_types.types[*weapon].def;
-                        let name = if *water && !w.sound_water.is_empty() { &w.sound_water } else { &w.sound_hit };
-                        if !name.is_empty() {
-                            self.engine.play_at(name, pos.to_f32(), 1.0);
-                        }
+                        self.play_hit(w, *water, pos.to_f32(), 1.0);
                     }
                 }
                 self.intensity += 0.3;
@@ -1489,7 +1518,7 @@ number = 1
         vfs.mount_mod_dir(&dir, "sounds").unwrap();
         let vfs = Arc::new(vfs);
         let bank = Arc::new(SoundBank::from_vfs(vfs.clone()));
-        for name in ["go", "halt", "engine", "boom", "wreck", "yes", "there", "drill", "drilled", "hum", "unfold", "fold", "done", "help", "launch", "whirr", "spun", "fire", "bubble", "zap", "zip", "rumble", "storngy2", "xplomed2", "xplosml2", "warp", "ready"] {
+        for name in ["go", "halt", "engine", "boom", "wreck", "yes", "there", "drill", "drilled", "hum", "unfold", "fold", "done", "help", "launch", "whirr", "spun", "fire", "bubble", "zap", "zip", "rumble", "storngy2", "xplomed2", "xplosml2", "warp", "ready", "splssml", "splsmed", "splslrg", "splshbig"] {
             bank.insert(name, ta_audio::SoundData::new(1000, 1, vec![0.2; 3000]).unwrap());
         }
         let mut engine = AudioEngine::new_offline(AudioSettings::default(), bank, 1000);
@@ -1512,6 +1541,8 @@ number = 1
         data.weapons.push(ta_data::WeaponDef { name: "EMG".into(), sound_start: "fire".into(), sound_trigger: true, ..Default::default() });
         data.weapons.push(ta_data::WeaponDef { name: "NUKE".into(), stockpile: true, targetable: true, area_of_effect: 512.0, ..Default::default() });
         data.weapons.push(ta_data::WeaponDef { name: "DGUN".into(), sound_start: "zip".into(), sound_hit: "rumble".into(), command_fire: true, no_explode: true, line_of_sight: true, turret: true, range: 240.0, velocity: 200.0, reload_time: 1.2, ..Default::default() });
+        data.weapons.push(ta_data::WeaponDef { name: "SHELL".into(), sound_hit: "xplomed2".into(), area_of_effect: 96.0, ..Default::default() });
+        data.weapons.push(ta_data::WeaponDef { name: "DEPTHCHARGE".into(), sound_hit: "xplosml2".into(), sound_water: "splshbig".into(), ..Default::default() });
         data.sides.push(ta_data::SideDef { name: "UEF".into(), ..Default::default() });
         let data = Arc::new(data);
         let mut types = UnitTypes::compile(&data, &|_| None);
@@ -1613,6 +1644,34 @@ number = 1
         assert_eq!(started(&mut audio), ["warp"], "as its frame appears");
         audio.on_event(&SimEvent::UnitCompleted { id: frame, type_id: 5 }, &sim, 0, None);
         assert!(started(&mut audio).is_empty(), "nothing more as it is finished");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A shot's blast on the water: its own `soundwater` where it has one; where not, its blast
+    /// muffled and quieter under a splash as big as the blast. On land, its blast as ever.
+    #[test]
+    fn a_blast_on_the_water_is_heard_muffled_under_a_splash() {
+        use ta_sim::{Fx, FxVec3};
+        let (dir, mut audio, sim) = sounding();
+        let shell = sim.weapon_types.types.iter().position(|w| w.def.name == "SHELL").unwrap();
+        let charge = sim.weapon_types.types.iter().position(|w| w.def.name == "DEPTHCHARGE").unwrap();
+        let blast = |weapon, water| SimEvent::Explosion { weapon, pos: FxVec3::from_ints(300, 0, 100), water, when: Fx::ZERO, player: Some(0), death_of: None };
+        let heard = |audio: &mut GameAudio| -> Vec<(String, f32, f32)> {
+            audio.engine.take_log().into_iter().filter_map(|e| match e {
+                ta_audio::PlayEvent::Start(s) => Some((s.path.trim_start_matches("sounds/").trim_end_matches(".wav").to_string(), s.muffle, s.gain)),
+                _ => None,
+            }).filter(|(p, ..)| p != "__wind").collect()
+        };
+        audio.on_event(&blast(shell, false), &sim, 0, None);
+        let dry = heard(&mut audio);
+        assert_eq!(dry.iter().map(|(p, m, _)| (p.as_str(), *m)).collect::<Vec<_>>(), [("xplomed2", 0.0)], "on land: its blast as recorded");
+        audio.on_event(&blast(shell, true), &sim, 0, None);
+        let wet = heard(&mut audio);
+        assert_eq!(wet.iter().map(|(p, m, _)| (p.as_str(), *m)).collect::<Vec<_>>(), [("xplomed2", WATER_MUFFLE), ("splsmed", 0.0)], "on the water: muffled, under a splash");
+        assert!(wet[0].2 < dry[0].2, "and quieter");
+        audio.on_event(&blast(charge, true), &sim, 0, None);
+        assert_eq!(heard(&mut audio).iter().map(|(p, m, _)| (p.as_str(), *m)).collect::<Vec<_>>(), [("splshbig", 0.0)], "its own sound for the water");
+        assert_eq!((splash(8.0), splash(96.0), splash(256.0)), ("splssml", "splsmed", "splslrg"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
