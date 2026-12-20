@@ -89,15 +89,21 @@ fn readout(ui: &mut egui::Ui, name: &str, s: &Store, color: Color32, spark: Opti
             _ => pal().steel,
         };
         ui.label(RichText::new(if s.wanted > 0.05 { format!("-{:.1}", s.wanted) } else { "0.0".to_string() }).font(strong(12.0)).color(spend));
+        // Its warning, in a place kept for it whether or not there is one: the bar stays one width
+        // as a store stalls and recovers (metal makers switching on and off as the energy comes
+        // and goes stalled it many times a second, and the bar jumped back and forth with it).
+        let slot = EVec2::new(warning_width(ui), 18.0);
+        let (place, _) = ui.allocate_exact_size(slot, egui::Sense::hover());
+        let mut warning = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::left_to_right(egui::Align::Center)));
         match s.state {
             StoreState::Stalling => {
-                ta_ui::widgets::tag(ui, n("STALLING"), pal().bad);
+                ta_ui::widgets::tag(&mut warning, n("STALLING"), pal().bad);
             }
             StoreState::Full if tier >= Tier::Medium => {
-                ta_ui::widgets::tag(ui, n("FULL"), pal().steel);
+                ta_ui::widgets::tag(&mut warning, n("FULL"), pal().steel);
             }
             StoreState::Draining(secs) if secs < 20 => {
-                ta_ui::widgets::tag(ui, &tf("EMPTY IN {secs} S", &[("secs", &secs)]), pal().bad);
+                ta_ui::widgets::tag(&mut warning, &tf("EMPTY IN {secs} S", &[("secs", &secs)]), pal().bad);
             }
             _ => {}
         }
@@ -107,6 +113,14 @@ fn readout(ui: &mut egui::Ui, name: &str, s: &Store, color: Color32, spark: Opti
         }
     });
     row.response.rect
+}
+
+/// How wide a store's warning is at the most (in the player's language): the widest of those
+/// [`readout`] shows, a tag's margins round it.
+fn warning_width(ui: &egui::Ui) -> f32 {
+    let words = [t(n("STALLING")).to_string(), t(n("FULL")).to_string(), tf("EMPTY IN {secs} S", &[("secs", &19)])];
+    let tag = |w: &str| ta_ui::widgets::galley(ui, RichText::new(w).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 12.0;
+    words.iter().map(|w| tag(w)).fold(0.0, f32::max)
 }
 
 /// The income (filled) and the spending (a red line) over the last three minutes, small, in a
@@ -229,5 +243,26 @@ mod tests {
         assert!(tiers.windows(2).all(|w| w[0] >= w[1]), "{tiers:?}");
         assert_eq!((Tier::of(2000.0), Tier::of(1280.0), Tier::of(1100.0), Tier::of(700.0)), (Tier::Wide, Tier::Medium, Tier::Narrow, Tier::Tight));
         assert!(Tier::Wide.gauge() > Tier::Medium.gauge() && Tier::Medium.gauge() > Tier::Narrow.gauge() && Tier::Narrow.gauge() > Tier::Tight.gauge());
+    }
+
+    /// A store's readout keeps one width whatever it is doing: stalling, steady, full, draining
+    /// (metal makers switched on and off by the energy as it came and went stalled it many times a
+    /// second, and the bar jumped back and forth with its warning).
+    #[test]
+    fn a_readout_keeps_its_width_as_its_store_stalls_and_recovers() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let width = |state: StoreState| {
+            let store = Store { amount: 0.0, capacity: 1000.0, income: 12.5, wanted: 30.0, state };
+            let mut rect = Rect::NOTHING;
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                rect = readout(ui, "ENERGY", &store, pal().accent, None, Tier::Wide, 0.0);
+            });
+            rect.width()
+        };
+        let steady = width(StoreState::Steady);
+        for state in [StoreState::Stalling, StoreState::Full, StoreState::Draining(7)] {
+            assert_eq!(width(state), steady, "{state:?}");
+        }
     }
 }

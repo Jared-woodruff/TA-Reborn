@@ -103,6 +103,9 @@
 ### Fixed
 - With left-click orders, a quick right-click clears the selection even while the mouse is moving.
   Only a longer right-drag turns the view.
+- The top bar's metal and energy keep one width as a store stalls and recovers: its warning
+  (STALLING, FULL, EMPTY IN …) has a place kept for it. Metal makers switching on and off as the
+  energy came and went had the bar jumping back and forth many times a second.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A
