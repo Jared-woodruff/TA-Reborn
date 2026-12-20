@@ -371,7 +371,10 @@ pub const RECORD_VERSION: u32 = 50;
 /// it; a boom transport takes aboard a unit alongside its boom falls short of (`BOOM_SLACK`).
 /// 146: a player's unit given a mission script is the mission's until the script reaches an `s`
 /// or ends, as in TA (`MissionRules::held`); `s` no longer stops it.
-pub const SIMULATION_VERSION: u32 = 146;
+/// 148: a torpedo steers for its target only for its `weapontimer` (TA's run), and runs on
+/// straight the rest of its way (`WeaponType::guided_ticks`); one with no unit to go for runs
+/// straight on from the first.
+pub const SIMULATION_VERSION: u32 = 148;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
