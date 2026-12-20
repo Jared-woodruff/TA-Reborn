@@ -57,6 +57,20 @@
   Commander ordered to D-gun from the battle's view fires and loads as in TA.
 
 ### Changed
+- The skirmish page, laid out anew to set a battle up at a glance.
+  - **Starts:** the battlefield is a large picture of the map with every player's start marked in
+    their colour. Click a start to begin there, or drag any player's start onto another to move
+    them there (swapping with whoever starts there); the starts chosen are kept with the
+    skirmish. Right-click one to let the game deal it again. Allies' starts are joined by a line.
+  - **Players:** each player is a card with their colour, side and team, and a computer's level,
+    persona and bonus beneath. A click on its badge changes the colour. Players are added and
+    taken away whole, with no closed seats left.
+  - **Match-ups:** 1 V 1 up to 5 V 5, FREE FOR ALL and YOU VS ALL set the players and teams in one
+    click. A fight card over START BATTLE shows who fights whom.
+  - **Rules:** the rules that differ from TA Reborn's own show as tags under the map, and change in
+    a dialog of their own.
+  - **Fit:** the page fits the screen. The players' list scrolls instead of the whole page
+    shrinking, and the map list marks maps with too few starts for the players set up.
 - The computer players read a battle through a window of their own, which shows them only what
   their side sees: the groundwork for computer players that mods bring. They play exactly as
   before: they never looked past the fog of war.

@@ -845,3 +845,17 @@ the colon, lower case ("он думал слишком долго", "в нём �
 | written as one table, [{key}], where a list is wanted, [[{key}]] | записан одной таблицей, [{key}], а нужен список таблиц, [[{key}]] |
 | PLAY AGAINST IT / PLAY AGAINST… / PLAY AGAINST {name} (a mod's computer player, on the Mods page) | СЫГРАТЬ ПРОТИВ НЕГО / СЫГРАТЬ ПРОТИВ… / СЫГРАТЬ ПРОТИВ {name} |
 | FOLLOWS YOUR SIGNALS / TALKS IN THE CHAT (what a computer player does) | СЛЕДУЕТ ВАШИМ СИГНАЛАМ / ГОВОРИТ В ЧАТЕ |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Russian |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | РАЗДАТЬ ЗАНОВО |
+| Let the game deal every start again | Пусть игра заново раздаст все стартовые позиции |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | ВЫБРАТЬ СТАРТЫ |
+| RANDOM STARTS | СЛУЧАЙНЫЕ СТАРТЫ |
+| A free start (a start no player has) | Свободная стартовая позиция |
+| {n} V {n} (a match-up chip: players against players) | {n} НА {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | ПО УМОЛЧАНИЮ |
+| STANDARD (the rules tag: nothing changed) | СТАНДАРТНЫЕ |
+| {n} more set up, for a larger map | Ещё {n} — для большей карты |

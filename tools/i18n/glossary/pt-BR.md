@@ -865,3 +865,17 @@ SIMD, WASI, export_computer_player!, [[computer_player]]; mod.toml takes its art
 | your files (what a computer player's sandbox keeps from it) | os arquivos do seu computador ("seus arquivos" after jogadores da IA would read as theirs) |
 | A seat starts with this choice (the option's lit choice) | As vagas começam com esta escolha |
 | opponents and allies of their own (what such mods bring) | adversários e aliados próprios |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | pt-BR |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | REDISTRIBUIR |
+| Let the game deal every start again | Deixar o jogo distribuir de novo todas as posições iniciais |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | ESCOLHER POSIÇÕES |
+| RANDOM STARTS | POSIÇÕES ALEATÓRIAS |
+| A free start (a start no player has) | Posição inicial livre |
+| {n} V {n} (a match-up chip: players against players) | {n} X {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | PADRÕES |
+| STANDARD (the rules tag: nothing changed) | PADRÃO |
+| {n} more set up, for a larger map | Mais {n} à espera de um mapa maior |

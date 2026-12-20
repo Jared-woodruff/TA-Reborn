@@ -927,3 +927,17 @@ piaskownica, the game's engine silnik gry. Its options are opcje, an option's ch
 | things of its own (said in the battle's chat) | własne kwestie (kwestia, as a line of its own) |
 | A seat starts with this choice (the option's lit choice) | Miejsca zaczynają od tego wariantu |
 | opponents and allies of their own (what such mods bring) | własni przeciwnicy i sojusznicy |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Polski |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | ROZDAJ PONOWNIE |
+| Let the game deal every start again | Niech gra ponownie rozda wszystkie pozycje startowe |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | WYBIERZ STARTY |
+| RANDOM STARTS | LOSOWE STARTY |
+| A free start (a start no player has) | Wolna pozycja startowa |
+| {n} V {n} (a match-up chip: players against players) | {n} NA {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | DOMYŚLNE |
+| STANDARD (the rules tag: nothing changed) | STANDARDOWE |
+| {n} more set up, for a larger map | Jeszcze {n} – na większą mapę |

@@ -996,3 +996,17 @@ folder's name). Build it = Baue es; "Build it against …" = "Baue es gegen …"
 | A seat starts with this choice (an option's default) | Ein Platz beginnt mit dieser Wahlmöglichkeit (as "Die Plätze beginnen mit ihrer ersten") |
 | TA Reborn's own computer player plays its seats instead | Auf seinen Plätzen spielt stattdessen der eigene Computerspieler von TA Reborn |
 | the battle's chat | der Chat der Schlacht |
+
+Skirmish page (2026-12): the starts are dealt by the game unless the player chooses them.
+
+| English | Deutsch |
+|---|---|
+| DEAL AGAIN (deal = the game gives each player a start by its own rule, not at random) | NEU ZUTEILEN |
+| Let the game deal every start again | Alle Startpositionen vom Spiel neu zuteilen lassen |
+| CHOOSE STARTS (capitals: the starts on the skirmish page's map) | STARTS WÄHLEN |
+| RANDOM STARTS | ZUFÄLLIGE STARTS |
+| A free start (a start no player has) | Eine freie Startposition |
+| {n} V {n} (a match-up chip: players against players) | {n} V {n} |
+| DEFAULTS (the rules dialog's button, the rules as TA Reborn's own) | STANDARD |
+| STANDARD (the rules tag: nothing changed) | STANDARD |
+| {n} more set up, for a larger map | {n} in Reserve für eine größere Karte |
