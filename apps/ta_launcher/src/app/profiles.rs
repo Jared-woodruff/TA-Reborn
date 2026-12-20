@@ -685,8 +685,12 @@ impl LauncherApp {
             self.profiles.toasts = Default::default();
             self.store = store;
             self.config = config;
-            // (Their mods are as they left them: nothing turned on or off.)
+            // (Their mods are as they left them: nothing turned on or off, but the mods that come
+            // with TA Reborn these settings have not had yet, on once for them too.)
             self.followed_mods = crate::supcom::Followed::of(&self.config);
+            if self.config.mods.adopt(&self.mods.bundled_ids()) {
+                log::info!("the mods that come with TA Reborn turned on for this profile");
+            }
             self.profiles.active = Some(profile);
             // A record is a snapshot of one pinned identity, never shared on handover.
             self.profiles.details = None;

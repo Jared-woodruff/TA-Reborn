@@ -58,17 +58,19 @@ impl Offered {
 
 /// The computer players the mods `mods` bring that the game may offer, in load order: complete,
 /// their modules among their mods' own files in `vfs` (each mod's layer named by its id, as the
-/// game mounts them). Of two of one id in a mod, the first.
-pub fn offered(mods: &[ModInfo], vfs: &ta_vfs::Vfs) -> Vec<Offered> {
+/// game mounts them; `seated_only[i]`, whether mod i counts only where seated: its files whole,
+/// [`module_of`]). Of two of one id in a mod, the first.
+pub fn offered(mods: &[ModInfo], seated_only: &[bool], vfs: &ta_vfs::Vfs) -> Vec<Offered> {
     let mut out: Vec<Offered> = Vec::new();
-    for m in mods {
+    for (m, &only) in mods.iter().zip(seated_only.iter().chain(std::iter::repeat(&false))) {
         for player in &m.manifest.computer_players {
             let Some(path) = player.module_path().filter(|_| player.complete()) else {
                 log::info!("{}: the computer player {:?} is not offered: its id, module or options are not as the game needs them (the mod's check says what)", m.manifest.id, player.id);
                 continue;
             };
             let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-            if !vfs.layer_list(&m.manifest.id, dir, Some("wasm")).contains(&path) {
+            let listed = if only { vfs.layer_list_whole(&m.manifest.id, dir, Some("wasm")) } else { vfs.layer_list(&m.manifest.id, dir, Some("wasm")) };
+            if !listed.contains(&path) {
                 log::info!("{}: the computer player {:?} is not offered: its module {path} is not among the mod's files", m.manifest.id, player.id);
                 continue;
             }
@@ -166,19 +168,30 @@ fn why(failure: &Failure) -> &'static str {
 }
 
 /// What the players are told when the mod's computer player playing `player` (as the battle
-/// names them: "AI (TA42)") stops, or cannot start.
+/// names them: "TA42 AI") stops, or cannot start.
 pub fn stopped_words(player: &str, failure: &Failure) -> String {
-    tf("{player} stopped: {why}. TA Reborn's own computer player plays on in its place.", &[("player", &player), ("why", &why(failure))])
+    tf("{player} stopped: {why}. Reborn AI plays on in its place.", &[("player", &player), ("why", &why(failure))])
 }
 
-/// The files under `ai/` a battle's computer players made as mods may read: the game's files as
-/// they are mounted (the install, TA Reborn's own, the mods in play), listed now with their sizes,
-/// each read when a module first asks for it and kept for the battle. Every computer of a
-/// multiplayer battle has the same: its check of the game's files covers them.
-pub fn ai_files(vfs: &Arc<ta_vfs::Vfs>) -> Arc<AiFiles> {
-    let read = vfs.clone();
-    let listed = vfs.list("ai", None, true).into_iter().filter_map(|p| vfs.size(&p).map(|n| (p, n))).collect();
-    AiFiles::new(listed, move |path| read.read_opt(path))
+/// The files under `ai/` the battle `setup`'s computer players made as mods may read: the game's
+/// files as they are mounted (the install, TA Reborn's own, the mods in play), but those of the
+/// mods that count only where seated that it does not seat, theirs beneath the others'
+/// (`ta_vfs::mods::BattleAiFiles`), listed now with their sizes and read as its first module
+/// starts, kept for the battle. Every computer of a multiplayer battle has the same: its check of
+/// the game's files covers them, and the lobby's of the mods it seats.
+pub fn ai_files(assets: &Assets, setup: &crate::setup::GameSetup) -> Arc<AiFiles> {
+    let seated = setup.seated_mods().into_iter().map(String::from).collect();
+    let battle = ta_vfs::mods::BattleAiFiles::new(&assets.vfs, &assets.mods.seated_only(), &seated);
+    let read = assets.vfs.clone();
+    AiFiles::new(battle.listed.clone(), move |path| battle.read(&read, path))
+}
+
+/// The module at `path` of the mod `id`, as the game mounts it: from its own files, and for a mod
+/// that counts only where seated (`seat_only`), whatever a mod after it replaces `ai/` with (its
+/// files are not the game's data, and a lobby checks them seat by seat: the module every computer
+/// of a battle starts, whichever order its mods are on in).
+pub fn module_of(vfs: &ta_vfs::Vfs, id: &str, path: &str, seat_only: bool) -> ta_vfs::Result<Vec<u8>> {
+    if seat_only { vfs.read_layer_whole(id, path) } else { vfs.read_layer(id, path) }
 }
 
 /// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its
@@ -193,7 +206,7 @@ pub fn start(assets: &Assets, m: &ModComputer, player: u8, files: &Arc<AiFiles>,
         return (stand_in(), Err(Failure::Load("its mod is not in play".into())));
     };
     let Some(path) = own.module_path() else { return (stand_in(), Err(Failure::Load("no module".into()))) };
-    let bytes = match assets.vfs.read_layer(&info.manifest.id, &path) {
+    let bytes = match module_of(&assets.vfs, &info.manifest.id, &path, assets.mods.counts_only_where_seated(&info.manifest.id)) {
         Ok(bytes) => bytes,
         Err(e) => {
             log::warn!("player {player}'s computer player {}/{}: {path}: {e}; TA Reborn's own plays in its place", m.mod_id, m.id);

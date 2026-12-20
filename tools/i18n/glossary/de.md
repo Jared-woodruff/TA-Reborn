@@ -1018,3 +1018,21 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | BASE (the plate at the head of the load order, standing for the base game) | BASIS |
 | OFF · {n} (the heading of the installed mods that are off, under the load order) | AUS · {n} |
 | No files in common with the other mods on | Keine gemeinsamen Dateien mit den anderen eingeschalteten Mods |
+
+## Reborn AI and the mods that come with TA Reborn (`setup.rs`, `game.rs`, `mod_ai.rs`, `lobby/`, `modlist.rs`, `pages/mods.rs`)
+
+"Reborn AI" is a name (TA Reborn's own computer player, beside a mod's "TA42 AI"): kept as written, without
+an article ("An seiner Stelle spielt Reborn AI weiter", "Reborn AI ({level})"). The lobby's lines on a
+computer player's mod follow its map lines ("{name} hat diese Karte nicht", KARTE FEHLT); a "sie" that could
+point at die Schlacht is written "die Mod" instead.
+
+| English | Deutsch |
+|---|---|
+| Reborn AI | Reborn AI |
+| the mod a computer player here comes with / one of this battle's computer players | die Mod {name}, aus der hier ein Computerspieler stammt ("{person} hat die Mod {name} nicht, aus der hier …") / aus der einer der Computerspieler dieser Schlacht stammt |
+| the mods these computer players come with (short, in a tip) | die Mods dieser Computerspieler |
+| seat (a computer player) / seat other computer players | einsetzen ("der Host einen anderen Computerspieler einsetzt") / Setze andere Computerspieler ein |
+| NO {name} / OTHER VERSION OF {name} (under a person, a mod's name) / CHECKING THE COMPUTER PLAYERS… | {name} FEHLT / ANDERE VERSION VON {name} / COMPUTERSPIELER WERDEN GEPRÜFT… |
+| {name}: no {mod} / {name}: another version of {mod} | {name}: {mod} fehlt / {name}: andere Version von {mod} |
+| comes with TA Reborn (a mod; a mod folder's label) / COMES WITH TA REBORN (tag) | in TA Reborn enthalten (In TA Reborn enthalten) / IN TA REBORN ENTHALTEN |
+| is updated with it (TA Reborn) | wird mit dem Spiel aktualisiert |

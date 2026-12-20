@@ -38,11 +38,14 @@ impl Assets {
     }
 
     /// What a record of `setup` made now is checked against: the shared rules, its map and
-    /// mission, and the units its mission allows (named in the mission's OTA, itself in the hash).
+    /// mission, the units its mission allows (named in the mission's OTA, itself in the hash), and
+    /// the mods it seats computer players of that count only where seated (their digests:
+    /// `record_mods::InPlay::seated_digest`; a battle seating none has the hash it always had).
     pub fn record_data_hash(&self, setup: &GameSetup) -> u64 {
         let mission = setup.mission.as_ref();
         let use_only = mission.and_then(|m| ta_data::mission::Mission::load(&self.vfs, &m.file)).map(|m| m.use_only);
-        self.compatibility.for_battle(&setup.map, mission.map(|m| m.file.as_str()), use_only.as_deref())
+        let battle = self.compatibility.for_battle(&setup.map, mission.map(|m| m.file.as_str()), use_only.as_deref());
+        self.mods.seated_digest(battle, setup)
     }
 
     /// The hash a record of `version` was made with (41 to 44 left a mission's units out).
@@ -75,7 +78,9 @@ impl Assets {
         let selectable_maps = MapEntry::enabled_catalogue(&vfs, maps);
         let maps = MapEntry::catalogue(&vfs);
         let campaigns = ta_data::mission::campaigns(&vfs);
-        let compatibility = ta_data::Compatibility::load(&vfs);
+        // (The mods that count only where a battle seats their computer players: not the game's
+        // data, accounted for seat by seat.)
+        let compatibility = ta_data::Compatibility::load_leaving_out(&vfs, &mods.seated_only());
         let data_hash = compatibility.global();
         log::info!(
             "assets loaded in {:.0} ms: {} unit types, {} skirmish maps, {} campaigns",
@@ -270,6 +275,13 @@ pub fn bonus_name(bonus: ta_sim::AiBonus) -> &'static str {
         ta_sim::AiBonus::Plus100 => n("+100%"),
     }
 }
+
+/// TA Reborn's own computer player's name, as the seats offer it beside the mods' ("TA42 AI"...)
+/// and the battle names its players ("Reborn AI (Hard)"; through `t`).
+pub const REBORN_AI: &str = n("Reborn AI");
+
+/// What the seats say of TA Reborn's own computer player under the pointer (through `t`).
+pub const REBORN_AI_HINT: &str = n("TA Reborn's own computer player, built into the game: choose how hard it plays and how. Computer players from mods are listed after it.");
 
 /// A computer player's level as the interface shows it, its bonus after its difficulty where it
 /// has one: "Hard", "Hard +50%".
@@ -788,6 +800,19 @@ impl GameSetup {
     /// battle, which bring their own computer players.
     pub fn is_skirmish(&self) -> bool {
         self.mission.is_none() && self.scenario.is_none() && self.conquest.is_none()
+    }
+
+    /// The mods whose computer players the battle seats (`Controller::ModAi`), each once, in the
+    /// order of their ids: those a mod that counts only where it is seated counts in
+    /// (`record_mods::InPlay`).
+    pub fn seated_mods(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = self.players.iter().filter_map(|p| match &p.controller {
+            Controller::ModAi(m) => Some(m.mod_id.as_str()),
+            _ => None,
+        }).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     /// The bonus `player` plays with: its computer player's, in a skirmish; off for a person,

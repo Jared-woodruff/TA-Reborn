@@ -2461,6 +2461,31 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   longer match its listed size reads as `missing`). Every computer of a multiplayer battle has the same: `Compatibility::load`'s
   hash covers `ai/`, and a record's mods their files. The game's own computer players are given
   neither (`Queries`' defaults: no files).
+* **Mods of computer players alone count only where seated** (`ta_vfs::mods::counts_only_where_seated`:
+  a mod bringing computer players and nothing else of a battle's, its `ai/` files only its named
+  modules and `ai/<its id>/`). Such a mod is left out of everything every battle goes by: the
+  data hash (`Compatibility::load_leaving_out`, through the VFS's reads "without" those layers,
+  `Vfs::list_without`/`read_without`/`origin_without`, which fall back on the file a kept layer
+  had under it, so a left-out layer is as if never mounted), the network's
+  (`InPlay::network_hash` skips it), a record's list of mods (`InPlay::record_for` names it only
+  when the battle seats one of its computer players) and the records' mod check
+  (`ModCheck::knowing_what_counts_only_where_seated`, the game's `Verdict::of` and the launcher's
+  `battles::mod_check`). A battle that seats one mixes its digest into the record's data hash
+  (`InPlay::seated_digest`), and its `ai/` files lie beneath the counted layers' (`BattleAiFiles`:
+  those seated in id order, never over a counted file, so every computer reads the same whatever
+  each has turned on). The lobby asks each person for their copies (`Msg::ComputerPlayers`, sent
+  after `Msg::Maps` on the welcome: each mod of computer players alone they have, by its
+  `InPlay` digest) and shows per seat who lacks the seated ones or has another version
+  (`Lobby::computer_mods`, `MapStatus` by person); the battle starts once everyone has them
+  (`Lobby::everyone_has_the_computer_players`), and a player coming back mid-battle is checked
+  too (`Session::with_computer_mods`, `Refusal::ComputerPlayer`), as for the map.
+* **Mods that come with the game** (`ta_vfs::mods::bundled_dir`: `assets/mods` in the program's
+  folder, the macOS bundle's Resources, or a development tree's; `TA_REBORN_BUNDLED_MODS`
+  overrides it) are the first of `standard_folders` (`BUNDLED_FOLDER_LABEL`), so their copy wins.
+  `ta_config::Mods::adopt` turns each on once per profile (`Mods::offered` remembers it), in the
+  launcher's start and profile switch and the game's start; the launcher neither updates nor
+  removes them (`ModList::in_game_folder`, `not_updated_here`, `not_removed_here`). The
+  packages carry them as part of `assets` (the installer replaces `assets` on an update).
 * Fuel is counted the same on every computer from `init` on: instantiating lays the module's
   data into memory a page at a time, and the pages are the compiler's (4 KiB on x86-64, 16 on
   Apple's processors, 64 for Pulley), so instantiating has an allowance of its own and `init`
@@ -4300,7 +4325,7 @@ where the units go (`hud/domain.rs`, below).
   reads it, so copies alike in their files but not there do not play together), unauthenticated joins after the
   game started, and newcomers without the lobby's password when it has one
   (`Host::set_password`; players coming back with their credential need none). `Reject` carries
-  a `Refusal` (version, data, started, credential, name, password), which the joining player's
+  a `Refusal` (version, data, started, credential, name, password, map, computer player), which the joining player's
   game words in their own language. A data refusal carries the host's mods in load order
   (`Refusal::Data { mods }`, `Host::set_mods`: each `NetMod`'s id, name, version, the digest of
   its files as records keep it, and whether it gives the game anything besides maps); the

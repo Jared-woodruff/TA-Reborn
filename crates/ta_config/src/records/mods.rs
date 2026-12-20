@@ -62,6 +62,18 @@ impl ModCheck {
         self
     }
 
+    /// The same, where the mods on now that it was made without include mods that count only in a
+    /// battle that seats one of their computer players (`only_where_seated`, by id:
+    /// `ta_vfs::mods::counts_only_where_seated`): a record names such a mod when its battle seated
+    /// one, so one it does not name gave its battle nothing. It is no more mod, and it stays on as
+    /// the record's mods are put back, as one that gives a battle nothing does.
+    pub fn knowing_what_counts_only_where_seated(mut self, only_where_seated: impl Fn(&str) -> bool) -> ModCheck {
+        for m in self.extra.iter_mut().filter(|m| only_where_seated(&m.id)) {
+            m.digest = GIVES_NOTHING;
+        }
+        self
+    }
+
     /// The mods on now that it was made without, but map packs ([`is_map_pack`]) and those that
     /// give a battle nothing ([`gives_nothing`]).
     pub fn others(&self) -> impl Iterator<Item = &RecordMod> {
@@ -352,6 +364,25 @@ mod tests {
         };
         let both = [gameplay.clone(), nothing("rival"), nothing("shunned"), nothing("fine")];
         assert_eq!(check(&[gameplay.clone()], &both, &both).load_order(clash), ["gameplay", "fine"]);
+    }
+
+    /// A mod of computer players that counts only where seated, on now, is no more mod to a record
+    /// that does not name it (its battle seated none of them), and stays on as the record's mods are
+    /// put back; one the record names (its battle seated it) is needed as any other.
+    #[test]
+    fn a_computer_players_mod_counts_only_where_its_battle_seated_it() {
+        let (a, bots) = (m("a", "1", 1), m("bots", "1", 2));
+        let only = |id: &str| id == "bots";
+        let unseated = check(&[a.clone()], &[a.clone(), bots.clone()], &[a.clone(), bots.clone()]).knowing_what_counts_only_where_seated(only);
+        assert!(unseated.matches(), "{unseated:?}");
+        let off = check(&[a.clone()], &[bots.clone()], &[a.clone(), bots.clone()]).knowing_what_counts_only_where_seated(only);
+        assert_eq!(off.load_order(|_| None), ["a", "bots"], "it stays on");
+        let seated = check(&[a.clone(), bots.clone()], &[a.clone()], &[a.clone(), bots.clone()]).knowing_what_counts_only_where_seated(only);
+        assert_eq!(seated.needed[1].1, Need::Off { version: "1".into(), same: Some(true) });
+        assert!(!seated.matches() && seated.switchable());
+        let other = check(&[bots.clone()], &[m("bots", "2", 3)], &[]).knowing_what_counts_only_where_seated(only);
+        assert_eq!(other.needed[0].1, Need::OtherVersion("2".into()), "another copy of a mod it seated");
+        assert!(!check(&[a.clone()], &[a.clone(), bots.clone()], &[]).matches(), "a mod that counts wherever it is on");
     }
 
     #[test]

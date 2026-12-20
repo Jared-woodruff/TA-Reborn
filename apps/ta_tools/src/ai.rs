@@ -429,11 +429,16 @@ fn target_installed(dir: &Path) -> Result<()> {
 }
 
 /// Builds the crate in `dir` (`cargo build --release`, for WebAssembly as its `.cargo/config.toml`
-/// says), the compiler's words on the terminal: the modules it made.
+/// says), the compiler's words on the terminal: the modules it made. No path of this computer is
+/// kept in them ([`path_remaps`]).
 fn cargo_build(dir: &Path) -> Result<Vec<PathBuf>> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    // (Added to the project's own `target.wasm32-unknown-unknown.rustflags`: cargo joins the
+    // arrays.)
+    let flags: Vec<String> = path_remaps(dir).iter().map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display())).collect();
+    let config = format!("target.wasm32-unknown-unknown.rustflags=[{}]", flags.iter().map(|f| toml_string(f)).collect::<Vec<_>>().join(", "));
     let output = std::process::Command::new(cargo)
-        .args(["build", "--release", "--target", "wasm32-unknown-unknown", "--message-format=json-render-diagnostics"])
+        .args(["build", "--release", "--target", "wasm32-unknown-unknown", "--message-format=json-render-diagnostics", "--config", &config])
         .current_dir(dir)
         .stderr(std::process::Stdio::inherit())
         .output()
@@ -450,9 +455,66 @@ fn cargo_build(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(modules)
 }
 
+/// Where the build's sources lie on this computer, each with the name a module keeps for it
+/// instead (rustc's `--remap-path-prefix`, the most particular last, as rustc takes the last that
+/// matches): cargo's own folder (the crates downloaded) as `cargo`, and each crate found by path
+/// (the project's own, the kit's) by its name. A panic's place then names `ta_ai/src/lib.rs`, not
+/// a folder of the modder's, and a module is the same wherever it is built.
+fn path_remaps(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut remaps: Vec<(PathBuf, String)> = Vec::new();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    if let Some(cargo_home) = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| home.map(|h| h.join(".cargo"))) {
+        remaps.push((cargo_home, "cargo".into()));
+    }
+    let project = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let name = project.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
+    remaps.push((project, name));
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let metadata = std::process::Command::new(cargo).args(["metadata", "--format-version", "1"]).current_dir(dir).stderr(std::process::Stdio::null()).output();
+    if let Ok(output) = metadata
+        && output.status.success()
+        && let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+    {
+        for package in metadata["packages"].as_array().into_iter().flatten().filter(|p| p["source"].is_null()) {
+            let (Some(name), Some(manifest)) = (package["name"].as_str(), package["manifest_path"].as_str()) else { continue };
+            if let Some(root) = Path::new(manifest).parent() {
+                remaps.push((root.to_path_buf(), name.to_string()));
+            }
+        }
+    }
+    remaps.sort_by_key(|(from, _)| from.components().count());
+    remaps.dedup_by(|a, b| a.0 == b.0);
+    remaps
+}
+
+/// `text` as a TOML string (JSON's escapes are TOML's).
+fn toml_string(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A module keeps no path of the computer it was built on: cargo's folder and each crate found
+    /// by path stand for their names, the most particular taking precedence, and the flags reach
+    /// cargo as TOML strings whatever the paths hold.
+    #[test]
+    fn a_built_module_keeps_no_path_of_this_computer() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let remaps = path_remaps(here);
+        let names: Vec<&str> = remaps.iter().map(|(_, to)| to.as_str()).collect();
+        // (Cargo's folder, the folder given and the workspace's crates by their names.)
+        assert!(["cargo", "ta_tools", "ta_ai"].iter().all(|name| names.contains(name)), "{remaps:?}");
+        // (Each after any folder holding it: rustc takes the last that matches.)
+        assert!(remaps.windows(2).all(|w| w[0].0.components().count() <= w[1].0.components().count()), "{remaps:?}");
+        let ai = &remaps[names.iter().position(|n| *n == "ta_ai").unwrap()].0;
+        assert!(ai.ends_with(Path::new("crates").join("ta_ai")), "{remaps:?}");
+        for flag in [r"--remap-path-prefix=C:\Users\x y\.cargo=cargo", r#"--remap-path-prefix=/home/o'neil/"ai"=ai"#] {
+            let parsed: toml::Table = format!("flags = [{}]", toml_string(flag)).parse().unwrap();
+            assert_eq!(parsed["flags"][0].as_str(), Some(flag));
+        }
+    }
 
     /// The kit holds what a project needs: the contract, each crate's manifest and sources (the
     /// game's own computer player's without its tests and its parts over the simulation), the

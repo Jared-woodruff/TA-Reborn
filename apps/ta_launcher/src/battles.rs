@@ -447,7 +447,10 @@ pub fn mod_check(record: &Record, mods: &crate::modlist::ModList) -> Option<ta_c
     };
     let installed: Vec<_> = mods.mods.iter().map(|m| as_record(&m.info)).collect();
     let gives_nothing = |id: &str| mods.get(id).is_some_and(|m| m.gives_battle_nothing);
-    Some(ta_config::records::mods::check(recorded, &on, &installed).knowing_what_gives_nothing(gives_nothing))
+    // (A mod of computer players that counts only where they are seated: a record names it when
+    // its battle seated one, as the game does.)
+    let only_where_seated = |id: &str| mods.get(id).is_some_and(|m| m.counts_only_where_seated);
+    Some(ta_config::records::mods::check(recorded, &on, &installed).knowing_what_gives_nothing(gives_nothing).knowing_what_counts_only_where_seated(only_where_seated))
 }
 
 /// Whether to ask before opening: a mod it needs is not as it was, the order is another, or a mod

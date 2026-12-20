@@ -66,8 +66,10 @@ pub(crate) fn message_memory(message: &Msg) -> usize {
         Msg::Resume { start: s, history: h, .. } => history_memory(h)
             + s.slots.capacity() * std::mem::size_of::<crate::LobbySlot>() + s.spectators.capacity() * std::mem::size_of::<(u8, String)>(),
         Msg::Lobby(l) | Msg::Rematch(l) => l.slots.capacity() * std::mem::size_of::<crate::LobbySlot>() + l.spectators.capacity() * std::mem::size_of::<(u8, String)>()
-            + l.map_status.capacity() * std::mem::size_of::<(u8, crate::MapStatus)>(),
+            + l.map_status.capacity() * std::mem::size_of::<(u8, crate::MapStatus)>()
+            + l.computer_mods.capacity() * std::mem::size_of::<(u8, crate::MapStatus, String)>(),
         Msg::Maps(maps) => maps.capacity() * std::mem::size_of::<(String, u64)>(),
+        Msg::ComputerPlayers(mods) => mods.capacity() * std::mem::size_of::<(String, [u8; 16])>(),
         Msg::Reject { reason: crate::Refusal::Data { mods } } => mods.capacity() * std::mem::size_of::<crate::NetMod>(),
         Msg::Start(s) => s.slots.capacity() * std::mem::size_of::<crate::LobbySlot>() + s.spectators.capacity() * std::mem::size_of::<(u8, String)>(),
         Msg::Waiting(names) => names.capacity() * std::mem::size_of::<String>(),
@@ -106,7 +108,8 @@ fn valid_slots(slots: &[crate::LobbySlot], spectators: &[(u8, String)]) -> bool 
 
 pub(crate) fn host_message(message: &Msg) -> bool {
     match message {
-        Msg::Lobby(l) | Msg::Rematch(l) => l.map.len() <= 512 && l.title.len() <= 256 && valid_slots(&l.slots, &l.spectators) && l.map_status.len() <= 32 && l.map_title.len() <= 256,
+        Msg::Lobby(l) | Msg::Rematch(l) => l.map.len() <= 512 && l.title.len() <= 256 && valid_slots(&l.slots, &l.spectators) && l.map_status.len() <= 32 && l.map_title.len() <= 256
+            && l.computer_mods.len() <= 32 && l.computer_mods.iter().all(|(_, _, name)| name.len() <= crate::MOD_TEXT_MAX),
         Msg::Start(s) | Msg::Resume { start: s, .. } => {
             s.map.len() <= 512 && valid_slots(&s.slots, &s.spectators)
                 && (!matches!(message, Msg::Resume { player, .. } if *player as usize >= s.slots.iter().filter(|s| s.kind.plays()).count()))

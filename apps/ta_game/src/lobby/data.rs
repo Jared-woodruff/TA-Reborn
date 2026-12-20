@@ -1,6 +1,6 @@
 //! What the network compares of the game data, and what a player is told when it differs: our
 //! mods as a host tells them to a player it turns away (`ta_net::NetMod`), the maps we tell a host
-//! we have (`ta_net::Msg::Maps`), and a refusal for other data in the player's words: which of
+//! we have (`ta_net::Msg::Maps`), the mods of computer players we have (`ta_net::Msg::ComputerPlayers`), and a refusal for other data in the player's words: which of
 //! their mods differ from the host's and what to do, or, when none does, that the installs differ.
 
 use ta_config::records::RecordMod;
@@ -21,7 +21,15 @@ const SUPCOM_FACTIONS: &str = "supcom-factions";
 /// Our mods in load order, as a host tells them: each with whether it gives the game anything
 /// besides maps (waits for their digests, worked out as the game starts, if they are not done).
 pub(super) fn our_mods(assets: &Assets) -> Vec<NetMod> {
-    assets.mods.record().into_iter().map(|m| NetMod { data: assets.compatibility.gives_data(&m.id), id: m.id, name: m.name, version: m.version, digest: m.digest }).collect()
+    assets.mods.counted().into_iter().map(|m| NetMod { data: assets.compatibility.gives_data(&m.id), id: m.id, name: m.name, version: m.version, digest: m.digest }).collect()
+}
+
+/// The mods we have on that count only where a battle seats one of their computer players, each
+/// by its id with its name and digest (as records keep them), in load order (at most
+/// [`ta_net::MAX_MODS`]): what we tell a host (`ta_net::Msg::ComputerPlayers`), and what a host
+/// checks each person's against (`ta_net::Lobby::computer_mods`).
+pub(super) fn our_computer_mods(assets: &Assets) -> Vec<(String, String, [u8; 16])> {
+    assets.mods.record().into_iter().filter(|m| assets.mods.counts_only_where_seated(&m.id)).take(ta_net::MAX_MODS).map(|m| (m.id, m.name, m.digest)).collect()
 }
 
 /// The maps we have, each by its file stem with the digest of its contents, as a host is told

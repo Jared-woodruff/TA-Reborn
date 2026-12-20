@@ -120,6 +120,11 @@ pub struct NetLobby {
     /// (told with the lobby, for those without a copy).
     own_maps: BTreeMap<String, u64>,
     titles: BTreeMap<String, String>,
+    /// Host: each map's seats (`max_slots`), by name: the slots a battle plays.
+    seats: BTreeMap<String, usize>,
+    /// Host: the mods we have on that count only where a battle seats one of their computer
+    /// players (id, name, digest), what each person's are checked against.
+    own_computer_mods: Vec<(String, String, [u8; 16])>,
 }
 
 /// A host for a lobby on `port`: joining players must have our game data but its maps (the
@@ -135,6 +140,21 @@ pub(crate) fn bind_host(port: u16, assets: &Assets) -> std::io::Result<Host> {
 fn map_status(host: &Host, state: &Lobby, ours: Option<u64>) -> Vec<(u8, MapStatus)> {
     let mut status: Vec<(u8, MapStatus)> = host.peers().into_iter().map(|(peer, _)| (peer, MapStatus::of(ours, host.peer_map(peer, &state.map)))).collect();
     status.sort_by_key(|(peer, _)| *peer);
+    status
+}
+
+/// Host: whether each person in the lobby (by peer, in order) has the mods the seated computer
+/// players come with that count only where seated (`own`: ours, id, name and digest), from what
+/// they told us of theirs: the first they lack or have another version of, with its name. Only
+/// the first `max` slots are seated: those the map has no room for play no part (the battle
+/// starts without them, `NetLobby::start`).
+fn computer_mods(host: &Host, state: &Lobby, own: &[(String, String, [u8; 16])], max: usize) -> Vec<(u8, MapStatus, String)> {
+    let seated: Vec<&(String, String, [u8; 16])> = own.iter().filter(|(id, ..)| state.slots.iter().take(max).any(|s| matches!(&s.kind, SlotKind::ModAi { mod_id, .. } if mod_id == id))).collect();
+    let mut status: Vec<(u8, MapStatus, String)> = host.peers().into_iter().map(|(peer, _)| {
+        let worst = seated.iter().map(|(id, name, digest)| (MapStatus::of(Some(*digest), host.peer_computer_mod(peer, id)), name)).find(|(status, _)| *status != MapStatus::Ready);
+        worst.map_or((peer, MapStatus::Ready, String::new()), |(status, name)| (peer, status, name.clone()))
+    }).collect();
+    status.sort_by_key(|(peer, ..)| *peer);
     status
 }
 
@@ -154,6 +174,8 @@ fn refusal_text(reason: &ta_net::Refusal, assets: &Assets) -> String {
         R::Password => ta_ui::i18n::t("That is not the battle's password.").to_string(),
         R::Map { map, other: false } => ta_ui::i18n::tf("You do not have this battle's map, {map}: turn on its map pack in the launcher to come back.", &[("map", map)]),
         R::Map { map, other: true } => ta_ui::i18n::tf("Your copy of this battle's map, {map}, is not the host's version: you need the host's to come back.", &[("map", map)]),
+        R::ComputerPlayer { name, other: false } => ta_ui::i18n::tf("You do not have {name}, the mod one of this battle's computer players comes with: turn it on in the launcher to come back.", &[("name", &ta_ui::i18n::td(name))]),
+        R::ComputerPlayer { name, other: true } => ta_ui::i18n::tf("Your copy of {name}, the mod one of this battle's computer players comes with, is not the host's version: you need the host's to come back.", &[("name", &ta_ui::i18n::td(name))]),
     }
 }
 
@@ -174,6 +196,7 @@ impl NetLobby {
             countdown: None,
             map_status: Vec::new(),
             map_title: String::new(),
+            computer_mods: Vec::new(),
         };
         NetLobby::hosting_with(host, name, assets, state)
     }
@@ -186,7 +209,9 @@ impl NetLobby {
         let address = local_address(host.port);
         let own_maps = assets.compatibility.map_digests().into_iter().collect();
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();
-        NetLobby { beacon, address, seed, own_maps, titles, sides: side_keys(assets), seen: state.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
+        let seats = assets.maps.iter().map(|m| (m.name.clone(), start_positions(assets, &m.name))).collect();
+        let own_computer_mods = data::our_computer_mods(assets);
+        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
     }
 
     fn joined(client: Client, name: &str, key: reconnect::Key, address: Option<String>) -> NetLobby {
@@ -233,6 +258,7 @@ impl NetLobby {
         }
         state.spectators.retain(|(peer, _)| here.contains(peer));
         state.map_status.retain(|(peer, _)| here.contains(peer));
+        state.computer_mods.retain(|(peer, ..)| here.contains(peer));
         state.countdown = None;
         host.broadcast(&Msg::Rematch(state.clone()));
         let mut lobby = NetLobby::hosting_with(host, name, assets, state);
@@ -270,6 +296,8 @@ impl NetLobby {
             closing: false,
             own_maps: BTreeMap::new(),
             titles: BTreeMap::new(),
+            seats: BTreeMap::new(),
+            own_computer_mods: Vec::new(),
         }
     }
 
@@ -329,7 +357,7 @@ impl NetLobby {
         }
         let humans: Vec<&LobbySlot> = self.state.slots.iter().filter(|s| matches!(s.kind, SlotKind::Human { .. })).collect();
         let ready = humans.iter().all(|s| s.ready || matches!(&s.kind, SlotKind::Human { peer: 0, .. }));
-        if humans.len() >= players && ready && self.state.everyone_has_the_map() {
+        if humans.len() >= players && ready && self.state.everyone_has_the_map() && self.state.everyone_has_the_computer_players() {
             let max = max_slots(&self.state, assets);
             // `TA_NET_AIS=n`: n hard computer players join them (their orders are derived on
             // every machine: the check covers them).
@@ -372,6 +400,9 @@ impl NetLobby {
             // (Who has the map as it now is: a map just chosen goes out with its own, and its name.)
             self.state.map_status = map_status(h, &self.state, self.own_maps.get(&self.state.map.to_ascii_lowercase()).copied());
             self.state.map_title = self.titles.get(&self.state.map).cloned().unwrap_or_default();
+            // (And who has the mods the seated computer players come with.)
+            let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
+            self.state.computer_mods = computer_mods(h, &self.state, &self.own_computer_mods, max);
             h.broadcast(&Msg::Lobby(self.state.clone()));
         }
     }
@@ -479,7 +510,8 @@ impl NetLobby {
                 // Who has the battle's map, as they have told us their maps: told when it
                 // changes (that alone calls off no countdown: it can only have become ready).
                 let status = map_status(host, &self.state, self.own_maps.get(&self.state.map.to_ascii_lowercase()).copied());
-                let found = status != self.state.map_status;
+                let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
+                let found = status != self.state.map_status || computer_mods(host, &self.state, &self.own_computer_mods, max) != self.state.computer_mods;
                 if pictures {
                     self.broadcast_portraits();
                 }
@@ -532,6 +564,9 @@ impl NetLobby {
                                 // The maps we have, for the host to see whether we have the
                                 // battle's (whichever it chooses, as long as we are connected).
                                 c.send(&Msg::Maps(data::our_maps(assets)));
+                                // And the mods of computer players we have, for the host to see
+                                // whether we have those of the computer players it seats.
+                                c.send(&Msg::ComputerPlayers(data::our_computer_mods(assets).into_iter().map(|(id, _, digest)| (id, digest)).collect()));
                                 if self.auto_watch {
                                     c.send(&Msg::SetSpectator(true));
                                 }
@@ -678,7 +713,9 @@ impl NetLobby {
         // check does not see them again.)
         let title = self.titles.get(&info.map).cloned().unwrap_or_else(|| info.map.clone());
         let digest = self.own_maps.get(&info.map.to_ascii_lowercase()).copied();
-        LobbyAction::Start(setup, Session::host(host, &info).with_lobby(&self.state).with_map(&title, digest))
+        // (And the mods its seated computer players come with, as for the map.)
+        let seated: Vec<(String, String, [u8; 16])> = self.own_computer_mods.iter().filter(|(id, ..)| info.slots.iter().any(|s| matches!(&s.kind, SlotKind::ModAi { mod_id, .. } if mod_id == id))).cloned().collect();
+        LobbyAction::Start(setup, Session::host(host, &info).with_lobby(&self.state).with_map(&title, digest).with_computer_mods(seated))
     }
 }
 

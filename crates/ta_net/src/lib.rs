@@ -159,8 +159,12 @@ pub use transport::{Client, Host, HostEvent};
 /// 152: simulation 143, builders reclaim enemy units.
 /// 153: simulation 144, Ambush!'s convoy is the mission's.
 /// 154: simulation 145, transports pick up any side's units.
-/// 155: simulation 146, scripted mission units are the mission's until their `s`.
-pub const PROTOCOL: u32 = 155;
+/// 156: a mod of computer players alone counts only where one of its players is seated: out of
+/// the data hash, its digest told to the host (`Msg::ComputerPlayers`), checked seat by seat
+/// (`Lobby::computer_mods`), a player coming back without it turned away
+/// (`Refusal::ComputerPlayer`).
+/// 157: simulation 146, scripted mission units are the mission's until their `s`.
+pub const PROTOCOL: u32 = 157;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -230,8 +234,9 @@ pub enum MapStatus {
 
 impl MapStatus {
     /// What a person's map (`theirs`: their digest of it, `None` without one) is against the
-    /// host's (`ours`); `None` for `theirs` itself when they have not told their maps yet.
-    pub fn of(ours: Option<u64>, theirs: Option<Option<u64>>) -> MapStatus {
+    /// host's (`ours`); `None` for `theirs` itself when they have not told their maps yet. (A mod a
+    /// seated computer player comes with is told the same way: [`Lobby::computer_mods`].)
+    pub fn of<T: PartialEq>(ours: Option<T>, theirs: Option<Option<T>>) -> MapStatus {
         match (ours, theirs) {
             (_, None) => MapStatus::Checking,
             (Some(a), Some(Some(b))) if a == b => MapStatus::Ready,
@@ -331,6 +336,11 @@ pub enum Msg {
     /// digest of its contents (`ta_data::Compatibility::map_digests`; at most [`MAX_MAPS`]). The
     /// host keeps it for the connection, to tell who has the battle's map ([`Lobby::map_status`]).
     Maps(Vec<(String, u64)>),
+    /// Peer → host, once welcomed: the mods we have on that count only where a battle seats one
+    /// of their computer players (`ta_vfs::mods::counts_only_where_seated`), each by its id with
+    /// its digest as records keep it (at most [`MAX_MODS`]). The host keeps it for the connection,
+    /// to tell who has the mods the seated computer players come with ([`Lobby::computer_mods`]).
+    ComputerPlayers(Vec<(String, [u8; 16])>),
 }
 
 /// Why a host turned a player away (told in the player's own language).
@@ -352,6 +362,10 @@ pub enum Refusal {
     /// Coming back to the battle without its map, or (`other`) with another version of it than
     /// the host's: `map` names it as the host's copy does ([`Session::with_map`]).
     Map { map: String, other: bool },
+    /// Coming back to the battle without the mod one of its computer players comes with, or
+    /// (`other`) with another version of it than the host's: `name` is the mod's, as the host's
+    /// copy gives it ([`Session::with_computer_mods`]).
+    ComputerPlayer { name: String, other: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -373,6 +387,12 @@ pub struct Lobby {
     /// The battle's map's name as the host's copy gives it (`map` is its file stem): what those
     /// without a copy of it are told.
     pub map_title: String,
+    /// Whether each person in the lobby but the host (players and spectators, by peer) has the
+    /// mods the seated computer players come with that count only where seated, as the host finds
+    /// it from their [`Msg::ComputerPlayers`]: the first of them they lack, or have another version
+    /// of, with its name as the host's copy gives it (none while they have them all). The battle
+    /// starts only once everyone has them: every computer runs every computer player.
+    pub computer_mods: Vec<(u8, MapStatus, String)>,
 }
 
 impl Lobby {
@@ -387,11 +407,30 @@ impl Lobby {
 
     /// Everyone in the lobby has the battle's map (the host's own copy of it).
     pub fn everyone_has_the_map(&self) -> bool {
-        let mut people = self.slots.iter().filter_map(|s| match &s.kind {
+        self.people().all(|peer| self.map_status_of(peer) == MapStatus::Ready)
+    }
+
+    /// What the host found of `peer`'s copies of the mods the seated computer players come with
+    /// ([`Lobby::computer_mods`]): ready, or the first missing or of another version, with its
+    /// name (the host's own: ready).
+    pub fn computer_mods_of(&self, peer: u8) -> (MapStatus, &str) {
+        if peer == 0 {
+            return (MapStatus::Ready, "");
+        }
+        self.computer_mods.iter().find(|(p, ..)| *p == peer).map_or((MapStatus::Ready, ""), |(_, status, name)| (*status, name.as_str()))
+    }
+
+    /// Everyone in the lobby has the mods the seated computer players come with (the host's copies).
+    pub fn everyone_has_the_computer_players(&self) -> bool {
+        self.people().all(|peer| self.computer_mods_of(peer).0 == MapStatus::Ready)
+    }
+
+    /// The people in the lobby, players and spectators, by peer.
+    fn people(&self) -> impl Iterator<Item = u8> + '_ {
+        self.slots.iter().filter_map(|s| match &s.kind {
             SlotKind::Human { peer, .. } => Some(*peer),
             _ => None,
-        }).chain(self.spectators.iter().map(|(peer, _)| *peer));
-        people.all(|peer| self.map_status_of(peer) == MapStatus::Ready)
+        }).chain(self.spectators.iter().map(|(peer, _)| *peer))
     }
 }
 
@@ -632,6 +671,10 @@ pub struct Session {
     /// Host: the battle's map as the host has it (its name, and the digest of its contents): a
     /// player coming back must have the same ([`Session::with_map`]).
     map_check: Option<(String, u64)>,
+    /// Host: the mods the battle's seated computer players come with that count only where seated,
+    /// as the host has them (id, name, digest): a player coming back must have the same
+    /// ([`Session::with_computer_mods`]).
+    computer_check: Vec<(String, String, [u8; 16])>,
     /// Host: players back on a new connection, let in once their copy of the battle's map is
     /// found to be the host's (they tell their maps just after the welcome): peer, name, since.
     arriving: Vec<(u8, String, std::time::Instant)>,
@@ -754,6 +797,15 @@ impl Session {
     /// maps of its own.)
     pub fn with_map(mut self, title: &str, digest: Option<u64>) -> Session {
         self.map_check = digest.map(|digest| (clean(title, MAP_NAME_MAX), digest));
+        self
+    }
+
+    /// Host: the mods the battle's seated computer players come with that count only where seated,
+    /// as the host has them (id, name, digest as records keep it): a player coming back is let in
+    /// only with the same copies (they tell them just after the welcome, with their maps), and
+    /// turned away without ([`Refusal::ComputerPlayer`]), as for the map.
+    pub fn with_computer_mods(mut self, mods: Vec<(String, String, [u8; 16])>) -> Session {
+        self.computer_check = mods.into_iter().take(MAX_MODS).map(|(id, name, digest)| (id.to_lowercase(), clean(&name, MOD_TEXT_MAX), digest)).collect();
         self
     }
 
@@ -892,6 +944,7 @@ impl Session {
             absent: Vec::new(),
             abandon_after: ABANDON_AFTER,
             map_check: None,
+            computer_check: Vec::new(),
             arriving: Vec::new(),
             arrival_wait: ARRIVAL_WAIT,
             refused: BTreeSet::new(),
@@ -934,20 +987,31 @@ impl Session {
         for (peer, name, since) in std::mem::take(&mut self.arriving) {
             let Role::Host(host) = &mut self.role else { return };
             let returning = self.reconnect_available && self.absent.iter().any(|(n, ..)| n.eq_ignore_ascii_case(&name));
+            let late = since.elapsed() >= self.arrival_wait;
             let arrival = match (&self.map_check, &self.start) {
                 (Some((title, digest)), Some(start)) if returning => match host.peer_map(peer, &start.map) {
                     Some(Some(theirs)) if theirs == *digest => Arrival::In,
                     Some(theirs) => Arrival::Refused(Refusal::Map { map: title.clone(), other: theirs.is_some() }),
-                    None if since.elapsed() >= self.arrival_wait => Arrival::Refused(Refusal::Map { map: title.clone(), other: false }),
+                    None if late => Arrival::Refused(Refusal::Map { map: title.clone(), other: false }),
                     None => Arrival::Waiting,
                 },
                 _ => Arrival::In,
+            };
+            // (Then the mods its seated computer players come with, as for the map.)
+            let arrival = match arrival {
+                Arrival::In if returning => self.computer_check.iter().find_map(|(id, name, digest)| match host.peer_computer_mod(peer, id) {
+                    Some(Some(theirs)) if theirs == *digest => None,
+                    Some(theirs) => Some(Arrival::Refused(Refusal::ComputerPlayer { name: name.clone(), other: theirs.is_some() })),
+                    None if late => Some(Arrival::Refused(Refusal::ComputerPlayer { name: name.clone(), other: false })),
+                    None => Some(Arrival::Waiting),
+                }).unwrap_or(Arrival::In),
+                other => other,
             };
             match arrival {
                 Arrival::Waiting => self.arriving.push((peer, name, since)),
                 Arrival::In => self.come_back(peer, name),
                 Arrival::Refused(reason) => {
-                    log::info!("{name} came back without the battle's map as the host has it ({reason:?}): turned away");
+                    log::info!("{name} came back without the battle's map or computer players as the host has them ({reason:?}): turned away");
                     host.send_to(peer, &Msg::Reject { reason });
                     host.kick(peer);
                     self.refused.insert(peer);
@@ -1601,6 +1665,25 @@ mod data_tests {
         assert!(lobby.everyone_has_the_map());
         lobby.map_status[0].1 = MapStatus::Other;
         assert!(!lobby.everyone_has_the_map());
+    }
+
+    /// Everyone plays the seated computer players on their own computer, spectators too: the
+    /// battle waits for each to have the mods they come with, as the host has them. Nobody listed
+    /// has them (a battle that seats none lists nobody).
+    #[test]
+    fn the_battle_waits_for_everyone_to_have_its_computer_players_mods() {
+        let human = |peer: u8| LobbySlot { kind: SlotKind::Human { peer, name: format!("P{peer}") }, side: "ARM".into(), color: peer, ready: true, team: peer };
+        let mut lobby = Lobby { slots: vec![human(0), human(1)], spectators: vec![(2, "W".into())], ..Default::default() };
+        assert!(lobby.everyone_has_the_computer_players(), "nothing seated, nobody listed");
+        assert_eq!(lobby.computer_mods_of(0), (MapStatus::Ready, ""), "the host's own");
+        lobby.computer_mods = vec![(1, MapStatus::Checking, "TA42 AI".into()), (2, MapStatus::Ready, String::new())];
+        assert!(!lobby.everyone_has_the_computer_players(), "not told yet");
+        assert_eq!(lobby.computer_mods_of(1), (MapStatus::Checking, "TA42 AI"));
+        lobby.computer_mods[0] = (1, MapStatus::Ready, String::new());
+        assert!(lobby.everyone_has_the_computer_players());
+        lobby.computer_mods[1] = (2, MapStatus::Other, "TA42 AI".into());
+        assert!(!lobby.everyone_has_the_computer_players(), "a spectator with another version");
+        assert_eq!(lobby.computer_mods_of(2), (MapStatus::Other, "TA42 AI"));
     }
 }
 

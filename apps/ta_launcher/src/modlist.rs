@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use ta_ui::i18n::tf;
+use ta_ui::i18n::{t, tf};
 use ta_vfs::mods::{self, ModError, ModInfo, ModKind};
 
-pub use ta_vfs::mods::{APP_FOLDER_LABEL, EXTRA_FOLDER_LABEL};
+pub use ta_vfs::mods::{APP_FOLDER_LABEL, BUNDLED_FOLDER_LABEL, EXTRA_FOLDER_LABEL};
 
 /// A folder scanned for mods.
 #[derive(Clone, Debug)]
@@ -29,6 +29,10 @@ pub struct ModEntry {
     /// It brings computer players and nothing else of a battle's
     /// (`ta_vfs::mods::brings_only_computer_players`): the library's COMPUTER PLAYER kind.
     pub computer_players_only: bool,
+    /// It counts only in a battle that seats one of its computer players
+    /// (`ta_vfs::mods::counts_only_where_seated`): a saved game or replay that does not name it
+    /// did not seat one, and needs it no more than one it gives nothing ([`crate::battles::mod_check`]).
+    pub counts_only_where_seated: bool,
     /// Whether each of its computer players' modules (`[[computer_player]]`, in order) was among
     /// its files as the game mounts them when it was scanned (`ta_vfs::mods::computer_player_modules`):
     /// the game offers none whose module is not.
@@ -196,7 +200,14 @@ impl ModList {
                     continue;
                 }
                 let modules_found = ta_vfs::mods::computer_player_modules(&info);
-                mods.push(ModEntry { gives_battle_nothing: ta_vfs::mods::gives_battle_nothing(&info), computer_players_only: ta_vfs::mods::brings_only_computer_players(&info), modules_found, info, folder: index });
+                mods.push(ModEntry {
+                    gives_battle_nothing: ta_vfs::mods::gives_battle_nothing(&info),
+                    computer_players_only: ta_vfs::mods::brings_only_computer_players(&info),
+                    counts_only_where_seated: ta_vfs::mods::counts_only_where_seated(&info),
+                    modules_found,
+                    info,
+                    folder: index,
+                });
             }
         }
         // (Their names in the language in use, where their own files translate them.)
@@ -248,10 +259,46 @@ impl ModList {
         self.folders.get(entry.folder).map_or("", |f| f.label)
     }
 
-    /// Whether the copy of `id` in use is the game folder's: it comes before the mods folder,
-    /// where an update is installed (one there would change nothing).
+    /// Whether the copy of `id` in use is the game's own: one that comes with TA Reborn
+    /// ([`ModList::comes_with_the_game`]), or one in its program folder. Either comes before the mods
+    /// folder, where an update is installed (one there would change nothing), and neither is the
+    /// launcher's to remove.
     pub fn in_game_folder(&self, id: &str) -> bool {
-        self.get(id).is_some_and(|m| self.folder_label(m) == APP_FOLDER_LABEL)
+        self.get(id).is_some_and(|m| matches!(self.folder_label(m), APP_FOLDER_LABEL | BUNDLED_FOLDER_LABEL))
+    }
+
+    /// Whether the copy of `id` in use comes with TA Reborn (`ta_vfs::mods::bundled_dir`): the
+    /// game's, updated with it, turned off rather than removed.
+    pub fn comes_with_the_game(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|m| self.folder_label(m) == BUNDLED_FOLDER_LABEL)
+    }
+
+    /// The ids of the mods that come with TA Reborn ([`ModList::comes_with_the_game`]): those
+    /// settings turn on once (`ta_config::Mods::adopt`).
+    pub fn bundled_ids(&self) -> Vec<String> {
+        self.mods.iter().filter(|m| self.comes_with_the_game(m.id())).map(|m| m.id().to_string()).collect()
+    }
+
+    /// Why an update of `id` is not installed here, in the player's words: its copy in use is the
+    /// game's own ([`ModList::in_game_folder`]); none where it would be.
+    pub fn not_updated_here(&self, id: &str) -> Option<&'static str> {
+        let entry = self.get(id)?;
+        match self.folder_label(entry) {
+            BUNDLED_FOLDER_LABEL => Some(t("This mod comes with TA Reborn, and is updated with it.")),
+            APP_FOLDER_LABEL => Some(t("This copy is in TA Reborn's program folder, which comes before your mods folder: replace it there to update it.")),
+            _ => None,
+        }
+    }
+
+    /// Why `id` is not removed here, in the player's words: its copy in use is the game's own
+    /// ([`ModList::in_game_folder`]); none where it may be.
+    pub fn not_removed_here(&self, id: &str) -> Option<&'static str> {
+        let entry = self.get(id)?;
+        match self.folder_label(entry) {
+            BUNDLED_FOLDER_LABEL => Some(t("This mod comes with TA Reborn: turn it off instead.")),
+            APP_FOLDER_LABEL => Some(t("This copy is in TA Reborn's program folder, which only an administrator may change: remove it there.")),
+            _ => None,
+        }
     }
 
     /// The folder an update of `id` goes to when it is not the mods folder: the extra folder, where
@@ -279,7 +326,7 @@ impl ModList {
     /// The version of `id` an update would replace: none when it is not installed, or when the
     /// copy in use is the game folder's ([`ModList::in_game_folder`]).
     pub fn updatable_version(&self, id: &str) -> Option<&str> {
-        self.get(id).filter(|m| self.folder_label(m) != APP_FOLDER_LABEL).map(|m| m.info.manifest.version.as_str())
+        self.get(id).filter(|m| !matches!(self.folder_label(m), APP_FOLDER_LABEL | BUNDLED_FOLDER_LABEL)).map(|m| m.info.manifest.version.as_str())
     }
 
     /// Recomputes the load order if `enabled` changed since the last call. After a change of the

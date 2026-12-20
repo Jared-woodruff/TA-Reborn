@@ -1180,6 +1180,9 @@ pub fn mount_enabled(install: Option<&Path>, builtin: Option<&Path>, enabled: &[
     }
 }
 
+/// Label of the mods that come with TA Reborn ([`bundled_dir`]): its own computer players' mods,
+/// on until the player turns them off (`ta_config::Mods::adopt`), updated with the game.
+pub const BUNDLED_FOLDER_LABEL: &str = "Comes with TA Reborn";
 /// Label of the mods folder in TA Reborn's own program folder, next to the executables (not
 /// Total Annihilation's folder, which players call the game folder).
 pub const APP_FOLDER_LABEL: &str = "Program folder";
@@ -1195,11 +1198,30 @@ pub struct ModFolder {
     pub path: PathBuf,
 }
 
-/// Standard mod folders: next to the executable, in the user's config folder, and an
-/// optional extra folder. Duplicates (e.g. an extra folder equal to another) are dropped;
-/// earlier folders win when two mods share an id. Shared by the game and the launcher.
+/// The mods that come with TA Reborn: `assets/mods` beside the program (in a macOS application
+/// bundle, under `Contents/Resources`), or, running from a build folder, in the source tree above
+/// it, as TA Reborn's own content is found (`crate::builtin_dir`); installs replace it with each
+/// version and remove it with the game. `TA_REBORN_BUNDLED_MODS` names another folder (empty:
+/// none). None where there is no such folder.
+pub fn bundled_dir(app_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("TA_REBORN_BUNDLED_MODS") {
+        return (!dir.is_empty()).then(|| PathBuf::from(dir));
+    }
+    let dir = app_dir?;
+    let bundle = crate::bundle_resource_dir(dir).map(|d| d.join("assets/mods"));
+    bundle.into_iter().chain(dir.ancestors().take(5).map(|d| d.join("assets/mods"))).find(|d| d.is_dir())
+}
+
+/// Standard mod folders: the mods that come with TA Reborn ([`bundled_dir`]), next to the
+/// executable, in the user's config folder, and an optional extra folder. Duplicates (e.g. an
+/// extra folder equal to another) are dropped; earlier folders win when two mods share an id (a
+/// copy of a mod that comes with the game installed elsewhere is not the one played). Shared by
+/// the game and the launcher.
 pub fn standard_folders(app_dir: Option<&Path>, user_config_dir: &Path, extra: Option<&Path>) -> Vec<ModFolder> {
     let mut candidates: Vec<ModFolder> = Vec::new();
+    if let Some(bundled) = bundled_dir(app_dir) {
+        candidates.push(ModFolder { label: BUNDLED_FOLDER_LABEL, path: bundled });
+    }
     if let Some(dir) = app_dir {
         let resources = crate::bundle_resource_dir(dir).unwrap_or_else(|| dir.to_path_buf());
         candidates.push(ModFolder { label: APP_FOLDER_LABEL, path: resources.join("mods") });
@@ -1447,6 +1469,78 @@ pub fn gives_battle_nothing(m: &ModInfo) -> bool {
 /// it (one that brings units too is a mod as any other). Told by its files' names, nothing read.
 pub fn brings_only_computer_players(m: &ModInfo) -> bool {
     !m.manifest.computer_players.is_empty() && !gives_battle_more_than(m, &["ai"])
+}
+
+/// Whether a mod counts only in a battle that seats one of its computer players: it brings
+/// computer players and nothing else a battle reads ([`brings_only_computer_players`]), and its
+/// `ai/` folder holds only their modules and files in a folder of its own, `ai/<its id>/`, so that
+/// none of its files can stand in for another's (TA's AI profiles, another mod's tables). Such a
+/// mod changes no other battle: the game data multiplayer peers and records compare leaves it out
+/// (`ta_data::Compatibility`), a saved game or replay names it only when its battle seated one of
+/// its computer players, and a lobby checks it seat by seat. Told by its files' names, nothing
+/// read; a folder that cannot be looked through counts, as far as anyone can tell.
+pub fn counts_only_where_seated(m: &ModInfo) -> bool {
+    if !brings_only_computer_players(m) {
+        return false;
+    }
+    let modules: BTreeSet<String> = m.manifest.computer_players.iter().filter_map(ComputerPlayer::module_path).collect();
+    let own = format!("ai/{}/", crate::normalize(&m.manifest.id));
+    let mut files = Vec::new();
+    if mod_files(&m.path, &m.path, 0, &mut files).is_err() {
+        return false;
+    }
+    files.iter().filter(|(name, _)| name.starts_with("ai/") && read_by_game(name, &m.manifest.rename)).all(|(name, _)| modules.contains(name) || name.starts_with(&own))
+}
+
+/// The files under `ai/` a battle's computer players of mods may read (the game's and the soak's),
+/// each with its size, and where each is read from: the content as the game reads it without the
+/// mods that count only where seated ([`counts_only_where_seated`], `seat_only`); then the `ai/`
+/// files of those of them the battle seats (`seated`), beneath every other layer's file of the same
+/// path (a mod that tunes another's computer player wins over it), the last of them by id where two
+/// have one. The same on every computer of a battle, whatever order its mods were turned on in: the
+/// counted content is in the data multiplayer peers compare, and every computer has the mods
+/// seated, alike (a lobby checks them seat by seat).
+pub struct BattleAiFiles {
+    /// Each file's path and size, in order.
+    pub listed: Vec<(String, u64)>,
+    /// Each file's seated mod, if one of theirs.
+    from: BTreeMap<String, String>,
+    seat_only: BTreeSet<String>,
+}
+
+impl BattleAiFiles {
+    pub fn new(vfs: &crate::Vfs, seat_only: &BTreeSet<String>, seated: &BTreeSet<String>) -> BattleAiFiles {
+        let mut sizes: BTreeMap<String, u64> = vfs.list_without("ai", true, seat_only).into_iter().filter_map(|p| Some((p.clone(), vfs.size_without(&p, seat_only)?))).collect();
+        let mut from = BTreeMap::new();
+        // (Each its own files whole, whatever a mod mounted after it replaces their folder with:
+        // the same on every computer, in whichever order its mods are on.)
+        for id in seated.iter().filter(|id| seat_only.contains(*id)) {
+            for (path, size) in vfs.layer_tree_whole(id, "ai") {
+                if sizes.get(&path).is_none() || from.contains_key(&path) {
+                    sizes.insert(path.clone(), size);
+                    from.insert(path, id.clone());
+                }
+            }
+        }
+        BattleAiFiles { listed: sizes.into_iter().collect(), from, seat_only: seat_only.clone() }
+    }
+
+    /// The file at `path` (as listed), from where it is read; none where it is not there or does
+    /// not read (logged).
+    pub fn read(&self, vfs: &crate::Vfs, path: &str) -> Option<Vec<u8>> {
+        let read = match self.from.get(path) {
+            Some(id) => vfs.read_layer_whole(id, path),
+            None => vfs.read_without(path, &self.seat_only),
+        };
+        match read {
+            Ok(bytes) => Some(bytes),
+            Err(crate::VfsError::NotFound(_)) => None,
+            Err(e) => {
+                log::warn!("{e}");
+                None
+            }
+        }
+    }
 }
 
 /// Whether a mod gives a battle anything but what TA's folders `besides` hold: it renames a
@@ -1886,6 +1980,74 @@ mod tests {
         }
         let packed = ModInfo { manifest: implicit_manifest("pack"), path: archive.path.join("pack.ufo"), kind: ModKind::Archive };
         assert!(!gives_battle_nothing(&packed), "an archive mod is read whole");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A mod of computer players alone whose `ai/` holds only their modules and a folder of its own
+    /// counts only where it is seated; one with a file in `ai/` beside them (which could stand in
+    /// for TA's AI profiles or another mod's tables), or that brings more, counts wherever it is on.
+    #[test]
+    fn a_computer_players_mod_counts_only_where_seated_when_its_files_are_its_own() {
+        let root = std::env::temp_dir().join(format!("ta_mod_seated_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let player = "[[computer_player]]\nid = \"bot\"\nmodule = \"ai/bot.wasm\"\n[[computer_player]]\nid = \"deep\"\nmodule = \"ai/more/deep.wasm\"\n";
+        let make = |name: &str, files: &[(&str, &str)]| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("mod.toml"), format!("id = \"{name}\"\nname = \"{name}\"\n{player}")).unwrap();
+            for (path, text) in files {
+                std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(path), text).unwrap();
+            }
+            read_mod(&dir).unwrap().unwrap()
+        };
+        let own = make("own", &[("ai/bot.wasm", "module"), ("AI/More/Deep.wasm", "module"), ("ai/own/tables.toml", "its own"), ("ai/Thumbs.db", "the system's"), ("lang/de.toml", "[strings]\n"), ("README.md", "notes")]);
+        assert!(counts_only_where_seated(&own));
+        assert!(counts_only_where_seated(&make("bare", &[("ai/bot.wasm", "module")])), "its modules alone (one missing)");
+        let profile = make("profile", &[("ai/bot.wasm", "module"), ("ai/default.txt", "TA's AI profile, replaced")]);
+        let theirs = make("theirs", &[("ai/bot.wasm", "module"), ("ai/other/tables.toml", "another mod's folder")]);
+        let stray = make("stray", &[("ai/bot.wasm", "module"), ("ai/stray.wasm", "a module none names")]);
+        let units = make("units", &[("ai/bot.wasm", "module"), ("units/tank.fbi", "[UNITINFO]{}")]);
+        for m in [&profile, &theirs, &stray, &units] {
+            assert!(!counts_only_where_seated(m), "{}", m.manifest.id);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A battle's computer players read the counted content's `ai/` files and those of the mods
+    /// it seats that count only where seated, beneath the others: the same whatever order the mods
+    /// were turned on in, and nothing of a mod it does not seat.
+    #[test]
+    fn a_battles_computer_players_read_the_files_of_the_mods_it_seats_beneath_the_others() {
+        let root = std::env::temp_dir().join(format!("ta_mod_battle_files_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, text) in [("base/ai/default.txt", "profile"), ("c/ai/c.wasm", "c module"), ("c/ai/s/tune.toml", "tuned by c"), ("s/ai/s.wasm", "s module"), ("s/ai/s/tune.toml", "s's own"), ("s/ai/s/deep/more.toml", "s deeper"), ("t/ai/t.wasm", "t module"), ("t/ai/s/deep/more.toml", "t's, by an id after s")] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let mount = |order: &[&str]| {
+            let mut vfs = crate::Vfs::new();
+            for layer in order {
+                vfs.mount_mod_dir(&root.join(layer), layer).unwrap();
+            }
+            vfs
+        };
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+        let (seat_only, none, seated) = (set(&["s", "t"]), set(&[]), set(&["s", "t"]));
+        let read_all = |vfs: &crate::Vfs, files: &BattleAiFiles| files.listed.iter().map(|(p, n)| (p.clone(), *n, String::from_utf8(files.read(vfs, p).unwrap()).unwrap())).collect::<Vec<_>>();
+        let unseated = mount(&["base", "s", "c", "t"]);
+        let files = BattleAiFiles::new(&unseated, &seat_only, &none);
+        assert_eq!(files.listed.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["ai/c.wasm", "ai/default.txt", "ai/s/tune.toml"]);
+        assert_eq!(files.read(&unseated, "ai/s/tune.toml").unwrap(), b"tuned by c");
+        assert!(files.read(&unseated, "ai/s.wasm").is_none(), "a mod not seated is not there");
+        let seated_files = read_all(&unseated, &BattleAiFiles::new(&unseated, &seat_only, &seated));
+        assert_eq!(seated_files.iter().map(|(p, _, text)| (p.as_str(), text.as_str())).collect::<Vec<_>>(), [
+            ("ai/c.wasm", "c module"), ("ai/default.txt", "profile"), ("ai/s.wasm", "s module"), ("ai/s/deep/more.toml", "t's, by an id after s"), ("ai/s/tune.toml", "tuned by c"), ("ai/t.wasm", "t module"),
+        ]);
+        for order in [["s", "t", "base", "c"], ["c", "base", "t", "s"], ["t", "c", "s", "base"]] {
+            let other = mount(&order);
+            assert_eq!(read_all(&other, &BattleAiFiles::new(&other, &seat_only, &seated)), seated_files, "{order:?}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

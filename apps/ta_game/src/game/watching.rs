@@ -48,7 +48,7 @@ pub fn eyes(view_as: Option<u8>, team: Option<(u8, u64)>) -> Eyes {
 }
 
 /// Names as watching gives them (`labels`, by player): a name another player has too (computer
-/// players of one difficulty, four "AI (Hard)") with the player's number after it.
+/// players of one difficulty, four "Reborn AI (Hard)") with the player's number after it.
 pub fn numbered(labels: &[String]) -> Vec<String> {
     labels
         .iter()
@@ -270,9 +270,9 @@ mod tests {
     #[test]
     fn players_named_alike_are_numbered() {
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(numbered(&names(&["AI (Hard)", "AI (Hard)", "Kim", "AI (Easy)"])), names(&["AI (Hard) 1", "AI (Hard) 2", "Kim", "AI (Easy)"]));
+        assert_eq!(numbered(&names(&["Reborn AI (Hard)", "Reborn AI (Hard)", "Kim", "Reborn AI (Easy)"])), names(&["Reborn AI (Hard) 1", "Reborn AI (Hard) 2", "Kim", "Reborn AI (Easy)"]));
         assert_eq!(numbered(&names(&["Kim", "Lee"])), names(&["Kim", "Lee"]));
-        assert_eq!(numbered(&names(&["AI (Hard)", "You", "AI (Hard)"])), names(&["AI (Hard) 1", "You", "AI (Hard) 3"]), "the player's own number");
+        assert_eq!(numbered(&names(&["Reborn AI (Hard)", "You", "Reborn AI (Hard)"])), names(&["Reborn AI (Hard) 1", "You", "Reborn AI (Hard) 3"]), "the player's own number");
         assert!(numbered(&[]).is_empty());
     }
 
