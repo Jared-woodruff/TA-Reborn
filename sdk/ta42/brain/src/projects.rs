@@ -326,7 +326,7 @@ impl SkirmishAi {
         // (Past its guns' minimum range of it, where they have one.)
         let least = self.info[t].min_range;
         let ok = |p: FxVec3| p.within_xz(seen, fx(reach)) && (least <= 0 || !p.within_xz(seen, fx(least + 64))) && plan.free(p, r) && self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, t);
-        let site = self.find_site(sim, t, near, 24, &ok);
+        let site = self.find_site_for(sim, b, t, near, 24, &ok);
         if site.is_none() {
             self.place_failed.push((t, sim.tick + 30 * SECOND));
         }

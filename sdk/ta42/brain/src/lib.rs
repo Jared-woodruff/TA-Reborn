@@ -910,6 +910,12 @@ pub struct SkirmishAi {
     /// site that stays blocked widens its own search over time, and the spot goes on the failed
     /// list for the three minutes that keeps them.
     site_stuck: u64,
+    /// When each builder whose search round a blocked yard site found nothing may search again,
+    /// and the tick of the last search: one builder searches a think. A search tries thousands of
+    /// places, and a builder that cannot get to that water found nothing every think (on the
+    /// largest maps a third of a module's think, then more).
+    yard_search_waits: Vec<(UnitId, u64)>,
+    yard_searched: Option<u64>,
     /// A sea-centric map (SeaBattle, Waterwrld): the navy is the war, so the yard gates look
     /// past where the sea reaches and keep room for more yards than a land-war map allows.
     navy_map: bool,
@@ -945,6 +951,12 @@ pub struct SkirmishAi {
     /// Per movement class and sea (warships, hover and naval transports): how far every
     /// cell lies from it.
     reaches: Vec<map::Reach>,
+    /// The distance fields of the plans before (`replan` starts the list again), for
+    /// `prepare_reaches` to take up: a field is the ground's, the same all battle, and on the
+    /// largest maps takes a twenty-fifth of a module's think to work out. Kept until taken up,
+    /// however many plans later: a class whose ships were all being repaired at a re-plan needs
+    /// its field again once they sail.
+    kept_reaches: Vec<map::Reach>,
     /// Per unit type: whether it can get from home to the nearest enemy base by itself
     /// (aircraft and ships always count as able; ships are the fleet's business).
     crosses: Vec<bool>,
@@ -1189,6 +1201,17 @@ fn fx(v: i64) -> Fx {
 }
 
 /// Units already given orders during this think, before the simulation applies them.
+/// Puts a placement that failed (or a spot found blocked) on `failed`, the list of them kept
+/// three minutes; the same spot again only renews its time. What the list answers (whether a
+/// spot near a place failed lately) is the same, and a spot found blocked every think no longer
+/// lengthens the list every think (each place a search tries reads it whole).
+pub(crate) fn note_failed(failed: &mut Vec<(usize, FxVec3, u64)>, (type_id, pos, now): (usize, FxVec3, u64)) {
+    match failed.iter_mut().find(|(t, p, _)| *t == type_id && *p == pos) {
+        Some(noted) => noted.2 = noted.2.max(now),
+        None => failed.push((type_id, pos, now)),
+    }
+}
+
 fn ordered_units(out: &[Command]) -> rustc_hash::FxHashSet<UnitId> {
     out.iter().filter_map(|c| match c {
         Command::Order { units, .. } => Some(units),
@@ -1564,6 +1587,8 @@ impl SkirmishAi {
             yard_checked: 0,
             yard_traced: 0,
             site_stuck: 0,
+            yard_search_waits: Vec::new(),
+            yard_searched: None,
             navy_map: false,
             fleet: Vec::new(),
             navy_seen: false,
@@ -1577,6 +1602,7 @@ impl SkirmishAi {
             fleet_anchor: None,
             fleet_avoid: Vec::new(),
             reaches: Vec::new(),
+            kept_reaches: Vec::new(),
             crosses,
             lift: None,
             transport_drops: Vec::new(),
@@ -2409,6 +2435,35 @@ impl SkirmishAi {
     /// boxed in), stay out of factory exits and off metal deposits and vents; factories
     /// need an open exit themselves.
     fn find_site(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+        self.find_site_where(sim, type_id, near, max_cells, &|_| true, ok)
+    }
+
+    /// [`SkirmishAi::find_site`] for builder `b`, `ok` among whose checks is
+    /// [`SkirmishAi::builder_reaches`] (`b`, `type_id`): the same site, the places out of the
+    /// builder's reach left out before any other check, for the whole search at once
+    /// ([`map::Near`]). On the largest maps a search with nothing in reach looked at thousands of
+    /// places, each at the cost of every check, and took most of a think's allowance.
+    fn find_site_for(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+        self.find_site_for_where(sim, b, type_id, near, max_cells, &|_| true, ok)
+    }
+
+    /// [`SkirmishAi::find_site_for`] with `also`, a check the module answers itself from what it
+    /// keeps, asked of the places before the builder's reach (as `first` is, across the map alone).
+    #[allow(clippy::too_many_arguments)]
+    fn find_site_for_where(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, also: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+        let Some(spec) = self.info[b.type_id].spec else { return self.find_site_where(sim, type_id, near, max_cells, also, ok) };
+        let region = map::region_at(&sim.world, &spec, b.pos);
+        // (The places' anchors in the builder's footprint lie within a cell or two of the
+        // search's square in the building's; any outside the square is asked as ever.)
+        let square = map::Near::new(&sim.world, &spec, region, World::pos_to_anchor(near, spec.footprint), max_cells.max(0) + 3, Self::build_slack(sim, b, type_id));
+        let first = |p: FxVec3| also(p) && square.within(World::pos_to_anchor(p, spec.footprint)).unwrap_or_else(|| self.builder_reaches(sim, b, p, type_id));
+        self.find_site_where(sim, type_id, near, max_cells, &first, ok)
+    }
+
+    /// The first place ring by ring out from `near` (`max_cells` at most) where `type_id` may go
+    /// and `first` and `ok` hold, `first` asked before the rest, of the place across the map alone
+    /// (its height 0: a place it turns away costs the game nothing).
+    fn find_site_where(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, first: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
         let t = sim.types.get(type_id);
         let fp = t.footprint;
         let centre = World::pos_to_anchor(near, fp);
@@ -2416,11 +2471,15 @@ impl SkirmishAi {
         let factory = self.info[type_id].role == Role::Factory;
         for r in 0..=max_cells {
             for dz in -r..=r {
-                for dx in -r..=r {
-                    if dx.abs() != r && dz.abs() != r {
+                // (Each ring's edge alone, in the order of the square's rows: a row inside the
+                // square has two cells on it, its ends.)
+                let step = if dz.abs() == r { 1 } else { 2 * r as usize };
+                for dx in (-r..=r).step_by(step) {
+                    let anchor = (centre.0 + dx, centre.1 + dz);
+                    let (x, z) = World::anchor_xz(anchor, fp);
+                    if !first(FxVec3::new(x, Fx::ZERO, z)) {
                         continue;
                     }
-                    let anchor = (centre.0 + dx, centre.1 + dz);
                     let pos = sim.world.anchor_to_pos(anchor, fp);
                     // (The player's helper builds only on ground the player has seen, whatever it
                     // builds: the search outwards from a crowded base never takes it into the dark.)
@@ -2565,30 +2624,30 @@ impl SkirmishAi {
         // (A factory that walks and builds only standing is put up on dry land: in the sea it
         // would build nothing.)
         let dry = self.info[type_id].build_standing && self.info[type_id].kind == Locomotion::Ground;
-        // (Whether a free site was turned down only for being out of the builder's reach.)
-        let out_of_reach = std::cell::Cell::new(false);
-        let ok = |site: FxVec3| {
+        let free = |site: FxVec3| {
             (!dry || mobile::dry_round(sim, site, r))
                 && plan.free(site, r)
                 && !self.failed.iter().any(|(t, fp, _)| *t == type_id && fp.within_xz(site, fx(32)))
                 && self.threat.at(site) == 0
                 && !self.lost_spots.iter().any(|(p, t)| sim.tick < t + MINUTE && p.within_xz(site, fx(96)))
-                && (self.builder_reaches(sim, b, site, type_id) || {
-                    out_of_reach.set(true);
-                    false
-                })
         };
+        let ok = |site: FxVec3| free(site) && self.builder_reaches(sim, b, site, type_id);
         let site = points
             .iter()
-            .find_map(|&p| self.find_site(sim, type_id, p, 20, &ok))
+            .find_map(|&p| self.find_site_for(sim, b, type_id, p, 20, &ok))
             // A crowded base: search outwards from the centre.
-            .or_else(|| self.find_site(sim, type_id, self.base, 64, &ok));
+            .or_else(|| self.find_site_for(sim, b, type_id, self.base, 64, &ok));
         // Room there was, but not where the builder can get to, nor can it get home: the ground
         // it stands on is cut off from the base (its other builders too), not the base full.
+        // (The searches above left the places out of reach out first: whether one would have
+        // done but for its reach is asked again, of them alone, the first such place enough.)
         if site.is_none()
-            && out_of_reach.get()
             && let Some((spec, region)) = ground
             && !self.builder_reaches(sim, b, self.base, type_id)
+            && {
+                let only_reach = |site: FxVec3| free(site) && !self.builder_reaches(sim, b, site, type_id);
+                points.iter().any(|&p| self.find_site(sim, type_id, p, 20, &only_reach).is_some()) || self.find_site(sim, type_id, self.base, 64, &only_reach).is_some()
+            }
         {
             log::debug!("P{} finds region {region} cut off from its base", self.player);
             self.cut_off.push((spec, region, sim.tick + 15 * SECOND));
@@ -2710,7 +2769,8 @@ impl SkirmishAi {
             .collect();
         self.island = !self.info.iter().enumerate().any(|(t, i)| i.role == Role::Combat && i.kind == Locomotion::Ground && i.tech == 1 && self.crosses[t]);
         self.reach.iter_mut().for_each(|r| *r = None);
-        self.reaches.clear();
+        let fields = std::mem::take(&mut self.reaches);
+        self.kept_reaches.extend(fields);
         if let Some(n) = &self.naval {
             let reaches = self.yard_reaches(sim, n.yard, n.site);
             self.naval.as_mut().unwrap().reaches = reaches;

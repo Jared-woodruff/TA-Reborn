@@ -313,7 +313,7 @@ impl ModuleAi {
         let mut store = Store::new(&engine.engine, Host::new(player, files.clone()));
         store.limiter(|h| h);
         store.set_hostcall_fuel(HOSTCALL_BYTES);
-        store.data_mut().begin(sim, INIT_WORK, INIT_FUEL);
+        store.data_mut().begin(sim, INIT_WORK, INIT_FUEL, true);
         // Instantiating lays the module's data into its memory, a page at a time, and the pages
         // are the compiler's: 4 KiB here, 16 KiB on Apple's processors, 64 KiB for Pulley. The fuel
         // that takes differs from computer to computer, so it has an allowance of its own, and
@@ -383,7 +383,7 @@ impl ModuleAi {
             return Err(Failure::Trap("stopped".into()));
         };
         self.thinks += 1;
-        store.data_mut().begin(sim, THINK_WORK, THINK_FUEL);
+        store.data_mut().begin(sim, THINK_WORK, THINK_FUEL, false);
         let thought = store.set_fuel(THINK_FUEL).and_then(|()| exports.call_think(&mut **store));
         let trouble = store.data_mut().end();
         let checked = match thought {
