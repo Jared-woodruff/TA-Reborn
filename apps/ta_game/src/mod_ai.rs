@@ -116,40 +116,59 @@ pub fn level_words(m: &ModComputer, bonus: ta_sim::AiBonus) -> String {
 
 /// The drop-downs choosing a mod's computer player's options, each after its name (what the
 /// option means and what each choice does under the pointer), wrapping where they do not fit;
-/// true when a choice changed. (The skirmish's seats and the lobby's, where TA Reborn's own have
-/// their difficulty and persona.) `options` is made whole first ([`ComputerPlayer::settle`]).
+/// true when a choice changed. (The lobby's seats, where TA Reborn's own have their difficulty
+/// and persona; the skirmish's lay out [`options_row`] with the bonus after it.) `options` is
+/// made whole first ([`ComputerPlayer::settle`]).
 pub fn options_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
+    ui.horizontal_wrapped(|ui| options_row(ui, id, player, options)).inner
+}
+
+/// [`options_choice`]'s names and drop-downs, laid out in a wrapping row of the caller's: each
+/// name and its drop-down go on to the next line together where what is left of this one does
+/// not hold them, the name never broken (cut short where even a line of its own would not hold
+/// it); true when a choice changed.
+pub fn options_row(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
     let settled = player.settle(options);
     let mut changed = settled != *options;
     *options = settled;
-    if player.options.is_empty() {
-        return changed;
-    }
-    ui.horizontal_wrapped(|ui| {
-        for option in &player.options {
-            let Some(at) = options.iter().position(|(o, _)| *o == option.id) else { continue };
-            let label = RichText::new(td(&option.name).to_uppercase()).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
-            let caption = ui.label(label);
-            let chosen = options[at].1.clone();
-            let shown = choice_name(Some(player), &option.id, &chosen);
-            let names: Vec<String> = option.choices.iter().map(|c| td(&c.name).to_string()).collect();
-            let width = w::combo_width(ui, names.iter().cloned(), 72.0);
-            let combo = egui::ComboBox::from_id_salt((id, "mod_option", at)).selected_text(shown).width(width).show_ui(ui, |ui| {
-                for (choice, name) in option.choices.iter().zip(&names) {
-                    if ui.selectable_label(choice.id == chosen, name).clicked() && choice.id != chosen {
-                        options[at].1 = choice.id.clone();
-                        changed = true;
-                    }
+    for option in &player.options {
+        let Some(at) = options.iter().position(|(o, _)| *o == option.id) else { continue };
+        let chosen = options[at].1.clone();
+        let shown = choice_name(Some(player), &option.id, &chosen);
+        let names: Vec<String> = option.choices.iter().map(|c| td(&c.name).to_string()).collect();
+        let width = w::combo_width(ui, names.iter().cloned(), 72.0);
+        let gap = ui.spacing().item_spacing.x;
+        let label = RichText::new(td(&option.name).to_uppercase()).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
+        let label = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.max_rect().width() - gap - width).max(48.0), egui::TextStyle::Body);
+        room_for(ui, label.size().x + gap + width);
+        let cut = label.elided;
+        let caption = ui.add(egui::Label::new(label));
+        let combo = egui::ComboBox::from_id_salt((id, "mod_option", at)).selected_text(shown).width(width).show_ui(ui, |ui| {
+            for (choice, name) in option.choices.iter().zip(&names) {
+                if ui.selectable_label(choice.id == chosen, name).clicked() && choice.id != chosen {
+                    options[at].1 = choice.id.clone();
+                    changed = true;
                 }
-            });
-            if !option.description.trim().is_empty() {
-                let hint = td(&option.description).to_string();
-                caption.on_hover_text(&hint);
-                combo.response.on_hover_text(hint);
             }
+        });
+        // (What the option means under the pointer, after its whole name where it was cut short.)
+        let name = if cut { td(&option.name).to_string() } else { String::new() };
+        let hint = [name, td(&option.description).trim().to_string()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        if !hint.is_empty() {
+            caption.on_hover_text(&hint);
+            combo.response.on_hover_text(hint);
         }
-    });
+    }
     changed
+}
+
+/// In a wrapping row, before what is `width` wide and kept together: on to the next line where
+/// what is left of this one does not hold it. (egui's drop-downs do not wrap on their own: they
+/// run on past the row's edge, and a seat's card grows with them.)
+pub fn room_for(ui: &mut egui::Ui, width: f32) {
+    if ui.available_size_before_wrap().x < width && ui.cursor().min.x > ui.max_rect().min.x + 1.0 {
+        ui.end_row();
+    }
 }
 
 /// Why a mod's computer player stopped, as the players are told it.
