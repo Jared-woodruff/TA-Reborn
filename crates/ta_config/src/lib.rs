@@ -371,7 +371,11 @@ pub const RECORD_VERSION: u32 = 50;
 /// it; a boom transport takes aboard a unit alongside its boom falls short of (`BOOM_SLACK`).
 /// 146: a player's unit given a mission script is the mission's until the script reaches an `s`
 /// or ends, as in TA (`MissionRules::held`); `s` no longer stops it.
-pub const SIMULATION_VERSION: u32 = 146;
+/// 150: a formation's time to get there set once, as it marches (one late after that goes on
+/// alone); a factory's open yard is no way through but for its own products (`World::reserved`); a
+/// unit set free of formations (`Command::SetFormation`, `Unit::free_moving`) goes to its place in
+/// a group at its own speed.
+pub const SIMULATION_VERSION: u32 = 150;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

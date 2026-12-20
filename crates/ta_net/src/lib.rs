@@ -164,7 +164,9 @@ pub use transport::{Client, Host, HostEvent};
 /// (`Lobby::computer_mods`), a player coming back without it turned away
 /// (`Refusal::ComputerPlayer`).
 /// 157: simulation 146, scripted mission units are the mission's until their `s`.
-pub const PROTOCOL: u32 = 157;
+/// 161: simulation 150, formations' time set once; factories' open yards no way through;
+/// `Command::SetFormation`.
+pub const PROTOCOL: u32 = 161;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
