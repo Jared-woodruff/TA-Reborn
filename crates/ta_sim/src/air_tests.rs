@@ -22,6 +22,8 @@ fn airfield_on_map(map: &TntMap) -> Sim {
         unit("GLIDER", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=150; CruiseAlt=80; Weapon1=GUN; FootprintX=1; FootprintZ=1;"),
         // A construction aircraft turning as slowly as TA's (ARMCA's 90).
         unit("AIRCON", "CanFly=1; CanMove=1; Builder=1; WorkerTime=60; BuildDistance=40; MaxVelocity=6.9; Acceleration=0.06; BrakeRate=1.5; TurnRate=90; CruiseAlt=70; FootprintX=1; FootprintZ=1;"),
+        // A transport over land or water whose script loads (its boom, `TransportPickup`).
+        unit("BOOMER", "CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=2048; TransportCapacity=1; TransportSize=3; FootprintX=2; FootprintZ=2;"),
         weapon_file("GUN", "range=300; reloadtime=0.2; weaponvelocity=300; turret=1;"),
         weapon_file("FIXED", "range=300; reloadtime=0.2; weaponvelocity=300; tolerance=1000;"),
     ]);
@@ -367,6 +369,87 @@ fn a_snapshot_continues_a_parked_carrier_and_loaded_air_transport_identically() 
         assert_eq!(sim.checksum(), restored.checksum());
     }
     assert_eq!(sim.unit(passenger).unwrap().carried_by, Some(transport));
+}
+
+/// An idle transport with cargo aboard lands, as low as its cargo lets it: the cargo, still aboard,
+/// on the ground under it. Carried, the cargo is still (its script told it has stopped) and takes
+/// no orders.
+#[test]
+fn an_idle_air_transport_lands_with_its_cargo_aboard() {
+    let mut sim = airfield();
+    let transport = put(&mut sim, "TRANSPORT", 0, 300);
+    let passenger = put(&mut sim, "TANK", 0, 300);
+    sim.unit_mut(passenger).unwrap().moving = true;
+    sim.attach(transport, passenger, None);
+    assert!(!sim.unit(passenger).unwrap().moving, "still, aboard");
+    sim.unit_mut(transport).unwrap().pos.y = Fx::from_int(200);
+    settle(&mut sim, transport, 30 * 30);
+    let (t, p) = (sim.unit(transport).unwrap(), sim.unit(passenger).unwrap());
+    assert!(t.landed, "landed, loaded: at {:?}", t.pos.y);
+    assert_eq!(p.carried_by, Some(transport), "its cargo still aboard");
+    let lift = sim.types.by_name("TANK").unwrap().model.height + Fx::from_int(6);
+    assert!(t.pos.y >= Fx::from_int(60) + lift - Fx::ONE, "no lower than its cargo lets it: {:?}", t.pos.y);
+    let go = Command::Order { player: 0, units: vec![passenger], order: Order::Move(FxVec3::from_ints(600, 60, 300)), queue: false };
+    sim.step(&[go]);
+    assert!(sim.unit(passenger).unwrap().orders.is_empty(), "carried, it takes no orders");
+    // Told to set it down, it takes off to.
+    sim.give_orders(transport, [Order::Unload(FxVec3::from_ints(500, 60, 300))]);
+    for _ in 0..30 * 20 { sim.step(&[]); }
+    assert!(sim.unit(passenger).unwrap().carried_by.is_none(), "set down where it was told");
+}
+
+/// A boom transport whose script let a unit alongside go (its boom a little short, as it lay to)
+/// takes it aboard all the same.
+#[test]
+fn a_boom_transport_takes_aboard_a_unit_its_boom_falls_just_short_of() {
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let load = |gap: i64| {
+        let mut sim = airfield();
+        let kind = sim.types.id("BOOMER").unwrap();
+        // (Its pickup script reaches nothing: returns at once.)
+        Arc::get_mut(&mut sim.types).unwrap().types[kind].script = Some(Arc::new(crate::cob::CobProgram::new(CobScript {
+            functions: vec![CobFunction { name: "TransportPickup".into(), offset: 0 }],
+            code: vec![op::PUSH_CONSTANT, 0, op::RETURN],
+            ..Default::default()
+        }, &[])));
+        let boat = put(&mut sim, "BOOMER", 0, 300);
+        let tank = put(&mut sim, "TANK", 0, 300 + gap);
+        // (Lying to where it is: it does not come closer.)
+        sim.give_orders(boat, [Order::Load(tank)]);
+        for _ in 0..60 { sim.step(&[]); }
+        sim.unit(tank).unwrap().carried_by == Some(boat)
+    };
+    assert!(load(40), "alongside, its boom just short: taken aboard");
+}
+
+/// A boom transport loads a unit alongside where it lies, the unit on the move or not: it does
+/// not go chasing it about (it went after one until it touched it, and one moving at all it
+/// chased for ever).
+#[test]
+fn a_boom_transport_loads_a_moving_unit_alongside_without_chasing_it() {
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = airfield();
+    let kind = sim.types.id("BOOMER").unwrap();
+    Arc::get_mut(&mut sim.types).unwrap().types[kind].script = Some(Arc::new(crate::cob::CobProgram::new(CobScript {
+        functions: vec![CobFunction { name: "TransportPickup".into(), offset: 0 }],
+        code: vec![op::PUSH_CONSTANT, 0, op::RETURN],
+        ..Default::default()
+    }, &[])));
+    let boat = put(&mut sim, "BOOMER", 0, 300);
+    let tank = put(&mut sim, "TANK", 0, 370);
+    sim.give_orders(tank, [Order::Move(FxVec3::from_ints(900, 60, 300))]);
+    sim.step(&[]);
+    let at = sim.unit(boat).unwrap().pos;
+    sim.give_orders(boat, [Order::Load(tank)]);
+    for _ in 0..30 {
+        sim.step(&[]);
+        if sim.unit(tank).unwrap().carried_by.is_some() {
+            break;
+        }
+    }
+    assert_eq!(sim.unit(tank).unwrap().carried_by, Some(boat), "taken aboard on the move");
+    let moved = (sim.unit(boat).unwrap().pos - at).length_xz();
+    assert!(moved <= Fx::from_int(4), "loaded where it lay: moved {moved:?}");
 }
 
 /// A 64 × 64-cell map whose heights `height(x, z)` gives (sea at `sea`).

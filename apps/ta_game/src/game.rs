@@ -3057,7 +3057,8 @@ impl Game {
             // (Ours, or an enemy's, as in TA: not an ally's.)
             CommandMode::Reclaim => friend.or(self.hovered.filter(|&h| self.sim.unit(h).is_some_and(|u| self.sim.is_enemy(self.local_player, u.owner)))).map(Order::ReclaimUnit).or_else(|| self.cursor_ground.and_then(|g| self.reclaimable_feature_at(g)).map(Order::Reclaim)),
             CommandMode::Repair => ally.map(Order::Repair),
-            CommandMode::Load => friend.map(Order::Load),
+            // (Any side's unit, an enemy's too, as in TA.)
+            CommandMode::Load => self.hovered.filter(|h| !self.selection.contains(h)).map(Order::Load),
             CommandMode::RemoteView => ground.map(Order::RemoteView),
             CommandMode::Teleport => ground.map(Order::Teleport),
             // A click without a drag: the metal around the cursor.
@@ -3442,8 +3443,9 @@ impl Game {
         };
         match mode {
             CommandMode::DGun => self.selection_has_dgun(),
-            // (A transport: a mod's building carries the module it upgraded with, for good.)
-            CommandMode::Unload => self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| !u.cargo.is_empty() && self.sim.unit_type(u).transport_capacity > 0)),
+            // (A transport, with cargo aboard or a pickup queued: a mod's building carries the
+            // module it upgraded with, for good.)
+            CommandMode::Unload => self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| clicks::sets_down(&self.sim, u))),
             CommandMode::AreaMex => self.area_extractor_type().is_some(),
             // (Its own, or an enhancement's installed.)
             CommandMode::RemoteView => self.selection_views_afar(),
@@ -4222,7 +4224,7 @@ impl Game {
             .filter(|&id| Some(id) != exclude)
             .filter(|&id| match order {
                 Order::Capture(_) => can(id, &|_, t| t.def.can_capture),
-                Order::Unload(_) => can(id, &|u, t| !u.cargo.is_empty() && t.transport_capacity > 0),
+                Order::Unload(_) => self.sim.unit(id).is_some_and(|u| clicks::sets_down(&self.sim, u)),
                 Order::Resurrect(_) => can(id, &|_, t| t.def.can_resurrect),
                 Order::Reclaim(_) | Order::ReclaimUnit(_) => can(id, &|_, t| t.def.can_reclaim),
                 Order::Repair(_) => can(id, &|_, t| t.is_builder && !t.is_factory),
@@ -4390,14 +4392,17 @@ impl Game {
     }
 
     /// The unit marked on the minimap near `at` that `mode`'s order aims at there: an enemy to
-    /// attack or capture, one of ours or an ally's to guard, repair, load or take apart; none for
-    /// the ground's orders.
+    /// attack or capture, one of ours or an ally's to guard or repair, one of ours or else an
+    /// enemy's to take apart, any side's to load (ours and our allies' first); none for the
+    /// ground's orders.
     fn minimap_mode_unit(&self, mode: CommandMode, at: Vec2, reach: f32) -> Option<UnitId> {
         match mode {
             CommandMode::Attack | CommandMode::DGun | CommandMode::Capture => self.minimap_unit_at(at, reach, true),
-            CommandMode::Guard | CommandMode::Repair | CommandMode::Load => self.minimap_unit_at(at, reach, false),
+            CommandMode::Guard | CommandMode::Repair => self.minimap_unit_at(at, reach, false),
             // (Ours first, else an enemy's.)
             CommandMode::Reclaim => self.minimap_unit_at(at, reach, false).filter(|&u| self.sim.unit(u).is_some_and(|u| u.owner == self.local_player)).or_else(|| self.minimap_unit_at(at, reach, true)),
+            // (Any side's: ours and our allies' first.)
+            CommandMode::Load => self.minimap_unit_at(at, reach, false).or_else(|| self.minimap_unit_at(at, reach, true)),
             _ => None,
         }
     }
@@ -4421,8 +4426,8 @@ impl Game {
         };
         let unit = self.minimap_mode_unit(mode, at, reach)?;
         let ours = self.sim.unit(unit).is_some_and(|u| u.owner == me);
-        // (The order's cursor, as `cursor_kind` gives it over the battlefield; loading takes our
-        // own units only, taking apart ours or an enemy's, as `target_command` has them.)
+        // (The order's cursor, as `cursor_kind` gives it over the battlefield; loading takes any
+        // side's units, taking apart ours or an enemy's, as `target_command` has them.)
         let cursor = match mode {
             CommandMode::Attack => {
                 let attackers: Vec<UnitId> = self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some_and(|u| u.owner == me && self.fires_on_attack(self.sim.unit_type(u)))).collect();
@@ -4432,7 +4437,7 @@ impl Game {
             CommandMode::Capture => C::Capture,
             CommandMode::Guard => C::Defend,
             CommandMode::Repair => C::Repair,
-            CommandMode::Load if ours => C::Load,
+            CommandMode::Load => C::Load,
             CommandMode::Reclaim if ours || self.sim.unit(unit).is_some_and(|u| self.sim.is_enemy(me, u.owner)) => C::Reclaim,
             _ => return None,
         };
@@ -5510,7 +5515,7 @@ fn type_supports_mode(sim: &Sim, t: &ta_sim::UnitType, mode: CommandMode) -> boo
 
 mod abilities;
 pub(crate) mod ahead;
-mod clicks;
+pub(crate) mod clicks;
 mod computers;
 pub(crate) mod nuclear;
 pub mod duty;

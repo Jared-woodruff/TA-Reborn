@@ -366,7 +366,10 @@ pub const RECORD_VERSION: u32 = 50;
 /// 143: a builder takes an enemy's unit apart (in sight), its hull worn away while it fights on,
 /// its metal to the builder's side, a kill to it.
 /// 144: Ambush!'s convoy kept to its scripts, out of the player's hands (`MissionRules::held`).
-pub const SIMULATION_VERSION: u32 = 144;
+/// 145: a transport picks up an enemy's unit (in sight) or an ally's, as one of its own side's; a
+/// unit carried takes no orders and is told it has stopped; an air transport with cargo lands over
+/// it; a boom transport takes aboard a unit alongside its boom falls short of (`BOOM_SLACK`).
+pub const SIMULATION_VERSION: u32 = 145;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

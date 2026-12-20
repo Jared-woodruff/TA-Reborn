@@ -1128,7 +1128,7 @@ fn entering_deep_water_clears_surface_targets_and_suspends_bursts() {
 }
 
 #[test]
-fn loaded_air_transports_hover_after_moving_or_stopping_and_land_after_unloading() {
+fn loaded_air_transports_land_over_their_cargo_after_moving_or_stopping_and_after_unloading() {
     use crate::cob::CobProgram;
     use crate::defs::{ModelDef, PieceDef};
     use ta_formats::cob::{CobFunction, CobScript, op};
@@ -1172,10 +1172,10 @@ fn loaded_air_transports_hover_after_moving_or_stopping_and_land_after_unloading
             sim.step(&[]);
             let carrier_unit = sim.unit(carrier).unwrap();
             let cargo_unit = sim.unit(cargo).unwrap();
-            assert!(!carrier_unit.landed, "loaded aircraft cannot land (stop={stop})");
             assert_eq!(cargo_unit.carried_by, Some(carrier));
             assert!(cargo_unit.pos.y >= sim.world.height_at(cargo_unit.pos.x, cargo_unit.pos.z), "attached cargo cannot sink through the terrain");
         }
+        assert!(sim.unit(carrier).unwrap().landed, "idle, a loaded aircraft lands above its cargo (stop={stop})");
         sim.step(&[Command::Order { player: 0, units: vec![carrier], order: Order::Unload(dest), queue: false }]);
         for _ in 0..240 {
             sim.step(&[]);

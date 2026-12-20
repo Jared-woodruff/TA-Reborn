@@ -118,6 +118,19 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
+  selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
+  down still theirs.
+- An empty transport can be given Load and then Unload, queued, to pick something up and set it
+  down as its next job.
+- A unit carried is still: it takes no orders, its legs stop and its guns stand down, and it hangs
+  square under an air transport as the transport sways, rather than sliding about beneath it.
+- An air transport with cargo aboard lands when it has nothing to do, as low as its cargo lets it,
+  the cargo still aboard on the ground under it. (It hovered for good.)
+- Ship and hovercraft transports load a unit alongside where they lie, on the move or not: within
+  their boom's reach and a little more (it is measured from the boom's turret, and the way the
+  transport lay to, or a bank the unit stood on, often left it just short). They chased a unit
+  until they touched it, and one moving at all they chased about for ever.
 - Core campaign, mission 3 (Ambush!): the convoy on Thoroughfare 405 (the transports, trucks and
   builders you start with that go their own way) is no longer yours to command. It keeps to its
   route in your colour while you rescue as many of its transports as you can.

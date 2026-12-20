@@ -1266,6 +1266,22 @@ impl Scene {
         let blank = !self.keep_hidden;
         #[cfg(not(test))]
         let blank = true;
+        // A transport's sway as drawn (an aircraft's bob and banking, a ship's swell: its pose as
+        // drawn against its pose as the game has it), which what it carries is drawn with: hung
+        // where the game puts it alone, cargo slid about under a transport rocking over it.
+        let sway: HashMap<UnitId, Mat4> = slots
+            .iter()
+            .flatten()
+            .filter(|u| !u.cargo.is_empty())
+            .filter_map(|u| {
+                let v = self.visuals.get(u.id.slot as usize)?.as_ref().filter(|v| v.id == u.id)?;
+                let plain = Pose::lerp(v.prev, v.cur, alpha);
+                let mut drawn = plain;
+                v.motion.apply(&mut drawn, alpha, time);
+                Some((u.id, drawn.matrix() * plain.matrix().inverse()))
+            })
+            .collect();
+        let sway = &sway;
         // Who is drawn, posed: each unit its own work, on all cores when a big battle is in
         // view (the visual of each slot is only its unit's).
         let draw = |(slot, visual): (usize, &mut Option<Visual>)| -> Option<usize> {
@@ -1286,7 +1302,10 @@ impl Scene {
             }
             v.motion.apply(&mut pose, alpha, time);
             refresh_anim(v, u, t, tick);
-            let root = pose.matrix();
+            let root = match u.carried_by.and_then(|c| sway.get(&c)) {
+                Some(&carrier) => carrier * pose.matrix(),
+                None => pose.matrix(),
+            };
             // (Walkers step with the ground they cover.)
             let [travel, turned] = [0, 1].map(|k| v.travel[0][k] + (v.travel[1][k] - v.travel[0][k]) * alpha);
             let (before, now) = v.walk.states(&moment, u, t, pose.pos, travel, turned, &v.anim_prev, &v.anim_cur);
