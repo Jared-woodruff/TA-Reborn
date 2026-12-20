@@ -126,6 +126,12 @@ impl Menu {
                     // Under headings by where they come from, where some are the player's or a
                     // mod's.
                     let headed = self.scenarios.iter().any(|e| e.origin != Origin::BuiltIn);
+                    // Up and down the list, the arrow keys (brought into view next frame).
+                    let all: Vec<usize> = (0..self.scenarios.len()).collect();
+                    if let Some(next) = panel::step_through(&all, self.scenario_selected, panel::list_arrows(ui)) {
+                        self.scenario_selected = next;
+                        self.reveal = true;
+                    }
                     scroll::well(ui, area, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         for (i, e) in self.scenarios.iter().enumerate() {

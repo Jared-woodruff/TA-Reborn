@@ -17,7 +17,7 @@ use crate::validation::{EngineUse, Issue, Own, Report, Severity, Support};
 use crate::words::{Fill, Words, en, enf};
 
 /// The contract's package, as a component's imports name its interfaces
-/// (`ta-reborn:computer-player/battle@1.1.0`), and the version of it this TA Reborn runs: it runs
+/// (`ta-reborn:computer-player/battle@1.2.0`), and the version of it this TA Reborn runs: it runs
 /// modules made for that version and every earlier one of the same major version ([`runs`]).
 pub const CONTRACT: &str = "ta-reborn:computer-player";
 pub const CONTRACT_VERSION: &str = ta_ai_api::CONTRACT_VERSION;
@@ -377,11 +377,11 @@ mod tests {
 
     #[test]
     fn modules_of_every_earlier_version_of_the_same_major_run() {
-        assert_eq!(CONTRACT_VERSION, "1.1.0", "the cases below are this version's");
-        for older in ["1.0.0", "1.0.3", "1.1.0"] {
+        assert_eq!(CONTRACT_VERSION, "1.2.0", "the cases below are this version's");
+        for older in ["1.0.0", "1.0.3", "1.1.0", "1.1.4", "1.2.0"] {
             assert!(runs(older), "{older}");
         }
-        for not in ["1.1.1", "1.2.0", "2.0.0", "0.9.0", "0.0.1", "1.0", "1", "1.0.0.0", "1.0.0-rc1", "v1.0.0", ""] {
+        for not in ["1.2.1", "1.3.0", "2.0.0", "0.9.0", "0.0.1", "1.0", "1", "1.0.0.0", "1.0.0-rc1", "v1.0.0", ""] {
             assert!(!runs(not), "{not}");
         }
     }

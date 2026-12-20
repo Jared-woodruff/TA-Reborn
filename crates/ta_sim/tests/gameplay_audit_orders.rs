@@ -14,7 +14,7 @@ fn fixture() -> Sim {
     let dir = std::env::temp_dir().join(format!("ta-gameplay-audit-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(dir.join("units")).unwrap();
     for (name, keys) in [
-        ("BUILDER", "Builder=1; CanCapture=1; CanReclaim=1; WorkerTime=300; BuildDistance=200; SightDistance=300;"),
+        ("BUILDER", "Builder=1; CanCapture=1; CanReclamate=1; WorkerTime=300; BuildDistance=200; SightDistance=300;"),
         ("TRANSPORT", "TransportCapacity=1; TransportSize=2; BuildDistance=100;"),
         ("PASSENGER", ""),
         ("FACTORY", "Builder=1; WorkerTime=30; YardMap=y;"),
@@ -80,6 +80,70 @@ fn capturing_a_loaded_transport_transfers_its_passenger_too() {
     order(&mut sim, 0, carrier, Order::Unload(FxVec3::from_ints(340, 60, 300)));
     assert_eq!(sim.unit(passenger).unwrap().carried_by, None);
     assert_eq!(sim.unit(passenger).unwrap().owner, 0);
+}
+
+#[test]
+fn a_builder_reclaims_an_enemy_unit_for_its_metal_and_the_kill() {
+    let mut sim = fixture();
+    let builder = spawn(&mut sim, "BUILDER", 0, 240);
+    let enemy = spawn(&mut sim, "PASSENGER", 1, 300);
+    sim.players[0].endless = false;
+    sim.set_starting_resources(0, Fx::ZERO, Fx::from_int(1000));
+    let before = sim.players[0].economy.metal;
+    sim.step(&[]); // (Seen: an enemy is taken apart only in sight.)
+    assert_eq!(sim.seen_by(sim.unit(enemy).unwrap(), 0), ta_sim::Seen::Visible);
+    order(&mut sim, 1, enemy, Order::Move(FxVec3::from_ints(320, 60, 300)));
+    order(&mut sim, 0, builder, Order::ReclaimUnit(enemy));
+    // (A few ticks in: ten metal of it goes in under a second.)
+    for _ in 0..3 {
+        sim.step(&[]);
+    }
+    // Under it, the enemy fights on: whole, its orders its own, only its hull going.
+    let u = sim.unit(enemy).expect("not gone yet");
+    assert!(u.is_complete(), "it stays finished, free to move and fire");
+    assert!(matches!(u.orders.front(), Some(Order::Move(_))), "its orders left alone: {:?}", u.orders);
+    assert!(u.health < Fx::from_int(1000), "its hull going: {:?}", u.health);
+    assert!(sim.players[0].economy.metal > before, "its metal coming as it goes");
+    for _ in 0..30 * 30 {
+        if sim.unit(enemy).is_none() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.unit(enemy).is_none(), "taken apart");
+    assert!(sim.players[0].economy.metal > before, "its metal comes to the builder's side");
+    assert_eq!((sim.players[0].stats.kills, sim.players[1].stats.lost), (1, 1), "a kill for one side, a loss for the other");
+}
+
+/// One nothing harms is not taken apart either: a player's in god mode (a mission's immune units,
+/// as AC11's Gate to capture, the same way: `Sim::beyond_harm`).
+#[test]
+fn a_builder_does_not_reclaim_a_unit_nothing_harms() {
+    let mut sim = fixture();
+    sim.players[1].cheats.invulnerable = true;
+    let builder = spawn(&mut sim, "BUILDER", 0, 240);
+    let enemy = spawn(&mut sim, "PASSENGER", 1, 300);
+    sim.step(&[]);
+    let whole = sim.unit(enemy).unwrap().health;
+    order(&mut sim, 0, builder, Order::ReclaimUnit(enemy));
+    for _ in 0..60 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.unit(enemy).map(|u| u.health), Some(whole), "left whole");
+    assert!(sim.unit(builder).unwrap().orders.is_empty(), "the order given up");
+}
+
+#[test]
+fn a_builder_does_not_reclaim_an_allys_unit() {
+    let mut sim = fixture();
+    sim.set_team(1, 0);
+    let builder = spawn(&mut sim, "BUILDER", 0, 240);
+    let ally = spawn(&mut sim, "PASSENGER", 1, 300);
+    order(&mut sim, 0, builder, Order::ReclaimUnit(ally));
+    for _ in 0..60 {
+        sim.step(&[]);
+    }
+    assert!(sim.unit(ally).is_some_and(|u| u.is_complete()), "an ally's is left alone");
 }
 
 #[test]

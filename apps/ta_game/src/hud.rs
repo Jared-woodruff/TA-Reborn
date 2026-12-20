@@ -163,6 +163,12 @@ pub struct Hud {
     /// that readout stands (the panel hangs under it).
     economy_open: bool,
     economy_rect: Option<Rect>,
+    /// When metal and energy last stalled (the interface's clock, seconds): a stall is shown for
+    /// [`STALL_HOLD`] after it ends (see [`StallHold`]).
+    stalls: StallHold,
+    /// How wide the top bar's metal and energy income and spending figures are kept (each only
+    /// grows: see `economy::figure`).
+    figure_widths: [[f32; 2]; 2],
     /// Our idle constructors and factories, and since when they have been idle (interface
     /// clock), for their alerts.
     idle_alerts: idle::IdleAlerts,
@@ -2897,6 +2903,7 @@ fn vision_picker(ui: &mut egui::Ui, game: &mut Game) {
 }
 
 /// A store of metal or energy as the top bar reads it.
+#[derive(Clone, Copy)]
 struct Store {
     amount: f32,
     capacity: f32,
@@ -2919,6 +2926,30 @@ enum StoreState {
     Stalling,
     /// Full and still coming in: the surplus is wasted.
     Full,
+}
+
+/// How long a store is shown stalling after it last stalled (seconds): metal makers switched
+/// on and off as the energy comes and goes stall it many times a second, and the bar flashed red
+/// and back with it. A store stalling on and off is stalling.
+const STALL_HOLD: f64 = 1.5;
+
+/// When metal (0) and energy (1) last stalled, to hold a stall's warning ([`STALL_HOLD`]).
+#[derive(Clone, Copy, Default)]
+struct StallHold {
+    last: [Option<f64>; 2],
+}
+
+impl StallHold {
+    /// Store `k` as shown `now`: stalling, if it stalls or stalled in the last [`STALL_HOLD`].
+    /// (Shown at once as it starts: a stall is never late.)
+    fn hold(&mut self, k: usize, mut store: Store, now: f64) -> Store {
+        if store.state == StoreState::Stalling {
+            self.last[k] = Some(now);
+        } else if self.last[k].is_some_and(|at| now >= at && now - at < STALL_HOLD) {
+            store.state = StoreState::Stalling;
+        }
+        store
+    }
 }
 
 impl Store {
@@ -3589,5 +3620,25 @@ mod tests {
         // Run dry with the asking paid down to the income: stalling, 20 shown.
         let dry = Store::of(f(0), f(1000), f(10), f(10), f(20), true);
         assert_eq!((dry.state, dry.wanted), (StoreState::Stalling, 20.0));
+    }
+
+    /// A store stalling on and off (metal makers switched by the energy as it comes and goes) is
+    /// shown stalling throughout, and for a moment after; one that starts to stall, at once.
+    #[test]
+    fn a_stall_is_held_a_moment_after_it_ends() {
+        let f = Fx::from_int;
+        let (dry, wet) = (Store::of(f(0), f(1000), f(10), f(10), f(20), true), Store::of(f(500), f(1000), f(10), f(10), f(20), false));
+        let mut hold = StallHold::default();
+        assert_eq!(hold.hold(1, wet, 0.0).state, StoreState::Steady, "nothing to hold yet");
+        assert_eq!(hold.hold(1, dry, 1.0).state, StoreState::Stalling, "at once");
+        // (Stalled last at 1.4 s.)
+        for k in 1..10 {
+            let now = 1.0 + k as f64 * 0.05;
+            let store = if k % 2 == 0 { dry } else { wet };
+            assert_eq!(hold.hold(1, store, now).state, StoreState::Stalling, "flickering at {now}: stalling throughout");
+        }
+        assert_eq!(hold.hold(1, wet, 1.4 + STALL_HOLD - 0.01).state, StoreState::Stalling, "held a moment");
+        assert_eq!(hold.hold(1, wet, 1.4 + STALL_HOLD + 0.01).state, StoreState::Steady, "then let go");
+        assert_eq!(hold.hold(0, wet, 1.5).state, StoreState::Steady, "the other store its own");
     }
 }

@@ -4479,14 +4479,18 @@ impl Sim {
         let owner = self.unit(id).map_or(0, |u| u.owner);
         // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
         let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).transport_capacity > 0;
-        // (Not one a mission keeps in hand: Ambush!'s convoy is not the player's to take apart.)
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && tu.owner == owner && tu.id != id && t.def.can_reclaim && !loaded(tu) && !self.held_by_mission(tu.id)) else {
+        // Ours, or an enemy's in sight, as in TA (taken apart for its metal under fire); not an
+        // ally's, nor one nothing harms (a mission's immune Gate to capture, a player's in god
+        // mode): its hull would go where no weapon could touch it. Nor one a mission keeps in hand:
+        // Ambush!'s convoy is nobody's to take apart.
+        let takes = |tu: &Unit| tu.owner == owner || self.is_enemy(owner, tu.owner) && self.seen_by(tu, owner) != Seen::Hidden && !self.beyond_harm(tu.id, tu.owner);
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && takes(tu) && tu.id != id && t.def.can_reclaim && !loaded(tu) && !self.held_by_mission(tu.id)) else {
             done(self);
             return;
         };
         let types = self.types.clone();
         let tt = types.get(tu.type_id);
-        let (target_pos, work, saved) = (tu.pos, tu.build_work, tu.metal_saved);
+        let (target_pos, work, saved, enemy) = (tu.pos, tu.build_work, tu.metal_saved, tu.owner != owner);
         let u = self.unit(id).unwrap();
         if !self.in_build_range(u, target_pos, tt.footprint) {
             if u.path_goal.is_none() && u.move_request == Some(target_pos) || t.locomotion == Locomotion::Static {
@@ -4534,6 +4538,12 @@ impl Sim {
         let reclaim_total = ((tt.cost_metal * 20).0.max(0) as u64).saturating_mul(TICKS_PER_SECOND as u64).max(1);
         let rate = self.unit(id).map_or(t.work_rate, |u| u.work_rate(t));
         let step = ((rate.max(1) as u128 * total as u128) / reclaim_total as u128).clamp(1, u64::MAX as u128) as u64;
+        if enemy {
+            if self.reclaim_enemy(id, target, owner, tt, step, total) {
+                done(self);
+            }
+            return;
+        }
         let left = work.saturating_sub(step);
         // (Less its share of what adjacency spared its builders: one built for less gives back
         // what was paid for it, not its price.)
@@ -4580,13 +4590,47 @@ impl Sim {
             if let Some(tu) = self.unit_mut(target) {
                 tu.dead = true;
                 tu.reclaim_owed = Fx::ZERO;
-                // Gone without a Killed script, wreck or blast; taken apart by its own side,
-                // so no battle loss.
+                // Gone without a Killed script, wreck or blast; given up, so no battle loss.
                 tu.death_processed = true;
                 tu.removed = true;
             }
             done(self);
         }
+    }
+
+    /// An enemy's unit taken apart, as in TA, by `id` of `owner`'s side: `step` of its `total`
+    /// work a tick, its hull going as the work would (all of it in the time its metal takes), the
+    /// metal of what goes coming to the builder's side as it goes. It is left in the fight
+    /// meanwhile, moving and firing as its orders have it, until nothing of it is left: a kill,
+    /// and true. (Nothing is owed on it: what is owed on a unit goes to its own side.)
+    fn reclaim_enemy(&mut self, id: UnitId, target: UnitId, owner: u8, tt: &UnitType, step: u64, total: u64) -> bool {
+        let Some(tu) = self.unit(target) else { return true };
+        let most = tu.max_health(tt).max(Fx::ONE);
+        let taken = most.share(step, total.max(1)).max(Fx::EPSILON).min(tu.health.max(Fx::ZERO));
+        // (The hull taken's share of its metal. A frame is worth what has been put into it: its
+        // hull is as far along as its building, so a half built one gives back half.)
+        let refund = (tt.cost_metal * taken / most).max(Fx::ZERO);
+        let gone = tu.health - taken <= Fx::ZERO;
+        let e = &mut self.players[owner as usize].economy;
+        e.metal = (e.metal + refund).min(e.metal_capacity.max(e.metal));
+        e.tick_metal_in += refund;
+        if let Some(tu) = self.unit_mut(target) {
+            tu.health -= taken;
+            if gone {
+                // Gone without a Killed script, wreck or blast: a loss to its side, the builder's kill.
+                tu.health = Fx::ZERO;
+                tu.dead = true;
+                tu.death_processed = true;
+                tu.killer = Some(id);
+            }
+        }
+        if gone {
+            self.players[owner as usize].stats.kills += 1;
+            if let Some(u) = self.unit_mut(id) {
+                u.kills += 1;
+            }
+        }
+        gone
     }
 
     /// A finished unit its own side is taking apart (one of its builders took work off it in

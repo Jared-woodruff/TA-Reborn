@@ -151,6 +151,11 @@ pub struct Measures {
     pub computer: String,
     pub name: String,
     pub options: Vec<(String, String)>,
+    /// The version of the contract its module was made for (`1.2.0`), and so its turns: from
+    /// 1.2 on (`together`), on the half second's first tick with the battle's other modules made
+    /// so; before, a turn of its own.
+    pub made_for: String,
+    pub together: bool,
     /// The turns it thought on, and their time on this computer, in seconds: all told, and the
     /// longest.
     pub thinks: u64,
@@ -530,14 +535,18 @@ fn seat(battle: &mut Battle, seats: &[(usize, &Found)], files: &std::sync::Arc<t
         if let Some(failure) = failure {
             return Err(format!("P{p}'s computer player {} {failure}", found.label()));
         }
+        let (mut made_for, mut together) = (String::new(), false);
         if let Some(ai) = computer.module_ai_mut() {
             ai.time_imports(timed);
+            (made_for, together) = (ai.made_for(), ai.schedule() == ta_ai::Schedule::Together);
         }
         let m = Rc::new(RefCell::new(Measures {
             player: p as u8,
             computer: found.label(),
             name: found.player.name.clone(),
             options: found.options.clone(),
+            made_for,
+            together,
             fuel_allowed: ta_ai_host::THINK_FUEL,
             work_allowed: ta_ai_host::THINK_WORK,
             memory_allowed: ta_ai_host::MAX_MEMORY as u64,
@@ -813,6 +822,14 @@ fn computer(m: &Measures) -> String {
     let options: Vec<String> = m.options.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let options = if options.is_empty() { String::new() } else { format!(", {}", options.join(",")) };
     let _ = writeln!(s, "  P{} {} ({}{options}):", m.player, m.computer, m.name);
+    if !m.made_for.is_empty() {
+        let turns = if m.together {
+            "its turns on the half second's first tick, with the battle's other computer players made so, thought side by side"
+        } else {
+            "a turn of its own, as TA Reborn's own players take theirs (built with the kit of 1.2 or later, it would think with the others, side by side)"
+        };
+        let _ = writeln!(s, "    Made for contract {}: {turns}.", m.made_for);
+    }
     let share = |used: f64, allowed: f64| if allowed > 0.0 { used * 100.0 / allowed } else { 0.0 };
     if m.thinks > 0 {
         let average = m.think_seconds * 1000.0 / m.thinks as f64;
@@ -1131,7 +1148,7 @@ mod tests {
     #[test]
     fn a_mods_computer_player_is_told_and_its_troubles_are_problems() {
         let mut m = Measures {
-            player: 0, computer: "ta42ai/ta42".into(), name: "TA42".into(), options: vec![("difficulty".into(), "hard".into())],
+            player: 0, computer: "ta42ai/ta42".into(), name: "TA42".into(), options: vec![("difficulty".into(), "hard".into())], made_for: "1.1.0".into(), together: false,
             thinks: 1440, think_seconds: 2.88, longest_think: 0.0352, fuel: 1440 * 100_000_000, most_fuel: 600_000_000, fuel_allowed: ta_ai_host::THINK_FUEL,
             most_work: 1_000_000, work_allowed: ta_ai_host::THINK_WORK, most_memory: 48 << 20, memory_allowed: ta_ai_host::MAX_MEMORY as u64, stopped: None,
             answers: 3, lines: [("ready".to_string(), 1), ("wave".to_string(), 1200)].into(), unknown_lines: Default::default(), not_heard: 4, imports: Vec::new(),
@@ -1141,6 +1158,7 @@ mod tests {
         let text = computer(&m);
         for part in [
             "P0 ta42ai/ta42 (TA42, difficulty=hard):",
+            "Made for contract 1.1.0: a turn of its own, as TA Reborn's own players take theirs",
             "1,440 thinks, 2.0 ms each on average and 35.2 ms at most",
             "at most 60% of its fuel (600,000,000 of 1,000,000,000) and 2% of the game's work; 48 MiB of memory at most (of 512)",
             "Over half an allowance",
@@ -1148,6 +1166,8 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part:?} in:\n{text}");
         }
+        let made_now = computer(&Measures { made_for: ta_data::validation::computers::CONTRACT_VERSION.into(), together: true, ..m.clone() });
+        assert!(made_now.contains("its turns on the half second's first tick, with the battle's other computer players made so"), "{made_now}");
         // (A line its mod.toml does not give it is a problem: a key mistyped.)
         m.unknown_lines.insert("wvae".into(), 2);
         let problems = computer_problems(std::slice::from_ref(&m), Some(&same));

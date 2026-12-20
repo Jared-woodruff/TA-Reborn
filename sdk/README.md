@@ -2,17 +2,18 @@
 
 Computer players for TA Reborn, made as mods. A computer player is a WebAssembly component the
 game runs in a sandbox, in lockstep on every computer in the battle: on its turn (every 15 ticks,
-half a second of the battle, the players' turns spread over them) it reads the battle as its side
-sees it and gives its orders, as the game's own computer players do. A mod names it in its
+half a second of the battle, on the half second's first tick, with the battle's other computer
+players made as mods, their turns thought side by side) it reads the battle as its side sees it
+and gives its orders, as the game's own computer players do. A mod names it in its
 `mod.toml`, and the game offers it for every computer's seat of a skirmish or a multiplayer
 battle (docs/MODDING.md, "Computer players of a mod's own").
 
 | Folder | What | Licence |
 |---|---|---|
-| `wit/` | The contract, `ta-reborn:computer-player@1.1.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn, its own units' kills and its units hit), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker), `voice` (what it says in the battle's chat) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
+| `wit/` | The contract, `ta-reborn:computer-player@1.2.0`: the world `player` imports `battle` (the catalogue of types and the map's keys, the turn, its own units' kills and its units hit), `queries` (the ground, sight, the rules, building, units), `allowances` (what is left of the call's), `files` (the battle's files under `ai/`), `debug` (marks on the battlefield for its maker), `voice` (what it says in the battle's chat) and `log`, and exports `init` and `think` | MIT OR Apache-2.0 |
 | `ta-reborn-ai/` | The kit: the contract made Rust, the battle as `ta_ai_api` reads it (`Battle`, `Queries`, `Command`), a `ComputerPlayer` trait and `export_computer_player!` | MIT OR Apache-2.0 |
 | `examples/simple/` | A small computer player: builds extractors, a factory and power, sends its army in waves (`wave=n`) | MIT OR Apache-2.0 |
-| `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
+| `starter/` | The starter kit: the game's own computer player (`crates/ta_ai`), built as a module. Built as it is, it plays as the game's own does, move for move, on a module's turns (`difficulty=easy\|normal\|hard`, `persona=balanced\|rush\|turtle\|tech\|air\|naval\|random`) | GPL-3.0-or-later, as the game |
 | `tests/misbehave/` | A module that misbehaves as its options say, for the game's tests | MIT OR Apache-2.0 |
 
 ## Writing one
@@ -225,8 +226,9 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   (`battle.world.component`), so mapping the whole ground costs a call a row, not a call a cell.
 - **Versions.** `wit/` names the contract's version. A later one adds to an earlier one and
   changes nothing in it: the game runs a module made with an earlier kit of the same first number
-  as it was (1.0's plays on 1.1), and a module made for a later version than the game's is not
-  offered (the mod check says to update TA Reborn). The kit asks for what it was made with, and
+  as it was (1.0's plays on 1.2, on its own turns: from 1.2 on, every module thinks on the half
+  second's first tick, its turn thought beside the others'), and a module made for a later version
+  than the game's is not offered (the mod check says to update TA Reborn). The kit asks for what it was made with, and
   `ta-tools ai new` copies the game's own kit, so a project made with a game's `ta-tools` runs on
   that game and every later one of the same first number.
 - **Allowances.** Each think may burn 1,000,000,000 fuel (WebAssembly instructions, about) and

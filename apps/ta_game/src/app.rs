@@ -616,9 +616,31 @@ struct FrameTimes {
     /// measured, and how many, in the order they first came; the frame last summed.
     gpu: Vec<(&'static str, f64, u32)>,
     gpu_frame: u64,
+    /// `TA_FRAME_LOG=<file.csv>`: every battle frame written down there ([`FrameTimes::log`]),
+    /// once asked for.
+    log: Option<Option<std::io::BufWriter<std::fs::File>>>,
 }
 
 impl FrameTimes {
+    /// A battle frame written down where `TA_FRAME_LOG` says, a line each: its milliseconds (the
+    /// frame, the game's update, the preparation, the drawing) and the ticks it ran with theirs,
+    /// to judge a change by its worst frames as well as by its average.
+    fn log(&mut self, frame: f32, update: f32, prepare: f32, render: f32, ticks: u32, tick_ms: f32) {
+        use std::io::Write;
+        let log = self.log.get_or_insert_with(|| {
+            let path = std::env::var_os("TA_FRAME_LOG")?;
+            let mut file = std::fs::File::create(&path).map(std::io::BufWriter::new).map_err(|e| log::warn!("TA_FRAME_LOG: {e}")).ok()?;
+            writeln!(file, "frame_ms,update_ms,prepare_ms,render_ms,ticks,tick_ms").ok()?;
+            Some(file)
+        });
+        if let Some(file) = log {
+            let _ = writeln!(file, "{frame:.3},{update:.3},{prepare:.3},{render:.3},{ticks},{tick_ms:.3}");
+            if self.frame.len().is_multiple_of(60) {
+                let _ = file.flush();
+            }
+        }
+    }
+
     fn push(&mut self, frame: f32, update: f32, prepare: f32, render: f32) {
         if self.frame.len() >= 600 {
             for v in [&mut self.frame, &mut self.update, &mut self.prepare, &mut self.render] {
@@ -3203,7 +3225,7 @@ impl State {
                 let source = (!resume).then(|| std::sync::Arc::new(record));
                 // (Their big moments found ahead, on a copy of the battle from its start.)
                 if let Some(record) = &source {
-                    self.game.replay_scan = Some(crate::replay_scan::ReplayScan::start(record.clone(), self.game.sim.clone(), self.game.ais()));
+                    self.game.replay_scan = Some(crate::replay_scan::ReplayScan::start(record.clone(), ta_sim::Sim::clone(&self.game.sim), self.game.ais()));
                 }
                 self.game.playback = Some(crate::game::Playback { ticks, end_tick, resume, source, seek_to: None, full_commands, duties });
                 // (Captures: `TA_CAST=1` with the cast's view on, `TA_REPLAY_AT=<seconds>` that far in.)
@@ -3544,7 +3566,8 @@ impl State {
                     None => log::warn!("gallery tour: no level spot left for {name}"),
                 }
             }
-            if let Some(id) = self.game.sim.spawn_unit(t, self.game.local_player, at, 0, true) {
+            let me = self.game.local_player;
+            if let Some(id) = self.game.sim_mut().spawn_unit(t, me, at, 0, true) {
                 placed.push(id);
                 if tour.is_some() {
                     self.tour.push((id, name));
@@ -3618,19 +3641,19 @@ impl State {
             for (i, name) in ["CORRAID", "CORRAID", "CORRAID", "CORRAID", "CORSTORM", "CORSTORM", "CORLEVLR", "CORLEVLR"].iter().enumerate() {
                 let Some(t) = self.game.sim.types.id(name) else { continue };
                 let at = FxVec3::new(Fx::from_f32(focus.x + 420.0 + (i / 4) as f32 * 40.0), Fx::ZERO, Fx::from_f32(focus.z - 60.0 + (i % 4) as f32 * 40.0));
-                if let Some(u) = self.game.sim.spawn_unit(t, them, at, -16384, true) {
+                if let Some(u) = self.game.sim_mut().spawn_unit(t, them, at, -16384, true) {
                     squad.push(u);
                 }
             }
             for (k, name) in ["CORRL", "CORRL", "CORRL"].iter().enumerate() {
                 let Some(t) = self.game.sim.types.id(name) else { continue };
                 let at = FxVec3::new(Fx::from_f32(focus.x + 250.0 + k as f32 * 200.0), Fx::ZERO, Fx::from_f32(focus.z + 150.0));
-                let _ = self.game.sim.spawn_unit(t, them, at, 0, true);
+                let _ = self.game.sim_mut().spawn_unit(t, them, at, 0, true);
             }
             let centre = FxVec3::new(Fx::from_f32(focus.x), Fx::ZERO, Fx::from_f32(focus.z));
             self.game.issue(ta_sim::Command::Order { player: them, units: squad, order: ta_sim::Order::Fight(centre), queue: false });
             self.game.spectator = spectator;
-            self.game.sim.los_enabled = false;
+            self.game.sim_mut().los_enabled = false;
         }
         self.camera.focus = focus;
         self.camera.zoom = 1.45;
@@ -3950,7 +3973,7 @@ impl State {
                         let Some(t) = self.game.sim.types.id(name) else { continue };
                         let want = base + ta_sim::FxVec3::new(ta_sim::Fx::from_int(-40 + 40 * i as i64), ta_sim::Fx::ZERO, ta_sim::Fx::from_int(150));
                         let Some(p) = self.game.sim.find_build_site(t, want, 12) else { continue };
-                        if let Some(id) = self.game.sim.spawn_unit(t, 1, p, -32768, true) {
+                        if let Some(id) = self.game.sim_mut().spawn_unit(t, 1, p, -32768, true) {
                             victims.push(id);
                         }
                     }
@@ -3999,7 +4022,7 @@ impl State {
                         .min_by_key(|&i| (sim.features[i].pos - base).length_sq_raw());
                     if let Some(i) = tree {
                         let p = Vec3::from_array(self.game.sim.features[i].pos.to_f32());
-                        self.game.sim.ignite(i);
+                        self.game.sim_mut().ignite(i);
                         self.camera.focus = p;
                     }
                 }
@@ -4066,8 +4089,8 @@ impl State {
                     let me = self.game.local_player;
                     if let Some(t) = self.game.sim.types.id("ARMSILO") {
                         let want = base + ta_sim::FxVec3::from_ints(-150, 0, 150);
-                        if let Some(p) = self.game.sim.find_build_site(t, want, 30) && let Some(silo) = self.game.sim.spawn_unit(t, me, p, 0, true) {
-                            self.game.sim.grant_stockpile(silo, 1);
+                        if let Some(p) = self.game.sim.find_build_site(t, want, 30) && let Some(silo) = self.game.sim_mut().spawn_unit(t, me, p, 0, true) {
+                            self.game.sim_mut().grant_stockpile(silo, 1);
                             // (Selected: its panel shows the missile ready and the next one.)
                             self.game.selection = vec![silo];
                         }
@@ -4078,11 +4101,11 @@ impl State {
                         let Some(t) = self.game.sim.types.id(name) else { continue };
                         let off = ta_sim::FxVec3::from_ints((i as i64 % 4) * 90 - 135, 0, (i as i64 / 4) * 90 - 90);
                         if let Some(p) = self.game.sim.find_build_site(t, target + off, 12) {
-                            self.game.sim.spawn_unit(t, 1 - me.min(1), p, 0, true);
+                            self.game.sim_mut().spawn_unit(t, 1 - me.min(1), p, 0, true);
                         }
                     }
-                    self.game.sim.reveal_map_for(me);
-                    self.game.sim.los_enabled = false;
+                    self.game.sim_mut().reveal_map_for(me);
+                    self.game.sim_mut().los_enabled = false;
                     self.camera.focus = Vec3::from_array(target.to_f32());
                     self.camera.zoom = 0.8;
                     self.game.scene.after_tick(&self.game.sim);
@@ -4106,7 +4129,7 @@ impl State {
                     if let Some(t) = self.game.sim.types.id(name) {
                         for i in 0..n {
                             let p = ta_sim::FxVec3::new(ta_sim::Fx::from_f32(x), ta_sim::Fx::ZERO, ta_sim::Fx::from_f32(z + i as f32 * 40.0));
-                            self.game.sim.spawn_unit(t, player, p, 16384, true);
+                            self.game.sim_mut().spawn_unit(t, player, p, 16384, true);
                         }
                     }
                 }
@@ -4169,7 +4192,8 @@ impl State {
                     let Some(base) = self.game.local_commander().and_then(|c| self.game.sim.unit(c)).map(|u| u.pos) else { continue };
                     if let Some(t) = self.game.sim.types.id(name) {
                         let at = self.game.sim.best_extraction_site(t, base, 24, false);
-                        self.game.sim.spawn_unit(t, self.game.local_player, at, 0, true);
+                        let me = self.game.local_player;
+                        self.game.sim_mut().spawn_unit(t, me, at, 0, true);
                     }
                 }
                 DemoAction::GuardWith(guards, target) => {
@@ -4202,7 +4226,7 @@ impl State {
                 }
                 DemoAction::Give => {
                     let team = self.game.sim.players[self.game.local_player as usize].team;
-                    self.game.sim.set_team(1, team);
+                    self.game.sim_mut().set_team(1, team);
                     self.game.give_selection(1);
                 }
                 DemoAction::Click(scheme, button, on_commander) => {
@@ -4281,7 +4305,7 @@ impl State {
                         for i in 0..n {
                             let p = base + ta_sim::FxVec3::new(ta_sim::Fx::from_f32(dx + i as f32 * 48.0), ta_sim::Fx::ZERO, ta_sim::Fx::from_f32(dz));
                             let at = self.game.sim.find_build_site(t, p, 12).unwrap_or(p);
-                            self.game.sim.spawn_unit(t, player, at, 0, true);
+                            self.game.sim_mut().spawn_unit(t, player, at, 0, true);
                         }
                         self.game.spectator = spectator;
                     }
@@ -4364,7 +4388,7 @@ impl State {
                         for (i, name) in names.iter().enumerate() {
                             let Some(t) = self.game.sim.types.id(name) else { continue };
                             let p = ta_sim::FxVec3::from_ints(x, 0, z0 - 100 + i as i64 * 40);
-                            if let Some(id) = self.game.sim.spawn_unit(t, side as u8, p, heading, true) {
+                            if let Some(id) = self.game.sim_mut().spawn_unit(t, side as u8, p, heading, true) {
                                 ids.push(id);
                             }
                         }
@@ -4372,7 +4396,7 @@ impl State {
                         self.game.issue(ta_sim::Command::Order { player: side as u8, units: ids, order: ta_sim::Order::Fight(dest), queue: false });
                     }
                     self.game.spectator = spectator;
-                    self.game.sim.los_enabled = false;
+                    self.game.sim_mut().los_enabled = false;
                     self.camera.focus = Vec3::new(x0 as f32 + 300.0, 0.0, z0 as f32);
                     self.game.scene.after_tick(&self.game.sim);
                 }
@@ -4414,7 +4438,7 @@ impl State {
                             let z = cz + (col as f32 - cols as f32 / 2.0) * spacing;
                             let p = ta_sim::FxVec3::new(ta_sim::Fx::from_f32(x), ta_sim::Fx::ZERO, ta_sim::Fx::from_f32(z));
                             let heading = if side == 0 { 16384 } else { -16384 };
-                            if let Some(id) = self.game.sim.spawn_unit(types[i % types.len()], side as u8, p, heading, true) {
+                            if let Some(id) = self.game.sim_mut().spawn_unit(types[i % types.len()], side as u8, p, heading, true) {
                                 ids[side].push(id);
                             }
                         }
@@ -4454,7 +4478,7 @@ impl State {
                                 ta_sim::Fx::ZERO,
                                 ta_sim::Fx::from_f32(cz - 66.0 + col as f32 * 44.0),
                             );
-                            if let Some(id) = self.game.sim.spawn_unit(t, side as u8, p, heading, true) {
+                            if let Some(id) = self.game.sim_mut().spawn_unit(t, side as u8, p, heading, true) {
                                 ids[side].push(id);
                             }
                         }
@@ -4508,7 +4532,7 @@ impl State {
             Next::Picture => self.renderer.request_screenshot(),
             Next::Copy => {
                 if let Some(run) = &self.stage {
-                    let copy = crate::benchmark::Copy { sim: self.game.sim.clone(), ais: self.game.ais(), run: run.clone() };
+                    let copy = crate::benchmark::Copy { sim: ta_sim::Sim::clone(&self.game.sim), ais: self.game.ais(), run: run.clone() };
                     bench.keep(copy, seconds.unwrap_or(crate::benchmark::TEST_FROM));
                 }
             }
@@ -5242,7 +5266,7 @@ impl State {
         // A clear field: the plants and rocks over the whole battle go (they turn the horde's
         // routes into a few lanes and hide it), metal deposits stay.
         let field = FxVec3::new(Fx::from_f32(cx), Fx::ZERO, Fx::from_f32(cz));
-        self.game.sim.clear_features(field, Fx::from_f32(w.max(h)));
+        self.game.sim_mut().clear_features(field, Fx::from_f32(w.max(h)));
         let spectator = self.game.spectator;
         self.game.spectator = false;
         // The line: (unit, distance behind the front, spacing along it, offset of the first).
@@ -5263,7 +5287,7 @@ impl State {
             let mut z = cz - half + first;
             while z <= cz + half {
                 let want = FxVec3::new(Fx::from_f32(front + back), Fx::ZERO, Fx::from_f32(z));
-                if let Some(p) = self.game.sim.find_build_site(t, want, 6) && self.game.sim.spawn_unit(t, 1, p, -16384, true).is_some() {
+                if let Some(p) = self.game.sim.find_build_site(t, want, 6) && self.game.sim_mut().spawn_unit(t, 1, p, -16384, true).is_some() {
                     towers += 1;
                 }
                 z += step;
@@ -5283,7 +5307,7 @@ impl State {
                     break;
                 }
                 let p = FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z));
-                if let Some(id) = self.game.sim.spawn_unit(t, 0, p, 16384, true) {
+                if let Some(id) = self.game.sim_mut().spawn_unit(t, 0, p, 16384, true) {
                     columns[col].push(id);
                 }
             }
@@ -5314,8 +5338,8 @@ impl State {
         let (silo_type, silo_owner, silo_x) = if arm_nukes { ("ARMSILO", 0u8, 200.0) } else { ("CORSILO", 1u8, (front + 1050.0).min(w - 120.0)) };
         if let Some(t) = self.game.sim.types.id(silo_type) {
             let want = FxVec3::new(Fx::from_f32(silo_x), Fx::ZERO, Fx::from_f32(cz + 300.0));
-            if let Some(p) = self.game.sim.find_build_site(t, want, 12) && let Some(silo) = self.game.sim.spawn_unit(t, silo_owner, p, -16384, true) {
-                self.game.sim.grant_stockpile(silo, 1);
+            if let Some(p) = self.game.sim.find_build_site(t, want, 12) && let Some(silo) = self.game.sim_mut().spawn_unit(t, silo_owner, p, -16384, true) {
+                self.game.sim_mut().grant_stockpile(silo, 1);
             }
         }
         self.siege_middle = Some(Vec3::new(front, 0.0, cz));
@@ -5389,7 +5413,7 @@ impl State {
         // stood in front of every low shot and among the units); metal deposits stay.
         let (lo, hi) = (self.war_point((mid - 1000.0 / px, centre_z - 960.0 / px)).to_f32(), self.war_point((mid + 760.0 / px, centre_z + 960.0 / px)).to_f32());
         let (cx, cz, hx, hz) = ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0, (hi[0] - lo[0]) / 2.0, (hi[2] - lo[2]) / 2.0);
-        let cleared = self.game.sim.clear_features_where(|i, p| {
+        let cleared = self.game.sim_mut().clear_features_where(|i, p| {
             let p = p.to_f32();
             let d = (((p[0] - cx) / hx).powi(4) + ((p[2] - cz) / hz).powi(4)).powf(0.25);
             let luck = ((i as u32).wrapping_mul(2_654_435_761) >> 22) as f32 / 1024.0;
@@ -5471,8 +5495,8 @@ impl State {
         // The Silencer in the east.
         if let Some(t) = self.game.sim.types.id("CORSILO") {
             let want = self.war_point((0.60, 0.62));
-            if let Some(p) = self.game.sim.find_build_site(t, want, 40) && let Some(silo) = self.game.sim.spawn_unit(t, 1, p, west, true) {
-                self.game.sim.grant_stockpile(silo, 1);
+            if let Some(p) = self.game.sim.find_build_site(t, want, 40) && let Some(silo) = self.game.sim_mut().spawn_unit(t, 1, p, west, true) {
+                self.game.sim_mut().grant_stockpile(silo, 1);
             }
         }
         // The orders in the order of their ticks (within a tick, as they were given).
@@ -5481,7 +5505,8 @@ impl State {
             *t += now;
         }
         self.war_queue.sort_by_key(|(t, _)| *t);
-        self.game.sim.reveal_map_for(self.game.local_player);
+        let me = self.game.local_player;
+        self.game.sim_mut().reveal_map_for(me);
         self.game.spectator = spectator;
         let focus = self.war_point((mid, centre_z));
         self.camera.focus = Vec3::from_array(focus.to_f32());
@@ -5561,7 +5586,7 @@ impl State {
                 ta_sim::Locomotion::Naval => None,
                 _ => sim.find_build_site(t, want, 2),
             };
-            if let Some(p) = site && let Some(id) = self.game.sim.spawn_unit(t, owner, p, heading, true) {
+            if let Some(p) = site && let Some(id) = self.game.sim_mut().spawn_unit(t, owner, p, heading, true) {
                 out.push(id);
             }
         }
@@ -5661,12 +5686,12 @@ impl State {
         let heading = 16384;
         let spectator = self.game.spectator;
         self.game.spectator = false;
-        let Some(id) = self.game.sim.spawn_unit(t, me, at, heading, true) else { return };
+        let Some(id) = self.game.sim_mut().spawn_unit(t, me, at, heading, true) else { return };
         // `TA_PERSPECTIVE_HULL`: its hull worn down to that share of the whole (0..1), for the
         // cockpit's look when badly damaged.
         if let Some(share) = std::env::var("TA_PERSPECTIVE_HULL").ok().and_then(|v| v.parse::<f32>().ok()) {
             let most = self.game.sim.types.get(t).max_health;
-            self.game.sim.set_health(id, Fx::from_f32(most.to_f32() * share.clamp(0.0, 1.0)));
+            self.game.sim_mut().set_health(id, Fx::from_f32(most.to_f32() * share.clamp(0.0, 1.0)));
         }
         // The enemy ahead of it (`TA_PERSPECTIVE_RANGE` px away): at sea, one that floats (a
         // tank there would lie on the sea bed).
@@ -5684,7 +5709,7 @@ impl State {
         if let Some(e) = self.game.sim.types.id(&enemy) {
             for k in 0..3i64 {
                 let p = at + FxVec3::from_ints(range + k * 30, 0, (k - 1) * 60);
-                self.game.sim.spawn_unit(e, 1, p, -16384, true);
+                self.game.sim_mut().spawn_unit(e, 1, p, -16384, true);
             }
         }
         // `TA_PERSPECTIVE_ORDER`: an order it goes on with while the view rides along, to a
@@ -5706,7 +5731,7 @@ impl State {
             self.game.issue(ta_sim::Command::Order { player: me, units: vec![id], order, queue: false });
         }
         self.game.spectator = spectator;
-        self.game.sim.los_enabled = false;
+        self.game.sim_mut().los_enabled = false;
         self.game.scene.after_tick(&self.game.sim);
         let p = Vec3::from_array(at.to_f32());
         self.camera.focus = p;
@@ -7562,6 +7587,9 @@ impl State {
         let companion_ms = self.companion_frame();
         self.frame_work_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         self.dev.times.push(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0);
+        if self.screen == Screen::Playing {
+            self.dev.times.log(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0, self.game.frame_ticks, self.game.frame_tick_ms);
+        }
         self.dev.times.push_companion(companion_ms);
         if self.dev.gpu_timing_on {
             self.dev.times.push_gpu(self.renderer.gpu_timings_frame(), self.renderer.gpu_timings());

@@ -363,8 +363,10 @@ pub const RECORD_VERSION: u32 = 50;
 /// guns firing at what is on the sight's own line (`DirectInput::eye`).
 /// 142: a driven Commander's D-gun charged and let go, cooling down after its shot
 /// (`COOLDOWN_TICKS`), and its laser flying no farther than it sees, fizzling out there.
-/// 143: Ambush!'s convoy kept to its scripts, out of the player's hands (`MissionRules::held`).
-pub const SIMULATION_VERSION: u32 = 143;
+/// 143: a builder takes an enemy's unit apart (in sight), its hull worn away while it fights on,
+/// its metal to the builder's side, a kill to it.
+/// 144: Ambush!'s convoy kept to its scripts, out of the player's hands (`MissionRules::held`).
+pub const SIMULATION_VERSION: u32 = 144;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

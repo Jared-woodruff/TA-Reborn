@@ -311,7 +311,15 @@ impl NetLobby {
             });
             ui.add_space(4.0);
             // Where the maps come from, and their order.
-            let reveal = self.map_choice.controls(ui, "mp_maps", &assets.selectable_maps, 300.0);
+            let mut reveal = self.map_choice.controls(ui, "mp_maps", &assets.selectable_maps, 300.0);
+            // Up and down the list, the arrow keys (the map chosen brought into view).
+            let maps = &assets.selectable_maps;
+            let current = maps.iter().position(|m| m.name == self.state.map).unwrap_or(usize::MAX);
+            if let Some(next) = panel::step_through(&self.map_choice.shown(maps), current, panel::list_arrows(ui)) {
+                self.state.map = maps[next].name.clone();
+                *changed = true;
+                reveal = true;
+            }
             ui.add_space(4.0);
             // (Maps someone in the lobby lacks, or has another version of, show it: their count
             // of players in red, and who, under the pointer.)
