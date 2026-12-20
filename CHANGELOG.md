@@ -145,9 +145,10 @@
 ### Fixed
 - One of your own units you have begun reclaiming is no longer stuck as a frame when the reclaim
   stops: left alone a second, it is whole again, free, and back at work, its frame lingering a
-  moment and then fading away. Giving
-  it any order lets it go at once and calls its reclaimers off. (A constructor reclaimed and then
-  told to build stood frozen.)
+  moment and then fading away. Giving it any order lets it go at once and calls its reclaimers
+  off. (A constructor reclaimed and then told to build stood frozen.)
+- A builder's nanolathe spray thins as your metal or energy runs short, and stops when nothing
+  is being paid for its work.
 - A building's frame laid on its site flares once as it appears, its wireframe lit up and fading
   over a second, to show where it went.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
