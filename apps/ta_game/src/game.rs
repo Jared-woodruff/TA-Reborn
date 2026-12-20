@@ -2999,8 +2999,11 @@ impl Game {
             return;
         }
         let drags = self.keys.view_drags_with(MouseButtonId::Right, input.down_modifiers(MouseButtonId::Right));
+        // (With left-button orders, a quick one is a click however far the pointer went: a click to
+        // clear the selection while the mouse moves.)
+        let quick = left_orders && self.right_held_since.is_some_and(|since| since.elapsed().as_secs_f32() < QUICK_RIGHT_CLICK);
         let right_click = input.button_released(MouseButtonId::Right)
-            && self.right_press.take().is_some_and(|p| !drags || (p - mouse).length() < DRAG_THRESHOLD && !input.dragged(MouseButtonId::Right));
+            && self.right_press.take().is_some_and(|p| right_click_counts(drags, quick, (p - mouse).length(), input.dragged(MouseButtonId::Right)));
         if input.button_released(MouseButtonId::Right) {
             self.right_held_since = None;
         }
@@ -5429,6 +5432,18 @@ const LETTERS: [KeyCode; 26] = [
     KeyCode::KeyZ,
 ];
 
+/// With left-button orders a right-click clears the selection: one let go of within this many
+/// seconds is a click however far the pointer went meanwhile, not a drag of the view (a player
+/// clicking as the mouse moves had their units kept).
+const QUICK_RIGHT_CLICK: f32 = 0.25;
+
+/// Whether a right button let go of is a click: where its drag turns the view (`drags`), only one
+/// that went no further than a click's few pixels, or a quick one (`quick`: see
+/// [`QUICK_RIGHT_CLICK`]).
+fn right_click_counts(drags: bool, quick: bool, moved: f32, dragged: bool) -> bool {
+    !drags || quick || moved < DRAG_THRESHOLD && !dragged
+}
+
 /// A fresh armed tool survives releasing Shift before its first target. After a queued
 /// target, releasing Shift returns to selection, but a pending queued click must run first.
 fn finish_repeat_mode(repeated: &mut bool, mode: &mut Option<CommandMode>, placement: &mut Option<Placement>, shift: bool, queued_release: bool) {
@@ -5506,6 +5521,17 @@ mod replay_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_right_click_on_the_move_is_a_click() {
+        // A right-drag that turns the view: a click only within a click's few pixels...
+        assert!(right_click_counts(true, false, 2.0, false));
+        assert!(!right_click_counts(true, false, 40.0, true), "a slow drag turns the view");
+        // ...or quick (left-button orders: clearing the selection as the mouse moves).
+        assert!(right_click_counts(true, true, 40.0, true), "a quick one is a click however far it went");
+        // Where the button does not turn the view, it is always a click.
+        assert!(right_click_counts(false, false, 40.0, true));
+    }
 
     /// The faster and slower keys step through set speeds, 1.0 among them: held at the slowest
     /// or the fastest and pressed back, a battle comes to 1.0 again (multiplied by 1.5 a press it
