@@ -295,11 +295,12 @@ fn native_all_five_lessons_advance_and_attack_move_uses_real_input() {
     fn spawn(game: &mut Game, name: &str, at: FxVec3) -> UnitId {
         let t = game.sim.types.id(name).unwrap();
         let site = game.sim.find_build_site(t, at, 32).unwrap_or(at);
-        game.sim.spawn_unit(t, game.local_player, site, 0, true).unwrap()
+        let me = game.local_player;
+        game.sim_mut().spawn_unit(t, me, site, 0, true).unwrap()
     }
     fn step(game: &mut Game) {
         let commands = std::mem::take(&mut game.commands);
-        game.sim.step(&commands);
+        game.sim_mut().step(&commands);
     }
     fn wait(game: &mut Game, tutorial: &mut Tutorial, camera: &Camera) {
         for _ in 0..18000 {
@@ -358,7 +359,8 @@ fn native_all_five_lessons_advance_and_attack_move_uses_real_input() {
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         assert!(game.tutorial && !game.can_save());
-        game.sim.players[game.local_player as usize].cheats.unlimited = true;
+        let me = game.local_player;
+        game.sim_mut().players[me as usize].cheats.unlimited = true;
         let commander = game.local_commander().unwrap();
         let base = game.sim.unit(commander).unwrap().pos;
         let mut camera = camera();
@@ -411,7 +413,7 @@ fn native_all_five_lessons_advance_and_attack_move_uses_real_input() {
                     // and minimap targets. Arming alone never checks off the step.
                     for modern in [false, true] {
                         for rebound in [false, true] {
-                            game.sim.group_formations = modern;
+                            game.sim_mut().group_formations = modern;
                             game.used.fight = false;
                             let mut keys = ta_config::Keys::default();
                             if rebound { keys.set("fight", "Ctrl+G"); }
@@ -444,7 +446,7 @@ fn native_all_five_lessons_advance_and_attack_move_uses_real_input() {
                             game.commands.clear();
                         }
                     }
-                    game.sim.group_formations = true;
+                    game.sim_mut().group_formations = true;
                     game.set_command_mode(Some(CommandMode::Fight));
                     let target = tutorial.outpost_centre(&game).unwrap();
                     game.order_selection_from_map(target, 0.0, false, false);
@@ -562,13 +564,13 @@ fn native_all_five_lessons_advance_and_attack_move_uses_real_input() {
             tutorial.step = 3;
             tutorial.done_for = 0.0;
             let old = tutorial.patient.unwrap();
-            game.sim.remove_unit(old);
+            game.sim_mut().remove_unit(old);
             tutorial.update(&mut game, &camera, 0.1);
             assert_ne!(tutorial.patient, Some(old));
             let replacement = tutorial.patient.expect("another building remains");
             assert!(game.sim.unit(replacement).unwrap().health < game.sim.unit_type(game.sim.unit(replacement).unwrap()).max_health);
             let buildings: Vec<_> = game.sim.units().filter(|u| u.owner == game.local_player && game.sim.unit_type(u).locomotion == Locomotion::Static).map(|u| u.id).collect();
-            for id in buildings { game.sim.remove_unit(id); }
+            for id in buildings { game.sim_mut().remove_unit(id); }
             tutorial.update(&mut game, &camera, 0.1);
             assert_eq!(tutorial.step, 4, "nothing remains to mend, so reclaim is next");
         }

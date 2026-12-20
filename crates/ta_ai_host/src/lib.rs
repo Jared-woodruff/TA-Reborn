@@ -574,6 +574,14 @@ impl Computer {
         }
     }
 
+    /// Whether it thinks on the battle as `sim` has it (its orders the next tick's): on its turn
+    /// alone, as [`Computer::think`] does; on others it gives none and nothing of it changes.
+    pub fn due(&self, sim: &Sim) -> bool {
+        let player = self.player();
+        let defeated = sim.players.get(player as usize).is_none_or(|p| p.defeated);
+        SkirmishAi::turn(player, sim.tick, sim.players.len(), defeated)
+    }
+
     /// The game's own computer player playing, its own or standing in for a module: what the
     /// game asks of the game's own alone (answers to allies' signals, warnings).
     pub fn built_in(&mut self) -> Option<&mut SkirmishAi> {
