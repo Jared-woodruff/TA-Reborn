@@ -1460,3 +1460,82 @@ fn the_economy_duty_takes_down_no_extractor_its_better_one_could_not_replace() {
     assert!(ours.iter().all(|&(_, id)| sim.unit(id).is_some_and(|u| !u.dead)));
     assert_eq!(officer.status(builder), Some(DutyStatus::Idle(IdleReason::NoDeposits)));
 }
+
+/// A map 128 cells square whose builders can put up a radar tower (seeing 2,000 px), and
+/// nothing else: ours at (400, 400), the enemy at (1600, 1600). (Its own unit files: a type added
+/// to the data once read is on no builder's menu.)
+fn radar_fixture() -> Sim {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("ta-ai-radar-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(dir.join("units")).unwrap();
+    for (name, keys) in [("BUILDER", "Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; MaxVelocity=2;"), ("RADAR", "RadarDistance=2000; FootprintX=2; FootprintZ=2; BuildTime=100;")] {
+        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=1000; SightDistance=100; BuildCostMetal=100; {keys} }}")).unwrap();
+    }
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_mod_dir(&dir, "test").unwrap();
+    let mut data = GameData::load(&vfs);
+    std::fs::remove_dir_all(dir).unwrap();
+    let builder = data.unit_id("BUILDER").unwrap();
+    data.units[builder].build_options = vec!["RADAR".into()];
+    let data = Arc::new(data);
+    let types = Arc::new(UnitTypes::compile(&data, &|_| None));
+    let cells = 128u32;
+    let n = (cells * cells) as usize;
+    let map = TntMap { width: cells, height: cells, sea_level: 0, heights: vec![60; n], features: vec![FEATURE_NONE; n], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let players: Vec<_> = (0..2).map(|color| PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: fx(1000), energy: fx(1000), ai: false }).collect();
+    let mut sim = Sim::new(types, data, &map, &MapInfo::default(), 0, &players, 7);
+    sim.start_spots = vec![FxVec3::from_ints(400, 0, 400), FxVec3::from_ints(1600, 0, 1600)];
+    sim.players[0].start = sim.start_spots[0];
+    sim.players[1].start = sim.start_spots[1];
+    sim
+}
+
+/// Radar towers go up one at a time, and a second one (from ten minutes) apart from the first.
+/// Two went up side by side (a hard computer player's, in a skirmish): each think counted only
+/// the towers standing or begun, so a second builder was sent to one while the first was still
+/// on its way to its own; and the second tower was put in front of the base, where the first is.
+#[test]
+fn radar_towers_go_up_one_at_a_time_and_apart() {
+    let mut sim = radar_fixture();
+    let (builder, radar) = (sim.types.id("BUILDER").unwrap(), sim.types.id("RADAR").unwrap());
+    let a = sim.spawn_unit(builder, 0, FxVec3::from_ints(380, 60, 400), 0, true).unwrap();
+    let b = sim.spawn_unit(builder, 0, FxVec3::from_ints(420, 60, 400), 0, true).unwrap();
+    sim.step(&[]);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    assert!(ai.info[radar].radar_tower && ai.info[radar].role == Role::Other, "a radar tower");
+    let opts = vec![radar];
+    let mut s = ai.survey(&w(&sim));
+    s.minutes = 3;
+    let (mut plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    let Some(Task::Build(t, first)) = ai.radar_task(&w(&sim), &s, w(&sim).unit(a).unwrap(), &opts, &plan) else { panic!("a radar tower at three minutes") };
+    assert_eq!(t, radar);
+    let mut out = Vec::new();
+    ai.give_task(&w(&sim), &s, w(&sim).unit(a).unwrap(), Task::Build(t, first), false, &mut plan, &mut out);
+    assert!(ai.radar_task(&w(&sim), &s, w(&sim).unit(b).unwrap(), &opts, &plan).is_none(), "one ordered: no other in the same think");
+    // The next think: the first builder on its way, its tower not begun.
+    sim.step(&sim_cmds(&out));
+    assert!(sim.unit(a).unwrap().orders.iter().any(|o| matches!(o, Order::Build { .. })), "the first builder sent");
+    assert!(!sim.units().any(|u| u.type_id == radar), "not begun");
+    let mut s = ai.survey(&w(&sim));
+    s.minutes = 3;
+    let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+    assert!(ai.radar_task(&w(&sim), &s, w(&sim).unit(b).unwrap(), &opts, &plan).is_none(), "one on its way: no other");
+
+    // One standing: no other before ten minutes; at ten a second, well away from it.
+    let mut sim = radar_fixture();
+    let standing = sim.spawn_unit(radar, 0, FxVec3::from_ints(560, 60, 560), 0, true).unwrap();
+    let c = sim.spawn_unit(builder, 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+    sim.step(&[]);
+    let first = sim.unit(standing).unwrap().pos;
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let mut s = ai.survey(&w(&sim));
+    assert_eq!(s.radars, [first], "the one standing counted");
+    s.minutes = 9;
+    let plan = Plan::default();
+    assert!(ai.radar_task(&w(&sim), &s, w(&sim).unit(c).unwrap(), &opts, &plan).is_none(), "one is enough before ten minutes");
+    s.minutes = 10;
+    let Some(Task::Build(_, second)) = ai.radar_task(&w(&sim), &s, w(&sim).unit(c).unwrap(), &opts, &plan) else { panic!("a second at ten minutes") };
+    let apart = crate::economy::radar_spacing(2000);
+    assert_eq!(apart, 500);
+    assert!(!second.within_xz(first, fx(apart)), "apart from the first: {second:?} and {first:?}");
+}

@@ -1065,7 +1065,8 @@ struct Survey<'a> {
     maker_capacity: Fx,
     makers: usize,
     big_plants: usize,
-    radars: usize,
+    /// Where our radar towers stand, built or going up.
+    radars: Vec<FxVec3>,
     /// What our finished army and buildings are worth (cost).
     army_value: i64,
     building_value: i64,
@@ -1119,6 +1120,8 @@ struct Plan {
     aa: Vec<FxVec3>,
     /// Shield generators ordered, not yet started (`shields.rs`: one going up at a time).
     shields: usize,
+    /// Radar towers ordered, not yet started: where (`SkirmishAi::radar_task`).
+    radars: Vec<FxVec3>,
 }
 
 /// A job a builder has to itself (a frame is another matter: any number of hands may build it).
@@ -1783,7 +1786,7 @@ impl SkirmishAi {
             maker_capacity: Fx::ZERO,
             makers: 0,
             big_plants: 0,
-            radars: 0,
+            radars: Vec::new(),
             army_value: 0,
             building_value: 0,
             heavy_towers: 0,
@@ -1925,8 +1928,8 @@ impl SkirmishAi {
             if !u.is_complete() && u.factory.is_none() && (building || i.experimental) && !sim.being_taken_apart(u) {
                 s.nanoframes.push(u);
             }
-            if building && !sim.unit_type(u).radar.is_zero() {
-                s.radars += 1;
+            if i.radar_tower {
+                s.radars.push(u.pos);
             }
             if done {
                 if building {
@@ -2620,6 +2623,12 @@ impl SkirmishAi {
     /// A site for a building in a zone around the base, reachable by the builder, not
     /// planned for something else, not under fire.
     fn place(&mut self, sim: &Battle, b: &Unit, type_id: usize, zone: Zone, radius: i64, plan: &Plan) -> Option<FxVec3> {
+        self.place_where(sim, b, type_id, zone, radius, plan, &|_| true)
+    }
+
+    /// As [`SkirmishAi::place`], on a site that passes `also` too (a radar tower apart from ours).
+    #[allow(clippy::too_many_arguments)]
+    fn place_where(&mut self, sim: &Battle, b: &Unit, type_id: usize, zone: Zone, radius: i64, plan: &Plan, also: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
         if self.place_failed.iter().any(|&(t, until)| t == type_id && sim.tick < until) {
             return None;
         }
@@ -2639,6 +2648,7 @@ impl SkirmishAi {
                 && !self.failed.iter().any(|(t, fp, _)| *t == type_id && fp.within_xz(site, fx(32)))
                 && self.threat.at(site) == 0
                 && !self.lost_spots.iter().any(|(p, t)| sim.tick < t + MINUTE && p.within_xz(site, fx(96)))
+                && also(site)
         };
         let reaches = |site: FxVec3| self.builder_reaches(sim, b, site, type_id);
         let site = points

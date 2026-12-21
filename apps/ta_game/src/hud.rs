@@ -865,8 +865,8 @@ impl Hud {
                 // Narrower windows (or a larger interface) get narrower economy gauges, and then
                 // leave out what matters least: the sparklines, then the wind, then the clock and
                 // the FULL tags; the idle counters merge into one (`economy::Tier`). (The
-                // thresholds count the MAP menu on the right, about 80 wide; more there, a long
-                // overlay's name or the pace, takes it off.)
+                // thresholds count MAP and MENU on the right, about 80 wide; more there, SHARE
+                // with allies, a long overlay's name or the pace, takes it off.)
                 let width = ui.available_width() - (self.top_right_width - 80.0).max(0.0);
                 let tier = economy::Tier::of(width);
                 let (narrow, tight) = (tier <= economy::Tier::Narrow, tier == economy::Tier::Tight);
@@ -918,21 +918,8 @@ impl Hud {
                         self.select_idle = true;
                     }
                 }
-                // Allies: send them resources.
-                let allies = game.allies();
-                if !allies.is_empty() {
-                    ui.add_space(6.0);
-                    ui.menu_button(format!("{} ▾", t("Share")), |ui| match share_menu(ui, game) {
-                        Some(Gift::Resources(a, m, e)) => self.share = Some((a, m, e)),
-                        Some(Gift::Units(a)) => {
-                            self.give = Some(a);
-                            ui.close();
-                        }
-                        None => {}
-                    });
-                }
-                // On the right: the pace when it is not normal, and the map overlays in one menu
-                // (the one shown named on it).
+                // On the right: the menus (the map overlays in one, the one shown named on it;
+                // with allies, what to send them), and the pace when it is not normal.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let menu = ui.add(egui::Button::new(egui::RichText::new(t("MENU")).font(crate::theme::strong(11.0)).color(pal().steel)).frame(false))
                         .on_hover_text(t("Pause, save, options and the way out (Esc)"));
@@ -955,6 +942,20 @@ impl Hud {
                     .response
                     .on_hover_text(t("Map overlays: where units can go, the heights, the metal, what your units see"));
                     self.anchors.map_menu = Some(map.rect);
+                    // Allies: send them resources or units. (Here its width is counted with the
+                    // menus'; after the idle counters it ran under them where the bar is narrow.)
+                    if !game.allies().is_empty() {
+                        ui.menu_button(egui::RichText::new(format!("{} ▾", t("SHARE"))).font(crate::theme::strong(11.0)).color(pal().steel), |ui| match share_menu(ui, game) {
+                            Some(Gift::Resources(a, m, e)) => self.share = Some((a, m, e)),
+                            Some(Gift::Units(a)) => {
+                                self.give = Some(a);
+                                ui.close();
+                            }
+                            None => {}
+                        })
+                        .response
+                        .on_hover_text(game.keys.with_key(t("Share resources and units with an ally"), "share"));
+                    }
                     if game.paused {
                         ta_ui::widgets::tag(ui, n("PAUSED"), pal().accent);
                     } else if (game.speed - 1.0).abs() > 0.01 {
@@ -2209,11 +2210,17 @@ impl Hud {
                     ui.horizontal(|ui| {
                         let (chip, _) = ui.allocate_exact_size(EVec2::new(10.0, 10.0), egui::Sense::hover());
                         ui.painter().rect_filled(chip, 2.0, colour);
-                        ui.add(egui::Label::new(egui::RichText::new(game.player_label(a)).font(crate::theme::strong(13.0)).color(Color32::WHITE)).truncate());
+                        let name = egui::Label::new(egui::RichText::new(game.player_label(a)).font(crate::theme::strong(13.0)).color(Color32::WHITE)).truncate();
                         if attacked.is_some() {
+                            // The alarm at the right first, then the name, cut short in the room it
+                            // leaves (put after the name, the alarm lay over one too long for both:
+                            // a computer player's, "Reborn AI (Hard)").
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ta_ui::widgets::tag(ui, "UNDER ATTACK", pal().bad);
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(name));
                             });
+                        } else {
+                            ui.add(name);
                         }
                     });
                     let worth = army[a as usize];

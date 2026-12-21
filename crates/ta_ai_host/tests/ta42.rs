@@ -22,7 +22,7 @@ const SHIPPED: &[u8] = include_bytes!("../../../assets/mods/ta42/ai/ta42.wasm");
 /// What the module shipped was built from: the SHA-256 of TA42 AI's sources, as
 /// [`sources_digest`] reads them. After changing them, build the module again (`ta-tools ai build
 /// sdk/ta42 --mod assets/mods/ta42`) and set this to the digest the test prints.
-const SOURCES: &str = "15bdc28c71df25422ea5835db4e47c92ac87699d93ba66dbdb310641f5296b24";
+const SOURCES: &str = "b0069b52985edd59a7db2e112410b213cde59c7a75761703b6cbd745a6f0babd";
 
 /// TA42 AI's sources (`sdk/ta42`: its crates' `Cargo.toml` and Rust files), each by its path in
 /// the folder (`/` between folders) in order, its line ends LF: the SHA-256 of them all.

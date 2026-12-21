@@ -144,7 +144,7 @@ impl SkirmishAi {
             for o in &b.orders {
                 if let Order::Build { type_id, pos } = o {
                     plan.reserved.push((*pos, fx(sim.types.get(*type_id).radius.to_int() + 16)));
-                    self.note_pending(&mut plan, *type_id);
+                    self.note_pending(&mut plan, *type_id, *pos);
                     plan.tech |= self.advanced_factory(sim, *type_id);
                     plan.tier = plan.tier.max(self.factory_tier(sim, *type_id));
                     if self.info[*type_id].role == Role::AntiAir {
@@ -218,7 +218,7 @@ impl SkirmishAi {
         match task {
             Task::Build(type_id, pos) => {
                 plan.reserved.push((pos, fx(sim.types.get(type_id).radius.to_int() + 16)));
-                self.note_pending(plan, type_id);
+                self.note_pending(plan, type_id, pos);
                 if self.info[type_id].role == Role::AntiAir {
                     plan.aa.push(pos);
                 }
@@ -290,7 +290,7 @@ impl SkirmishAi {
 
     /// Notes a building ordered and not yet started in the plan: its role's count, and whether it
     /// is a project (one at a time), an experimental, a silo of which kind, a tactical defence.
-    pub(crate) fn note_pending(&self, plan: &mut Plan, type_id: usize) {
+    pub(crate) fn note_pending(&self, plan: &mut Plan, type_id: usize, pos: FxVec3) {
         let i = &self.info[type_id];
         plan.pending[i.role as usize] += 1;
         plan.project |= self.is_project(type_id) && !self.is_experimental_project(type_id);
@@ -305,6 +305,25 @@ impl SkirmishAi {
         if i.dome > 0 && i.kind == Locomotion::Static {
             plan.shields += 1;
         }
+        if i.radar_tower {
+            plan.radars.push(pos);
+        }
+    }
+
+    /// A radar tower: raiders seen coming can be met. One from three minutes, in front of the
+    /// base; from ten a second, round it farther out and apart from the first (one beside another
+    /// sees no further). Those ordered and not yet started count with those standing: two went up
+    /// side by side, a second builder sent to one while the first was still on its way to its own.
+    pub(crate) fn radar_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+        let ours: Vec<FxVec3> = s.radars.iter().chain(&plan.radars).copied().collect();
+        if s.minutes < 3 || ours.len() >= 1 + (s.minutes >= 10) as usize {
+            return None;
+        }
+        let r = opts.iter().copied().filter(|&o| self.info[o].role == Role::Other && self.info[o].radar_tower).min_by_key(|&o| (self.info[o].cost, o))?;
+        let apart = radar_spacing(sim.types.get(r).radar.to_int());
+        let (zone, radius) = if ours.is_empty() { (Zone::Front, 220) } else { (Zone::Ring, 220 + apart / 2) };
+        let p = self.place_where(sim, b, r, zone, radius, plan, &|site| ours.iter().all(|o| !o.within_xz(site, fx(apart))))?;
+        Some(Task::Build(r, p))
     }
 
     /// Builders idle again within a few thinks of a build order had it refused (a site the
@@ -749,12 +768,8 @@ impl SkirmishAi {
         if let Some(t) = self.aa_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
-        if s.minutes >= 3 && s.radars < 1 + (s.minutes >= 10) as usize {
-            // A radar tower: raiders seen coming can be met.
-            let radar = opts.iter().copied().filter(|&o| self.info[o].role == Role::Other && !sim.types.get(o).radar.is_zero()).min_by_key(|&o| (self.info[o].cost, o));
-            if let Some(r) = radar && let Some(p) = self.place(sim, b, r, Zone::Front, 220, plan) {
-                return Some(Task::Build(r, p));
-            }
+        if let Some(t) = self.radar_task(sim, s, b, &opts, plan) {
+            return Some(t);
         }
         if factory_room && let Some(t) = self.growth_factory_task(sim, s, b, &opts, plan) {
             return Some(t);
@@ -2381,4 +2396,10 @@ impl SkirmishAi {
         .min(top - 1);
         Some(c[i].1)
     }
+}
+
+/// How far apart (px) our radar towers stand, for one that sees `range` px: a quarter of that,
+/// 400 to 900 (TA's towers see 2,000 or so: 500).
+pub(crate) fn radar_spacing(range: i64) -> i64 {
+    (range / 4).clamp(400, 900)
 }
