@@ -151,6 +151,9 @@
 - A selection whose units have different fire or move orders shows them as mixed in the stance
   column (a neutral icon, MIXED FIRE or MIXED MOVE, and a lamp lit for each order among them), as
   TA's panel does; it showed only the first unit's.
+- On lava worlds, units no longer walk, hover or sail into the lava, and nothing can be built in
+  it. As in TA, the lava is impassable however shallow: kbots waded into it as into water, and
+  hovercraft crossed it.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.
