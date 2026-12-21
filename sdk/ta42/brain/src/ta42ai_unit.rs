@@ -32,9 +32,10 @@ impl SkirmishAi {
     /// Whether `u` can hurt anything we know of in zone `zi`, an enemy in sight or a building
     /// remembered (`Zone::known`). A group is not sent at, or kept on, a zone whose enemies it
     /// has no weapon for (a tank's against a unit under the water, or aircraft overhead): it
-    /// would drive there and sit with nothing to shoot. (After pull request 248's d8ecc9b8, its
-    /// author's own fix; the zone's list made once a think, so each unit looks at that zone's
-    /// enemies only.)
+    /// would drive there and sit with nothing to shoot. Where `u` stands is not asked: a group
+    /// fording a river to its zone fights on the far bank. (After pull request 248's d8ecc9b8,
+    /// its author's own fix; the zone's list made once a think, so each unit looks at that
+    /// zone's enemies only.)
     fn ta42ai_unit_can_hit_zone(&self, sim: &Battle, zi: usize, u: &Unit) -> bool {
         self.zones.zone(zi).is_some_and(|z| z.known.iter().any(|&(t, p)| self.can_hit_at(sim, u, t, p)))
     }
@@ -365,6 +366,9 @@ impl SkirmishAi {
         }
         let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
         let retreating: FxHashSet<UnitId> = self.ta42ai_retreat.iter().map(|r| r.0).collect();
+        // (Units given an order already this think, an attack by the army's local response or
+        // focus fire, keep it.)
+        let ordered = ordered_units(out);
         for g in &mut self.ta42ai_forces {
             g.units.retain(|id| {
                 sim.unit(*id).is_some_and(|u| !u.dead && u.owner == self.player)
@@ -402,7 +406,7 @@ impl SkirmishAi {
         // can take them.
         let home: Vec<UnitId> = released
             .into_iter()
-            .filter(|id| sim.unit(*id).is_some_and(|u| !u.dead && u.orders.front().is_none_or(|o| matches!(o, Order::Fight(_)))))
+            .filter(|id| !ordered.contains(id) && sim.unit(*id).is_some_and(|u| !u.dead && u.orders.front().is_none_or(|o| matches!(o, Order::Fight(_)))))
             .collect();
         if !home.is_empty() {
             out.push(Command::Order { player: self.player, units: home, order: Order::Fight(self.rally), queue: false });
@@ -546,7 +550,7 @@ impl SkirmishAi {
         // Arrived group members with nothing to do go back to their zone's centre.
         for g in &self.ta42ai_forces {
             let Some(z) = self.zones.zone(g.zone) else { continue };
-            let idle: Vec<UnitId> = g.units.iter().copied().filter(|id| sim.unit(*id).is_some_and(|u| u.orders.is_empty())).collect();
+            let idle: Vec<UnitId> = g.units.iter().copied().filter(|id| !ordered.contains(id) && sim.unit(*id).is_some_and(|u| u.orders.is_empty())).collect();
             if !idle.is_empty() {
                 out.push(Command::Order { player: self.player, units: idle, order: Order::Fight(z.center), queue: false });
             }
