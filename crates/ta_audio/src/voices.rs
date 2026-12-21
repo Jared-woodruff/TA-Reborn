@@ -2,7 +2,7 @@
 //! occupy one of the mixer's limited voices.
 //!
 //! * **Culling**: a one-shot that would be inaudible where it starts (-60 dB) is not played.
-//! * **Anti-spam**: a request for the same sound on the same bus, within `merge_window` seconds
+//! * **Anti-spam**: a request for the same sound on the same bus (and as muffled), within `merge_window` seconds
 //!   of an existing voice and within `merge_distance` world units of it (or both
 //!   non-positional), is merged into that voice: 20 lasers firing in one tick make one laser
 //!   sound, a little louder (power sum, capped at +3.5 dB over the loudest request).
@@ -338,7 +338,7 @@ impl VoiceManager {
         let max_dist_sq = self.config.merge_distance * self.config.merge_distance;
         self.voices.iter().position(|v| {
             let Some(v) = v else { return false };
-            if v.params.looping || !v.params.merge || v.params.bus != new.params.bus || self.clock - v.start > window {
+            if v.params.looping || !v.params.merge || v.params.bus != new.params.bus || v.params.muffle != new.params.muffle || self.clock - v.start > window {
                 return false;
             }
             // (A sound set's requests are one sound whichever variant each plays.)
@@ -481,6 +481,7 @@ impl VoiceManager {
             looping: v.params.looping,
             start,
             fade_in: if resume { (RESUME_FADE_SECONDS * rate) as u32 } else { 0 },
+            muffle: crate::mixer::lowpass(v.params.muffle, rate as f32),
         };
         if sink.send(command).is_err() {
             log::warn!("audio command queue full; dropping sound");
@@ -507,6 +508,7 @@ impl VoiceManager {
                 offset: start / v.sound.sample_rate() as f64,
                 fade_in: if resume { RESUME_FADE_SECONDS as f32 } else { 0.0 },
                 position: v.params.position,
+                muffle: v.params.muffle,
             }));
         }
         self.slots[slot] = (SlotState::Playing { voice: index as u32 }, slot_generation);
@@ -774,18 +776,19 @@ mod tests {
         // Louder than one, capped.
         assert!((m.voice(a).unwrap().params.volume - 1.5).abs() < 1e-6);
 
-        // Far away (> merge distance), different sound, or different bus: separate voices.
+        // Far away (> merge distance), different sound, different bus, or muffled: separate voices.
         let far = play(&mut m, "sounds/lasrfir3.wav", PlayParams::at([1400.0, 0.0, 1000.0], 1.0), &mut cmds);
         let other = play(&mut m, "sounds/lasrhit2.wav", PlayParams::at([1000.0, 0.0, 1000.0], 1.0), &mut cmds);
         let ui = play(&mut m, "sounds/lasrfir3.wav", PlayParams::ui(1.0), &mut cmds);
-        assert!(far != a && other != a && ui != a);
-        assert_eq!(plays(&cmds), 4);
+        let muffled = play(&mut m, "sounds/lasrfir3.wav", PlayParams::at([1000.0, 0.0, 1000.0], 1.0).muffled(600.0), &mut cmds);
+        assert!(far != a && other != a && ui != a && muffled != a);
+        assert_eq!(plays(&cmds), 5);
 
         // After the window has passed, the same request starts a new voice.
         m.update(0.07, &listener(), &SpatialSettings::default(), &mut cmds);
         let later = play(&mut m, "sounds/lasrfir3.wav", PlayParams::at([1000.0, 0.0, 1000.0], 1.0), &mut cmds);
         assert!(later != a);
-        assert_eq!(plays(&cmds), 5);
+        assert_eq!(plays(&cmds), 6);
     }
 
     #[test]

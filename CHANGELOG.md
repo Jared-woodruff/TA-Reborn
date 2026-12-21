@@ -12,9 +12,10 @@
   repaired. It has Reborn AI's difficulties, eight styles (General, Rush, Turtle, Tech, Air, Land,
   Naval, Random), and can keep to the unit limits of the map's AI profile, as TA's own computer
   player did (off by default: it plays stronger without them). It tells its allies what it is
-  doing in the chat, in every language the game speaks. Its source is the example of a whole
-  computer player for modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod
-  assets/mods/ta42`.
+  doing in the chat, in every language the game speaks. It keeps its turns within their limits on
+  the largest maps: in an eight-player battle on Supreme Commander's The Great Void, imported, its
+  heaviest turns take under a fifth of its allowances. Its source is the example of a whole computer player for
+  modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod assets/mods/ta42`.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page
@@ -35,7 +36,8 @@
   computer players, with TURN ON, and the load order says which mods are computer players.
 - For modders: a kit for writing computer players (`sdk/`, MIT OR Apache-2.0), with an example and
   the game's own computer player to start from. `ta-tools ai new` makes a project with its mod,
-  `ta-tools ai build` builds it into the mod, and `ta-tools soak --ai` plays a battle with it and
+  `ta-tools ai build` builds it into the mod (with WebAssembly's SIMD instructions on: the same
+  decisions on less fuel), and `ta-tools soak --ai` plays a battle with it and
   says how long its turns took, how much of their limits they used, and whether it plays the same
   twice. A computer player can ask whether a unit's shot would clear the ground before it orders
   an attack, read the map's keys for TA's computer players (its `aiprofile` among them) and the
@@ -143,6 +145,19 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Dragging on the minimap past a unit near the map's edge no longer slides the battle out from
+  under the health bars and the duty cards floating over the units (they snapped back when the
+  button was let go), nor takes the classic view past the map's edge while the button is held.
+- A selection whose units have different fire or move orders shows them as mixed in the stance
+  column (a neutral icon, MIXED FIRE or MIXED MOVE, and a lamp lit for each order among them), as
+  TA's panel does; it showed only the first unit's.
+- On lava worlds, units no longer walk, hover or sail into the lava, and nothing can be built in
+  it. As in TA, the lava is impassable however shallow: kbots waded into it as into water, and
+  hovercraft crossed it.
+- Depth charges and torpedoes no longer circle. Fired at a spot of water with no enemy to go for
+  (or their target gone), they run straight on the way they were fired until their time is up;
+  they circled round the spot. Fired at a submarine, they steer for it only as long as their run
+  lasted in TA (their `weapontimer`, 3 s for a depth charge), then go on straight.
 - One of your own units you have begun reclaiming is no longer stuck as a frame when the reclaim
   stops: left alone a second, it is whole again, free, and back at work, its frame lingering a
   moment and then fading away. Giving it any order lets it go at once and calls its reclaimers
@@ -185,11 +200,33 @@
   once and held a second and a half after it ends, and the warning (STALLING, FULL, EMPTY IN …)
   and the income and spending figures each have a place kept for them, so the bar keeps one width
   and nothing in it shifts as the figures change.
+- A shot striking the water sounds like one. A shell, missile or bomb is heard as its own blast
+  dulled, as through the water, under a quieter splash as big as the blast; a laser, lightning
+  bolt or flame is heard softened, with no splash. All but two of TA's weapons have no sound of
+  their own for the water (`soundwater`) and were heard there as on land. The D-gun's ball tearing
+  across the water is heard so too.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A
   module larger than 64 MiB is refused as the mod check says it is. `ta-tools soak --ai` runs on a
-  thread with the stack the game gives them.
+  thread with the stack the game gives them. Reborn AI, playing in the place of one that stops or
+  cannot start, plays at the difficulty chosen for its seat (TA42 AI's and the starter kit's
+  option), where it always played at normal. A seat whose mod is turned off, not installed or no
+  longer has its computer player is told so in those words, where the notice said its module was
+  not one the game can run.
+- Computer players from mods, for modders: where the enemy's forces stand, the one read past the
+  fog of war, is answered at a computer player's start alone, for the missions without start spots
+  it is for. The kit's `World::component_row` reads a row of the ground's regions at once, and the
+  kit answers a cell of a kind of movement with no regions without asking the game every turn.
+  `ta-tools ai build` takes `--mod` as the other commands do, refuses a computer player the game
+  would not offer, and builds with the kit's settings whatever `RUSTFLAGS` says; `ta-tools soak`
+  reports a crash in its second playing, and reads a mod's id in any case. The launcher checks a
+  mod again when a module in a folder below its `ai/` changes, and shows a module over 64 MiB as
+  one the game cannot start. The starter kit no longer runs out of its turns on the largest maps:
+  four of it in an eight-player battle on Supreme Commander's The Great Void now play it through,
+  where all four stopped within eleven minutes. The modding guide tells how sweeps of the whole map stay within a turn: the
+  ground read by rows, and WebAssembly's SIMD, on in the sandbox, sixteen cells at once, as TA42
+  AI's distance fields are made.
 - The D-gun is heard again as its ball tears along the ground: its blasts sound all the way, where
   it slid in silence after the shot. It goes for every D-gun shot, ordered or fired by hand.
 - The Weasel rides on its wheels: up close, as from the first-person view, they were sunk in the

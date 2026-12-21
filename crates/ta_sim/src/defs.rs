@@ -1112,6 +1112,11 @@ pub struct WeaponType {
     pub flight_ticks: u32,
     /// Vertically launched missiles climb this long before guidance takes over.
     pub launch_ticks: u32,
+    /// Ticks a torpedo steers for its target: TA's run, its `weapontimer` (its whole life in
+    /// TA). The rest of the way Reborn gives it to reach the end of its range (`flight_ticks`)
+    /// it runs on straight: steering on, one that missed a submarine nearby circled round it,
+    /// a turn wider than it can close, for seconds. (Every other weapon: for ever.)
+    pub guided_ticks: u32,
     pub to_air: bool,
     /// What automatic targeting may engage: `toairweapon` weapons only aircraft; other
     /// direct-fire and guided weapons both; shells and bombs only the ground.
@@ -1341,6 +1346,7 @@ impl WeaponTypes {
                     covers_range
                 };
                 let launch_ticks = if w.vlaunch { (w.weapon_timer.max(0.4) * tps) as u32 } else { 0 };
+                let guided_ticks = if torpedo && w.flight_time <= 0.0 && w.weapon_timer > 0.0 { (w.weapon_timer * tps) as u32 } else { u32::MAX };
                 WeaponType {
                     id,
                     name: w.name.clone(),
@@ -1363,6 +1369,7 @@ impl WeaponTypes {
                     metal_per_shot: Fx::from_f64(w.metal_per_shot),
                     flight_ticks: flight_ticks.clamp(5, 30 * 600),
                     launch_ticks,
+                    guided_ticks,
                     to_air: w.to_air_weapon,
                     hits_air,
                     hits_ground,

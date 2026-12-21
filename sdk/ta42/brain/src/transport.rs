@@ -140,10 +140,13 @@ impl SkirmishAi {
     }
 
     /// TA42AI engineer drop: a land zone with unclaimed extracts, no own building yet, no known
-    /// enemy threat, and no recent drop; the richest unclaimed deposit is the drop target.
+    /// enemy threat, and no recent drop; the richest unclaimed deposit is the drop target. The
+    /// best such zone with a landing zone (the first of the best): the zones are ranked first,
+    /// and landing zones looked for best first until one is found (each a good deal of work late
+    /// in a battle; looked for in every zone, they cost a module a third of a think).
     pub(crate) fn ta42ai_engineer_drop_target(&self, sim: &Battle, s: &Survey, spec: &MoveSpec, way: &Way, pad: FxVec3) -> Option<(usize, FxVec3, FxVec3)> {
         let home = self.zones.zone_for_kind(self.base, Locomotion::Ground);
-        let mut best: Option<(i64, usize, FxVec3, FxVec3)> = None;
+        let mut ranked: Vec<(i64, usize, FxVec3)> = Vec::new();
         for (zi, z) in self.zones.zones().iter().enumerate() {
             if z.kind != Locomotion::Ground || z.enemy_threat() > 0 || z.own_building_value > 0 {
                 continue;
@@ -157,13 +160,11 @@ impl SkirmishAi {
             if same && dist(pad, target) < 900 {
                 continue;
             }
-            let Some(lz) = self.landing_zone(sim, target, spec, pad, way, LANDING_DISTANCE) else { continue };
             let score = (unclaimed.len() as i64) * 300 + metal + if same { 0 } else { 2_000 } - dist(pad, target) / 4;
-            if best.is_none_or(|(bs, _, _, _)| score > bs) {
-                best = Some((score, zi, target, lz));
-            }
+            ranked.push((score, zi, target));
         }
-        best.map(|(_, zi, target, lz)| (zi, target, lz))
+        ranked.sort_unstable_by_key(|&(score, zi, _)| (Reverse(score), zi));
+        ranked.into_iter().find_map(|(_, zi, target)| self.landing_zone(sim, target, spec, pad, way, LANDING_DISTANCE).map(|lz| (zi, target, lz)))
     }
 
     /// TA42AI combat drop: the weakest valuable enemy land zone (building or enemy-held deposit)
@@ -460,7 +461,9 @@ impl SkirmishAi {
         let rally = self.rally;
         let transports: Vec<&Unit> = s.transports.clone();
         let surface: Vec<&Unit> = transports.iter().copied().filter(|t| self.info[t.type_id].kind != Locomotion::Air).collect();
-        self.prepare_reaches(sim, &surface);
+        // (Made now, however much of the think is spent: the lifts' places to load and land
+        // are measured on them.)
+        self.prepare_reaches(sim, &surface, false);
         let ways: Vec<(UnitId, Way)> = transports.iter().map(|t| (t.id, self.way(sim, t))).collect();
         let way_of = |id: UnitId| ways.iter().find(|w| w.0 == id).map_or(Way::Air, |w| w.1);
 
@@ -621,20 +624,23 @@ impl SkirmishAi {
         // TA42AI engineer/combat drops are chosen before the legacy stranded lift when no lift is
         // active. Engineer drops get priority: they open new extractor zones for the army.
         let mut pending: Option<(LiftKind, usize, FxVec3, FxVec3, MoveSpec, Way)> = None;
-        if self.lift.is_none() && self.ta42ai.ta42ai && !s.ceasefire && now >= self.last_lift + LIFT_COOLDOWN {
-            if let Some(way) = lead {
-                if !engineer_waiting.is_empty()
-                    && idle_room >= 1
-                    && let Some(sp) = engineer_waiting.first().and_then(|u| self.info[u.type_id].spec)
-                    && let Some((zone, target, lz)) = self.ta42ai_engineer_drop_target(sim, s, &sp, &way, pad)
-                {
-                    pending = Some((LiftKind::EngineerDrop, zone, target, lz, sp, way));
-                }
-                if pending.is_none() && !combat_waiting.is_empty() && idle_room >= 1 && let Some(sp) = combat_waiting.first().and_then(|u| self.info[u.type_id].spec) {
-                    let strength: i64 = combat_waiting.iter().take(idle_room.max(1)).map(|u| self.info[u.type_id].cost).sum();
-                    if let Some((zone, target, lz)) = self.ta42ai_combat_drop_target(sim, &sp, &way, pad, strength) {
-                        pending = Some((LiftKind::CombatDrop, zone, target, lz, sp, way));
-                    }
+        if self.lift.is_none()
+            && self.ta42ai.ta42ai
+            && !s.ceasefire
+            && now >= self.last_lift + LIFT_COOLDOWN
+            && let Some(way) = lead
+        {
+            if !engineer_waiting.is_empty()
+                && idle_room >= 1
+                && let Some(sp) = engineer_waiting.first().and_then(|u| self.info[u.type_id].spec)
+                && let Some((zone, target, lz)) = self.ta42ai_engineer_drop_target(sim, s, &sp, &way, pad)
+            {
+                pending = Some((LiftKind::EngineerDrop, zone, target, lz, sp, way));
+            }
+            if pending.is_none() && !combat_waiting.is_empty() && idle_room >= 1 && let Some(sp) = combat_waiting.first().and_then(|u| self.info[u.type_id].spec) {
+                let strength: i64 = combat_waiting.iter().take(idle_room.max(1)).map(|u| self.info[u.type_id].cost).sum();
+                if let Some((zone, target, lz)) = self.ta42ai_combat_drop_target(sim, &sp, &way, pad, strength) {
+                    pending = Some((LiftKind::CombatDrop, zone, target, lz, sp, way));
                 }
             }
         }

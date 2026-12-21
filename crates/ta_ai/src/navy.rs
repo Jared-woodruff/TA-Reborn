@@ -115,7 +115,10 @@ impl SkirmishAi {
             if region == 0 || self.reaches.iter().any(|r| r.spec == spec && r.region == region) {
                 continue;
             }
-            let mut r = map::Reach::new(&sim.world, &spec, region);
+            let mut r = match self.kept_reaches.iter().position(|r| r.spec == spec && r.region == region) {
+                Some(k) => self.kept_reaches.swap_remove(k),
+                None => map::Reach::new(&sim.world, &spec, region),
+            };
             r.coast = self
                 .enemy_bases
                 .iter()
@@ -211,7 +214,7 @@ impl SkirmishAi {
         if sim.can_place(n.yard, n.site) && plan.free(n.site, r) && !failed(n.site) && self.builder_reaches(sim, b, n.site, n.yard) {
             return Some(Task::Build(n.yard, n.site));
         }
-        let site = self.find_site(sim, n.yard, n.site, 24, &|p| plan.free(p, r) && self.builder_reaches(sim, b, p, n.yard))?;
+        let site = self.find_free_site(sim, n.yard, n.site, 24, &|p| plan.free(p, r), &|p| self.builder_reaches(sim, b, p, n.yard))?;
         let post = self.naval_post(sim, n.yard, site)?;
         if let Some(n) = self.naval.as_mut() {
             n.site = site;
