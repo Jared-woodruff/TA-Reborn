@@ -156,6 +156,74 @@ pub struct SpriteAtlas {
     pub calm_paintings: bool,
 }
 
+/// A GAF frame's texels made ready for the atlas, as [`SpriteAtlas::add_gaf`],
+/// [`SpriteAtlas::add_gaf_decal`] and [`SpriteAtlas::add_gaf_outlined`] make them, apart from the
+/// atlas (on every core, say), for [`SpriteAtlas::add_ready`] to place in turn.
+pub struct ReadyFrame {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    origin: [f32; 2],
+}
+
+impl ReadyFrame {
+    fn of(frame: &GafFrame, rgba: Vec<u8>) -> ReadyFrame {
+        ReadyFrame { width: frame.image.width, height: frame.image.height, rgba, origin: [frame.origin_x as f32, frame.origin_y as f32] }
+    }
+
+    /// [`SpriteAtlas::add_gaf`]'s.
+    pub fn gaf(frame: &GafFrame, palette: &Palette, shadow: bool) -> ReadyFrame {
+        let img = &frame.image;
+        let mut rgba: Vec<u8> = img
+            .pixels
+            .iter()
+            .zip(&img.opaque)
+            .flat_map(|(&p, &o)| {
+                if !o {
+                    [0, 0, 0, 0]
+                } else if shadow {
+                    [0, 0, 0, 255]
+                } else {
+                    palette.rgba(p)
+                }
+            })
+            .collect();
+        if shadow {
+            let (w, h) = (img.width as i32, img.height as i32);
+            let cut = cut_sides(w, h, &rgba);
+            soften(w, h, &mut rgba);
+            fade_cuts(w, h, &mut rgba, cut, SHADOW_CUT_FADE);
+        } else {
+            bleed(img.width as i32, img.height as i32, &mut rgba, 2);
+        }
+        ReadyFrame::of(frame, rgba)
+    }
+
+    /// [`SpriteAtlas::add_gaf_decal`]'s.
+    pub fn decal(frame: &GafFrame, palette: &Palette, plant: bool) -> ReadyFrame {
+        let img = &frame.image;
+        let mut rgba: Vec<u8> = img.pixels.iter().zip(&img.opaque).flat_map(|(&p, &o)| if o { palette.rgba(p) } else { [0, 0, 0, 0] }).collect();
+        let (w, h) = (img.width as i32, img.height as i32);
+        bleed(w, h, &mut rgba, 2);
+        if !plant {
+            feather(w, h, &mut rgba);
+        }
+        ReadyFrame::of(frame, rgba)
+    }
+
+    /// [`SpriteAtlas::add_gaf_outlined`]'s, its painting `calm`ed as the atlas's
+    /// [`SpriteAtlas::calm_paintings`] says.
+    pub fn outlined(frame: &GafFrame, palette: &Palette, calm: bool) -> ReadyFrame {
+        let img = &frame.image;
+        let mut rgba: Vec<u8> = img.pixels.iter().zip(&img.opaque).flat_map(|(&p, &o)| if o { palette.rgba(p) } else { [0, 0, 0, 0] }).collect();
+        if calm {
+            crate::model::calm_sprite(img.width as usize, img.height as usize, &mut rgba);
+        }
+        outline(img.width, img.height, &mut rgba);
+        ReadyFrame::of(frame, rgba)
+    }
+}
+
 impl Default for SpriteAtlas {
     fn default() -> Self {
         SpriteAtlas::new(ATLAS_START, ATLAS_MAX_DEFAULT)
@@ -230,30 +298,7 @@ impl SpriteAtlas {
     /// reaches, so filtering, which mixes the two, fades its edge out rather than through a dark
     /// rim: a translucent decal's, a scar's, up close.)
     pub fn add_gaf(&mut self, frame: &GafFrame, palette: &Palette, shadow: bool) -> Option<SpriteId> {
-        let img = &frame.image;
-        let mut rgba: Vec<u8> = img
-            .pixels
-            .iter()
-            .zip(&img.opaque)
-            .flat_map(|(&p, &o)| {
-                if !o {
-                    [0, 0, 0, 0]
-                } else if shadow {
-                    [0, 0, 0, 255]
-                } else {
-                    palette.rgba(p)
-                }
-            })
-            .collect();
-        if shadow {
-            let (w, h) = (img.width as i32, img.height as i32);
-            let cut = cut_sides(w, h, &rgba);
-            soften(w, h, &mut rgba);
-            fade_cuts(w, h, &mut rgba, cut, SHADOW_CUT_FADE);
-        } else {
-            bleed(img.width as i32, img.height as i32, &mut rgba, 2);
-        }
-        self.add_rgba(img.width, img.height, &rgba, frame.origin_x as f32, frame.origin_y as f32)
+        self.add_ready(&ReadyFrame::gaf(frame, palette, shadow))
     }
 
     /// Adds a GAF frame for a decal lying on the ground (metal deposits, craters, scars, ground
@@ -263,14 +308,7 @@ impl SpriteAtlas {
     /// them; see `feather`). A `plant` (a frond, a Mars plant: painted leaf by leaf on nothing)
     /// keeps them.
     pub fn add_gaf_decal(&mut self, frame: &GafFrame, palette: &Palette, plant: bool) -> Option<SpriteId> {
-        let img = &frame.image;
-        let mut rgba: Vec<u8> = img.pixels.iter().zip(&img.opaque).flat_map(|(&p, &o)| if o { palette.rgba(p) } else { [0, 0, 0, 0] }).collect();
-        let (w, h) = (img.width as i32, img.height as i32);
-        bleed(w, h, &mut rgba, 2);
-        if !plant {
-            feather(w, h, &mut rgba);
-        }
-        self.add_rgba(img.width, img.height, &rgba, frame.origin_x as f32, frame.origin_y as f32)
+        self.add_ready(&ReadyFrame::decal(frame, palette, plant))
     }
 
     /// Adds a GAF frame for an alpha-tested billboard (trees, rocks): its alpha channel holds
@@ -278,13 +316,12 @@ impl SpriteAtlas {
     /// outline stays smooth however close the camera gets (and anti-aliased with MSAA),
     /// and the colours of the edge are carried outwards so filtering never pulls in black.
     pub fn add_gaf_outlined(&mut self, frame: &GafFrame, palette: &Palette) -> Option<SpriteId> {
-        let img = &frame.image;
-        let mut rgba: Vec<u8> = img.pixels.iter().zip(&img.opaque).flat_map(|(&p, &o)| if o { palette.rgba(p) } else { [0, 0, 0, 0] }).collect();
-        if self.calm_paintings {
-            crate::model::calm_sprite(img.width as usize, img.height as usize, &mut rgba);
-        }
-        outline(img.width, img.height, &mut rgba);
-        self.add_rgba(img.width, img.height, &rgba, frame.origin_x as f32, frame.origin_y as f32)
+        self.add_ready(&ReadyFrame::outlined(frame, palette, self.calm_paintings))
+    }
+
+    /// Adds a frame made ready apart ([`ReadyFrame`]).
+    pub fn add_ready(&mut self, frame: &ReadyFrame) -> Option<SpriteId> {
+        self.add_rgba(frame.width, frame.height, &frame.rgba, frame.origin[0], frame.origin[1])
     }
 
     /// Adds an animation frame read reduced (`GafReader::reduced`: a mod's explosion painted

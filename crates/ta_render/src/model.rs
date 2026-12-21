@@ -274,96 +274,29 @@ pub fn drawn_textures(model: &Model3do) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// All 3DO textures (`textures/*.gaf`), or those the models name, packed into mipmapped texture
-/// arrays: a bank, or two when one cannot hold them all (see [`TEXTURE_BANKS`]).
-pub struct TextureLibrary {
-    pub names: HashMap<String, TextureRef>,
-    /// Enhanced Classic's paint (the first bank's layers).
-    pub view: wgpu::TextureView,
-    /// Reborn's paint: every layer remastered (see remaster.rs).
-    pub reborn_view: wgpu::TextureView,
-    /// Reborn's finish: normal XY, roughness and metallic for every layer.
-    pub reborn_physical: wgpu::TextureView,
-    /// The same three of the second bank, for the layers from `second_bank` on; with one bank, a
-    /// small stand-in nothing samples.
-    pub second: [wgpu::TextureView; 3],
-    /// The first layer in the second bank; 0 when one bank holds them all.
-    pub second_bank: u32,
-    skins: skin::Library,
-    /// Matching selections alias the first bank, avoiding a second upload and model variant.
-    enemy_skins: Option<skin::Library>,
-    /// The banks' liveries, as the shaders read them (`skin::Liveries`).
-    liveries: wgpu::Buffer,
-    /// Every unit takes a livery, Reborn's own until one is set (`new_for_liveries`).
-    livery_ready: bool,
-    pub layers: u32,
-    /// Every layer's paint as its lightness, for Reborn's kit to place its plates by (see
-    /// `kit::PaintMap`).
+/// The models' paint made apart from the graphics card (on another thread, while the graphics
+/// start, say): all that [`TextureLibrary`] holds but its textures, which
+/// [`TextureLibrary::from_paint`] makes and fills.
+pub struct TexturePaint {
+    names: HashMap<String, TextureRef>,
+    layers: u32,
+    /// The most layers a bank may have (see [`TEXTURE_BANKS`]).
+    bank_layers: u32,
+    /// Enhanced Classic's paint, each layer's mips (sRGB RGBA, the largest first).
+    classic: Vec<Vec<Vec<u8>>>,
+    /// Reborn's paint and finish, each layer's.
+    remastered: Vec<remaster::SurfaceMaps>,
     paint_maps: Vec<Option<kit::PaintMap>>,
+    mended: usize,
+    unused: usize,
+    took: std::time::Duration,
 }
 
-impl TextureLibrary {
-    /// Builds the texture arrays from parsed GAF files: every texture in them.
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        gafs: &[Gaf],
-        palette: &Palette,
-    ) -> Self {
-        Self::new_with_skin(device, queue, gafs, palette, None, None)
-    }
-
-    pub fn new_with_skin(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        gafs: &[Gaf],
-        palette: &Palette,
-        skin: Option<&ta_skins::Pack>,
-        used: Option<&std::collections::HashSet<String>>,
-    ) -> Self {
-        Self::new_with_skins(device, queue, gafs, palette, skin, skin, used)
-    }
-
-    /// With `used`, only the textures named there (lower case: [`drawn_textures`] of every model
-    /// that may be drawn) are loaded: most of a mod's GAF entries are never painted with (TA:
-    /// Enhanced's models name 1,923 of its 4,663), and each costs a layer of every bank's arrays.
-    pub fn new_with_skins(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        gafs: &[Gaf],
-        palette: &Palette,
-        skin: Option<&ta_skins::Pack>,
-        enemy_skin: Option<&ta_skins::Pack>,
-        used: Option<&std::collections::HashSet<String>>,
-    ) -> Self {
-        Self::build(device, queue, gafs, palette, skin, enemy_skin, false, used)
-    }
-
-    /// For an editor's preview: every unit's eligible faces take the livery, Reborn's own until
-    /// [`TextureLibrary::set_liveries`] sets another, so it can change from one frame to the next
-    /// without the models being made again.
-    pub fn new_for_liveries(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        gafs: &[Gaf],
-        palette: &Palette,
-        skin: Option<&ta_skins::Pack>,
-        used: Option<&std::collections::HashSet<String>>,
-    ) -> Self {
-        Self::build(device, queue, gafs, palette, skin, skin, true, used)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn build(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        gafs: &[Gaf],
-        palette: &Palette,
-        skin: Option<&ta_skins::Pack>,
-        enemy_skin: Option<&ta_skins::Pack>,
-        livery_ready: bool,
-        used: Option<&std::collections::HashSet<String>>,
-    ) -> Self {
+impl TexturePaint {
+    /// The paint of the textures in `gafs` (those named in `used` only, if given), for a card
+    /// whose texture arrays hold `max_layers` layers at most
+    /// (`wgpu::Limits::max_texture_array_layers`).
+    pub fn make(gafs: &[Gaf], palette: &Palette, used: Option<&std::collections::HashSet<String>>, max_layers: u32) -> TexturePaint {
         let started = std::time::Instant::now();
         let lut = srgb_to_linear_lut();
         let mut names = HashMap::new();
@@ -381,7 +314,7 @@ impl TextureLibrary {
         // `TA_TEXTURE_BANK=n` holds a bank to n layers, to see the second at work on TA's own.)
         static BANK: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
         let bank_cap = *BANK.get_or_init(|| std::env::var("TA_TEXTURE_BANK").ok().and_then(|v| v.parse().ok()).filter(|&n: &u32| n >= 16));
-        let bank_layers = device.limits().max_texture_array_layers.min(bank_cap.unwrap_or(u32::MAX));
+        let bank_layers = max_layers.min(bank_cap.unwrap_or(u32::MAX));
         let limit = bank_layers.saturating_mul(TEXTURE_BANKS);
         let mut omitted = 0;
         let mut unused = 0;
@@ -486,45 +419,6 @@ impl TextureLibrary {
             );
         }
 
-        // The banks: the first as many layers as one array may hold, the second the rest.
-        let bank_sizes = bank_sizes(layers, bank_layers);
-        let second_bank = if bank_sizes.len() > 1 { bank_sizes[0] } else { 0 };
-        let make_texture = |label: &str, size, mips, format| -> Vec<wgpu::Texture> {
-            bank_sizes
-                .iter()
-                .enumerate()
-                .map(|(bank, &depth)| {
-                    device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some(&format!("{label} (bank {})", bank + 1)),
-                        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: depth },
-                        mip_level_count: mips,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    })
-                })
-                .collect()
-        };
-        let texture = make_texture(
-            "classic model paint",
-            TEXTURE_SIZE,
-            TEXTURE_MIPS,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        );
-        let reborn_texture = make_texture(
-            "Reborn model paint",
-            remaster::SIZE,
-            remaster::MIP_COUNT,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        );
-        let reborn_physical = make_texture(
-            "Reborn model finish",
-            remaster::SIZE,
-            remaster::MIP_COUNT,
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
         // Each layer's gain towards its family's lit variants.
         let mut gains = vec![1.0f32; images.len()];
         {
@@ -581,55 +475,192 @@ impl TextureLibrary {
                 })
                 .collect()
         };
-        for (layer, img) in images.iter().enumerate() {
-            let (bank, place) = bank_of(layer as u32, second_bank);
-            {
-                let target = &texture[bank];
-                let mut level = img.clone();
-                let mut size = TEXTURE_SIZE;
-                for mip in 0..TEXTURE_MIPS {
-                    let rgba: Vec<u8> = level
-                        .iter()
-                        .flat_map(|c| {
-                            [
-                                linear_to_srgb(c[0]),
-                                linear_to_srgb(c[1]),
-                                linear_to_srgb(c[2]),
-                                255,
-                            ]
-                        })
-                        .collect();
-                    crate::util::write_texture_layer(
-                        queue,
-                        target,
-                        mip,
-                        place,
-                        size,
-                        size,
-                        &rgba,
-                        4,
-                    );
-                    if size > 1 {
-                        let half = size / 2;
-                        let mut next = vec![[0f32; 3]; (half * half) as usize];
-                        for y in 0..half {
-                            for x in 0..half {
-                                let mut acc = [0f32; 3];
-                                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                                    let c = level[((y * 2 + dy) * size + x * 2 + dx) as usize];
-                                    for k in 0..3 {
-                                        acc[k] += c[k] * 0.25;
+        // Enhanced Classic's paint, every layer's mips made in parallel.
+        let classic: Vec<Vec<Vec<u8>>> = {
+            use rayon::prelude::*;
+            images
+                .par_iter()
+                .map(|img| {
+                    let mut mips = Vec::with_capacity(TEXTURE_MIPS as usize);
+                    let mut level = img.clone();
+                    let mut size = TEXTURE_SIZE;
+                    for _ in 0..TEXTURE_MIPS {
+                        mips.push(level.iter().flat_map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]).collect());
+                        if size > 1 {
+                            let half = size / 2;
+                            let mut next = vec![[0f32; 3]; (half * half) as usize];
+                            for y in 0..half {
+                                for x in 0..half {
+                                    let mut acc = [0f32; 3];
+                                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                                        let c = level[((y * 2 + dy) * size + x * 2 + dx) as usize];
+                                        for k in 0..3 {
+                                            acc[k] += c[k] * 0.25;
+                                        }
                                     }
+                                    next[(y * half + x) as usize] = acc;
                                 }
-                                next[(y * half + x) as usize] = acc;
                             }
+                            level = next;
+                            size = half;
                         }
-                        level = next;
-                        size = half;
                     }
-                }
+                    mips
+                })
+                .collect()
+        };
+        TexturePaint { names, layers, bank_layers, classic, remastered, paint_maps, mended, unused, took: started.elapsed() }
+    }
+}
+
+/// All 3DO textures (`textures/*.gaf`), or those the models name, packed into mipmapped texture
+/// arrays: a bank, or two when one cannot hold them all (see [`TEXTURE_BANKS`]).
+pub struct TextureLibrary {
+    pub names: HashMap<String, TextureRef>,
+    /// Enhanced Classic's paint (the first bank's layers).
+    pub view: wgpu::TextureView,
+    /// Reborn's paint: every layer remastered (see remaster.rs).
+    pub reborn_view: wgpu::TextureView,
+    /// Reborn's finish: normal XY, roughness and metallic for every layer.
+    pub reborn_physical: wgpu::TextureView,
+    /// The same three of the second bank, for the layers from `second_bank` on; with one bank, a
+    /// small stand-in nothing samples.
+    pub second: [wgpu::TextureView; 3],
+    /// The first layer in the second bank; 0 when one bank holds them all.
+    pub second_bank: u32,
+    skins: skin::Library,
+    /// Matching selections alias the first bank, avoiding a second upload and model variant.
+    enemy_skins: Option<skin::Library>,
+    /// The banks' liveries, as the shaders read them (`skin::Liveries`).
+    liveries: wgpu::Buffer,
+    /// Every unit takes a livery, Reborn's own until one is set (`new_for_liveries`).
+    livery_ready: bool,
+    pub layers: u32,
+    /// Every layer's paint as its lightness, for Reborn's kit to place its plates by (see
+    /// `kit::PaintMap`).
+    paint_maps: Vec<Option<kit::PaintMap>>,
+}
+
+impl TextureLibrary {
+    /// Builds the texture arrays from parsed GAF files: every texture in them.
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gafs: &[Gaf],
+        palette: &Palette,
+    ) -> Self {
+        Self::new_with_skin(device, queue, gafs, palette, None, None)
+    }
+
+    pub fn new_with_skin(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gafs: &[Gaf],
+        palette: &Palette,
+        skin: Option<&ta_skins::Pack>,
+        used: Option<&std::collections::HashSet<String>>,
+    ) -> Self {
+        Self::new_with_skins(device, queue, gafs, palette, skin, skin, used)
+    }
+
+    /// With `used`, only the textures named there (lower case: [`drawn_textures`] of every model
+    /// that may be drawn) are loaded: most of a mod's GAF entries are never painted with (TA:
+    /// Enhanced's models name 1,923 of its 4,663), and each costs a layer of every bank's arrays.
+    pub fn new_with_skins(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gafs: &[Gaf],
+        palette: &Palette,
+        skin: Option<&ta_skins::Pack>,
+        enemy_skin: Option<&ta_skins::Pack>,
+        used: Option<&std::collections::HashSet<String>>,
+    ) -> Self {
+        Self::build(device, queue, gafs, palette, skin, enemy_skin, false, used)
+    }
+
+    /// For an editor's preview: every unit's eligible faces take the livery, Reborn's own until
+    /// [`TextureLibrary::set_liveries`] sets another, so it can change from one frame to the next
+    /// without the models being made again.
+    pub fn new_for_liveries(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gafs: &[Gaf],
+        palette: &Palette,
+        skin: Option<&ta_skins::Pack>,
+        used: Option<&std::collections::HashSet<String>>,
+    ) -> Self {
+        Self::build(device, queue, gafs, palette, skin, skin, true, used)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gafs: &[Gaf],
+        palette: &Palette,
+        skin: Option<&ta_skins::Pack>,
+        enemy_skin: Option<&ta_skins::Pack>,
+        livery_ready: bool,
+        used: Option<&std::collections::HashSet<String>>,
+    ) -> Self {
+        let paint = TexturePaint::make(gafs, palette, used, device.limits().max_texture_array_layers);
+        Self::send(device, queue, paint, skin, enemy_skin, livery_ready)
+    }
+
+    /// [`TextureLibrary::new_with_skins`] with its paint made already ([`TexturePaint::make`]).
+    pub fn from_paint(device: &wgpu::Device, queue: &wgpu::Queue, paint: TexturePaint, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) -> Self {
+        Self::send(device, queue, paint, skin, enemy_skin, false)
+    }
+
+    /// The library of `paint`: its banks made on the card and filled.
+    fn send(device: &wgpu::Device, queue: &wgpu::Queue, paint: TexturePaint, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>, livery_ready: bool) -> Self {
+        let started = std::time::Instant::now();
+        let TexturePaint { names, layers, bank_layers, classic, remastered, paint_maps, mended, unused, took } = paint;
+        // The banks: the first as many layers as one array may hold, the second the rest.
+        let bank_sizes = bank_sizes(layers, bank_layers);
+        let second_bank = if bank_sizes.len() > 1 { bank_sizes[0] } else { 0 };
+        let make_texture = |label: &str, size, mips, format| -> Vec<wgpu::Texture> {
+            bank_sizes
+                .iter()
+                .enumerate()
+                .map(|(bank, &depth)| {
+                    device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some(&format!("{label} (bank {})", bank + 1)),
+                        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: depth },
+                        mip_level_count: mips,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    })
+                })
+                .collect()
+        };
+        let texture = make_texture(
+            "classic model paint",
+            TEXTURE_SIZE,
+            TEXTURE_MIPS,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        let reborn_texture = make_texture(
+            "Reborn model paint",
+            remaster::SIZE,
+            remaster::MIP_COUNT,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        let reborn_physical = make_texture(
+            "Reborn model finish",
+            remaster::SIZE,
+            remaster::MIP_COUNT,
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        for (layer, (mips, maps)) in classic.iter().zip(&remastered).enumerate() {
+            let (bank, place) = bank_of(layer as u32, second_bank);
+            for (mip, rgba) in mips.iter().enumerate() {
+                let size = (TEXTURE_SIZE >> mip).max(1);
+                crate::util::write_texture_layer(queue, &texture[bank], mip as u32, place, size, size, rgba, 4);
             }
-            let maps = &remastered[layer];
             for (target, levels) in [
                 (&reborn_texture[bank], &maps.color),
                 (&reborn_physical[bank], &maps.physical),
@@ -674,7 +705,7 @@ impl TextureLibrary {
         };
         let (view, reborn_view, reborn_physical) = (array(&texture[0]), array(&reborn_texture[0]), array(&reborn_physical[0]));
         log::info!(
-            "model textures: {} names{}, {layers} layers in {} bank{} ({mended} with a pink edge mended); Reborn's paint {}x{} ({:.1} MiB with its finish); built in {:.0} ms",
+            "model textures: {} names{}, {layers} layers in {} bank{} ({mended} with a pink edge mended); Reborn's paint {}x{} ({:.1} MiB with its finish); made in {:.0} ms, sent to the card in {:.0} ms",
             names.len(),
             if unused > 0 { format!(" ({unused} more no model paints with left out)") } else { String::new() },
             bank_sizes.len(),
@@ -685,6 +716,7 @@ impl TextureLibrary {
                 .map(|mip| u64::from((remaster::SIZE >> mip).max(1)).pow(2) * 8 * u64::from(layers))
                 .sum::<u64>() as f64
                 / 1048576.0,
+            took.as_secs_f64() * 1000.0,
             started.elapsed().as_secs_f64() * 1000.0
         );
         let skins = skin::Library::new(device, queue, skin);

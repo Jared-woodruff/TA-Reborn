@@ -290,15 +290,26 @@ impl TerrainDetail {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        for (layer, png) in pngs().iter().enumerate() {
-            let texels = match texels(png) {
-                Ok(t) => t,
-                Err(e) => {
-                    log::warn!("terrain detail {}: {e}", MATERIALS[layer]);
-                    vec![128u8; (SIZE * SIZE * 4) as usize]
-                }
-            };
-            for (level, (w, h, data)) in detail_mips(&texels).into_iter().enumerate().take(levels as usize) {
+        // (Each material decoded and its mips made on every core, then uploaded in order.)
+        let pngs = pngs();
+        let materials: Vec<Vec<(u32, u32, Vec<u8>)>> = {
+            use rayon::prelude::*;
+            pngs.par_iter()
+                .enumerate()
+                .map(|(layer, png)| {
+                    let texels = match texels(png) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            log::warn!("terrain detail {}: {e}", MATERIALS[layer]);
+                            vec![128u8; (SIZE * SIZE * 4) as usize]
+                        }
+                    };
+                    detail_mips(&texels)
+                })
+                .collect()
+        };
+        for (layer, mips) in materials.into_iter().enumerate() {
+            for (level, (w, h, data)) in mips.into_iter().enumerate().take(levels as usize) {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
                     &data,

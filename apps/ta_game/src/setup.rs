@@ -70,28 +70,80 @@ impl Assets {
         }
     }
 
+    /// [`Assets::begin`] and [`Assets::finish`] one after the other.
+    #[cfg(test)]
     pub fn load(vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, renderer: &mut Renderer, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>, maps: &ta_config::maps::Maps) -> anyhow::Result<Assets> {
-        let t0 = std::time::Instant::now();
-        let data = Arc::new(GameData::load(&vfs));
-        let types = Arc::new(UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
-        crate::scene::init_models(&vfs, renderer, &data.palette, skin, enemy_skin);
-        let catalogue = MapEntry::catalogue(&vfs);
-        let selectable_maps = MapEntry::enabled_of(&vfs, &catalogue, maps);
-        let maps = catalogue;
-        let campaigns = ta_data::mission::campaigns(&vfs);
+        let reading = Self::begin(vfs.clone(), &mods, renderer.gpu.device.limits().max_texture_array_layers)?;
+        Self::finish(reading, vfs, mods, renderer, skin, enemy_skin, maps)
+    }
+
+    /// Begins reading what of the assets needs no graphics (the game's data, its unit types, the
+    /// maps, the campaigns, the compatibility digests and the models' paint, for a card whose
+    /// texture arrays hold `max_texture_layers` layers) on a thread of its own, so that it is read
+    /// while the graphics are prepared: [`Assets::finish`] takes it.
+    pub fn begin(vfs: Arc<Vfs>, mods: &crate::record_mods::InPlay, max_texture_layers: u32) -> anyhow::Result<Reading> {
         // (The mods that count only where a battle seats their computer players: not the game's
         // data, accounted for seat by seat.)
-        let compatibility = ta_data::Compatibility::load_leaving_out(&vfs, &mods.seated_only());
+        let seated_only = mods.seated_only();
+        let read = move || {
+            let started = std::time::Instant::now();
+            let data = Arc::new(GameData::load(&vfs));
+            // (The models' paint, the most of the work, beside the rest.)
+            let (paint, (types, maps, campaigns, compatibility)) = rayon::join(
+                || crate::scene::model_paint(&vfs, &data.palette, max_texture_layers),
+                || {
+                    let types = Arc::new(UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+                    let maps = MapEntry::catalogue(&vfs);
+                    let campaigns = ta_data::mission::campaigns(&vfs);
+                    let compatibility = ta_data::Compatibility::load_leaving_out(&vfs, &seated_only);
+                    (types, maps, campaigns, compatibility)
+                },
+            );
+            Read { data, types, maps, campaigns, compatibility, paint, took: started.elapsed() }
+        };
+        // (On a pool of its own: the graphics have work for rayon's while it reads.)
+        let thread = std::thread::Builder::new().name("assets reader".into()).stack_size(16 << 20).spawn(move || {
+            match rayon::ThreadPoolBuilder::new().thread_name(|i| format!("assets reader {i}")).stack_size(16 << 20).build() {
+                Ok(pool) => pool.install(read),
+                Err(_) => read(),
+            }
+        })?;
+        Ok(Reading(thread))
+    }
+
+    /// The assets, with [`Assets::begin`]'s reading: the models' textures and models made for
+    /// `renderer`, the maps on offer by the profile's `maps`.
+    pub fn finish(reading: Reading, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, renderer: &mut Renderer, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>, maps: &ta_config::maps::Maps) -> anyhow::Result<Assets> {
+        let t0 = std::time::Instant::now();
+        let Read { data, types, maps: catalogue, campaigns, compatibility, paint, took } = reading.0.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let waited = t0.elapsed();
+        renderer.init_models_with_paint(paint, skin, enemy_skin);
+        let selectable_maps = MapEntry::enabled_of(&vfs, &catalogue, maps);
         let data_hash = compatibility.global();
         log::info!(
-            "assets loaded in {:.0} ms: {} unit types, {} skirmish maps, {} campaigns",
+            "assets loaded in {:.0} ms, their data read in {:.0} ms meanwhile ({:.0} ms of it waited for): {} unit types, {} skirmish maps, {} campaigns",
             t0.elapsed().as_secs_f64() * 1000.0,
+            took.as_secs_f64() * 1000.0,
+            waited.as_secs_f64() * 1000.0,
             types.types.len(),
-            maps.len(),
+            catalogue.len(),
             campaigns.len()
         );
-        Ok(Assets { vfs, data, types, maps, selectable_maps, campaigns, data_hash, compatibility, mods })
+        Ok(Assets { vfs, data, types, maps: catalogue, selectable_maps, campaigns, data_hash, compatibility, mods })
     }
+}
+
+/// What of the assets needs no graphics, being read ([`Assets::begin`]).
+pub struct Reading(std::thread::JoinHandle<Read>);
+
+struct Read {
+    data: Arc<GameData>,
+    types: Arc<UnitTypes>,
+    maps: Vec<MapEntry>,
+    campaigns: Vec<ta_data::mission::Campaign>,
+    compatibility: ta_data::Compatibility,
+    paint: ta_render::model::TexturePaint,
+    took: std::time::Duration,
 }
 
 /// A side a player can pick: the key a setup keeps, and what the player reads.

@@ -1907,6 +1907,8 @@ impl State {
         let size = PhysicalSize::new(gpu.config.width, gpu.config.height);
         let g = &settings.graphics;
         progress(&status, ta_ui::i18n::n("Preparing graphics"), "");
+        // (What of the assets needs no graphics is read meanwhile.)
+        let reading = Assets::begin(vfs.clone(), &mods, gpu.device.limits().max_texture_array_layers)?;
         let mut renderer = Renderer::with_gpu(gpu, size.width, size.height, ta_render::RendererOptions { msaa: g.msaa })?;
         renderer.set_render_scale(g.render_scale);
         renderer.set_art_style(art_style_reborn(g));
@@ -1927,7 +1929,7 @@ impl State {
         let skin = load_skin(&own_id, "your");
         let same_skin = enemy_id == own_id;
         let enemy_skin = if same_skin { None } else { load_skin(&enemy_id, "enemy") };
-        let assets = Assets::load(vfs.clone(), mods, &mut renderer, skin.as_ref(), if same_skin { skin.as_ref() } else { enemy_skin.as_ref() }, &settings.maps)?;
+        let assets = Assets::finish(reading, vfs.clone(), mods, &mut renderer, skin.as_ref(), if same_skin { skin.as_ref() } else { enemy_skin.as_ref() }, &settings.maps)?;
         drop((skin, enemy_skin)); // Decoded pixel copies are needed only while uploading.
         // `--benchmark`: its scenes (what is not installed of them left out), the memory measured.
         let benchmark = match &args.benchmark {
