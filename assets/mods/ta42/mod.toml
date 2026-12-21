@@ -2,7 +2,7 @@
 # it: sdk/ta42/ in TA Reborn's repository (GPL-3.0-or-later).
 id = "ta42"
 name = "TA42 AI"
-version = "1.0.0"
+version = "1.0.1"
 description = "A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did."
 authors = ["nl-saw", "TA Reborn contributors"]
 tags = ["computer player"]
