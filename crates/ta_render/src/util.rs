@@ -23,26 +23,26 @@ pub(crate) fn ray_traced() -> bool {
     RAY_TRACED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether the device's shaders are compiled by FXC, the HLSL compiler every Windows has
-/// (d3dcompiler_47.dll), which Direct3D 12 falls back on without DXC (see `Gpu::new`): set once,
-/// before the renderer makes its pipelines.
-static FXC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the device's pipelines may be built by several threads at once: every backend's but
+/// Direct3D 12's with DXC, whose compiler is one object, not to be used by two threads at once
+/// (FXC, which Direct3D 12 falls back on without DXC, is a function keeping nothing between
+/// calls: see `Gpu::open`). Set once, before the renderer makes its pipelines.
+static SIDE_BY_SIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub(crate) fn set_fxc(on: bool) {
-    FXC.store(on, std::sync::atomic::Ordering::Relaxed);
+pub(crate) fn set_side_by_side(on: bool) {
+    SIDE_BY_SIDE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Whether pipelines are built side by side (see [`side_by_side`]).
 pub(crate) fn builds_side_by_side() -> bool {
-    FXC.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("TA_PIPELINES_ONE_BY_ONE").is_none()
+    SIDE_BY_SIDE.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("TA_PIPELINES_ONE_BY_ONE").is_none()
 }
 
-/// Runs `builds`, each building pipelines, on threads of their own, side by side, when the
-/// shaders are compiled by FXC: it takes seconds over each of the terrain's and the water's
-/// shaders, and, a function keeping nothing between calls, compiles several at once; otherwise
-/// one after another, in order (DXC's compiler is one object, not to be used by two threads at
-/// once; Vulkan's drivers take a fraction of a second). `TA_PIPELINES_ONE_BY_ONE=1`: always one
-/// after another.
+/// Runs `builds`, each building pipelines, on threads of their own, side by side, where the
+/// device's pipelines may be built so ([`set_side_by_side`]): FXC takes seconds over each of the
+/// terrain's and the water's shaders, Vulkan's and Metal's drivers a few hundredths, and naga,
+/// putting the shaders into their languages, a few more; otherwise one after another, in order.
+/// `TA_PIPELINES_ONE_BY_ONE=1`: always one after another.
 pub(crate) fn side_by_side<T: Send, const N: usize>(builds: [&(dyn Fn() -> T + Sync); N]) -> [T; N] {
     if !builds_side_by_side() {
         return builds.map(|build| build());

@@ -80,7 +80,9 @@ impl Assets {
     /// Begins reading what of the assets needs no graphics (the game's data, its unit types, the
     /// maps, the campaigns, the compatibility digests and the models' paint, for a card whose
     /// texture arrays hold `max_texture_layers` layers) on a thread of its own, so that it is read
-    /// while the graphics are prepared: [`Assets::finish`] takes it.
+    /// while the graphics start: [`Assets::finish`] takes it. (Begun before the card is open, it
+    /// is read for [`ta_render::gpu::MOST_TEXTURE_LAYERS`]: `finish` makes the paint again for a
+    /// card holding fewer.)
     pub fn begin(vfs: Arc<Vfs>, mods: &crate::record_mods::InPlay, max_texture_layers: u32) -> anyhow::Result<Reading> {
         // (The mods that count only where a battle seats their computer players: not the game's
         // data, accounted for seat by seat.)
@@ -101,9 +103,12 @@ impl Assets {
             );
             Read { data, types, maps, campaigns, compatibility, paint, took: started.elapsed() }
         };
-        // (On a pool of its own: the graphics have work for rayon's while it reads.)
+        // (On a pool of its own: the graphics have work for rayon's while it reads. Its threads
+        // below the others' priority: the window and the graphics card open meanwhile, in the
+        // graphics driver, and the renderer's pipelines are built, and the cores are theirs
+        // first; the reading takes the rest.)
         let thread = std::thread::Builder::new().name("assets reader".into()).stack_size(16 << 20).spawn(move || {
-            match rayon::ThreadPoolBuilder::new().thread_name(|i| format!("assets reader {i}")).stack_size(16 << 20).build() {
+            match rayon::ThreadPoolBuilder::new().thread_name(|i| format!("assets reader {i}")).stack_size(16 << 20).start_handler(|_| below_normal_priority()).build() {
                 Ok(pool) => pool.install(read),
                 Err(_) => read(),
             }
@@ -117,6 +122,15 @@ impl Assets {
         let t0 = std::time::Instant::now();
         let Read { data, types, maps: catalogue, campaigns, compatibility, paint, took } = reading.0.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         let waited = t0.elapsed();
+        // (Read before the card was open, for the most layers the game asks a card for: made
+        // again for one whose arrays hold fewer, which no desktop card's do.)
+        let layers = renderer.gpu.device.limits().max_texture_array_layers;
+        let paint = if paint.suits(layers) {
+            paint
+        } else {
+            log::info!("model textures: made again for texture arrays of {layers} layers");
+            crate::scene::model_paint(&vfs, &data.palette, layers)
+        };
         renderer.init_models_with_paint(paint, skin, enemy_skin);
         let selectable_maps = MapEntry::enabled_of(&vfs, &catalogue, maps);
         let data_hash = compatibility.global();
@@ -135,6 +149,18 @@ impl Assets {
 
 /// What of the assets needs no graphics, being read ([`Assets::begin`]).
 pub struct Reading(std::thread::JoinHandle<Read>);
+
+/// Puts the calling thread below the normal priority (Windows; elsewhere it stays as it is).
+fn below_normal_priority() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        // SAFETY: the calling thread's pseudo handle, good for the call.
+        if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } {
+            log::debug!("assets reader: priority not lowered: {e}");
+        }
+    }
+}
 
 struct Read {
     data: Arc<GameData>,
