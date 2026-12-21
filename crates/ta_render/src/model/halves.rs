@@ -510,6 +510,42 @@ fn back_of(face: &[Vec3]) -> Polygon {
     face.iter().take(1).chain(face.iter().skip(1).rev()).copied().collect()
 }
 
+/// The 3D camera's directions [`give_backs`] looks from, and how fine its look (model units a
+/// pixel, pixels at most across).
+const LOOK_ELEVATIONS: [f32; 6] = [-12.0, 2.0, 16.0, 32.0, 52.0, 75.0];
+const LOOK_PER_RING: usize = 10;
+const LOOK_PIXEL: f32 = 0.6;
+const LOOK_MOST_PIXELS: usize = 160;
+
+/// What a triangle of the model is to [`give_backs`]: a face or a cap of a piece.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Of {
+    Face(usize, usize),
+    Cap(usize, usize),
+}
+
+/// The model at rest with its caps as [`give_backs`] looks at it: the faces of the pieces it
+/// mends (facing the way caps.rs turned them) and their caps, in triangles.
+fn at_rest(pieces: &[PieceFaces], mendings: &[caps::Mending]) -> Vec<sight::Tri<Of>> {
+    let mut tris: Vec<sight::Tri<Of>> = Vec::new();
+    for (pi, (p, m)) in pieces.iter().zip(mendings.iter()).enumerate().filter(|(_, (p, _))| p.mend) {
+        for (f, face) in p.faces.iter().enumerate().filter(|(_, f)| f.len() >= 3) {
+            let mut normal = caps::plane(face).0;
+            if m.flipped.contains(&f) {
+                normal = -normal;
+            }
+            tris.extend((1..face.len() - 1).map(|k| sight::Tri { p: [face[0] + p.offset, face[k] + p.offset, face[k + 1] + p.offset], normal, of: Of::Face(pi, f) }));
+        }
+        for (c, cap) in m.caps.iter().enumerate() {
+            for t in &cap.triangles {
+                let q = t.map(|i| cap.corners[i as usize] + p.offset);
+                tris.push(sight::Tri { p: q, normal: caps::plane(&q).0, of: Of::Cap(pi, c) });
+            }
+        }
+    }
+    tris
+}
+
 /// Faces whose backs a 3D camera sees, given their backs: painted as they are, facing the other
 /// way. TA built many a part for its camera alone, high over the battlefield: a wing or a lid
 /// as one face facing up, a fin as one face, a pit or a dome painted inside, a box with the
@@ -527,39 +563,12 @@ fn back_of(face: &[Vec3]) -> Polygon {
 /// (a seaplane's wings lie folded over its hull until it flies, a hatch's lid opens) is given
 /// its back unless it lies at the model's foot.
 pub(super) fn give_backs(pieces: &[PieceFaces], mendings: &mut [caps::Mending], halves: &mut [Halves]) {
-    // The 3D camera's directions; how fine the look (model units a pixel, pixels at most across).
-    const ELEVATIONS: [f32; 6] = [-12.0, 2.0, 16.0, 32.0, 52.0, 75.0];
-    const PER_RING: usize = 10;
-    const PIXEL: f32 = 0.6;
-    const MOST_PIXELS: usize = 160;
     // A face seen from behind over this much (square units, summed over the directions) is given
     // its back: less is a glimpse through a crack where faces nearly meet.
     const SEEN: f32 = 0.75;
     // Too dense a model (a mod's) keeps its faces as they are.
     const MOST_TRIANGLES: usize = 60_000;
-    // What a triangle of the model is: a face or a cap of a piece.
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Of {
-        Face(usize, usize),
-        Cap(usize, usize),
-    }
-    // The model at rest with its caps.
-    let mut tris: Vec<sight::Tri<Of>> = Vec::new();
-    for (pi, (p, m)) in pieces.iter().zip(mendings.iter()).enumerate().filter(|(_, (p, _))| p.mend) {
-        for (f, face) in p.faces.iter().enumerate().filter(|(_, f)| f.len() >= 3) {
-            let mut normal = caps::plane(face).0;
-            if m.flipped.contains(&f) {
-                normal = -normal;
-            }
-            tris.extend((1..face.len() - 1).map(|k| sight::Tri { p: [face[0] + p.offset, face[k] + p.offset, face[k + 1] + p.offset], normal, of: Of::Face(pi, f) }));
-        }
-        for (c, cap) in m.caps.iter().enumerate() {
-            for t in &cap.triangles {
-                let q = t.map(|i| cap.corners[i as usize] + p.offset);
-                tris.push(sight::Tri { p: q, normal: caps::plane(&q).0, of: Of::Cap(pi, c) });
-            }
-        }
-    }
+    let tris = at_rest(pieces, mendings);
     if tris.is_empty() || tris.len() > MOST_TRIANGLES {
         return;
     }
@@ -567,32 +576,33 @@ pub(super) fn give_backs(pieces: &[PieceFaces], mendings: &mut [caps::Mending], 
     let at_foot = |corners: &[Vec3], offset: Vec3| corners.iter().all(|q| q.y + offset.y <= foot + 0.5);
     // Each piece looked at alone: the model's pieces move (a door opens, a nanolathe's case
     // swings out, a turret turns, a leg steps), and what lies over a piece at rest says nothing of
-    // what shows of it when they do. (Each piece and direction on a core of its own.)
+    // what shows of it when they do. (Each piece and a few directions on a core of their own, in
+    // a room of their own; and what each face shows summed in the directions' order, however the
+    // cores shared them out.)
     let mut by_piece: Vec<Vec<sight::Tri<Of>>> = (0..pieces.len()).map(|_| Vec::new()).collect();
     for t in tris {
         let (Of::Face(pi, _) | Of::Cap(pi, _)) = t.of;
         by_piece[pi].push(t);
     }
-    let dirs = sight::directions(&ELEVATIONS, PER_RING);
-    let seen: std::collections::BTreeMap<Of, f32> = by_piece
+    const DIRECTIONS_A_CORE: usize = 10;
+    let dirs = sight::directions(&LOOK_ELEVATIONS, LOOK_PER_RING);
+    let looked: Vec<Vec<(Of, f32)>> = by_piece
         .par_iter()
-        .flat_map(|tris| dirs.par_iter().map(move |&d| (tris, d)))
-        .map(|(tris, d)| {
-            let mut behind = vec![0.0f32; tris.len()];
-            sight::look(tris, d, PIXEL, MOST_PIXELS, &mut behind);
-            tris.iter().zip(behind).filter(|(_, a)| *a > 0.0).map(|(t, a)| (t.of, a)).collect::<Vec<_>>()
-        })
-        .flatten()
-        .fold(std::collections::BTreeMap::new, |mut m, (of, a)| {
-            *m.entry(of).or_default() += a;
-            m
-        })
-        .reduce(std::collections::BTreeMap::new, |mut a, b| {
-            for (k, v) in b {
-                *a.entry(k).or_default() += v;
+        .flat_map(|tris| dirs.par_chunks(DIRECTIONS_A_CORE).map(move |ds| (tris, ds)))
+        .map(|(tris, ds)| {
+            let (mut room, mut behind, mut seen) = (sight::Room::default(), vec![0.0f32; tris.len()], Vec::new());
+            for &d in ds {
+                behind.fill(0.0);
+                sight::look_in(&mut room, tris, d, LOOK_PIXEL, LOOK_MOST_PIXELS, &mut behind);
+                seen.extend(tris.iter().zip(&behind).filter(|&(_, &a)| a > 0.0).map(|(t, &a)| (t.of, a)));
             }
-            a
-        });
+            seen
+        })
+        .collect();
+    let mut seen: std::collections::BTreeMap<Of, f32> = std::collections::BTreeMap::new();
+    for (of, a) in looked.into_iter().flatten() {
+        *seen.entry(of).or_default() += a;
+    }
     // (The piece's own faces come first, the halves made whole after them.)
     let own: Vec<usize> = pieces.iter().zip(halves.iter()).map(|(p, h)| p.faces.len() - h.mirrored.len()).collect();
     let mut given: Vec<Vec<usize>> = vec![Vec::new(); pieces.len()];
@@ -691,6 +701,58 @@ pub(super) mod tests {
             f.extend(h.mirrored[k..].iter().map(|m| m.corners.clone()));
         }
         (faces, halves, mended)
+    }
+
+    /// Every installed model as [`give_backs`] looks at it, piece by piece from each direction: what
+    /// [`sight::look`] sees is what it saw a pixel at a time, to the bit; and the time each way
+    /// took. (Skipped without an install.) `cargo test --release -p ta_render --lib
+    /// looked_at_as_it_was -- --ignored --nocapture` (`TA_TEST_MOD=<mod folder>` with a mod's
+    /// models).
+    #[test]
+    #[ignore]
+    fn every_installed_model_is_looked_at_as_it_was() {
+        use super::super::caps::tests::{install, model_faces};
+        use super::super::sight::tests::look_by_pixel;
+        let Some(vfs) = install() else { return };
+        let dirs = sight::directions(&LOOK_ELEVATIONS, LOOK_PER_RING);
+        let (mut models, mut looks) = (0, 0);
+        let (mut by_pixel, mut by_rows) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+        for path in vfs.list("objects3d", Some("3do"), true) {
+            let Ok(model) = ta_formats::model3do::Model3do::parse(&vfs.read(&path).unwrap()) else { continue };
+            let (mut faces, rest, mendable) = model_faces(&model);
+            // (Made whole as the game makes it before giving backs: see `make_whole_as_the_game`.)
+            fn as_pieces<'a>(faces: &'a [Vec<Polygon>], rest: &[Vec3], mendable: &[bool]) -> Vec<PieceFaces<'a>> {
+                faces.iter().zip(rest).zip(mendable).map(|((f, &offset), &mend)| PieceFaces { faces: f.as_slice(), offset, mend }).collect()
+            }
+            let halves = complete(&as_pieces(&faces, &rest, &mendable));
+            for (f, h) in faces.iter_mut().zip(&halves) {
+                f.extend(h.mirrored.iter().map(|m| m.corners.clone()));
+            }
+            let mended = caps::mend(&as_pieces(&faces, &rest, &mendable), true);
+            let mut by_piece: Vec<Vec<sight::Tri<Of>>> = (0..faces.len()).map(|_| Vec::new()).collect();
+            for t in at_rest(&as_pieces(&faces, &rest, &mendable), &mended) {
+                let (Of::Face(pi, _) | Of::Cap(pi, _)) = t.of;
+                by_piece[pi].push(t);
+            }
+            models += 1;
+            let mut room = sight::Room::default();
+            for tris in by_piece.iter().filter(|t| !t.is_empty()) {
+                for &d in &dirs {
+                    let (mut a, mut b) = (vec![0.0f32; tris.len()], vec![0.0f32; tris.len()]);
+                    let started = std::time::Instant::now();
+                    let covered_a = look_by_pixel(tris, d, LOOK_PIXEL, LOOK_MOST_PIXELS, &mut a);
+                    by_pixel += started.elapsed();
+                    let started = std::time::Instant::now();
+                    let covered_b = sight::look_in(&mut room, tris, d, LOOK_PIXEL, LOOK_MOST_PIXELS, &mut b);
+                    by_rows += started.elapsed();
+                    assert!((covered_a - covered_b).abs() <= 0.005 * covered_a.max(covered_b), "{path} from {d}");
+                    assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "{path} from {d}");
+                    looks += 1;
+                }
+            }
+        }
+        eprintln!("{models} models, {looks} looks the same: {:.0} ms a pixel at a time, {:.0} ms a row at a time", by_pixel.as_secs_f64() * 1000.0, by_rows.as_secs_f64() * 1000.0);
+        assert!(models > 0);
     }
 
     #[test]
