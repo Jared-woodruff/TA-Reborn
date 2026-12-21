@@ -128,6 +128,9 @@ pub(crate) struct TypeInfo {
     /// A building whose guns reach [`LONG_RANGE`] or further: a long-range gun (Big Bertha, the
     /// Intimidator, the Vulcan), fired at what we know of the enemy's base (`projects.rs`).
     pub long_range: bool,
+    /// A building that sees by radar (TA's radar towers): the builders put up one, and from ten
+    /// minutes a second, apart from the first (`SkirmishAi::radar_task`).
+    pub radar_tower: bool,
     /// Energy per second its guns take firing as fast as they can (TA's Annihilator draws a
     /// thousand a shot): stockpiled missiles not counted.
     pub fire_energy: i64,
@@ -384,6 +387,7 @@ pub(crate) fn classify(sim: &Battle) -> Vec<TypeInfo> {
                 mobile_factory: t.mobile_factory,
                 build_standing: t.build_standing,
                 long_range: role == Role::Defense && range >= LONG_RANGE,
+                radar_tower: t.locomotion == Locomotion::Static && !t.radar.is_zero(),
             }
         })
         .collect::<Vec<TypeInfo>>()

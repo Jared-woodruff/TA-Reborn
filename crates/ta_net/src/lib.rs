@@ -171,7 +171,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 161: simulation 149, one of a side's own left part taken apart is whole again.
 /// 162: simulation 150, formations' time set once; factories' open yards no way through under
 /// modern movement; `Command::SetFormation`.
-pub const PROTOCOL: u32 = 162;
+/// 163: simulation 151, computer players' radar towers apart.
+pub const PROTOCOL: u32 = 163;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
