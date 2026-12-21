@@ -165,9 +165,9 @@
   Highland Rift, from 67 ms to 57 ms.
 - The game opens and battles load sooner: the work is done on every core, done once, and done while
   the graphics start rather than after them. On the reference computer the game opens on its
-  menu's battle in 3.0 seconds instead of 6.8, and a battle on Highland Rift is ready in a second
-  instead of 3.3. Everything loaded comes out the same as before, so lobbies, saved games and
-  replays match as they did.
+  menu's battle in 2.8 seconds instead of 6.8, and a battle on Highland Rift is ready in 0.6
+  seconds instead of 3.3. Everything loaded comes out the same as before, so lobbies, saved
+  games and replays match as they did.
   - What needs no graphics card (the game's data, its units, the maps, the campaigns, the check of
     its files and the units' paint) is read and made while the graphics start: what is left to do
     after them takes 0.12 seconds instead of 0.83.
@@ -187,6 +187,16 @@
     Highland Rift's in 0.35 seconds instead of 0.49.
   - The ground's materials and the 3D trees and rocks are unpacked on every core.
   - The ground's heights are smoothed a row at a time: Highland Rift's in 26 ms instead of 115.
+  - Where each kind of unit can go is found a run of cells at a time instead of cell by cell:
+    Highland Rift's in 18 ms instead of 67.
+  - The ground's colours, the shade in its hollows, its shores and the lava's glow are worked out
+    on every core, and its pictures no longer make a hundred megabytes of colours only to average
+    them: Highland Rift's ground and water in 0.13 seconds instead of 0.38.
+  - The wrecks' and heaps' models are built while the trees' and rocks' pictures are made, and the
+    explosions' pictures are unpacked on every core: Highland Rift's trees, rocks and wrecks in
+    0.14 seconds instead of 0.23.
+  - The models' memory is taken at once instead of growing a model at a time, and which of their
+    edges no other face meets is found in half the time.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),

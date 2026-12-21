@@ -357,37 +357,47 @@ const SEA_REACH: i32 = 8;
 /// fades over the ground beyond. On lava worlds the melt glows on what stands near it by this
 /// (`lava_light` in common.wgsl).
 pub fn lava_nearness(width: u32, height: u32, heights: &[u8], sea: f32) -> Vec<u8> {
+    use rayon::prelude::*;
     let (w, h) = (width as usize, height as usize);
     if w == 0 || h == 0 || heights.len() < w * h {
         return Vec::new();
     }
-    let mut v: Vec<f32> = heights[..w * h].iter().map(|&g| if (g as f32) < sea - 1.0 { 1.0 } else { 0.0 }).collect();
-    // A box blur along each axis, twice.
-    let blur = |v: &mut Vec<f32>, stride: usize, len: usize, lines: usize, step: usize| {
-        let mut line = vec![0.0f32; len];
-        for l in 0..lines {
-            let at = |i: usize| l * step + i * stride;
-            let mut sum = 0.0;
-            // Clamped at the edges.
-            let get = |v: &Vec<f32>, i: i32| v[at(i.clamp(0, len as i32 - 1) as usize)];
-            for i in -SEA_REACH..=SEA_REACH {
-                sum += get(v, i);
-            }
-            for (i, out) in line.iter_mut().enumerate() {
-                *out = sum / (2 * SEA_REACH + 1) as f32;
-                let i = i as i32;
-                sum += get(v, i + SEA_REACH + 1) - get(v, i - SEA_REACH);
-            }
-            for (i, &x) in line.iter().enumerate() {
-                v[at(i)] = x;
-            }
+    let mut v: Vec<f32> = heights[..w * h].par_iter().map(|&g| if (g as f32) < sea - 1.0 { 1.0 } else { 0.0 }).collect();
+    // A box blur along a line (`sums` room for it).
+    let blur = |sums: &mut Vec<f32>, line: &mut [f32]| {
+        let len = line.len() as i32;
+        let mut sum = 0.0;
+        // Clamped at the edges.
+        let get = |line: &[f32], i: i32| line[i.clamp(0, len - 1) as usize];
+        for i in -SEA_REACH..=SEA_REACH {
+            sum += get(line, i);
         }
+        sums.clear();
+        for i in 0..len {
+            sums.push(sum / (2 * SEA_REACH + 1) as f32);
+            sum += get(line, i + SEA_REACH + 1) - get(line, i - SEA_REACH);
+        }
+        line.copy_from_slice(sums);
     };
+    // `from`, `across` wide, turned on its side into `to`: its columns `to`'s rows.
+    let turn = |from: &[f32], across: usize, to: &mut [f32]| {
+        let down = from.len() / across;
+        to.par_chunks_mut(down).enumerate().for_each(|(x, row)| {
+            for (y, t) in row.iter_mut().enumerate() {
+                *t = from[y * across + x];
+            }
+        });
+    };
+    // Along each axis, twice: the rows, then the columns as the rows of the map turned on its
+    // side; each line on a core of its own, its sums as they always were.
+    let mut turned = vec![0.0f32; w * h];
     for _ in 0..2 {
-        blur(&mut v, 1, w, h, w);
-        blur(&mut v, w, h, w, 1);
+        v.par_chunks_mut(w).for_each_init(Vec::new, blur);
+        turn(&v, w, &mut turned);
+        turned.par_chunks_mut(h).for_each_init(Vec::new, blur);
+        turn(&turned, h, &mut v);
     }
-    v.iter().map(|&x| ((x * 2.0).min(1.0) * 255.0 + 0.5) as u8).collect()
+    v.par_iter().map(|&x| ((x * 2.0).min(1.0) * 255.0 + 0.5) as u8).collect()
 }
 
 #[cfg(test)]
@@ -470,5 +480,64 @@ mod tests {
         assert_eq!(at(28), 0, "far inland");
         // No sea, no nearness.
         assert!(lava_nearness(w, h, &heights, 5.0).iter().all(|&v| v == 0));
+    }
+
+    /// `lava_nearness` as it was: each line blurred in place, the columns read down the map.
+    fn lava_nearness_in_place(width: u32, height: u32, heights: &[u8], sea: f32) -> Vec<u8> {
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || heights.len() < w * h {
+            return Vec::new();
+        }
+        let mut v: Vec<f32> = heights[..w * h].iter().map(|&g| if (g as f32) < sea - 1.0 { 1.0 } else { 0.0 }).collect();
+        let blur = |v: &mut Vec<f32>, stride: usize, len: usize, lines: usize, step: usize| {
+            let mut line = vec![0.0f32; len];
+            for l in 0..lines {
+                let at = |i: usize| l * step + i * stride;
+                let mut sum = 0.0;
+                let get = |v: &Vec<f32>, i: i32| v[at(i.clamp(0, len as i32 - 1) as usize)];
+                for i in -SEA_REACH..=SEA_REACH {
+                    sum += get(v, i);
+                }
+                for (i, out) in line.iter_mut().enumerate() {
+                    *out = sum / (2 * SEA_REACH + 1) as f32;
+                    let i = i as i32;
+                    sum += get(v, i + SEA_REACH + 1) - get(v, i - SEA_REACH);
+                }
+                for (i, &x) in line.iter().enumerate() {
+                    v[at(i)] = x;
+                }
+            }
+        };
+        for _ in 0..2 {
+            blur(&mut v, 1, w, h, w);
+            blur(&mut v, w, h, w, 1);
+        }
+        v.iter().map(|&x| ((x * 2.0).min(1.0) * 255.0 + 0.5) as u8).collect()
+    }
+
+    /// Each line blurred on a core of its own, the columns as the rows of the map turned on its
+    /// side, the nearness is what it was, to the bit: on seas of every shape, maps of every size,
+    /// a line of cells, maps narrower than the blur's reach.
+    #[test]
+    fn the_sea_is_as_near_line_by_line_as_it_was() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (w, h) in [(1u32, 1u32), (1, 9), (9, 1), (5, 7), (17, 3), (40, 8), (64, 64), (127, 45)] {
+            let n = (w * h) as usize;
+            let mut maps: Vec<Vec<u8>> = [0u64, 2, 10, 50, 90, 100].iter().map(|&share| (0..n).map(|_| if random() % 100 < share { 10 } else { 60 }).collect()).collect();
+            maps.push((0..n).map(|_| (random() % 256) as u8).collect());
+            maps.push((0..n).map(|i| if (i as u32 % w) * 3 < w { 10 } else { 60 }).collect());
+            for heights in &maps {
+                for sea in [0.0, 30.0, 128.5, 300.0] {
+                    assert_eq!(lava_nearness(w, h, heights, sea), lava_nearness_in_place(w, h, heights, sea), "{w}x{h}, sea {sea}");
+                }
+            }
+        }
+        assert!(lava_nearness(0, 5, &[], 30.0).is_empty() && lava_nearness(3, 3, &[10; 4], 30.0).is_empty());
     }
 }

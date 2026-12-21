@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use ta_formats::gaf::{self, AnimSize, FrameHeader, GafReader, NATIVE_SIDE};
 use ta_formats::image::Palette;
 use ta_render::SpriteId;
-use ta_render::sprites::SpriteAtlas;
+use ta_render::sprites::{ReadyFrame, SpriteAtlas};
 use ta_sim::Sim;
 use ta_vfs::Vfs;
 
@@ -26,6 +26,10 @@ use super::{AnimLook, LookSum};
 
 /// TA's own blasts Reborn's effects use by name (`Effects::generic_blasts`).
 const GENERIC: [&str; 4] = ["explode2", "explode3", "explode4", "explosion"];
+
+/// Texels of an animation's frames read at once, side by side (then put in in order): a whole
+/// animation of TA's, a few frames of a mod's painted thousands of pixels across.
+const BATCH_TEXELS: u64 = 8 << 20;
 
 /// A file kept from the sizes' reading for the frames' (small ones only, up to this much).
 const KEPT_FILE: usize = 4 << 20;
@@ -186,13 +190,36 @@ fn frames_of(reader: &GafReader, frames: &[FrameHeader], scale: f64, palette: &P
     let mut look = LookSum::default();
     let mut ids = Vec::with_capacity(frames.len());
     if scale <= 1.0 {
-        for f in frames {
-            match reader.frame(f) {
-                Ok(frame) => {
-                    look.add(&frame, palette);
-                    ids.extend(atlas.add_gaf(&frame, palette, false));
+        let mut rest = frames;
+        while !rest.is_empty() {
+            let mut texels = 0u64;
+            let take = rest
+                .iter()
+                .take_while(|f| {
+                    texels += u64::from(f.width) * u64::from(f.height);
+                    texels <= BATCH_TEXELS
+                })
+                .count()
+                .max(1);
+            let (batch, after) = rest.split_at(take);
+            rest = after;
+            let read: Vec<_> = batch
+                .par_iter()
+                .map(|f| {
+                    reader.frame(f).map(|frame| {
+                        let ready = ReadyFrame::gaf(&frame, palette, false);
+                        (frame, ready)
+                    })
+                })
+                .collect();
+            for r in read {
+                match r {
+                    Ok((frame, ready)) => {
+                        look.add(&frame, palette);
+                        ids.extend(atlas.add_ready(&ready));
+                    }
+                    Err(e) => log::warn!("explosion {key}: {e}"),
                 }
-                Err(e) => log::warn!("explosion {key}: {e}"),
             }
         }
     } else {

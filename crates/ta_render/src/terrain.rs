@@ -512,7 +512,16 @@ fn update_height_mips(levels: &mut [(u32, u32, Vec<f32>)], display: &[f32], widt
 /// over it (an air plant's runway, `model::lift_ground_pads`), which flickered. Rounded down the
 /// ground is never over what it is meant to be at: lower by 0.12 at most, which nothing sees.
 pub(crate) fn halves(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|&v| half_bits_floor(v).to_le_bytes()).collect()
+    use rayon::prelude::*;
+    // (A big map's heightmap is millions of them: on every core.)
+    const RUN: usize = 1 << 14;
+    let mut out = vec![0u8; values.len() * 2];
+    out.par_chunks_mut(RUN * 2).zip(values.par_chunks(RUN)).for_each(|(out, values)| {
+        for (out, &v) in out.as_chunks_mut::<2>().0.iter_mut().zip(values) {
+            *out = half_bits_floor(v).to_le_bytes();
+        }
+    });
+    out
 }
 
 /// `x` (0 or a normal number below 65504) as the bits of the largest half-precision number not
@@ -727,21 +736,16 @@ impl TerrainGpu {
         let atlas_rows = tile_count.div_ceil(atlas_cols);
         let (aw, ah) = (atlas_cols * TILE_SIZE as u32, atlas_rows * TILE_SIZE as u32);
 
-        // Per-tile colour pyramid in linear space: levels 0..=5 (32 px .. 1 px), a tile at a time
-        // on every core.
+        // Per-tile colour pyramid in linear space: levels 1..=5 (16 px .. 1 px), a tile at a time
+        // on every core. (Level 0, the tiles' own pixels in linear colour, is not kept: a big
+        // map's was a hundred megabytes of floats, made only to be averaged. Level 1 takes them
+        // from the pixels, the same sums.)
         use rayon::prelude::*;
-        let mut levels: Vec<Vec<[f32; 3]>> = Vec::with_capacity(6);
-        let base: Vec<[f32; 3]> = map
-            .tiles
-            .par_iter()
-            .flat_map_iter(|t| {
-                t.iter().map(|&i| {
-                    let [r, g, b] = palette.rgb(i);
-                    [lut[r as usize], lut[g as usize], lut[b as usize]]
-                })
-            })
-            .collect();
-        levels.push(base);
+        let linear: [[f32; 3]; 256] = std::array::from_fn(|i| {
+            let [r, g, b] = palette.rgb(i as u8);
+            [lut[r as usize], lut[g as usize], lut[b as usize]]
+        });
+        let mut levels: Vec<Vec<[f32; 3]>> = vec![Vec::new()];
         for l in 1..=5u32 {
             let src_size = (TILE_SIZE as u32) >> (l - 1);
             let dst_size = src_size / 2;
@@ -749,9 +753,10 @@ impl TerrainGpu {
             let mut dst = vec![[0f32; 3]; map.tiles.len() * (dst_size * dst_size) as usize];
             dst.par_chunks_mut((dst_size * dst_size) as usize).enumerate().for_each(|(t, dst)| {
                 let so = t * (src_size * src_size) as usize;
+                let at = |i: usize| if l == 1 { linear[map.tiles[t][i] as usize] } else { src[so + i] };
                 for y in 0..dst_size as usize {
                     for x in 0..dst_size as usize {
-                        let s = |dx: usize, dy: usize| src[so + (y * 2 + dy) * src_size as usize + x * 2 + dx];
+                        let s = |dx: usize, dy: usize| at((y * 2 + dy) * src_size as usize + x * 2 + dx);
                         let (a, b, c, d) = (s(0, 0), s(1, 0), s(0, 1), s(1, 1));
                         dst[y * dst_size as usize + x] = std::array::from_fn(|k| (a[k] + b[k] + c[k] + d[k]) * 0.25);
                     }
@@ -826,8 +831,8 @@ impl TerrainGpu {
         for l in 0..avg_levels {
             avg_store.push((cw, ch, cur.clone()));
             let rgba: Vec<u8> = cur
-                .iter()
-                .flat_map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255])
+                .par_iter()
+                .flat_map_iter(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255])
                 .collect();
             crate::util::write_texture_level(queue, &tile_avg, l, cw, ch, &rgba, 4);
             let (nw, nh) = ((cw / 2).max(1), (ch / 2).max(1));

@@ -85,36 +85,28 @@ pub fn terrain_visibility(width: u32, height: u32, heights: &[u8]) -> Vec<u8> {
         }
         1.0 - hidden / DIRECTIONS.len() as f32
     };
+    // (Each vertex, and each of the blur's, on its own: a row at a time, on every core.)
+    use rayon::prelude::*;
     let mut raw = vec![0f32; w * h];
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 16);
-    let rows = h.div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        for (i, chunk) in raw.chunks_mut(rows * w).enumerate() {
-            let vertex = &vertex;
-            scope.spawn(move || {
-                for (j, row) in chunk.chunks_mut(w).enumerate() {
-                    let z = (i * rows + j) as i32;
-                    for (x, v) in row.iter_mut().enumerate() {
-                        *v = vertex(x as i32, z);
-                    }
-                }
-            });
+    raw.par_chunks_mut(w).enumerate().for_each(|(z, row)| {
+        for (x, v) in row.iter_mut().enumerate() {
+            *v = vertex(x as i32, z as i32);
         }
     });
     // 1-2-1 blur, separable, clamped at the edges.
     let blur = |src: &[f32], step: (usize, usize)| -> Vec<f32> {
         let mut dst = vec![0f32; w * h];
-        for z in 0..h {
-            for x in 0..w {
+        dst.par_chunks_mut(w).enumerate().for_each(|(z, row)| {
+            for (x, dst) in row.iter_mut().enumerate() {
                 let (px, pz) = (x.saturating_sub(step.0), z.saturating_sub(step.1));
                 let (nx, nz) = ((x + step.0).min(w - 1), (z + step.1).min(h - 1));
-                dst[z * w + x] = (src[pz * w + px] + 2.0 * src[z * w + x] + src[nz * w + nx]) * 0.25;
+                *dst = (src[pz * w + px] + 2.0 * src[z * w + x] + src[nz * w + nx]) * 0.25;
             }
-        }
+        });
         dst
     };
     let blurred = blur(&blur(&raw, (1, 0)), (0, 1));
-    blurred.iter().map(|&v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect()
+    blurred.par_iter().map(|&v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect()
 }
 
 // ---- Contact occlusion: soft footprints drawn into a map around the view ------------------
