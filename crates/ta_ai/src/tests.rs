@@ -899,6 +899,48 @@ fn raided_with_nothing_at_home_we_call_our_allies_to_defend() {
     assert!(!again.iter().any(|c| matches!(c, ta_ai_api::Command::Signal { .. })));
 }
 
+/// A raid on the base is met by units that can hit the raiders: none go after a raider under a
+/// pond by the base, where their guns cannot reach it (they went, and stood over it, sent again
+/// every 25 seconds), and they go after one on dry land.
+#[test]
+fn the_base_is_defended_by_units_that_can_hit_the_raiders() {
+    // The base at (300, 300), a pond 10 deep 240 px from it (the fixture's units count as 8
+    // high, so one on its floor is under the water); the tanks ford it.
+    let raid = |at: (i64, i64)| {
+        let base = fixture_edit(|data| {
+            let tank = data.unit_id("TANK").unwrap();
+            data.units[tank].max_water_depth = 20.0;
+        });
+        let mut heights = vec![60; 4096];
+        for z in 8..16 {
+            for x in 28..36 {
+                heights[z * 64 + x] = 30;
+            }
+        }
+        let map = TntMap { width: 64, height: 64, sea_level: 40, heights, features: vec![FEATURE_NONE; 4096], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+        let players: Vec<_> = [(300, 300), (900, 900)].iter().enumerate().map(|(i, &(x, z))| PlayerSetup { side: "ARM".into(), color: i as u8, start: FxVec3::from_ints(x, 60, z), metal: fx(1000), energy: fx(1000), ai: true }).collect();
+        let mut sim = Sim::new(base.types.clone(), base.data.clone(), &map, &MapInfo::default(), 0, &players, 7);
+        sim.los_enabled = false;
+        let tank = sim.types.id("TANK").unwrap();
+        sim.spawn_unit(sim.types.id("FACTORY").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+        for i in 0..6 {
+            sim.spawn_unit(tank, 0, FxVec3::from_ints(200 + 30 * i, 60, 440), 0, true).unwrap();
+        }
+        let raider = sim.spawn_unit(tank, 1, FxVec3::from_ints(at.0, 60, at.1), 0, true).unwrap();
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+        let s = ai.survey(&w(&sim));
+        ai.remember(&w(&sim), &s);
+        assert!(!ai.threats(&w(&sim), &s).is_empty(), "the raid is seen");
+        let mut out = Vec::new();
+        ai.run_army(&w(&sim), &s, &mut out);
+        let spot = FxVec3::from_ints(at.0, 0, at.1);
+        let sent = out.iter().any(|c| matches!(c, ta_ai_api::Command::Order { player: 0, order: Order::Fight(p), .. } if p.within_xz(spot, fx(64))));
+        (sim.submerged(sim.unit(raider).unwrap()), sent)
+    };
+    assert_eq!(raid((512, 192)), (true, false), "a raider under the pond: under the water, no one sent");
+    assert_eq!(raid((512, 440)), (false, true), "a raider on land: units sent");
+}
+
 /// What it has not seen it does not know: an enemy factory out of sight is no target, and no
 /// enemy base is found where none was seen.
 #[test]

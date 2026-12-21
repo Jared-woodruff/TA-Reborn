@@ -385,7 +385,8 @@ pub const RECORD_VERSION: u32 = 50;
 /// (`Command::SetFormation`, `Unit::free_moving`) goes to its place in a group at its own speed.
 /// 151: computer players count the radar towers they have ordered with those standing, and put a
 /// second one apart from the first.
-pub const SIMULATION_VERSION: u32 = 151;
+/// 152: computer players defend their bases only with units that can hit the raiders.
+pub const SIMULATION_VERSION: u32 = 152;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

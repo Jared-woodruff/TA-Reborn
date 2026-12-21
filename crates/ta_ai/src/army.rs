@@ -60,6 +60,30 @@ impl SkirmishAi {
         clusters
     }
 
+    /// What a fight at `pos` would be against: the enemy's units in sight within 700 of it (a
+    /// raid's, an ally's call's, a hurt unit's attackers'), by type and place, one of each type
+    /// on land, in the water and under it (what decides whether a weapon reaches it).
+    pub(crate) fn sighted_near(&self, sim: &Battle, s: &Survey, pos: FxVec3) -> Vec<(usize, FxVec3)> {
+        let mut kinds: Vec<(usize, bool, bool, FxVec3)> = Vec::new();
+        for e in s.enemies.iter().filter(|e| e.is_complete() && e.pos.within_xz(pos, fx(700))) {
+            let (wet, under) = (sim.in_water_at(e.type_id, e.pos), sim.submerged_at(e.type_id, e.pos));
+            if !kinds.iter().any(|&(t, w, u, _)| (t, w, u) == (e.type_id, wet, under)) {
+                kinds.push((e.type_id, wet, under, e.pos));
+            }
+        }
+        kinds.into_iter().map(|(t, _, _, p)| (t, p)).collect()
+    }
+
+    /// Whether `u` has a weapon for a unit of type `target` standing at `pos`: whether it can
+    /// fight there. Of `u` out of the water ([`Self::ground_reach`]): one fording a river on its
+    /// way cannot fire yet, but will from the far bank.
+    pub(crate) fn can_hit_at(&self, sim: &Battle, u: &Unit, target: usize, pos: FxVec3) -> bool {
+        let i = &self.info[u.type_id];
+        if self.info[target].kind == Locomotion::Air { i.air_dps > 0 } else {
+            i.ground_dps > 0 && self.ground_reach(sim, u, target, pos, false).is_some()
+        }
+    }
+
     pub(crate) fn run_army(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         let now = s.now;
         let me = self.player;
@@ -113,6 +137,23 @@ impl SkirmishAi {
             if pos.within_xz(self.base, fx(900)) {
                 // The base itself: call back attackers that are still close.
                 cands.extend(s.army.iter().filter(|u| attacking.contains(&u.id) && dist(u.pos, pos) < 1800).map(|u| (eta(u), u.id, self.info[u.type_id].cost)));
+            }
+            // Only those with a weapon for something of the enemy's there: no tanks sent at an
+            // enemy under the water, nor anti-aircraft guns at tanks. (Seeing nothing of the
+            // enemy's there, at a spot an ally asked us to defend, any go.)
+            let there = if cands.is_empty() { Vec::new() } else { self.sighted_near(sim, s, pos) };
+            if !there.is_empty() {
+                // (By type: what a unit can hit does not depend on where it stands now.)
+                let mut able: Vec<(usize, bool)> = Vec::new();
+                cands.retain(|c| {
+                    let Some(u) = sim.unit(c.1) else { return false };
+                    if let Some(&(_, can)) = able.iter().find(|a| a.0 == u.type_id) {
+                        return can;
+                    }
+                    let can = there.iter().any(|&(t, p)| self.can_hit_at(sim, u, t, p));
+                    able.push((u.type_id, can));
+                    can
+                });
             }
             cands.sort_unstable();
             // (Whether we had any at all: none that can get there is another answer.)

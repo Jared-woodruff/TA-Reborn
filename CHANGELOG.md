@@ -155,6 +155,9 @@
   wants from ten minutes went up in front of its base, beside the first: Reborn AI and TA42 AI
   now put it round the base, well apart from the first, a quarter of its radar's reach (500 for
   TA's towers).
+- Computer players defend their bases only with units that can hit the raiders. An enemy under
+  the water by a base, such as an amphibious unit in a pond, had tanks sent at it that could not
+  fire on it: they stood over it, sent again every 25 seconds. (Reborn AI and TA42 AI.)
 - The ally cards under the minimap no longer write UNDER ATTACK over a long name, such as a
   computer player's "Reborn AI (Hard)": the name is cut short to leave it room, as on the
   companion screen's cards.

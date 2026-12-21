@@ -23,7 +23,7 @@ const SHIPPED: &[u8] = include_bytes!("../../../assets/mods/ta42/ai/ta42.wasm");
 /// What the module shipped was built from: the SHA-256 of TA42 AI's sources, as
 /// [`sources_digest`] reads them. After changing them, build the module again (`ta-tools ai build
 /// sdk/ta42 --mod assets/mods/ta42`) and set this to the digest the test prints.
-const SOURCES: &str = "61830d5c96ad6b5568b9a3e0ef01b93d1059c5d48008a52c3845225f9148fa7d";
+const SOURCES: &str = "5fead46ec0da535c7d745a31b65dd7358a459249c55dce6d52fbb10ed41ccc84";
 
 /// TA42 AI's sources (`sdk/ta42`: its crates' `Cargo.toml` and Rust files), each by its path in
 /// the folder (`/` between folders) in order, its line ends LF: the SHA-256 of them all.
@@ -255,6 +255,34 @@ fn its_zone_groups_go_only_where_their_guns_reach() {
         assert!(sent >= 3, "a group sent at the extractor on the bank: {sent} units at most");
         assert_eq!(left, [true, false], "the extractor on the bank destroyed, the one under the water left");
         assert_eq!(there, 0, "the group gone from the lake once it could hit nothing there");
+    });
+}
+
+/// A raider under a pond by its base is left alone, its tanks unable to hit it there (they went
+/// and stood over it, sent again every 25 seconds); one on the bank they go after.
+#[test]
+fn its_base_is_defended_by_units_that_can_hit_the_raiders() {
+    common::with_stack(|| {
+        let hard = options(&[("difficulty", "hard")]);
+        // A pond 10 deep and 8 cells square, 400 px from its base (the made-up tanks ford it, and
+        // one on its floor is under the water), an enemy tank in it or on its bank.
+        let pond = |x: i64, z: i64| if (40..48).contains(&x) && (6..14).contains(&z) { 30 } else { 255 };
+        let raid = |at: (i64, i64)| {
+            let spot = FxVec3::from_ints(at.0 * 16, 0, at.1 * 16);
+            let mut sim = water_battle(pond, &[]);
+            let raider = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, spot, 0, true).unwrap();
+            let under = sim.submerged(sim.unit(raider).unwrap());
+            let played = play(SHIPPED, sim, &hard, &AiFiles::none(), 90);
+            // Fights ordered at it, and whether it is left.
+            let sent = played.orders.iter().flat_map(|(_, c)| c).filter(|c| matches!(c, Command::Order { order: Order::Fight(p), .. } if p.within_xz(spot, Fx::from_int(200)))).count();
+            (under, sent, played.sim.unit(raider).is_some_and(|u| !u.dead))
+        };
+        let (under, sent, left) = raid((44, 10));
+        assert!(under, "the raider in the pond is under the water");
+        assert_eq!((sent, left), (0, true), "no fight ordered at a raider under the water");
+        let (under, sent, left) = raid((44, 16));
+        assert!(!under, "the raider on the bank is not");
+        assert!(sent > 0 && !left, "a fight ordered at the raider on the bank ({sent}), and it destroyed");
     });
 }
 

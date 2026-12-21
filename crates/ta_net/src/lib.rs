@@ -172,7 +172,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 162: simulation 150, formations' time set once; factories' open yards no way through under
 /// modern movement; `Command::SetFormation`.
 /// 163: simulation 151, computer players' radar towers apart.
-pub const PROTOCOL: u32 = 163;
+/// 164: simulation 152, computer players' base defence only with units that can hit the raiders.
+pub const PROTOCOL: u32 = 164;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
