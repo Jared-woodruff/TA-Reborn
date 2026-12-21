@@ -8,9 +8,10 @@
   skirmish or a multiplayer battle beside Reborn AI. It is Reborn AI taken further, by the design
   of nl-saw's TA42 AI (pull request 248): it charts the map in zones and keeps a ledger of the
   threats in each, builds what the fighting calls for, sends its forces at the enemy's richest
-  ground and calls them home when the base is threatened, and pulls damaged units back to be
-  repaired. It has Reborn AI's difficulties, eight styles (General, Rush, Turtle, Tech, Air, Land,
-  Naval, Random), and can keep to the unit limits of the map's AI profile, as TA's own computer
+  ground (with units that can hit what is there: no tanks at an extractor under a lake) and calls
+  them home when the base is threatened, and pulls damaged units back to be repaired. It has
+  Reborn AI's difficulties, eight styles (General, Rush, Turtle, Tech, Air, Land, Naval, Random),
+  and can keep to the unit limits of the map's AI profile, as TA's own computer
   player did (off by default: it plays stronger without them). It tells its allies what it is
   doing in the chat, in every language the game speaks. It keeps its turns within their limits on
   the largest maps: in an eight-player battle on Supreme Commander's The Great Void, imported, its

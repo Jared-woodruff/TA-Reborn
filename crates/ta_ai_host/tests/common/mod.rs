@@ -122,6 +122,12 @@ pub fn synthetic(players: u8, seed: u64) -> Sim {
 
 /// The same, the map's OTA saying `info`.
 pub fn synthetic_on(players: u8, seed: u64, info: &MapInfo) -> Sim {
+    synthetic_with(players, seed, info, |_| {})
+}
+
+/// The same, `shape` changing the map before the battle is made on it (its heights, its sea, its
+/// features).
+pub fn synthetic_with(players: u8, seed: u64, info: &MapInfo, shape: impl FnOnce(&mut TntMap)) -> Sim {
     let (data, types) = data().clone();
     let n = (CELLS * CELLS) as usize;
     let mut heights = vec![0u8; n];
@@ -164,7 +170,8 @@ pub fn synthetic_on(players: u8, seed: u64, info: &MapInfo) -> Sim {
         put(x, z, if k % 3 == 0 { 1 } else { 2 });
         put(x + 1, z, 2);
     }
-    let map = TntMap { width: CELLS, height: CELLS, sea_level: 0, heights, features, tiles: vec![], tile_map: vec![], feature_names: names, minimap: Default::default(), flags: Vec::new() };
+    let mut map = TntMap { width: CELLS, height: CELLS, sea_level: 0, heights, features, tiles: vec![], tile_map: vec![], feature_names: names, minimap: Default::default(), flags: Vec::new() };
+    shape(&mut map);
     let setups: Vec<PlayerSetup> = starts
         .iter()
         .take(players as usize)

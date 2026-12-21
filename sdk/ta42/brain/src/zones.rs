@@ -35,6 +35,9 @@ pub(crate) struct Zone {
     /// Visible-enemy threat only (remembered buildings are not mobile opposition): a wave
     /// should not freeze forever against a remembered enemy base it has not seen move.
     pub enemy_visible: [i64; threat::CLASSES],
+    /// What we know of the enemy's here this think, by type and place: the units in sight and
+    /// the buildings remembered (`ta42ai_unit_can_hit_zone`: what a group sent here could hurt).
+    pub known: Vec<(usize, FxVec3)>,
     pub enemy_unit_range: i64,
     pub own: [i64; threat::CLASSES],
     pub enemy_range: i64,
@@ -179,6 +182,7 @@ impl Zones {
                         enemy_value: 0,
                         enemy: [0; threat::CLASSES],
                         enemy_visible: [0; threat::CLASSES],
+                        known: Vec::new(),
                         enemy_unit_range: 0,
                         own: [0; threat::CLASSES],
                         enemy_range: 0,
@@ -349,6 +353,7 @@ impl SkirmishAi {
         for z in &mut self.zones.zones {
             z.enemy = [0; threat::CLASSES];
             z.enemy_visible = [0; threat::CLASSES];
+            z.known.clear();
             z.enemy_unit_range = 0;
             z.own = [0; threat::CLASSES];
             z.own_value = 0;
@@ -396,6 +401,7 @@ impl SkirmishAi {
             let z = &mut self.zones.zones[zi];
             add(&mut z.enemy, vals);
             add(&mut z.enemy_visible, vals);
+            z.known.push((e.type_id, e.pos));
             z.enemy_unit_range = z.enemy_unit_range.max(range);
             z.enemy_value = z.enemy_value.saturating_add(i.cost);
             z.enemy_range = z.enemy_range.max(range);
@@ -411,6 +417,7 @@ impl SkirmishAi {
             let profile = self.threat_profiles.get(t).cloned().unwrap_or_default();
             let z = &mut self.zones.zones[zi];
             add(&mut z.enemy, profile.values);
+            z.known.push((t, pos));
             z.enemy_value = z.enemy_value.saturating_add(i.cost);
             z.enemy_range = z.enemy_range.max(i.range.max(i.air_range));
         }
