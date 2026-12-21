@@ -62,6 +62,13 @@ pub fn footprint_origin(anchor: (i32, i32), fp: (u32, u32)) -> (i32, i32) {
     (anchor.0 - fp.0 as i32 / 2, anchor.1 - fp.1 as i32 / 2)
 }
 
+/// The middle of a footprint anchored at `anchor`, across the map: `World::anchor_to_pos` without
+/// the height, which is the ground's to say.
+pub fn anchor_xz(anchor: (i32, i32), fp: (u32, u32)) -> (Fx, Fx) {
+    let (x0, z0) = footprint_origin(anchor, fp);
+    (Fx::from_int(x0 as i64 * CELL) + Fx::from_int(fp.0 as i64 * CELL) / 2, Fx::from_int(z0 as i64 * CELL) + Fx::from_int(fp.1 as i64 * CELL) / 2)
+}
+
 /// Anchor cell for a unit centred at `pos` with footprint `fp` (inverse of `World::anchor_to_pos`).
 pub fn pos_to_anchor(pos: FxVec3, fp: (u32, u32)) -> (i32, i32) {
     let x0 = ((pos.x - Fx::from_int(fp.0 as i64 * CELL) / 2).round_int()).div_euclid(CELL) as i32;
@@ -109,9 +116,24 @@ impl<'a> World<'a> {
         pos_to_anchor(pos, fp)
     }
 
+    /// [`World::anchor_to_pos`] across the map alone (x and z), worked out without asking: for a
+    /// check of many places that needs no height, the height asked of those it keeps.
+    #[inline]
+    pub fn anchor_xz(anchor: (i32, i32), fp: (u32, u32)) -> (Fx, Fx) {
+        anchor_xz(anchor, fp)
+    }
+
     /// The region of `spec`'s movement type an anchor cell is in (0: none, it cannot stand there).
     pub fn component(&self, spec: &MoveSpec, anchor: (i32, i32)) -> Region {
         self.queries.component(spec, anchor)
+    }
+
+    /// The region of every anchor cell of row `z`, west to east, into `row` (cleared first): what
+    /// [`World::component`] gives each, for a sweep of the whole map. A module's sweep cell by cell
+    /// is a call each, a million on the largest maps (most of a think's allowance); a row is read
+    /// whole from those the module keeps.
+    pub fn component_row(&self, spec: &MoveSpec, z: i32, row: &mut Vec<Region>) {
+        self.queries.component_row(spec, z, self.width, row)
     }
 
     /// Can a unit of this spec stand with its footprint anchored at `anchor`? `ignore` excludes

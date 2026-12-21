@@ -480,8 +480,7 @@ impl GameAudio {
                 continue;
             }
             slides.insert(p.id, sim.tick);
-            let wet = surface <= sim.world.sea_level && !w.def.sound_water.is_empty();
-            self.engine.play_at(if wet { &w.def.sound_water } else { &w.def.sound_hit }, p.pos.to_f32(), 0.8);
+            self.play_hit(&w.def, sim.world.height_at(p.pos.x, p.pos.z) < sim.world.sea_level, p.pos.to_f32(), 0.8);
         }
         self.units.slides = slides;
     }

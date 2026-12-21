@@ -972,7 +972,7 @@ recall = "Base under threat: {count} units called home to defend it."
 | `module` | Its module in the mod: `ai/<name>.wasm` (a folder installs keep), at most 64 MiB. |
 | `[[computer_player.option]]` | What a player chooses for it, at most 8, each given to the module as it starts by its id and the id of the choice made: `id`, `name`, `description`, `choices` (at most 32: a string each, its id and name alike, or `{ id = "..", name = ".." }`) and `default` (a choice's id; the first choice when it is none of them). |
 | `follows_signals` | `true` when it acts on its allies' signals (Alt+drag on the map: attack, defend, metal, energy) as TA Reborn's own computer players do: the game greets its allies for it at the start, and tells them how to signal it, as it does for its own. Left out, it says nothing for it. |
-| `[computer_player.lines]` | What it says in the battle's chat, each line's words in English by the key its module says it by (letters, digits, `-` and `_`, at most 64): `{name}` is a blank the module fills ([its voice](#computer-players-of-a-mods-own), below). |
+| `[computer_player.lines]` | What it says in the battle's chat, each line's words in English by the key its module says it by (letters, digits, `-` and `_`, at most 64; none of the computer player's own keys, `id`, `name`, `description`, `module`, `follows_signals`, `option`, `lines`: one of those under this line is taken for the computer player's, written below the wrong line, and left out, the mod's check noting it): `{name}` is a blank the module fills ([its voice](#computer-players-of-a-mods-own), below). |
 
 Their names, descriptions, options, choices and lines translate through the mod's `lang/` as its
 data does ([translations](#translations)), a line's translation keeping its blanks as written, and
@@ -1082,9 +1082,12 @@ search finds a mod by its computer players' names.
   and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
   left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs
   past an allowance, panics or gives an order not its own is stopped at the same think on every
-  computer: TA Reborn's own computer player (normal) plays on in its place, the memory the module
-  held is given back, and the players are told. One whose module does not start, or is larger than
-  64 MiB, is replaced so from the start.
+  computer: TA Reborn's own computer player plays on in its place, the memory the module held is
+  given back, and the players are told. One whose module does not start, or is larger than 64 MiB,
+  is replaced so from the start, and so is one whose mod is not in play (turned off since the
+  skirmish was set up, or a saved game opened without it). TA Reborn's own plays at the seat's
+  difficulty where the computer player has an option `difficulty` chosen `easy`, `normal` or `hard`
+  (as TA42 AI's and the starter kit's are), at normal otherwise: name yours so to have it kept.
 - **Its speed.** The game compiles a module once and keeps it compiled, in its settings folder's
   `cache/computer-players` (the 16 last used), for later battles and runs. Each question a computer
   player asks the game is a call out of its sandbox, far slower than reading its own memory: ask
@@ -1092,6 +1095,26 @@ search finds a mod by its computer players' names.
   (`Queries::occupant`) for the rest of the think once asked, and the ground's regions
   (`World::component`) for the battle, a row of the map at a time as first asked: they never
   change once the battle has loaded, so mapping the whole ground costs a call a row.
+  `World::component_row` hands a whole row over at once: a sweep of the map's every cell (a
+  distance field, zones) read so takes a fraction of what a call to `World::component` a cell
+  takes, on the largest maps most of a think's allowance less. A search that asks whether places
+  are in a unit's reach (`World::region_within`) may likewise work out a whole area from the rows
+  once, as TA42 AI's site searches do (`sdk/ta42/brain/src/map.rs`, `Near`). Fuel counts every
+  instruction alike, whatever it works on: a sweep of the largest maps' million cells a byte at a
+  time, some seventy instructions a cell, takes a sixth of a think; WebAssembly's SIMD
+  (`core::arch::wasm32`: its whole-number operations come out alike on every computer, and relaxed
+  SIMD is off) works on sixteen cells at once, as TA42 AI's distance fields and the starter kit's
+  do (`Lanes`, in the same file and in the starter's `map.rs`), in a fortieth. The kit's projects
+  build with SIMD on (`target-feature=+simd128` in `.cargo/config.toml`), so the compiler uses it
+  where it can of its own accord too: TA42 AI thinks on some 6% less fuel for it, deciding the
+  same (a project made with an earlier kit can add it to its own `.cargo/config.toml`). A search
+  over many places, each asked several things, costs what it asks of the places it turns down:
+  ask the cheapest first. Whatever the order, the first place every check holds for is the same,
+  but on the largest maps it decides whether a search costs a fraction of a think or a quarter of
+  it. TA42 AI's searches for a building's place (`find_site_where`) ask the builder's reach first,
+  from a map of it worked out once, then whether the game lets the building go there, then what
+  the module keeps itself (planned for something else, under fire, failed there lately), and the
+  ground round the place, its lanes and a factory's way out, last.
   `ta-tools soak --ai` says how long each think took, and with `--details` which questions took it.
 - **Versions.** The kit and the game speak a contract (`sdk/wit`), its version in the kit's
   `wit` folder (`ta-reborn:computer-player@1.2.0`). A later version adds to an earlier one and

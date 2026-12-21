@@ -1,7 +1,10 @@
 # Computer players are WebAssembly modules: built for wasm32-unknown-unknown by default here,
-# with room on their own stack (8 MiB in the module's memory) for deep searches.
+# with room on their own stack (8 MiB in the module's memory) for deep searches, and with
+# WebAssembly's SIMD instructions for the compiler to use where it can (TA42 AI thinks on a
+# twentieth less fuel with them, and decides the same: the game turns down the relaxed ones, whose
+# answers differ from one processor to another, and keeps every float's NaN the same).
 [build]
 target = "wasm32-unknown-unknown"
 
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "link-arg=-zstack-size=8388608"]
+rustflags = ["-C", "link-arg=-zstack-size=8388608", "-C", "target-feature=+simd128"]

@@ -39,6 +39,20 @@ fn geothermal_plants_are_solid_and_reserve_their_site() {
     assert!(!sim.can_place(sim.types.id("WALL").unwrap(), u.pos), "a geothermal plant cannot be built through");
 }
 
+/// A building that stands in shallows (TA's sonar station, `MaxWaterDepth` above its depth) is
+/// built in a sea of water, not in a lava world's: nothing is built in lava.
+#[test]
+fn nothing_is_built_in_a_lava_worlds_sea() {
+    let mut sim = sim_of(data_of(&[unit("PIER", "FootprintX=2; FootprintZ=2; MaxWaterDepth=30;")]), 1);
+    // (The ground at 60, the sea 10 deep over it.)
+    sim.world.sea_level = Fx::from_int(70);
+    let pier = sim.types.id("PIER").unwrap();
+    let at = FxVec3::from_ints(300, 60, 300);
+    assert!(sim.can_place(pier, at), "in water");
+    sim.world.lava = true;
+    assert_eq!(sim.placement_error(pier, at), Some(crate::world::PlacementError::TooDeep), "in lava");
+}
+
 /// A building being placed shows which cells of its footprint it may have, row by row from the
 /// north-west: those another building stands on it may not, the rest it may; where the site will not
 /// do as a whole (a geothermal plant off a vent), none; on open ground, all.

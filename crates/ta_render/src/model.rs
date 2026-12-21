@@ -119,6 +119,9 @@ pub const FLAG_HIT_SHIFT: u32 = 8;
 /// Bits 16-23 of the flags: how fast its treads run (world units a second, 0..255): marks on
 /// Reborn's tracks running past faster than the eye can follow blur away.
 pub const FLAG_RUN_SHIFT: u32 = 16;
+/// With [`FLAG_BUILDING`], the same bits 16-23 (a frame stands: no treads run): how brightly a
+/// frame just laid flares (0..255), its lattice and outline lit up.
+pub const FLAG_FLARE_SHIFT: u32 = 16;
 /// Bits 24-31 of the flags: how far its lights are out (0 lit, 255 dark): its lamps and glows
 /// shine by themselves only while it works (switched on, powered, not stunned).
 pub const FLAG_LIGHTS_OUT_SHIFT: u32 = 24;

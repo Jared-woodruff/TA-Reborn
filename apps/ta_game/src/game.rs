@@ -499,6 +499,12 @@ pub struct Game {
     last_click: Option<(UnitId, std::time::Instant)>,
     /// Camera move the app should make (double-tapped group, last alert).
     pub focus_request: Option<Vec3>,
+    /// Where the player looks on the minimap (map x, z), for the app's camera to go to as it
+    /// holds the view to the map (`App::clamp_camera`): moved there from the interface, after the
+    /// view was held to the map and before the picture was drawn, the picture went past the
+    /// map's edge while what floats over the units (health bars, duty cards) kept to the camera
+    /// held to it, until the button was let go.
+    pub look_request: Option<Vec2>,
     /// Perspective asked for from the interface: into this unit.
     pub perspective_request: Option<UnitId>,
     /// Where our units came under attack, allies' signals and the like, and when (seconds of
@@ -1085,6 +1091,7 @@ impl Game {
             last_group_tap: None,
             last_click: None,
             focus_request: None,
+            look_request: None,
             perspective_request: None,
             alerts: Vec::new(),
             alert_press: None,

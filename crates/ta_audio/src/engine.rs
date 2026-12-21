@@ -126,6 +126,9 @@ pub struct PlayParams {
     /// heard at once (0: no cap).
     pub group: u32,
     pub cap: u16,
+    /// Heard through what muffles it (a shot's blast under the water): its highs cut off above
+    /// this many hertz. 0: as recorded.
+    pub muffle: f32,
 }
 
 impl Default for PlayParams {
@@ -142,6 +145,7 @@ impl Default for PlayParams {
             radius: 1.0,
             group: 0,
             cap: 0,
+            muffle: 0.0,
         }
     }
 }
@@ -199,6 +203,11 @@ impl PlayParams {
 
     pub fn radius(self, radius: f32) -> PlayParams {
         PlayParams { radius, ..self }
+    }
+
+    /// Muffled: heard as through water, its highs cut off above `hertz` ([`PlayParams::muffle`]).
+    pub fn muffled(self, hertz: f32) -> PlayParams {
+        PlayParams { muffle: hertz, ..self }
     }
 }
 

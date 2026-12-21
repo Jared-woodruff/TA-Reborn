@@ -110,6 +110,10 @@ pub struct World {
     pub height: u32,
     heights: Arc<Vec<u8>>,
     pub sea_level: Fx,
+    /// A lava world (its OTA's `lavaworld`): its sea is lava, which nothing crosses or stands
+    /// in, however shallow, as in TA: no unit walks, hovers or sails on it, and nothing is built
+    /// in it. Set before the movement types are prepared (`World::prepare_all`).
+    pub lava: bool,
     void: Arc<Vec<bool>>,
     /// Per-cell slope: max minus min of the cell's four corner heights.
     slope: Arc<Vec<u8>>,
@@ -164,6 +168,7 @@ impl World {
             height: h,
             heights: Arc::new(heights),
             sea_level: Fx::from_int(map.sea_level as i64),
+            lava: false,
             void: Arc::new(void),
             slope: Arc::new(slope),
             metal: vec![0; cells],
@@ -341,7 +346,7 @@ impl World {
             return false;
         }
         let depth = self.cell_depth(cx, cz);
-        if depth < spec.min_depth || depth > spec.max_depth {
+        if depth < spec.min_depth || depth > spec.max_depth || self.lava && depth > 0 {
             return false;
         }
         // Hovercraft ignore slope on water; everything else is limited on land and seabed.
@@ -915,7 +920,7 @@ impl World {
             Occupant::Feature(_) => return Some(PlacementError::Feature),
         }
         let depth = self.cell_depth(x, z);
-        if depth > max_depth {
+        if depth > max_depth || self.lava && depth > 0 {
             return Some(PlacementError::TooDeep);
         }
         if depth < d.min_water_depth as i32 {
@@ -980,11 +985,9 @@ impl World {
 
     /// World position of a footprint anchored at `anchor` (centre of the footprint).
     pub fn anchor_to_pos(&self, anchor: (i32, i32), fp: (u32, u32)) -> FxVec3 {
-        let (x0, z0) = Self::footprint_origin(anchor, fp);
-        let x = Fx::from_int(x0 as i64 * CELL) + Fx::from_int(fp.0 as i64 * CELL) / 2;
-        let z = Fx::from_int(z0 as i64 * CELL) + Fx::from_int(fp.1 as i64 * CELL) / 2;
+        let (x, z) = ta_ai_api::world::anchor_xz(anchor, fp);
         // Where a building of that footprint stands (see `footprint_top`).
-        FxVec3::new(x, self.footprint_top((x0, z0), fp), z)
+        FxVec3::new(x, self.footprint_top(Self::footprint_origin(anchor, fp), fp), z)
     }
 
     /// Anchor cell for a unit centred at `pos` with footprint `fp` (inverse of anchor_to_pos).
@@ -1160,6 +1163,31 @@ pub(crate) mod tests {
         // (Building goes by the same slope: `placement_error` refuses dry cells steeper than
         // the builder's limit, and no limit of TA's is past 254.)
         assert!(world.slope(12, 0) as i32 > 254 && world.slope(10, 0) == 0);
+    }
+
+    /// A lava world's sea, a shallow strip across dry ground (4 px deep, the shallowest a kbot
+    /// wades): no kbot, hovercraft or ship crosses it, and nothing is built in it. The same strip
+    /// of water on another world is crossed as before. (Building in it: `building_tests`.)
+    #[test]
+    fn nothing_crosses_or_is_built_in_a_lava_worlds_sea() {
+        let (w, h) = (24u32, 12u32);
+        let heights = (0..h).flat_map(|_| (0..w).map(|x| if (11..=13).contains(&x) { 36 } else { 60 })).collect();
+        let map = TntMap { width: w, height: h, sea_level: 40, tiles: Vec::new(), tile_map: Vec::new(), heights,
+            features: vec![ta_formats::tnt::FEATURE_NONE; (w * h) as usize], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let kbot = MoveSpec { footprint: (2, 2), max_slope: 255, max_depth: 12, min_depth: -10_000, hover: false };
+        let hover = MoveSpec { footprint: (2, 2), max_slope: 255, max_depth: 10_000, min_depth: -10_000, hover: true };
+        let ship = MoveSpec { footprint: (2, 2), max_slope: 255, max_depth: 10_000, min_depth: 1, hover: false };
+        for lava in [false, true] {
+            let mut world = World::new(&map);
+            world.lava = lava;
+            world.prepare_all(&[kbot, hover, ship]);
+            assert!(world.cell_depth(12, 5) > 0 && world.cell_depth(12, 5) <= 12);
+            for spec in [kbot, hover] {
+                let crossed = world.component(&spec, (4, 5)) == world.component(&spec, (20, 5));
+                assert_eq!(crossed, !lava, "{spec:?} on lava {lava}");
+            }
+            assert_eq!(world.passable(&ship, (12, 5), None), !lava, "a ship in it, on lava {lava}");
+        }
     }
 
     #[test]

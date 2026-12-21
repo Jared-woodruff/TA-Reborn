@@ -73,6 +73,8 @@ pub struct PlayStart {
     pub fade_in: f32,
     /// Where it is in the world, when it is placed.
     pub position: Option<[f32; 3]>,
+    /// Heard muffled, its highs cut off above this many hertz (0: as recorded).
+    pub muffle: f32,
 }
 
 /// One change to what the mixer plays.
