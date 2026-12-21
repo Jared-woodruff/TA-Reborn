@@ -194,7 +194,8 @@ impl Sim {
                 let cached = self.current_flow((spec, goal)).filter(|f| f.covers(at));
                 Some(cached.unwrap_or_else(|| {
                     let (from, to) = crate::sim::flow_window(&self.world, goal, (at.0, at.1, at.0, at.1), None);
-                    let f = Arc::new(FlowField::build_within(&self.world, &spec, goal, self.tick, from, to));
+                    let footing = self.footing(spec);
+                    let f = Arc::new(FlowField::build_on(&self.world, &spec, Some(&footing), goal, self.tick, from, to));
                     self.keep_flow((spec, goal), f.clone());
                     f
                 }))

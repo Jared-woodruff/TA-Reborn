@@ -16,7 +16,7 @@ use crate::path::{FlowField, PathQuery, Pathfinder};
 use crate::rng::Rng;
 use crate::unit::{BuildJob, Drift, Economy, MAX_PLAYERS, Order, Player, PlayerSetup, RollOff, Unit, UnitId, Way, piece_world_heading, piece_world_position, player_bit};
 use crate::vision::{self, Seen, Sensor, Vision};
-use crate::world::{CELL, MoveSpec, MoveSpecExt, Occupant, Region, World};
+use crate::world::{CELL, Footing, MoveSpec, MoveSpecExt, Occupant, Region, World};
 pub use ta_ai_api::Feature;
 
 pub mod adjacency;
@@ -63,6 +63,8 @@ const FLOW_TICKS: u64 = 30 * 30;
 const FLOW_REPAIR_TICKS: u64 = 8;
 /// Flow fields kept at once (each costs 5 bytes per cell of its window, the map at most).
 const FLOW_CACHE_MAX: usize = 32;
+/// Movement classes whose footing is kept (`Sim::footing`; a megabyte each on the largest maps).
+const FOOTINGS_MAX: usize = 12;
 /// Cells of room a shared route's field gets around its goal and the units asking for it.
 const FLOW_MARGIN: i32 = 32;
 /// How far apart (cells) the places units are sent to may be for them to share a distance
@@ -607,6 +609,9 @@ pub struct Sim {
     /// Distance fields shared by large groups heading to one place, and this tick's
     /// demand per destination.
     pub(crate) flow_cache: rustc_hash::FxHashMap<(MoveSpec, GridCell), Arc<FlowField>>,
+    /// Where each movement class that built a distance field may stand over the whole map, and
+    /// the tick it was last wanted: kept up to date for the next build (`Sim::footing`).
+    footings: rustc_hash::FxHashMap<MoveSpec, (u64, Arc<Footing>)>,
     /// This tick's requests for each shared route: how many, and the cells they start from.
     flow_demand: rustc_hash::FxHashMap<(MoveSpec, GridCell), (u32, CellBounds)>,
     /// Ground units' ways put off while the units have their orders (`defer_ways`), planned
@@ -823,6 +828,7 @@ impl Sim {
             intercepted: Default::default(),
             host_requests: Vec::new(),
             flow_cache: Default::default(),
+            footings: Default::default(),
             flow_demand: Default::default(),
             way_requests: Vec::new(),
             defer_ways: false,
@@ -3624,7 +3630,8 @@ impl Sim {
                 cached if demand >= FLOW_MIN_GROUP => {
                     let tp = std::time::Instant::now();
                     let (from, to) = flow_window(&self.world, goal, starts, cached.map(|f| f.window()));
-                    let f = Arc::new(FlowField::build_within(&self.world, &spec, goal, tick, from, to));
+                    let footing = self.footing(spec);
+                    let f = Arc::new(FlowField::build_on(&self.world, &spec, Some(&footing), goal, tick, from, to));
                     self.stats.flow_builds += 1;
                     let us = tp.elapsed().as_micros() as u64;
                     self.stats.path_us += us;
@@ -3684,10 +3691,11 @@ impl Sim {
                 let tp = std::time::Instant::now();
                 let starts = self.flow_demand.get(&(spec, goal)).map_or((start.0, start.1, start.0, start.1), |d| d.1);
                 let (from, to) = detour_window(&self.world, goal, starts);
-                let mut field = FlowField::build_within(&self.world, &spec, goal, self.tick, from, to);
+                let footing = self.footing(spec);
+                let mut field = FlowField::build_on(&self.world, &spec, Some(&footing), goal, self.tick, from, to);
                 let mut route = field.route(start);
                 if route.is_none() {
-                    field = FlowField::build(&self.world, &spec, goal, self.tick);
+                    field = FlowField::build_on(&self.world, &spec, Some(&footing), goal, self.tick, (0, 0), (self.world.width as i32, self.world.height as i32));
                     route = field.route(start);
                 }
                 self.path_budget = 0;
@@ -3832,9 +3840,10 @@ impl Sim {
         }
         if !builds.is_empty() {
             let started = std::time::Instant::now();
+            let footings = self.footings_for(&builds.iter().map(|&(g, _, _)| groups[g].spec).collect::<Vec<_>>());
             let world = &self.world;
-            let build = |&(g, goal, (from, to)): &(usize, GridCell, (GridCell, GridCell))| FlowField::build_within(world, &groups[g].spec, goal, tick, from, to);
-            let made: Vec<FlowField> = if self.parallel && builds.len() > 1 { builds.par_iter().map(build).collect() } else { builds.iter().map(build).collect() };
+            let build = |(&(g, goal, (from, to)), footing): (&(usize, GridCell, (GridCell, GridCell)), &Arc<Footing>)| FlowField::build_on(world, &groups[g].spec, Some(footing), goal, tick, from, to);
+            let made: Vec<FlowField> = if self.parallel && builds.len() > 1 { builds.par_iter().zip(&footings).map(build).collect() } else { builds.iter().zip(&footings).map(build).collect() };
             for (&(g, goal, _), field) in builds.iter().zip(made) {
                 let field = Arc::new(field);
                 self.keep_flow((groups[g].spec, goal), field.clone());
@@ -3889,9 +3898,10 @@ impl Sim {
             .collect();
         if !wider.is_empty() {
             let started = std::time::Instant::now();
+            let footings = self.footings_for(&wider.iter().map(|&(g, _)| groups[g].spec).collect::<Vec<_>>());
             let world = &self.world;
-            let build = |&(g, (from, to)): &(usize, (GridCell, GridCell))| fields[g].as_ref().map(|f| FlowField::build_within(world, &f.spec, f.goal, tick, (from.0.min(f.window().0.0), from.1.min(f.window().0.1)), (to.0.max(f.window().1.0), to.1.max(f.window().1.1)))).unwrap();
-            let made: Vec<FlowField> = if self.parallel && wider.len() > 1 { wider.par_iter().map(build).collect() } else { wider.iter().map(build).collect() };
+            let build = |(&(g, (from, to)), footing): (&(usize, (GridCell, GridCell)), &Arc<Footing>)| fields[g].as_ref().map(|f| FlowField::build_on(world, &f.spec, Some(footing), f.goal, tick, (from.0.min(f.window().0.0), from.1.min(f.window().0.1)), (to.0.max(f.window().1.0), to.1.max(f.window().1.1)))).unwrap();
+            let made: Vec<FlowField> = if self.parallel && wider.len() > 1 { wider.par_iter().zip(&footings).map(build).collect() } else { wider.iter().zip(&footings).map(build).collect() };
             for (&(g, _), field) in wider.iter().zip(made) {
                 let field = Arc::new(field);
                 self.keep_flow((field.spec, field.goal), field.clone());
@@ -4043,6 +4053,47 @@ impl Sim {
             }
         }
         self.flow_cache.get(&key).cloned()
+    }
+
+    /// Where `spec`'s units may stand over the whole map, up to date with the world: what a
+    /// distance field's build starts from (`FlowField::build_on`), kept for the next one.
+    pub(crate) fn footing(&mut self, spec: MoveSpec) -> Arc<Footing> {
+        self.footings_for(&[spec]).pop().unwrap()
+    }
+
+    /// [`Sim::footing`] for each of `specs`, brought up to date (or worked out, a movement
+    /// class's first) side by side.
+    fn footings_for(&mut self, specs: &[MoveSpec]) -> Vec<Arc<Footing>> {
+        use rayon::prelude::*;
+        let tick = self.tick;
+        let mut distinct: Vec<(MoveSpec, Option<Arc<Footing>>)> = Vec::new();
+        for spec in specs {
+            if !distinct.iter().any(|(s, _)| s == spec) {
+                distinct.push((*spec, self.footings.remove(spec).map(|kept| kept.1)));
+            }
+        }
+        let world = &self.world;
+        let parallel = self.parallel;
+        let update = |(spec, footing): &mut (MoveSpec, Option<Arc<Footing>>)| match footing {
+            Some(footing) => Arc::make_mut(footing).update(world, spec, parallel),
+            None => *footing = Some(Arc::new(Footing::new(world, spec, parallel))),
+        };
+        if parallel && distinct.len() > 1 {
+            distinct.par_iter_mut().for_each(update);
+        } else {
+            distinct.iter_mut().for_each(update);
+        }
+        // (The ones wanted longest ago go first; ties by the movement class.)
+        while self.footings.len() + distinct.len() > FOOTINGS_MAX
+            && let Some(oldest) = self.footings.iter().min_by_key(|(k, f)| (f.0, k.footprint, k.max_slope, k.max_depth, k.min_depth, k.hover)).map(|(k, _)| *k)
+        {
+            self.footings.remove(&oldest);
+        }
+        let out = specs.iter().map(|spec| distinct.iter().find(|(s, _)| s == spec).and_then(|(_, f)| f.clone()).unwrap()).collect();
+        for (spec, footing) in distinct {
+            self.footings.insert(spec, (tick, footing.unwrap()));
+        }
+        out
     }
 
     /// Keeps a distance field for others heading to the same goal (the oldest goes when the

@@ -12,7 +12,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use crate::world::{MoveSpec, World};
+use crate::world::{Footing, MoveSpec, World};
 
 const STRAIGHT: u32 = 10;
 const DIAGONAL: u32 = 14;
@@ -482,6 +482,13 @@ impl FlowField {
     /// distances are exact for routes that stay inside it, and cells outside are unreachable.
     /// Big groups rarely need the whole map, and building costs in proportion to the area.
     pub fn build_within(world: &World, spec: &MoveSpec, goal: (i32, i32), tick: u64, from: (i32, i32), to: (i32, i32)) -> FlowField {
+        Self::build_on(world, spec, None, goal, tick, from, to)
+    }
+
+    /// [`FlowField::build_within`], reading where the movement class may stand from `footing`
+    /// (up to date with `world`: `Sim::footing`) when given, instead of working it out for the
+    /// window. The field is the same.
+    pub fn build_on(world: &World, spec: &MoveSpec, footing: Option<&Footing>, goal: (i32, i32), tick: u64, from: (i32, i32), to: (i32, i32)) -> FlowField {
         let (mw, mh) = (world.width as i32, world.height as i32);
         let (x0, z0) = (from.0.clamp(0, mw), from.1.clamp(0, mh));
         let (x1, z1) = (to.0.clamp(x0, mw), to.1.clamp(z0, mh));
@@ -491,11 +498,23 @@ impl FlowField {
         let n = pw * (h + 2) as usize;
         let mut open = vec![false; n];
         // (Row by row into the padded grid.)
-        let window = world.passable_window(spec, (x0, z0), (x1, z1));
         if w > 0 {
-            for (j, row) in window.chunks_exact(w as usize).enumerate() {
-                let at = (j + 1) * pw + 1;
-                open[at..at + w as usize].copy_from_slice(row);
+            let wu = w as usize;
+            match footing {
+                Some(footing) => {
+                    debug_assert!(footing.version == world.occupancy_version && footing.open.len() == (world.width * world.height) as usize);
+                    for j in 0..h as usize {
+                        let from = (z0 as usize + j) * world.width as usize + x0 as usize;
+                        let at = (j + 1) * pw + 1;
+                        open[at..at + wu].copy_from_slice(&footing.open[from..from + wu]);
+                    }
+                }
+                None => {
+                    for (j, row) in world.passable_window(spec, (x0, z0), (x1, z1)).chunks_exact(wu).enumerate() {
+                        let at = (j + 1) * pw + 1;
+                        open[at..at + wu].copy_from_slice(row);
+                    }
+                }
             }
         }
         let mut dist = vec![u32::MAX; n];

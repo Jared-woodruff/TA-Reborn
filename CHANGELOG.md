@@ -157,6 +157,12 @@
   group shares is worked out about a fifth faster (18 ms instead of 24 ms over a whole 1024 by 1024
   map). It comes out the same, so battles play exactly as before. In a stress battle of 1,500 units
   a side, the slowest ticks, those that work such maps out, fell from 23 ms to 19 ms.
+- Such orders hold the battle up less again: where each kind of unit can stand, over the whole map,
+  is kept from one map of distances to the next, and brought up to date from the buildings, trees
+  and wrecks that came or went since, instead of being looked over afresh for each. Battles play
+  exactly as before. In the same stress battle the slowest ticks fell again, from 21 ms to 16 ms;
+  with 10,000 units a side, from 51 ms to 45 ms; and as 5,000 units set off across the whole of
+  Highland Rift, from 67 ms to 57 ms.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),
