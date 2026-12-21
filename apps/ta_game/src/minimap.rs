@@ -1077,8 +1077,8 @@ impl Minimap {
             let w = to_world(p);
             let fight = self.fights.1.iter().filter(|f| f.firing >= 2).take(6).find(|f| to_screen(f.at.x, f.at.z).distance(p) <= (f.spread * 0.5 * unit).clamp(9.0, 70.0));
             let w = fight.map_or(w, |f| Vec2::new(f.at.x, f.at.z));
-            camera.focus.x = w.x.clamp(0.0, map_px.x);
-            camera.focus.z = w.y.clamp(0.0, map_px.y);
+            // (Gone to as the camera is next held to the map: `Game::look_request`.)
+            game.look_request = Some(w.clamp(Vec2::ZERO, map_px));
             game.place_view();
             // (Looking elsewhere lets go of a unit followed and of the action camera.)
             game.follow = None;

@@ -4940,6 +4940,11 @@ impl State {
     }
 
     fn clamp_camera(&mut self, dt: f32) {
+        // Looked at on the minimap (as the interface was drawn last frame): there, then held to
+        // the map with the rest.
+        if let Some(w) = self.game.look_request.take() {
+            (self.camera.focus.x, self.camera.focus.z) = (w.x, w.y);
+        }
         // A jump to look at something (the Commander, an alert, the next unit) lets go of a
         // unit followed and of the action camera, which would pull the view back.
         if let Some(p) = self.game.focus_request.take() {
