@@ -148,6 +148,15 @@
   imported, its turns over thirty minutes took 46% less time in all, and the longest about 4 ms
   instead of 14 to 17 ms. TA42 AI's search for a place asks the game in the same order: its
   heaviest turn there asks for half the work it did.
+- Frames are made ready faster where many trees, rocks and wrecks are in view: the features round
+  the view are looked over on every core, and once a frame instead of twice. In the benchmark's
+  Highland scene, with some 26,000 features round the view, the processor's time for a frame fell
+  from 6.3 ms to 4.0 ms. On the reference computer (4K, 8x antialiasing) the reference scene went
+  from 100 to 125 frames a second, and the settings test's Low from 185 to 227.
+- A large group's move order holds the battle up less: the map of distances to its goal that the
+  group shares is worked out about a fifth faster (18 ms instead of 24 ms over a whole 1024 by 1024
+  map). It comes out the same, so battles play exactly as before. In a stress battle of 1,500 units
+  a side, the slowest ticks, those that work such maps out, fell from 23 ms to 19 ms.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),

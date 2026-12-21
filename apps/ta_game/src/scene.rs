@@ -180,6 +180,11 @@ impl<'a> Ground<'a> {
         true
     }
 
+    /// As [`ground_offset`].
+    pub(crate) fn offset(&self, p: Vec3) -> f32 {
+        self.under(p).map_or(0.0, |ground| self.drawn(p.x, p.z) - ground)
+    }
+
     /// The simulation's ground under `p` if it stands on it (within a unit; not flying nor
     /// afloat).
     fn under(&self, p: Vec3) -> Option<f32> {
