@@ -298,6 +298,7 @@ fn shown_ahead(c: &Command) -> bool {
             | Command::SetCloak { .. }
             | Command::SetStates { .. }
             | Command::SetToggle { .. }
+            | Command::SetFormation { .. }
             | Command::SelfDestruct { .. }
             | Command::SetRepeat { .. }
             | Command::QueueFront { .. }
@@ -3443,6 +3444,25 @@ impl Game {
     pub fn selection_power(&self) -> Option<Power> {
         let switches = || self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| self.sim.unit_type(u).def.on_offable);
         Power::of(switches().filter(|u| u.is_complete()).map(|u| u.activated)).or_else(|| Power::of(switches().map(|u| u.activated)))
+    }
+
+    /// Whether the selection moves in formation (on), free of formations (off), or some each
+    /// way: its units that march in formations (ground, hover and naval), only under the rule
+    /// "modern movement" (without it there are none to march in).
+    pub fn selection_formation(&self) -> Option<Power> {
+        if !self.sim.group_formations {
+            return None;
+        }
+        let marchers = self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| u.owner == self.local_player && u.is_complete() && matches!(self.sim.unit_type(u).locomotion, ta_sim::Locomotion::Ground | ta_sim::Locomotion::Hover | ta_sim::Locomotion::Naval));
+        Power::of(marchers.map(|u| !u.free_moving))
+    }
+
+    /// Sets the selection to move in formation with the groups it is sent with, or free of them
+    /// (some each way: all one way, the first's other, as the on and off switch goes).
+    pub fn toggle_formation(&mut self) {
+        let Some(now) = self.selection_formation() else { return };
+        self.ui_sounds.push("IMMEDIATEORDERS");
+        self.issue(Command::SetFormation { player: self.local_player, units: self.selection.clone(), free: !now.pressed() });
     }
 
     pub fn mode_available(&self, mode: CommandMode) -> bool {

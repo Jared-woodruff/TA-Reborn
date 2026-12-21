@@ -10,8 +10,8 @@
 //!   it stands (each unit at its place there, facing the way they go), then marches.
 //! - **Marching.** Each unit's way to its place (planned together, from the group's shared field,
 //!   leaving it as early as can be: from places side by side to places side by side the ways run
-//!   side by side) is paced so that they all get there at once: the slowest one sets the time,
-//!   and the rest keep level with it (`Sim::pace_formations`). Those that fight, get stuck or
+//!   side by side) is paced so that they all get there at once: the slowest one sets the time
+//!   (once, as the march begins), and the rest keep level with it (`Sim::pace_formations`). Those that fight, get stuck or
 //!   fall far behind are let go at their own pace; an attack-move with a good part of it
 //!   fighting isn't paced at all.
 //!
@@ -540,7 +540,8 @@ impl Sim {
             if !marching {
                 continue;
             }
-            let Some(u) = self.units[unit.slot as usize].as_mut().filter(|u| u.id == unit) else { continue };
+            // (One its owner has set free of formations goes to its place at its own speed.)
+            let Some(u) = self.units[unit.slot as usize].as_mut().filter(|u| u.id == unit && !u.free_moving) else { continue };
             u.formations.push((id, at));
             mates.push(Mate { id: unit, place, spot: at, form: forms.as_ref().map(|f| f.0[k]), out: false, best: Fx::MAX, still: 0 });
         }
@@ -689,8 +690,13 @@ impl Sim {
                     // The time to get there: the slowest's, set once; put back for one that would be
                     // late even at full speed (one hopelessly late is let go instead).
                     let slowest = going.iter().map(|g| g.4).max().unwrap_or(0);
+                    let first = due.is_none();
                     let mut due = due.unwrap_or_else(|| now + (SLACK * slowest).to_int() as u64);
-                    for g in &going {
+                    // (Put back as it is set, and never after: one held up on the way, stalled,
+                    // jostled or turned about, goes on at its own pace. Put back each time one was
+                    // late, the time held the whole group to half its speed and less behind one
+                    // that kept stalling.)
+                    for g in going.iter().filter(|_| first) {
                         let late = (now + g.4 as u64) as i64 - due as i64;
                         if late > LATE && late <= LOST {
                             due = now + (Fx::from_ratio(21, 20) * g.4).to_int() as u64;

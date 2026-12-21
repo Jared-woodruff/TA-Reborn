@@ -299,3 +299,72 @@ fn formation_schedule_and_retained_steering_change_the_checksum() {
         assert_ne!(changed.checksum(), expected, "formation/steering field {field} must affect the lockstep checksum");
     }
 }
+
+/// A group sent somewhere together, one of it stalled a second time and again on the way (a
+/// third of a second in three): the rest get there as soon as they would with none stalled, it
+/// going on at its own pace. (Each time it was late, the group's time was put back: the rest
+/// held to 63%, then 50% of their speed, a quarter at worst on a longer march.)
+#[test]
+fn one_held_up_on_the_way_holds_up_none_of_its_formation() {
+    let arrivals = |stalls: bool| {
+        let mut sim = battlefield();
+        sim.group_formations = true;
+        let ids: Vec<UnitId> = (0..6).map(|i| put(&mut sim, "TANK", 100 + (i % 2) * 40, 200 + (i / 2) * 50)).collect();
+        sim.step(&[Command::Formation { player: 0, units: ids.clone(), order: Order::Move(FxVec3::from_ints(900, 60, 260)), queue: false, shape: crate::formation::Shape::Keep }]);
+        let mut arrived = vec![None; ids.len()];
+        for t in 0..600u64 {
+            if stalls && t % 90 == 10 {
+                sim.unit_mut(ids[0]).unwrap().paralyzed_until = sim.tick + 30;
+            }
+            sim.step(&[]);
+            for (k, &id) in ids.iter().enumerate() {
+                if arrived[k].is_none() && sim.unit(id).unwrap().orders.is_empty() {
+                    arrived[k] = Some(t);
+                }
+            }
+        }
+        arrived.into_iter().map(|a| a.expect("every one arrives")).collect::<Vec<u64>>()
+    };
+    let (calm, held) = (arrivals(false), arrivals(true));
+    for k in 1..calm.len() {
+        assert!(held[k] <= calm[k] + 5, "unit {k} in at {} against {}: {held:?} against {calm:?}", held[k], calm[k]);
+    }
+    assert!(held[0] > calm[0], "the one stalled is later");
+}
+
+/// A unit its owner sets free of formations (`Command::SetFormation`), sent with a group under
+/// the rule "modern movement": it goes to its place in the group's shape at its own speed, not
+/// held back to come in with the rest; set back, it keeps pace with them again. Set free on the
+/// way, it is let go there and then.
+#[test]
+fn a_unit_set_free_of_formations_goes_at_its_own_pace() {
+    // The group strung out along the way: the one ahead is held back to come in with the rest.
+    let arrival = |free: Option<bool>, midway: bool| {
+        let mut sim = battlefield();
+        sim.group_formations = true;
+        let ids: Vec<UnitId> = (0..4).map(|i| put(&mut sim, "TANK", 100 + i * 90, 260)).collect();
+        let lead = ids[3];
+        if let Some(free) = free.filter(|_| !midway) {
+            sim.step(&[Command::SetFormation { player: 0, units: vec![lead], free }]);
+            assert_eq!(sim.unit(lead).unwrap().free_moving, free);
+        }
+        sim.step(&[Command::Formation { player: 0, units: ids.clone(), order: Order::Move(FxVec3::from_ints(900, 60, 260)), queue: false, shape: crate::formation::Shape::Keep }]);
+        for t in 0..600u64 {
+            if midway && t == 20 {
+                assert!(!sim.unit(lead).unwrap().formations.is_empty(), "marching with them");
+                sim.step(&[Command::SetFormation { player: 0, units: vec![lead], free: true }]);
+                assert!(sim.unit(lead).unwrap().formations.is_empty(), "let go there and then");
+                assert!(!sim.unit(lead).unwrap().orders.is_empty(), "its order kept");
+            }
+            sim.step(&[]);
+            if sim.unit(lead).unwrap().orders.is_empty() {
+                return t;
+            }
+        }
+        panic!("never arrives");
+    };
+    let (kept, free, back, midway) = (arrival(None, false), arrival(Some(true), false), arrival(Some(false), false), arrival(None, true));
+    assert!(free + 15 < kept, "free, it goes ahead at its own speed: in at {free} against {kept}");
+    assert_eq!(back, kept, "set back, in formation as before");
+    assert!(midway + 15 < kept, "set free on the way, it goes on at its own speed: in at {midway} against {kept}");
+}

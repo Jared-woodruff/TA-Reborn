@@ -17,7 +17,8 @@ pub fn command_memory(command: &Command) -> usize {
         | Command::SelfDestruct { units, .. }
         | Command::GiveUnits { units, .. }
         | Command::SetRepeat { factories: units, .. }
-        | Command::SetToggle { units, .. } => units.capacity(),
+        | Command::SetToggle { units, .. }
+        | Command::SetFormation { units, .. } => units.capacity(),
         Command::Cheat { cheat, .. } => match cheat {
             ta_sim::cheats::Cheat::Destroy(units)
             | ta_sim::cheats::Cheat::Heal(units)

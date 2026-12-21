@@ -114,6 +114,11 @@ pub struct World {
     /// in, however shallow, as in TA: no unit walks, hovers or sails on it, and nothing is built
     /// in it. Set before the movement types are prepared (`World::prepare_all`).
     pub lava: bool,
+    /// Factories' open yards (TA's `YardMap` `c`, open while they build) are their products' way
+    /// out and nobody else's (`World::reserved`): under the rule "modern movement"
+    /// (`Sim::group_formations`, copied here as each tick starts). With TA's movement an open
+    /// yard is open ground, as in TA.
+    pub closed_yards: bool,
     void: Arc<Vec<bool>>,
     /// Per-cell slope: max minus min of the cell's four corner heights.
     slope: Arc<Vec<u8>>,
@@ -169,6 +174,7 @@ impl World {
             heights: Arc::new(heights),
             sea_level: Fx::from_int(map.sea_level as i64),
             lava: false,
+            closed_yards: false,
             void: Arc::new(void),
             slope: Arc::new(slope),
             metal: vec![0; cells],
@@ -649,7 +655,11 @@ impl World {
         let (x0, z0) = Self::footprint_origin(anchor, spec.footprint);
         for z in z0..z0 + spec.footprint.1 as i32 {
             for x in x0..x0 + spec.footprint.0 as i32 {
-                match self.occupancy[self.idx(x, z)] {
+                let i = self.idx(x, z);
+                match self.occupancy[i] {
+                    // (Under modern movement a factory's yard, open, is its products' way out and
+                    // nobody else's: see `World::reserved`.)
+                    Occupant::Free if self.closed_yards && self.reservations[i].is_some_and(|r| Some(r) != ignore) => return false,
                     Occupant::Free => {}
                     Occupant::Unit(u) if Some(u) == ignore => {}
                     _ => return false,
@@ -657,6 +667,15 @@ impl World {
             }
         }
         true
+    }
+
+    /// Whether a cell is a building's, though nothing stands on it now: a factory's yard while it
+    /// is open (TA's `YardMap` `c`). Under modern movement (`World::closed_yards`) no unit goes
+    /// through it but those the factory makes, on their way out (the factory `ignore`d): others
+    /// went through an open K-Bot lab or vehicle plant as over open ground, and stood in its way,
+    /// as they still do with TA's movement.
+    pub fn reserved(&self, cx: i32, cz: i32) -> bool {
+        self.in_bounds(cx, cz) && self.reservations[self.idx(cx, cz)].is_some()
     }
 
     /// `passable(spec, c, None)` for every anchor cell, row by row — the same answers at a
@@ -686,7 +705,7 @@ impl World {
         for r in 0..rows {
             let line = (rz0 as usize + r) * w as usize + cx0 as usize;
             for i in 0..cols {
-                prefix[i + 1] = prefix[i] + (self.occupancy[line + i] != Occupant::Free) as u32;
+                prefix[i + 1] = prefix[i] + (self.occupancy[line + i] != Occupant::Free || self.closed_yards && self.reservations[line + i].is_some()) as u32;
             }
             for (k, x) in (x0..x1).enumerate() {
                 let s = x - fx / 2;

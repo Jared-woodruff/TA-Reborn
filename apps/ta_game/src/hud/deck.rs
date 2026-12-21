@@ -1246,6 +1246,7 @@ impl Hud {
             Cloak,
             Toggle,
             Power,
+            Formation,
             Duty,
             Destruct,
         }
@@ -1284,6 +1285,24 @@ impl Hud {
             let (glyph, label, what) = if moves.count_ones() > 1 { (Glyph::Mixed, n("MIXED MOVE"), n("Mixed: the selection's units have different move orders")) } else { (glyph, label, what) };
             let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next move order ({key})"), "move_orders"));
             states.push(Button { state: State::Move, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((moves, 3)) });
+        }
+        // In formation with the group it is sent with, or free of it (the rule "modern movement").
+        let formation = game.selection_formation();
+        if let Some(f) = formation {
+            // (Two settings, its lamps as the fire and move orders have theirs: a mixed selection,
+            // some in formation and some free, a neutral glyph and both lit; a click sets them all
+            // to the other of its first unit's.)
+            let free = f.pressed();
+            let mixed = matches!(f, crate::game::Power::Mixed { .. });
+            let (glyph, label, what) = if mixed {
+                (Glyph::Mixed, n("MIXED FORMATION"), n("Mixed: some of the selection keep formation, some move freely"))
+            } else if free {
+                (Glyph::FreeMovement, n("FREE MOVEMENT"), n("Free movement: goes at its own speed when sent with a group. Click to keep formation"))
+            } else {
+                (Glyph::Formation, n("FORMATION"), n("Formation: keeps pace and shape with the group it is sent with. Click to move freely"))
+            };
+            let lit = if mixed { 0b11 } else { 1 << free as u8 };
+            states.push(Button { state: State::Formation, glyph, label: t(label).to_string(), tip: t(what).to_string(), lit: false, mixed: false, warn: false, steps: Some((lit, 2)) });
         }
         if let Some(tip) = cloak {
             let (glyph, label) = if cloak_on { (Glyph::Cloaked, t("CLOAKED")) } else { (Glyph::Visible, t("VISIBLE")) };
@@ -1356,6 +1375,7 @@ impl Hud {
                     game.set_active(power.pressed());
                 }
             }
+            Some(State::Formation) => game.toggle_formation(),
             Some(State::Destruct) => game.self_destruct_selection(),
             // (The duty button opens its menu by itself.)
             Some(State::Duty) | None => {}

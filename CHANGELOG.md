@@ -16,6 +16,9 @@
   the largest maps: in an eight-player battle on Supreme Commander's The Great Void, imported, its
   heaviest turns take under a fifth of its allowances. Its source is the example of a whole computer player for
   modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod assets/mods/ta42`.
+- A FORMATION / FREE MOVEMENT switch in the stance column (under modern movement): units set to
+  free movement still go to their place in a group's shape, but at their own speed, not held to
+  the group's pace. A selection of both shows as mixed, both its lamps lit.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page
@@ -166,6 +169,15 @@
   when nothing is being paid for its work. Repairs, which cost nothing, keep their whole spray.
 - A building's frame laid on its site flares once as it appears, its wireframe lit up and fading
   over a second, to show where it went.
+- With modern movement, a group sent somewhere no longer slows to a crawl behind one of its
+  units held up on the way. The group was paced to arrive together, and each time one unit was
+  stalled, jostled or turned about, everyone was slowed to wait for it, down to half their speed
+  and less. The time is now set once, as the group sets off; one that falls behind catches up at
+  its own pace.
+- With modern movement, units no longer walk through K-Bot labs, vehicle plants and other
+  factories while their doors are open. The open yard is the way out for the units the factory
+  builds, and everyone else goes round, as round any other building. With TA's movement an open
+  yard stays open ground, as in TA.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.

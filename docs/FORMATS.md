@@ -1069,7 +1069,9 @@ take up to all 32 bits of a texel.
   pad and the pieces it hangs from (`unit::piece_world_heading`, `Sim::follow_build_pad`). Done, it
   keeps the heading the pad left it with, and turns to its way out as it leaves.
 * Factory yard maps: the cells marked `o` (and `w`, `f`, `s`) block, the others are the yard,
-  open to walk on. The Arm lab's `yoccoy ooccoo ooccoo ooccoo ooccoo yoccoy` is a corridor
+  open to walk on. (Under TA Reborn's rule "modern movement" an open yard, its `c` cells while
+  the factory builds, is the way out for the factory's own units alone, and other units go round
+  it: `World::closed_yards`. With TA's movement it is open ground, as in TA.) The Arm lab's `yoccoy ooccoo ooccoo ooccoo ooccoo yoccoy` is a corridor
   two cells wide through its middle, north to south, with walls either side: a unit built on
   the pad walks out through the factory's front wall (the engine lets it, until it is clear
   of the footprint).

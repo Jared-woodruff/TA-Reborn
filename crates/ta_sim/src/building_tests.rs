@@ -94,6 +94,36 @@ fn script_yard_state_changes_movement_and_invalidates_routes() {
     assert_eq!(sim.world.occupant(x + 2, z), Occupant::Free, "y stays free");
 }
 
+/// Under modern movement a factory's yard, open, is its products' way out, and no way for anyone
+/// else: a unit going by is routed round the factory, as round any building. (Units went through
+/// an open K-Bot lab, in at its door and out of its back.) Its `y` cells stay open ground. With
+/// TA's movement the open yard is open ground, as in TA.
+#[test]
+fn an_open_yard_is_no_way_through_but_for_the_factorys_own() {
+    let mut sim = buildings();
+    let id = scripted_yard(&mut sim);
+    let (x, z) = sim.unit(id).unwrap().occupied_origin.unwrap();
+    yard_switch(&mut sim, id, true);
+    let spec = crate::world::MoveSpec { footprint: (1, 1), max_slope: 255, max_depth: 0, min_depth: -10_000, hover: false };
+    sim.world.prepare(&spec);
+    assert_eq!(sim.world.occupant(x + 1, z), Occupant::Free, "open");
+    // TA's movement: open ground for anyone.
+    sim.step(&[]);
+    assert!(!sim.world.closed_yards);
+    assert!(sim.world.passable(&spec, (x + 1, z), None), "TA's movement: a way through for a unit going by");
+    assert_eq!(sim.world.passable_window(&spec, (x, z), (x + 3, z + 1)), [false, true, true], "and for a shared route's field");
+    // Modern movement: the factory's own way out (the rule reaches the world as a tick starts).
+    sim.group_formations = true;
+    sim.step(&[]);
+    assert!(sim.world.closed_yards);
+    assert_eq!(sim.world.occupant(x + 1, z), Occupant::Free, "still open");
+    assert!(!sim.world.passable(&spec, (x + 1, z), None), "no way through for a unit going by");
+    assert!(sim.world.passable(&spec, (x + 1, z), Some(id.slot)), "the way out for one of its own");
+    assert!(sim.world.passable(&spec, (x + 2, z), None), "y stays open ground");
+    let window = sim.world.passable_window(&spec, (x, z), (x + 3, z + 1));
+    assert_eq!(window, [false, false, true], "a shared route's field sees the same");
+}
+
 #[test]
 fn an_open_yard_allows_movement_but_keeps_its_construction_reservation() {
     let mut sim = buildings();
