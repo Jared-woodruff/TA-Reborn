@@ -99,11 +99,15 @@ impl Effects {
     }
 
     /// How much of its spray a builder's work gets of what it asks of its side's stores (TA's
-    /// stall: `Economy::build_factor`, 0 with a store empty): its stream thins with it, and stops
-    /// with the work. (Taking apart, reclaiming, pays: its stream runs on. A repair pad's mending
-    /// is paid as building is.)
-    fn paid_share(sim: &Sim, u: &Unit, reclaiming: bool) -> f32 {
-        if reclaiming {
+    /// stall: `Economy::build_factor`, 0 with a store empty). Building a frame (a construction, a
+    /// factory's product), its stream thins with it, and stops with the work. Its other work is
+    /// not paid from the stores, and its stream runs on: taking apart (reclaiming pays), a repair
+    /// (free in TA, a repair pad's mending too), capturing and resurrecting.
+    fn paid_share(sim: &Sim, u: &Unit) -> f32 {
+        let building = u.mending.is_none()
+            && !matches!(u.orders.front(), Some(Order::Reclaim(_) | Order::Resurrect(_) | Order::ReclaimUnit(_) | Order::Capture(_)))
+            && u.build.is_some_and(|b| b.target != u.id && sim.unit(b.target).is_some_and(|t| !t.finished));
+        if !building {
             return 1.0;
         }
         sim.players.get(u.owner as usize).map_or(1.0, |p| p.economy.build_factor.to_f32().clamp(0.0, 1.0))
@@ -123,7 +127,7 @@ impl Effects {
             }
             let Some(target) = Self::nano_target(sim, u) else { continue };
             let t = sim.unit_type(u);
-            streams.push((u.id, u.type_id, target, t.worker_rate.to_f32() * 30.0, Self::paid_share(sim, u, target.2)));
+            streams.push((u.id, u.type_id, target, t.worker_rate.to_f32() * 30.0, Self::paid_share(sim, u)));
         }
         self.nano_lights.clear();
         for (id, type_id, (to, radius, reverse), worker, paid) in streams {
@@ -215,26 +219,41 @@ mod tests {
         assert!(Effects::nano_target(&sim, &builder).is_none(), "no beam to a removed target");
     }
 
-    /// A builder's stream is as thick as its work is paid for: none in a stall (a store empty),
-    /// part while the stores give part of what the builders ask. Reclaiming runs on regardless.
+    /// A builder's stream is as thick as its work is paid for: building a frame, none in a stall
+    /// (a store empty), part while the stores give part of what the builders ask. Work not paid
+    /// from the stores runs on regardless: a repair (free in TA) and taking apart.
     #[test]
     fn the_spray_thins_and_stops_as_the_stores_run_dry() {
         let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
-        data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse("[UNITINFO] { UnitName=CON; Builder=1; WorkerTime=100; }").sections[0]).unwrap());
+        for text in [
+            "[UNITINFO] { UnitName=CON; Builder=1; WorkerTime=100; }",
+            "[UNITINFO] { UnitName=HUT; MaxDamage=1000; BuildTime=600; FootprintX=2; FootprintZ=2; }",
+        ] {
+            data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
+        }
         let data = Arc::new(data);
         let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
         let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![20; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
         let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false };
         let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &[player], 7);
         let con = sim.spawn_unit(0, 0, FxVec3::from_ints(400, 20, 400), 0, true).unwrap();
-        let share = |sim: &Sim, reclaiming| Effects::paid_share(sim, sim.unit(con).unwrap(), reclaiming);
+        let frame = sim.spawn_unit(1, 0, FxVec3::from_ints(440, 20, 400), 0, false).unwrap();
+        let hut = sim.spawn_unit(1, 0, FxVec3::from_ints(360, 20, 400), 0, true).unwrap();
+        let mut builder = sim.unit(con).unwrap().clone();
+        builder.in_build_stance = true;
+        builder.build = Some(ta_sim::unit::BuildJob { target: frame, started: true });
         sim.players[0].economy.build_factor = Fx::ONE;
-        assert_eq!(share(&sim, false), 1.0, "paid in full: the whole stream");
+        assert_eq!(Effects::paid_share(&sim, &builder), 1.0, "paid in full: the whole stream");
         sim.players[0].economy.build_factor = Fx::from_ratio(1, 4);
-        assert_eq!(share(&sim, false), 0.25, "a quarter paid: a quarter of it");
+        assert_eq!(Effects::paid_share(&sim, &builder), 0.25, "a quarter paid: a quarter of it");
         sim.players[0].economy.build_factor = Fx::ZERO;
-        assert_eq!(share(&sim, false), 0.0, "a stall: none");
-        assert_eq!(share(&sim, true), 1.0, "reclaiming pays: it runs on");
+        assert_eq!(Effects::paid_share(&sim, &builder), 0.0, "a stall: none");
+        let mut mender = builder.clone();
+        mender.build = Some(ta_sim::unit::BuildJob { target: hut, started: true });
+        assert_eq!(Effects::paid_share(&sim, &mender), 1.0, "a repair is free: it runs on in a stall");
+        let mut taker = builder.clone();
+        taker.orders.push_front(Order::ReclaimUnit(hut));
+        assert_eq!(Effects::paid_share(&sim, &taker), 1.0, "reclaiming pays: it runs on");
     }
 
     #[test]

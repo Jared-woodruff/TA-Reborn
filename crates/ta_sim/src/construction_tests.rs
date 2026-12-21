@@ -520,6 +520,9 @@ fn a_unit_left_part_taken_apart_is_whole_again_and_free() {
     sim.set_starting_resources(0, Fx::from_int(500), Fx::from_int(5000));
     let (target, reclaimer, _) = taking_apart(&mut sim);
     assert!(sim.unit(target).is_some_and(|u| u.finished && u.activated && u.fire_state == 0), "switched on and holding fire as finished");
+    // (Built for less, by adjacency: what that spared stays its own once it is whole again.)
+    let saved = Fx::from_int(12);
+    sim.unit_mut(target).unwrap().metal_saved = saved;
     sim.step(&[
         Command::SetActive { player: 0, units: vec![target], on: false },
         Command::SetStates { player: 0, units: vec![target], fire: Some(2), movement: None },
@@ -545,6 +548,8 @@ fn a_unit_left_part_taken_apart_is_whole_again_and_free() {
     assert!(u.is_complete() && u.taken_apart_at.is_none() && u.reclaim_owed == Fx::ZERO, "whole again a second later");
     assert_eq!(finished, 0, "whole again, not finished again");
     assert_eq!((u.activated, u.fire_state), (false, 2), "as the player left it");
+    // (To within the rounding of the share taken off with each tick's work: thousandths.)
+    assert!((u.metal_saved.0 - saved.0).abs() <= Fx::ONE.0 / 100, "what adjacency spared it kept: {} of {saved}", u.metal_saved);
     assert_eq!(sim.players[0].stats.built, 0);
     // (Nothing came in for the half taken apart, so nothing goes out for it either: what the
     // economy did meanwhile is its income alone.)

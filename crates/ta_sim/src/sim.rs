@@ -4689,8 +4689,8 @@ impl Sim {
 
     /// A finished unit its own side is taking apart (one of its builders took work off it in
     /// the last second): other builders' work on it mends it and no more, and nobody is sent
-    /// to finish it. One left part taken apart longer than that is built back up as a
-    /// construction is (paid for), whole again without being finished a second time.
+    /// to finish it. One left part taken apart longer than that is whole again by itself
+    /// (`Sim::whole_again`), without being finished a second time.
     pub fn being_taken_apart(&self, u: &Unit) -> bool {
         u.finished && !u.is_complete() && u.taken_apart_at.is_some_and(|at| self.tick < at + TICKS_PER_SECOND as u64)
     }
@@ -4718,6 +4718,12 @@ impl Sim {
         let types = self.types.clone();
         let Some(u) = self.unit_mut(id).filter(|u| !u.dead && u.finished && !u.is_complete()) else { return };
         let t = types.get(u.type_id);
+        // (What adjacency spared its builders went down with the work taken off it: back to the
+        // whole of it, or taking it apart and letting it go, again and again, would wear it away,
+        // and its last taking apart would give back more than was paid for it.)
+        if u.build_work > 0 {
+            u.metal_saved = u.metal_saved.share(t.build_work, u.build_work);
+        }
         u.set_build_work(t.build_work, t.build_work);
         u.taken_apart_at = None;
         u.reclaim_owed = Fx::ZERO;
