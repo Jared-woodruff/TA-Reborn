@@ -461,41 +461,44 @@ impl World {
         }
     }
 
-    /// Anchor cells whose whole footprint is terrain-passable for `spec` (row by row), from
-    /// two sliding-window counts of unsuitable cells; the map's outside counts as unsuitable.
+    /// Anchor cells whose whole footprint is terrain-passable for `spec` (row by row), the map's
+    /// outside unsuitable: from the runs of suitable cells along each row, then of anchors
+    /// suitable in their rows down each column.
     fn terrain_open(&self, spec: &MoveSpec) -> Vec<bool> {
         let (w, h) = (self.width as usize, self.height as usize);
         let Some(bits) = self.terrain_ok.get(&terrain_key(spec)) else { return vec![false; w * h] };
-        let bad = |i: usize| bits[i >> 6] & (1 << (i & 63)) == 0;
-        let (fx, fz) = (spec.footprint.0 as i64, spec.footprint.1 as i64);
-        // Unsuitable cells in each anchor's footprint columns...
-        let mut row_bad = vec![0u32; w * h];
-        let mut prefix = vec![0u32; w + 1];
-        for z in 0..h {
-            for x in 0..w {
-                prefix[x + 1] = prefix[x] + bad(z * w + x) as u32;
-            }
-            for x in 0..w {
-                let x0 = x as i64 - fx / 2;
-                let (a, b) = (x0.clamp(0, w as i64) as usize, (x0 + fx).clamp(0, w as i64) as usize);
-                let outside = (x0 < 0) as u32 + (x0 + fx > w as i64) as u32;
-                row_bad[z * w + x] = prefix[b] - prefix[a] + outside;
-            }
+        let (fx, fz) = (spec.footprint.0 as usize, spec.footprint.1 as usize);
+        // (A footprint no rows deep stands anywhere; none wide, anywhere its rows reach.)
+        if fz == 0 {
+            return vec![true; w * h];
         }
-        // ...then over its rows.
-        let mut column = vec![0u32; (h + 1) * w];
-        for z in 0..h {
-            for x in 0..w {
-                column[(z + 1) * w + x] = column[z * w + x] + row_bad[z * w + x];
-            }
-        }
+        let good = |i: usize| bits[i >> 6] >> (i & 63) & 1 != 0;
         let mut open = vec![false; w * h];
-        for z in 0..h {
-            let z0 = z as i64 - fz / 2;
-            let (a, b) = (z0.clamp(0, h as i64) as usize, (z0 + fz).clamp(0, h as i64) as usize);
-            let outside = z0 < 0 || z0 + fz > h as i64;
-            for x in 0..w {
-                open[z * w + x] = !outside && column[b * w + x] == column[a * w + x];
+        // Each anchor's footprint suitable in this row (the row's suitable cells running on for
+        // its width), and suitable in the rows down to this one (running on for its depth).
+        let mut row = vec![fx == 0; w];
+        let mut down = vec![0u32; w];
+        for r in 0..h {
+            if fx > 0 {
+                row.fill(false);
+                let mut run = 0;
+                for c in 0..w {
+                    run = if good(r * w + c) { run + 1 } else { 0 };
+                    // (The footprint ending at column `c`: its anchor `fx / 2` from its start.)
+                    if run >= fx {
+                        row[c + 1 - fx + fx / 2] = true;
+                    }
+                }
+            }
+            for (down, &ok) in down.iter_mut().zip(&row) {
+                *down = if ok { *down + 1 } else { 0 };
+            }
+            // (The footprint ending at row `r`.)
+            if r + 1 >= fz {
+                let z = r + 1 - fz + fz / 2;
+                for (open, &down) in open[z * w..(z + 1) * w].iter_mut().zip(&down) {
+                    *open = down as usize >= fz;
+                }
             }
         }
         open
@@ -504,40 +507,8 @@ impl World {
     /// Connected regions of anchor cells (8-connected, no corner cutting, like the
     /// pathfinder), and the bitmap of cells in any region.
     fn regions(&self, spec: &MoveSpec) -> (Vec<Region>, Vec<u64>) {
-        let (w, h) = (self.width as i32, self.height as i32);
         let open = self.terrain_open(spec);
-        let index = |c: (i32, i32)| c.1 as usize * w as usize + c.0 as usize;
-        let passable = |c: (i32, i32)| c.0 >= 0 && c.1 >= 0 && c.0 < w && c.1 < h && open[index(c)];
-        let mut comp: Vec<Region> = vec![0; w as usize * h as usize];
-        let mut next: Region = 1;
-        let mut stack = Vec::new();
-        for start in 0..comp.len() {
-            if comp[start] != 0 || !open[start] {
-                continue;
-            }
-            // (Every region has a cell of its own: the labels never run out.)
-            let id = next;
-            next += 1;
-            comp[start] = id;
-            stack.push(((start % w as usize) as i32, (start / w as usize) as i32));
-            while let Some((x, z)) = stack.pop() {
-                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-                    let n = (x + dx, z + dz);
-                    if !passable(n) {
-                        continue;
-                    }
-                    let ni = index(n);
-                    if comp[ni] != 0 {
-                        continue;
-                    }
-                    if dx != 0 && dz != 0 && !(passable((x + dx, z)) && passable((x, z + dz))) {
-                        continue;
-                    }
-                    comp[ni] = id;
-                    stack.push(n);
-                }
-            }
-        }
+        let comp = label_regions(&open, self.width as usize);
         let mut bits = vec![0u64; comp.len().div_ceil(64)];
         for (i, &c) in comp.iter().enumerate() {
             if c != 0 {
@@ -1103,6 +1074,76 @@ pub(crate) fn ring(c: (i32, i32), r: i32) -> impl Iterator<Item = (i32, i32)> {
     })
 }
 
+/// The connected regions of the `open` cells (`width` a row): each cell's region, numbered 1, 2...
+/// in the order of the first cell of each, row by row, as a flood fill from every cell not yet
+/// reached, in that order, numbers them (0: not open). A step goes to any of the eight cells
+/// round, but not between two cells only their corners join (the pathfinder's rule): so a
+/// diagonal step is taken only where both cells beside it are open, and joins nothing that two
+/// straight steps through them do not. The regions are those of straight steps alone, found a
+/// run of open cells at a time: each run joined to those it touches in the row above.
+fn label_regions(open: &[bool], width: usize) -> Vec<Region> {
+    let height = open.len().checked_div(width).unwrap_or(0);
+    // Each row's runs of open cells (first and last column, the last one past), and the first
+    // run of each row.
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    let mut rows: Vec<usize> = Vec::with_capacity(height + 1);
+    for row in open.chunks_exact(width.max(1)).take(height) {
+        rows.push(runs.len());
+        let mut x = 0;
+        while let Some(start) = row[x..].iter().position(|&o| o).map(|at| x + at) {
+            let end = row[start..].iter().position(|&o| !o).map_or(width, |at| start + at);
+            runs.push((start as u32, end as u32));
+            x = end;
+        }
+    }
+    rows.push(runs.len());
+    // The runs joined: each points to another of its region, down to the first (a union-find).
+    let mut joined: Vec<u32> = (0..runs.len() as u32).collect();
+    fn first(joined: &mut [u32], mut run: u32) -> u32 {
+        while joined[run as usize] != run {
+            let up = joined[joined[run as usize] as usize];
+            joined[run as usize] = up;
+            run = up;
+        }
+        run
+    }
+    for z in 1..height {
+        let above = rows[z - 1]..rows[z];
+        let mut from = above.start;
+        for run in rows[z]..rows[z + 1] {
+            let (start, end) = runs[run];
+            // (The runs above ending before this one starts are behind it, and the next.)
+            while from < above.end && runs[from].1 <= start {
+                from += 1;
+            }
+            for over in from..above.end {
+                if runs[over].0 >= end {
+                    break;
+                }
+                let (a, b) = (first(&mut joined, run as u32), first(&mut joined, over as u32));
+                joined[a.max(b) as usize] = a.min(b);
+            }
+        }
+    }
+    // Numbered by their first runs, row by row.
+    let mut number: Vec<Region> = vec![0; runs.len()];
+    let mut next: Region = 1;
+    let mut comp: Vec<Region> = vec![0; open.len()];
+    for z in 0..height {
+        for run in rows[z]..rows[z + 1] {
+            let region = first(&mut joined, run as u32) as usize;
+            if number[region] == 0 {
+                // (Every region has a cell of its own: the numbers never run out.)
+                number[region] = next;
+                next += 1;
+            }
+            let (start, end) = runs[run];
+            comp[z * width + start as usize..z * width + end as usize].fill(number[region]);
+        }
+    }
+    comp
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1203,6 +1244,156 @@ pub(crate) mod tests {
             assert_eq!(*world.components[spec], want, "{spec:?}");
             assert!(want.iter().any(|&c| c != 0) || spec.min_depth > 0, "{spec:?} reaches somewhere");
         }
+    }
+
+    /// Regions of open cells as the flood fill found them, cell by cell ([`reference_regions`]
+    /// over the cells themselves).
+    fn flooded(open: &[bool], w: i32) -> Vec<Region> {
+        let h = open.len() as i32 / w;
+        let passable = |(x, z): (i32, i32)| x >= 0 && z >= 0 && x < w && z < h && open[(z * w + x) as usize];
+        let mut comp = vec![0; open.len()];
+        let mut next: Region = 1;
+        let mut stack = Vec::new();
+        for start in 0..w * h {
+            if comp[start as usize] != 0 || !passable((start % w, start / w)) {
+                continue;
+            }
+            comp[start as usize] = next;
+            stack.push((start % w, start / w));
+            while let Some((x, z)) = stack.pop() {
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                    let n = (x + dx, z + dz);
+                    if !passable(n) || comp[(n.1 * w + n.0) as usize] != 0 || dx != 0 && dz != 0 && !(passable((x + dx, z)) && passable((x, z + dz))) {
+                        continue;
+                    }
+                    comp[(n.1 * w + n.0) as usize] = next;
+                    stack.push(n);
+                }
+            }
+            next += 1;
+        }
+        comp
+    }
+
+    /// [`World::terrain_open`] as it was: the unsuitable cells counted along each row, then down
+    /// each column.
+    fn open_by_counts(world: &World, spec: &MoveSpec) -> Vec<bool> {
+        let (w, h) = (world.width as usize, world.height as usize);
+        let Some(bits) = world.terrain_ok.get(&terrain_key(spec)) else { return vec![false; w * h] };
+        let bad = |i: usize| bits[i >> 6] & (1 << (i & 63)) == 0;
+        let (fx, fz) = (spec.footprint.0 as i64, spec.footprint.1 as i64);
+        let mut row_bad = vec![0u32; w * h];
+        let mut prefix = vec![0u32; w + 1];
+        for z in 0..h {
+            for x in 0..w {
+                prefix[x + 1] = prefix[x] + bad(z * w + x) as u32;
+            }
+            for x in 0..w {
+                let x0 = x as i64 - fx / 2;
+                let (a, b) = (x0.clamp(0, w as i64) as usize, (x0 + fx).clamp(0, w as i64) as usize);
+                let outside = (x0 < 0) as u32 + (x0 + fx > w as i64) as u32;
+                row_bad[z * w + x] = prefix[b] - prefix[a] + outside;
+            }
+        }
+        let mut column = vec![0u32; (h + 1) * w];
+        for z in 0..h {
+            for x in 0..w {
+                column[(z + 1) * w + x] = column[z * w + x] + row_bad[z * w + x];
+            }
+        }
+        let mut open = vec![false; w * h];
+        for z in 0..h {
+            let z0 = z as i64 - fz / 2;
+            let (a, b) = (z0.clamp(0, h as i64) as usize, (z0 + fz).clamp(0, h as i64) as usize);
+            let outside = z0 < 0 || z0 + fz > h as i64;
+            for x in 0..w {
+                open[z * w + x] = !outside && column[b * w + x] == column[a * w + x];
+            }
+        }
+        open
+    }
+
+    /// The anchors whose footprints are suitable, found from the runs of suitable cells, are
+    /// those the counts of unsuitable ones found: footprints of every size, none wide or deep,
+    /// as wide or deep as the map and wider, on land, sea and void.
+    #[test]
+    fn open_anchors_from_runs_are_those_counted() {
+        let mut world = test_world();
+        let mut specs = Vec::new();
+        for footprint in [(0, 0), (0, 3), (3, 0), (1, 1), (1, 4), (2, 2), (3, 2), (2, 5), (4, 4), (6, 6), (7, 9), (64, 1), (65, 2), (1, 48), (2, 49), (70, 70)] {
+            specs.push(MoveSpec { footprint, max_slope: 12, max_depth: 12, min_depth: -10_000, hover: false });
+            specs.push(MoveSpec { footprint, max_slope: 12, max_depth: 255, min_depth: 20, hover: false });
+            specs.push(MoveSpec { footprint, max_slope: 12, max_depth: 255, min_depth: -10_000, hover: true });
+        }
+        for spec in &specs {
+            world.prepare_terrain(spec);
+            assert_eq!(world.terrain_open(spec), open_by_counts(&world, spec), "{spec:?}");
+        }
+    }
+
+    /// Run by run, the regions are numbered as the flood fill numbered them, cell by cell: on
+    /// grids open here and there, as mazes, checkerboards (corners join nothing) and stripes,
+    /// a cell to a row and a row to a grid.
+    #[test]
+    fn regions_found_run_by_run_are_the_flood_fills() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut grids: Vec<(i32, Vec<bool>)> = Vec::new();
+        for (w, h) in [(1, 1), (1, 9), (9, 1), (2, 2), (7, 5), (33, 17), (64, 64), (100, 37)] {
+            for share in [0, 20, 45, 55, 60, 80, 100] {
+                grids.push((w, (0..w * h).map(|_| (random() % 100) < share).collect()));
+            }
+            grids.push((w, (0..w * h).map(|i| (i % w + i / w) % 2 == 0).collect()));
+            grids.push((w, (0..w * h).map(|i| (i / w) % 3 != 1).collect()));
+            grids.push((w, (0..w * h).map(|i| (i % w) % 4 != 2 || (i / w) % 6 == 0).collect()));
+        }
+        for (w, open) in grids {
+            assert_eq!(label_regions(&open, w as usize), flooded(&open, w), "{w} wide: {open:?}");
+        }
+        assert!(label_regions(&[], 0).is_empty());
+    }
+
+    /// Every installed map's regions, for every way the game's units move, found from runs as
+    /// the counts and the flood fill found them (TA's maps and TA Reborn's; `TA_TEST_MAPS=a,b`
+    /// for some).
+    #[test]
+    #[ignore = "reads every map of the install"]
+    fn every_installed_maps_regions_are_found_as_they_were() {
+        let Ok(install) = ta_vfs::install::discover(None) else { return };
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&install.root, "base").unwrap();
+        vfs.mount_builtin();
+        let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
+        let types = crate::UnitTypes::compile(&data, &|p| vfs.read_opt(p));
+        let mut specs: Vec<MoveSpec> = Vec::new();
+        for t in types.types.iter().filter(|t| matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval)) {
+            let spec = MoveSpec::for_type(t, &data.move_classes);
+            if !specs.contains(&spec) {
+                specs.push(spec);
+            }
+        }
+        let only: Option<Vec<String>> = std::env::var("TA_TEST_MAPS").ok().map(|v| v.split(',').map(|m| format!("maps/{}.tnt", m.trim()).to_ascii_lowercase()).collect());
+        let mut maps = 0;
+        for path in vfs.list("maps", Some("tnt"), false) {
+            if only.as_ref().is_some_and(|only| !only.contains(&path.to_ascii_lowercase())) {
+                continue;
+            }
+            let Some(map) = vfs.read_opt(&path).and_then(|b| TntMap::parse(&b).ok()) else { continue };
+            let mut world = World::new(&map);
+            world.prepare_all(&specs);
+            for spec in &specs {
+                let open = open_by_counts(&world, spec);
+                assert_eq!(world.terrain_open(spec), open, "{path}: {spec:?}'s anchors");
+                assert_eq!(*world.components[spec], flooded(&open, world.width as i32), "{path}: {spec:?}'s regions");
+            }
+            maps += 1;
+        }
+        eprintln!("{maps} maps, {} ways of moving: the same regions", specs.len());
     }
 
     /// A map of 67,600 islands (each a cell walled off by void): every island its own region,

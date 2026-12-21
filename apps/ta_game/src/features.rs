@@ -76,7 +76,8 @@ impl ReadySprites {
             (false, false) => ReadyFrame::decal(f, palette, def.flamable),
             (false, true) => ReadyFrame::gaf(f, palette, false),
         };
-        let frames = |name: &str, calmed: bool| -> Vec<ReadyFrame> { gaf.entry(name).map(|e| e.frames.iter().map(|f| ready(f, calmed)).collect()).unwrap_or_default() };
+        // (A frame at a time on every core: a tree's burning is dozens of them.)
+        let frames = |name: &str, calmed: bool| -> Vec<ReadyFrame> { gaf.entry(name).map(|e| e.frames.par_iter().map(|f| ready(f, calmed)).collect()).unwrap_or_default() };
         ReadySprites {
             frames: frames(&def.seq_name, calm),
             burn: if def.seq_name_burn.is_empty() { Vec::new() } else { frames(&def.seq_name_burn, false) },
@@ -815,58 +816,69 @@ impl FeatureView {
         let mut corpses: std::collections::HashSet<String> = sim.types.types.iter().map(|t| t.def.corpse.to_ascii_lowercase()).filter(|c| !c.is_empty()).collect();
         let heaps: Vec<String> = sim.data.features.iter().filter(|d| corpses.contains(&d.name.to_ascii_lowercase())).map(|d| d.feature_dead.to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
         corpses.extend(heaps);
-        // The models of those drawn in 3D (the wrecks, mostly) not in the library yet read and
-        // built on every core, then added in the loop below one at a time in its order: the same
-        // models, under the same ids. (One with a surface of its own goes its own way:
-        // `scene::add_model`.)
-        let mut read: HashMap<String, ta_formats::model3do::Model3do> = HashMap::new();
-        if let Some(models) = renderer.models.as_mut() {
-            let mut names: Vec<String> = used
-                .iter()
-                .map(|&def_id| sim.data.features[def_id].object.to_ascii_lowercase())
-                .filter(|name| !name.is_empty() && models.library.id(name).is_none())
-                .collect();
-            names.sort_unstable();
-            names.dedup();
-            read = names
-                .into_par_iter()
-                .filter(|name| !vfs.exists(&format!("objects3d/{name}.surface")))
-                .filter_map(|name| read_feature_model(vfs, &name).map(|m| (name, m)))
-                .collect();
-            let mut wanted: Vec<(&str, &ta_formats::model3do::Model3do)> = read.iter().map(|(name, m)| (name.as_str(), m)).collect();
-            wanted.sort_unstable_by_key(|&(name, _)| name);
-            models.library.prebuild(&wanted, &models.textures, palette);
-        }
-        // The animations of those painted, read on every core, and their frames made ready for
-        // the sprite atlas on every core, to be placed in the loop below one at a time in its
-        // order.
-        let gafs: HashMap<String, Option<Gaf>> = {
-            let mut files: Vec<String> = used
-                .iter()
-                .map(|&def_id| &sim.data.features[def_id])
-                .filter(|def| def.object.is_empty() && !def.filename.is_empty())
-                .map(|def| def.filename.to_ascii_lowercase())
-                .collect();
-            files.sort_unstable();
-            files.dedup();
-            files
-                .into_par_iter()
-                .map(|file| {
-                    let gaf = vfs.read_opt(&format!("anims/{file}.gaf")).and_then(|b| Gaf::parse(&b).ok());
-                    (file, gaf)
-                })
-                .collect()
-        };
+        // The models of those drawn in 3D (the wrecks, mostly) and the paintings of the others,
+        // made side by side, each on every core. (Neither waits on the other: the models' slowest
+        // took as long as all the paintings.)
         let calm = renderer.sprites.atlas.calm_paintings;
-        let mut ready: HashMap<usize, ReadySprites> = used
-            .par_iter()
-            .filter_map(|&def_id| {
-                let def = &sim.data.features[def_id];
-                let gaf = gafs.get(&def.filename.to_ascii_lowercase())?.as_ref()?;
-                def.object.is_empty().then(|| (def_id, ReadySprites::of(def, gaf, palette, calm)))
-            })
-            .collect();
-        for def_id in used {
+        let models = renderer.models.as_mut();
+        let used = &used;
+        let (mut read, (gafs, mut ready)) = rayon::join(
+            || {
+                // The models not in the library yet read and built, then added in the loop below
+                // one at a time in its order: the same models, under the same ids. (One with a
+                // surface of its own goes its own way: `scene::add_model`.)
+                let mut read: HashMap<String, ta_formats::model3do::Model3do> = HashMap::new();
+                if let Some(models) = models {
+                    let mut names: Vec<String> = used
+                        .iter()
+                        .map(|&def_id| sim.data.features[def_id].object.to_ascii_lowercase())
+                        .filter(|name| !name.is_empty() && models.library.id(name).is_none())
+                        .collect();
+                    names.sort_unstable();
+                    names.dedup();
+                    read = names
+                        .into_par_iter()
+                        .filter(|name| !vfs.exists(&format!("objects3d/{name}.surface")))
+                        .filter_map(|name| read_feature_model(vfs, &name).map(|m| (name, m)))
+                        .collect();
+                    let mut wanted: Vec<(&str, &ta_formats::model3do::Model3do)> = read.iter().map(|(name, m)| (name.as_str(), m)).collect();
+                    wanted.sort_unstable_by_key(|&(name, _)| name);
+                    models.library.prebuild(&wanted, &models.textures, palette);
+                }
+                read
+            },
+            || {
+                // The animations of those painted read, and their frames made ready for the
+                // sprite atlas, to be placed in the loop below one at a time in its order.
+                let gafs: HashMap<String, Option<Gaf>> = {
+                    let mut files: Vec<String> = used
+                        .iter()
+                        .map(|&def_id| &sim.data.features[def_id])
+                        .filter(|def| def.object.is_empty() && !def.filename.is_empty())
+                        .map(|def| def.filename.to_ascii_lowercase())
+                        .collect();
+                    files.sort_unstable();
+                    files.dedup();
+                    files
+                        .into_par_iter()
+                        .map(|file| {
+                            let gaf = vfs.read_opt(&format!("anims/{file}.gaf")).and_then(|b| Gaf::parse(&b).ok());
+                            (file, gaf)
+                        })
+                        .collect()
+                };
+                let ready: HashMap<usize, ReadySprites> = used
+                    .par_iter()
+                    .filter_map(|&def_id| {
+                        let def = &sim.data.features[def_id];
+                        let gaf = gafs.get(&def.filename.to_ascii_lowercase())?.as_ref()?;
+                        def.object.is_empty().then(|| (def_id, ReadySprites::of(def, gaf, palette, calm)))
+                    })
+                    .collect();
+                (gafs, ready)
+            },
+        );
+        for &def_id in used {
             let def = &sim.data.features[def_id];
             let mut v = FeatureVisual {
                 upright: upright(def),

@@ -1089,6 +1089,14 @@ struct Built {
     mended: MendStats,
 }
 
+impl Built {
+    /// The vertices and indices it takes in the library, with Reborn's detailed version.
+    fn room(&self) -> (usize, usize) {
+        let detailed = self.detailed.iter().fold((0, 0), |(v, i), k| (v + k.vertices.len(), i + k.indices.len()));
+        (self.vertices.len() + detailed.0 + self.connectors.vertices.len(), self.indices.len() + detailed.1 + self.connectors.indices.len())
+    }
+}
+
 /// How a unit's model is painted for a side ([`ModelLibrary::add_unit_for_side`]).
 struct UnitPaint<'t> {
     /// Its key in the library.
@@ -1262,6 +1270,7 @@ impl ModelLibrary {
                 (paint.key.clone(), built)
             })
             .collect();
+        self.reserve_for(&built);
         self.prebuilt.extend(built);
         self.build_time += started.elapsed();
     }
@@ -1284,8 +1293,18 @@ impl ModelLibrary {
                 (key.clone(), self.build(name, model, |name, _| textures.get(name), paint_map, palette, Recipe { shapes: Shapes::Detailed, livery: None, untextured: None }))
             })
             .collect();
+        self.reserve_for(&built);
         self.prebuilt.extend(built);
         self.build_time += started.elapsed();
+    }
+
+    /// Room for models built ahead in the library, taken at once: grown a model at a time, its
+    /// vertices were copied again each time they outgrew their room, into memory taken afresh.
+    /// (With room to spare as it grows, for the few models added after, as the ore's.)
+    fn reserve_for(&mut self, built: &[(String, Built)]) {
+        let (vertices, indices) = built.iter().map(|(_, b)| b.room()).fold((0, 0), |(v, i), (bv, bi)| (v + bv, i + bi));
+        self.vertices.reserve(vertices);
+        self.indices.reserve(indices);
     }
 
     /// Lets go of the models built ahead and never added ([`ModelLibrary::prebuild_units`]).
@@ -2085,6 +2104,58 @@ const FAR_FROM_EDGES: f32 = 4096.0;
 /// other face (as smoothing, mending and making forms whole leave such pieces be).
 const DENSE_FACES: usize = 4096;
 
+/// Each face's outline as the edge searches read it (`worn_edges`, `open_edges`): the direction
+/// into the face across each of its edges, worked out once rather than again for every point
+/// looked at, and the box round its corners. (The same sums as they were, so the same answers,
+/// to the bit.)
+struct Outlines {
+    /// Face `j`'s edges' directions inwards: `inward[first[j]..first[j + 1]]`.
+    inward: Vec<Vec3>,
+    first: Vec<usize>,
+    /// Each face's corners' least and greatest x, y and z.
+    bounds: Vec<(Vec3, Vec3)>,
+}
+
+impl Outlines {
+    fn of(faces: &[&Face]) -> Outlines {
+        let mut inward = Vec::with_capacity(faces.iter().map(|g| g.corners.len()).sum());
+        let mut first = Vec::with_capacity(faces.len() + 1);
+        for g in faces {
+            first.push(inward.len());
+            let n = g.corners.len();
+            let centre = g.corners.iter().copied().sum::<Vec3>() / n as f32;
+            inward.extend((0..n).map(|k| {
+                let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
+                let inward = g.normal.cross(b - a).normalize_or_zero();
+                if (centre - a).dot(inward) < 0.0 { -inward } else { inward }
+            }));
+        }
+        first.push(inward.len());
+        let bounds = faces.iter().map(|g| g.corners.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), &p| (lo.min(p), hi.max(p)))).collect();
+        Outlines { inward, first, bounds }
+    }
+
+    /// Whether `p` lies on face `g`, face `j` of those it was made of: in its plane and inside its
+    /// outline, to a tolerance.
+    fn on_face(&self, j: usize, g: &Face, p: Vec3) -> bool {
+        if (p - g.corners[0]).dot(g.normal).abs() > 0.2 {
+            return false;
+        }
+        g.corners.iter().zip(&self.inward[self.first[j]..self.first[j + 1]]).all(|(&a, &inward)| (p - a).dot(inward) > -0.25)
+    }
+
+    /// Whether `p` lies too far outside the box round face `j`'s corners to be within `reach` of
+    /// any of its edges, however a point along one rounds: never when it may be.
+    fn beyond(&self, j: usize, p: Vec3, reach: f32) -> bool {
+        let (lo, hi) = self.bounds[j];
+        // (Rounding puts a point worked out along an edge outside the box by under a millionth
+        // of its distance from the origin: the room is a hundredth of a unit more than `reach`,
+        // and ten times that share.)
+        let room = reach + 0.01 + 1e-5 * lo.abs().max(hi.abs()).max_element();
+        (p - hi).max_element() > room || (lo - p).max_element() > room
+    }
+}
+
 fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
     // Joints flatter than this (the cosine between the faces' normals) show no edge.
     const FLAT: f32 = 0.96;
@@ -2118,22 +2189,7 @@ fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
                 .push(i);
         }
     }
-    // Whether `p` lies on face `g` (in its plane, inside its outline), to a tolerance.
-    let on_face = |g: &Face, p: Vec3| {
-        if (p - g.corners[0]).dot(g.normal).abs() > 0.2 {
-            return false;
-        }
-        let n = g.corners.len();
-        let centre = g.corners.iter().copied().sum::<Vec3>() / n as f32;
-        (0..n).all(|k| {
-            let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
-            let mut inward = g.normal.cross(b - a).normalize_or_zero();
-            if (centre - a).dot(inward) < 0.0 {
-                inward = -inward;
-            }
-            (p - a).dot(inward) > -0.25
-        })
-    };
+    let outlines = Outlines::of(faces);
     faces
         .iter()
         .enumerate()
@@ -2167,9 +2223,9 @@ fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
                                 j != i && !twin(i, j) && !(late[j] && !late[i]) && faces[j].normal.dot(f.normal) < FLAT
                             })
                             .filter(|&j| {
-                                on_face(faces[j], a)
-                                    && on_face(faces[j], b)
-                                    && on_face(faces[j], mid)
+                                outlines.on_face(j, faces[j], a)
+                                    && outlines.on_face(j, faces[j], b)
+                                    && outlines.on_face(j, faces[j], mid)
                             })
                             .collect()
                     } else {
@@ -2232,22 +2288,7 @@ fn open_edges(faces: &[&Face], back: &[bool], late: &[bool]) -> Vec<Vec<bool>> {
             by_edge.entry(edge_key(f.corners[k], f.corners[(k + 1) % n])).or_default().push(i);
         }
     }
-    // Whether `p` is on face `g`'s outline or inside it, in its plane.
-    let on_face = |g: &Face, p: Vec3| {
-        if (p - g.corners[0]).dot(g.normal).abs() > 0.2 {
-            return false;
-        }
-        let n = g.corners.len();
-        let centre = g.corners.iter().copied().sum::<Vec3>() / n as f32;
-        (0..n).all(|k| {
-            let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
-            let mut inward = g.normal.cross(b - a).normalize_or_zero();
-            if (centre - a).dot(inward) < 0.0 {
-                inward = -inward;
-            }
-            (p - a).dot(inward) > -0.25
-        })
-    };
+    let outlines = Outlines::of(faces);
     // Whether `p` lies on one of face `g`'s edges.
     let on_edge = |g: &Face, p: Vec3| {
         let n = g.corners.len();
@@ -2281,8 +2322,8 @@ fn open_edges(faces: &[&Face], back: &[bool], late: &[bool]) -> Vec<Vec<bool>> {
                         j != i
                             && !twin(i, j)
                             && !(late[j] && !late[i])
-                            && (g.normal.dot(f.normal) < 0.96 && on_face(g, a) && on_face(g, b) && on_face(g, mid)
-                                || on_edge(g, mid) && on_edge(g, a.lerp(b, 0.25)) && on_edge(g, a.lerp(b, 0.75)))
+                            && (g.normal.dot(f.normal) < 0.96 && outlines.on_face(j, g, a) && outlines.on_face(j, g, b) && outlines.on_face(j, g, mid)
+                                || !outlines.beyond(j, mid, 0.15) && on_edge(g, mid) && on_edge(g, a.lerp(b, 0.25)) && on_edge(g, a.lerp(b, 0.75)))
                     })
                 })
                 .collect()
@@ -4306,6 +4347,235 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    /// `worn_edges` as it was: each face's outline worked out again for every point looked at.
+    fn worn_edges_point_by_point(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
+        const FLAT: f32 = 0.96;
+        const RIM: f32 = 0.45;
+        let key = |p: Vec3| [(p.x * 8.0).round() as i32, (p.y * 8.0).round() as i32, (p.z * 8.0).round() as i32];
+        let edge_key = |a: Vec3, b: Vec3| {
+            let (ka, kb) = (key(a), key(b));
+            if ka <= kb { (ka, kb) } else { (kb, ka) }
+        };
+        let centres: Vec<Vec3> = faces.iter().map(|f| f.corners.iter().copied().sum::<Vec3>() / f.corners.len() as f32).collect();
+        let twin = |i: usize, j: usize| faces[i].normal.dot(faces[j].normal) < -0.95 && centres[i].distance(centres[j]) < 0.5;
+        let mut by_edge: HashMap<([i32; 3], [i32; 3]), Vec<usize>> = HashMap::new();
+        for (i, f) in faces.iter().enumerate() {
+            let n = f.corners.len();
+            for k in 0..n {
+                by_edge.entry(edge_key(f.corners[k], f.corners[(k + 1) % n])).or_default().push(i);
+            }
+        }
+        // Whether `p` lies on face `g` (in its plane, inside its outline), to a tolerance.
+        let on_face = |g: &Face, p: Vec3| {
+            if (p - g.corners[0]).dot(g.normal).abs() > 0.2 {
+                return false;
+            }
+            let n = g.corners.len();
+            let centre = g.corners.iter().copied().sum::<Vec3>() / n as f32;
+            (0..n).all(|k| {
+                let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
+                let mut inward = g.normal.cross(b - a).normalize_or_zero();
+                if (centre - a).dot(inward) < 0.0 {
+                    inward = -inward;
+                }
+                (p - a).dot(inward) > -0.25
+            })
+        };
+        faces
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let n = f.corners.len();
+                let mut edges: Vec<WornEdge> = (0..n)
+                    .filter_map(|k| {
+                        let (a, b) = (f.corners[k], f.corners[(k + 1) % n]);
+                        let along = b - a;
+                        if along.length_squared() < 1e-6 {
+                            return None;
+                        }
+                        let mut inward = f.normal.cross(along).normalize_or_zero();
+                        if (centres[i] - a).dot(inward) < 0.0 {
+                            inward = -inward;
+                        }
+                        let shared: Vec<usize> = by_edge[&edge_key(a, b)].iter().copied().filter(|&j| j != i && !twin(i, j) && !(late[j] && !late[i])).collect();
+                        let curved = shared.len() == 1 && f.normal.dot(faces[shared[0]].normal) >= smooth::SHALLOW;
+                        let across: Vec<usize> = if shared.is_empty() && faces.len() <= DENSE_FACES {
+                            let mid = (a + b) * 0.5;
+                            (0..faces.len())
+                                .filter(|&j| j != i && !twin(i, j) && !(late[j] && !late[i]) && faces[j].normal.dot(f.normal) < FLAT)
+                                .filter(|&j| on_face(faces[j], a) && on_face(faces[j], b) && on_face(faces[j], mid))
+                                .collect()
+                        } else {
+                            shared
+                        };
+                        let weight = match across.iter().filter(|_| !curved).min_by(|&&x, &&y| f.normal.dot(faces[x].normal).total_cmp(&f.normal.dot(faces[y].normal))) {
+                            None if curved => 0.0,
+                            None => RIM,
+                            Some(&j) => {
+                                let cos = f.normal.dot(faces[j].normal);
+                                if cos > FLAT {
+                                    0.0
+                                } else {
+                                    let sharp = ((1.0 - cos) * 1.6).clamp(0.3, 1.0);
+                                    if inward.dot(faces[j].normal) < 0.0 { sharp } else { -0.8 * sharp }
+                                }
+                            }
+                        };
+                        (weight != 0.0).then_some(WornEdge { at: a, inward, weight })
+                    })
+                    .collect();
+                edges.sort_by(|x, y| y.weight.abs().total_cmp(&x.weight.abs()));
+                edges.truncate(4);
+                edges
+            })
+            .collect()
+    }
+
+    /// `open_edges` as it was: each face's outline worked out again for every point looked at,
+    /// and every face's edges measured to every edge's middle.
+    fn open_edges_point_by_point(faces: &[&Face], back: &[bool], late: &[bool]) -> Vec<Vec<bool>> {
+        let key = |p: Vec3| [(p.x * 8.0).round() as i32, (p.y * 8.0).round() as i32, (p.z * 8.0).round() as i32];
+        let edge_key = |a: Vec3, b: Vec3| {
+            let (ka, kb) = (key(a), key(b));
+            if ka <= kb { (ka, kb) } else { (kb, ka) }
+        };
+        let mut by_edge: HashMap<([i32; 3], [i32; 3]), Vec<usize>> = HashMap::new();
+        for (i, f) in faces.iter().enumerate() {
+            let n = f.corners.len();
+            for k in 0..n {
+                by_edge.entry(edge_key(f.corners[k], f.corners[(k + 1) % n])).or_default().push(i);
+            }
+        }
+        // Whether `p` is on face `g`'s outline or inside it, in its plane.
+        let on_face = |g: &Face, p: Vec3| {
+            if (p - g.corners[0]).dot(g.normal).abs() > 0.2 {
+                return false;
+            }
+            let n = g.corners.len();
+            let centre = g.corners.iter().copied().sum::<Vec3>() / n as f32;
+            (0..n).all(|k| {
+                let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
+                let mut inward = g.normal.cross(b - a).normalize_or_zero();
+                if (centre - a).dot(inward) < 0.0 {
+                    inward = -inward;
+                }
+                (p - a).dot(inward) > -0.25
+            })
+        };
+        let on_edge = |g: &Face, p: Vec3| {
+            let n = g.corners.len();
+            (0..n).any(|k| {
+                let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                (a + ab * t).distance(p) < 0.15
+            })
+        };
+        let centres: Vec<Vec3> = faces.iter().map(|f| f.corners.iter().copied().sum::<Vec3>() / f.corners.len().max(1) as f32).collect();
+        let twin = |i: usize, j: usize| (back[i] || back[j]) && faces[i].normal.dot(faces[j].normal) < -0.95 && centres[i].distance(centres[j]) < 0.05 && faces[i].corners.len() == faces[j].corners.len();
+        faces
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let n = f.corners.len();
+                (0..n)
+                    .map(|k| {
+                        let (a, b) = (f.corners[k], f.corners[(k + 1) % n]);
+                        if by_edge[&edge_key(a, b)].iter().any(|&j| j != i && !twin(i, j) && !(late[j] && !late[i])) {
+                            return false;
+                        }
+                        if faces.len() > DENSE_FACES {
+                            return true;
+                        }
+                        let mid = (a + b) * 0.5;
+                        !faces.iter().enumerate().any(|(j, g)| {
+                            j != i
+                                && !twin(i, j)
+                                && !(late[j] && !late[i])
+                                && (g.normal.dot(f.normal) < 0.96 && on_face(g, a) && on_face(g, b) && on_face(g, mid)
+                                    || on_edge(g, mid) && on_edge(g, a.lerp(b, 0.25)) && on_edge(g, a.lerp(b, 0.75)))
+                        })
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// With each face's outline worked out once and faces far from an edge passed over, the edge
+    /// searches find what they found point by point, to the bit: on boxes, steps, sheets and
+    /// scatters of faces in every size, near and far from each other's edges, at the origin and
+    /// far from it.
+    #[test]
+    fn the_edges_are_found_as_they_were_point_by_point() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let mut pieces: Vec<Vec<Face>> = Vec::new();
+        for far in [0.0f32, 37.0, 900.0, 20_000.0] {
+            let o = Vec3::splat(far);
+            let mut step = boxed(o, o + Vec3::new(10.0, 5.0, 10.0));
+            step.extend(boxed(o + Vec3::new(10.0, 0.0, 0.0), o + Vec3::new(20.0, 15.0, 10.0)));
+            pieces.push(step);
+            for scale in [0.3f32, 1.0, 4.0] {
+                // Faces scattered round each other: triangles and quads in a few planes, some
+                // sharing corners, some lying a little off another's edges.
+                let mut faces = Vec::new();
+                for _ in 0..60 {
+                    let base = o + Vec3::new(random(), random(), random()) * 12.0 * scale;
+                    let plane = (random() * 3.0) as usize;
+                    let at = |u: f32, v: f32| match plane {
+                        0 => base + Vec3::new(u, v, 0.0),
+                        1 => base + Vec3::new(u, 0.0, v),
+                        _ => base + Vec3::new(0.0, u, v),
+                    };
+                    let (w, h) = (0.05 + random() * 3.0 * scale, 0.05 + random() * 3.0 * scale);
+                    let mut corners = vec![at(0.0, 0.0), at(w, 0.0), at(w, h)];
+                    if random() < 0.5 {
+                        corners.push(at(0.0, h));
+                    }
+                    if random() < 0.5 {
+                        corners.reverse();
+                    }
+                    let normal = face_normal(&corners);
+                    faces.push(Face { corners, normal });
+                    // (One beside it, a little off its edge or on it.)
+                    if random() < 0.6 {
+                        let off = [0.0, 0.1, 0.14, 0.149, 0.151, 0.16, 0.2, 0.24, 0.26, 0.3][(random() * 10.0) as usize % 10];
+                        let corners = vec![at(0.0, -off), at(w, -off), at(w * 0.5, -off - 1.0 * scale)];
+                        let normal = face_normal(&corners);
+                        faces.push(Face { corners, normal });
+                        let tilt = vec![at(0.0, 0.0) + Vec3::splat(off), at(w, 0.0) + Vec3::splat(off), base + Vec3::new(1.0, 1.0, 1.0) * scale];
+                        let normal = face_normal(&tilt);
+                        faces.push(Face { corners: tilt, normal });
+                    }
+                }
+                pieces.push(faces);
+            }
+        }
+        let mut edges = 0;
+        for faces in &pieces {
+            let refs: Vec<&Face> = faces.iter().collect();
+            for flags in 0..4 {
+                let late: Vec<bool> = (0..refs.len()).map(|i| flags & 1 != 0 && i % 3 == 0).collect();
+                let back: Vec<bool> = (0..refs.len()).map(|i| flags & 2 != 0 && i % 2 == 0).collect();
+                let (worn, was) = (worn_edges(&refs, &late), worn_edges_point_by_point(&refs, &late));
+                assert_eq!(worn.len(), was.len());
+                for (w, v) in worn.iter().zip(&was) {
+                    let bits = |e: &WornEdge| (e.at.to_array().map(f32::to_bits), e.inward.to_array().map(f32::to_bits), e.weight.to_bits());
+                    assert_eq!(w.iter().map(bits).collect::<Vec<_>>(), v.iter().map(bits).collect::<Vec<_>>());
+                }
+                let open = open_edges(&refs, &back, &late);
+                assert_eq!(open, open_edges_point_by_point(&refs, &back, &late));
+                edges += open.iter().flatten().filter(|&&o| !o).count();
+            }
+        }
+        assert!(edges > 100, "faces met along their edges: {edges}");
     }
 
     #[test]

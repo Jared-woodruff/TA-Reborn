@@ -289,30 +289,50 @@ impl PaintedSea {
         };
         let sea_level = field.sea_level;
         let (w, h) = (field.width as usize, field.height as usize);
-        let wet: Vec<bool> = field.heights.iter().map(|&v| (v as f32) < sea_level).collect();
+        use rayon::prelude::*;
+        let wet: Vec<bool> = field.heights.par_iter().map(|&v| (v as f32) < sea_level).collect();
         let dist = shore_distance(&wet, w, h, 6);
         // Deep sea well away from any shore, and beach 2-4 cells from the waterline (past the
         // mixed pixels of the painted edge itself). Every other vertex is plenty for a mean.
         // Shallow seas have no deep water (Cluster Freak and Temblorian Mist paint their mist on
         // a bed at height 0 under a sea level of 10): there the open sea away from the shore, at
         // any depth, stands in for it.
+        // (Each row's blocks on a core of its own, then taken in their order: the sums below are
+        // the same, to the bit.)
+        enum Sample {
+            Deep(Vec3),
+            Open(Vec3),
+            Shore(Vec3),
+        }
+        let rows: Vec<usize> = (0..h).step_by(2).collect();
+        let samples: Vec<Vec<Sample>> = rows
+            .par_iter()
+            .map(|&z| {
+                let mut row = Vec::new();
+                for x in (0..w).step_by(2) {
+                    let i = z * w + x;
+                    let height = field.heights[i] as f32;
+                    let art = (x as i32 * 16, z as i32 * 16 - (height * 0.5) as i32);
+                    if wet[i] && dist[i] >= 3 {
+                        row.extend(block(art.0, art.1).map(|b| if height < sea_level - 12.0 { Sample::Deep(b) } else { Sample::Open(b) }));
+                    } else if !wet[i] && (2..=4).contains(&dist[i]) {
+                        row.extend(block(art.0, art.1).map(Sample::Shore));
+                    }
+                }
+                row
+            })
+            .collect();
         let mut sea = Vec::new();
         let mut open = Vec::new();
         let mut shore = Vec::new();
-        for z in (0..h).step_by(2) {
-            for x in (0..w).step_by(2) {
-                let i = z * w + x;
-                let height = field.heights[i] as f32;
-                let art = (x as i32 * 16, z as i32 * 16 - (height * 0.5) as i32);
-                if wet[i] && dist[i] >= 3 {
-                    let b = block(art.0, art.1);
-                    if height < sea_level - 12.0 {
-                        sea.extend(b);
-                    }
-                    open.extend(b);
-                } else if !wet[i] && (2..=4).contains(&dist[i]) {
-                    shore.extend(block(art.0, art.1));
+        for sample in samples.into_iter().flatten() {
+            match sample {
+                Sample::Deep(b) => {
+                    sea.push(b);
+                    open.push(b);
                 }
+                Sample::Open(b) => open.push(b),
+                Sample::Shore(b) => shore.push(b),
             }
         }
         let sea = if sea.len() >= 8 { sea } else { open };
@@ -591,9 +611,13 @@ pub(crate) fn shore_distances(width: u32, height: u32, heights: &[f32], sea: f32
         }
         (found == 2).then_some((ends[0], ends[1]))
     };
-    let mut out = Vec::with_capacity(((rect[2] - rect[0]) * (rect[3] - rect[1])) as usize);
-    for z in rect[1] as i32..rect[3] as i32 {
-        for x in rect[0] as i32..rect[2] as i32 {
+    // (Each vertex on its own: a row at a time, on every core.)
+    use rayon::prelude::*;
+    let across = rect[2].saturating_sub(rect[0]) as usize;
+    let mut out = vec![0u8; across * rect[3].saturating_sub(rect[1]) as usize];
+    out.par_chunks_mut(across.max(1)).enumerate().for_each(|(row, out)| {
+        let z = rect[1] as i32 + row as i32;
+        for (out, x) in out.iter_mut().zip(rect[0] as i32..rect[2] as i32) {
             let wet = level(x, z) < 0.0;
             // Segments within reach lie in the 4 x 4 cells around the vertex, and only where
             // their corners are not all on one side.
@@ -616,44 +640,56 @@ pub(crate) fn shore_distances(width: u32, height: u32, heights: &[f32], sea: f32
                 }
             }
             let d = if wet { best } else { -best };
-            out.push((128.0 + d * 4.0).round().clamp(0.0, 255.0) as u8);
+            *out = (128.0 + d * 4.0).round().clamp(0.0, 255.0) as u8;
         }
-    }
+    });
     out
 }
 
 /// Chebyshev distance in cells (1 = next to it, capped at `cap`) from every heightmap vertex
-/// to the nearest vertex on the other side of sea level. Two-pass distance transform.
+/// to the nearest vertex on the other side of sea level: the vertices next to one (1), then
+/// how far each is from the nearest of those, along its row, then up and down its column
+/// (the furthest of the two ways), each row on a core of its own.
 fn shore_distance(wet: &[bool], w: usize, h: usize, cap: u8) -> Vec<u8> {
+    use rayon::prelude::*;
     let at = |x: i64, z: i64| (x >= 0 && z >= 0 && (x as usize) < w && (z as usize) < h).then(|| z as usize * w + x as usize);
+    // (Next to a vertex on the other side.)
+    let mut next = vec![false; w * h];
+    next.par_chunks_mut(w.max(1)).enumerate().for_each(|(z, row)| {
+        for (x, next) in row.iter_mut().enumerate() {
+            let (x, z) = (x as i64, z as i64);
+            let i = z as usize * w + x as usize;
+            *next = (-1..=1).any(|dz| (-1..=1).any(|dx| at(x + dx, z + dz).is_some_and(|j| wet[j] != wet[i])));
+        }
+    });
+    // (Nothing further than `cap` counts: it is `cap` away.)
+    let far = cap as usize;
+    let mut along = vec![cap; w * h];
+    along.par_chunks_mut(w.max(1)).enumerate().for_each(|(z, row)| {
+        let next = &next[z * w..(z + 1) * w];
+        let mut last = None;
+        for (x, along) in row.iter_mut().enumerate() {
+            last = if next[x] { Some(x) } else { last };
+            *along = last.map_or(far, |l| (x - l).min(far)) as u8;
+        }
+        let mut first = None;
+        for (x, along) in row.iter_mut().enumerate().rev() {
+            first = if next[x] { Some(x) } else { first };
+            *along = (*along).min(first.map_or(far, |f| (f - x).min(far)) as u8);
+        }
+    });
     let mut d = vec![cap; w * h];
-    for z in 0..h as i64 {
-        for x in 0..w as i64 {
-            let i = at(x, z).unwrap_or(0);
-            let differs = (-1..=1).any(|dz| (-1..=1).any(|dx| at(x + dx, z + dz).is_some_and(|j| wet[j] != wet[i])));
-            if differs {
-                d[i] = 1;
-            }
+    d.par_chunks_mut(w.max(1)).enumerate().for_each(|(z, row)| {
+        let rows = z.saturating_sub(far)..(z + far + 1).min(h);
+        for (x, d) in row.iter_mut().enumerate() {
+            *d = if next[z * w + x] {
+                1
+            } else {
+                let nearest = rows.clone().map(|r| r.abs_diff(z).max(along[r * w + x] as usize)).min().unwrap_or(far);
+                (nearest + 1).min(far) as u8
+            };
         }
-    }
-    let mut relax = |x: i64, z: i64, neighbours: [(i64, i64); 4]| {
-        let i = at(x, z).unwrap_or(0);
-        for (dx, dz) in neighbours {
-            if let Some(j) = at(x + dx, z + dz) {
-                d[i] = d[i].min(d[j].saturating_add(1));
-            }
-        }
-    };
-    for z in 0..h as i64 {
-        for x in 0..w as i64 {
-            relax(x, z, [(-1, 0), (-1, -1), (0, -1), (1, -1)]);
-        }
-    }
-    for z in (0..h as i64).rev() {
-        for x in (0..w as i64).rev() {
-            relax(x, z, [(1, 0), (1, 1), (0, 1), (-1, 1)]);
-        }
-    }
+    });
     d
 }
 
@@ -811,6 +847,65 @@ mod tests {
         let part = shore_distances(40, 40, &floats(&f.heights), 50.0, [10, 12, 30, 25]);
         for z in 12..25 {
             assert_eq!(&part[(z - 12) * 20..(z - 12) * 20 + 20], &whole[z * 40 + 10..z * 40 + 30]);
+        }
+    }
+
+    /// The distances as the two-pass transform found them (each vertex relaxed from those it
+    /// had passed, forwards, then backwards).
+    fn shore_distance_in_two_passes(wet: &[bool], w: usize, h: usize, cap: u8) -> Vec<u8> {
+        let at = |x: i64, z: i64| (x >= 0 && z >= 0 && (x as usize) < w && (z as usize) < h).then(|| z as usize * w + x as usize);
+        let mut d = vec![cap; w * h];
+        for z in 0..h as i64 {
+            for x in 0..w as i64 {
+                let i = at(x, z).unwrap_or(0);
+                let differs = (-1..=1).any(|dz| (-1..=1).any(|dx| at(x + dx, z + dz).is_some_and(|j| wet[j] != wet[i])));
+                if differs {
+                    d[i] = 1;
+                }
+            }
+        }
+        let mut relax = |x: i64, z: i64, neighbours: [(i64, i64); 4]| {
+            let i = at(x, z).unwrap_or(0);
+            for (dx, dz) in neighbours {
+                if let Some(j) = at(x + dx, z + dz) {
+                    d[i] = d[i].min(d[j].saturating_add(1));
+                }
+            }
+        };
+        for z in 0..h as i64 {
+            for x in 0..w as i64 {
+                relax(x, z, [(-1, 0), (-1, -1), (0, -1), (1, -1)]);
+            }
+        }
+        for z in (0..h as i64).rev() {
+            for x in (0..w as i64).rev() {
+                relax(x, z, [(1, 0), (1, 1), (0, 1), (-1, 1)]);
+            }
+        }
+        d
+    }
+
+    /// Found row by row, then column by column, the distances are the two passes': on seas and
+    /// lands of every shape and size, a vertex to a map and a line to a grid, with every cap.
+    #[test]
+    fn shore_distances_by_rows_and_columns_are_the_two_passes() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (w, h) in [(0usize, 0usize), (1, 1), (1, 7), (7, 1), (2, 3), (16, 9), (40, 33), (97, 61)] {
+            let mut grids: Vec<Vec<bool>> = [0, 3, 30, 50, 70, 97, 100].iter().map(|&share| (0..w * h).map(|_| random() % 100 < share).collect()).collect();
+            grids.push((0..w * h).map(|i| (i % w.max(1)) * 3 < w).collect());
+            grids.push((0..w * h).map(|i| (i % w.max(1) + i / w.max(1)) % 2 == 0).collect());
+            grids.push((0..w * h).map(|i| (i % w.max(1)).abs_diff(w / 2) + (i / w.max(1)).abs_diff(h / 2) < 5).collect());
+            for wet in &grids {
+                for cap in [0, 1, 2, 3, 6, 9, 255] {
+                    assert_eq!(shore_distance(wet, w, h, cap), shore_distance_in_two_passes(wet, w, h, cap), "{w}x{h}, cap {cap}: {wet:?}");
+                }
+            }
         }
     }
 
