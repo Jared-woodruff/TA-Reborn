@@ -13,8 +13,9 @@ mod profile;
 
 use std::path::Path;
 
+use ta_ai_api::{Fx, FxVec3};
 use ta_ai_host::{AiFiles, Engine, ModuleAi};
-use ta_sim::{Command, Sim};
+use ta_sim::{Command, Order, Sim};
 
 /// The module the game ships.
 const SHIPPED: &[u8] = include_bytes!("../../../assets/mods/ta42/ai/ta42.wasm");
@@ -22,7 +23,7 @@ const SHIPPED: &[u8] = include_bytes!("../../../assets/mods/ta42/ai/ta42.wasm");
 /// What the module shipped was built from: the SHA-256 of TA42 AI's sources, as
 /// [`sources_digest`] reads them. After changing them, build the module again (`ta-tools ai build
 /// sdk/ta42 --mod assets/mods/ta42`) and set this to the digest the test prints.
-const SOURCES: &str = "14b033ca59a079d4025e3b47b37e66478ece0a130bc29b822bdbd5b68360ec61";
+const SOURCES: &str = "61830d5c96ad6b5568b9a3e0ef01b93d1059c5d48008a52c3845225f9148fa7d";
 
 /// TA42 AI's sources (`sdk/ta42`: its crates' `Cargo.toml` and Rust files), each by its path in
 /// the folder (`/` between folders) in order, its line ends LF: the SHA-256 of them all.
@@ -175,5 +176,120 @@ fn it_keeps_to_the_maps_profile_when_asked() {
             let t = limited.sim.types.id(name).unwrap();
             assert_eq!(limited.most[t], 1, "kept to one {name} at a time");
         }
+    });
+}
+
+/// The made-up battle under a sea at 40, over ground lowered to `floor`'s height for each cell
+/// (in cells) where that is lower than the made-up map's own, its features cleared there: a lake,
+/// a river. Player 0 has sixteen tanks at its base, player 1 an extractor at each of `extractors`
+/// (in cells); the fog of war is off. (A ground unit without a model stands 8 high, so a building
+/// or a tank is under the water where the floor is below 32. The made-up tanks ford water up to
+/// 12 deep, and their cannon neither fire into the water nor from under it.)
+fn water_battle(floor: impl Fn(i64, i64) -> i64, extractors: &[(i64, i64)]) -> Sim {
+    let c = common::CELLS as i64;
+    let mut sim = common::synthetic_with(2, 3, &ta_data::MapInfo::default(), |map| {
+        map.sea_level = 40;
+        for z in 0..c {
+            for x in 0..c {
+                let (i, h) = ((z * c + x) as usize, floor(x, z).min(255) as u8);
+                if h < map.heights[i] {
+                    map.heights[i] = h;
+                    map.features[i] = ta_formats::tnt::FEATURE_NONE;
+                }
+            }
+        }
+    });
+    sim.los_enabled = false;
+    let (tank, extractor) = (sim.types.id("TANK").unwrap(), sim.types.id("EXTRACTOR").unwrap());
+    for k in 0..16 {
+        sim.spawn_unit(tank, 0, FxVec3::from_ints((14 + 2 * (k % 4)) * 16, 0, (26 + 2 * (k / 4)) * 16), 0, true).unwrap();
+    }
+    for &(x, z) in extractors {
+        sim.spawn_unit(extractor, 1, FxVec3::from_ints(x * 16, 0, z * 16), 0, true).unwrap();
+    }
+    sim
+}
+
+/// The middle of the lake of [`its_zone_groups_go_only_where_their_guns_reach`], in cells:
+/// towards player 1's side of the map, off the way between the two bases.
+const LAKE: (i64, i64) = (100, 60);
+
+/// Its zone groups go only where their guns reach (after pull request 248's `d8ecc9b8`, its
+/// author's own fix): an enemy extractor on a lake's floor, under the water, draws no group of
+/// tanks (one went to the zone's middle and stayed there, unable to fire into the water, held out
+/// of the waves for the rest of the battle); with a second extractor on the bank, a group goes,
+/// destroys that one and leaves, though the zone still holds the first.
+#[test]
+fn its_zone_groups_go_only_where_their_guns_reach() {
+    common::with_stack(|| {
+        let hard = options(&[("difficulty", "hard")]);
+        let (floor, bank) = (LAKE, (LAKE.0, LAKE.1 + 9));
+        let px = |(x, z): (i64, i64)| FxVec3::from_ints(x * 16, 0, z * 16);
+        // (Its zone's middle is 128 px from the lake's; the way between the bases passes 450 px
+        // from it.)
+        let near = |p: FxVec3| p.within_xz(px(LAKE), Fx::from_int(300));
+        // The most units it sent at the lake at once, its tanks there as the battle ended, and
+        // player 1's extractors left standing.
+        let at_lake = |played: &Played| {
+            let sent = played.orders.iter().flat_map(|(_, c)| c).filter_map(|c| match c {
+                Command::Order { units, order: Order::Fight(p), .. } if near(*p) => Some(units.len()),
+                _ => None,
+            });
+            let types = &played.sim.types;
+            let (tank, extractor) = (types.id("TANK").unwrap(), types.id("EXTRACTOR").unwrap());
+            let there = played.sim.units().filter(|u| u.owner == 0 && u.type_id == tank && !u.dead && near(u.pos)).count();
+            let left: Vec<bool> = [floor, bank].map(|at| played.sim.units().any(|u| u.owner == 1 && u.type_id == extractor && !u.dead && u.pos.within_xz(px(at), Fx::from_int(32)))).into();
+            (sent.max().unwrap_or(0), there, left)
+        };
+        // (The one on the floor is under the water, the one on the bank is not.)
+        let lake = |x: i64, z: i64| 20 + 3 * ((x - LAKE.0).pow(2) + (z - LAKE.1).pow(2)).isqrt();
+        let sim = water_battle(lake, &[floor, bank]);
+        let submerged: Vec<bool> = sim.units().filter(|u| u.owner == 1 && u.type_id == sim.types.id("EXTRACTOR").unwrap()).map(|u| sim.submerged(u)).collect();
+        assert_eq!(submerged, [true, false], "the floor's under the water, the bank's not");
+
+        let (sent, there, left) = at_lake(&play(SHIPPED, water_battle(lake, &[floor]), &hard, &AiFiles::none(), 150));
+        assert_eq!((sent, there), (0, 0), "none sent at an extractor under the water: {sent} sent, {there} there at the end");
+        assert_eq!(left, [true, false]);
+
+        let (sent, there, left) = at_lake(&play(SHIPPED, sim, &hard, &AiFiles::none(), 150));
+        assert!(sent >= 3, "a group sent at the extractor on the bank: {sent} units at most");
+        assert_eq!(left, [true, false], "the extractor on the bank destroyed, the one under the water left");
+        assert_eq!(there, 0, "the group gone from the lake once it could hit nothing there");
+    });
+}
+
+/// A zone group fords a river on its way to its zone, its cannon unable to fire while it is under
+/// the water, and goes on: none of it is sent back on the way. (Its members are asked whether they
+/// can fight at the zone, not whether they can fire from where they stand.)
+#[test]
+fn its_zone_groups_ford_rivers_on_their_way() {
+    common::with_stack(|| {
+        // A river from north to south, 4 cells across and 10 deep, its banks rising 3 a cell,
+        // between player 0's base and an extractor of player 1's: the made-up tanks ford it, under
+        // the water as they cross.
+        let river = |x: i64, _: i64| 30 + 3 * if x < 58 { 58 - x } else { (x - 61).max(0) };
+        let at = FxVec3::from_ints(100 * 16, 0, 60 * 16);
+        let mut sim = water_battle(river, &[(100, 60)]);
+        let (tank, extractor) = (sim.types.id("TANK").unwrap(), sim.types.id("EXTRACTOR").unwrap());
+        let theirs = sim.units().find(|u| u.owner == 1 && u.type_id == extractor).unwrap().id;
+        let mut ai = ModuleAi::new(Engine::shared(), SHIPPED, 0, &options(&[("difficulty", "hard")]), &AiFiles::none(), &sim).unwrap();
+        // Fights it ordered elsewhere than the extractor's zone (its middle is 128 px from the
+        // extractor) while the extractor stood, and the most tanks under the water at once.
+        let (mut away, mut under) = (Vec::new(), 0);
+        while sim.unit(theirs).is_some_and(|u| !u.dead) && sim.tick < 30 * 120 {
+            let commands = ai.think(&sim).unwrap();
+            for c in &commands {
+                if let Command::Order { units, order: Order::Fight(p), .. } = c
+                    && !p.within_xz(at, Fx::from_int(300))
+                {
+                    away.push((sim.tick / 30, units.len(), p.x.to_int(), p.z.to_int()));
+                }
+            }
+            sim.step(&commands);
+            under = under.max(sim.units().filter(|u| u.owner == 0 && u.type_id == tank && !u.dead && sim.submerged(u)).count());
+        }
+        assert!(sim.unit(theirs).is_none_or(|u| u.dead), "the extractor destroyed within two minutes");
+        assert!(under > 0, "tanks under the water as they forded");
+        assert!(away.is_empty(), "no fight ordered away from the extractor's zone while it stood: {away:?} (second, units, x, z)");
     });
 }

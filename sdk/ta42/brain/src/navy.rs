@@ -83,11 +83,18 @@ impl SkirmishAi {
     /// stands (the simulation's `Sim::submerged_at` and `Sim::in_water_at`) and take an attack
     /// order on it (not a second weapon keeping to its own targets: `Sim::keeps_to_own_targets`).
     pub(crate) fn ground_target_range(&self, sim: &Battle, attacker: &Unit, target: usize, pos: FxVec3) -> Option<Fx> {
+        self.ground_reach(sim, attacker, target, pos, true)
+    }
+
+    /// [`Self::ground_target_range`], or, `as_it_stands` false, the same of `attacker` out of the
+    /// water: under it now, fording a river or crossing a lake on its way to a fight, it will fire
+    /// from the shore, and its weapons that cannot fire submerged count.
+    pub(crate) fn ground_reach(&self, sim: &Battle, attacker: &Unit, target: usize, pos: FxVec3, as_it_stands: bool) -> Option<Fx> {
         let (wet, submerged) = (sim.in_water_at(target, pos), sim.submerged_at(target, pos));
         let t = sim.unit_type(attacker);
         t.weapons.iter().enumerate().filter_map(|(slot, w)| Some((slot, sim.weapon_types.get((*w)?)))).filter(|&(slot, w)| {
             crate::info::hits_ground(w)
-                && (w.def.fire_submersed || !sim.submerged(attacker))
+                && (w.def.fire_submersed || !as_it_stands || !sim.submerged(attacker))
                 && (w.water || !submerged) && (!w.torpedo || wet)
                 && !sim.keeps_to_own_targets(t, slot, w, target, attacker.owner)
         }).map(|(_, w)| w.range).max()

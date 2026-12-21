@@ -548,6 +548,17 @@ impl SkirmishAi {
         }
     }
 
+    /// Whether `u` has a weapon for a unit of type `target` standing at `pos`, one in sight or a
+    /// building remembered: whether a group it goes with can fight there. As
+    /// [`Self::can_local_hit`] asks, but of `u` out of the water ([`Self::ground_reach`]): one
+    /// fording a river on its way cannot fire yet, but will from the far bank.
+    pub(crate) fn can_hit_at(&self, sim: &Battle, u: &Unit, target: usize, pos: FxVec3) -> bool {
+        let i = &self.info[u.type_id];
+        if self.info[target].kind == Locomotion::Air { i.air_dps > 0 } else {
+            i.ground_dps > 0 && self.ground_reach(sim, u, target, pos, false).is_some()
+        }
+    }
+
     /// Whether `u` carries a weapon that can damage a target under water (a deposit there
     /// stands for an underwater extractor; wave targeting must not send a surface gun at it).
     fn can_hit_underwater(&self, sim: &Battle, u: &Unit) -> bool {
