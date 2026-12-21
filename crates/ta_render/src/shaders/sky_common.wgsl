@@ -45,7 +45,7 @@ fn fbm3(p: vec3<f32>) -> f32 {
 
 // In space (`frame.liquid.y`): black all round, the band of the galaxy across it, faint
 // nebulae, and far below the map a planet, its night side dark, its day side banded, its
-// atmosphere a thin bright rim.
+// atmosphere a thin bright rim (none on a metal world: `frame.liquid.y` 2).
 fn space_backdrop(dir: vec3<f32>) -> vec3<f32> {
     var c = vec3<f32>(0.002, 0.002, 0.004);
     // The galaxy's band: a great circle tilted across the sky, brighter towards its core.
@@ -61,7 +61,7 @@ fn space_backdrop(dir: vec3<f32>) -> vec3<f32> {
     // The planet below: a disc about a fifth of the way round, straight down.
     let below = -dir.y;
     let r = 0.62;
-    if (below > r) {
+    if (below > r && frame.liquid.y < 1.5) {
         let d = sqrt(max(1.0 - below * below, 0.0)) / sqrt(1.0 - r * r);
         let lit = saturate(dot(normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(1e-4)), normalize(vec3<f32>(frame.celestial.x, 0.0, frame.celestial.z))) * 0.5 + 0.5);
         let bands = 0.5 + 0.5 * sin(dir.z * 38.0 + fbm3(dir * 6.0) * 2.5);
@@ -128,7 +128,7 @@ fn star_field(dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     let n = max(frame.night.a, frame.celestial.w);
     // (In space there is no horizon: stars below as above, but not over the planet below.)
     let space = frame.liquid.y > 0.5;
-    if (n <= 0.0 || (dir.y <= 0.0 && !space) || (space && -dir.y > 0.62)) {
+    if (n <= 0.0 || (dir.y <= 0.0 && !space) || (space && frame.liquid.y < 1.5 && -dir.y > 0.62)) {
         return vec3<f32>(0.0);
     }
     let a = abs(dir);

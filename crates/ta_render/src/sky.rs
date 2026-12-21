@@ -331,6 +331,9 @@ pub struct WorldSky {
     /// In space (0 or 1): no ground beyond the map, no horizon, the stars all round and below
     /// (and through the map's void cells).
     pub space: f32,
+    /// In space, a planet far below the map (an asteroid's), or nothing but stars there too (a
+    /// metal world's: all machine, no world to orbit).
+    pub planet_below: bool,
 }
 
 /// The sky of the world a map's OTA names as its `planet` (as the detail materials read it,
@@ -338,13 +341,18 @@ pub struct WorldSky {
 pub fn world_sky(planet: &str) -> WorldSky {
     let p = planet.to_ascii_lowercase();
     let has = |w: &str| p.contains(w);
-    let sky = |zenith: [f32; 3], horizon: [f32; 3], smoke: [f32; 4], clouds: f32, haze: f32| WorldSky { zenith, horizon, smoke, clouds, haze, airless: 0.0, space: 0.0 };
+    let sky = |zenith: [f32; 3], horizon: [f32; 3], smoke: [f32; 4], clouds: f32, haze: f32| WorldSky { zenith, horizon, smoke, clouds, haze, airless: 0.0, space: 0.0, planet_below: false };
     let clear = [0.0; 4];
+    let space = WorldSky { zenith: [0.01, 0.01, 0.015], horizon: [0.02, 0.02, 0.03], smoke: clear, clouds: 0.0, haze: 0.02, airless: 1.0, space: 1.0, planet_below: true };
     if crate::terrain_detail::space_world(&p) {
-        WorldSky { zenith: [0.01, 0.01, 0.015], horizon: [0.02, 0.02, 0.03], smoke: clear, clouds: 0.0, haze: 0.02, airless: 1.0, space: 1.0 }
+        space
+    } else if has("metal") {
+        // A metal world, Core Prime, is all machine: no air over it, and nothing round the map
+        // but space and stars, below it as above (no planet: it is the planet).
+        WorldSky { planet_below: false, ..space }
     } else if has("lunar") || has("moon") || has("regolith") {
-        WorldSky { zenith: [0.02, 0.02, 0.03], horizon: [0.06, 0.06, 0.07], smoke: clear, clouds: 0.0, haze: 0.05, airless: 1.0, space: 0.0 }
-    } else if has("metal") || has("urban") {
+        WorldSky { zenith: [0.02, 0.02, 0.03], horizon: [0.06, 0.06, 0.07], smoke: clear, clouds: 0.0, haze: 0.05, airless: 1.0, space: 0.0, planet_below: false }
+    } else if has("urban") {
         // A grey-brown smog under an overcast.
         sky([0.8, 0.78, 0.7], [0.96, 0.93, 0.88], [0.36, 0.34, 0.31, 0.45], 1.9, 1.35)
     } else if has("lava") || has("volcan") || has("basalt") {
@@ -675,11 +683,16 @@ fn picture(in: VsOut) -> @location(0) vec4<f32> {{
         // A world in space: airless too, and nothing beyond the map, no horizon.
         let rocks = world_sky("Asteroid Belt");
         assert!(rocks.airless == 1.0 && rocks.space == 1.0 && rocks.clouds == 0.0);
-        assert!(["Green", "Lava", "Metal", "Ice", "Lunar", ""].iter().all(|p| world_sky(p).space == 0.0));
-        // Smoke over lava, smog over metal: darker, browner; a desert's zenith deeper blue.
+        assert!(["Green", "Lava", "Urban", "Ice", "Lunar", ""].iter().all(|p| world_sky(p).space == 0.0));
+        // A metal world is in space too: no clouds, no haze, only space and stars round it, no
+        // planet below it.
+        let metal = world_sky("Metal");
+        assert!(rocks.planet_below && !metal.planet_below);
+        assert_eq!(metal, WorldSky { planet_below: false, ..rocks });
+        // Smoke over lava, smog over a city: darker, browner; a desert's zenith deeper blue.
         let (h, z) = colors("Lava");
         assert!(luminance(h) < 0.8 * luminance(green_h) && luminance(z) < 0.7 * luminance(green_z) && h.x > h.z);
-        assert!(world_sky("Metal").clouds > 1.5 && world_sky("Urban") == world_sky("Metal"));
+        assert!(world_sky("Urban").clouds > 1.5);
         let (_, z) = colors("Desert");
         assert!(z.z / z.x > green_z.z / green_z.x);
         // Everything finite and positive; unknown worlds have the plain sky.

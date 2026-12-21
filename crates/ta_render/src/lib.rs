@@ -2131,7 +2131,11 @@ impl Renderer {
             },
             liquid: [
                 if acid { 1.0 } else { 0.0 },
-                if sky_on && self.world_sky.space > 0.0 { 1.0 } else { 0.0 },
+                match (sky_on && self.world_sky.space > 0.0, self.world_sky.planet_below) {
+                    (false, _) => 0.0,
+                    (true, true) => 1.0,
+                    (true, false) => 2.0,
+                },
                 if sky_on && self.world_sky.space <= 0.0 && self.lighting.sky.beyond == Beyond::Clouds { 1.0 } else { 0.0 },
                 if self.land_beyond(camera).is_some() { 1.0 } else { 0.0 },
             ],

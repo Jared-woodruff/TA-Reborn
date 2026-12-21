@@ -87,6 +87,9 @@
   Commander ordered to D-gun from the battle's view fires and loads as in TA.
 
 ### Changed
+- Metal worlds (Core Prime's maps) have no air: under the modern camera there are no clouds and no
+  smog over them, only space and stars round the map, as round an asteroid. Their void cells show
+  the stars through them.
 - TA Reborn's own computer player is now called Reborn AI. The skirmish page and the multiplayer
   lobby offer it for each computer's seat, then the computer players of the mods turned on, by
   their own names, and a battle names its players so: "Reborn AI (Hard)", or a mod's by its name.
