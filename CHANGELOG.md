@@ -165,9 +165,9 @@
   Highland Rift, from 67 ms to 57 ms.
 - The game opens and battles load sooner: the work is done on every core, done once, and done while
   the graphics start rather than after them. On the reference computer the game opens on its
-  menu's battle in 3.4 seconds instead of 6.8, and a battle on Highland Rift is ready in 1.25
-  seconds instead of 3.3. Everything loaded comes out the same as before, so lobbies, saved games
-  and replays match as they did.
+  menu's battle in 3.0 seconds instead of 6.8, and a battle on Highland Rift is ready in a second
+  instead of 3.3. Everything loaded comes out the same as before, so lobbies, saved games and
+  replays match as they did.
   - What needs no graphics card (the game's data, its units, the maps, the campaigns, the check of
     its files and the units' paint) is read and made while the graphics start: what is left to do
     after them takes 0.12 seconds instead of 0.83.
@@ -176,6 +176,9 @@
     instead of 1.7.
   - The units' models are built on every core before they are added, and so are the wrecks' and
     heaps': 0.3 seconds instead of 1.1 for the units, 0.4 instead of 1.0 for the wrecks and heaps.
+  - Which faces of the models a 3D camera sees from behind, to give them backs, is worked out four
+    times faster, eight pixels at a time and the same to the bit, and the cores no longer keep one
+    another waiting for memory as they do it: the models are built in 0.28 seconds instead of 0.55.
   - The ground's tile pictures are made on every core: Highland Rift's ground in 0.45 seconds
     instead of 1.1.
   - Reborn's paint for the units is worked out a quarter faster.
