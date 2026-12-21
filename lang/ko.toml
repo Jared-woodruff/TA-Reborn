@@ -3172,6 +3172,7 @@ name = "한국어"
 # apps/ta_game/src/mod_ai.rs
 "A computer player of the mod {name}." = "{name} 모드의 컴퓨터 플레이어입니다."
 "{level} {bonus}" = "{level} {bonus}"
+"{player} could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place." = "{player} 님이 시작하지 못했습니다: 해당 모드가 꺼져 있거나, 설치되어 있지 않거나, 더 이상 이 컴퓨터 플레이어를 포함하지 않습니다. 대신 Reborn AI가 플레이합니다."
 "its module is not one the game can run" = "모듈이 게임에서 실행할 수 없는 형식입니다"
 "it could not start" = "시작하지 못했습니다"
 "it thought for too long" = "생각하는 데 너무 오래 걸렸습니다"

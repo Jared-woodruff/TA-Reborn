@@ -3172,6 +3172,7 @@ name = "Polski"
 # apps/ta_game/src/mod_ai.rs
 "A computer player of the mod {name}." = "Gracz komputerowy z moda {name}."
 "{level} {bonus}" = "{level} {bonus}"
+"{player} could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place." = "Gracz komputerowy {player} nie mógł się uruchomić: jego mod jest wyłączony, niezainstalowany albo już go nie zawiera. Zamiast niego gra Reborn AI."
 "its module is not one the game can run" = "gra nie może uruchomić jego modułu"
 "it could not start" = "nie mógł się uruchomić"
 "it thought for too long" = "myślał zbyt długo"

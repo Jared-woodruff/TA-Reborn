@@ -1095,6 +1095,10 @@ fn minimap_click(ctx: &egui::Context, minimap: &mut crate::minimap::Minimap, gam
     minimap_frame(ctx, minimap, game, camera, vec![egui::Event::PointerMoved(at)]);
     minimap_frame(ctx, minimap, game, camera, vec![egui::Event::PointerButton { pos: at, button, pressed: true, modifiers: none }]);
     minimap_frame(ctx, minimap, game, camera, vec![egui::Event::PointerButton { pos: at, button, pressed: false, modifiers: none }]);
+    // (Where it looks, the app's camera goes as it next holds the view to the map.)
+    if let Some(w) = game.look_request.take() {
+        (camera.focus.x, camera.focus.z) = (w.x, w.y);
+    }
 }
 
 /// The minimap takes each button as the order button has it (issue 188): with TA's left-click

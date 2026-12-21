@@ -808,7 +808,7 @@ impl SkirmishAi {
                 // again when the enemy has not gone: a dance at the edge of their guns.
                 match b.orders.front() {
                     Some(Order::Build { type_id, pos }) => {
-                        self.failed.push((*type_id, *pos, s.now));
+                        note_failed(&mut self.failed, (*type_id, *pos, s.now));
                         if self.info[*type_id].role == Role::Extractor {
                             self.avoid_deposit(*pos, s.now + 90 * SECOND);
                         }
@@ -870,13 +870,13 @@ impl SkirmishAi {
         let until = s.now + MINUTE;
         match t {
             Task::Build(ty, p) => {
-                self.failed.push((*ty, *p, s.now));
+                note_failed(&mut self.failed, (*ty, *p, s.now));
                 if self.info[*ty].role == Role::Extractor {
                     self.avoid_deposit(*p, until);
                 }
             }
             Task::ReclaimBuild(f, ty, p) => {
-                self.failed.push((*ty, *p, s.now));
+                note_failed(&mut self.failed, (*ty, *p, s.now));
                 self.avoid_deposit(*p, until);
                 self.unreachable_features.push((*f, until));
             }

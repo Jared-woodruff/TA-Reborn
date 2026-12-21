@@ -1462,7 +1462,8 @@ impl SkirmishAi {
         }
         let Some((_, t)) = best else { return };
         let p = self.zone_point(sim, Zone::Ring, 200);
-        let site = self.find_site(sim, t, p, 30, &|site| self.threat.at(site) == 0).or_else(|| self.find_site(sim, t, self.base, 64, &|_| true));
+        // (Out of fire asked before the ground round it: `SkirmishAi::find_free_site`.)
+        let site = self.find_free_site(sim, t, p, 30, &|site| self.threat.at(site) == 0, &|_| true).or_else(|| self.find_site(sim, t, self.base, 64, &|_| true));
         self.tech_site = site.map(|p| (p, t));
     }
 

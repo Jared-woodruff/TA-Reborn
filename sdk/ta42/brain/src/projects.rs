@@ -325,8 +325,10 @@ impl SkirmishAi {
         let r = fx(sim.types.get(t).radius.to_int() + 16);
         // (Past its guns' minimum range of it, where they have one.)
         let least = self.info[t].min_range;
-        let ok = |p: FxVec3| p.within_xz(seen, fx(reach)) && (least <= 0 || !p.within_xz(seen, fx(least + 64))) && plan.free(p, r) && self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, t);
-        let site = self.find_site(sim, t, near, 24, &ok);
+        // (In range and free asked before the ground round it: `SkirmishAi::find_site_where`.)
+        let free = |p: FxVec3| p.within_xz(seen, fx(reach)) && (least <= 0 || !p.within_xz(seen, fx(least + 64))) && plan.free(p, r) && self.threat.at(p) == 0;
+        let reaches = |p: FxVec3| self.builder_reaches(sim, b, p, t);
+        let site = self.find_site_for_where(sim, b, t, near, 24, &|_| true, &free, &reaches);
         if site.is_none() {
             self.place_failed.push((t, sim.tick + 30 * SECOND));
         }

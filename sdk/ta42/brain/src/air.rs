@@ -161,7 +161,7 @@ impl SkirmishAi {
             .take(3);
         for &(at, _) in parts {
             let toward = self.nearest_enemy_base(at).map_or(FxVec3::ZERO, |e| (e - at).xz().normalize());
-            if let Some(site) = self.find_site(sim, a, at + toward.scale(fx(72)), 8, &ok) {
+            if let Some(site) = self.find_site_for(sim, b, a, at + toward.scale(fx(72)), 8, &ok) {
                 return Some(site);
             }
         }

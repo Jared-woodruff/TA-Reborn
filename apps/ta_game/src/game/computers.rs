@@ -5,8 +5,9 @@
 //! `TA_AI_MODULE_PLAYERS=1,2` names) the module: a component of the contract (`sdk/wit`; the
 //! kit's `sdk/README.md`). Its options are those after the colon, with the slot's difficulty and
 //! persona (`difficulty`, `persona`) unless they name their own: the starter kit plays as the
-//! slot says. A module that cannot start, or stops, leaves its place to the game's own (normal)
-//! from the tick it stopped, on every computer alike; the log says why. A module in a mod's
+//! slot says. A module that cannot start, or stops, leaves its place to the game's own (at the
+//! difficulty its options name: the slot's, unless they name their own) from the tick it stopped,
+//! on every computer alike; the log says why. A module in a mod's
 //! folder (`<mod>/ai/<name>.wasm`) speaks with the voice its `mod.toml` gives it. Every computer of a
 //! multiplayer battle must set the switch alike (the battle's record does not say a module
 //! played), and the battle's copies (its highlights, the benchmark's) go on without the module.

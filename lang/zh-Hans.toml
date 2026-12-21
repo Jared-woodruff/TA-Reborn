@@ -3172,6 +3172,7 @@ name = "简体中文"
 # apps/ta_game/src/mod_ai.rs
 "A computer player of the mod {name}." = "来自模组 {name} 的电脑玩家。"
 "{level} {bonus}" = "{level} {bonus}"
+"{player} could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place." = "{player} 无法启动：其模组已停用、未安装，或已不再包含它。Reborn AI 将代替它进行游戏。"
 "its module is not one the game can run" = "其模块无法在游戏中运行"
 "it could not start" = "无法启动"
 "it thought for too long" = "思考时间过长"
