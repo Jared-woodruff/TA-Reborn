@@ -171,6 +171,16 @@ impl HpiArchive {
 
     /// Reads and fully decompresses a file.
     pub fn read(&self, file: &HpiFile) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.read_with(file, |piece| out.extend_from_slice(piece))?;
+        Ok(out)
+    }
+
+    /// Reads a file a piece at a time (at most 64 KiB each, in order), handing each piece to
+    /// `piece` instead of gathering them: for readers that need no more of a file at once (a
+    /// digest of a large map). Returns the file's length. It fails where [`HpiArchive::read`]
+    /// does, after handing on the pieces before the fault.
+    pub fn read_with(&self, file: &HpiFile, mut piece: impl FnMut(&[u8])) -> Result<u64> {
         let size = file.size as usize;
         let offset = file.offset as usize;
         if size > MAX_FILE_BYTES {
@@ -179,9 +189,15 @@ impl HpiArchive {
         match file.compression {
             Compression::None => {
                 slice(self.backing.bytes(), offset, size)?;
-                let mut out = vec![0u8; size];
-                self.read_decrypted_into(offset, &mut out)?;
-                Ok(out)
+                let mut out = vec![0u8; size.min(CHUNK_LEN)];
+                let mut done = 0;
+                while done < size {
+                    let len = (size - done).min(CHUNK_LEN);
+                    self.read_decrypted_into(offset + done, &mut out[..len])?;
+                    piece(&out[..len]);
+                    done += len;
+                }
+                Ok(size as u64)
             }
             Compression::Lz77 | Compression::Zlib => {
                 let chunk_count = size.div_ceil(CHUNK_LEN);
@@ -198,29 +214,34 @@ impl HpiArchive {
                     slice(self.backing.bytes(), end, len)?;
                     end += len;
                 }
+                // (A chunk's output, decoded into the same buffer each time.)
                 let mut out = Vec::new();
                 let mut chunk = Vec::new();
                 let mut zlib = None;
+                let mut produced = 0;
                 for i in 0..chunk_count {
                     let chunk_len = u32_at(&sizes, i * 4)? as usize;
                     chunk.resize(chunk_len, 0);
                     self.read_decrypted_into(pos, &mut chunk)?;
                     pos += chunk_len;
-                    let remaining = (size - out.len()).min(CHUNK_LEN);
+                    let remaining = (size - produced).min(CHUNK_LEN);
+                    out.clear();
                     decode_chunk(&mut chunk, &mut out, remaining, &mut zlib).map_err(|e| {
                         FormatError::invalid(
                             "HPI chunk",
                             format!("{} chunk {i} of '{}': {e}", self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned()), file.path),
                         )
                     })?;
+                    produced += out.len();
+                    piece(&out);
                 }
-                if out.len() != size {
+                if produced != size {
                     return Err(FormatError::invalid(
                         "HPI file",
-                        format!("'{}' decompressed to {} bytes, expected {size}", file.path, out.len()),
+                        format!("'{}' decompressed to {produced} bytes, expected {size}", file.path),
                     ));
                 }
-                Ok(out)
+                Ok(size as u64)
             }
         }
     }
@@ -307,7 +328,7 @@ fn walk_directory(
 }
 
 /// Decodes one `SQSH` chunk (in place descrambling) and appends its output.
-fn decode_chunk(chunk: &mut [u8], out: &mut Vec<u8>, remaining: usize, zlib: &mut Option<flate2::Decompress>) -> Result<()> {
+fn decode_chunk(chunk: &mut [u8], out: &mut Vec<u8>, remaining: usize, zlib: &mut Option<zlib_rs::Inflate>) -> Result<()> {
     if chunk.len() < CHUNK_HEADER_LEN {
         return Err(FormatError::invalid("SQSH", "chunk shorter than header"));
     }
@@ -348,15 +369,17 @@ fn decode_chunk(chunk: &mut [u8], out: &mut Vec<u8>, remaining: usize, zlib: &mu
             // Every chunk is an independent stream. Reuse its state for this file and
             // decode directly into bounded output instead of rebuilding a buffered
             // reader and copying its output for every 64 KiB chunk.
-            let decoder = zlib.get_or_insert_with(|| flate2::Decompress::new(true));
+            // (zlib-rs: it inflates TA's files 1.6 to 2.1 times as fast as miniz_oxide, flate2's
+            // own backend, and TA's maps are most of what the game's digests read.)
+            let decoder = zlib.get_or_insert_with(|| zlib_rs::Inflate::new(true, 15));
             decoder.reset(true);
             // One extra byte detects streams that exceed the declared size, just as
             // the previous Read::take limit did. Header/extent checks precede this.
             out.resize(before + decomp_len + 1, 0);
-            let status = decoder.decompress(payload, &mut out[before..], flate2::FlushDecompress::Finish)
+            let status = decoder.decompress(payload, &mut out[before..], zlib_rs::InflateFlush::Finish)
                 .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "corrupt deflate stream"))?;
             out.truncate(before + decoder.total_out() as usize);
-            if status != flate2::Status::StreamEnd {
+            if status != zlib_rs::Status::StreamEnd {
                 return Err(FormatError::invalid("SQSH", "incomplete or oversized deflate stream"));
             }
         }

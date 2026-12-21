@@ -867,18 +867,42 @@ impl Scene {
     pub fn preload_models(&mut self, sim: &Sim, renderer: &mut Renderer, load: &dyn Fn(&str) -> Option<Vec<u8>>) {
         let Some(models) = renderer.models.as_mut() else { return };
         let palette = &sim.data.palette;
-        for t in &sim.types.types {
-            let object = t.def.object.to_ascii_lowercase();
-            let source = load(&format!("objects3d/{object}.3do"));
-            let mut parsed = source.as_ref().and_then(|b| ta_formats::model3do::Model3do::parse(b).ok());
-            // A building's pads (an air plant's runway) clear of the ground it stands on.
-            if t.locomotion == ta_sim::Locomotion::Static
-                && let Some(m) = parsed.as_mut()
-            {
-                ta_render::model::lift_ground_pads(m);
-            }
-            // (A model with a surface of its own: ta_formats::surface.)
-            let surface = parsed.as_ref().map_or(ModelSurface::None, |m| surface_for(load, &object, m));
+        // Every type's model read first, with its surface.
+        let read: Vec<(String, Option<ta_formats::model3do::Model3do>, ModelSurface)> = sim
+            .types
+            .types
+            .iter()
+            .map(|t| {
+                let object = t.def.object.to_ascii_lowercase();
+                let source = load(&format!("objects3d/{object}.3do"));
+                let mut parsed = source.as_ref().and_then(|b| ta_formats::model3do::Model3do::parse(b).ok());
+                // A building's pads (an air plant's runway) clear of the ground it stands on.
+                if t.locomotion == ta_sim::Locomotion::Static
+                    && let Some(m) = parsed.as_mut()
+                {
+                    ta_render::model::lift_ground_pads(m);
+                }
+                // (A model with a surface of its own: ta_formats::surface.)
+                let surface = parsed.as_ref().map_or(ModelSurface::None, |m| surface_for(load, &object, m));
+                (object, parsed, surface)
+            })
+            .collect();
+        // The units' models in each side's paint built side by side, on every core (Reborn's
+        // detail is most of a battle's loading), then added below one at a time in the order
+        // they always were: the same models, under the same ids.
+        {
+            let units: Vec<(&str, &str, &ta_formats::model3do::Model3do, bool)> = sim
+                .types
+                .types
+                .iter()
+                .zip(&read)
+                .filter(|(_, (_, _, surface))| matches!(surface, ModelSurface::None))
+                .filter_map(|(t, (object, parsed, _))| Some((t.def.name.as_str(), object.as_str(), parsed.as_ref()?)))
+                .flat_map(|(unit, object, m)| [(unit, object, m, false), (unit, object, m, true)])
+                .collect();
+            models.library.prebuild_units(&units, &models.textures, palette);
+        }
+        for (t, (object, parsed, surface)) in sim.types.types.iter().zip(read) {
             if let Some(m) = &parsed {
                 self.read_model(t, &object, m, load);
             }
@@ -911,6 +935,7 @@ impl Scene {
             self.models.insert(t.id, ids.map(|ids| ids.0));
             self.enemy_models.insert(t.id, ids.map(|ids| ids.1));
         }
+        models.library.forget_prebuilt();
     }
 
     /// What the scene keeps of a unit type's model (`object`) to pose it by, beside what the

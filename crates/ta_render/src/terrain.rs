@@ -727,12 +727,14 @@ impl TerrainGpu {
         let atlas_rows = tile_count.div_ceil(atlas_cols);
         let (aw, ah) = (atlas_cols * TILE_SIZE as u32, atlas_rows * TILE_SIZE as u32);
 
-        // Per-tile colour pyramid in linear space: levels 0..=5 (32 px .. 1 px).
+        // Per-tile colour pyramid in linear space: levels 0..=5 (32 px .. 1 px), a tile at a time
+        // on every core.
+        use rayon::prelude::*;
         let mut levels: Vec<Vec<[f32; 3]>> = Vec::with_capacity(6);
         let base: Vec<[f32; 3]> = map
             .tiles
-            .iter()
-            .flat_map(|t| {
+            .par_iter()
+            .flat_map_iter(|t| {
                 t.iter().map(|&i| {
                     let [r, g, b] = palette.rgb(i);
                     [lut[r as usize], lut[g as usize], lut[b as usize]]
@@ -745,18 +747,16 @@ impl TerrainGpu {
             let dst_size = src_size / 2;
             let src = &levels[l as usize - 1];
             let mut dst = vec![[0f32; 3]; map.tiles.len() * (dst_size * dst_size) as usize];
-            for t in 0..map.tiles.len() {
+            dst.par_chunks_mut((dst_size * dst_size) as usize).enumerate().for_each(|(t, dst)| {
                 let so = t * (src_size * src_size) as usize;
-                let d_o = t * (dst_size * dst_size) as usize;
                 for y in 0..dst_size as usize {
                     for x in 0..dst_size as usize {
                         let s = |dx: usize, dy: usize| src[so + (y * 2 + dy) * src_size as usize + x * 2 + dx];
                         let (a, b, c, d) = (s(0, 0), s(1, 0), s(0, 1), s(1, 1));
-                        dst[d_o + y * dst_size as usize + x] =
-                            std::array::from_fn(|k| (a[k] + b[k] + c[k] + d[k]) * 0.25);
+                        dst[y * dst_size as usize + x] = std::array::from_fn(|k| (a[k] + b[k] + c[k] + d[k]) * 0.25);
                     }
                 }
-            }
+            });
             levels.push(dst);
         }
 
@@ -770,21 +770,37 @@ impl TerrainGpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        // (The first level's texels are the palette's colours there and back: a table of them
+        // gives the same bytes. A row of tiles at a time, on every core.)
+        let palette_srgb: [[u8; 4]; 256] = std::array::from_fn(|i| {
+            let [r, g, b] = palette.rgb(i as u8);
+            [linear_to_srgb(lut[r as usize]), linear_to_srgb(lut[g as usize]), linear_to_srgb(lut[b as usize]), 255]
+        });
         for l in 0..ATLAS_LEVELS {
             let ts = (TILE_SIZE as u32) >> l;
             let (lw, lh) = (aw >> l, ah >> l);
             let mut rgba = vec![0u8; (lw * lh * 4) as usize];
             let src = &levels[l as usize];
-            for t in 0..map.tiles.len() as u32 {
-                let (sx, sy) = ((t % atlas_cols) * ts, (t / atlas_cols) * ts);
-                for y in 0..ts {
-                    for x in 0..ts {
-                        let c = src[(t * ts * ts + y * ts + x) as usize];
-                        let o = (((sy + y) * lw + sx + x) * 4) as usize;
-                        rgba[o..o + 4].copy_from_slice(&[linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]);
+            rgba.par_chunks_mut((lw * ts * 4) as usize).enumerate().for_each(|(row, rgba)| {
+                for col in 0..atlas_cols {
+                    let t = row as u32 * atlas_cols + col;
+                    if t as usize >= map.tiles.len() {
+                        break;
+                    }
+                    let sx = col * ts;
+                    for y in 0..ts {
+                        for x in 0..ts {
+                            let o = ((y * lw + sx + x) * 4) as usize;
+                            rgba[o..o + 4].copy_from_slice(&if l == 0 {
+                                palette_srgb[map.tiles[t as usize][(y * ts + x) as usize] as usize]
+                            } else {
+                                let c = src[(t * ts * ts + y * ts + x) as usize];
+                                [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]
+                            });
+                        }
                     }
                 }
-            }
+            });
             crate::util::write_texture_level(queue, &atlas, l, lw, lh, &rgba, 4);
         }
 

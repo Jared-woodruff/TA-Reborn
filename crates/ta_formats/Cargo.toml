@@ -10,9 +10,10 @@ publish.workspace = true
 [dependencies]
 thiserror.workspace = true
 memmap2.workspace = true
-flate2.workspace = true
+zlib-rs.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 # Integration tests read the real maps through the install's archives.
 ta_vfs.workspace = true

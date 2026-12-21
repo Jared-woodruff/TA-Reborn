@@ -49,6 +49,16 @@ struct FeatureVisual {
     fireworks: bool,
 }
 
+/// A feature's model (`objects3d/<name>.3do`) as it is drawn: the ground plate its file left
+/// unflagged left out, as TA's camera never saw it (from above, a black square at the wreck's
+/// base), and its pads (an air plant's runway) clear of the ground.
+fn read_feature_model(vfs: &Vfs, name: &str) -> Option<ta_formats::model3do::Model3do> {
+    let mut m = vfs.read_opt(&format!("objects3d/{name}.3do")).and_then(|b| ta_formats::model3do::Model3do::parse(&b).ok())?;
+    ta_render::model::flag_ground_plates(&mut m);
+    ta_render::model::lift_ground_pads(&mut m);
+    Some(m)
+}
+
 /// How far a model whose geometry sits wholly above its origin must come down to meet the
 /// ground. Follow the complete rest hierarchy and ignore selection plates: the Reaper wreck
 /// has a low selection plate but its visible hull starts nine units above the origin.
@@ -766,6 +776,25 @@ impl FeatureView {
         let mut corpses: std::collections::HashSet<String> = sim.types.types.iter().map(|t| t.def.corpse.to_ascii_lowercase()).filter(|c| !c.is_empty()).collect();
         let heaps: Vec<String> = sim.data.features.iter().filter(|d| corpses.contains(&d.name.to_ascii_lowercase())).map(|d| d.feature_dead.to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
         corpses.extend(heaps);
+        // The models of those drawn in 3D (the wrecks, mostly) not in the library yet read, and
+        // built side by side on every core, then added in the loop below one at a time in its
+        // order: the same models, under the same ids. (One with a surface of its own goes its own
+        // way: `scene::add_model`.)
+        let mut read: HashMap<String, ta_formats::model3do::Model3do> = HashMap::new();
+        if let Some(models) = renderer.models.as_mut() {
+            for &def_id in &used {
+                let name = sim.data.features[def_id].object.to_ascii_lowercase();
+                if name.is_empty() || read.contains_key(&name) || models.library.id(&name).is_some() || vfs.exists(&format!("objects3d/{name}.surface")) {
+                    continue;
+                }
+                if let Some(m) = read_feature_model(vfs, &name) {
+                    read.insert(name, m);
+                }
+            }
+            let mut wanted: Vec<(&str, &ta_formats::model3do::Model3do)> = read.iter().map(|(name, m)| (name.as_str(), m)).collect();
+            wanted.sort_unstable_by_key(|&(name, _)| name);
+            models.library.prebuild(&wanted, &models.textures, palette);
+        }
         for def_id in used {
             let def = &sim.data.features[def_id];
             let mut v = FeatureVisual {
@@ -782,14 +811,7 @@ impl FeatureView {
                     let name = def.object.to_ascii_lowercase();
                     // (A model registered already, a unit's own as its wreck, is not read again.)
                     v.model = models.library.id(&name).or_else(|| {
-                        vfs.read_opt(&format!("objects3d/{name}.3do")).and_then(|b| ta_formats::model3do::Model3do::parse(&b).ok()).map(|mut m| {
-                            // The ground plate its file left unflagged left out, as TA's camera
-                            // never saw it (from above, a black square at the wreck's base); its
-                            // pads (an air plant's runway) clear of the ground.
-                            ta_render::model::flag_ground_plates(&mut m);
-                            ta_render::model::lift_ground_pads(&mut m);
-                            crate::scene::add_model(models, &|p| vfs.read_opt(p), &name, &m, palette)
-                        })
+                        read.remove(&name).or_else(|| read_feature_model(vfs, &name)).map(|m| crate::scene::add_model(models, &|p| vfs.read_opt(p), &name, &m, palette))
                     });
                     if let Some(id) = v.model {
                         let surfaces = crate::scene::PieceSurface::of_render(&models.library, id);
@@ -864,6 +886,9 @@ impl FeatureView {
                 }
             }
             visuals.insert(def_id, v);
+        }
+        if let Some(models) = renderer.models.as_mut() {
+            models.library.forget_prebuilt();
         }
         // The 3D stand-ins: each kind by its painting, a burnt tree's by the tree that burns into
         // it.

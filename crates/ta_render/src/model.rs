@@ -141,7 +141,7 @@ pub fn piece_plays(playing: u64, piece: u32) -> bool {
 }
 
 /// Texture name → first layer and frame count.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextureRef {
     pub layer: u32,
     pub frames: u32,
@@ -1025,6 +1025,78 @@ pub struct ModelLibrary {
     /// By model: 1 for one with a lighter one for far off, 2 for such a lighter one, else 0
     /// (what a frame's instances are told by, without a lookup each).
     far_roles: Vec<u8>,
+    /// Models built side by side ahead of the calls that add them, by key
+    /// ([`ModelLibrary::prebuild_units`], [`ModelLibrary::prebuild`]).
+    prebuilt: HashMap<String, Built>,
+}
+
+/// How a model is built: its shapes and its paint's livery and untextured faces (with the
+/// texture lookups its key stands for: [`ModelLibrary::add_cpu_scoped`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Recipe {
+    shapes: Shapes,
+    livery: Option<u32>,
+    untextured: Option<TextureRef>,
+}
+
+/// A model worked out and not yet in the library: its vertices, its triangles (counted from its
+/// own first vertex), its pieces (their triangles counted from its first), Reborn's detailed
+/// version, and what it was built as.
+struct Built {
+    recipe: Recipe,
+    name: String,
+    vertices: Vec<ModelVertex>,
+    indices: Vec<u32>,
+    pieces: Vec<PieceInfo>,
+    radius: f32,
+    height: f32,
+    footprint: Footprint,
+    detailed: Vec<kit::Kit>,
+    connectors: connectors::Connectors,
+    stats: DetailStats,
+    mended: MendStats,
+}
+
+/// How a unit's model is painted for a side ([`ModelLibrary::add_unit_for_side`]).
+struct UnitPaint<'t> {
+    /// Its key in the library.
+    key: String,
+    unit: String,
+    /// None: TA's own paint, no skin or livery applying (the object's own model, `add`'s).
+    skins: Option<&'t skin::Library>,
+    bank: u32,
+    livery: Option<u32>,
+    untextured: Option<TextureRef>,
+    shapes: Shapes,
+}
+
+impl<'t> UnitPaint<'t> {
+    fn of(unit: &str, object: &str, textures: &'t TextureLibrary, enemy: bool) -> Self {
+        let unit = unit.to_ascii_lowercase();
+        let skins = if enemy { textures.enemy_skins.as_ref().unwrap_or(&textures.skins) } else { &textures.skins };
+        let bank = if enemy && textures.enemy_skins.is_some() { skin::ENEMY } else { 0 };
+        if !skins.applies_to(&unit) && !textures.livery_ready {
+            return UnitPaint { key: object.to_ascii_lowercase(), unit, skins: None, bank, livery: None, untextured: None, shapes: Shapes::Detailed };
+        }
+        let livery = (skins.livery().is_some() || textures.livery_ready).then_some(bank);
+        // (A livery over TA's own paint is on TA's own shapes: no kit, at any size.)
+        let shapes = if skins.livery().is_some_and(|l| l.original) { Shapes::Whole } else { Shapes::Detailed };
+        let untextured = skins.untextured(&unit).map(|t| Self::banked(t, bank));
+        UnitPaint { key: format!("(unit:{unit}/{object}/skin:{})", skins.id()).to_ascii_lowercase(), unit, skins: Some(skins), bank, livery, untextured, shapes }
+    }
+
+    fn banked(mut texture: TextureRef, bank: u32) -> TextureRef {
+        if texture.layer & skin::CUSTOM != 0 {
+            texture.layer |= bank;
+        }
+        texture
+    }
+
+    /// A face's texture: the skin's in place of TA's where it paints that one.
+    fn texture(&self, skins: &skin::Library, textures: &TextureLibrary, name: &str, eligible_piece: bool) -> Option<TextureRef> {
+        let original = textures.get(name)?;
+        Some(if eligible_piece && skin_eligible(name, original) { Self::banked(skins.get(&self.unit, &name.to_ascii_lowercase(), original), self.bank) } else { original })
+    }
 }
 
 impl ModelLibrary {
@@ -1109,33 +1181,87 @@ impl ModelLibrary {
         palette: &Palette,
         enemy: bool,
     ) -> ModelId {
-        let unit = unit.to_ascii_lowercase();
-        let skins = if enemy { textures.enemy_skins.as_ref().unwrap_or(&textures.skins) } else { &textures.skins };
-        let bank = if enemy && textures.enemy_skins.is_some() { skin::ENEMY } else { 0 };
-        let bank_texture = |mut texture: TextureRef| {
-            if texture.layer & skin::CUSTOM != 0 { texture.layer |= bank; }
-            texture
-        };
-        if !skins.applies_to(&unit) && !textures.livery_ready {
+        let paint = UnitPaint::of(unit, object, textures, enemy);
+        let Some(skins) = paint.skins else {
             return self.add(object, model, textures, palette);
-        }
-        let livery = (skins.livery().is_some() || textures.livery_ready).then_some(bank);
-        // (A livery over TA's own paint is on TA's own shapes: no kit, at any size.)
-        let shapes = if skins.livery().is_some_and(|l| l.original) { Shapes::Whole } else { Shapes::Detailed };
+        };
         self.add_cpu_scoped(
-            &format!("(unit:{unit}/{object}/skin:{})", skins.id()),
+            &paint.key,
             object,
             model,
-            |name, eligible_piece| {
-                let original = textures.get(name)?;
-                Some(if eligible_piece && skin_eligible(name, original) { bank_texture(skins.get(&unit, &name.to_ascii_lowercase(), original)) } else { original })
-            },
+            |name, eligible_piece| paint.texture(skins, textures, name, eligible_piece),
             |layer| textures.paint_maps.get(layer as usize).and_then(Option::as_ref),
             palette,
-            livery,
-            skins.untextured(&unit).map(bank_texture),
-            shapes,
+            paint.livery,
+            paint.untextured,
+            paint.shapes,
         )
+    }
+
+    /// Builds the models of units not in the library yet side by side, on every core, for
+    /// [`ModelLibrary::add_unit`] and [`ModelLibrary::add_unit_for_side`] to take as they are
+    /// called for them: the same models, added in the same order, as built one at a time.
+    /// `units`: each one's name, its object, its model and whether in the enemy's paint. Those
+    /// never taken are let go by [`ModelLibrary::forget_prebuilt`].
+    pub fn prebuild_units(&mut self, units: &[(&str, &str, &Model3do, bool)], textures: &TextureLibrary, palette: &Palette) {
+        use rayon::prelude::*;
+        let started = std::time::Instant::now();
+        let mut keys = std::collections::HashSet::new();
+        let wanted: Vec<(UnitPaint, &str, &Model3do)> = units
+            .iter()
+            .map(|&(unit, object, model, enemy)| (UnitPaint::of(unit, object, textures, enemy), object, model))
+            .filter(|(paint, _, _)| !self.by_name.contains_key(&paint.key) && !self.prebuilt.contains_key(&paint.key) && keys.insert(paint.key.clone()))
+            .collect();
+        let built: Vec<(String, Built)> = wanted
+            .par_iter()
+            .map(|(paint, object, model)| {
+                let paint_map = |layer: u32| textures.paint_maps.get(layer as usize).and_then(Option::as_ref);
+                let built = match paint.skins {
+                    None => self.build(object, model, |name, _| textures.get(name), paint_map, palette, Recipe { shapes: Shapes::Detailed, livery: None, untextured: None }),
+                    Some(skins) => self.build(
+                        object,
+                        model,
+                        |name, eligible_piece| paint.texture(skins, textures, name, eligible_piece),
+                        paint_map,
+                        palette,
+                        Recipe { shapes: paint.shapes, livery: paint.livery, untextured: paint.untextured },
+                    ),
+                };
+                (paint.key.clone(), built)
+            })
+            .collect();
+        self.prebuilt.extend(built);
+        self.build_time += started.elapsed();
+    }
+
+    /// [`ModelLibrary::prebuild_units`] for models in TA's own paint, as [`ModelLibrary::add`]
+    /// adds them (a unit's wreck): `models`, each one's name and model.
+    pub fn prebuild(&mut self, models: &[(&str, &Model3do)], textures: &TextureLibrary, palette: &Palette) {
+        use rayon::prelude::*;
+        let started = std::time::Instant::now();
+        let mut keys = std::collections::HashSet::new();
+        let wanted: Vec<(String, &str, &Model3do)> = models
+            .iter()
+            .map(|&(name, model)| (name.to_ascii_lowercase(), name, model))
+            .filter(|(key, _, _)| !self.by_name.contains_key(key) && !self.prebuilt.contains_key(key) && keys.insert(key.clone()))
+            .collect();
+        let built: Vec<(String, Built)> = wanted
+            .par_iter()
+            .map(|(key, name, model)| {
+                let paint_map = |layer: u32| textures.paint_maps.get(layer as usize).and_then(Option::as_ref);
+                (key.clone(), self.build(name, model, |name, _| textures.get(name), paint_map, palette, Recipe { shapes: Shapes::Detailed, livery: None, untextured: None }))
+            })
+            .collect();
+        self.prebuilt.extend(built);
+        self.build_time += started.elapsed();
+    }
+
+    /// Lets go of the models built ahead and never added ([`ModelLibrary::prebuild_units`]).
+    pub fn forget_prebuilt(&mut self) {
+        if !self.prebuilt.is_empty() {
+            log::debug!("{} models built ahead and not added", self.prebuilt.len());
+            self.prebuilt.clear();
+        }
     }
 
     fn add_cpu_scoped<'p>(
@@ -1155,8 +1281,32 @@ impl ModelLibrary {
             return id;
         }
         let started = std::time::Instant::now();
-        let base_vertex = self.vertices.len() as i32;
-        let first_index = self.indices.len() as u32;
+        // (Built already, as this would build it, side by side with others: `prebuild_units`.)
+        let recipe = Recipe { shapes: build, livery, untextured };
+        let built = match self.prebuilt.remove(&key) {
+            Some(built) if built.recipe == recipe && built.name == name => built,
+            _ => self.build(name, model, texture, paint_map, palette, recipe),
+        };
+        let id = self.append(key, built);
+        self.build_time += started.elapsed();
+        id
+    }
+
+    /// A model worked out as [`ModelLibrary::add_cpu_scoped`] adds it, apart from the library:
+    /// of the library it reads its settings alone, so that models can be built side by side.
+    fn build<'p>(
+        &self,
+        name: &str,
+        model: &Model3do,
+        texture: impl Fn(&str, bool) -> Option<TextureRef>,
+        paint_map: impl Fn(u32) -> Option<&'p kit::PaintMap>,
+        palette: &Palette,
+        recipe: Recipe,
+    ) -> Built {
+        let Recipe { shapes: build, livery, untextured } = recipe;
+        // (Its vertices, and its triangles counted from its first vertex.)
+        let mut vertices: Vec<ModelVertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
         let fixed = |v: [i32; 3]| Vec3::new(v[0] as f32, v[1] as f32, -(v[2] as f32)) / FIXED_ONE;
         let lut = srgb_to_linear_lut();
         // Reborn's detailed pieces, and what went into them. (A very dense mod model keeps its
@@ -1232,8 +1382,9 @@ impl ModelLibrary {
                 faces.extend(h.mirrored[k..].iter().map(|m| m.corners.clone()));
             }
         }
-        self.mended.add(&mendings);
-        self.mended.add_halves(&halves);
+        let mut mended = MendStats::default();
+        mended.add(&mendings);
+        mended.add_halves(&halves);
         // (Faces in one plane one over the other: the earlier in TA's order a hair behind, Reborn's
         // behind TA's, so that the camera sees one steadily: see ties.rs. Each piece's faces, then
         // its caps' faces.)
@@ -1281,7 +1432,7 @@ impl ModelLibrary {
         let mut piece_ranges = Vec::with_capacity(model.pieces.len());
         let mut prepared: Vec<Prepared> = Vec::with_capacity(model.pieces.len());
         for (pi, piece) in model.pieces.iter().enumerate() {
-            let piece_first = self.indices.len() as u32;
+            let piece_first = indices.len() as u32;
             // The piece's faces first, for the edges they share (see `worn_edges`): its own (those
             // wound against their neighbours turned round, their paint where it was), the faces
             // mirrored from them making halves whole (their paint mirrored with them), then the
@@ -1479,21 +1630,21 @@ impl ModelLibrary {
             smooth::smooth_normals(&mut source_faces);
             let set_back: Vec<f32> = faces.iter().map(|(s, _)| s.set_back).collect();
             for (face, &back) in source_faces.iter().zip(&set_back) {
-                let start = (self.vertices.len() as i32 - base_vertex) as u32;
-                self.vertices.extend(face.vertices.iter().map(|v| behind(v, face.normal, back)));
+                let start = vertices.len() as u32;
+                vertices.extend(face.vertices.iter().map(|v| behind(v, face.normal, back)));
                 for k in 1..face.vertices.len() as u32 - 1 {
-                    self.indices
+                    indices
                         .extend_from_slice(&[start, start + k + 1, start + k]);
                 }
             }
-            piece_ranges.push((piece_first, self.indices.len() as u32 - piece_first));
+            piece_ranges.push((piece_first, indices.len() as u32 - piece_first));
             prepared.push(Prepared { faces: source_faces, kinds, open, origins, set_back });
         }
         // The connectors after every piece's own triangles: drawn with the whole model, not
         // with one piece alone (a piece flung off as debris), nor traced (rays follow pieces).
-        let start = (self.vertices.len() as i32 - base_vertex) as u32;
-        self.vertices.extend_from_slice(&connectors.vertices);
-        self.indices.extend(connectors.indices.iter().map(|i| i + start));
+        let start = vertices.len() as u32;
+        vertices.extend_from_slice(&connectors.vertices);
+        indices.extend(connectors.indices.iter().map(|i| i + start));
         // (Reborn lights the hand-shaded parts itself: see `smooth::even_hand_shading`.)
         {
             let mut pieces: Vec<(&mut Vec<smooth::SourceFace>, Vec3)> = prepared.iter_mut().zip(&rest).map(|(p, &offset)| (&mut p.faces, offset)).collect();
@@ -1580,19 +1731,38 @@ impl ModelLibrary {
                 index_count,
             })
             .collect();
-        let id = self.models.len() as ModelId;
-        self.models.push(ModelInfo {
+        Built {
+            recipe,
             name: name.to_string(),
-            first_index,
-            index_count: self.indices.len() as u32 - first_index,
-            base_vertex,
+            vertices,
+            indices,
             pieces,
             radius: max_r2.sqrt(),
             height: max_h,
             footprint: Footprint::of(&polygons, rest.first().copied().unwrap_or(Vec3::ZERO)),
-        });
+            detailed,
+            connectors,
+            stats,
+            mended,
+        }
+    }
+
+    /// Adds a model built (and its detailed version) to the library under `key`.
+    fn append(&mut self, key: String, built: Built) -> ModelId {
+        let Built { recipe: _, name, vertices, indices, mut pieces, radius, height, footprint, detailed, connectors, mut stats, mended } = built;
+        let base_vertex = self.vertices.len() as i32;
+        let first_index = self.indices.len() as u32;
+        let index_count = indices.len() as u32;
+        self.vertices.extend(vertices);
+        self.indices.extend(indices);
+        for piece in &mut pieces {
+            piece.first_index += first_index;
+        }
+        self.mended.absorb(mended);
+        let id = self.models.len() as ModelId;
+        self.models.push(ModelInfo { name, first_index, index_count, base_vertex, pieces, radius, height, footprint });
         self.by_name.insert(key, id);
-        stats.triangles = self.models[id as usize].index_count as usize / 3;
+        stats.triangles = index_count as usize / 3;
         stats.detailed_triangles = detailed.iter().map(|m| m.indices.len() / 3).sum();
         if stats.plates + stats.bolts + stats.wheels + stats.rounded > 0 {
             let variant = self.append_surface_variant(id, detailed, &connectors, "Reborn detail");
@@ -1603,7 +1773,6 @@ impl ModelLibrary {
         }
         self.detail_stats.insert(id, stats);
         self.dirty = true;
-        self.build_time += started.elapsed();
         id
     }
 
@@ -2473,6 +2642,18 @@ impl MendStats {
             self.backed += h.shells.iter().filter(|s| s.verdict == halves::Verdict::Backed).count();
             self.mirrored += h.mirrored.len();
         }
+    }
+
+    /// Another model's (built apart: `ModelLibrary::build`).
+    fn absorb(&mut self, other: MendStats) {
+        let MendStats { halves, backed, mirrored, holes, caps, triangles, flipped } = other;
+        self.halves += halves;
+        self.backed += backed;
+        self.mirrored += mirrored;
+        self.holes += holes;
+        self.caps += caps;
+        self.triangles += triangles;
+        self.flipped += flipped;
     }
 }
 

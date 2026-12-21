@@ -428,6 +428,42 @@ impl Vfs {
         self.read_ref(key, r)
     }
 
+    /// [`Vfs::read_without`], the file handed to `piece` a piece at a time (at most 64 KiB each,
+    /// in order) instead of gathered whole: for readers that need no more of it at once (the
+    /// compatibility digests, every file of the game's). Returns its length; it fails where
+    /// [`Vfs::read_without`] does, after handing on the pieces before the fault.
+    pub fn read_pieces_without(&self, path: &str, left_out: &BTreeSet<String>, mut piece: impl FnMut(&[u8])) -> Result<u64> {
+        let key = normalize(path);
+        let r = self.file_without(&key, left_out).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        let source = &self.sources[r.source as usize];
+        match &source.data {
+            SourceData::Archive(a) => a.read_with(&a.files()[r.index as usize], piece).map_err(|e| VfsError::Format { path: key, source: e }),
+            SourceData::Loose(files) => {
+                let full = source.info.path.join(&files[r.index as usize]);
+                let mut read = || -> std::io::Result<u64> {
+                    use std::io::Read;
+                    let mut file = std::fs::File::open(&full)?;
+                    let limit = ta_formats::hpi::MAX_FILE_BYTES as u64;
+                    if file.metadata()?.len() > limit { return Err(std::io::Error::other("loose file exceeds 256 MiB read limit")); }
+                    let mut buf = vec![0u8; 64 << 10];
+                    let mut len = 0u64;
+                    loop {
+                        let n = match file.read(&mut buf) {
+                            Ok(0) => return Ok(len),
+                            Ok(n) => n,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(e) => return Err(e),
+                        };
+                        len += n as u64;
+                        if len > limit { return Err(std::io::Error::other("loose file exceeds 256 MiB read limit")); }
+                        piece(&buf[..n]);
+                    }
+                };
+                read().map_err(|e| VfsError::Io { path: full.display().to_string(), source: e })
+            }
+        }
+    }
+
     /// [`Vfs::size`] as the file system would be were the layers `left_out` not mounted.
     pub fn size_without(&self, path: &str, left_out: &BTreeSet<String>) -> Option<u64> {
         self.size_of(self.file_without(&normalize(path), left_out)?)
