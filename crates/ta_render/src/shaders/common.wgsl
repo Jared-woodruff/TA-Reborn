@@ -608,9 +608,12 @@ fn shadow_factor(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
 
 // How far (shadow map depth, 0..1) a surface stands behind the caster it is compared with before
 // it counts as shadowed: about ten world units, however deep the map reaches this frame
-// (`frame.shadow_soft.z`, its depth in world units; never more than at the least depth).
+// (`frame.shadow_soft.z`, its depth in world units; never more than at the least depth). Deep
+// shadows (`Lighting::shadow_depth`) come in closer, to a texel and a half (at least a unit):
+// ten units is a low vehicle's whole height, and its shadow was lost under it.
 fn shadow_bias() -> f32 {
-    return 9.6 / max(frame.shadow_soft.z, 6400.0);
+    let close = max(1.5 * frame.shadow_soft.w, 1.0);
+    return mix(9.6, min(close, 9.6), saturate(frame.terrain_shadow.w)) / max(frame.shadow_soft.z, 6400.0);
 }
 
 // How much of a shadow is kept at shadow map position `ndc` (-1..1): all of it but over the
