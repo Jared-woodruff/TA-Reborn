@@ -174,7 +174,7 @@ impl SkirmishAi {
             return;
         };
         self.naval_tries += 1;
-        let Some(site) = self.find_site(sim, yard, self.base, 56, &|p| self.builder_reaches(sim, b, p, yard)) else {
+        let Some(site) = self.find_site_for(sim, b, yard, self.base, 56, &|p| self.builder_reaches(sim, b, p, yard)) else {
             log::debug!("P{} found no {} site near home", self.player, sim.types.get(yard).name);
             return;
         };
@@ -221,7 +221,7 @@ impl SkirmishAi {
         if sim.can_place(n.yard, n.site) && plan.free(n.site, r) && !failed(n.site) && self.builder_reaches(sim, b, n.site, n.yard) {
             return Some(Task::Build(n.yard, n.site));
         }
-        let site = self.find_free_site(sim, n.yard, n.site, 24, &|p| plan.free(p, r), &|p| self.builder_reaches(sim, b, p, n.yard))?;
+        let site = self.find_site_for_where(sim, b, n.yard, n.site, 24, &|_| true, &|p| plan.free(p, r), &|p| self.builder_reaches(sim, b, p, n.yard))?;
         let post = self.naval_post(sim, n.yard, site)?;
         if let Some(n) = self.naval.as_mut() {
             n.site = site;

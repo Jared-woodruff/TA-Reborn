@@ -138,6 +138,96 @@ pub(crate) fn can_reach(world: &World, spec: &MoveSpec, from: FxVec3, to: FxVec3
     r != 0 && world.region_within(spec, r, World::pos_to_anchor(to, spec.footprint), slack)
 }
 
+/// Which anchor cells of a square lie within `slack` cells (Chebyshev) of a region: what
+/// [`World::region_within`] answers of each, for the whole square at once, from whole rows of
+/// the regions. A site search asks it of every place it tries, thousands; asked one place at a
+/// time, a search that found nothing in reach cost a module most of a think's allowance on the
+/// largest maps.
+pub(crate) struct Near {
+    origin: (i32, i32),
+    side: i32,
+    cells: Vec<bool>,
+}
+
+impl Near {
+    /// For the anchors within `radius` cells of `centre`: whether `region` lies within `slack`
+    /// (region 0, in reach of none as [`can_reach`] has it, is never found).
+    pub(crate) fn new(world: &World, spec: &MoveSpec, region: Region, centre: (i32, i32), radius: i32, slack: i32) -> Near {
+        let rows = |z: i32, cells: &mut Vec<Region>| world.component_row(spec, z, cells);
+        let origin = (centre.0 - radius, centre.1 - radius);
+        let side = 2 * radius.max(0) + 1;
+        let cells = near_cells(rows, (world.width as i32, world.height as i32), region, origin, side, slack);
+        Near { origin, side, cells }
+    }
+
+    /// Whether `anchor` lies within the slack of the region; none for an anchor outside the
+    /// square (to be asked as ever).
+    pub(crate) fn within(&self, anchor: (i32, i32)) -> Option<bool> {
+        let (c, r) = (anchor.0 - self.origin.0, anchor.1 - self.origin.1);
+        (c >= 0 && r >= 0 && c < self.side && r < self.side).then(|| self.cells[(r * self.side + c) as usize])
+    }
+}
+
+/// [`Near`]'s cells: for each anchor of the `side` × `side` square at `origin`, whether a cell of
+/// the map `width` × `height` within `slack` of it, either way, is of `region` (`rows` gives the
+/// regions of a row of the map, west to east). Each row's cells are counted across first, the
+/// rows' answers for each of the square's columns summed down as they come, then each anchor's
+/// rows within `slack` read off those sums: the square's every anchor in a few steps, not
+/// `(2 slack + 1)²`, row by row through memory.
+fn near_cells(mut rows: impl FnMut(i32, &mut Vec<Region>), (width, height): (i32, i32), region: Region, origin: (i32, i32), side: i32, slack: i32) -> Vec<bool> {
+    let n = side.max(0) as usize;
+    let mut cells = vec![false; n * n];
+    if region == 0 || slack < 0 || n == 0 {
+        return cells;
+    }
+    // The map's rows and columns the square's anchors may find the region in.
+    let (z0, z1) = ((origin.1 - slack).max(0), (origin.1 + side - 1 + slack).min(height - 1));
+    let (x0, x1) = ((origin.0 - slack).max(0), (origin.0 + side - 1 + slack).min(width - 1));
+    if z0 > z1 || x0 > x1 {
+        return cells;
+    }
+    // For each of the square's columns, the stretch of a row's counts (below) that lies within
+    // `slack` columns of it: the region is there when the counts at its ends differ.
+    let stretch: Vec<(usize, usize)> = (0..n)
+        .map(|c| {
+            let x = origin.0 + c as i32;
+            let (a, b) = ((x - slack).max(x0), (x + slack).min(x1));
+            if a <= b { ((a - x0) as usize, (b - x0 + 1) as usize) } else { (0, 0) }
+        })
+        .collect();
+    // `down[i * n + c]`: of the map's rows from `z0` up to row `z0 + i` (not taking it in), how
+    // many have the region within `slack` columns of the square's column `c`.
+    let lines = (z1 - z0 + 1) as usize;
+    let mut down = vec![0u32; (lines + 1) * n];
+    let mut row = Vec::new();
+    let mut count = vec![0u32; (x1 - x0 + 2) as usize];
+    for (i, z) in (z0..=z1).enumerate() {
+        rows(z, &mut row);
+        // (Counts from the west: any stretch's cells of the region in one subtraction.)
+        let mut seen = 0;
+        for (k, x) in (x0..=x1).enumerate() {
+            seen += u32::from(row.get(x as usize).is_some_and(|&c| c == region));
+            count[k + 1] = seen;
+        }
+        let (before, after) = down.split_at_mut((i + 1) * n);
+        for ((next, &prev), &(a, b)) in after[..n].iter_mut().zip(&before[i * n..]).zip(&stretch) {
+            *next = prev + u32::from(count[b] > count[a]);
+        }
+    }
+    for (r, anchors) in cells.chunks_exact_mut(n).enumerate() {
+        let z = origin.1 + r as i32;
+        let (a, b) = ((z - slack).max(z0), (z + slack).min(z1));
+        if a > b {
+            continue;
+        }
+        let (top, bottom) = (&down[(a - z0) as usize * n..][..n], &down[(b - z0 + 1) as usize * n..][..n]);
+        for ((cell, &t), &b) in anchors.iter_mut().zip(top).zip(bottom) {
+            *cell = b > t;
+        }
+    }
+    cells
+}
+
 /// How far every cell lies from a movement region (cells, Chebyshev, capped at 254): what
 /// ships of a class in that sea can get within gun range of, and where a hover or naval
 /// transport can take units on or set them down. One sweep per class and sea answers every
@@ -188,10 +278,12 @@ impl Reach {
 /// cell's distance in cells to the nearest of them (Chebyshev: a diagonal step counts one), 255
 /// for 255 and beyond (every cell, when none is at 0). Two sweeps, from the top left and back
 /// from the bottom right, each cell taking the least of its neighbours' behind it, plus one: exact
-/// for this measure. Each row sixteen cells at a time ([`Lanes`], WebAssembly's SIMD in a
-/// module, as TA42 AI's own field, `sdk/ta42/brain/src/map.rs`): the starter kit's turn that
-/// charts a fleet's sea on the largest maps takes under a twentieth of a turn's fuel, where a cell
-/// at a time took over a sixth.
+/// for this measure. In a module each row sixteen cells at a time ([`sweep_lanes`], WebAssembly's
+/// SIMD, as TA42 AI's own field, `sdk/ta42/brain/src/map.rs`): the starter kit's turn that charts
+/// a fleet's sea on the largest maps takes under a twentieth of a turn's fuel, where a cell at a
+/// time took over a sixth. In the game a cell at a time ([`sweep_row`]): sixteen lanes of plain
+/// bytes moved lane by lane took near five milliseconds over the largest maps' million cells, a
+/// cell at a time about one.
 pub(crate) fn spread(d: &mut [u8], w: usize, h: usize) {
     if w == 0 || h == 0 {
         return;
@@ -217,11 +309,38 @@ pub(crate) fn spread(d: &mut [u8], w: usize, h: usize) {
     }
 }
 
-/// One row of a sweep, sixteen cells at a time, west to east (east to west, `back`): each cell
-/// takes the least of itself, the cell before it plus one and, with the row swept before
-/// (`line`), the three cells of that row beside it plus one. `row` is a whole number of lanes.
-#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
+/// One row of a sweep, a cell at a time, west to east (east to west, `back`): each cell takes the
+/// least of itself, the cell before it plus one and, with the row swept before (`line`, a cell
+/// longer than the row at each end), the three cells of that row beside it plus one.
+#[cfg(not(target_arch = "wasm32"))]
 fn sweep_row(row: &mut [u8], line: Option<&[u8]>, back: bool) {
+    if let Some(line) = line {
+        for (x, c) in row.iter_mut().enumerate() {
+            *c = (*c).min(line[x].min(line[x + 1]).min(line[x + 2]).saturating_add(1));
+        }
+    }
+    let mut last = u8::MAX;
+    let mut step = |c: &mut u8| {
+        last = (*c).min(last.saturating_add(1));
+        *c = last;
+    };
+    if back {
+        row.iter_mut().rev().for_each(&mut step);
+    } else {
+        row.iter_mut().for_each(&mut step);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn sweep_row(row: &mut [u8], line: Option<&[u8]>, back: bool) {
+    sweep_lanes(row, line, back)
+}
+
+/// [`sweep_row`] sixteen cells at a time (WebAssembly's SIMD in a module; in the tests, plain
+/// bytes moved lane by lane, the same steps). `row` is a whole number of lanes.
+#[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
+fn sweep_lanes(row: &mut [u8], line: Option<&[u8]>, back: bool) {
     let chunks = row.len() / LANES;
     let mut last = u8::MAX;
     for i in 0..chunks {
@@ -241,8 +360,8 @@ fn sweep_row(row: &mut [u8], line: Option<&[u8]>, back: bool) {
 const LANES: usize = 16;
 
 /// Sixteen cells of a row, west to east: WebAssembly's SIMD in the module (its whole numbers
-/// exact alike on every processor, and in Pulley), plain bytes elsewhere (the tests, the same
-/// steps lane by lane).
+/// exact alike on every processor, and in Pulley), plain bytes in the tests (the same steps lane
+/// by lane).
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone, Copy)]
 struct Lanes(core::arch::wasm32::v128);
@@ -321,11 +440,11 @@ impl Lanes {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy)]
 struct Lanes([u8; LANES]);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl Lanes {
     fn load(b: &[u8]) -> Lanes {
         Lanes(b[..LANES].try_into().unwrap())
@@ -492,6 +611,79 @@ mod tests {
                     if d[i] == u8::MAX {
                         d[i] = d0 + 1;
                         queue.push_back((nx, nz));
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`super::near_cells`] answers as the simulation's search does, ring by ring round each
+    /// anchor (`World::region_within`): squares on the map, over its edges and off it, slack
+    /// none to wide, regions sparse to everywhere, and region 0 (in reach of none).
+    #[test]
+    fn a_square_at_once_answers_as_each_anchor_asked_alone() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (w, h) in [(1, 1), (9, 1), (1, 9), (37, 23), (120, 90)] {
+            for share in [0, 3, 40, 300, 1000] {
+                let map: Vec<u32> = (0..w * h).map(|_| if next() % 1000 < share { 1 + (next() % 2) as u32 } else { 0 }).collect();
+                let rows = |z: i32, row: &mut Vec<u32>| {
+                    row.clear();
+                    row.extend_from_slice(&map[(z * w) as usize..((z + 1) * w) as usize]);
+                };
+                for (origin, side) in [((0, 0), 5), ((-6, -4), 9), ((w - 3, h - 2), 7), ((w + 4, 2), 3), ((-20, -20), 1), ((w / 2 - 10, h / 2 - 10), 21)] {
+                    for slack in [-1, 0, 1, 2, 7, 40] {
+                        for region in [0, 1, 2] {
+                            let cells = super::near_cells(rows, (w, h), region, origin, side, slack);
+                            let found = |v: u32| region != 0 && v == region;
+                            for r in 0..side {
+                                for c in 0..side {
+                                    let (ax, az) = (origin.0 + c, origin.1 + r);
+                                    let asked = (0..=slack).any(|k| (-k..=k).any(|dz| (-k..=k).any(|dx| {
+                                        let (x, z) = (ax + dx, az + dz);
+                                        x >= 0 && z >= 0 && x < w && z < h && found(map[(z * w + x) as usize])
+                                    })));
+                                    assert_eq!(cells[(r * side + c) as usize], asked, "{w} by {h}, {share} in 1,000, square at {origin:?} of {side}, slack {slack}, region {region}, anchor ({ax}, {az})");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sixteen cells at a time (the module's sweep, here lane by lane) a row comes out as a cell at
+    /// a time: rows of distances and of cells far off, with a row before them or none, both ways.
+    #[test]
+    fn the_lanes_sweep_a_row_as_a_cell_at_a_time_does() {
+        let mut seed = 0x51f1_5eed_c0ff_ee11_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for lanes in [1, 2, 5] {
+            let n = lanes * super::LANES;
+            for share in [0, 30, 500, 1000] {
+                for _ in 0..40 {
+                    let mut cell = || if next() % 1000 < share { (next() % 256) as u8 } else { u8::MAX };
+                    let row: Vec<u8> = (0..n).map(|_| cell()).collect();
+                    let mut line: Vec<u8> = (0..n + 2).map(|_| cell()).collect();
+                    (line[0], line[n + 1]) = (u8::MAX, u8::MAX);
+                    for back in [false, true] {
+                        for before in [None, Some(&line[..])] {
+                            let (mut one, mut sixteen) = (row.clone(), row.clone());
+                            super::sweep_row(&mut one, before, back);
+                            super::sweep_lanes(&mut sixteen, before, back);
+                            assert_eq!(one, sixteen, "{n} cells, {share} in 1,000, back {back}, a row before {}", before.is_some());
+                        }
                     }
                 }
             }
