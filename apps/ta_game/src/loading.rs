@@ -55,6 +55,17 @@ impl LoadingHost {
         crate::accessibility::native_event(&mut self.input, event);
         self.window.request_redraw();
     }
+    /// Whether the window's surface has been configured (see `Gpu::open`).
+    pub fn surface_configured(&self) -> bool {
+        self.gpu.surface_configured()
+    }
+
+    /// Configures the window's surface if it never was (see `Gpu::open`): while the worker
+    /// builds a renderer, before it submits anything.
+    pub fn configure_surface(&self) {
+        self.gpu.configure_surface();
+    }
+
     /// `gpu` is normally [`Gpu::loading_clone`]. While this host is drawing, the worker
     /// must not acquire, configure or present the shared surface. Creating GPU resources
     /// and uploading assets on the worker remains safe.

@@ -293,6 +293,21 @@ pub struct TexturePaint {
 }
 
 impl TexturePaint {
+    /// The layers of a bank for a card whose texture arrays hold `max_layers` layers at most: as
+    /// many as one array may have, the layers numbered on through the banks. (`TA_TEXTURE_BANK=n`
+    /// holds a bank to n layers, to see the second at work on TA's own.)
+    fn bank_layers(max_layers: u32) -> u32 {
+        static BANK: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        let bank_cap = *BANK.get_or_init(|| std::env::var("TA_TEXTURE_BANK").ok().and_then(|v| v.parse().ok()).filter(|&n: &u32| n >= 16));
+        max_layers.min(bank_cap.unwrap_or(u32::MAX))
+    }
+
+    /// Whether this paint is the one [`Self::make`] makes for a card whose texture arrays hold
+    /// `max_layers` layers at most: it depends on the card through the layers of a bank alone.
+    pub fn suits(&self, max_layers: u32) -> bool {
+        self.bank_layers == Self::bank_layers(max_layers)
+    }
+
     /// The paint of the textures in `gafs` (those named in `used` only, if given), for a card
     /// whose texture arrays hold `max_layers` layers at most
     /// (`wgpu::Limits::max_texture_array_layers`).
@@ -310,11 +325,7 @@ impl TexturePaint {
         // (Family, first layer, frames, brightness) of every entry: Reborn evens out a family's
         // lit and shaded variants.
         let mut levels: Vec<(String, u32, usize, f32)> = Vec::new();
-        // (Each bank as many layers as one array may have; the layers numbered on through them.
-        // `TA_TEXTURE_BANK=n` holds a bank to n layers, to see the second at work on TA's own.)
-        static BANK: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-        let bank_cap = *BANK.get_or_init(|| std::env::var("TA_TEXTURE_BANK").ok().and_then(|v| v.parse().ok()).filter(|&n: &u32| n >= 16));
-        let bank_layers = max_layers.min(bank_cap.unwrap_or(u32::MAX));
+        let bank_layers = Self::bank_layers(max_layers);
         let limit = bank_layers.saturating_mul(TEXTURE_BANKS);
         let mut omitted = 0;
         let mut unused = 0;
@@ -4265,6 +4276,17 @@ mod tests {
         assert!(!texture_entry_fits(4086, 10, capacity), "the fallback keeps the last layer");
         // (Every layer's number fits the vertex's 16 bits, 0xFFFF meaning untextured.)
         assert!(capacity < 0xFFFF);
+    }
+
+    /// The paint made before the card is open, for the most layers the game asks a card for,
+    /// suits a card whose arrays hold them, or more (asked for no more than that), and is made
+    /// again for one holding fewer: the card bears on it through a bank's layers alone.
+    #[test]
+    fn paint_made_for_the_most_layers_suits_every_card_holding_them() {
+        let paint = TexturePaint::make(&[], &Palette::default(), None, crate::gpu::MOST_TEXTURE_LAYERS);
+        assert!(paint.suits(crate::gpu::MOST_TEXTURE_LAYERS));
+        assert!(!paint.suits(256), "a card holding fewer has its own made");
+        assert!(TexturePaint::make(&[], &Palette::default(), None, 256).suits(256));
     }
 
     /// A texture library for the installed models takes what their drawn faces name: neither a

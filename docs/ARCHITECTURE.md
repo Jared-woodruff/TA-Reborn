@@ -1084,10 +1084,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Windows packages carry Microsoft's DXC (`dxcompiler.dll`, a pinned release: installer/README.md),
   and `gpu::backend_options` has Direct3D 12 compile with it by its full path beside the
   program, else with FXC (never a dxcompiler.dll along the PATH; `WGPU_DX12_COMPILER` still
-  overrides). With FXC (`util::set_fxc`) the terrain's and the water's pipelines are built on
-  threads of their own, side by side (`util::side_by_side`; FXC is a function keeping nothing
-  between calls, while DXC is one compiler object wgpu shares, so never with DXC;
-  `TA_PIPELINES_ONE_BY_ONE=1` turns it off).
+  overrides). The terrain's and the water's pipelines are built on threads of their own, side
+  by side (`util::side_by_side`, `util::set_side_by_side`), on every backend but Direct3D 12 with
+  DXC: FXC is a function keeping nothing between calls, while DXC is one compiler object wgpu
+  shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off).
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
   alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
   `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
@@ -1095,7 +1095,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   for the whole process: wgpu's Direct3D 12 backend turned it on even when the adapter came
   from Vulkan, and with it on beside NVIDIA's Vulkan device the game's native tests (hidden
   windows, never drawn on) ended with exit code 2173 as their renderers were dropped. Release
-  builds have no debug layers and open every backend, as before.
+  builds have no debug layers and open the backends one at a time in wgpu's own order (Vulkan,
+  Metal, Direct3D 12, GL: `gpu::by_backend`), stopping at the first whose adapter no later one
+  could rank before (a discrete card, asked for high performance): the adapter wgpu would take
+  of them all at once, without Direct3D 12 opening a device on every card to list it, a quarter
+  of a second of the start (`the_adapter_chosen_a_backend_at_a_time_is_wgpus_choice_of_them_all`
+  holds it to wgpu's ranking).
 * **naga, patched** (`third_party/naga`, in place of the crates.io copy through the root
   `Cargo.toml`'s `[patch.crates-io]`): wgpu 30's shader translator writes the `SampleMask`
   built-in as a scalar in SPIR-V, where Vulkan requires an array of 32-bit integers
@@ -3077,7 +3082,7 @@ where the units go (`hud/domain.rs`, below).
   screen is not known to it). A render scale under the level's own still matches the level. A new
   settings file starts at Auto, and the first start (below) picks the level where the computer
   tells its card. Where it is still Auto (Linux, or AUTO chosen again in the options) the game
-  opens the device first (`Gpu::new`), picks a level from its kind and name
+  opens the device first (`Gpu::open`), picks a level from its kind and name
   (`Preset::for_gpu`: dedicated cards High, recent integrated graphics and the Steam Deck's
   Medium, older ones and software renderers Low), saves it with the card's name, and only
   then builds the renderer (`Renderer::with_gpu`, `RendererOptions::msaa`: the largest sample
@@ -5487,7 +5492,14 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   initial menu warm-up, maps and benchmark scene setup run on a worker; the window's
   event loop keeps painting hints and handling resize, focus, Esc and close requests.
   Only the loading presenter acquires/configures/presents the shared GPU surface while
-  work is in flight. The renderer is returned and resized before normal frames resume.
+  work is in flight. At the game's start what needs no graphics (`setup::Assets::begin`: the
+  data, the unit types, the maps, the campaigns, the digests and the units' paint, made for
+  `gpu::MOST_TEXTURE_LAYERS` and made again in `Assets::finish` for a card holding fewer) is read
+  from `app::run` on, below the normal priority, while the window and the device open
+  (`Gpu::open`, its surface not configured); the worker then builds the renderer while the
+  main thread configures the surface (a third of a second in NVIDIA's driver the first time),
+  and waits for it (`Gpu::wait_for_surface`) before anything it does submits work to the
+  queue: wgpu fails a configuration that sees another thread submit while it waits. The renderer is returned and resized before normal frames resume.
   Benchmark scene changes and settings-pass rewinds use the same interstitial; loading
   contributes no simulation ticks or frame-time samples. Launcher and loading decorations
   share `ta_ui::seasonal`, including the calendar, enabled/theme preferences and bounded

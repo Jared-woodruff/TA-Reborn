@@ -165,7 +165,7 @@
   Highland Rift, from 67 ms to 57 ms.
 - The game opens and battles load sooner: the work is done on every core, done once, and done while
   the graphics start rather than after them. On the reference computer the game opens on its
-  menu's battle in 2.8 seconds instead of 6.8, and a battle on Highland Rift is ready in 0.6
+  menu's battle in 2.3 seconds instead of 6.8, and a battle on Highland Rift is ready in 0.6
   seconds instead of 3.3. Everything loaded comes out the same as before, so lobbies, saved
   games and replays match as they did.
   - What needs no graphics card (the game's data, its units, the maps, the campaigns, the check of
@@ -197,6 +197,16 @@
     0.14 seconds instead of 0.23.
   - The models' memory is taken at once instead of growing a model at a time, and which of their
     edges no other face meets is found in half the time.
+  - The graphics card is looked for with Vulkan first, and with the others only while Vulkan
+    offers none as good, instead of with them all at once: Direct3D 12 opens a device on every
+    card to list them. The game's graphics are open 0.2 seconds sooner.
+  - The game's data and the units' paint are read from the moment the game starts, while the
+    window and the graphics card open, on threads that give way to them: on a computer with fewer
+    cores the window comes up as soon as it did.
+  - The window's picture is set up while the renderer is built instead of before (NVIDIA's driver
+    takes a third of a second over it the first time), and on Vulkan and Metal the renderer builds
+    its pipelines side by side, as it did on Direct3D 12 with FXC: the menu is ready 0.2 seconds
+    sooner.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),

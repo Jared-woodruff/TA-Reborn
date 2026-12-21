@@ -160,6 +160,11 @@ impl CheckedBufferInit for wgpu::Device {
     }
 }
 
+/// The most layers a texture array of the game's may have: the card's own limit, up to this
+/// (2,048 on every desktop card). The models' paint, made before the card is open, is made for it
+/// ([`crate::model::TexturePaint::suits`]).
+pub const MOST_TEXTURE_LAYERS: u32 = 2048;
+
 /// Native APIs used by the game, launcher previews and GPU validation. Metal is the
 /// native backend on both Intel and Apple Silicon Macs; Vulkan is not required there.
 pub(crate) fn native_backends() -> wgpu::Backends {
@@ -188,10 +193,99 @@ const DEBUG_LAYERS: wgpu::InstanceFlags = wgpu::InstanceFlags::VALIDATION.union(
 /// the whole process, and Direct3D 12's, on beside a Vulkan device (NVIDIA's driver), ended the
 /// game's native tests with exit code 2173 as their renderers were dropped.
 pub(crate) fn open_instance(window: Option<&Arc<dyn wgpu::DisplayAndWindowHandle>>, power: wgpu::PowerPreference, budget: Option<u8>) -> wgpu::Instance {
+    opened(window, power, budget).0
+}
+
+/// [`open_instance`]'s instance, and the window's surface on it and the adapter, when the
+/// instance was opened by trying its backends one at a time ([`by_backend`]): without debug
+/// layers. Without them, or with no backend offering an adapter, the instance as it was.
+fn opened(window: Option<&Arc<dyn wgpu::DisplayAndWindowHandle>>, power: wgpu::PowerPreference, budget: Option<u8>) -> (wgpu::Instance, Option<(Option<wgpu::Surface<'static>>, wgpu::Adapter)>) {
     let backends = wgpu::Backends::from_env().unwrap_or_else(native_backends);
     let flags = wgpu::InstanceFlags::from_build_config().with_env();
-    let backends = if chosen_first(backends, flags) { backend_of_adapter(backends, choosing_flags(flags), window, power) } else { backends };
-    instance_of(backends, flags, budget)
+    if chosen_first(backends, flags) {
+        return (instance_of(backend_of_adapter(backends, choosing_flags(flags), window, power), flags, budget), None);
+    }
+    match by_backend(backends, flags, budget, window, power) {
+        Some((instance, surface, adapter)) => (instance, Some((surface, adapter))),
+        None => (instance_of(backends, flags, budget), None),
+    }
+}
+
+/// wgpu's backends in the order it opens them and lists their adapters (wgpu-core's
+/// `Instance::new` and `Instance::request_adapter`).
+const BACKEND_ORDER: [wgpu::Backends; 4] = [wgpu::Backends::VULKAN, wgpu::Backends::METAL, wgpu::Backends::DX12, wgpu::Backends::GL];
+
+/// Where wgpu ranks an adapter of `kind` asked for with `power`: the lowest first and, among
+/// equals, the first listed (wgpu-core's `request_adapter` sorts them, stably, by its
+/// `get_order`). With no preference it takes the first listed: all of a rank.
+fn rank(kind: wgpu::DeviceType, power: wgpu::PowerPreference) -> u8 {
+    use wgpu::{DeviceType as D, PowerPreference as P};
+    match (power, kind) {
+        (P::None, _) | (P::HighPerformance, D::DiscreteGpu) | (P::LowPower, D::IntegratedGpu) => 1,
+        (P::HighPerformance, D::IntegratedGpu) | (P::LowPower, D::DiscreteGpu) => 2,
+        (_, D::Other) => 3,
+        (_, D::VirtualGpu) => 4,
+        (_, D::Cpu) => 5,
+    }
+}
+
+/// The adapter wgpu would take of all the backends', offered a backend at a time in wgpu's order,
+/// each backend's own choice (see [`by_backend`]).
+struct Best<T> {
+    rank: u8,
+    chosen: Option<T>,
+}
+
+impl<T> Best<T> {
+    fn new() -> Self {
+        Best { rank: u8::MAX, chosen: None }
+    }
+
+    /// A backend's choice, of `rank`: taken over an earlier backend's only when it ranks before it.
+    fn offer(&mut self, rank: u8, choice: T) {
+        if rank < self.rank {
+            self.rank = rank;
+            self.chosen = Some(choice);
+        }
+    }
+
+    /// Whether no later backend can be taken over the choice: it ranks first.
+    fn settled(&self) -> bool {
+        self.rank == 1
+    }
+}
+
+/// The instance, the window's surface on it and the adapter, wgpu's choice on an instance of all
+/// `backends` (asked with `power`, able to draw on `window`), found by opening their instances one
+/// at a time in wgpu's order until one offers an adapter no later one could rank before: wgpu
+/// lists the backends' adapters in that order and takes the first of the best rank, and each
+/// backend's own choice is the first of its best. The backends passed over are let go. (Direct3D
+/// 12 lists its adapters by opening a device on each: when Vulkan offers the discrete card, as
+/// it does on Windows with NVIDIA's, AMD's and Intel's drivers, Direct3D 12 is not opened, a
+/// quarter of a second of the game's start.) None when none offers an adapter, or `backends`
+/// holds one wgpu's order does not.
+fn by_backend(backends: wgpu::Backends, flags: wgpu::InstanceFlags, budget: Option<u8>, window: Option<&Arc<dyn wgpu::DisplayAndWindowHandle>>, power: wgpu::PowerPreference) -> Option<(wgpu::Instance, Option<wgpu::Surface<'static>>, wgpu::Adapter)> {
+    if !BACKEND_ORDER.iter().fold(backends, |rest, &backend| rest - backend).is_empty() {
+        return None;
+    }
+    let mut best = Best::new();
+    for backend in BACKEND_ORDER.into_iter().filter(|&backend| backends.contains(backend)) {
+        let instance = instance_of(backend, flags, budget);
+        // (A backend whose surface cannot be made offers no adapter able to draw on it, as on an
+        // instance of them all.)
+        let surface = match window.map(|window| instance.create_surface(window.clone())) {
+            Some(Ok(surface)) => Some(surface),
+            Some(Err(_)) => continue,
+            None => None,
+        };
+        let options = wgpu::RequestAdapterOptions { power_preference: power, compatible_surface: surface.as_ref(), force_fallback_adapter: false, apply_limit_buckets: false };
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&options)) else { continue };
+        best.offer(rank(adapter.get_info().device_type, power), (instance, surface, adapter));
+        if best.settled() {
+            break;
+        }
+    }
+    best.chosen
 }
 
 /// The flags the backend is chosen with: `flags` without the debug layers or the debug names (on
@@ -310,12 +404,56 @@ pub struct Gpu {
     /// A suboptimal frame remains valid until presentation. Reconfigure only before
     /// acquiring the next frame, after that texture has been presented or dropped.
     needs_reconfigure: bool,
+    /// Whether the window's surface has been configured, shared with the presenters
+    /// [`Gpu::loading_clone`] makes (see [`Gpu::open`]).
+    surface_ready: Arc<SurfaceReady>,
+}
+
+/// Whether a window's surface has been configured, for a thread to wait for (see [`Gpu::open`]).
+#[derive(Default)]
+struct SurfaceReady {
+    configured: Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+
+impl SurfaceReady {
+    fn lock(&self) -> MutexGuard<'_, bool> {
+        self.configured.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn set(&self) {
+        *self.lock() = true;
+        self.changed.notify_all();
+    }
+
+    fn is_set(&self) -> bool {
+        *self.lock()
+    }
+
+    fn wait(&self) {
+        let mut configured = self.lock();
+        while !*configured {
+            configured = self.changed.wait(configured).unwrap_or_else(|p| p.into_inner());
+        }
+    }
 }
 
 impl Gpu {
-    /// Opens the graphics card for `window`. With `ray_tracing`, and when the card traces rays
-    /// in hardware, the device can trace them (see raytrace.rs).
+    /// Opens the graphics card for `window` and configures its surface. With `ray_tracing`, and
+    /// when the card traces rays in hardware, the device can trace them (see raytrace.rs).
     pub fn new(window: impl wgpu::DisplayAndWindowHandle + 'static, width: u32, height: u32, vsync: bool, ray_tracing: bool) -> Result<Self> {
+        let gpu = Self::open(window, width, height, vsync, ray_tracing)?;
+        gpu.configure_surface();
+        Ok(gpu)
+    }
+
+    /// Opens the graphics card for `window` as [`Gpu::new`] does, its surface not configured yet:
+    /// its first configuration takes the driver a third of a second (NVIDIA's, on Vulkan), which
+    /// one thread can spend while another builds the renderer with the device. Configured by
+    /// [`Gpu::configure_surface`] (or by the first [`Gpu::acquire`]); until it is, nothing may
+    /// submit work to the queue (wgpu fails a configuration whose wait for the queue sees another
+    /// thread submit): a thread that will waits for it first, [`Gpu::wait_for_surface`].
+    pub fn open(window: impl wgpu::DisplayAndWindowHandle + 'static, width: u32, height: u32, vsync: bool, ray_tracing: bool) -> Result<Self> {
         // (`TA_GPU_BUDGET=<percent>`: the card refuses what would take the game past that share of
         // the memory the system gives it, as a full card does; for trying the game short of memory.
         // Without it the system lends the card ordinary memory when its own runs out, slowly.)
@@ -323,27 +461,29 @@ impl Gpu {
         let dx12_fxc = dx12_compiles_with_fxc(&backend_options().dx12.shader_compiler);
         // (The window kept: a surface lost is made again from it.)
         let window: Arc<dyn wgpu::DisplayAndWindowHandle> = Arc::new(window);
-        let instance = open_instance(Some(&window), wgpu::PowerPreference::HighPerformance, budget);
-        let surface = instance.create_surface(window.clone()).context("creating window surface")?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .context("no suitable GPU adapter found")?;
+        let power = wgpu::PowerPreference::HighPerformance;
+        let (instance, chosen) = opened(Some(&window), power, budget);
+        let (surface, adapter) = match chosen {
+            Some((Some(surface), adapter)) => (surface, adapter),
+            _ => {
+                let surface = instance.create_surface(window.clone()).context("creating window surface")?;
+                let options = wgpu::RequestAdapterOptions { power_preference: power, compatible_surface: Some(&surface), force_fallback_adapter: false, apply_limit_buckets: false };
+                let adapter = pollster::block_on(instance.request_adapter(&options)).context("no suitable GPU adapter found")?;
+                (surface, adapter)
+            }
+        };
         let info = adapter.get_info();
         log::info!("GPU: {} ({:?}, driver {})", info.name, info.backend, info.driver_info);
         let fxc = info.backend == wgpu::Backend::Dx12 && dx12_fxc;
         if info.backend == wgpu::Backend::Dx12 {
             log::info!("Direct3D 12 compiles shaders with {}", if fxc { "FXC (d3dcompiler_47.dll)" } else { "DXC (dxcompiler.dll)" });
         }
-        crate::util::set_fxc(fxc);
+        crate::util::set_side_by_side(info.backend != wgpu::Backend::Dx12 || fxc);
 
         let supported = adapter.limits();
         let required_limits = wgpu::Limits {
             max_texture_dimension_2d: supported.max_texture_dimension_2d.min(16384),
-            max_texture_array_layers: supported.max_texture_array_layers.min(2048),
+            max_texture_array_layers: supported.max_texture_array_layers.min(MOST_TEXTURE_LAYERS),
             max_storage_buffer_binding_size: supported.max_storage_buffer_binding_size,
             max_buffer_size: supported.max_buffer_size,
             ..wgpu::Limits::default()
@@ -413,11 +553,35 @@ impl Gpu {
         config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         config.desired_maximum_frame_latency = 2;
         config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-        surface.configure(&device, &config);
 
         let tiled = adapter.get_info().backend == wgpu::Backend::Metal;
         let surface = Arc::new(Mutex::new(surface));
-        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false })
+        let surface_ready = Arc::default();
+        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false, surface_ready })
+    }
+
+    /// Configures the window's surface if it never was (see [`Gpu::open`]).
+    pub fn configure_surface(&self) {
+        if !self.surface_ready.is_set() {
+            self.configure();
+        }
+    }
+
+    /// Whether the window's surface has been configured (see [`Gpu::open`]).
+    pub fn surface_configured(&self) -> bool {
+        self.surface_ready.is_set()
+    }
+
+    /// Waits until the window's surface has been configured, on another thread (see
+    /// [`Gpu::open`]): before anything that submits work to the queue.
+    pub fn wait_for_surface(&self) {
+        self.surface_ready.wait();
+    }
+
+    /// Configures the window's surface with this presenter's configuration.
+    fn configure(&self) {
+        self.surface().configure(&self.device, &self.config);
+        self.surface_ready.set();
     }
 
     /// A lightweight presenter for the same window while the renderer is constructed
@@ -441,6 +605,7 @@ impl Gpu {
             tiled: self.tiled,
             presented: false,
             needs_reconfigure: false,
+            surface_ready: self.surface_ready.clone(),
         }
     }
 
@@ -455,13 +620,13 @@ impl Gpu {
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface().configure(&self.device, &self.config);
+        self.configure();
         self.needs_reconfigure = false;
     }
 
     pub fn set_vsync(&mut self, vsync: bool) {
         self.config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        self.surface().configure(&self.device, &self.config);
+        self.configure();
         self.needs_reconfigure = false;
     }
 
@@ -480,8 +645,8 @@ impl Gpu {
     /// Acquires the next swapchain image, reconfiguring on recoverable errors, and making the
     /// surface again from the window when it was lost.
     pub fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
-        if std::mem::take(&mut self.needs_reconfigure) {
-            self.surface().configure(&self.device, &self.config);
+        if std::mem::take(&mut self.needs_reconfigure) || !self.surface_ready.is_set() {
+            self.configure();
         }
         // (The surface let go before what follows locks it again.)
         let current = self.surface().get_current_texture();
@@ -494,7 +659,7 @@ impl Gpu {
                 Some(t)
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface().configure(&self.device, &self.config);
+                self.configure();
                 None
             }
             // (Configured again, a lost surface stays lost: on Vulkan the window showed no
@@ -549,7 +714,7 @@ mod tests {
     }
 
     /// Direct3D 12 compiles with the dxcompiler.dll shipped beside the game, by its own path (never
-    /// one found along the PATH), and with FXC without it; side-by-side pipeline builds follow FXC.
+    /// one found along the PATH), and with FXC without it.
     #[test]
     fn direct3d_12_compiles_with_the_shipped_dxc_else_fxc() {
         let shipped = std::path::PathBuf::from(r"C:\Games\TA Reborn\dxcompiler.dll");
@@ -577,6 +742,78 @@ mod tests {
         assert!(!chosen_first(Backends::VULKAN, InstanceFlags::debugging()), "one backend: nothing to choose");
         assert!(!choosing_flags(InstanceFlags::all()).intersects(DEBUG_LAYERS | InstanceFlags::DEBUG), "chosen without them");
         assert!(choosing_flags(InstanceFlags::all()).contains(InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER), "what bears on the adapters offered is kept");
+    }
+
+    /// Opened a backend at a time, the adapter is the one wgpu takes of all the backends' at once:
+    /// the first of the best rank of them all, listed in wgpu's order (its `get_order` and a stable
+    /// sort), for each power preference and every way three backends may offer up to two adapters
+    /// each, of any kinds; and the backends after the one it comes from are opened only while one
+    /// of them could still be taken.
+    #[test]
+    fn the_adapter_chosen_a_backend_at_a_time_is_wgpus_choice_of_them_all() {
+        use wgpu::{DeviceType as D, PowerPreference as P};
+        // (wgpu-core 30.0.1, instance.rs, `request_adapter`'s.)
+        fn get_order(device_type: D, prefer_integrated_gpu: bool) -> u8 {
+            match device_type {
+                D::DiscreteGpu if prefer_integrated_gpu => 2,
+                D::IntegratedGpu if prefer_integrated_gpu => 1,
+                D::DiscreteGpu => 1,
+                D::IntegratedGpu => 2,
+                D::Other => 3,
+                D::VirtualGpu => 4,
+                D::Cpu => 5,
+            }
+        }
+        // wgpu's choice of adapters listed in its order: (backend, its adapter) of the first taken.
+        fn wgpus(listed: &[(usize, usize, D)], power: P) -> Option<(usize, usize)> {
+            let mut sorted = listed.to_vec();
+            match power {
+                P::LowPower => sorted.sort_by_key(|a| get_order(a.2, true)),
+                P::HighPerformance => sorted.sort_by_key(|a| get_order(a.2, false)),
+                P::None => {}
+            }
+            sorted.first().map(|&(backend, adapter, _)| (backend, adapter))
+        }
+        let kinds = [D::Other, D::IntegratedGpu, D::DiscreteGpu, D::VirtualGpu, D::Cpu];
+        for power in [P::None, P::LowPower, P::HighPerformance] {
+            for kind in kinds {
+                let order = match power { P::LowPower => get_order(kind, true), P::HighPerformance => get_order(kind, false), P::None => 1 };
+                assert_eq!(rank(kind, power), order, "{power:?} {kind:?}");
+            }
+        }
+        let mut offers: Vec<Vec<D>> = vec![vec![]];
+        offers.extend(kinds.iter().map(|&k| vec![k]));
+        offers.extend(kinds.iter().flat_map(|&a| kinds.iter().map(move |&b| vec![a, b])));
+        let mut checked = 0;
+        for power in [P::None, P::LowPower, P::HighPerformance] {
+            for a in &offers {
+                for b in &offers {
+                    for c in &offers {
+                        let backends = [a, b, c];
+                        let listed: Vec<(usize, usize, D)> = backends.iter().enumerate().flat_map(|(i, list)| list.iter().enumerate().map(move |(j, &kind)| (i, j, kind))).collect();
+                        let taken = wgpus(&listed, power);
+                        // A backend at a time: each one's own choice (wgpu's of its adapters alone).
+                        let mut best = Best::new();
+                        let mut opened = 0;
+                        for (i, list) in backends.iter().enumerate() {
+                            opened += 1;
+                            let own: Vec<(usize, usize, D)> = list.iter().enumerate().map(|(j, &kind)| (i, j, kind)).collect();
+                            if let Some((i, j)) = wgpus(&own, power) {
+                                best.offer(rank(list[j], power), (i, j));
+                                if best.settled() {
+                                    break;
+                                }
+                            }
+                        }
+                        assert_eq!(best.chosen, taken, "{power:?} {backends:?}");
+                        let unbeaten = taken.filter(|&(i, j)| rank(backends[i][j], power) == 1);
+                        assert_eq!(opened, unbeaten.map_or(3, |(i, _)| i + 1), "{power:?} {backends:?}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 3 * 31 * 31 * 31);
     }
 
     /// The card's refusals of memory reported outside an error scope are counted (a battlefield's

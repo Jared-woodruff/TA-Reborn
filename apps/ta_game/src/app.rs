@@ -38,14 +38,19 @@ pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_co
     // making it take. Other captures take the paint as the game does, as it comes.)
     let film = std::env::var("TA_CAPTURE_FPS").ok().and_then(|v| v.parse::<f32>().ok()).is_some_and(|f| f > 0.0);
     ta_render::model::surfaced::set_paint_waits(args.screenshot.is_some() && film);
+    let vfs = Arc::new(vfs);
+    // What of the assets needs no graphics is read from now, while the window and the graphics
+    // card open (`State::prepare` takes it).
+    let reading = crate::setup::Assets::begin(vfs.clone(), &mods, ta_render::gpu::MOST_TEXTURE_LAYERS).map_err(|e| log::warn!("assets: reading them ahead: {e}")).ok();
     let event_loop = EventLoop::<egui_winit::accesskit_winit::Event>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     // (What a film cut short the last time left behind goes.)
     crate::film::remove_unfinished();
     let mut app = App {
         args,
-        vfs: Arc::new(vfs),
+        vfs,
         mods,
+        reading,
         config,
         profile,
         state: None,
@@ -83,6 +88,9 @@ struct App {
     vfs: Arc<Vfs>,
     /// The mods mounted with `vfs` (what saved games and replays name).
     mods: crate::record_mods::InPlay,
+    /// What of the assets needs no graphics, being read since the game started, until the first
+    /// loading takes it (`State::prepare`).
+    reading: Option<crate::setup::Reading>,
     config: ta_config::Config,
     profile: Option<ta_config::profiles::Profile>,
     state: Option<State>,
@@ -1138,20 +1146,34 @@ impl App {
         host.set_stage(stage.clone(), title);
         let _ = window.set_cursor_grab(winit::window::CursorGrabMode::None);
         window.set_cursor_visible(!benchmark);
-        // Paint before exposing the native window or starting any expensive work.
-        let shown = host.frame()?;
-        if shown { window.set_visible(true); }
         let (tx, result) = std::sync::mpsc::channel();
         let (status, progress) = std::sync::mpsc::channel();
         let (ballast_device, ballast_queue, battle) = (host_device.clone(), host_queue.clone(), self.state.is_some());
         // (It builds the battlefield's pipelines: the graphics driver compiles their shaders on
         // it, with the room the main thread has, `build.rs`, not a thread's usual 2 MiB.)
-        std::thread::Builder::new().name("battlefield-loader".into()).stack_size(16 << 20).spawn(move || {
+        let start = move || std::thread::Builder::new().name("battlefield-loader".into()).stack_size(16 << 20).spawn(move || {
             let refused = ta_render::out_of_memory_events();
             hold_ballast(&ballast_device, &ballast_queue, battle, true);
             let loaded = work(status);
             let _ = tx.send(short_of_graphics_memory(loaded, refused));
-        })?;
+        }).map(drop);
+        // The game's start: the window's surface is configured here, a third of a second in the
+        // driver, while the loader builds the renderer, which waits for it before it submits
+        // anything (`Gpu::open`). (Not with graphics memory to take at once: the ballast is
+        // submitted as soon as it is taken.)
+        let start = if !host.surface_configured() && ballast_wanted().is_none() {
+            start()?;
+            None
+        } else {
+            Some(start)
+        };
+        host.configure_surface();
+        // Paint before exposing the native window or starting any (other) expensive work.
+        let shown = host.frame()?;
+        if shown { window.set_visible(true); }
+        if let Some(start) = start {
+            start()?;
+        }
         log::info!("loading screen started");
         let mut keys = crate::keys::Bindings::from_config(&settings.keys);
         keys.place = Place::Menu;
@@ -1470,8 +1492,9 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             let vfs = self.vfs.clone();
             let mods = self.mods.clone();
             let worker_settings = settings.clone();
+            let reading = self.reading.take();
             self.start_loading(event_loop, window, loader_gpu, &settings, None, String::new(), move |status| {
-                State::prepare(args, vfs, mods, worker_settings, gpu, status).map(Loaded::Startup)
+                State::prepare(args, vfs, mods, worker_settings, gpu, reading, status).map(Loaded::Startup)
             })
         })();
         if let Err(e) = start { self.error = Some(e); event_loop.exit(); }
@@ -1872,7 +1895,8 @@ impl State {
         let window = Arc::new(event_loop.create_window(attrs)?);
         let size = window.inner_size();
         // (A benchmark runs with the frame rate unlimited.)
-        let gpu = ta_render::Gpu::new(window.clone(), size.width, size.height, g.vsync && args.benchmark.is_none(), ray_tracing_wanted(g))?;
+        // (Its surface configured once the loader is building the renderer: `start_loading`.)
+        let gpu = ta_render::Gpu::open(window.clone(), size.width, size.height, g.vsync && args.benchmark.is_none(), ray_tracing_wanted(g))?;
         // The first start picks the graphics level for this card (and notes whether it traces
         // rays, for the options).
         let mut settings = config.clone();
@@ -1903,13 +1927,19 @@ impl State {
         Ok((window, gpu, settings))
     }
 
-    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, status: LoadProgress) -> Result<PreparedStartup> {
+    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
         let size = PhysicalSize::new(gpu.config.width, gpu.config.height);
         let g = &settings.graphics;
         progress(&status, ta_ui::i18n::n("Preparing graphics"), "");
-        // (What of the assets needs no graphics is read meanwhile.)
-        let reading = Assets::begin(vfs.clone(), &mods, gpu.device.limits().max_texture_array_layers)?;
+        // (What of the assets needs no graphics is read meanwhile, if it is not being read already.)
+        let reading = match reading {
+            Some(reading) => reading,
+            None => Assets::begin(vfs.clone(), &mods, gpu.device.limits().max_texture_array_layers)?,
+        };
         let mut renderer = Renderer::with_gpu(gpu, size.width, size.height, ta_render::RendererOptions { msaa: g.msaa })?;
+        // (Built while the window's surface was configured, which nothing submitted to the queue
+        // may meet, `Gpu::open`: what follows may submit.)
+        renderer.gpu.wait_for_surface();
         renderer.set_render_scale(g.render_scale);
         renderer.set_art_style(art_style_reborn(g));
         log::info!("art style: {}", if art_style_reborn(g) { "reborn" } else { "classic" });
