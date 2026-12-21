@@ -94,7 +94,8 @@ struct Frame {
     // with the sky: a black sky with stars by day, deep shade; see sky::WorldSky)
     celestial: vec4<f32>,
     // The relief's shadows (perspective camera, see terrain_shadow.rs): x = strength (0 = off),
-    // yz = 1 / the world extent of the clearance map, w = unused
+    // yz = 1 / the world extent of the clearance map; w = how deep every shadow is (0..1, see
+    // `Lighting::shadow_depth` and `shade_deepened`)
     terrain_shadow: vec4<f32>,
     // The wind: xy = world xz, its length 0 (calm) to about 1.5 (a gale); z = how much trees
     // sway in it (0 = not at all: the classic view), w = unused
@@ -415,6 +416,17 @@ fn shade_fill() -> vec3<f32> {
         return vec3<f32>(fill);
     }
     return fill * mix(vec3<f32>(1.0), clamp(sky / l, vec3<f32>(0.55), vec3<f32>(1.7)), 0.4);
+}
+
+// How much of the sky's fill a shadow keeps (`Lighting::shadow_depth`; both cameras): 1 as the sky gives it;
+// at the deepest, a third of it, so a shadow is near black.
+fn shade_deepened() -> f32 {
+    return 1.0 - 0.65 * saturate(frame.terrain_shadow.w);
+}
+
+// The light in full shadow: the sky's fill, as deep as the shadows are set.
+fn shadow_fill() -> vec3<f32> {
+    return shade_fill() * shade_deepened();
 }
 
 // Ambient light on a surface facing `n` from the sky above and the painted ground below

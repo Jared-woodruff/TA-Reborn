@@ -31,6 +31,7 @@ impl Config {
             gd.terrain_relight,
         );
         g.render_scale = clamp(g.render_scale, &limits::RENDER_SCALE, gd.render_scale);
+        g.shadow_depth = clamp(g.shadow_depth, &limits::SHADOW_DEPTH, gd.shadow_depth);
 
         let a = &mut config.audio;
         let ad = Audio::default();
@@ -93,6 +94,7 @@ mod tests {
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let mut config = Config::default();
             config.graphics.terrain_relight = value;
+            config.graphics.shadow_depth = value;
             config.graphics.render_scale = value;
             config.audio.master = value;
             config.audio.music = value;

@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- SHADOW DEPTH in the graphics options, in the classic view and the modern camera alike: 0 keeps
+  the shadows as they were; more makes them darker, the sky's light kept out of them, and (modern
+  camera, where they are soft) their edges sharper. On units, buildings, the ground, wrecks and
+  the sea alike. Not part of the graphics levels.
 - TA42 AI, a second computer player that comes with the game, as a mod (turned on in every
   profile once; turn it off on the launcher's Mods page). Choose it for any computer's seat of a
   skirmish or a multiplayer battle beside Reborn AI. It is Reborn AI taken further, by the design

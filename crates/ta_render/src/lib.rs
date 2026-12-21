@@ -490,6 +490,10 @@ pub struct Lighting {
     /// sun's disc makes it. The spread's slope (penumbra width per unit of distance); 0 = the
     /// plain 3×3 filter. Costs a blocker search and a wider filter per shadowed pixel.
     pub soft_shadows: f32,
+    /// How deep the shadows are (0..1; both cameras): 0 the sky's fill lights them as it
+    /// does, 1 they keep a third of it, near black. (The game also makes them sharper and
+    /// stronger with it: [`Lighting::soft_shadows`], [`Lighting::shadow_strength`].)
+    pub shadow_depth: f32,
     /// Ray-traced shadows and ambient occlusion of the models, where the device traces rays
     /// (perspective camera; see [`raytrace`] and [`Renderer::ray_tracing_available`]).
     pub ray_tracing: bool,
@@ -561,6 +565,7 @@ impl Default for Lighting {
             wetness: 0.0,
             rain: 0.0,
             soft_shadows: 0.035,
+            shadow_depth: 0.0,
             ray_tracing: true,
             hd_surfaces: 1.0,
             time_of_day: None,
@@ -2110,7 +2115,11 @@ impl Renderer {
                 let s = self.frame_daylight.map_or(sun, |d| d.sun_dir);
                 [s.x, s.y, s.z, if sky_on { self.world_sky.airless } else { 0.0 }]
             },
-            terrain_shadow: self.terrain_shadow.uniform(if perspective && self.terrain.is_some() { l.terrain_shadows.clamp(0.0, 1.0) * shadow_dim } else { 0.0 }),
+            terrain_shadow: {
+                let mut u = self.terrain_shadow.uniform(if perspective && self.terrain.is_some() { l.terrain_shadows.clamp(0.0, 1.0) * shadow_dim } else { 0.0 });
+                u[3] = l.shadow_depth.clamp(0.0, 1.0);
+                u
+            },
             wind: [l.wind.x, l.wind.y, if perspective { l.foliage_sway.clamp(0.0, 2.0) } else { 0.0 }, 0.0],
             rain: if perspective {
                 [l.wetness.clamp(0.0, 1.0), l.rain.clamp(0.0, 1.0), ground_life_strength(l.ground_life, self.post.settings.reduced_motion), 0.0]

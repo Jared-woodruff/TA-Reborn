@@ -644,7 +644,7 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
         // flat olive at full strength read as printed on the sea.)
         scum = film.x * mix(0.4, 0.62, thick) * acid * mix(1.0, 0.7, smoothstep(0.8, 2.5, footprint));
         let ns = normalize(vec3<f32>(-slope.x - tex.y * 0.5, 1.0, -slope.y - tex.z * 0.5));
-        let sun = sun_rad * saturate(dot(ns, sun_dir)) * mix(shade_fill(), vec3<f32>(1.0), shadow);
+        let sun = sun_rad * saturate(dot(ns, sun_dir)) * mix(shadow_fill(), vec3<f32>(1.0), shadow);
         let albedo = mix(hue * 0.12, vec3<f32>(0.2, 0.22, 0.05), 0.5) * mix(0.7, 1.3, thick);
         let sheen = sky * (0.04 + 0.5 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * 0.5;
         let scum_color = albedo * (frame.ambient.rgb * 0.85 + sun + lights.diffuse) + sheen;

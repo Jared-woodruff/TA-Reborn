@@ -152,7 +152,7 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, clip: vec4<f32>, least: f32) ->
     if (frame.clouds.x > 0.0) {
         shadow *= cloud_light(world);
     }
-    let sun = mix(shade_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
+    let sun = mix(shadow_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
     let ao = contact_occlusion(world.xz) * rt.ao;
     let light = (sun + frame.night.rgb) * ao + point_lighting(world, n) * rt.point;
     return max(light, vec3<f32>(least));
