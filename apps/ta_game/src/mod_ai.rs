@@ -2,8 +2,8 @@
 //! module of the computer players' contract in the mod's `ai/` folder: docs/MODDING.md, "Computer
 //! players of a mod's own"): those the game offers for the computer seats of skirmishes and
 //! multiplayer battles, the words and controls that choose them and their options, and their
-//! modules started as a battle starts, TA Reborn's own (normal) standing in for one that cannot
-//! start or stops (on every computer of the battle alike).
+//! modules started as a battle starts, TA Reborn's own standing in, at the seat's difficulty, for
+//! one that cannot start or stops (on every computer of the battle alike).
 
 use egui::RichText;
 use std::sync::Arc;
@@ -171,9 +171,12 @@ pub fn room_for(ui: &mut egui::Ui, width: f32) {
     }
 }
 
-/// Why a mod's computer player stopped, as the players are told it.
-fn why(failure: &Failure) -> &'static str {
-    match failure {
+/// What the players are told when the mod's computer player playing `player` (as the battle
+/// names them: "TA42 AI") stops, or cannot start.
+pub fn stopped_words(player: &str, failure: &Failure) -> String {
+    let why = match failure {
+        // (Never there: the mods in play have it not.)
+        Failure::Missing => return tf("{player} could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place.", &[("player", &player)]),
         Failure::Load(_) => t("its module is not one the game can run"),
         Failure::Start(_) => t("it could not start"),
         Failure::OutOfFuel => t("it thought for too long"),
@@ -183,13 +186,8 @@ fn why(failure: &Failure) -> &'static str {
         Failure::NoSuch(_) => t("it named something the battle does not have"),
         Failure::BadOrders(_) => t("it gave orders it may not give"),
         Failure::Trap(_) => t("it broke down"),
-    }
-}
-
-/// What the players are told when the mod's computer player playing `player` (as the battle
-/// names them: "TA42 AI") stops, or cannot start.
-pub fn stopped_words(player: &str, failure: &Failure) -> String {
-    tf("{player} stopped: {why}. Reborn AI plays on in its place.", &[("player", &player), ("why", &why(failure))])
+    };
+    tf("{player} stopped: {why}. Reborn AI plays on in its place.", &[("player", &player), ("why", &why)])
 }
 
 /// The files under `ai/` the battle `setup`'s computer players made as mods may read: the game's
@@ -215,14 +213,15 @@ pub fn module_of(vfs: &ta_vfs::Vfs, id: &str, path: &str, seat_only: bool) -> ta
 
 /// Player `player`'s mod's computer player `m`, as the battle starts on `sim`: its module from its
 /// mod's own files, given the choices made for its options (each of its options, in its order) and
-/// the battle's `files`; TA Reborn's own (normal) in its place when it cannot be, and why (its mod
-/// not in play, its module missing or no component of the contract, its start refused): the same
-/// on every computer of a battle, which plays with the same mods.
+/// the battle's `files`; TA Reborn's own in its place when it cannot be (at the seat's difficulty:
+/// `ta_ai_host::stand_in_difficulty`), and why (its mod not in play or without it, its module
+/// missing or no component of the contract, its start refused): the same on every computer of a
+/// battle, which plays with the same mods.
 pub fn start(assets: &Assets, m: &ModComputer, player: u8, files: &Arc<AiFiles>, sim: &ta_sim::Sim) -> (Computer, Result<(), Failure>) {
-    let stand_in = || Computer::BuiltIn(ta_ai::SkirmishAi::new(player, sim, ta_ai::Difficulty::Normal));
+    let stand_in = || Computer::BuiltIn(ta_ai::SkirmishAi::new(player, sim, ta_ai_host::stand_in_difficulty(&m.options)));
     let Some((info, own)) = m.find(assets.mods.mods()) else {
         log::warn!("player {player}'s computer player {}/{} is not among the mods in play: TA Reborn's own plays in its place", m.mod_id, m.id);
-        return (stand_in(), Err(Failure::Load("its mod is not in play".into())));
+        return (stand_in(), Err(Failure::Missing));
     };
     let Some(path) = own.module_path() else { return (stand_in(), Err(Failure::Load("no module".into()))) };
     let bytes = match module_of(&assets.vfs, &info.manifest.id, &path, assets.mods.counts_only_where_seated(&info.manifest.id)) {
@@ -309,6 +308,49 @@ pub fn fill(words: &str, blanks: &[(String, String)]) -> String {
     match out.char_indices().nth(ComputerPlayer::LINE_MAX) {
         Some((at, _)) => format!("{}…", out[..at].trim_end()),
         None => out.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use super::*;
+
+    /// A battle of two on an empty map, and the game's data without the install (none of it is
+    /// needed: no module runs).
+    fn battle() -> (Assets, ta_sim::Sim) {
+        let vfs = Arc::new(ta_vfs::Vfs::new());
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let compatibility = ta_data::Compatibility::load(&vfs);
+        let assets = Assets { vfs, data: data.clone(), types: types.clone(), maps: Vec::new(), selectable_maps: Vec::new(), campaigns: Vec::new(), data_hash: compatibility.global(), compatibility, mods: Default::default() };
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![0; 64 * 64], features: vec![ta_formats::tnt::FEATURE_NONE; 64 * 64], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players: Vec<_> = ["ARM", "CORE"].iter().zip(0u8..).map(|(side, i)| ta_sim::PlayerSetup { side: side.to_string(), color: i, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: true }).collect();
+        let sim = ta_sim::Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
+        (assets, sim)
+    }
+
+    /// A seat whose computer player's mod is not in play (turned off since the skirmish was set up,
+    /// a saved game opened without it): TA Reborn's own plays it at the seat's difficulty, and the
+    /// players are told why in so many words.
+    #[test]
+    fn a_seat_whose_mod_is_not_in_play_is_played_at_its_difficulty_and_told_so() {
+        let (assets, sim) = battle();
+        let seat = |difficulty: &str| ModComputer {
+            mod_id: "ta42".into(),
+            id: "ta42".into(),
+            name: "TA42 AI".into(),
+            options: vec![("difficulty".into(), difficulty.into()), ("style".into(), "naval".into())],
+            bonus: ta_sim::AiBonus::Off,
+        };
+        for (chosen, plays) in [("hard", ta_ai::Difficulty::Hard), ("easy", ta_ai::Difficulty::Easy), ("normal", ta_ai::Difficulty::Normal)] {
+            let (mut computer, started) = start(&assets, &seat(chosen), 1, &AiFiles::none(), &sim);
+            assert_eq!(started, Err(Failure::Missing));
+            assert_eq!(computer.built_in().map(|ai| ai.difficulty), Some(plays), "{chosen}");
+        }
+        let words = stopped_words("TA42 AI", &Failure::Missing);
+        assert_eq!(words, "TA42 AI could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place.");
+        let words = stopped_words("TA42 AI", &Failure::OutOfFuel);
+        assert_eq!(words, "TA42 AI stopped: it thought for too long. Reborn AI plays on in its place.");
     }
 }
 

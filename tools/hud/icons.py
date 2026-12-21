@@ -28,7 +28,7 @@ GLYPHS = [
     "stop", "move", "attack", "fight", "patrol", "guard", "capture", "repair", "load", "unload",
     "resurrect", "reclaim", "dgun", "hold_fire", "return_fire", "fire_at_will", "hold_position",
     "maneuver", "roam", "cloaked", "visible", "power", "self_destruct", "area_mex", "perspective",
-    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport",
+    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed",
 ]
 # Pixel sizes: hud_icons::SIZES.
 SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
@@ -240,6 +240,9 @@ def glyph(name):
         # a whole one with its mark, and the way between them a dotted arc.
         trail = '<path d="M20,37 Q21,22 33,17" fill="none" stroke="white" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="0.5 8.5"/>'
         return ring(14, 49, 9.5, 5.5, dash="5 4.4") + ring(47, 17, 11.5, 6.5) + circle(47, 17, 4.5) + trail
+    if name == "mixed":
+        # Set some ways and others: a ring, half of it filled.
+        return ring(32, 32, 24, 6.5) + path("M32,8 A24,24 0 0,0 32,56 Z", 1, fill="white")
     raise KeyError(name)
 
 

@@ -1958,7 +1958,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the setup's starts, every feature (trees, rocks, wrecks), strategic missiles launched
   (`launches`: every player hears one), whether a building fits and the ground's occupants and
   regions (as a builder finds out by trying), who is out of the game; and, for missions without
-  start spots, the middle of the enemy's forces at the start (`Queries::enemy_centre`). It played
+  start spots, the middle of the enemy's forces at the start (`Queries::enemy_centre`; a module's
+  is answered in its `init` alone, never on a think). It played
   so before the window (by `Sim::seen_by`), so the window changed none of its moves: soak battles
   on ten maps kept their checksums. Tests of its insides read the whole battle (`native::w`).
 * Personas (`Persona`, as Forged Alliance's computer players had them): Balanced, Rush,
@@ -2402,7 +2403,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * The host (`ta_ai_host`): wasmtime 48 (the LTS release that builds with Rust 1.95), Cranelift by
   default, Pulley (its interpreter) with `TA_AI_PULLEY=1` or where Cranelift cannot compile.
   Everything that could differ between computers is off or fixed: fuel counts instructions, NaNs
-  made canonical, no relaxed SIMD, no threads, no 64-bit memories; WebAssembly's stack at most
+  made canonical, no relaxed SIMD (SIMD itself is on: its whole-number operations are exact alike
+  everywhere, Pulley's too; TA42 AI sweeps its distance fields sixteen cells at a time with it), no
+  threads, no 64-bit memories; WebAssembly's stack at most
   2 MiB of the thread's (the game's main thread has 16 MiB on Windows, 8 on Linux and macOS, and
   its computer players think on threads of 32; tests run modules on threads of 32;
   `ta-tools soak` on one of 16), its depth counted as below. `Engine`
@@ -2431,8 +2434,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   battle's regions are worked out from the ground as it loads and never change, so a module
   mapping the ground in zones, as TA42AI does, asks for each row once where it would call
   `component` for each cell, on Red River more than a million times), and answers a cell off the
-  map, or of a movement class the battle has no regions for, through `component`, so its answers
-  are always the game's. Each import is charged before it works: a call, plus the cells a
+  map through `component`, so its answers are always the game's; a movement class the battle has
+  no regions for (the game makes them all as it loads) has none all battle, every cell 0, asked
+  once. `World::component_row` (`Queries::component_row`, by default a call a cell) hands a kept
+  row over whole: a sweep of every cell read cell by cell through `component` was most of a
+  think's allowance on a map of 1024 by 1024 cells (Supreme Commander's The Great Void, imported),
+  each call a few hundred instructions of the module's own; by rows, a hundredth of it. Each
+  import is charged before it works: a call, plus the cells a
   search may look at (a ring search to radius r, clamped to the map's reach, (2r + 1)²: the
   simulation's ring searches look at each ring's edge alone, `ta_sim::world::ring`), the ground a
   clear shot looks at (a look every 16 px of the way for each of the unit's weapons,
@@ -2514,9 +2522,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   weapon slot past the battle's lists, an order for another player or too many: the module is
   stopped for good at that tick, its `Store` dropped with its memories and instances
   (`ModuleAi::stop`: what the game still asks of it kept, its figures, last marks and words), and
-  `Computer::Module` puts the game's own computer player (normal) in its place, thinking from its
-  next turn, the same on every computer. A module that
-  cannot start leaves the game's own in its place from the start.
+  `Computer::Module` puts the game's own computer player in its place, thinking from its next
+  turn, the same on every computer, at the seat's difficulty (`stand_in_difficulty`: the module's
+  option `difficulty`, when it is chosen `easy`, `normal` or `hard`; normal otherwise). A module
+  that cannot start, or whose mod is not in play (`Failure::Missing`), leaves the game's own in its
+  place from the start.
 * Parity: the starter kit plays as the game's own, command for command and checksum for checksum
   (`tests/parity.rs`): on the made-up battle (its checksum after ten minutes is held, so every
   computer must come to it: a change to the simulation or the computer players changes it, and the

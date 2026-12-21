@@ -98,7 +98,8 @@ interface queries {
     explored: func(player: u8, pos: vec3) -> bool;
     /// Where `player`'s enemies stand: the middle of their buildings (with `buildings`), else of
     /// their units; a read past the fog of war, for one purpose: a mission without start spots
-    /// tells its computer players so where the enemy is, at the start.
+    /// tells its computer players so where the enemy is, at the start. Answered in `init` alone:
+    /// on a think, none.
     enemy-centre: func(player: u8, buildings: bool) -> option<vec3>;
 
     // The rules (a mission's, the mutators').

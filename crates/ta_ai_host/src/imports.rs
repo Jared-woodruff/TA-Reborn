@@ -123,6 +123,9 @@ pub struct Host {
     work: i64,
     /// The call's allowances, as it began: fuel, and the game's work.
     allowance: (u64, i64),
+    /// Whether the call is the module's start (`init`): the one read only a start may make,
+    /// `enemy-centre`, answers then alone.
+    starting: bool,
     trouble: Option<Trouble>,
     log: Vec<(wlog::Level, String)>,
     log_bytes: usize,
@@ -136,12 +139,12 @@ pub struct Host {
 
 impl Host {
     pub(crate) fn new(player: u8, files: std::sync::Arc<AiFiles>) -> Host {
-        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), voice: Default::default(), unfit: 0, work: 0, allowance: (0, 0), trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0, times: None }
+        Host { sim: SimRef(std::ptr::null()), player, window: Window::default(), sent: Vec::new(), files, reading: Default::default(), marks: Vec::new(), voice: Default::default(), unfit: 0, work: 0, allowance: (0, 0), starting: false, trouble: None, log: Vec::new(), log_bytes: 0, log_dropped: 0, memory: 0, table_entries: 0, times: None }
     }
 
     /// Before a call: the battle as it stands, taken as the module's side sees it, and the call's
     /// allowances: of the game's work, and of fuel (the store's, set by the caller).
-    pub(crate) fn begin(&mut self, sim: &Sim, work: i64, fuel: u64) {
+    pub(crate) fn begin(&mut self, sim: &Sim, work: i64, fuel: u64, starting: bool) {
         self.sim = SimRef(sim);
         let started = self.times.is_some().then(Instant::now);
         self.window.take(sim, Some(self.player));
@@ -150,6 +153,7 @@ impl Host {
         }
         self.work = work;
         self.allowance = (fuel, work);
+        self.starting = starting;
         self.trouble = None;
         self.marks.clear();
         self.voice.begin();
@@ -729,6 +733,12 @@ impl queries::Host for Host {
 
     fn enemy_centre(&mut self, player: u8, buildings: bool) -> wasmtime::Result<Option<wit::Vec3>> {
         timed!(self, "queries.enemy-centre", {
+            // (A read past the fog of war, for where a mission without start spots puts the
+            // enemy: at the start alone. On a think it knows nothing.)
+            if !self.starting {
+                self.charge(CALL)?;
+                return Ok(None);
+            }
             self.charge(CALL + self.sim().unit_slots().len() as u64)?;
             Ok(self.queries().enemy_centre(player, buildings).map(to_wit::vec3))
         })

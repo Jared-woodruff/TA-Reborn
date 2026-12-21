@@ -162,14 +162,15 @@ impl SkirmishAi {
             if g.units.is_empty() || (g.raiding && !critical) {
                 continue;
             }
-            if !critical && !g.raiding {
-                if let Some(z) = self.zones.zone(g.zone) {
-                    let strength = self.ta42ai_force_strength(sim, &g.units);
-                    let visible: i64 = z.enemy_visible.iter().copied().sum();
-                    if visible.saturating_mul(4) <= strength {
-                        // The target is nearly cleared: let the group finish it.
-                        continue;
-                    }
+            if !critical
+                && !g.raiding
+                && let Some(z) = self.zones.zone(g.zone)
+            {
+                let strength = self.ta42ai_force_strength(sim, &g.units);
+                let visible: i64 = z.enemy_visible.iter().copied().sum();
+                if visible.saturating_mul(4) <= strength {
+                    // The target is nearly cleared: let the group finish it.
+                    continue;
                 }
             }
             let mut units: Vec<(i64, i64, UnitId, i64)> = Vec::new();
@@ -426,7 +427,7 @@ impl SkirmishAi {
             }
             let Some(z) = self.zones.zone(zi) else { continue };
             let target = z.center;
-            if pool.len() <= reserve + min_group - 1 {
+            if pool.len() < reserve + min_group {
                 break;
             }
             let mut picked = Vec::new();

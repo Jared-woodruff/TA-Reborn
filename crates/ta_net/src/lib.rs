@@ -164,8 +164,10 @@ pub use transport::{Client, Host, HostEvent};
 /// (`Lobby::computer_mods`), a player coming back without it turned away
 /// (`Refusal::ComputerPlayer`).
 /// 157: simulation 146, scripted mission units are the mission's until their `s`.
-/// 158: simulation 147, a lava world's sea is crossed by nothing and built in by nothing.
-pub const PROTOCOL: u32 = 158;
+/// 158: the game's own computer player standing in for a mod's plays at the seat's difficulty
+/// (`ta_ai_host::stand_in_difficulty`), not always at normal.
+/// 159: simulation 147, a lava world's sea is crossed by nothing and built in by nothing.
+pub const PROTOCOL: u32 = 159;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

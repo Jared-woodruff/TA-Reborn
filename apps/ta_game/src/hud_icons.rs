@@ -58,16 +58,18 @@ pub enum Glyph {
     Upgrade,
     /// Teleport: a broken ring where it leaves, a whole one where it comes, a dotted arc between.
     Teleport,
+    /// A standing order set differently across the selection: a circle half filled.
+    Mixed,
 }
 
 #[cfg(test)]
 impl Glyph {
     /// Every glyph, in the atlas's order.
-    pub const ALL: [Glyph; 34] = [
+    pub const ALL: [Glyph; 35] = [
         Glyph::Stop, Glyph::Move, Glyph::Attack, Glyph::Fight, Glyph::Patrol, Glyph::Guard, Glyph::Capture, Glyph::Repair, Glyph::Load, Glyph::Unload,
         Glyph::Resurrect, Glyph::Reclaim, Glyph::DGun, Glyph::HoldFire, Glyph::ReturnFire, Glyph::FireAtWill, Glyph::HoldPosition, Glyph::Maneuver,
         Glyph::Roam, Glyph::Cloaked, Glyph::Visible, Glyph::Power, Glyph::SelfDestruct, Glyph::AreaMex, Glyph::Perspective,
-        Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport,
+        Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::Mixed,
     ];
 }
 
@@ -225,7 +227,8 @@ impl Lamp {
 /// A standing order as a button with its glyph, `size` large; what it is set to on the pointer.
 /// `lamp` lit presses it in with its lamp (a cloak that is on), half lit shows it half on (some
 /// of the selection on); `warn` rusts it red (a countdown running); `steps`, which of how many
-/// settings it is at, as a column of lamps at its right.
+/// settings it is at (a bit each: a mixed selection lights each of its own), as a column of lamps
+/// at its right.
 pub fn state_icon_button(ui: &mut Ui, glyph: Glyph, size: Vec2, lamp: Lamp, warn: bool, steps: Option<(u8, u8)>) -> Response {
     let lit = lamp == Lamp::Lit;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -238,11 +241,11 @@ pub fn state_icon_button(ui: &mut Ui, glyph: Glyph, size: Vec2, lamp: Lamp, warn
         let c = rect.center() + vec2(if steps.is_some() { -3.0 } else { 0.0 }, if down { 1.0 } else { 0.0 });
         let glyph_size = (rect.height() - 8.0).clamp(14.0, 18.0);
         stamped(painter, Rect::from_center_size(c, vec2(glyph_size, glyph_size)), glyph, ink(kind, hot, lit));
-        if let Some((at, of)) = steps {
+        if let Some((lit, of)) = steps {
             let spacing = ((rect.height() - 8.0) / f32::from(of.max(1))).min(6.0);
             let first = rect.center().y - spacing * f32::from(of.saturating_sub(1)) / 2.0;
             for k in 0..of {
-                painter.add(metal::lamp(pos2(rect.right() - 5.0, first + spacing * f32::from(k)), 1.7, pal().accent, if k == at { 1.0 } else { 0.0 }));
+                painter.add(metal::lamp(pos2(rect.right() - 5.0, first + spacing * f32::from(k)), 1.7, pal().accent, if lit & 1 << k != 0 { 1.0 } else { 0.0 }));
             }
         } else if lamp != Lamp::Out {
             painter.add(metal::lamp(rect.right_top() + vec2(-5.5, 5.5), 2.2, pal().good, lamp.glow()));
@@ -256,7 +259,7 @@ pub fn state_icon_button(ui: &mut Ui, glyph: Glyph, size: Vec2, lamp: Lamp, warn
 
 /// A standing order as a labelled button `size` large: its glyph at the left, in words what it is
 /// set to ("FIRE AT WILL"), and at the right which of its settings it is at as a row of lamps
-/// (`steps`: the one lit, how many there are). `lamp` lit presses it in with its lamp (a cloak
+/// (`steps`: those lit, a bit each, a mixed selection's each of its own; how many there are). `lamp` lit presses it in with its lamp (a cloak
 /// that is on), half lit shows it half on (switches some on and some off); `warn` rusts it red (a
 /// countdown running); `text_size` is the lettering the family of buttons shares (see
 /// [`family_size`]).
@@ -277,9 +280,9 @@ pub fn stance_button(ui: &mut Ui, glyph: Glyph, label: &str, size: Vec2, lamp: L
         stamped(painter, Rect::from_center_size(glyph_at, vec2(side, side)), glyph, ink);
         // The lamps down the right edge (a row of them: which setting it is at), or one when on.
         let mut edge = rect.right() - 5.0;
-        if let Some((at, of)) = steps {
+        if let Some((lit, of)) = steps {
             for k in (0..of).rev() {
-                painter.add(metal::lamp(pos2(edge - 2.0, rect.center().y + dy), 1.9, pal().accent, if k == at { 1.0 } else { 0.0 }));
+                painter.add(metal::lamp(pos2(edge - 2.0, rect.center().y + dy), 1.9, pal().accent, if lit & 1 << k != 0 { 1.0 } else { 0.0 }));
                 edge -= 6.0;
             }
         } else if lamp != Lamp::Out {

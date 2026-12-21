@@ -65,6 +65,9 @@ impl ComputerPlayer for Misbehave {
             battle.answer(Answer::Defending { to: 1 });
             battle.say(Audience::Everyone, "start", &[("n", Blank::Number(-7)), ("unit", Blank::UnitType(0)), ("who", Blank::Player(1))]);
         }
+        if mode == "enemy-centre" {
+            log::info!("enemy centre at the start: {:?}", battle.enemy_centre(player, false));
+        }
         if mode == "careful" {
             let a = battle.allowance().ok_or("no allowance in a module")?;
             log::info!("allowance {tag} start: {} {} {} {}", a.fuel, a.fuel_left, a.work, a.work_left);
@@ -153,6 +156,10 @@ impl ComputerPlayer for Misbehave {
                 self.orders(mine)
             }
             "data" => Vec::new(),
+            "enemy-centre" => {
+                log::info!("enemy centre on a think: {:?}", battle.enemy_centre(self.player, false));
+                Vec::new()
+            }
             "veterans-cost" => {
                 let before = ta_reborn_ai::allowance().work_left;
                 let told = ta_reborn_ai::bindings::ta_reborn::computer_player::battle::veterans().len();
