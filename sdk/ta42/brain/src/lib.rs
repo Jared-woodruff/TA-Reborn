@@ -2492,13 +2492,21 @@ impl SkirmishAi {
                     if !first(FxVec3::new(x, Fx::ZERO, z)) {
                         continue;
                     }
+                    // (Whether the building fits there at all next, worked out from the place
+                    // across the map alone: most places a search looks at are water, cliff or
+                    // buildings, and where a building would stand, the highest corner under its
+                    // footprint, costs more to work out than that. Which is asked first changes
+                    // nothing but the cost.)
+                    if !sim.can_place(type_id, FxVec3::new(x, Fx::ZERO, z)) {
+                        continue;
+                    }
                     let pos = sim.world.anchor_to_pos(anchor, fp);
                     // (The player's helper builds only on ground the player has seen, whatever it
                     // builds: the search outwards from a crowded base never takes it into the dark.)
                     if self.helper && !sim.explored(self.player, pos) {
                         continue;
                     }
-                    if !sim.can_place(type_id, pos) || !free(pos) {
+                    if !free(pos) {
                         continue;
                     }
                     if !resource && (!Self::lane_free(sim, anchor, fp) || self.covers_resource(pos, fp) || self.blocks_exit(pos, fp)) {

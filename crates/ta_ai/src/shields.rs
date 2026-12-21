@@ -72,10 +72,10 @@ impl SkirmishAi {
             let back = (self.base - target.pos).xz();
             let near = if back.length_xz() > fx(1) { target.pos + back.normalize().scale(fx(reach * 2 / 3)) } else { target.pos };
             // (Under its dome and free asked before the ground round it:
-            // `SkirmishAi::find_free_site`.)
+            // `SkirmishAi::find_site_where`.)
             let free = |p: FxVec3| p.within_xz(target.pos, fx(reach)) && plan.free(p, r) && self.threat.at(p) == 0;
             let reaches = |p: FxVec3| self.builder_reaches(sim, b, p, pick);
-            if let Some(site) = self.find_free_site(sim, pick, near, cells, &free, &reaches) {
+            if let Some(site) = self.find_site_for_where(sim, b, pick, near, cells, &|_| true, &free, &reaches) {
                 log::debug!("{} min: P{} puts up a shield generator, {}, by its {}", s.minutes, self.player, sim.types.get(pick).name, sim.types.get(target.type_id).name);
                 return Some(Task::Build(pick, site));
             }

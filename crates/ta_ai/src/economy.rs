@@ -1477,7 +1477,7 @@ impl SkirmishAi {
         }
         let Some((_, t)) = best else { return };
         let p = self.zone_point(sim, Zone::Ring, 200);
-        // (Out of fire asked before the ground round it: `SkirmishAi::find_free_site`.)
+        // (Out of fire asked before the ground round it: `SkirmishAi::find_site_where`.)
         let site = self.find_free_site(sim, t, p, 30, &|site| self.threat.at(site) == 0, &|_| true).or_else(|| self.find_site(sim, t, self.base, 64, &|_| true));
         self.tech_site = site.map(|p| (p, t));
     }
@@ -1676,7 +1676,7 @@ impl SkirmishAi {
             let toward = (attacker.pos - f.pos).xz().normalize();
             let r = fx(sim.types.get(tower).radius.to_int() + 16);
             let near = f.pos + toward.scale(fx(sim.unit_type(f).footprint.0.max(sim.unit_type(f).footprint.1) as i64 * 8 + 64));
-            if let Some(site) = self.find_site(sim, tower, near, 8, &|p| plan.free(p, r) && self.builder_reaches(sim, b, p, tower)) {
+            if let Some(site) = self.find_site_for(sim, b, tower, near, 8, &|p| plan.free(p, r) && self.builder_reaches(sim, b, p, tower)) {
                 log::debug!("{} min: P{} puts a tower by its {} under fire", s.minutes, self.player, sim.unit_type(f).name);
                 return Some(Task::Build(tower, site));
             }
@@ -1718,7 +1718,7 @@ impl SkirmishAi {
         }
         let (_, at) = best?;
         let toward = self.nearest_enemy_base(at).map_or(FxVec3::ZERO, |e| (e - at).xz().normalize());
-        let site = self.find_site(sim, tower, at + toward.scale(fx(72)), 6, &|p| self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, tower))?;
+        let site = self.find_site_for(sim, b, tower, at + toward.scale(fx(72)), 6, &|p| self.threat.at(p) == 0 && self.builder_reaches(sim, b, p, tower))?;
         Some(Task::Build(tower, site))
     }
 

@@ -718,6 +718,17 @@ impl Queries for SimQueries<'_> {
         self.sim.world.component(spec, anchor)
     }
 
+    // (The row whole, as the simulation keeps it: asked cell by cell, each cell looked its spec's
+    // regions up again, a million times for a sweep of the largest maps, and the turn that charted
+    // a fleet's sea there took over ten milliseconds.)
+    fn component_row(&self, spec: &MoveSpec, z: i32, width: u32, row: &mut Vec<Region>) {
+        row.clear();
+        match self.sim.world.component_row(spec, z).filter(|r| r.len() == width as usize) {
+            Some(r) => row.extend_from_slice(r),
+            None => row.extend((0..width as i32).map(|x| self.component(spec, (x, z)))),
+        }
+    }
+
     fn passable(&self, spec: &MoveSpec, anchor: (i32, i32), ignore: Option<u32>) -> bool {
         self.sim.world.passable(spec, anchor, ignore)
     }

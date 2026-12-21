@@ -140,6 +140,14 @@
   computer players from a mod, the time each frame spends running the battle fell by about a
   seventh on average and by a third in its slower frames (4.8 ms to 3.3 ms at the 95th
   percentile), and turns that held a frame up for several milliseconds no longer do.
+- Reborn AI thinks faster on the largest maps, making the same moves: its constructors' search
+  for a place to build rules out the cells a building cannot stand on before it works out the
+  ground's height there, and answers whether the builder can get there for a whole square of
+  places at once; and charting the sea for a fleet reads the map's regions a row at a time and
+  sweeps them a cell at a time. In an eight-player battle on Supreme Commander's The Great Void,
+  imported, its turns over thirty minutes took 46% less time in all, and the longest about 4 ms
+  instead of 14 to 17 ms. TA42 AI's search for a place asks the game in the same order: its
+  heaviest turn there asks for half the work it did.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),

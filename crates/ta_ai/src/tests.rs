@@ -941,6 +941,39 @@ fn the_base_is_defended_by_units_that_can_hit_the_raiders() {
     assert_eq!(raid((512, 440)), (false, true), "a raider on land: units sent");
 }
 
+/// A row of a movement's regions read whole (as a sweep over the map reads them) is each of its
+/// cells' regions, asked one by one: across a channel that parts the land, on the map's edges
+/// and off them, for a tank and for a movement whose regions were never made.
+#[test]
+fn a_row_of_the_regions_read_whole_is_its_cells_regions() {
+    let base = fixture();
+    let mut heights = vec![60; 4096];
+    for z in 0..64 {
+        for x in 28..36 {
+            heights[z * 64 + x] = 0;
+        }
+    }
+    let map = TntMap { width: 64, height: 64, sea_level: 40, heights, features: vec![FEATURE_NONE; 4096], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let players: Vec<_> = (0..2).map(|i| PlayerSetup { side: "ARM".into(), color: i as u8, start: FxVec3::from_ints(100 + 800 * i, 60, 100), metal: fx(1000), energy: fx(1000), ai: true }).collect();
+    let sim = Sim::new(base.types.clone(), base.data.clone(), &map, &MapInfo::default(), 0, &players, 7);
+    let battle = w(&sim);
+    let tank = sim.move_spec(sim.types.id("TANK").unwrap());
+    // (A footprint no unit has: its regions are not made.)
+    let unmade = ta_ai_api::world::MoveSpec { footprint: (7, 5), ..tank };
+    let mut row = vec![9; 3];
+    for spec in [tank, unmade] {
+        for z in [-1, 0, 31, 63, 64] {
+            battle.world.component_row(&spec, z, &mut row);
+            let cells: Vec<_> = (0..64).map(|x| battle.world.component(&spec, (x, z))).collect();
+            assert_eq!(row, cells, "row {z}, footprint {:?}", spec.footprint);
+        }
+    }
+    battle.world.component_row(&tank, 31, &mut row);
+    assert!(row[4] != 0 && row[60] != 0 && row[4] != row[60], "the channel parts the land: {} and {}", row[4], row[60]);
+    battle.world.component_row(&unmade, 31, &mut row);
+    assert!(row.iter().all(|&r| r == 0), "no regions where none were made");
+}
+
 /// What it has not seen it does not know: an enemy factory out of sight is no target, and no
 /// enemy base is found where none was seen.
 #[test]
