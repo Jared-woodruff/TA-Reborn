@@ -33,22 +33,40 @@ struct Cells {
     occupants: Vec<Occupant>,
 }
 
+/// A movement class's rows of the map, those asked (each row its cells' regions, west to east).
+type Rows = Vec<Option<Box<[Region]>>>;
+
 /// The ground's regions by movement class, as asked: each class's rows of the map, those asked
 /// kept for the battle.
 #[derive(Default)]
 struct Regions {
     width: u32,
     height: u32,
-    classes: Vec<(MoveSpec, Vec<Option<Box<[Region]>>>)>,
-    /// The classes the game has no regions for in this call (it may have them by the next).
+    classes: Vec<(MoveSpec, Rows)>,
+    /// The classes the game has no regions for: it makes them all as the battle starts, the
+    /// classes its units move by, and none later (`ta_sim`'s `World::component_row`), so a class
+    /// without is without all battle, every cell of it in none (0).
     missing: Vec<MoveSpec>,
 }
 
 impl Regions {
     /// `spec`'s region of the cell `anchor` as kept, its row asked for first; none for a cell off
-    /// the map, or a class the game has no regions for (the game answers those itself).
+    /// the map (the game answers those itself); 0 for a class the game has no regions for, as the
+    /// game would answer.
     fn component(&mut self, spec: &MoveSpec, (cx, cz): (i32, i32)) -> Option<Region> {
-        if cx < 0 || cz < 0 || cx as u32 >= self.width || cz as u32 >= self.height || self.missing.contains(spec) {
+        if cx < 0 || cx as u32 >= self.width || cz < 0 || cz as u32 >= self.height {
+            return None;
+        }
+        match self.row(spec, cz) {
+            Some(cells) => Some(cells[cx as usize]),
+            None => self.missing.contains(spec).then_some(0),
+        }
+    }
+
+    /// `spec`'s regions of the row `cz` as kept, asked for first; none for a row off the map, or a
+    /// class the game has no regions for.
+    fn row(&mut self, spec: &MoveSpec, cz: i32) -> Option<&[Region]> {
+        if cz < 0 || cz as u32 >= self.height || self.missing.contains(spec) {
             return None;
         }
         let k = match self.classes.iter().position(|(s, _)| s == spec) {
@@ -68,7 +86,7 @@ impl Regions {
                 }
             }
         }
-        row.as_ref().map(|cells| cells[cx as usize])
+        row.as_deref()
     }
 }
 
@@ -94,7 +112,6 @@ pub(crate) fn new_call(width: u32, height: u32) {
         if (r.width, r.height) != (width, height) {
             *r = Regions { width, height, ..Regions::default() };
         }
-        r.missing.clear();
     });
 }
 
@@ -105,6 +122,25 @@ fn id(unit: UnitId) -> crate::wit::UnitId {
 impl Queries for HostQueries {
     fn component(&self, spec: &MoveSpec, anchor: (i32, i32)) -> Region {
         REGIONS.with_borrow_mut(|r| r.component(spec, anchor)).unwrap_or_else(|| host::component(to_wit::move_spec(spec), anchor))
+    }
+
+    fn component_row(&self, spec: &MoveSpec, z: i32, width: u32, row: &mut Vec<Region>) {
+        row.clear();
+        let kept = REGIONS.with_borrow_mut(|r| {
+            if let Some(cells) = r.row(spec, z).filter(|cells| cells.len() == width as usize) {
+                row.extend_from_slice(cells);
+                return true;
+            }
+            // (A class without regions has none anywhere; a row off the map is the game's to say.)
+            if r.missing.contains(spec) && z >= 0 && (z as u32) < r.height && width == r.width {
+                row.resize(width as usize, 0);
+                return true;
+            }
+            false
+        });
+        if !kept {
+            row.extend((0..width as i32).map(|x| self.component(spec, (x, z))));
+        }
     }
 
     fn passable(&self, spec: &MoveSpec, anchor: (i32, i32), ignore: Option<u32>) -> bool {

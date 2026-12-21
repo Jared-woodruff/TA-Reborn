@@ -201,7 +201,7 @@ one made from the starter kit is the game's own computer player changed, and so 
 
 In the game's repository, `cargo build --release` in `sdk/` builds the kit, the example, the
 starter kit and the test module (`.cargo/config.toml` builds for `wasm32-unknown-unknown`, with
-an 8 MiB stack in the module's memory), and `cargo run -p ta_ai_host --example componentize --
+an 8 MiB stack in the module's memory and WebAssembly's SIMD instructions on), and `cargo run -p ta_ai_host --example componentize --
 <module.wasm> <component.wasm>` makes one a component. `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
 makes every computer player of a `--map` battle that module (`TA_AI_MODULE_PLAYERS=1,2`: those
 players), its options those after the colon, with the slot's `difficulty` and `persona` unless
@@ -224,7 +224,8 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
   questions are answered as a player of its side would learn the answers. Units come sparse, with
   the number of unit slots; features come once, then as they change. The ground's regions never
   change once the battle has loaded: the kit keeps them a row of the map at a time as first asked
-  (`battle.world.component`), so mapping the whole ground costs a call a row, not a call a cell.
+  (`battle.world.component`), so mapping the whole ground costs a call a row, not a call a cell;
+  `battle.world.component_row` hands a kept row over whole, for sweeps of the whole map.
 - **Versions.** `wit/` names the contract's version. A later one adds to an earlier one and
   changes nothing in it: the game runs a module made with an earlier kit of the same first number
   as it was (1.0's plays on 1.2, on its own turns: from 1.2 on, every module thinks on the half
@@ -255,7 +256,8 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
 - **Failing.** A module that panics, runs past an allowance, nests its calls past the stack's,
   names a unit type, weapon, feature or weapon slot the battle has not, or orders another
   player's units is stopped for good, the same tick on every computer, and the game's own
-  computer player (normal) plays on in its place. Its log says why.
+  computer player plays on in its place: at the seat's difficulty where the module has an option
+  `difficulty` chosen `easy`, `normal` or `hard`, at normal otherwise. Its log says why.
 
 The game's side is `crates/ta_ai_host` (docs/ARCHITECTURE.md, "Computer players made as mods").
 Its tests build this kit (`target/ai-modules`), run the misbehaving module, play the example, and

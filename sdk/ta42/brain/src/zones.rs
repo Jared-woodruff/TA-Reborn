@@ -68,12 +68,13 @@ fn zone_kind(slot: usize) -> Locomotion {
 }
 
 /// Count passable cells of one movement domain in a map tile, grouped by movement component;
-/// the component covering most cells (ties by component id) becomes that tile's zone.
-fn tile_component(world: &World, spec: &MoveSpec, x0: i32, z0: i32, x1: i32, z1: i32) -> Option<(Region, u32, i64, i64)> {
+/// the component covering most cells (ties by component id) becomes that tile's zone. `rows`: the
+/// domain's regions of the tile's rows, from `z0` (`World::component_row`).
+fn tile_component(rows: &[Vec<Region>], x0: i32, z0: i32, x1: i32) -> Option<(Region, u32, i64, i64)> {
     let mut parts: Vec<(Region, u32, i64, i64)> = Vec::new();
-    for z in z0..z1 {
+    for (z, row) in (z0..).zip(rows) {
         for x in x0..x1 {
-            let region = world.component(spec, (x, z));
+            let region = row.get(x as usize).copied().unwrap_or(0);
             if region == 0 {
                 continue;
             }
@@ -129,20 +130,35 @@ impl Zones {
         }
         let cells = (px / CELL).max(1) as i32;
         let (wc, hc) = (sim.world.width as i32, sim.world.height as i32);
+        // Each domain's regions of a band of tiles' rows, read a row at a time: asked cell by
+        // cell, the map's cells twice over took a module a large part of its start on the
+        // largest maps.
+        let mut bands: [Vec<Vec<Region>>; 2] = [Vec::new(), Vec::new()];
         for tz in 0..h {
+            let (z0, z1) = ((tz as i32 * cells).min(hc), ((tz + 1) as i32 * cells).min(hc));
+            for (slot, band) in bands.iter_mut().enumerate() {
+                let spec = if slot == 0 { zones.zone_spec } else { zones.naval_spec };
+                band.resize_with((z1 - z0).max(0) as usize, Vec::new);
+                if let Some(spec) = spec {
+                    for (z, row) in (z0..z1).zip(band.iter_mut()) {
+                        sim.world.component_row(&spec, z, row);
+                    }
+                }
+            }
             for tx in 0..w {
-                let (x0, z0) = ((tx as i32 * cells).min(wc), (tz as i32 * cells).min(hc));
-                let (x1, z1) = (((tx + 1) as i32 * cells).min(wc), ((tz + 1) as i32 * cells).min(hc));
+                let (x0, x1) = ((tx as i32 * cells).min(wc), ((tx + 1) as i32 * cells).min(wc));
                 if x0 >= x1 || z0 >= z1 {
                     continue;
                 }
                 let idx = tz * w + tx;
                 let mut land_cells = 0u32;
                 let mut water_cells = 0u32;
-                for slot in 0..2 {
-                    let spec = if slot == 0 { zones.zone_spec } else { zones.naval_spec };
-                    let Some(spec) = spec else { continue };
-                    let Some((region, count, sx, sz)) = tile_component(&sim.world, &spec, x0, z0, x1, z1) else { continue };
+                for (slot, band) in bands.iter().enumerate() {
+                    // (A domain without units has no rows: no zones.)
+                    if (if slot == 0 { zones.zone_spec } else { zones.naval_spec }).is_none() {
+                        continue;
+                    }
+                    let Some((region, count, sx, sz)) = tile_component(band, x0, z0, x1) else { continue };
                     if slot == 0 {
                         land_cells = count;
                     } else {
@@ -250,7 +266,7 @@ impl Zones {
             return None;
         }
         let slot = slot_of(kind);
-        let Some(idx) = self.tile_index(pos) else { return None };
+        let idx = self.tile_index(pos)?;
         if let Some(slot) = slot {
             let z = self.tile_zone[idx][slot];
             if z != 0 {
@@ -267,7 +283,7 @@ impl Zones {
         if self.zones.is_empty() {
             return None;
         }
-        let Some(idx) = self.tile_index(pos) else { return None };
+        let idx = self.tile_index(pos)?;
         let primary = if self.tile_water[idx] { 1 } else { 0 };
         let mut z = self.tile_zone[idx][primary];
         if z == 0 {

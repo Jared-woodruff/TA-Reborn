@@ -233,6 +233,29 @@ fn a_module_reads_the_maps_keys_and_the_battles_files() {
     });
 }
 
+/// The one read past the fog of war a module may make, where its enemies stand (for a mission
+/// without start spots), is answered at its start alone: on a think it knows nothing, or it could
+/// follow the enemy's army through the fog all battle.
+#[test]
+fn the_enemys_middle_is_told_at_the_start_alone() {
+    keep_lines();
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let mut sim = common::synthetic(2, 3);
+        let mut ai = ModuleAi::new(engine(Backend::Cranelift), &modules.get("misbehave"), 0, &options(&[("mode", "enemy-centre")]), &AiFiles::none(), &sim).unwrap();
+        for _ in 0..30 {
+            let commands = ai.think(&sim).expect("it plays on");
+            sim.step(&commands);
+        }
+        let lines = lines().clone();
+        let start = lines.iter().find(|l| l.starts_with("player 0: enemy centre at the start: ")).expect("the start's line");
+        assert!(start.ends_with(")") && start.contains("Some("), "{start}");
+        let thinks: Vec<&String> = lines.iter().filter(|l| l.starts_with("player 0: enemy centre on a think: ")).collect();
+        assert!(!thinks.is_empty(), "{lines:?}");
+        assert!(thinks.iter().all(|l| l.ends_with(": None")), "{thinks:?}");
+    });
+}
+
 /// A module's marks for its maker are kept as it drew them: its start's, then each think's in place
 /// of the last (none after a think that drew none), at most `MARKS_MAX` (the kit holds them there,
 /// and the game holds a module handing them over itself), words cut where a character ends;
@@ -534,6 +557,39 @@ fn the_games_own_computer_player_takes_a_stopped_modules_place() {
         assert!(matches!(computer.failure(), Some(Failure::Trap(_))));
         assert!(matches!(computer, Computer::Module { stand_in: Some(_), .. }));
         assert!(ordered_after > 0, "the stand-in gives orders");
+    });
+}
+
+/// The game's own computer player standing in for a module plays at the seat's difficulty, where
+/// the module has an option `difficulty` (TA42 AI's and the starter kit's): once it stops, and when
+/// it cannot start; normal where it has none.
+#[test]
+fn a_stand_in_plays_at_the_seats_difficulty() {
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let module = modules.get("misbehave");
+        let mut sim = common::synthetic(2, 5);
+        let start = |player: u8, asked: &[(&str, &str)], sim: &Sim| Computer::module(engine(Backend::Cranelift), &module, player, &options(asked), &AiFiles::none(), sim);
+        let level = |computer: &mut Computer| computer.built_in().map(|ai| ai.difficulty);
+        // Stopped as it plays.
+        let (mut stopped, failed) = start(0, &[("mode", "panic"), ("at", "60"), ("difficulty", "hard")], &sim);
+        assert!(failed.is_none());
+        assert_eq!(level(&mut stopped), None, "its own module plays");
+        for _ in 0..300 {
+            let commands = stopped.think(&sim);
+            sim.step(&commands);
+        }
+        assert!(matches!(stopped.failure(), Some(Failure::Trap(_))));
+        assert_eq!(level(&mut stopped), Some(Difficulty::Hard));
+        // Never started (the choices as a seat may have written them).
+        let (mut refused, failed) = start(1, &[("mode", "refuse"), ("Difficulty", "Easy")], &sim);
+        assert!(matches!(failed, Some(Failure::Start(_))));
+        assert_eq!(level(&mut refused), Some(Difficulty::Easy));
+        // No difficulty among its options, or one the game's own has not.
+        for asked in [&[("mode", "refuse")][..], &[("mode", "refuse"), ("difficulty", "brutal")]] {
+            let (mut refused, _) = start(1, asked, &sim);
+            assert_eq!(level(&mut refused), Some(Difficulty::Normal), "{asked:?}");
+        }
     });
 }
 

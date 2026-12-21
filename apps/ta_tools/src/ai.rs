@@ -393,6 +393,7 @@ pub fn build(dir: &Path, mod_dir: Option<&Path>) -> Result<()> {
             _ => anyhow::bail!("{stem}.wasm: more than one computer player of the mod names it"),
         };
         let path = player.module_path().with_context(|| format!("{}: its module is no ai/<name>.wasm", player.id))?;
+        anyhow::ensure!(player.complete(), "{}: the game would not offer it (its id, or an option's or a choice's, is not sound: `ta-tools validate-mod \"{}\"` says which)", player.id, mod_dir.display());
         let core = std::fs::read(&wasm).with_context(|| wasm.display().to_string())?;
         let component = wit_component::ComponentEncoder::default()
             .module(&core)
@@ -440,6 +441,10 @@ fn cargo_build(dir: &Path) -> Result<Vec<PathBuf>> {
     let config = format!("target.wasm32-unknown-unknown.rustflags=[{}]", flags.iter().map(|f| toml_string(f)).collect::<Vec<_>>().join(", "));
     let output = std::process::Command::new(cargo)
         .args(["build", "--release", "--target", "wasm32-unknown-unknown", "--message-format=json-render-diagnostics", "--config", &config])
+        // (Flags in the environment would stand in for the project's and these, not join them:
+        // the stack the kit gives a module, and its paths kept out of it.)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .current_dir(dir)
         .stderr(std::process::Stdio::inherit())
         .output()

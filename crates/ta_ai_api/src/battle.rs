@@ -316,6 +316,13 @@ pub struct Lists<'a> {
 pub trait Queries {
     // The ground.
     fn component(&self, spec: &MoveSpec, anchor: (i32, i32)) -> Region;
+    /// [`Queries::component`] of every anchor of row `z`, west to east (`width` of them), into
+    /// `row`, cleared first: for a sweep of the map. Unless answered otherwise, each cell is asked
+    /// in turn.
+    fn component_row(&self, spec: &MoveSpec, z: i32, width: u32, row: &mut Vec<Region>) {
+        row.clear();
+        row.extend((0..width as i32).map(|x| self.component(spec, (x, z))));
+    }
     fn passable(&self, spec: &MoveSpec, anchor: (i32, i32), ignore: Option<u32>) -> bool;
     fn region_within(&self, spec: &MoveSpec, region: Region, anchor: (i32, i32), slack: i32) -> bool;
     fn nearest_in_component(&self, spec: &MoveSpec, region: Region, goal: (i32, i32), max_radius: i32) -> Option<(i32, i32)>;
@@ -344,6 +351,7 @@ pub trait Queries {
     /// their units (those a mission has the computer players ignore left out, the dead not yet
     /// taken away kept); none if they have none. A read past the fog of war, for one purpose: a
     /// mission without start spots tells its computer players so where the enemy is, at the start.
+    /// A module is answered at its start (`init`) alone: on a think, none.
     fn enemy_centre(&self, player: u8, buildings: bool) -> Option<FxVec3>;
 
     // The rules (a mission's, the mutators').

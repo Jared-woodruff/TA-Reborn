@@ -43,8 +43,11 @@ pub(crate) fn standing(entry: &crate::modlist::ModEntry, at: usize, report: Opti
     if !entry.modules_found.get(at).copied().unwrap_or(false) {
         return Standing::NotOffered(n("Its module is not among the mod's files, so the game does not offer it: MOD INFO says what."));
     }
-    let broken = report.is_some_and(|report| report.issues.iter()
-        .any(|issue| issue.severity == ta_data::validation::Severity::Error && issue.code == "computer_player.module" && issue.path == path));
+    // (No component of the contract, or larger than the game runs: its seats played by TA Reborn's
+    // own, `ta_ai_host::Engine::load`.)
+    let broken = report.is_some_and(|report| report.issues.iter().any(|issue| {
+        issue.severity == ta_data::validation::Severity::Error && matches!(issue.code.as_str(), "computer_player.module" | "computer_player.module_too_large") && issue.path == path
+    }));
     if broken { Standing::CannotStart } else { Standing::Offered }
 }
 
