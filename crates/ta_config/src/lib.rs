@@ -380,9 +380,9 @@ pub const RECORD_VERSION: u32 = 50;
 /// order to it lets it go at once, its reclaimers' work given up (`Sim::whole_again`,
 /// `Sim::spare_from_reclaim`).
 /// 150: a formation's time to get there set once, as it marches (one late after that goes on
-/// alone); a factory's open yard is no way through but for its own products (`World::reserved`); a
-/// unit set free of formations (`Command::SetFormation`, `Unit::free_moving`) goes to its place in
-/// a group at its own speed.
+/// alone); under modern movement a factory's open yard is no way through but for its own products
+/// (`World::reserved`, `World::closed_yards`); a unit set free of formations
+/// (`Command::SetFormation`, `Unit::free_moving`) goes to its place in a group at its own speed.
 pub const SIMULATION_VERSION: u32 = 150;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.

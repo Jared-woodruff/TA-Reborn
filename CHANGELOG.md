@@ -174,9 +174,10 @@
   stalled, jostled or turned about, everyone was slowed to wait for it, down to half their speed
   and less. The time is now set once, as the group sets off; one that falls behind catches up at
   its own pace.
-- Units no longer walk through K-Bot labs, vehicle plants and other factories while their doors
-  are open. The open yard is the way out for the units the factory builds, and everyone else
-  goes round, as round any other building.
+- With modern movement, units no longer walk through K-Bot labs, vehicle plants and other
+  factories while their doors are open. The open yard is the way out for the units the factory
+  builds, and everyone else goes round, as round any other building. With TA's movement an open
+  yard stays open ground, as in TA.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.

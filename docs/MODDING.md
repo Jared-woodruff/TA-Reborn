@@ -2141,7 +2141,9 @@ equals; done, it rolls off along that way to its end, then follows the route. An
 off its pad, as before (built facing its way), and a unit that never moves (a module) takes no
 way: it is made as the pad faces. Such a factory's units stand on its pad from the moment they are
 begun. With ways out a factory's `YardMap` may be solid (`o` throughout): its units leave by their
-way through its walls, and no other unit walks over its platform. The Supreme Commander factions'
+way through its walls, and no other unit walks over its platform. (An open yard, its `c` cells,
+keeps other units out only under the rule "modern movement"; with TA's movement they walk over
+it, as in TA.) The Supreme Commander factions'
 factories name theirs so, from their roll-off points and their models' platforms.
 
 #### Buildings that work round them by themselves

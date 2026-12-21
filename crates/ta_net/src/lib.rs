@@ -169,8 +169,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 159: simulation 147, a lava world's sea is crossed by nothing and built in by nothing.
 /// 160: simulation 148, torpedoes steer only for TA's run, and not at all with no unit to go for.
 /// 161: simulation 149, one of a side's own left part taken apart is whole again.
-/// 162: simulation 150, formations' time set once; factories' open yards no way through;
-/// `Command::SetFormation`.
+/// 162: simulation 150, formations' time set once; factories' open yards no way through under
+/// modern movement; `Command::SetFormation`.
 pub const PROTOCOL: u32 = 162;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).

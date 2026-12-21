@@ -2413,6 +2413,9 @@ impl Sim {
     // ---- Tick -------------------------------------------------------------------------
 
     pub fn step(&mut self, commands: &[Command]) {
+        // (The movement rule as the world's routes read it, before any order: factories' open
+        // yards closed to all but their products under modern movement.)
+        self.world.closed_yards = self.group_formations;
         self.tick += 1;
         self.path_budget = PATH_BUDGET_PER_TICK;
         self.flow_demand.clear();
