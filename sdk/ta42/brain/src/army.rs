@@ -80,6 +80,20 @@ impl SkirmishAi {
         clusters
     }
 
+    /// What a fight at `pos` would be against: the enemy's units in sight within 700 of it (a
+    /// raid's, an ally's call's, a hurt unit's attackers'), by type and place, one of each type
+    /// on land, in the water and under it (what decides whether a weapon reaches it).
+    pub(crate) fn sighted_near(&self, sim: &Battle, s: &Survey, pos: FxVec3) -> Vec<(usize, FxVec3)> {
+        let mut kinds: Vec<(usize, bool, bool, FxVec3)> = Vec::new();
+        for e in s.enemies.iter().filter(|e| e.is_complete() && e.pos.within_xz(pos, fx(700))) {
+            let (wet, under) = (sim.in_water_at(e.type_id, e.pos), sim.submerged_at(e.type_id, e.pos));
+            if !kinds.iter().any(|&(t, w, u, _)| (t, w, u) == (e.type_id, wet, under)) {
+                kinds.push((e.type_id, wet, under, e.pos));
+            }
+        }
+        kinds.into_iter().map(|(t, _, _, p)| (t, p)).collect()
+    }
+
     /// TA42AI local threat feed: own units hurt since the last think, with the visible enemy
     /// strength around them. The existing raid/defence dispatch turns these into nearby backup;
     /// the local response pass below then gives explicit attack orders to out-of-range threats.
@@ -204,6 +218,23 @@ impl SkirmishAi {
             if pos.within_xz(self.base, fx(900)) {
                 // The base itself: call back attackers that are still close.
                 cands.extend(s.army.iter().filter(|u| attacking.contains(&u.id) && dist(u.pos, pos) < 1800).map(|u| (fit(u), eta(u), u.id, self.info[u.type_id].cost)));
+            }
+            // Only those with a weapon for something of the enemy's there: no tanks sent at an
+            // enemy under the water, nor anti-aircraft guns at tanks. (Seeing nothing of the
+            // enemy's there, at a spot an ally asked us to defend, any go.)
+            let there = if cands.is_empty() { Vec::new() } else { self.sighted_near(sim, s, pos) };
+            if !there.is_empty() {
+                // (By type: what a unit can hit does not depend on where it stands now.)
+                let mut able: Vec<(usize, bool)> = Vec::new();
+                cands.retain(|c| {
+                    let Some(u) = sim.unit(c.2) else { return false };
+                    if let Some(&(_, can)) = able.iter().find(|a| a.0 == u.type_id) {
+                        return can;
+                    }
+                    let can = there.iter().any(|&(t, p)| self.can_hit_at(sim, u, t, p));
+                    able.push((u.type_id, can));
+                    can
+                });
             }
             // TA42AI answers a zone's dominant threat first (anti-air against aircraft, ground
             // fire against ground forces), then the quickest; other personas keep their order.
