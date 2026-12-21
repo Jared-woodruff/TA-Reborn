@@ -366,26 +366,28 @@ pub struct SkirmishMap {
 
 /// The maps Skirmish offers of the game's files: those with an OTA and a terrain and at least two
 /// start positions, the campaigns' left out by their numbering ([`campaign_stem`]). In the files'
-/// order (by stem).
+/// order (by stem; their OTAs read on every core).
 pub fn skirmish_maps(vfs: &ta_vfs::Vfs) -> Vec<SkirmishMap> {
-    let mut out = Vec::new();
-    for path in vfs.list("maps", Some("ota"), false) {
-        let Some(bytes) = vfs.read_opt(&path) else { continue };
-        let info = MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&bytes));
-        // OTAs list StartPos1..10 even on small maps; `numplayers` ("2, 3, 4") is the
-        // designer's real limit.
-        let listed = info.schemas.first().map_or(0, |s| s.start_positions.len());
-        let designed = info.num_players.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<usize>().ok()).max();
-        let starts = designed.map_or(listed, |d| d.min(listed));
-        let stem = path.trim_start_matches("maps/").trim_end_matches(".ota").to_string();
-        if starts < 2 || campaign_stem(&stem) || !vfs.exists(&format!("maps/{stem}.tnt")) {
-            continue;
-        }
-        // Title-case the file stem when the OTA has no name.
-        let title = if info.name.trim().is_empty() { stem.clone() } else { info.name.trim().to_string() };
-        out.push(SkirmishMap { stem, title, info, starts });
-    }
-    out
+    use rayon::prelude::*;
+    vfs.list("maps", Some("ota"), false)
+        .par_iter()
+        .filter_map(|path| {
+            let bytes = vfs.read_opt(path)?;
+            let info = MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&bytes));
+            // OTAs list StartPos1..10 even on small maps; `numplayers` ("2, 3, 4") is the
+            // designer's real limit.
+            let listed = info.schemas.first().map_or(0, |s| s.start_positions.len());
+            let designed = info.num_players.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<usize>().ok()).max();
+            let starts = designed.map_or(listed, |d| d.min(listed));
+            let stem = path.trim_start_matches("maps/").trim_end_matches(".ota").to_string();
+            if starts < 2 || campaign_stem(&stem) || !vfs.exists(&format!("maps/{stem}.tnt")) {
+                return None;
+            }
+            // Title-case the file stem when the OTA has no name.
+            let title = if info.name.trim().is_empty() { stem.clone() } else { info.name.trim().to_string() };
+            Some(SkirmishMap { stem, title, info, starts })
+        })
+        .collect()
 }
 
 /// Whether a map's file stem is one of the campaigns' ("cc5", "ac12", "exp1ac3"...): Skirmish

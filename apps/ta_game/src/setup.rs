@@ -75,8 +75,9 @@ impl Assets {
         let data = Arc::new(GameData::load(&vfs));
         let types = Arc::new(UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
         crate::scene::init_models(&vfs, renderer, &data.palette, skin, enemy_skin);
-        let selectable_maps = MapEntry::enabled_catalogue(&vfs, maps);
-        let maps = MapEntry::catalogue(&vfs);
+        let catalogue = MapEntry::catalogue(&vfs);
+        let selectable_maps = MapEntry::enabled_of(&vfs, &catalogue, maps);
+        let maps = catalogue;
         let campaigns = ta_data::mission::campaigns(&vfs);
         // (The mods that count only where a battle seats their computer players: not the game's
         // data, accounted for seat by seat.)
@@ -1112,19 +1113,28 @@ pub struct MapEntry {
     pub origin: Origin,
     pub info: MapInfo,
     /// One of the player's favourites (starred in the launcher's map library): the battles' map
-    /// lists put them first. Only in [`MapEntry::enabled_catalogue`]'s.
+    /// lists put them first. Only in [`MapEntry::enabled_of`]'s.
     pub favourite: bool,
 }
 
 impl MapEntry {
-    /// A profile can hide a particular source's map from new battle choices without
-    /// deleting data needed by campaigns, existing saves, or editing a copy. Its favourites are
-    /// marked.
-    pub fn enabled_catalogue(vfs: &Vfs, preferences: &ta_config::maps::Maps) -> Vec<MapEntry> {
-        Self::catalogue(vfs).into_iter().filter(|entry| {
-            vfs.origin(&format!("maps/{}.tnt", entry.name))
-                .is_none_or(|source| preferences.is_enabled(&source.layer, &entry.name))
-        }).map(|entry| MapEntry { favourite: preferences.is_favourite(&entry.name), ..entry }).collect()
+    #[cfg(test)]
+    fn enabled_catalogue(vfs: &Vfs, preferences: &ta_config::maps::Maps) -> Vec<MapEntry> {
+        Self::enabled_of(vfs, &Self::catalogue(vfs), preferences)
+    }
+
+    /// The maps of a [`MapEntry::catalogue`] new battles may be set on: a profile can hide a
+    /// particular source's map from new battle choices without deleting data needed by
+    /// campaigns, existing saves, or editing a copy. Its favourites are marked.
+    pub fn enabled_of(vfs: &Vfs, catalogue: &[MapEntry], preferences: &ta_config::maps::Maps) -> Vec<MapEntry> {
+        catalogue
+            .iter()
+            .filter(|entry| {
+                vfs.origin(&format!("maps/{}.tnt", entry.name))
+                    .is_none_or(|source| preferences.is_enabled(&source.layer, &entry.name))
+            })
+            .map(|entry| MapEntry { favourite: preferences.is_favourite(&entry.name), ..entry.clone() })
+            .collect()
     }
 
     /// Maps with at least two start positions, sorted by name. Campaign missions (which

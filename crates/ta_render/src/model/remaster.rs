@@ -477,19 +477,42 @@ fn gaussian(src: &[f32], n: usize, sigma: f32) -> Vec<f32> {
     let reach = (sigma * 2.5).ceil() as isize;
     let kernel: Vec<f32> = (-reach..=reach).map(|k| (-(k * k) as f32 / (2.0 * sigma * sigma)).exp()).collect();
     let sum: f32 = kernel.iter().sum();
-    let pass = |src: &[f32], dx: isize, dy: isize| -> Vec<f32> {
-        (0..n * n)
-            .map(|i| {
-                let (x, y) = ((i % n) as isize, (i / n) as isize);
-                kernel.iter().enumerate().map(|(k, wt)| {
-                    let o = k as isize - reach;
-                    let (sx, sy) = ((x + o * dx).clamp(0, n as isize - 1), (y + o * dy).clamp(0, n as isize - 1));
-                    src[sy as usize * n + sx as usize] * wt
-                }).sum::<f32>() / sum
-            })
-            .collect()
-    };
-    pass(&pass(src, 1, 0), 0, 1)
+    // (A row of texels at a time, side by side: each texel's taps still added one by one in the
+    // kernel's order, from what an empty sum starts with, so the blur is to the bit what a sum
+    // over each texel's taps makes.)
+    let start: f32 = std::iter::empty::<f32>().sum();
+    let last = n as isize - 1;
+    let mut sums = vec![start; n];
+    let mut across = vec![0.0f32; n * n];
+    let mut padded = vec![0.0f32; n + kernel.len().saturating_sub(1)];
+    for (row, out) in src.chunks_exact(n.max(1)).zip(across.chunks_exact_mut(n.max(1))) {
+        for (j, texel) in padded.iter_mut().enumerate() {
+            *texel = row[(j as isize - reach).clamp(0, last) as usize];
+        }
+        sums.fill(start);
+        for (k, &wt) in kernel.iter().enumerate() {
+            for (total, &texel) in sums.iter_mut().zip(&padded[k..k + n]) {
+                *total += texel * wt;
+            }
+        }
+        for (out, &total) in out.iter_mut().zip(&sums) {
+            *out = total / sum;
+        }
+    }
+    let mut down = vec![0.0f32; n * n];
+    for (y, out) in down.chunks_exact_mut(n.max(1)).enumerate() {
+        sums.fill(start);
+        for (k, &wt) in kernel.iter().enumerate() {
+            let sy = (y as isize + k as isize - reach).clamp(0, last) as usize;
+            for (total, &texel) in sums.iter_mut().zip(&across[sy * n..(sy + 1) * n]) {
+                *total += texel * wt;
+            }
+        }
+        for (out, &total) in out.iter_mut().zip(&sums) {
+            *out = total / sum;
+        }
+    }
+    down
 }
 
 /// How much of a mottled paint's blotches Reborn's refinish keeps: of their light, of their hue.
@@ -855,6 +878,59 @@ mod tests {
             let c = i as f32 / 255.0;
             if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         })
+    }
+
+    /// The blur as it was first written, a sum over each texel's taps.
+    fn gaussian_by_texel(src: &[f32], n: usize, sigma: f32) -> Vec<f32> {
+        let reach = (sigma * 2.5).ceil() as isize;
+        let kernel: Vec<f32> = (-reach..=reach).map(|k| (-(k * k) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+        let sum: f32 = kernel.iter().sum();
+        let pass = |src: &[f32], dx: isize, dy: isize| -> Vec<f32> {
+            (0..n * n)
+                .map(|i| {
+                    let (x, y) = ((i % n) as isize, (i / n) as isize);
+                    kernel
+                        .iter()
+                        .enumerate()
+                        .map(|(k, wt)| {
+                            let o = k as isize - reach;
+                            let (sx, sy) = ((x + o * dx).clamp(0, n as isize - 1), (y + o * dy).clamp(0, n as isize - 1));
+                            src[sy as usize * n + sx as usize] * wt
+                        })
+                        .sum::<f32>()
+                        / sum
+                })
+                .collect()
+        };
+        pass(&pass(src, 1, 0), 0, 1)
+    }
+
+    #[test]
+    fn the_blur_is_the_sum_over_each_texels_taps_to_the_bit() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for n in [1usize, 2, 3, 7, 16, 33, 128] {
+            for sigma in [0.2f32, 1.0, n as f32 / 48.0, n as f32 / 24.0, n as f32 / 10.0, 9.0] {
+                let src: Vec<f32> = (0..n * n)
+                    .map(|_| match next() % 8 {
+                        // (Zeros of both signs, as Oklab's colour channels have.)
+                        0 => -0.0,
+                        1 => 0.0,
+                        _ => (next() % 20_001) as f32 / 10_000.0 - 1.0,
+                    })
+                    .collect();
+                let (blurred, by_texel) = (gaussian(&src, n, sigma), gaussian_by_texel(&src, n, sigma));
+                assert_eq!(blurred.len(), by_texel.len());
+                for (i, (a, b)) in blurred.iter().zip(&by_texel).enumerate() {
+                    assert_eq!(a.to_bits(), b.to_bits(), "n {n}, sigma {sigma}, texel {i}: {a} against {b}");
+                }
+            }
+        }
     }
 
     /// TA's mottled paints as Reborn draws them, without and with the refinish, side by side

@@ -4419,6 +4419,7 @@ dependencies = [
  "memmap2",
  "ta_vfs",
  "thiserror 2.0.21",
+ "zlib-rs",
 ]
 
 [[package]]

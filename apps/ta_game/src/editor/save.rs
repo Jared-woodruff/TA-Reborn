@@ -340,7 +340,7 @@ pub fn publish_in(saved: &Saved, assets: &mut crate::setup::Assets, settings: &m
         assets.data_hash = assets.compatibility.global();
     }
     assets.maps = crate::setup::MapEntry::catalogue(&assets.vfs);
-    assets.selectable_maps = crate::setup::MapEntry::enabled_catalogue(&assets.vfs, &settings.maps);
+    assets.selectable_maps = crate::setup::MapEntry::enabled_of(&assets.vfs, &assets.maps, &settings.maps);
     if !settings.mods.enabled.iter().any(|m| m == &saved.id) {
         settings.mods.enabled.push(saved.id.clone());
     }

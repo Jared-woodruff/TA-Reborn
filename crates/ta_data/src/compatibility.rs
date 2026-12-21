@@ -316,9 +316,12 @@ impl Compatibility {
             .filter(|path| path.split_once('/').is_some_and(|(folder, _)| FOLDERS.contains(&folder)))
             // (The sound add-ons, TA Reborn's, play on the speakers alone: no input of anything.)
             .filter(|path| !sound_add_on(path)).collect();
+        // (Each file digested as it is read, a piece at a time: a worker holds a piece, never a
+        // whole map, so every core can read at once.)
         let read = |path: &String| -> (u64, [u8; 32]) {
-            match vfs.read_without(path, left_out) {
-                Ok(bytes) => (bytes.len() as u64, Sha256::digest(&bytes).into()),
+            let mut hash = Sha256::new();
+            match vfs.read_pieces_without(path, left_out, |piece| hash.update(piece)) {
+                Ok(len) => (len, hash.finalize().into()),
                 Err(e) => {
                     let from = vfs.origin_without(path, left_out).map_or(String::new(), |o| format!(" ({})", o.layer));
                     log::warn!("{e}{from}: left out of the game data");
@@ -326,12 +329,8 @@ impl Compatibility {
                 }
             }
         };
-        // Bound concurrent decompression buffers, preserving sorted VFS order.
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-        let inputs: Vec<_> = match rayon::ThreadPoolBuilder::new().num_threads(workers).build() {
-            Ok(pool) => pool.install(|| paths.par_iter().map(read).collect()),
-            Err(_) => paths.iter().map(read).collect(),
-        };
+        // (In the file system's sorted order, whatever order the workers finish in.)
+        let inputs: Vec<_> = paths.par_iter().map(read).collect();
         let mut global = Sha256::new();
         global.update(b"TA Reborn simulation inputs v1\0");
         let mut network = Sha256::new();
