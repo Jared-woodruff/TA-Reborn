@@ -1593,7 +1593,8 @@ impl SkirmishAi {
         }
         let Some((_, t)) = best else { return };
         let p = self.zone_point(sim, Zone::Ring, 200);
-        let site = self.find_site(sim, t, p, 30, &|site| self.threat.at(site) == 0).or_else(|| self.find_site(sim, t, self.base, 64, &|_| true));
+        // (Out of fire asked first, of the place across the map alone: `SkirmishAi::find_site_where`.)
+        let site = self.find_site_where(sim, t, p, 30, &|site| self.threat.at(site) == 0, &|_| true, &|_| true).or_else(|| self.find_site(sim, t, self.base, 64, &|_| true));
         self.tech_site = site.map(|p| (p, t));
     }
 

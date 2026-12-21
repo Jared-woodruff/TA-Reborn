@@ -2435,7 +2435,7 @@ impl SkirmishAi {
     /// boxed in), stay out of factory exits and off metal deposits and vents; factories
     /// need an open exit themselves.
     fn find_site(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
-        self.find_site_where(sim, type_id, near, max_cells, &|_| true, ok)
+        self.find_site_where(sim, type_id, near, max_cells, &|_| true, &|_| true, ok)
     }
 
     /// [`SkirmishAi::find_site`] for builder `b`, `ok` among whose checks is
@@ -2444,26 +2444,35 @@ impl SkirmishAi {
     /// ([`map::Near`]). On the largest maps a search with nothing in reach looked at thousands of
     /// places, each at the cost of every check, and took most of a think's allowance.
     fn find_site_for(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
-        self.find_site_for_where(sim, b, type_id, near, max_cells, &|_| true, ok)
+        self.find_site_for_where(sim, b, type_id, near, max_cells, &|_| true, &|_| true, ok)
     }
 
     /// [`SkirmishAi::find_site_for`] with `also`, a check the module answers itself from what it
-    /// keeps, asked of the places before the builder's reach (as `first` is, across the map alone).
+    /// keeps, asked of the places before the builder's reach (as `first` is, across the map alone),
+    /// and `free`, asked as [`SkirmishAi::find_site_where`] asks it.
     #[allow(clippy::too_many_arguments)]
-    fn find_site_for_where(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, also: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
-        let Some(spec) = self.info[b.type_id].spec else { return self.find_site_where(sim, type_id, near, max_cells, also, ok) };
+    fn find_site_for_where(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, also: &dyn Fn(FxVec3) -> bool, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+        let Some(spec) = self.info[b.type_id].spec else { return self.find_site_where(sim, type_id, near, max_cells, also, free, ok) };
         let region = map::region_at(&sim.world, &spec, b.pos);
         // (The places' anchors in the builder's footprint lie within a cell or two of the
         // search's square in the building's; any outside the square is asked as ever.)
         let square = map::Near::new(&sim.world, &spec, region, World::pos_to_anchor(near, spec.footprint), max_cells.max(0) + 3, Self::build_slack(sim, b, type_id));
         let first = |p: FxVec3| also(p) && square.within(World::pos_to_anchor(p, spec.footprint)).unwrap_or_else(|| self.builder_reaches(sim, b, p, type_id));
-        self.find_site_where(sim, type_id, near, max_cells, &first, ok)
+        self.find_site_where(sim, type_id, near, max_cells, &first, free, ok)
     }
 
     /// The first place ring by ring out from `near` (`max_cells` at most) where `type_id` may go
-    /// and `first` and `ok` hold, `first` asked before the rest, of the place across the map alone
-    /// (its height 0: a place it turns away costs the game nothing).
-    fn find_site_where(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, first: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+    /// and `first`, `free` and `ok` hold. `first` is asked before the rest, of the place across the
+    /// map alone (its height 0: a place it turns away costs the game nothing); `free`, a check of
+    /// what the module keeps (planned for something else, under fire, failed there lately), of the
+    /// places the game would have the building on, before the dearer checks of the ground round
+    /// them (the lane kept free, a factory's way out); `ok` last. Which is asked first changes
+    /// nothing but the cost: the first place all of them hold for is found. (In a crowded base
+    /// under fire hardly a place is free: asked last, `free` let one search for a yard on the
+    /// largest maps spend near a quarter of a think's fuel, most of it on the lanes round places
+    /// it then turned away.)
+    #[allow(clippy::too_many_arguments)]
+    fn find_site_where(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, first: &dyn Fn(FxVec3) -> bool, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
         let t = sim.types.get(type_id);
         let fp = t.footprint;
         let centre = World::pos_to_anchor(near, fp);
@@ -2486,7 +2495,7 @@ impl SkirmishAi {
                     if self.helper && !sim.explored(self.player, pos) {
                         continue;
                     }
-                    if !sim.can_place(type_id, pos) {
+                    if !sim.can_place(type_id, pos) || !free(pos) {
                         continue;
                     }
                     if !resource && (!Self::lane_free(sim, anchor, fp) || self.covers_resource(pos, fp) || self.blocks_exit(pos, fp)) {
@@ -2631,12 +2640,12 @@ impl SkirmishAi {
                 && self.threat.at(site) == 0
                 && !self.lost_spots.iter().any(|(p, t)| sim.tick < t + MINUTE && p.within_xz(site, fx(96)))
         };
-        let ok = |site: FxVec3| free(site) && self.builder_reaches(sim, b, site, type_id);
+        let reaches = |site: FxVec3| self.builder_reaches(sim, b, site, type_id);
         let site = points
             .iter()
-            .find_map(|&p| self.find_site_for(sim, b, type_id, p, 20, &ok))
+            .find_map(|&p| self.find_site_for_where(sim, b, type_id, p, 20, &|_| true, &free, &reaches))
             // A crowded base: search outwards from the centre.
-            .or_else(|| self.find_site_for(sim, b, type_id, self.base, 64, &ok));
+            .or_else(|| self.find_site_for_where(sim, b, type_id, self.base, 64, &|_| true, &free, &reaches));
         // Room there was, but not where the builder can get to, nor can it get home: the ground
         // it stands on is cut off from the base (its other builders too), not the base full.
         // (The searches above left the places out of reach out first: whether one would have
@@ -2645,8 +2654,8 @@ impl SkirmishAi {
             && let Some((spec, region)) = ground
             && !self.builder_reaches(sim, b, self.base, type_id)
             && {
-                let only_reach = |site: FxVec3| free(site) && !self.builder_reaches(sim, b, site, type_id);
-                points.iter().any(|&p| self.find_site(sim, type_id, p, 20, &only_reach).is_some()) || self.find_site(sim, type_id, self.base, 64, &only_reach).is_some()
+                let out_of_reach = |site: FxVec3| !self.builder_reaches(sim, b, site, type_id);
+                points.iter().any(|&p| self.find_site_where(sim, type_id, p, 20, &|_| true, &free, &out_of_reach).is_some()) || self.find_site_where(sim, type_id, self.base, 64, &|_| true, &free, &out_of_reach).is_some()
             }
         {
             log::debug!("P{} finds region {region} cut off from its base", self.player);

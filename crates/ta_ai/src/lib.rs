@@ -2123,6 +2123,18 @@ impl SkirmishAi {
     /// boxed in), stay out of factory exits and off metal deposits and vents; factories
     /// need an open exit themselves.
     fn find_site(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+        self.find_free_site(sim, type_id, near, max_cells, &|_| true, ok)
+    }
+
+    /// [`SkirmishAi::find_site`] with `free`, a check of what the computer player keeps
+    /// (planned for something else, under fire, failed there lately), asked of the places the
+    /// game would have the building on before the dearer checks of the ground round them (the
+    /// lane kept free, a factory's way out); `ok` last. Which is asked first changes nothing but
+    /// the cost: the first place all of them hold for is found. (In a crowded base under fire
+    /// hardly a place is free, and the lanes round each place cost more to look at than whether
+    /// it is: TA42 AI's search, asked so last, spent near a quarter of a turn's fuel on one search
+    /// for a yard on the largest maps.)
+    fn find_free_site(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
         let t = sim.types.get(type_id);
         let fp = t.footprint;
         let centre = World::pos_to_anchor(near, fp);
@@ -2130,10 +2142,10 @@ impl SkirmishAi {
         let factory = self.info[type_id].role == Role::Factory;
         for r in 0..=max_cells {
             for dz in -r..=r {
-                for dx in -r..=r {
-                    if dx.abs() != r && dz.abs() != r {
-                        continue;
-                    }
+                // (Each ring's edge alone, in the order of the square's rows: a row inside the
+                // square has two cells on it, its ends.)
+                let step = if dz.abs() == r { 1 } else { 2 * r as usize };
+                for dx in (-r..=r).step_by(step) {
                     let anchor = (centre.0 + dx, centre.1 + dz);
                     let pos = sim.world.anchor_to_pos(anchor, fp);
                     // (The player's helper builds only on ground the player has seen, whatever it
@@ -2141,7 +2153,7 @@ impl SkirmishAi {
                     if self.helper && !sim.explored(self.player, pos) {
                         continue;
                     }
-                    if !sim.can_place(type_id, pos) {
+                    if !sim.can_place(type_id, pos) || !free(pos) {
                         continue;
                     }
                     if !resource && (!Self::lane_free(sim, anchor, fp) || self.covers_resource(pos, fp) || self.blocks_exit(pos, fp)) {
@@ -2274,19 +2286,19 @@ impl SkirmishAi {
         // (A factory that walks and builds only standing is put up on dry land: in the sea it
         // would build nothing.)
         let dry = self.info[type_id].build_standing && self.info[type_id].kind == Locomotion::Ground;
-        let ok = |site: FxVec3| {
+        let free = |site: FxVec3| {
             (!dry || mobile::dry_round(sim, site, r))
                 && plan.free(site, r)
                 && !self.failed.iter().any(|(t, fp, _)| *t == type_id && fp.within_xz(site, fx(32)))
                 && self.threat.at(site) == 0
                 && !self.lost_spots.iter().any(|(p, t)| sim.tick < t + MINUTE && p.within_xz(site, fx(96)))
-                && self.builder_reaches(sim, b, site, type_id)
         };
+        let reaches = |site: FxVec3| self.builder_reaches(sim, b, site, type_id);
         let site = points
             .iter()
-            .find_map(|&p| self.find_site(sim, type_id, p, 20, &ok))
+            .find_map(|&p| self.find_free_site(sim, type_id, p, 20, &free, &reaches))
             // A crowded base: search outwards from the centre.
-            .or_else(|| self.find_site(sim, type_id, self.base, 64, &ok));
+            .or_else(|| self.find_free_site(sim, type_id, self.base, 64, &free, &reaches));
         if site.is_none() {
             log::debug!("P{} found no site for {} ({:?} zone)", self.player, sim.types.get(type_id).name, zone as u8);
             self.place_failed.retain(|&(t, _)| t != type_id);

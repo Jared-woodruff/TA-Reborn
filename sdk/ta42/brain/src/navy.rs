@@ -266,7 +266,7 @@ impl SkirmishAi {
             !far(p) || floats(p, Some(squares.get_or_init(|| ships.iter().map(|spec| map::Near::any(&sim.world, spec, World::pos_to_anchor(self.base, spec.footprint), radius.max(0) + 3, 3)).collect())))
         };
         let ok = |p: FxVec3| floats(p, squares.get()) && self.builder_reaches(sim, b, p, yard);
-        let Some(site) = self.find_site_for_where(sim, b, yard, self.base, radius, &first, &ok) else {
+        let Some(site) = self.find_site_for_where(sim, b, yard, self.base, radius, &first, &|_| true, &ok) else {
             log::debug!("P{} found no {} site near home", self.player, sim.types.get(yard).name);
             return;
         };
@@ -443,8 +443,10 @@ impl SkirmishAi {
         }
         self.yard_searched = Some(s.now);
         let site = if self.builder_near(sim, b, n.site, reach, n.yard) {
-            let ok = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p) && self.builder_reaches(sim, b, p, n.yard);
-            self.find_site_for(sim, b, n.yard, n.site, reach, &ok)
+            // (Whether a place is free asked before the ground round it: `SkirmishAi::find_site_where`.)
+            let free = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p);
+            let reaches = |p: FxVec3| self.builder_reaches(sim, b, p, n.yard);
+            self.find_site_for_where(sim, b, n.yard, n.site, reach, &|_| true, &free, &reaches)
         } else {
             None
         };
@@ -465,8 +467,9 @@ impl SkirmishAi {
             // map-wide search in `plan_navy` still finds starts far from water.)
             let radius = 56;
             let alt = if self.builder_near(sim, b, self.base, radius, n.yard) {
-                let ok = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p) && self.builder_reaches(sim, b, p, n.yard);
-                self.find_site_for(sim, b, n.yard, self.base, radius, &ok)
+                let free = |p: FxVec3| plan.free(p, r) && !self.site_failed(n.yard, p);
+                let reaches = |p: FxVec3| self.builder_reaches(sim, b, p, n.yard);
+                self.find_site_for_where(sim, b, n.yard, self.base, radius, &|_| true, &free, &reaches)
             } else {
                 None
             };
