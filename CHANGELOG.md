@@ -154,6 +154,10 @@
 - On lava worlds, units no longer walk, hover or sail into the lava, and nothing can be built in
   it. As in TA, the lava is impassable however shallow: kbots waded into it as into water, and
   hovercraft crossed it.
+- Depth charges and torpedoes no longer circle. Fired at a spot of water with no enemy to go for
+  (or their target gone), they run straight on the way they were fired until their time is up;
+  they circled round the spot. Fired at a submarine, they steer for it only as long as their run
+  lasted in TA (their `weapontimer`, 3 s for a depth charge), then go on straight.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.
@@ -188,6 +192,11 @@
   once and held a second and a half after it ends, and the warning (STALLING, FULL, EMPTY IN …)
   and the income and spending figures each have a place kept for them, so the bar keeps one width
   and nothing in it shifts as the figures change.
+- A shot striking the water sounds like one. A shell, missile or bomb is heard as its own blast
+  dulled, as through the water, under a quieter splash as big as the blast; a laser, lightning
+  bolt or flame is heard softened, with no splash. All but two of TA's weapons have no sound of
+  their own for the water (`soundwater`) and were heard there as on land. The D-gun's ball tearing
+  across the water is heard so too.
 - Computer players from mods: the files under `ai/` they read are read as the battle starts, never
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A

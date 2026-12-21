@@ -167,7 +167,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 158: the game's own computer player standing in for a mod's plays at the seat's difficulty
 /// (`ta_ai_host::stand_in_difficulty`), not always at normal.
 /// 159: simulation 147, a lava world's sea is crossed by nothing and built in by nothing.
-pub const PROTOCOL: u32 = 159;
+/// 160: simulation 148, torpedoes steer only for TA's run, and not at all with no unit to go for.
+pub const PROTOCOL: u32 = 160;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

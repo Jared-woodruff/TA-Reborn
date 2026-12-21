@@ -129,3 +129,78 @@ fn surface_weapons_never_take_on_tas_underwater_buildings() {
         assert_eq!(fires_and_hurts(&mut sim, sub, victim, 600), (true, true), "the Lurker torpedoes {target} in {depth} px of water");
     }
 }
+
+/// A depth charge steers for its submarine only as long as TA's run lasted (its `weapontimer`,
+/// 3 s), and runs on straight the rest of the way Reborn gives it to its range's end: one that
+/// missed a submarine patrolling by circled round it, its turn wider than it could close, for as
+/// long as six and a half seconds.
+#[test]
+fn a_depth_charge_steers_only_for_tas_run_and_then_runs_straight() {
+    for (ship_name, sub_name) in [("CORROY", "ARMSUB"), ("ARMROY", "CORSUB")] {
+        let Some(mut sim) = tas_battle(150, 60) else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        sim.los_enabled = false;
+        let ship = put_at(&mut sim, ship_name, 0, 800, 1000);
+        let target = put_at(&mut sim, sub_name, 1, 800, 1250);
+        calm(&mut sim, target);
+        sim.step(&[
+            crate::Command::Order { player: 0, units: vec![ship], order: Order::Attack(Target::Unit(target)), queue: false },
+            crate::Command::Order { player: 1, units: vec![target], order: Order::Patrol(FxVec3::from_ints(1300, 150, 1250)), queue: false },
+        ]);
+        let mut tracks: std::collections::BTreeMap<u32, (usize, Vec<(u32, FxVec3)>)> = Default::default();
+        for _ in 0..900 {
+            sim.step(&[]);
+            for p in sim.projectiles.iter().filter(|p| !p.dead && sim.weapon_types.get(p.weapon).def.name.contains("DEPTH")) {
+                tracks.entry(p.id).or_insert((p.weapon, Vec::new())).1.push((p.age, p.vel));
+            }
+            if sim.unit(target).is_none() {
+                break;
+            }
+        }
+        assert!(tracks.len() >= 3, "{ship_name} fired its depth charges: {}", tracks.len());
+        for (id, (weapon, track)) in &tracks {
+            let w = sim.weapon_types.get(*weapon);
+            assert!(w.guided_ticks < w.flight_ticks, "{} steers for {} of its {} ticks", w.def.name, w.guided_ticks, w.flight_ticks);
+            let late: Vec<_> = track.iter().filter(|(age, _)| *age > w.guided_ticks + 1).map(|(_, v)| crate::fixed::heading_of(*v)).collect();
+            assert!(late.windows(2).all(|h| h[0] == h[1]), "{ship_name}'s charge {id} turned after its run: {late:?}");
+        }
+    }
+}
+
+/// A depth charge fired at a spot of open water, with no enemy to go for, runs on straight the way
+/// it was fired, at its depth, until its time is up: it steered for the spot, passed over it with
+/// nothing there to burst on, and circled round it.
+#[test]
+fn a_depth_charge_fired_at_open_water_runs_straight_till_its_time_is_up() {
+    let Some(mut sim) = tas_battle(150, 60) else {
+        eprintln!("TA install not found; skipping");
+        return;
+    };
+    sim.los_enabled = false;
+    let ship = put_at(&mut sim, "CORROY", 0, 800, 1000);
+    sim.step(&[crate::Command::Order { player: 0, units: vec![ship], order: Order::Attack(Target::Ground(FxVec3::from_ints(800, 150, 1250))), queue: false }]);
+    let mut track: Vec<(u32, FxVec3)> = Vec::new();
+    let mut charge = None;
+    for _ in 0..600 {
+        sim.step(&[]);
+        let p = sim.projectiles.iter().find(|p| !p.dead && sim.weapon_types.get(p.weapon).def.name.contains("DEPTH") && charge.is_none_or(|c| c == p.id));
+        match p {
+            Some(p) => {
+                charge = Some(p.id);
+                track.push((p.age, p.pos));
+            }
+            None if charge.is_some() => break,
+            None => {}
+        }
+    }
+    let w = sim.weapon_types.types.iter().find(|w| w.def.name == "COREDEPTHCHARGE").unwrap();
+    let (last_age, _) = *track.last().expect("it fired");
+    assert!(last_age + 2 >= w.flight_ticks, "it runs till its time is up: {last_age} of {} ticks", w.flight_ticks);
+    let xs: Vec<i64> = track.iter().map(|(_, p)| p.x.to_int()).collect();
+    assert!(xs.iter().all(|&x| (x - 800).abs() <= 2), "straight on the way it was fired, past the spot: {xs:?}");
+    let zs: Vec<i64> = track.iter().map(|(_, p)| p.z.to_int()).collect();
+    assert!(zs.windows(2).all(|z| z[1] > z[0]), "never turning back: {zs:?}");
+    assert!(*zs.last().unwrap() > 1300, "on past the spot: {zs:?}");
+}
