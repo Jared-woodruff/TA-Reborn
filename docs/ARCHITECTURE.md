@@ -2522,9 +2522,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   weapon slot past the battle's lists, an order for another player or too many: the module is
   stopped for good at that tick, its `Store` dropped with its memories and instances
   (`ModuleAi::stop`: what the game still asks of it kept, its figures, last marks and words), and
-  `Computer::Module` puts the game's own computer player (normal) in its place, thinking from its
-  next turn, the same on every computer. A module that
-  cannot start leaves the game's own in its place from the start.
+  `Computer::Module` puts the game's own computer player in its place, thinking from its next
+  turn, the same on every computer, at the seat's difficulty (`stand_in_difficulty`: the module's
+  option `difficulty`, when it is chosen `easy`, `normal` or `hard`; normal otherwise). A module
+  that cannot start, or whose mod is not in play (`Failure::Missing`), leaves the game's own in its
+  place from the start.
 * Parity: the starter kit plays as the game's own, command for command and checksum for checksum
   (`tests/parity.rs`): on the made-up battle (its checksum after ten minutes is held, so every
   computer must come to it: a change to the simulation or the computer players changes it, and the

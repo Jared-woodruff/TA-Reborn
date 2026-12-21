@@ -256,7 +256,8 @@ TA_AI_MODULE=scratch/starter.wasm:persona=rush cargo run -p ta_game -- --map "Co
 - **Failing.** A module that panics, runs past an allowance, nests its calls past the stack's,
   names a unit type, weapon, feature or weapon slot the battle has not, or orders another
   player's units is stopped for good, the same tick on every computer, and the game's own
-  computer player (normal) plays on in its place. Its log says why.
+  computer player plays on in its place: at the seat's difficulty where the module has an option
+  `difficulty` chosen `easy`, `normal` or `hard`, at normal otherwise. Its log says why.
 
 The game's side is `crates/ta_ai_host` (docs/ARCHITECTURE.md, "Computer players made as mods").
 Its tests build this kit (`target/ai-modules`), run the misbehaving module, play the example, and

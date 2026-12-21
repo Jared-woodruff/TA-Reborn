@@ -3168,6 +3168,7 @@ name = ""
 # apps/ta_game/src/mod_ai.rs
 "A computer player of the mod {name}." = ""
 "{level} {bonus}" = ""
+"{player} could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place." = ""
 "its module is not one the game can run" = ""
 "it could not start" = ""
 "it thought for too long" = ""

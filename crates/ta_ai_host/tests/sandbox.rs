@@ -560,6 +560,39 @@ fn the_games_own_computer_player_takes_a_stopped_modules_place() {
     });
 }
 
+/// The game's own computer player standing in for a module plays at the seat's difficulty, where
+/// the module has an option `difficulty` (TA42 AI's and the starter kit's): once it stops, and when
+/// it cannot start; normal where it has none.
+#[test]
+fn a_stand_in_plays_at_the_seats_difficulty() {
+    common::with_stack(|| {
+        let Some(modules) = common::modules() else { return };
+        let module = modules.get("misbehave");
+        let mut sim = common::synthetic(2, 5);
+        let start = |player: u8, asked: &[(&str, &str)], sim: &Sim| Computer::module(engine(Backend::Cranelift), &module, player, &options(asked), &AiFiles::none(), sim);
+        let level = |computer: &mut Computer| computer.built_in().map(|ai| ai.difficulty);
+        // Stopped as it plays.
+        let (mut stopped, failed) = start(0, &[("mode", "panic"), ("at", "60"), ("difficulty", "hard")], &sim);
+        assert!(failed.is_none());
+        assert_eq!(level(&mut stopped), None, "its own module plays");
+        for _ in 0..300 {
+            let commands = stopped.think(&sim);
+            sim.step(&commands);
+        }
+        assert!(matches!(stopped.failure(), Some(Failure::Trap(_))));
+        assert_eq!(level(&mut stopped), Some(Difficulty::Hard));
+        // Never started (the choices as a seat may have written them).
+        let (mut refused, failed) = start(1, &[("mode", "refuse"), ("Difficulty", "Easy")], &sim);
+        assert!(matches!(failed, Some(Failure::Start(_))));
+        assert_eq!(level(&mut refused), Some(Difficulty::Easy));
+        // No difficulty among its options, or one the game's own has not.
+        for asked in [&[("mode", "refuse")][..], &[("mode", "refuse"), ("difficulty", "brutal")]] {
+            let (mut refused, _) = start(1, asked, &sim);
+            assert_eq!(level(&mut refused), Some(Difficulty::Normal), "{asked:?}");
+        }
+    });
+}
+
 /// A module plays a battle through: its Commander builds, its factory makes an army, its waves
 /// go out (the kit's example against the game's own computer player).
 #[test]

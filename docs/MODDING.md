@@ -1082,9 +1082,12 @@ search finds a mod by its computer players' names.
   and ask the game for 40,000,000 units of work; its start, four times as much. It may ask what is
   left (`allowance()`), to stop a search in time. Its memory is held to 512 MiB. One that runs
   past an allowance, panics or gives an order not its own is stopped at the same think on every
-  computer: TA Reborn's own computer player (normal) plays on in its place, the memory the module
-  held is given back, and the players are told. One whose module does not start, or is larger than
-  64 MiB, is replaced so from the start.
+  computer: TA Reborn's own computer player plays on in its place, the memory the module held is
+  given back, and the players are told. One whose module does not start, or is larger than 64 MiB,
+  is replaced so from the start, and so is one whose mod is not in play (turned off since the
+  skirmish was set up, or a saved game opened without it). TA Reborn's own plays at the seat's
+  difficulty where the computer player has an option `difficulty` chosen `easy`, `normal` or `hard`
+  (as TA42 AI's and the starter kit's are), at normal otherwise: name yours so to have it kept.
 - **Its speed.** The game compiles a module once and keeps it compiled, in its settings folder's
   `cache/computer-players` (the 16 last used), for later battles and runs. Each question a computer
   player asks the game is a call out of its sandbox, far slower than reading its own memory: ask

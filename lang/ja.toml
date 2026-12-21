@@ -3168,6 +3168,7 @@ name = "日本語"
 # apps/ta_game/src/mod_ai.rs
 "A computer player of the mod {name}." = "MOD {name}が追加するコンピューターです。"
 "{level} {bonus}" = "{level} {bonus}"
+"{player} could not start: its mod is turned off, not installed, or no longer has it. Reborn AI plays in its place." = "{player}は起動できませんでした：そのMODが無効になっているか、インストールされていないか、もう含まれていません。代わりにReborn AIがプレイします。"
 "its module is not one the game can run" = "モジュールがゲームで実行できない形式です"
 "it could not start" = "起動できませんでした"
 "it thought for too long" = "思考に時間がかかりすぎました"
