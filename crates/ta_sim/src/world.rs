@@ -101,6 +101,78 @@ pub struct OccupancyChange {
 /// behind than this is built again rather than brought up to date.
 const CHANGES_KEPT: usize = 4096;
 
+/// Where a movement class may stand over the whole map, as [`World::passable_all`] finds it:
+/// kept from one distance field's build to the next (`Sim::footing`) and brought up to date
+/// from the world's changes to its occupants rather than worked out again.
+#[derive(Clone)]
+pub struct Footing {
+    /// Each anchor cell, row by row.
+    pub open: Vec<bool>,
+    /// The [`World::occupancy_version`] it is up to date with.
+    pub version: u64,
+    /// [`World::closed_yards`] then.
+    closed_yards: bool,
+}
+
+/// Changes to the occupants past which a footing is worked out again whole: each is looked at
+/// over a window of its own.
+const FOOTING_CHANGES: usize = 512;
+
+impl Footing {
+    /// Worked out whole, in bands of rows (`parallel`: side by side; what an anchor gets
+    /// doesn't depend on the window it is looked at in).
+    pub fn new(world: &World, spec: &MoveSpec, parallel: bool) -> Footing {
+        use rayon::prelude::*;
+        const BAND: usize = 64;
+        let (w, h) = (world.width as usize, world.height as usize);
+        let mut open = vec![false; w * h];
+        let band = |(i, band): (usize, &mut [bool])| {
+            let z0 = (i * BAND) as i32;
+            band.copy_from_slice(&world.passable_window(spec, (0, z0), (w as i32, z0 + (band.len() / w) as i32)));
+        };
+        if w > 0 && parallel {
+            open.par_chunks_mut(BAND * w).enumerate().for_each(band);
+        } else if w > 0 {
+            open.chunks_mut(BAND * w).enumerate().for_each(band);
+        }
+        Footing { open, version: world.occupancy_version, closed_yards: world.closed_yards }
+    }
+
+    /// Brings it up to date with `world`: the anchors whose footprint covers a cell changed
+    /// since are looked at again, as [`World::passable_window`] finds them (what it finds for an
+    /// anchor doesn't depend on the window); all of them when the changes are many, the world
+    /// no longer knows them all, or open yards changed meaning.
+    pub fn update(&mut self, world: &World, spec: &MoveSpec, parallel: bool) {
+        if self.open.len() != (world.width * world.height) as usize {
+            *self = Footing::new(world, spec, parallel);
+            return;
+        }
+        if self.version == world.occupancy_version && self.closed_yards == world.closed_yards {
+            return;
+        }
+        let changes: Option<Vec<OccupancyChange>> = world.changes_since(self.version).filter(|_| self.closed_yards == world.closed_yards).map(|c| c.copied().collect());
+        let Some(changes) = changes.filter(|c| c.len() <= FOOTING_CHANGES) else {
+            *self = Footing::new(world, spec, parallel);
+            return;
+        };
+        let (w, h) = (world.width as i32, world.height as i32);
+        let (fx, fz) = (spec.footprint.0 as i32, spec.footprint.1 as i32);
+        for c in changes {
+            let (x0, z0) = ((c.from.0 + fx / 2 - fx + 1).clamp(0, w), (c.from.1 + fz / 2 - fz + 1).clamp(0, h));
+            let (x1, z1) = ((c.to.0 + fx / 2).clamp(x0, w), (c.to.1 + fz / 2).clamp(z0, h));
+            let ww = (x1 - x0) as usize;
+            if ww == 0 {
+                continue;
+            }
+            for (j, row) in world.passable_window(spec, (x0, z0), (x1, z1)).chunks_exact(ww).enumerate() {
+                let at = (z0 as usize + j) * w as usize + x0 as usize;
+                self.open[at..at + ww].copy_from_slice(row);
+            }
+        }
+        self.version = world.occupancy_version;
+    }
+}
+
 /// The map's cells. What never changes after the map is set up (the terrain, the regions
 /// and passability computed from it) is shared between copies (`Arc`), so a copy of the
 /// game (the battle highlights keep a few) costs little more than its buildings and units.
@@ -694,48 +766,65 @@ impl World {
         let (x0, z0) = (from.0.clamp(0, w), from.1.clamp(0, h));
         let (x1, z1) = (to.0.clamp(x0, w), to.1.clamp(z0, h));
         let (ww, wh) = ((x1 - x0) as usize, (z1 - z0) as usize);
+        let mut open = vec![false; ww * wh];
+        if ww == 0 || wh == 0 {
+            return open;
+        }
         // The columns and rows the window's footprints reach.
         let (cx0, rz0) = ((x0 - fx / 2).max(0), (z0 - fz / 2).max(0));
         let cx1 = (x1 - 1 - fx / 2 + fx).min(w).max(cx0);
         let rz1 = (z1 - 1 - fz / 2 + fz).min(h).max(rz0);
-        let (cols, rows) = ((cx1 - cx0) as usize, (rz1 - rz0) as usize);
-        // Occupied cells within each anchor's footprint columns, per row...
-        let mut row_hits = vec![0u32; rows * ww];
-        let mut prefix = vec![0u32; cols + 1];
-        for r in 0..rows {
-            let line = (rz0 as usize + r) * w as usize + cx0 as usize;
-            for i in 0..cols {
-                prefix[i + 1] = prefix[i] + (self.occupancy[line + i] != Occupant::Free || self.closed_yards && self.reservations[line + i].is_some()) as u32;
-            }
-            for (k, x) in (x0..x1).enumerate() {
+        let cols = (cx1 - cx0) as usize;
+        // Each anchor's footprint columns, as a span of a row's running count of occupied cells.
+        let spans: Vec<(usize, usize)> = (x0..x1)
+            .map(|x| {
                 let s = x - fx / 2;
-                let (a, b) = ((s.clamp(cx0, cx1) - cx0) as usize, ((s + fx).clamp(cx0, cx1) - cx0) as usize);
-                row_hits[r * ww + k] = prefix[b] - prefix[a];
-            }
-        }
-        // ...then summed over the footprint's rows (a running column prefix).
-        let mut column = vec![0u32; (rows + 1) * ww];
-        for r in 0..rows {
-            for k in 0..ww {
-                column[(r + 1) * ww + k] = column[r * ww + k] + row_hits[r * ww + k];
-            }
-        }
+                ((s.clamp(cx0, cx1) - cx0) as usize, ((s + fx).clamp(cx0, cx1) - cx0) as usize)
+            })
+            .collect();
+        // The occupied cells under each anchor's footprint, counted as the footprint slides down
+        // the window: a row's counts (`hits`, kept in a ring of the rows the footprint covers)
+        // are added as it reaches the row and taken away as it leaves.
+        let ring_rows = fz.max(0) as usize + 1;
+        let mut hits = vec![0u32; ring_rows * ww];
+        let mut under = vec![0u32; ww];
+        let mut prefix = vec![0u32; cols + 1];
+        let (mut added, mut taken) = (0usize, 0usize);
         let anchor_bits = self.anchor_ok.get(spec);
-        let mut open = vec![false; ww * wh];
         for (j, z) in (z0..z1).enumerate() {
             let s = z - fz / 2;
             let (a, b) = ((s.clamp(rz0, rz1) - rz0) as usize, ((s + fz).clamp(rz0, rz1) - rz0) as usize);
-            for (k, x) in (x0..x1).enumerate() {
+            while taken < a {
+                let row = &hits[(taken % ring_rows) * ww..][..ww];
+                for (n, &k) in under.iter_mut().zip(row) {
+                    *n -= k;
+                }
+                taken += 1;
+            }
+            while added < b {
+                let line = (rz0 as usize + added) * w as usize + cx0 as usize;
+                for i in 0..cols {
+                    prefix[i + 1] = prefix[i] + (self.occupancy[line + i] != Occupant::Free || self.closed_yards && self.reservations[line + i].is_some()) as u32;
+                }
+                let row = &mut hits[(added % ring_rows) * ww..][..ww];
+                for ((k, n), &(a, b)) in row.iter_mut().zip(under.iter_mut()).zip(&spans) {
+                    *k = prefix[b] - prefix[a];
+                    *n += *k;
+                }
+                added += 1;
+            }
+            let line = z as usize * w as usize + x0 as usize;
+            for (k, (open, &n)) in open[j * ww..][..ww].iter_mut().zip(&under).enumerate() {
                 let terrain = match anchor_bits {
                     Some(bits) => {
-                        let i = z as usize * w as usize + x as usize;
+                        let i = line + k;
                         bits[i >> 6] & (1 << (i & 63)) != 0
                     }
-                    None => self.terrain_passable(spec, (x, z)),
+                    None => self.terrain_passable(spec, (x0 + k as i32, z)),
                 };
                 // Terrain-passable anchors have their whole footprint on the map, so the
-                // clamped windows above are exact for them.
-                open[j * ww + k] = terrain && column[b * ww + k] == column[a * ww + k];
+                // clamped spans above are exact for them.
+                *open = terrain && n == 0;
             }
         }
         open
@@ -1235,6 +1324,59 @@ pub(crate) mod tests {
                     }
                 }
                 world.prepare(spec);
+            }
+        }
+    }
+
+    /// A footing kept up to date as buildings and features come and go, yards open and close and
+    /// modern movement comes and goes (and with updates now and then, many changes at a time)
+    /// holds what the whole map's passability says now.
+    #[test]
+    fn kept_footings_match_the_whole_map() {
+        let mut world = test_world();
+        let (w, h) = (world.width as i32, world.height as i32);
+        let specs = [(1, 1), (2, 2), (3, 3), (4, 2)].map(|footprint| MoveSpec { footprint, max_slope: 12, max_depth: 12, min_depth: -10_000, hover: false });
+        for spec in &specs {
+            world.prepare(spec);
+        }
+        let mut kept: Vec<Footing> = specs.iter().enumerate().map(|(k, spec)| Footing::new(&world, spec, k % 2 == 0)).collect();
+        let mut rng = crate::rng::Rng::new(11);
+        let mut placed: Vec<(Occupant, (i32, i32), (u32, u32))> = Vec::new();
+        for step in 0..1500u32 {
+            if placed.is_empty() || rng.range_i32(0, 2) > 0 {
+                let fp = (rng.range_i32(1, 4) as u32, rng.range_i32(1, 4) as u32);
+                let at = (rng.range_i32(-2, w), rng.range_i32(-2, h));
+                let who = match rng.range_i32(0, 2) {
+                    0 => Occupant::Feature(step),
+                    1 => Occupant::Unit(step),
+                    _ => {
+                        // A factory: its yard (the middle) closed or open, its cells reserved.
+                        let cells = (fp.0 * fp.1) as usize;
+                        let closed = vec![true; cells];
+                        let open: Vec<bool> = (0..cells).map(|i| i % 2 == 0).collect();
+                        world.occupy_yard(step, at, fp, &closed, &open, rng.range_i32(0, 1) == 0);
+                        placed.push((Occupant::Unit(step), at, fp));
+                        continue;
+                    }
+                };
+                world.occupy(who, at, fp, &[]);
+                placed.push((who, at, fp));
+            } else {
+                let (who, at, fp) = placed.swap_remove(rng.range_i32(0, placed.len() as i32 - 1) as usize);
+                world.release(who, at, fp);
+            }
+            if step % 400 == 200 {
+                world.closed_yards = !world.closed_yards;
+            }
+            if step == 900 {
+                world.forget_changes();
+            }
+            // (The first brought up to date every step, the others now and then.)
+            for (k, (spec, footing)) in specs.iter().zip(&mut kept).enumerate() {
+                if step % [1, 7, 60, 700][k] == 0 {
+                    footing.update(&world, spec, k % 2 == 1);
+                    assert!(footing.open == world.passable_all(spec), "{spec:?} after step {step}");
+                }
             }
         }
     }
