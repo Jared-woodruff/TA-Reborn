@@ -148,6 +148,9 @@
 - Dragging on the minimap past a unit near the map's edge no longer slides the battle out from
   under the health bars and the duty cards floating over the units (they snapped back when the
   button was let go), nor takes the classic view past the map's edge while the button is held.
+- A selection whose units have different fire or move orders shows them as mixed in the stance
+  column (a neutral icon, MIXED FIRE or MIXED MOVE, and a lamp lit for each order among them), as
+  TA's panel does; it showed only the first unit's.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.
