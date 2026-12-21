@@ -1482,8 +1482,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     nearest of those painted around it in the original, so edges come out crisp and every
     colour is the artist's. A faint grain goes back in; the paint's relief becomes the normal
     map. Team colours, lights and animations keep their paint exactly. About 117 MiB with mips
-    for the 704 layers the install's models name, made in parallel in under a second; Enhanced Classic keeps
-    its 64-texel array (Scale2x from TA's pixels).
+    for the 704 layers the install's models name, made in parallel in about 0.4 seconds (the
+    frames read side by side too; the sRGB bytes of its mips looked up, `util::ByteSteps`, the
+    same to the bit); Enhanced Classic keeps its 64-texel array (Scale2x from TA's pixels).
   * **The launcher's skins** (`apps/ta_launcher`): `pages/skins.rs` is the library (the cards'
     pictures and the details' preview come from one worker with its own graphics device,
     `skin_preview.rs`: a replaceable request first, thumbnails queued behind it and kept as JPEGs

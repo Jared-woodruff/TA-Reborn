@@ -181,7 +181,12 @@
     another waiting for memory as they do it: the models are built in 0.28 seconds instead of 0.55.
   - The ground's tile pictures are made on every core: Highland Rift's ground in 0.45 seconds
     instead of 1.1.
-  - Reborn's paint for the units is worked out a quarter faster.
+  - Reborn's paint for the units is worked out a quarter faster, and then in about a third less
+    time again: its colours' sRGB values are looked up instead of worked out, its enlargement
+    reads the paint from tables made once for each column and row and takes the four samples
+    along an edge side by side, and its textures are read on every core instead of one. It comes
+    out the same to the bit, in 0.96 seconds instead of 1.49 on eight cores, and 0.42 instead of
+    0.59 on the reference computer.
   - The list of maps is read once instead of twice, on every core: 20 ms instead of 290 ms.
   - The pictures of the trees, rocks and wrecks TA painted are made ready on every core:
     Highland Rift's in 0.35 seconds instead of 0.49.

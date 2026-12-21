@@ -272,8 +272,8 @@ kicks as they are.
 - The kit details 594 of them, 116,000 triangles (caps and faces added included) becoming
   about 903,000, in about half a second for them all.
 - Reborn's paint and finish: 704 layers at 128 texels (the textures the models name: 496 of the
-  GAFs' 546), 117 MiB with mipmaps, made in parallel in about two thirds of a second when the
-  game loads.
+  GAFs' 546), 117 MiB with mipmaps, made in parallel in about 0.4 seconds when the game loads
+  (a second on eight cores).
 - Enhanced Classic's paint: 704 layers at 64 texels, 15 MiB.
 
 ## Looking at it

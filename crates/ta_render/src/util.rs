@@ -132,9 +132,64 @@ pub fn srgb_to_linear_lut() -> [f32; 256] {
 }
 
 pub fn linear_to_srgb(c: f32) -> u8 {
+    // (On the curve's power part, looked up: see `ByteSteps`.)
+    static STEPS: std::sync::LazyLock<ByteSteps> = std::sync::LazyLock::new(|| ByteSteps::new(linear_to_srgb_worked, after(0.003_130_8), 1.0));
+    if c > 0.003_130_8 && c <= 1.0 { STEPS.get(c) } else { linear_to_srgb_worked(c) }
+}
+
+/// `linear_to_srgb` worked out.
+fn linear_to_srgb_worked(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
     let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0 + 0.5) as u8
+}
+
+/// The least float above `x` (positive).
+pub(crate) fn after(x: f32) -> f32 {
+    f32::from_bits(x.to_bits() + 1)
+}
+
+/// A function from light to a byte that never falls (an sRGB encoding), looked up instead of
+/// worked out: its `powf` was most of what the models' paint spends making its mips. The least
+/// value drawn as each byte, found once by bisection on the function itself, and the byte at the
+/// start of every run of values sharing their top sixteen bits (a run spans less than a byte of
+/// the curve); a value's byte is its run's, or the next where the value has reached it. Over
+/// `first..=last` (positive) that is the function to the bit, as the tests show for every value
+/// there.
+pub(crate) struct ByteSteps {
+    first: u32,
+    /// The least value drawn as each byte or a higher one (infinity: none), and a last infinity.
+    least: [f32; 257],
+    starts: Vec<u8>,
+}
+
+impl ByteSteps {
+    pub(crate) fn new(f: impl Fn(f32) -> u8, first: f32, last: f32) -> ByteSteps {
+        let (lo, hi) = (first.to_bits(), last.to_bits());
+        let mut least = [f32::INFINITY; 257];
+        for (byte, least) in least.iter_mut().enumerate().take(256) {
+            let (mut a, mut z) = (lo, hi + 1);
+            while a < z {
+                let mid = a + (z - a) / 2;
+                if usize::from(f(f32::from_bits(mid))) >= byte { z = mid } else { a = mid + 1 }
+            }
+            if a <= hi {
+                *least = f32::from_bits(a);
+            }
+        }
+        let starts = (lo >> 16..=hi >> 16).map(|top| f(f32::from_bits((top << 16).max(lo)))).collect();
+        ByteSteps { first: lo, least, starts }
+    }
+
+    /// The byte for `x`, in `first..=last`.
+    #[inline]
+    pub(crate) fn get(&self, x: f32) -> u8 {
+        let mut byte = usize::from(self.starts[((x.to_bits() >> 16) - (self.first >> 16)) as usize]);
+        while x >= self.least[byte + 1] {
+            byte += 1;
+        }
+        byte as u8
+    }
 }
 
 /// A render target texture plus its default view.
@@ -165,5 +220,27 @@ impl Target {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Target { texture, view }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every float the curve's power part draws, looked up, is the byte worked out; and the rest
+    /// (black, the linear part, past white, below black, NaN) are worked out as they were.
+    #[test]
+    fn srgb_bytes_looked_up_are_those_worked_out() {
+        use rayon::prelude::*;
+        let (first, last) = (after(0.003_130_8).to_bits(), 1.0f32.to_bits());
+        let wrong = (first..=last).into_par_iter().find_any(|&bits| {
+            let x = f32::from_bits(bits);
+            linear_to_srgb(x) != linear_to_srgb_worked(x)
+        });
+        assert_eq!(wrong.map(f32::from_bits), None);
+        for x in [0.0, -0.0, 0.003_130_8, 1e-30, -1.0, 1.000_000_1, 7.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, f32::MIN_POSITIVE] {
+            assert_eq!(linear_to_srgb(x), linear_to_srgb_worked(x), "{x}");
+        }
+        assert_eq!((linear_to_srgb(0.0), linear_to_srgb(0.5), linear_to_srgb(1.0)), (0, 188, 255));
     }
 }
