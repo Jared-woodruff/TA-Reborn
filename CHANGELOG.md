@@ -182,7 +182,11 @@
   in the middle of it, where a file one computer could not read would set a multiplayer battle
   apart. One that stops gives its memory back at once, rather than at the end of the battle. A
   module larger than 64 MiB is refused as the mod check says it is. `ta-tools soak --ai` runs on a
-  thread with the stack the game gives them.
+  thread with the stack the game gives them. Reborn AI, playing in the place of one that stops or
+  cannot start, plays at the difficulty chosen for its seat (TA42 AI's and the starter kit's
+  option), where it always played at normal. A seat whose mod is turned off, not installed or no
+  longer has its computer player is told so in those words, where the notice said its module was
+  not one the game can run.
 - Computer players from mods, for modders: where the enemy's forces stand, the one read past the
   fog of war, is answered at a computer player's start alone, for the missions without start spots
   it is for. The kit's `World::component_row` reads a row of the ground's regions at once, and the

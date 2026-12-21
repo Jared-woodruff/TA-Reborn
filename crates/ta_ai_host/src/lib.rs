@@ -106,6 +106,9 @@ pub enum Backend {
 /// Why a module stopped (or never started).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
+    /// The mods in play have it not, as the battle starts (the game's own reason: its mod turned
+    /// off or not installed, or without it now).
+    Missing,
     /// It is no component of the contract (or not one this computer can run).
     Load(String),
     /// Its start failed: refused (its own error), or stopped as a think is.
@@ -129,6 +132,7 @@ pub enum Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Failure::Missing => write!(f, "is not among the mods in play"),
             Failure::Load(e) => write!(f, "could not be loaded: {e}"),
             Failure::Start(e) => write!(f, "could not start: {e}"),
             Failure::OutOfFuel => write!(f, "thought for too long"),
@@ -291,6 +295,8 @@ pub struct ModuleAi {
     state: State,
     failed: Option<Failure>,
     thinks: u64,
+    /// The difficulty the game's own plays its seat at once it stops ([`stand_in_difficulty`]).
+    stand_in: Difficulty,
 }
 
 /// A module running, or stopped: then its store is gone (its memory, its instances), and what the
@@ -332,7 +338,7 @@ impl ModuleAi {
         let started = exports.call_init(&mut store, &setup);
         let trouble = store.data_mut().end();
         match started {
-            Ok(Ok(())) => Ok(ModuleAi { player, made_for, schedule, state: State::Running { store: Box::new(store), exports }, failed: None, thinks: 0 }),
+            Ok(Ok(())) => Ok(ModuleAi { player, made_for, schedule, state: State::Running { store: Box::new(store), exports }, failed: None, thinks: 0, stand_in: stand_in_difficulty(options) }),
             Ok(Err(refused)) => Err(Failure::Start(refused)),
             Err(e) => Err(Failure::Start(failure(&e, trouble).to_string())),
         }
@@ -564,6 +570,19 @@ fn failure(e: &wasmtime::Error, trouble: Option<Trouble>) -> Failure {
     }
 }
 
+/// The difficulty TA Reborn's own computer player plays a module's seat at, standing in for it once
+/// it stops or when it cannot start: the seat's, where the module has an option `difficulty` chosen
+/// `easy`, `normal` or `hard` (TA42 AI's and the starter kit's have it), else normal. The choices
+/// are the battle's: the same on every computer of it.
+pub fn stand_in_difficulty(options: &[(String, String)]) -> Difficulty {
+    let chosen = options.iter().find(|(option, _)| option.eq_ignore_ascii_case("difficulty")).map(|(_, choice)| choice.to_ascii_lowercase());
+    match chosen.as_deref() {
+        Some("easy") => Difficulty::Easy,
+        Some("hard") => Difficulty::Hard,
+        _ => Difficulty::Normal,
+    }
+}
+
 /// A battle's computer player: the game's own, or one made as a mod with the game's own standing
 /// in once it has stopped.
 pub enum Computer {
@@ -573,14 +592,15 @@ pub enum Computer {
 
 impl Computer {
     /// The module in `bytes` as player `player`'s computer player (its options, the battle's
-    /// files: [`ModuleAi::new`]); when it cannot start, the game's own (normal) in its place, and
-    /// why.
+    /// files: [`ModuleAi::new`]); when it cannot start, the game's own in its place (at the seat's
+    /// difficulty: [`stand_in_difficulty`]), and why.
     pub fn module(engine: &Engine, bytes: &[u8], player: u8, options: &[(String, String)], files: &Arc<AiFiles>, sim: &Sim) -> (Computer, Option<Failure>) {
         match ModuleAi::new(engine, bytes, player, options, files, sim) {
             Ok(ai) => (Computer::Module { ai: Box::new(ai), stand_in: None }, None),
             Err(f) => {
-                log::warn!("player {player}'s computer player {f}: the game's own plays in its place");
-                (Computer::BuiltIn(SkirmishAi::new(player, sim, Difficulty::Normal)), Some(f))
+                let difficulty = stand_in_difficulty(options);
+                log::warn!("player {player}'s computer player {f}: the game's own ({difficulty:?}) plays in its place");
+                (Computer::BuiltIn(SkirmishAi::new(player, sim, difficulty)), Some(f))
             }
         }
     }
@@ -595,8 +615,8 @@ impl Computer {
                 Err(f) => {
                     // (The same tick on every computer: the stand-in starts from the battle as
                     // it is, and thinks from its next turn.)
-                    log::warn!("player {}'s computer player {f} at tick {}: the game's own plays on in its place", ai.player(), sim.tick);
-                    *stand_in = Some(SkirmishAi::new(ai.player(), sim, Difficulty::Normal));
+                    log::warn!("player {}'s computer player {f} at tick {}: the game's own ({:?}) plays on in its place", ai.player(), sim.tick, ai.stand_in);
+                    *stand_in = Some(SkirmishAi::new(ai.player(), sim, ai.stand_in));
                     Vec::new()
                 }
             },
