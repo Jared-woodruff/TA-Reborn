@@ -1835,18 +1835,26 @@ impl Renderer {
     }
 
     /// Sets up this frame's contact occlusion map, cloud shadow map and heat sources
-    /// (perspective camera), and says which of them are drawn.
+    /// (perspective camera; in the classic view, the contact occlusion of the models alone, as
+    /// deep as the shadows are: [`Lighting::shadow_depth`]), and says which of them are drawn.
     fn prepare_effects(&mut self, camera: &Camera) -> FrameEffects {
         let mut fx = FrameEffects::default();
-        if camera.mode != CameraMode::Perspective {
+        let perspective = camera.mode == CameraMode::Perspective;
+        if !perspective {
             self.heat_sources.clear();
-            return fx;
         }
         let l = &self.frame_lighting;
         let ao = &l.ambient_occlusion;
         let focus = Vec2::new(camera.focus.x, camera.focus.z);
-        if ao.enabled && ao.contact > 0.0 {
-            let strength = ao.contact.min(1.0);
+        // (The classic view's trees, rocks and wrecks are TA's paintings, their shade painted in:
+        // only the models are grounded there, a vehicle low under a high sun casting little.)
+        let contact = if perspective {
+            if ao.enabled { ao.contact.min(1.0) } else { 0.0 }
+        } else {
+            ao.contact.min(1.0) * l.shadow_depth.clamp(0.0, 1.0)
+        };
+        if contact > 0.0 {
+            let strength = contact;
             let field = self.terrain.as_ref().map(|t| &t.field);
             let ground = |p: Vec2| field.map_or(0.0, |f| f.sample(p.x, p.y));
             self.occluders.clear();
@@ -1858,9 +1866,14 @@ impl Renderer {
                     }
                 }
             }
-            self.occluders.extend(self.sprite_occluders.iter().chain(&self.foliage_occluders).map(|o| Occluder { shape: [o.shape[0], o.shape[1] * strength], ..*o }));
+            if perspective {
+                self.occluders.extend(self.sprite_occluders.iter().chain(&self.foliage_occluders).map(|o| Occluder { shape: [o.shape[0], o.shape[1] * strength], ..*o }));
+            }
             let region = Region::fit(focus, camera.ground_bounds_with(200.0, false));
             fx.contact = self.occlusion.prepare(&self.gpu.device, &self.gpu.queue, region, &mut self.occluders) > 0;
+        }
+        if !perspective {
+            return fx;
         }
         let sun = l.sun_dir.normalize();
         let cover = self.cloud_cover(camera);
