@@ -188,48 +188,188 @@ impl Reach {
 /// cell's distance in cells to the nearest of them (Chebyshev: a diagonal step counts one), 255
 /// for 255 and beyond (every cell, when none is at 0). Two sweeps, from the top left and back
 /// from the bottom right, each cell taking the least of its neighbours' behind it, plus one: exact
-/// for this measure, and on the largest maps a small part of the work of spreading out a cell at
-/// a time (as this once did), which took a module's whole think there. Each sweep a row at a
-/// time, the row before it read alongside: a module's field of the largest maps (the starter
-/// kit's) costs a sixth of its think, where a cell at a time with each neighbour asked in turn cost
-/// a quarter. (TA42 AI's, `sdk/ta42/brain/src/map.rs`, sweeps sixteen cells at a time.)
+/// for this measure. Each row sixteen cells at a time ([`Lanes`], WebAssembly's SIMD in a
+/// module, as TA42 AI's own field, `sdk/ta42/brain/src/map.rs`): the starter kit's turn that
+/// charts a fleet's sea on the largest maps takes under a twentieth of a turn's fuel, where a cell
+/// at a time took over a sixth.
 pub(crate) fn spread(d: &mut [u8], w: usize, h: usize) {
     if w == 0 || h == 0 {
         return;
     }
+    let span = w.div_ceil(LANES) * LANES;
+    // The row swept before, a cell of 255 before it and after it (`line[x..x + 3]` lies beside
+    // cell `x`), and the row being swept, 255 past its end: cells off the map add nothing.
+    let mut line = vec![u8::MAX; span + 2];
+    let mut row = vec![u8::MAX; span];
+    let mut sweep = |z: usize, first: bool, back: bool| {
+        let cells = &mut d[z * w..(z + 1) * w];
+        row[..w].copy_from_slice(cells);
+        row[w..].fill(u8::MAX);
+        sweep_row(&mut row, (!first).then_some(&line[..]), back);
+        cells.copy_from_slice(&row[..w]);
+        line[1..=w].copy_from_slice(&row[..w]);
+    };
     for z in 0..h {
-        let (done, rest) = d.split_at_mut(z * w);
-        let line = (z > 0).then(|| done[(z - 1) * w..].iter().copied());
-        sweep_row(rest[..w].iter_mut(), line);
+        sweep(z, z == 0, false);
     }
     for z in (0..h).rev() {
-        let (head, below) = d.split_at_mut((z + 1) * w);
-        let line = (z + 1 < h).then(|| below[..w].iter().rev().copied());
-        sweep_row(head[z * w..].iter_mut().rev(), line);
+        sweep(z, z + 1 == h, true);
     }
 }
 
-/// One row of a sweep: each cell, in the order given, takes the least of itself, the cell before
-/// it plus one and, with the row swept before (`line`, in the same order), the three cells of
-/// that row beside it plus one (255 for a cell beyond the map's edge, adding nothing).
-fn sweep_row<'a>(cells: impl Iterator<Item = &'a mut u8>, line: Option<impl Iterator<Item = u8>>) {
+/// One row of a sweep, sixteen cells at a time, west to east (east to west, `back`): each cell
+/// takes the least of itself, the cell before it plus one and, with the row swept before
+/// (`line`), the three cells of that row beside it plus one. `row` is a whole number of lanes.
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
+fn sweep_row(row: &mut [u8], line: Option<&[u8]>, back: bool) {
+    let chunks = row.len() / LANES;
     let mut last = u8::MAX;
-    match line {
-        Some(mut line) => {
-            let (mut a, mut b) = (u8::MAX, line.next().unwrap_or(u8::MAX));
-            for cell in cells {
-                let c = line.next().unwrap_or(u8::MAX);
-                last = (*cell).min(a.min(b).min(c).saturating_add(1)).min(last.saturating_add(1));
-                *cell = last;
-                (a, b) = (b, c);
-            }
+    for i in 0..chunks {
+        let at = if back { chunks - 1 - i } else { i } * LANES;
+        let mut v = Lanes::load(&row[at..]);
+        if let Some(line) = line {
+            let beside = Lanes::load(&line[at..]).min(Lanes::load(&line[at + 1..])).min(Lanes::load(&line[at + 2..]));
+            v = v.min(beside.add(1));
         }
-        None => {
-            for cell in cells {
-                last = (*cell).min(last.saturating_add(1));
-                *cell = last;
-            }
+        v = if back { v.westward(last) } else { v.eastward(last) };
+        last = if back { v.first() } else { v.last() };
+        v.store(&mut row[at..]);
+    }
+}
+
+/// How many cells a sweep takes at once.
+const LANES: usize = 16;
+
+/// Sixteen cells of a row, west to east: WebAssembly's SIMD in the module (its whole numbers
+/// exact alike on every processor, and in Pulley), plain bytes elsewhere (the tests, the same
+/// steps lane by lane).
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+struct Lanes(core::arch::wasm32::v128);
+
+#[cfg(target_arch = "wasm32")]
+impl Lanes {
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn load(b: &[u8]) -> Lanes {
+        let b: &[u8; LANES] = b[..LANES].try_into().unwrap();
+        // SAFETY: sixteen bytes to read (WebAssembly's loads want no alignment).
+        Lanes(unsafe { core::arch::wasm32::v128_load(b.as_ptr().cast()) })
+    }
+
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn store(self, b: &mut [u8]) {
+        let b: &mut [u8; LANES] = (&mut b[..LANES]).try_into().unwrap();
+        // SAFETY: sixteen bytes to write.
+        unsafe { core::arch::wasm32::v128_store(b.as_mut_ptr().cast(), self.0) }
+    }
+
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn min(self, o: Lanes) -> Lanes {
+        Lanes(core::arch::wasm32::u8x16_min(self.0, o.0))
+    }
+
+    /// Each lane plus `k`, at most 255.
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn add(self, k: u8) -> Lanes {
+        use core::arch::wasm32::*;
+        Lanes(u8x16_add_sat(self.0, u8x16_splat(k)))
+    }
+
+    /// Each lane the least of itself and every lane west of it plus the lanes between (in four
+    /// doublings), and of `last`, the cell just west of them all, plus its distance.
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn eastward(self, last: u8) -> Lanes {
+        use core::arch::wasm32::*;
+        let none = u8x16_splat(u8::MAX);
+        let mut v = self.0;
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14>(v, none), u8x16_splat(1)));
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13>(v, none), u8x16_splat(2)));
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11>(v, none), u8x16_splat(4)));
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<16, 16, 16, 16, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7>(v, none), u8x16_splat(8)));
+        Lanes(u8x16_min(v, u8x16_add_sat(u8x16_splat(last), u8x16(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))))
+    }
+
+    /// [`Lanes::eastward`] the other way: from the east, `last` the cell just east of them all.
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn westward(self, last: u8) -> Lanes {
+        use core::arch::wasm32::*;
+        let none = u8x16_splat(u8::MAX);
+        let mut v = self.0;
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16>(v, none), u8x16_splat(1)));
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16>(v, none), u8x16_splat(2)));
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16>(v, none), u8x16_splat(4)));
+        v = u8x16_min(v, u8x16_add_sat(i8x16_shuffle::<8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 16, 16, 16>(v, none), u8x16_splat(8)));
+        Lanes(u8x16_min(v, u8x16_add_sat(u8x16_splat(last), u8x16(16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))))
+    }
+
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn first(self) -> u8 {
+        core::arch::wasm32::u8x16_extract_lane::<0>(self.0)
+    }
+
+    #[inline]
+    #[target_feature(enable = "simd128")]
+    fn last(self) -> u8 {
+        core::arch::wasm32::u8x16_extract_lane::<15>(self.0)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct Lanes([u8; LANES]);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Lanes {
+    fn load(b: &[u8]) -> Lanes {
+        Lanes(b[..LANES].try_into().unwrap())
+    }
+
+    fn store(self, b: &mut [u8]) {
+        b[..LANES].copy_from_slice(&self.0);
+    }
+
+    fn min(self, o: Lanes) -> Lanes {
+        Lanes(std::array::from_fn(|i| self.0[i].min(o.0[i])))
+    }
+
+    fn add(self, k: u8) -> Lanes {
+        Lanes(self.0.map(|c| c.saturating_add(k)))
+    }
+
+    /// The lanes moved `k` east (`k` lanes of 255 coming in from the west), or west.
+    fn moved(self, k: usize, east: bool) -> Lanes {
+        Lanes(std::array::from_fn(|i| if east { i.checked_sub(k) } else { Some(i + k).filter(|&j| j < LANES) }.map_or(u8::MAX, |j| self.0[j])))
+    }
+
+    fn eastward(self, last: u8) -> Lanes {
+        let mut v = self;
+        for k in [1, 2, 4, 8] {
+            v = v.min(v.moved(k, true).add(k as u8));
         }
+        v.min(Lanes(std::array::from_fn(|i| last.saturating_add(i as u8 + 1))))
+    }
+
+    fn westward(self, last: u8) -> Lanes {
+        let mut v = self;
+        for k in [1, 2, 4, 8] {
+            v = v.min(v.moved(k, false).add(k as u8));
+        }
+        v.min(Lanes(std::array::from_fn(|i| last.saturating_add((LANES - i) as u8))))
+    }
+
+    fn first(self) -> u8 {
+        self.0[0]
+    }
+
+    fn last(self) -> u8 {
+        self.0[LANES - 1]
     }
 }
 

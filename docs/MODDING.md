@@ -1100,8 +1100,18 @@ search finds a mod by its computer players' names.
   instruction alike, whatever it works on: a sweep of the largest maps' million cells a byte at a
   time, some seventy instructions a cell, takes a sixth of a think; WebAssembly's SIMD
   (`core::arch::wasm32`: its whole-number operations come out alike on every computer, and relaxed
-  SIMD is off) works on sixteen cells at once, as TA42 AI's distance fields do (`Lanes`, in the
-  same file), in a fortieth.
+  SIMD is off) works on sixteen cells at once, as TA42 AI's distance fields and the starter kit's
+  do (`Lanes`, in the same file and in the starter's `map.rs`), in a fortieth. The kit's projects
+  build with SIMD on (`target-feature=+simd128` in `.cargo/config.toml`), so the compiler uses it
+  where it can of its own accord too: TA42 AI thinks on some 6% less fuel for it, deciding the
+  same (a project made with an earlier kit can add it to its own `.cargo/config.toml`). A search
+  over many places, each asked several things, costs what it asks of the places it turns down:
+  ask the cheapest first. Whatever the order, the first place every check holds for is the same,
+  but on the largest maps it decides whether a search costs a fraction of a think or a quarter of
+  it. TA42 AI's searches for a building's place (`find_site_where`) ask the builder's reach first,
+  from a map of it worked out once, then whether the game lets the building go there, then what
+  the module keeps itself (planned for something else, under fire, failed there lately), and the
+  ground round the place, its lanes and a factory's way out, last.
   `ta-tools soak --ai` says how long each think took, and with `--details` which questions took it.
 - **Versions.** The kit and the game speak a contract (`sdk/wit`), its version in the kit's
   `wit` folder (`ta-reborn:computer-player@1.2.0`). A later version adds to an earlier one and

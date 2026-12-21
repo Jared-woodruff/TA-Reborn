@@ -14,7 +14,7 @@
   player did (off by default: it plays stronger without them). It tells its allies what it is
   doing in the chat, in every language the game speaks. It keeps its turns within their limits on
   the largest maps: in an eight-player battle on Supreme Commander's The Great Void, imported, its
-  heaviest turns take under a third of its allowance. Its source is the example of a whole computer player for
+  heaviest turns take under a fifth of its allowances. Its source is the example of a whole computer player for
   modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod assets/mods/ta42`.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
@@ -36,7 +36,8 @@
   computer players, with TURN ON, and the load order says which mods are computer players.
 - For modders: a kit for writing computer players (`sdk/`, MIT OR Apache-2.0), with an example and
   the game's own computer player to start from. `ta-tools ai new` makes a project with its mod,
-  `ta-tools ai build` builds it into the mod, and `ta-tools soak --ai` plays a battle with it and
+  `ta-tools ai build` builds it into the mod (with WebAssembly's SIMD instructions on: the same
+  decisions on less fuel), and `ta-tools soak --ai` plays a battle with it and
   says how long its turns took, how much of their limits they used, and whether it plays the same
   twice. A computer player can ask whether a unit's shot would clear the ground before it orders
   an attack, read the map's keys for TA's computer players (its `aiprofile` among them) and the

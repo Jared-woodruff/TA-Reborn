@@ -201,7 +201,7 @@ one made from the starter kit is the game's own computer player changed, and so 
 
 In the game's repository, `cargo build --release` in `sdk/` builds the kit, the example, the
 starter kit and the test module (`.cargo/config.toml` builds for `wasm32-unknown-unknown`, with
-an 8 MiB stack in the module's memory), and `cargo run -p ta_ai_host --example componentize --
+an 8 MiB stack in the module's memory and WebAssembly's SIMD instructions on), and `cargo run -p ta_ai_host --example componentize --
 <module.wasm> <component.wasm>` makes one a component. `TA_AI_MODULE=<component.wasm>[:k=v,k=v]`
 makes every computer player of a `--map` battle that module (`TA_AI_MODULE_PLAYERS=1,2`: those
 players), its options those after the colon, with the slot's `difficulty` and `persona` unless
