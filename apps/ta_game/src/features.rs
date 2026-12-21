@@ -12,6 +12,7 @@ use ta_formats::image::Palette;
 use ta_render::foliage::{FoliageInstance, FoliageLibrary, FoliageModelId};
 
 use crate::feature_strokes::{Junction, Stroke, Strokes, dist};
+use ta_render::sprites::ReadyFrame;
 use ta_render::{DrawInstance, ModelId, Renderer, SpriteId, SpriteInstance};
 use ta_sim::Sim;
 use ta_vfs::Vfs;
@@ -47,6 +48,45 @@ struct FeatureVisual {
     light: Option<([f32; 3], f32, f32)>,
     /// It sends up fireworks by night (`rebornfireworks`).
     fireworks: bool,
+}
+
+/// Whether a feature stands up from the ground (a tree, a rock: drawn upright), rather than lying
+/// on it (a metal deposit, a crater, a ground plant).
+fn upright(def: &FeatureDef) -> bool {
+    def.height > 4.0 && !def.is_metal_deposit()
+}
+
+/// A painted feature's frames made ready for the sprite atlas: its own, its burning's and its
+/// shadow, placed in that order.
+struct ReadySprites {
+    frames: Vec<ReadyFrame>,
+    burn: Vec<ReadyFrame>,
+    shadow: Option<ReadyFrame>,
+}
+
+impl ReadySprites {
+    fn of(def: &FeatureDef, gaf: &Gaf, palette: &Palette, calm: bool) -> ReadySprites {
+        // Upright ones are alpha tested: outlined for smooth edges up close (and so are those
+        // laid down). Flat ones fade at their edges into the ground, but for the plants (those
+        // that burn: fronds, Mars plants), painted leaf by leaf. (Calmed as the atlas is told:
+        // the paintings, not their flames, which burn for a moment.)
+        let outlined = upright(def) && !def.anim_trans;
+        let ready = |f: &GafFrame, calmed: bool| match (outlined, def.anim_trans) {
+            (true, _) => ReadyFrame::outlined(f, palette, calmed),
+            (false, false) => ReadyFrame::decal(f, palette, def.flamable),
+            (false, true) => ReadyFrame::gaf(f, palette, false),
+        };
+        let frames = |name: &str, calmed: bool| -> Vec<ReadyFrame> { gaf.entry(name).map(|e| e.frames.iter().map(|f| ready(f, calmed)).collect()).unwrap_or_default() };
+        ReadySprites {
+            frames: frames(&def.seq_name, calm),
+            burn: if def.seq_name_burn.is_empty() { Vec::new() } else { frames(&def.seq_name_burn, false) },
+            shadow: if def.seq_name_shadow.is_empty() {
+                None
+            } else {
+                gaf.entry(&def.seq_name_shadow).and_then(|e| e.frames.first()).map(|f| ReadyFrame::gaf(f, palette, true))
+            },
+        }
+    }
 }
 
 /// A feature's model (`objects3d/<name>.3do`) as it is drawn: the ground plate its file left
@@ -738,7 +778,6 @@ impl FeatureView {
     pub fn new(vfs: &Vfs, renderer: &mut Renderer, sim: &Sim) -> FeatureView {
         let started = std::time::Instant::now();
         let palette = &sim.data.palette;
-        let mut gaf_cache: HashMap<String, Option<Gaf>> = HashMap::new();
         let mut visuals: FxHashMap<usize, FeatureVisual> = FxHashMap::default();
         let mut used: Vec<usize> = sim.features.iter().map(|f| f.def).collect();
         // Wrecks and heaps of every unit type, so deaths never need to load assets.
@@ -776,30 +815,62 @@ impl FeatureView {
         let mut corpses: std::collections::HashSet<String> = sim.types.types.iter().map(|t| t.def.corpse.to_ascii_lowercase()).filter(|c| !c.is_empty()).collect();
         let heaps: Vec<String> = sim.data.features.iter().filter(|d| corpses.contains(&d.name.to_ascii_lowercase())).map(|d| d.feature_dead.to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
         corpses.extend(heaps);
-        // The models of those drawn in 3D (the wrecks, mostly) not in the library yet read, and
-        // built side by side on every core, then added in the loop below one at a time in its
-        // order: the same models, under the same ids. (One with a surface of its own goes its own
-        // way: `scene::add_model`.)
+        // The models of those drawn in 3D (the wrecks, mostly) not in the library yet read and
+        // built on every core, then added in the loop below one at a time in its order: the same
+        // models, under the same ids. (One with a surface of its own goes its own way:
+        // `scene::add_model`.)
         let mut read: HashMap<String, ta_formats::model3do::Model3do> = HashMap::new();
         if let Some(models) = renderer.models.as_mut() {
-            for &def_id in &used {
-                let name = sim.data.features[def_id].object.to_ascii_lowercase();
-                if name.is_empty() || read.contains_key(&name) || models.library.id(&name).is_some() || vfs.exists(&format!("objects3d/{name}.surface")) {
-                    continue;
-                }
-                if let Some(m) = read_feature_model(vfs, &name) {
-                    read.insert(name, m);
-                }
-            }
+            let mut names: Vec<String> = used
+                .iter()
+                .map(|&def_id| sim.data.features[def_id].object.to_ascii_lowercase())
+                .filter(|name| !name.is_empty() && models.library.id(name).is_none())
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            read = names
+                .into_par_iter()
+                .filter(|name| !vfs.exists(&format!("objects3d/{name}.surface")))
+                .filter_map(|name| read_feature_model(vfs, &name).map(|m| (name, m)))
+                .collect();
             let mut wanted: Vec<(&str, &ta_formats::model3do::Model3do)> = read.iter().map(|(name, m)| (name.as_str(), m)).collect();
             wanted.sort_unstable_by_key(|&(name, _)| name);
             models.library.prebuild(&wanted, &models.textures, palette);
         }
+        // The animations of those painted, read on every core, and their frames made ready for
+        // the sprite atlas on every core, to be placed in the loop below one at a time in its
+        // order.
+        let gafs: HashMap<String, Option<Gaf>> = {
+            let mut files: Vec<String> = used
+                .iter()
+                .map(|&def_id| &sim.data.features[def_id])
+                .filter(|def| def.object.is_empty() && !def.filename.is_empty())
+                .map(|def| def.filename.to_ascii_lowercase())
+                .collect();
+            files.sort_unstable();
+            files.dedup();
+            files
+                .into_par_iter()
+                .map(|file| {
+                    let gaf = vfs.read_opt(&format!("anims/{file}.gaf")).and_then(|b| Gaf::parse(&b).ok());
+                    (file, gaf)
+                })
+                .collect()
+        };
+        let calm = renderer.sprites.atlas.calm_paintings;
+        let mut ready: HashMap<usize, ReadySprites> = used
+            .par_iter()
+            .filter_map(|&def_id| {
+                let def = &sim.data.features[def_id];
+                let gaf = gafs.get(&def.filename.to_ascii_lowercase())?.as_ref()?;
+                def.object.is_empty().then(|| (def_id, ReadySprites::of(def, gaf, palette, calm)))
+            })
+            .collect();
         for def_id in used {
             let def = &sim.data.features[def_id];
             let mut v = FeatureVisual {
-                upright: def.height > 4.0 && !def.is_metal_deposit(),
-                sways: def.height > 4.0 && !def.is_metal_deposit() && def.flamable,
+                upright: upright(def),
+                sways: upright(def) && def.flamable,
                 ore: if def.is_metal_deposit() { (def.metal / 40.0).sqrt().clamp(0.35, 1.0) as f32 } else { 0.0 },
                 translucent: def.anim_trans,
                 light: def.reborn_light,
@@ -822,36 +893,12 @@ impl FeatureView {
                     v.burnt_out = v.model.is_some_and(|id| models.library.is_surfaced(id)) && corpses.contains(&def.name.to_ascii_lowercase());
                 }
             } else if !def.filename.is_empty() {
-                let key = def.filename.to_ascii_lowercase();
-                let gaf = gaf_cache
-                    .entry(key.clone())
-                    .or_insert_with(|| vfs.read_opt(&format!("anims/{key}.gaf")).and_then(|b| Gaf::parse(&b).ok()));
-                if let Some(gaf) = gaf {
-                    // Upright ones are alpha tested: outlined for smooth edges up close (and so
-                    // are those laid down). Flat ones fade at their edges into the ground, but
-                    // for the plants (those that burn: fronds, Mars plants), painted leaf by leaf.
-                    let outlined = v.upright && !v.translucent;
-                    let atlas = &mut renderer.sprites.atlas;
-                    // (Calmed as the atlas is told: the paintings, not their flames, which burn
-                    // for a moment.)
-                    let calm = atlas.calm_paintings;
-                    let mut add = |f: &ta_formats::gaf::GafFrame, calmed: bool| {
-                        atlas.calm_paintings = calmed;
-                        match (outlined, v.translucent) {
-                            (true, _) => atlas.add_gaf_outlined(f, palette),
-                            (false, false) => atlas.add_gaf_decal(f, palette, def.flamable),
-                            (false, true) => atlas.add_gaf(f, palette, false),
-                        }
-                    };
-                    if let Some(entry) = gaf.entry(&def.seq_name) {
-                        v.frames = entry.frames.iter().filter_map(|f| add(f, calm)).collect();
-                    }
-                    if !def.seq_name_burn.is_empty() && let Some(entry) = gaf.entry(&def.seq_name_burn) {
-                        v.burn_frames = entry.frames.iter().filter_map(|f| add(f, false)).collect();
-                    }
-                    atlas.calm_paintings = calm;
-                    if !def.seq_name_shadow.is_empty() && let Some(entry) = gaf.entry(&def.seq_name_shadow) {
-                        v.shadow = entry.frames.first().and_then(|f| renderer.sprites.atlas.add_gaf(f, palette, true));
+                if let Some(gaf) = gafs.get(&def.filename.to_ascii_lowercase()).and_then(Option::as_ref) {
+                    if let Some(sprites) = ready.remove(&def_id) {
+                        let atlas = &mut renderer.sprites.atlas;
+                        v.frames = sprites.frames.iter().filter_map(|f| atlas.add_ready(f)).collect();
+                        v.burn_frames = sprites.burn.iter().filter_map(|f| atlas.add_ready(f)).collect();
+                        v.shadow = sprites.shadow.as_ref().and_then(|f| atlas.add_ready(f));
                     }
                     if let Some(p) = gaf.entry(&def.seq_name).and_then(|e| e.frames.first()).and_then(|f| Painting::of(f, palette)) {
                         // (Painted lying, if no 3D stand-in takes its place up close.)

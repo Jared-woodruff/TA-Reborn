@@ -471,10 +471,23 @@ impl FoliageRenderer {
             view_formats: &[],
         });
         let mut layer_mean = [[0.5f32; 3]; LAYERS.len()];
-        for (layer, png) in pngs().iter().enumerate() {
-            let level0 = texels(png).with_context(|| LAYERS[layer])?;
-            layer_mean[layer] = mean_colour(&level0);
-            let mips = if layer < FIRST_OPAQUE { cutout_mips(&level0) } else { byte_mips(SIZE, SIZE, 4, &level0) };
+        // (Each layer decoded, its colour measured and its mips made on every core, then uploaded
+        // in order.)
+        let pngs = pngs();
+        let layers: Vec<Result<([f32; 3], Vec<(u32, u32, Vec<u8>)>)>> = {
+            use rayon::prelude::*;
+            pngs.par_iter()
+                .enumerate()
+                .map(|(layer, png)| {
+                    let level0 = texels(png).with_context(|| LAYERS[layer])?;
+                    let mips = if layer < FIRST_OPAQUE { cutout_mips(&level0) } else { byte_mips(SIZE, SIZE, 4, &level0) };
+                    Ok((mean_colour(&level0), mips))
+                })
+                .collect()
+        };
+        for (layer, made) in layers.into_iter().enumerate() {
+            let (mean, mips) = made?;
+            layer_mean[layer] = mean;
             for (level, (w, h, data)) in mips.into_iter().enumerate().take(levels as usize) {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },

@@ -163,10 +163,14 @@
   exactly as before. In the same stress battle the slowest ticks fell again, from 21 ms to 16 ms;
   with 10,000 units a side, from 51 ms to 45 ms; and as 5,000 units set off across the whole of
   Highland Rift, from 67 ms to 57 ms.
-- The game opens and battles load sooner: the work is done on every core, and done once. On the
-  reference computer the game opens on its menu's battle in 4.2 seconds instead of 6.8, and a
-  battle on Highland Rift is ready in 1.4 seconds instead of 3.3. Everything loaded comes out the
-  same as before, so lobbies, saved games and replays match as they did.
+- The game opens and battles load sooner: the work is done on every core, done once, and done while
+  the graphics start rather than after them. On the reference computer the game opens on its
+  menu's battle in 3.4 seconds instead of 6.8, and a battle on Highland Rift is ready in 1.25
+  seconds instead of 3.3. Everything loaded comes out the same as before, so lobbies, saved games
+  and replays match as they did.
+  - What needs no graphics card (the game's data, its units, the maps, the campaigns, the check of
+    its files and the units' paint) is read and made while the graphics start: what is left to do
+    after them takes 0.12 seconds instead of 0.83.
   - The check of the game's files that lobbies and records compare reads them on every core, a
     piece at a time, and TA's archives are unpacked with zlib-rs, about twice as fast: 0.2 seconds
     instead of 1.7.
@@ -176,6 +180,10 @@
     instead of 1.1.
   - Reborn's paint for the units is worked out a quarter faster.
   - The list of maps is read once instead of twice, on every core: 20 ms instead of 290 ms.
+  - The pictures of the trees, rocks and wrecks TA painted are made ready on every core:
+    Highland Rift's in 0.35 seconds instead of 0.49.
+  - The ground's materials and the 3D trees and rocks are unpacked on every core.
+  - The ground's heights are smoothed a row at a time: Highland Rift's in 26 ms instead of 115.
 - The first-person view's keys show as a short CONTROLS card at the left of the picture, one line for
   each thing to do beside its key or button, in place of the row of keys across its middle.
 - A Commander's laser fired from inside it flies no farther than the Commander can see (290 px),

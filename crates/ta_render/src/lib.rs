@@ -1536,7 +1536,14 @@ impl Renderer {
     /// With `used`, only those textures (lower case: [`model::drawn_textures`] of every model
     /// that may be drawn) are loaded.
     pub fn init_models_with_skins(&mut self, gafs: &[ta_formats::gaf::Gaf], palette: &ta_formats::image::Palette, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>, used: Option<&std::collections::HashSet<String>>) {
-        let textures = TextureLibrary::new_with_skins(&self.gpu.device, &self.gpu.queue, gafs, palette, skin, enemy_skin, used);
+        let paint = model::TexturePaint::make(gafs, palette, used, self.gpu.device.limits().max_texture_array_layers);
+        self.init_models_with_paint(paint, skin, enemy_skin);
+    }
+
+    /// [`Self::init_models_with_skins`] with the paint made already ([`model::TexturePaint::make`]:
+    /// on another thread while the graphics start, say).
+    pub fn init_models_with_paint(&mut self, paint: model::TexturePaint, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) {
+        let textures = TextureLibrary::from_paint(&self.gpu.device, &self.gpu.queue, paint, skin, enemy_skin);
         let mut building = Building::new();
         self.models = Some(building.step("the units' pipelines", || ModelRenderer::new(&self.gpu.device, &self.frame_layout, util::HDR_FORMAT, self.post.samples, textures)));
         building.done("the units' pipelines");

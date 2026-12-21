@@ -811,9 +811,11 @@ pub struct Scene {
     keep_hidden: bool,
 }
 
-/// Builds the model texture library from `textures/*.gaf`: the textures the models paint with
-/// (`painted_textures`), as a mod's GAFs often hold thousands its models never name.
-pub fn init_models(vfs: &ta_vfs::Vfs, renderer: &mut Renderer, palette: &ta_formats::image::Palette, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) {
+/// The models' paint from `textures/*.gaf`: the textures the models paint with
+/// (`painted_textures`), as a mod's GAFs often hold thousands its models never name; for a card
+/// whose texture arrays hold `max_layers` layers. Made without the card
+/// ([`Renderer::init_models_with_paint`] sends it).
+pub fn model_paint(vfs: &ta_vfs::Vfs, palette: &ta_formats::image::Palette, max_layers: u32) -> ta_render::model::TexturePaint {
     use rayon::prelude::*;
     // (In their order, on all cores: the first file holding a name gives it.)
     let gafs: Vec<ta_formats::gaf::Gaf> = vfs
@@ -822,7 +824,7 @@ pub fn init_models(vfs: &ta_vfs::Vfs, renderer: &mut Renderer, palette: &ta_form
         .filter_map(|p| vfs.read_opt(p).and_then(|d| ta_formats::gaf::Gaf::parse(&d).ok()))
         .collect();
     let used = painted_textures(vfs);
-    renderer.init_models_with_skins(&gafs, palette, skin, enemy_skin, Some(&used));
+    ta_render::model::TexturePaint::make(&gafs, palette, Some(&used), max_layers)
 }
 
 /// Every texture a model of the game's data paints with (lower case): what every model in
