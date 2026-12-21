@@ -329,6 +329,9 @@ impl TexturePaint {
         let limit = bank_layers.saturating_mul(TEXTURE_BANKS);
         let mut omitted = 0;
         let mut unused = 0;
+        // The entries that take layers, each with its first layer, in order.
+        let mut taken = Vec::new();
+        let mut frames_taken = 0;
         for gaf in gafs {
             for entry in &gaf.entries {
                 let key = entry.name.to_ascii_lowercase();
@@ -340,7 +343,7 @@ impl TexturePaint {
                     unused += 1;
                     continue;
                 }
-                if !texture_entry_fits(images.len(), entry.frames.len(), limit) {
+                if !texture_entry_fits(frames_taken, entry.frames.len(), limit) {
                     // Resolve the sentinel to the final fallback layer below. Registering the
                     // name now preserves precedence if another GAF contains the same entry.
                     names.insert(
@@ -362,56 +365,75 @@ impl TexturePaint {
                     );
                     continue;
                 }
-                let layer = images.len() as u32;
-                for frame in &entry.frames {
-                    let image = match mend_edges(&frame.image, palette) {
-                        Some(m) => {
-                            mended += 1;
-                            std::borrow::Cow::Owned(m)
-                        }
-                        None => std::borrow::Cow::Borrowed(&frame.image),
-                    };
-                    images.push(resample(&image, palette, &lut));
-                    native_frames.push(Some(image));
-                }
-                let mean = images[layer as usize]
-                    .iter()
-                    .fold([0.0f32; 3], |mut sum, rgb| {
-                        for c in 0..3 {
-                            sum[c] += rgb[c] / (TEXTURE_SIZE * TEXTURE_SIZE) as f32;
-                        }
-                        sum
-                    });
-                let (roughness, metallic) = material_finish(
-                    &entry.name,
-                    mean,
-                    entry.frames.len() == TEAM_FRAMES as usize,
-                );
-                finishes.extend(std::iter::repeat_n(
-                    (
-                        roughness,
-                        metallic,
-                        entry.frames.len() == TEAM_FRAMES as usize,
-                        emissive_texture(&entry.name),
-                        entry.frames.len() > 1,
-                        is_tread_texture(&entry.name),
-                        remaster::mottled(&entry.name),
-                    ),
-                    entry.frames.len(),
-                ));
-                levels.push((remaster::family(&entry.name), layer, entry.frames.len(), mean[0] * 0.2126 + mean[1] * 0.7152 + mean[2] * 0.0722));
-                names.insert(
-                    key,
-                    TextureRef {
-                        layer,
-                        frames: entry.frames.len() as u32,
-                        emissive: emissive_texture(&entry.name),
-                        roughness,
-                        metallic,
-                        mean: mean.map(linear_to_srgb),
-                    },
-                );
+                // (Its finish and mean once its frames are read, below.)
+                let layer = frames_taken as u32;
+                let frames = entry.frames.len() as u32;
+                names.insert(key.clone(), TextureRef { layer, frames, emissive: false, roughness: 0.0, metallic: 0.0, mean: [0; 3] });
+                taken.push((entry, key, layer));
+                frames_taken += entry.frames.len();
             }
+        }
+        // Their frames, each mended where its edge is stray pink (see `mend_edges`) and resampled,
+        // side by side.
+        let read: Vec<(std::borrow::Cow<ta_formats::image::IndexedImage>, Vec<[f32; 3]>)> = {
+            use rayon::prelude::*;
+            let frames: Vec<&ta_formats::image::IndexedImage> = taken.iter().flat_map(|(entry, ..)| entry.frames.iter().map(|frame| &frame.image)).collect();
+            frames
+                .into_par_iter()
+                .map(|image| match mend_edges(image, palette) {
+                    Some(mended) => {
+                        let resampled = resample(&mended, palette, &lut);
+                        (std::borrow::Cow::Owned(mended), resampled)
+                    }
+                    None => (std::borrow::Cow::Borrowed(image), resample(image, palette, &lut)),
+                })
+                .collect()
+        };
+        for (image, resampled) in read {
+            if matches!(image, std::borrow::Cow::Owned(_)) {
+                mended += 1;
+            }
+            images.push(resampled);
+            native_frames.push(Some(image));
+        }
+        for (entry, key, layer) in taken {
+            let mean = images[layer as usize]
+                .iter()
+                .fold([0.0f32; 3], |mut sum, rgb| {
+                    for c in 0..3 {
+                        sum[c] += rgb[c] / (TEXTURE_SIZE * TEXTURE_SIZE) as f32;
+                    }
+                    sum
+                });
+            let (roughness, metallic) = material_finish(
+                &entry.name,
+                mean,
+                entry.frames.len() == TEAM_FRAMES as usize,
+            );
+            finishes.extend(std::iter::repeat_n(
+                (
+                    roughness,
+                    metallic,
+                    entry.frames.len() == TEAM_FRAMES as usize,
+                    emissive_texture(&entry.name),
+                    entry.frames.len() > 1,
+                    is_tread_texture(&entry.name),
+                    remaster::mottled(&entry.name),
+                ),
+                entry.frames.len(),
+            ));
+            levels.push((remaster::family(&entry.name), layer, entry.frames.len(), mean[0] * 0.2126 + mean[1] * 0.7152 + mean[2] * 0.0722));
+            names.insert(
+                key,
+                TextureRef {
+                    layer,
+                    frames: entry.frames.len() as u32,
+                    emissive: emissive_texture(&entry.name),
+                    roughness,
+                    metallic,
+                    mean: mean.map(linear_to_srgb),
+                },
+            );
         }
         // Layer 0 must exist even with no data; add a white fallback texture last.
         let fallback = images.len() as u32;
@@ -445,22 +467,23 @@ impl TexturePaint {
                 }
             }
         }
-        // Every layer's lightness, for the kit (see `kit::PaintMap`).
-        let paint_maps: Vec<Option<kit::PaintMap>> = native_frames
-            .iter()
-            .map(|frame| {
-                let frame = frame.as_deref()?;
-                let light: Vec<f32> = frame
-                    .pixels
-                    .iter()
-                    .map(|&i| {
-                        let [r, g, b] = palette.rgb(i).map(|c| lut[c as usize]);
-                        (0.2126 * r + 0.7152 * g + 0.0722 * b).cbrt()
-                    })
-                    .collect();
-                kit::PaintMap::new(frame.width as usize, frame.height as usize, &light)
-            })
-            .collect();
+        // Every layer's lightness, for the kit (see `kit::PaintMap`), side by side: each of the
+        // palette's colours' worked out once.
+        let paint_maps: Vec<Option<kit::PaintMap>> = {
+            use rayon::prelude::*;
+            let light: [f32; 256] = std::array::from_fn(|i| {
+                let [r, g, b] = palette.rgb(i as u8).map(|c| lut[c as usize]);
+                (0.2126 * r + 0.7152 * g + 0.0722 * b).cbrt()
+            });
+            native_frames
+                .par_iter()
+                .map(|frame| {
+                    let frame = frame.as_deref()?;
+                    let light: Vec<f32> = frame.pixels.iter().map(|&i| light[usize::from(i)]).collect();
+                    kit::PaintMap::new(frame.width as usize, frame.height as usize, &light)
+                })
+                .collect()
+        };
         // Reborn's paint and finish for every layer, made in parallel.
         let empty = ta_formats::image::IndexedImage::default();
         let remastered: Vec<remaster::SurfaceMaps> = {
@@ -490,13 +513,16 @@ impl TexturePaint {
         let classic: Vec<Vec<Vec<u8>>> = {
             use rayon::prelude::*;
             images
-                .par_iter()
-                .map(|img| {
+                .into_par_iter()
+                .map(|mut level| {
                     let mut mips = Vec::with_capacity(TEXTURE_MIPS as usize);
-                    let mut level = img.clone();
                     let mut size = TEXTURE_SIZE;
                     for _ in 0..TEXTURE_MIPS {
-                        mips.push(level.iter().flat_map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]).collect());
+                        let mut mip = Vec::with_capacity(level.len() * 4);
+                        for c in &level {
+                            mip.extend_from_slice(&[linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]);
+                        }
+                        mips.push(mip);
                         if size > 1 {
                             let half = size / 2;
                             let mut next = vec![[0f32; 3]; (half * half) as usize];
