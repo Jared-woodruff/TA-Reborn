@@ -148,12 +148,12 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
-- Computer players no longer put up two radar towers side by side. A tower ordered but not yet
-  begun did not count, so a second constructor was sent to build one while the first was still
-  on its way to its own. And the second tower a computer player wants from ten minutes went up
-  in front of its base, beside the first. Towers ordered now count with those standing, and the
-  second goes up round the base, well apart from the first: a quarter of its radar's reach (500
-  for TA's towers). Reborn AI and TA42 AI alike.
+- Computer players no longer put up two radar towers side by side. Reborn AI did not count a
+  tower ordered but not yet begun, so it sent a second constructor to build one while the first
+  was still on its way to its own; it counts them now. And the second tower a computer player
+  wants from ten minutes went up in front of its base, beside the first: Reborn AI and TA42 AI
+  now put it round the base, well apart from the first, a quarter of its radar's reach (500 for
+  TA's towers).
 - The ally cards under the minimap no longer write UNDER ATTACK over a long name, such as a
   computer player's "Reborn AI (Hard)": the name is cut short to leave it room, as on the
   companion screen's cards.

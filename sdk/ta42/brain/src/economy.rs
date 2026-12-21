@@ -336,11 +336,12 @@ impl SkirmishAi {
 
     /// A radar tower: raiders seen coming can be met. One from three minutes, in front of the
     /// base; from ten a second, round it farther out and apart from the first (one beside another
-    /// sees no further). Those ordered and not yet started count with those standing: two went up
-    /// side by side, a second builder sent to one while the first was still on its way to its own.
+    /// sees no further). Those ordered and not yet started count with those standing, and, as TA42
+    /// always did, none is ordered while another building of no particular role (`Role::Other`:
+    /// another tower, sonar, a jammer) waits to be started.
     pub(crate) fn radar_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let ours: Vec<FxVec3> = s.radars.iter().chain(&plan.radars).copied().collect();
-        if s.minutes < 3 || ours.len() >= 1 + (s.minutes >= 10) as usize {
+        if s.minutes < 3 || ours.len() >= 1 + (s.minutes >= 10) as usize || plan.pending[Role::Other as usize] > 0 {
             return None;
         }
         let r = opts.iter().copied().filter(|&o| self.info[o].role == Role::Other && self.info[o].radar_tower).min_by_key(|&o| (self.info[o].cost, o))?;
