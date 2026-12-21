@@ -420,6 +420,56 @@ fn grid_steps(pw: usize) -> [(isize, u32, isize, isize); 8] {
     ]
 }
 
+/// The cells waiting at one distance in [`FlowField::build_within`]'s ring: the first `len` of
+/// `cells` (the rest is room for more).
+#[derive(Default)]
+struct Bucket {
+    cells: Vec<u32>,
+    len: usize,
+}
+
+impl Bucket {
+    /// Room for the four cells a step of one kind can add from one cell.
+    #[inline]
+    fn room(&mut self) {
+        if self.cells.len() < self.len + 4 {
+            self.cells.resize((self.len + 4).max(self.cells.len() * 2).max(64), 0);
+        }
+    }
+
+    /// `cell`, if `take`: written either way, counted only if so.
+    #[inline]
+    fn add(&mut self, cell: u32, take: bool) {
+        self.cells[self.len] = cell;
+        self.len += take as usize;
+    }
+}
+
+/// For each cell of a padded grid `pw` wide, the steps of [`grid_steps`] it may take, bit `k` for
+/// step `k`: to an open cell, and on a diagonal past two open ones. Closed cells and the border
+/// take none (a search never stands on them). Worked out in one pass over the grid, the same few
+/// operations for every cell, for the compiler to do many cells at once.
+fn step_ways(open: &[bool], pw: usize) -> Vec<u8> {
+    let n = open.len();
+    let mut ways = vec![0u8; n];
+    if n < 2 * pw + 2 {
+        return ways;
+    }
+    // The cells from the second row's first to the second last row's last: each has all eight
+    // neighbours within the grid (the border's own steps come out closed: its cells are).
+    let (start, end) = (pw + 1, n - pw - 1);
+    let at = |d: isize| &open[start.wrapping_add_signed(d)..end.wrapping_add_signed(d)];
+    let s = pw as isize;
+    let (here, e, west, so, no) = (at(0), at(1), at(-1), at(s), at(-s));
+    let (se, ne, sw, nw) = (at(1 + s), at(1 - s), at(-1 + s), at(-1 - s));
+    for (i, way) in ways[start..end].iter_mut().enumerate() {
+        let (e, w, s, n) = (e[i], west[i], so[i], no[i]);
+        let bits = e as u8 | (w as u8) << 1 | (s as u8) << 2 | (n as u8) << 3 | ((se[i] & e & s) as u8) << 4 | ((ne[i] & e & n) as u8) << 5 | ((sw[i] & w & s) as u8) << 6 | ((nw[i] & w & n) as u8) << 7;
+        *way = if here[i] { bits } else { 0 };
+    }
+    ways
+}
+
 impl FlowField {
     /// Dijkstra from `goal` with a bucket queue (step costs are 10 and 14, so 16 rotating
     /// buckets suffice). Diagonal steps need both orthogonal neighbours passable, like A*.
@@ -440,48 +490,56 @@ impl FlowField {
         let pw = (w + 2) as usize;
         let n = pw * (h + 2) as usize;
         let mut open = vec![false; n];
-        for (i, ok) in world.passable_window(spec, (x0, z0), (x1, z1)).into_iter().enumerate() {
-            open[(i / w as usize + 1) * pw + i % w as usize + 1] = ok;
+        // (Row by row into the padded grid.)
+        let window = world.passable_window(spec, (x0, z0), (x1, z1));
+        if w > 0 {
+            for (j, row) in window.chunks_exact(w as usize).enumerate() {
+                let at = (j + 1) * pw + 1;
+                open[at..at + w as usize].copy_from_slice(row);
+            }
         }
         let mut dist = vec![u32::MAX; n];
-        let mut buckets: Vec<Vec<u32>> = (0..16).map(|_| Vec::new()).collect();
+        let mut ring: [Bucket; 16] = Default::default();
         let inside = goal.0 >= x0 && goal.1 >= z0 && goal.0 < x1 && goal.1 < z1;
         let g = (goal.1 - z0 + 1).max(0) as usize * pw + (goal.0 - x0 + 1).max(0) as usize;
         if inside && open[g] {
             dist[g] = 0;
-            buckets[0].push(g as u32);
+            ring[0].room();
+            ring[0].add(g as u32, true);
         }
-        let steps = grid_steps(pw);
+        let steps = grid_steps(pw).map(|s| s.0);
+        let ways = step_ways(&open, pw);
         let mut cost = 0u32;
-        let mut pending = buckets[0].len();
+        let mut pending = ring[0].len;
         while pending > 0 {
             let slot = (cost % 16) as usize;
-            let cells = std::mem::take(&mut buckets[slot]);
-            pending -= cells.len();
-            for &c in &cells {
+            let (cells, len) = (std::mem::take(&mut ring[slot].cells), std::mem::take(&mut ring[slot].len));
+            pending -= len;
+            // A straight step's cells go to one bucket, a diagonal's to another (never this one).
+            let (straight, diagonal) = (cost + STRAIGHT, cost + DIAGONAL);
+            let Ok([along, across]) = ring.get_disjoint_mut([(straight % 16) as usize, (diagonal % 16) as usize]) else { unreachable!() };
+            for &c in &cells[..len] {
                 let c = c as usize;
                 if dist[c] != cost {
                     continue; // stale entry
                 }
-                for &(off, step, a, b) in &steps {
+                // Every step it may take (`step_ways`), in `grid_steps`' order, without a branch
+                // on what each finds: whether a neighbour is nearer this way is a coin toss.
+                let way = ways[c];
+                along.room();
+                across.room();
+                for (k, &off) in steps.iter().enumerate() {
                     let ni = c.wrapping_add_signed(off);
-                    if !open[ni] || step == DIAGONAL && !(open[c.wrapping_add_signed(a)] && open[c.wrapping_add_signed(b)]) {
-                        continue;
-                    }
-                    let nd = cost.saturating_add(step);
-                    if nd < dist[ni] {
-                        dist[ni] = nd;
-                        buckets[(nd % 16) as usize].push(ni as u32);
-                        pending += 1;
-                    }
+                    let (nd, bucket) = if k < 4 { (straight, &mut *along) } else { (diagonal, &mut *across) };
+                    let old = dist[ni];
+                    let take = way >> k & 1 != 0 && nd < old;
+                    dist[ni] = if take { nd } else { old };
+                    bucket.add(ni as u32, take);
+                    pending += take as usize;
                 }
             }
             // Hand the emptied bucket's allocation back.
-            let mut cells = cells;
-            cells.clear();
-            if buckets[slot].is_empty() {
-                buckets[slot] = cells;
-            }
+            ring[slot].cells = cells;
             cost += 1;
         }
         FlowField {

@@ -2641,8 +2641,9 @@ impl Sim {
             self.halt(id);
             return true;
         }
-        let targets = u.weapons.map(|ws| ws.target);
         let own = *u.weapon_slots(t);
+        // (Only the slots that hold a weapon: every unit on an attack-move asks this every tick.)
+        let targets: [Option<Target>; MAX_WEAPONS] = std::array::from_fn(|slot| own[slot].and_then(|_| u.weapons[slot].target));
         let owner = u.owner;
         let weapons = self.weapon_types.clone();
         let engaged = targets.into_iter().zip(own).enumerate().any(|(slot, (target, weapon))| {
