@@ -168,7 +168,8 @@ pub use transport::{Client, Host, HostEvent};
 /// (`ta_ai_host::stand_in_difficulty`), not always at normal.
 /// 159: simulation 147, a lava world's sea is crossed by nothing and built in by nothing.
 /// 160: simulation 148, torpedoes steer only for TA's run, and not at all with no unit to go for.
-pub const PROTOCOL: u32 = 160;
+/// 161: simulation 149, one of a side's own left part taken apart is whole again.
+pub const PROTOCOL: u32 = 161;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

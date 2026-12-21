@@ -158,6 +158,14 @@
   (or their target gone), they run straight on the way they were fired until their time is up;
   they circled round the spot. Fired at a submarine, they steer for it only as long as their run
   lasted in TA (their `weapontimer`, 3 s for a depth charge), then go on straight.
+- One of your own units you have begun reclaiming is no longer stuck as a frame when the reclaim
+  stops: left alone a second, it is whole again, free, and back at work, its frame lingering a
+  moment and then fading away. Giving it any order lets it go at once and calls its reclaimers
+  off. (A constructor reclaimed and then told to build stood frozen.)
+- A builder's nanolathe spray thins as your metal or energy runs short while it builds, and stops
+  when nothing is being paid for its work. Repairs, which cost nothing, keep their whole spray.
+- A building's frame laid on its site flares once as it appears, its wireframe lit up and fading
+  over a second, to show where it went.
 - Transports pick up enemy units, as in TA: with Load, or with a right-click on one when the
   selection has nothing that can fire on it. An enemy carried off stays its owner's and is set
   down still theirs.

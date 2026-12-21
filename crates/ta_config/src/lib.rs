@@ -376,7 +376,10 @@ pub const RECORD_VERSION: u32 = 50;
 /// 148: a torpedo steers for its target only for its `weapontimer` (TA's run), and runs on
 /// straight the rest of its way (`WeaponType::guided_ticks`); one with no unit to go for runs
 /// straight on from the first.
-pub const SIMULATION_VERSION: u32 = 148;
+/// 149: one of a side's own that it was taking apart, left alone a second, is whole again, and an
+/// order to it lets it go at once, its reclaimers' work given up (`Sim::whole_again`,
+/// `Sim::spare_from_reclaim`).
+pub const SIMULATION_VERSION: u32 = 149;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
