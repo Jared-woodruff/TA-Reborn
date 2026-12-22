@@ -200,7 +200,7 @@ impl Menu {
                         row = row.on_hover_text(tf("Room for {n} of the {players} players set up", &[("n", &m.start_positions), ("players", &players)]));
                     }
                     if reveal && i == self.selected_map {
-                        row.scroll_to_me(Some(Align::Center));
+                        scroll::centre_row(ui, &row);
                     }
                     if row.clicked() {
                         self.selected_map = i;

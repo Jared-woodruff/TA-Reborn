@@ -365,6 +365,22 @@ pub(crate) fn keep_ring(ui: &Ui, rect: Rect, drawn: Range<usize>) {
     kept_in(ui, |kept| kept.ring = Some((rect, drawn)));
 }
 
+/// Brings `row` of the list laid out in `ui` to the middle of its scroll area, the view's top edge
+/// between two rows. (In the very middle, that edge cut a row in half whenever the view held an even
+/// number of them, and the list eased back off it: at every step of the arrow keys it went on a row
+/// and came half of one back.) Rows are the controls as wide as this one, and as far left.
+pub fn centre_row(ui: &Ui, row: &egui::Response) {
+    let view = ui.clip_rect().height();
+    let wanted = row.rect.center().y - view / 2.0;
+    let like = |rect: Rect| (rect.left() - row.rect.left()).abs() < 0.5 && (rect.width() - row.rect.width()).abs() < 0.5 && rect.top() <= row.rect.top();
+    let top = ui.ctx().viewport(|v| {
+        let tops = v.this_pass.widgets.get_layer(ui.layer_id()).map(|w| w.rect).filter(|rect| like(*rect)).map(|rect| rect.top());
+        tops.min_by(|a, b| (a - wanted).abs().total_cmp(&(b - wanted).abs()))
+    });
+    let top = top.unwrap_or(wanted);
+    ui.scroll_to_rect(Rect::from_min_size(pos2(row.rect.left(), top), egui::vec2(row.rect.width(), view)), Some(egui::Align::Center));
+}
+
 /// Tells the scroll area whose contents `ui` lays out, if any, what to keep whole.
 fn kept_in(ui: &Ui, tell: impl FnOnce(&mut KeptIn)) {
     let layer = ui.layer_id();
@@ -1127,6 +1143,67 @@ mod tests {
             assert!(clip.expand(0.1).contains_rect(ring) && view.expand(0.1).contains_rect(ring), "row {k}: its ring {ring:?} is cut off at {clip:?} in {view:?}");
             let (row, clip) = rows[k].unwrap_or_else(|| panic!("row {k}: not drawn"));
             assert!(clip.expand(0.1).contains_rect(row), "row {k}: {row:?} is left out at {clip:?}");
+        }
+    }
+
+    /// The arrow keys going down a list move it down and never back, and up only up, whether the view
+    /// holds an odd or an even number of rows and whatever rows come between (a heading of another
+    /// height), and however quickly they are struck (`frames` apart); the row they are on is in sight
+    /// once the list is still.
+    #[test]
+    fn stepping_through_a_list_never_moves_it_back() {
+        for (rows_in_view, heading, frames) in [(8, 28.0, 45), (9, 28.0, 45), (8, 17.0, 45), (9, 17.0, 45), (8, 28.0, 4), (9, 28.0, 4)] {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            let mut time = 0.0;
+            let mut frame = |reveal: Option<usize>, chosen: usize| {
+                time += 1.0 / 60.0;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 600.0))), time: Some(time), ..Default::default() };
+                let (mut offset, mut seen) = (0.0, false);
+                ctx.run_ui(raw, |ui| {
+                    let height = rows_in_view as f32 * 29.0 - 1.0;
+                    let area = ScrollArea::vertical().id_salt("steps").max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+                    let out = show(ui, area, Behind::Well, |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        let mut at = Rect::NOTHING;
+                        for k in 0..40 {
+                            if k % 15 == 0 {
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), heading), Sense::hover());
+                                ui.painter().rect_filled(rect, 0.0, PANEL);
+                            }
+                            let (rect, row) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
+                            ui.painter().rect_filled(rect, 0.0, PANEL);
+                            if reveal == Some(k) {
+                                centre_row(ui, &row);
+                            }
+                            if k == chosen {
+                                at = rect;
+                            }
+                        }
+                        at
+                    });
+                    offset = out.state.offset.y;
+                    seen = out.inner_rect.expand(1.0).contains_rect(out.inner);
+                })
+                .drop_without_applying_deltas();
+                (offset, seen)
+            };
+            for _ in 0..30 {
+                frame(None, 0);
+            }
+            let mut last = frame(None, 0).0;
+            for (k, way) in (1..40).map(|k| (k, 1.0)).chain((0..39).rev().map(|k| (k, -1.0))) {
+                let mut seen = false;
+                // (Still before it turns round.)
+                let frames = if k == 39 { 45 } else { frames };
+                for f in 0..frames {
+                    let offset;
+                    (offset, seen) = frame((f == 0).then_some(k), k);
+                    assert!((offset - last) * way > -0.6, "{rows_in_view} rows, heading {heading}, row {k}: went back from {last} to {offset}");
+                    last = offset;
+                }
+                assert!(seen || frames < 45, "{rows_in_view} rows, heading {heading}: row {k} is out of sight at {last}");
+            }
         }
     }
 
