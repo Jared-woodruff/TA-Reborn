@@ -1547,6 +1547,8 @@ impl Hud {
             ctx.request_repaint();
         }
         let pointer = ctx.pointer_hover_pos().or_else(|| game.cursor_override.and_then(project));
+        // (Painted last, over the ranges, tags and lamps drawn below, which ran across it.)
+        let mut card: Option<HoverCard> = None;
         if let (Some(id), None, Some(mouse), true) = (game.hovered, game.command_mode, pointer, rest >= HOVER_CARD_AFTER) {
             if let Some(u) = game.sim.unit(id).filter(|u| game.seen(u) == ta_sim::Seen::Visible) {
                 use ta_ui::i18n::tf;
@@ -1608,7 +1610,7 @@ impl Hud {
                     }
                 }
                 let health = (u.health / u.max_health(t)).to_f32().clamp(0.0, 1.0);
-                hover_card(view, &painter, mouse, lines, Some((health, format!("{:.0} / {:.0}", u.health.to_f32().max(0.0), u.max_health(t).to_f32()))), figures);
+                card = Some(HoverCard::new(view, &painter, mouse, lines, Some((health, format!("{:.0} / {:.0}", u.health.to_f32().max(0.0), u.max_health(t).to_f32()))), figures));
             }
         } else if let (None, Some(mouse), Some(f)) = (game.hovered, ctx.pointer_hover_pos().or_else(|| game.cursor_override.and_then(project)), game.hovered_feature()) {
             // A wreck, rock or tree: what reclaiming it would give (what is left of it), and
@@ -1634,7 +1636,7 @@ impl Hud {
                 if let Some(t) = game.sim.wreck_type(f) {
                     lines.push((ta_ui::i18n::tf("Can be resurrected as {unit}", &[("unit", &crate::chat::unit_label(&game.sim, t))]), Color32::from_rgb(150, 220, 150), 11.0));
                 }
-                hover_card(view, &painter, mouse, lines, None, Vec::new());
+                card = Some(HoverCard::new(view, &painter, mouse, lines, None, Vec::new()));
             }
         }
         // Placing a building: the cells of the ground it will take, as TA showed them, under its
@@ -1667,7 +1669,9 @@ impl Hud {
                 .fold(f32::INFINITY, |top, c| top.min(c.y));
             Some(Pos2::new(p.x, p.y.min(top - 3.0)))
         };
-        // Placing an extractor: the deposits around, and what this site would yield.
+        // Placing an extractor: the deposits around, and what this site would yield. (Its words, as the
+        // card, over the ranges.)
+        let mut ghost: Option<(Pos2, Vec<(String, f32, Color32)>)> = None;
         if let Some((type_id, pos, clears)) = game.placement.as_ref().and_then(|pl| pl.pos.map(|p| (pl.type_id, p, pl.clears))) {
             let t = game.sim.types.get(type_id);
             // The words over it, a line each, the lowest first (`ghost_words`).
@@ -1732,17 +1736,7 @@ impl Hud {
                 let [r, g, b, _] = crate::palette::cleared_rgba();
                 words.push((clearing_words(worth), 13.0, Color32::from_rgb(r, g, b)));
             }
-            if let Some(p) = label_at(pos, t) {
-                ghost_words(&painter, p, words);
-            }
-        }
-        // Pending targeted order: label the cursor like TA's order cursors.
-        if let (Some(mode), Some(mouse)) = (game.command_mode, ctx.pointer_hover_pos()) {
-            let at = mouse + EVec2::new(14.0, 10.0);
-            let galley = painter.layout_no_wrap(ta_ui::i18n::upper(ta_ui::i18n::t(mode.label_for(game))), egui::FontId::proportional(13.0), Color32::BLACK);
-            let r = Rect::from_min_size(at, galley.size()).expand2(EVec2::new(5.0, 2.0));
-            painter.rect_filled(r, 2.0, pal().accent);
-            painter.galley(at, galley, Color32::BLACK);
+            ghost = label_at(pos, t).map(|p| (p, words));
         }
         // A circle on the ground, following the terrain, a point every few screen points of what
         // is in view however large it is (`ground_line`: a weapon reaching across the map seen
@@ -1777,7 +1771,9 @@ impl Hud {
         // selection's would make there. Each is captioned once a type (five radars, one RADAR 1500).
         let ranged = ranges::collect(game, alpha, (rest >= HOVER_CARD_AFTER).then_some(game.hovered).flatten());
         let still = ta_ui::motion::still(ctx);
-        let canvas = ranges::Canvas { painter: &painter, weapons: &game.sim.weapon_types, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(self.minimap_rect.filter(|_| !self.classic).map(|m| vec![m.expand(6.0)]).unwrap_or_default()) };
+        // (Their captions keep clear of the minimap's plate and of the card of what is pointed at.)
+        let taken: Vec<Rect> = self.minimap_rect.filter(|_| !self.classic).map(|m| m.expand(6.0)).into_iter().chain(card.as_ref().map(|c| c.rect.expand(4.0))).collect();
+        let canvas = ranges::Canvas { painter: &painter, weapons: &game.sim.weapon_types, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(taken), waiting: Default::default() };
         // (With the sight overlay on, what radar and sonar cover together is outlined.)
         if game.overlay == Some(crate::overlay::Overlay::Sight) && let Some(picture) = crate::minimap::fog::picture(game) {
             ranges::outline(&canvas, &picture.radar, ranges::Reach::Radar);
@@ -1815,8 +1811,13 @@ impl Hud {
         // A computer player's marks for its maker, with `TA_AI_DEBUG=1`, and how each is doing.
         ai_marks::draw(&painter, game, &lens, &ground_at);
         ai_marks::figures(&painter, game, free.intersect(view));
-        self.duty_tags(ctx, game, camera, &painter);
-        self.idle_alerts(ctx, vfs, game, camera, view, &painter);
+        let tags = self.duty_tags(ctx, game, camera, &painter);
+        let lamps = self.idle_alerts(ctx, vfs, game, camera, view, &painter);
+        let words = ghost.map(|(at, words)| ghost_words(&painter, at, words)).unwrap_or_default();
+        // The ranges' captions, over every ring and clear of what is lettered over the units and the
+        // building being placed.
+        canvas.placed.borrow_mut().extend(tags.into_iter().chain(lamps).chain(words));
+        ranges::captions(&canvas);
         if let Some((lo, hi)) = game.drag_rect {
             let r = Rect::from_min_max(Pos2::new(lo.x / ppp, lo.y / ppp), Pos2::new(hi.x / ppp, hi.y / ppp));
             painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(120, 255, 120, 20));
@@ -1832,14 +1833,26 @@ impl Hud {
                 }
             }
         }
+        // By the pointer, over everything on the battlefield: the card of what it is on, and the
+        // order waiting for its click, a label like TA's order cursors.
+        if let Some(card) = card {
+            card.paint(&painter);
+        }
+        if let (Some(mode), Some(mouse)) = (game.command_mode, ctx.pointer_hover_pos()) {
+            let at = mouse + EVec2::new(14.0, 10.0);
+            let galley = painter.layout_no_wrap(ta_ui::i18n::upper(ta_ui::i18n::t(mode.label_for(game))), egui::FontId::proportional(13.0), Color32::BLACK);
+            let r = Rect::from_min_size(at, galley.size()).expand2(EVec2::new(5.0, 2.0));
+            painter.rect_filled(r, 2.0, pal().accent);
+            painter.galley(at, galley, Color32::BLACK);
+        }
     }
 
     /// A small tag over each constructor on duty that is in view: a cog and the name of its duty, in
     /// the colour of information, a little over its health and build bars (where the idle lamp
     /// stands, which they never share: a unit on duty is not idle). One with nothing to do wears
     /// "IDLE" and a duller tag; those of one duty (and state) close together share one tag with their
-    /// number, and tags of different duties that meet are stacked.
-    fn duty_tags(&self, ctx: &egui::Context, game: &Game, camera: &Camera, painter: &egui::Painter) {
+    /// number, and tags of different duties that meet are stacked. Where they stand.
+    fn duty_tags(&self, ctx: &egui::Context, game: &Game, camera: &Camera, painter: &egui::Painter) -> Vec<Rect> {
         use crate::theme::{pal, strong};
         let (ppp, alpha, free) = (ctx.pixels_per_point(), game.alpha(), painter.clip_rect());
         struct Tag {
@@ -1892,17 +1905,19 @@ impl Hud {
             crate::hud_icons::paint(painter, Rect::from_center_size(Pos2::new(rect.left() + 9.0, rect.center().y), EVec2::splat(11.0)), crate::hud_icons::Glyph::Duty, color);
             painter.galley(Pos2::new(rect.left() + 15.0, rect.center().y - size.y / 2.0), galley, color);
         }
+        placed
     }
 
     /// Idle constructors and factories, a few seconds after they run out of work: a lamp over
     /// those in view, and for the others an arrow at the edge of the view pointing to where
     /// they stand (a click selects the unit and looks at it). They fade after a while; the top
-    /// bar keeps counting them.
-    fn idle_alerts(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, camera: &Camera, view: Rect, painter: &egui::Painter) {
+    /// bar keeps counting them. Where the lamps stand.
+    fn idle_alerts(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, camera: &Camera, view: Rect, painter: &egui::Painter) -> Vec<Rect> {
+        let mut lamps = Vec::new();
         let now = ctx.input(|i| i.time) as f32;
         let due = self.idle_alerts.update(game.idle_builders().into_iter().chain(game.idle_factories()), now);
         if due[0].is_none() {
-            return;
+            return lamps;
         }
         ctx.request_repaint();
         let ppp = ctx.pixels_per_point();
@@ -1935,8 +1950,10 @@ impl Hud {
                 let text = ta_ui::i18n::t("IDLE");
                 let galley = painter.layout_no_wrap(text.to_string(), crate::theme::strong(10.0), color);
                 let at = s + EVec2::new(7.0, -galley.size().y / 2.0);
-                painter.rect_filled(Rect::from_min_size(at - EVec2::new(3.0, 1.0), galley.size() + EVec2::new(6.0, 2.0)), 2.0, Color32::from_black_alpha((150.0 * fade) as u8));
+                let plate = Rect::from_min_size(at - EVec2::new(3.0, 1.0), galley.size() + EVec2::new(6.0, 2.0));
+                painter.rect_filled(plate, 2.0, Color32::from_black_alpha((150.0 * fade) as u8));
                 painter.galley(at, galley, color);
+                lamps.push(plate.union(Rect::from_center_size(s, EVec2::splat(7.0))));
                 continue;
             }
             if arrows >= 6 {
@@ -1989,6 +2006,7 @@ impl Hud {
                 self.look_at = Some(id);
             }
         }
+        lamps
     }
 
     /// The control groups in a row over the deck's left wing (raised over the build menu's tabs where
@@ -2591,9 +2609,10 @@ fn placing_colour(cell: SiteCell) -> Color32 {
 /// The words over a building being placed: a line each (its words, its size, its colour), the
 /// lowest first, middled over `at`, the foot of the lowest; shadowed, to read on any ground. Kept
 /// whole within the battle's picture (the painter's clip): at its sides a line moves in, at its top
-/// they all come down.
-fn ghost_words(painter: &egui::Painter, at: Pos2, words: Vec<(String, f32, Color32)>) {
+/// they all come down. Where they stand.
+fn ghost_words(painter: &egui::Painter, at: Pos2, words: Vec<(String, f32, Color32)>) -> Vec<Rect> {
     let room = painter.clip_rect().shrink(4.0);
+    let mut lines = Vec::new();
     let step = |size: f32| size + 4.0;
     let tall: f32 = words.iter().map(|w| step(w.1)).sum();
     let mut foot = at.y.max(room.top() + tall);
@@ -2603,9 +2622,11 @@ fn ghost_words(painter: &egui::Painter, at: Pos2, words: Vec<(String, f32, Color
         let x = at.x.min(room.right() - half).max(room.left() + half);
         let line = egui::Align2::CENTER_BOTTOM.anchor_size(Pos2::new(x, foot), galley.size()).min;
         painter.galley_with_override_text_color(line + EVec2::new(1.0, 1.0), galley.clone(), Color32::from_black_alpha(200));
+        lines.push(Rect::from_min_size(line, galley.size()));
         painter.galley(line, galley, colour);
         foot -= step(size);
     }
+    lines
 }
 
 /// What a building's builder reclaims from its site before it builds there, in words, with what
@@ -3257,57 +3278,80 @@ fn figure_job(r: &Figure) -> egui::text::LayoutJob {
     job
 }
 
-/// A small card of text lines (text, colour, size) by the cursor, kept within `bounds`: with a
-/// health gauge under the name, and under that the unit's figures (what it makes and uses).
-fn hover_card(bounds: Rect, painter: &egui::Painter, mouse: Pos2, lines: Vec<(String, Color32, f32)>, health: Option<(f32, String)>, figures: Vec<Figure>) {
-    let galleys: Vec<_> = lines.into_iter().map(|(text, color, size)| painter.layout_no_wrap(text, egui::FontId::proportional(size), color)).collect();
-    let figure_galleys: Vec<_> = figures.iter().map(|r| painter.layout_job(figure_job(r))).collect();
-    // A health gauge under the name, its numbers on it.
+/// A small card of text lines by the cursor, laid out: with a health gauge under the name, and under
+/// that the unit's figures (what it makes and uses). Painted once what it stands over is drawn.
+struct HoverCard {
+    /// Its plate.
+    rect: Rect,
+    /// Its lettering: where it starts and how wide it is.
+    at: Pos2,
+    width: f32,
+    lines: Vec<std::sync::Arc<egui::Galley>>,
+    /// The health's share, and its numbers.
+    health: Option<(f32, std::sync::Arc<egui::Galley>)>,
+    figures: Vec<std::sync::Arc<egui::Galley>>,
+}
+
+impl HoverCard {
+    /// How tall the health gauge is, its numbers on it.
     const GAUGE: f32 = 13.0;
-    let gauge_text = health.as_ref().map(|(_, s)| painter.layout_no_wrap(s.clone(), crate::theme::strong(10.5), pal().text_bright));
-    let w = galleys
-        .iter()
-        .chain(&figure_galleys)
-        .map(|g| g.size().x)
-        .fold(gauge_text.as_ref().map_or(0.0, |g| g.size().x + 40.0), f32::max)
-        .max(if health.is_some() { 150.0 } else { 0.0 });
-    let rows: f32 = figure_galleys.iter().map(|g| g.size().y + 2.0).sum::<f32>();
-    let h: f32 = galleys.iter().map(|g| g.size().y + 1.0).sum::<f32>() + if health.is_some() { GAUGE + 5.0 } else { 0.0 } + if rows > 0.0 { rows + 4.0 } else { 0.0 };
-    let mut at = mouse + EVec2::new(18.0, 18.0);
-    at.x = at.x.min(bounds.right() - w - 12.0);
-    at.y = at.y.min(bounds.bottom() - h - 12.0);
-    let card = Rect::from_min_size(at, EVec2::new(w, h)).expand2(EVec2::new(9.0, 7.0));
-    painter.add(egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(card, 2.0));
-    painter.rect_filled(card.expand(1.0), 3.0, ta_ui::metal::STEEL_EDGE);
-    painter.add(ta_ui::metal::plate(painter.ctx(), card, pal().panel));
-    painter.hline(card.x_range().shrink(1.0), card.min.y + 1.0, Stroke::new(2.0, pal().accent_dim));
-    let mut y = at.y;
-    for (i, g) in galleys.into_iter().enumerate() {
-        let gh = g.size().y;
-        painter.galley(Pos2::new(at.x, y), g, Color32::WHITE);
-        y += gh + 1.0;
-        if i == 0
-            && let Some((fraction, _)) = &health
-        {
-            y += 2.0;
-            let bar = Rect::from_min_size(Pos2::new(at.x, y), EVec2::new(w, GAUGE));
-            painter.add(hud_skin::gauge(bar, *fraction, hud_skin::health_color(*fraction), 1));
-            if let Some(text) = gauge_text.clone() {
-                ta_ui::metal::slab_text(painter, bar.center(), text, true, pal().text_bright, false);
+
+    /// The card of `lines` (text, colour, size) by the pointer at `mouse`, kept within `bounds`.
+    fn new(bounds: Rect, painter: &egui::Painter, mouse: Pos2, lines: Vec<(String, Color32, f32)>, health: Option<(f32, String)>, figures: Vec<Figure>) -> HoverCard {
+        let lines: Vec<_> = lines.into_iter().map(|(text, color, size)| painter.layout_no_wrap(text, egui::FontId::proportional(size), color)).collect();
+        let figures: Vec<_> = figures.iter().map(|r| painter.layout_job(figure_job(r))).collect();
+        let health = health.map(|(share, text)| (share, painter.layout_no_wrap(text, crate::theme::strong(10.5), pal().text_bright)));
+        let width = lines
+            .iter()
+            .chain(&figures)
+            .map(|g| g.size().x)
+            .fold(health.as_ref().map_or(0.0, |(_, g)| g.size().x + 40.0), f32::max)
+            .max(if health.is_some() { 150.0 } else { 0.0 });
+        let rows: f32 = figures.iter().map(|g| g.size().y + 2.0).sum::<f32>();
+        let height: f32 = lines.iter().map(|g| g.size().y + 1.0).sum::<f32>() + if health.is_some() { Self::GAUGE + 5.0 } else { 0.0 } + if rows > 0.0 { rows + 4.0 } else { 0.0 };
+        let mut at = mouse + EVec2::new(18.0, 18.0);
+        at.x = at.x.min(bounds.right() - width - 12.0);
+        at.y = at.y.min(bounds.bottom() - height - 12.0);
+        HoverCard { rect: Rect::from_min_size(at, EVec2::new(width, height)).expand2(EVec2::new(9.0, 7.0)), at, width, lines, health, figures }
+    }
+
+    fn paint(self, painter: &egui::Painter) {
+        let HoverCard { rect, at, width, lines, health, figures } = self;
+        painter.add(egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(rect, 2.0));
+        painter.rect_filled(rect.expand(1.0), 3.0, ta_ui::metal::STEEL_EDGE);
+        painter.add(ta_ui::metal::plate(painter.ctx(), rect, pal().panel));
+        painter.hline(rect.x_range().shrink(1.0), rect.min.y + 1.0, Stroke::new(2.0, pal().accent_dim));
+        let mut y = at.y;
+        for (i, g) in lines.into_iter().enumerate() {
+            let gh = g.size().y;
+            painter.galley(Pos2::new(at.x, y), g, Color32::WHITE);
+            y += gh + 1.0;
+            if i == 0
+                && let Some((share, text)) = &health
+            {
+                y += 2.0;
+                let bar = Rect::from_min_size(Pos2::new(at.x, y), EVec2::new(width, Self::GAUGE));
+                painter.add(hud_skin::gauge(bar, *share, hud_skin::health_color(*share), 1));
+                ta_ui::metal::slab_text(painter, bar.center(), text.clone(), true, pal().text_bright, false);
+                y += Self::GAUGE + 3.0;
             }
-            y += GAUGE + 3.0;
-        }
-        // The figures right under the name and the gauge: what hovering a building is for.
-        if i == 0 && !figure_galleys.is_empty() {
-            y += 2.0;
-            for g in &figure_galleys {
-                let gh = g.size().y;
-                painter.galley(Pos2::new(at.x, y), g.clone(), Color32::WHITE);
-                y += gh + 2.0;
+            // The figures right under the name and the gauge: what hovering a building is for.
+            if i == 0 && !figures.is_empty() {
+                y += 2.0;
+                for g in &figures {
+                    let gh = g.size().y;
+                    painter.galley(Pos2::new(at.x, y), g.clone(), Color32::WHITE);
+                    y += gh + 2.0;
+                }
+                y += 2.0;
             }
-            y += 2.0;
         }
     }
+}
+
+/// A [`HoverCard`] painted at once.
+fn hover_card(bounds: Rect, painter: &egui::Painter, mouse: Pos2, lines: Vec<(String, Color32, f32)>, health: Option<(f32, String)>, figures: Vec<Figure>) {
+    HoverCard::new(bounds, painter, mouse, lines, health, figures).paint(painter);
 }
 
 /// Tests of what the interface says in the player's language.
@@ -3523,12 +3567,15 @@ mod tests {
         let room = Rect::from_min_max(Pos2::new(200.0, 40.0), Pos2::new(1000.0, 700.0));
         let lines = |at: Pos2, words: &[&str]| -> Vec<Rect> {
             let words: Vec<(String, f32, Color32)> = words.iter().map(|w| (w.to_string(), 13.0, Color32::WHITE)).collect();
-            let out = ctx.run_ui(Default::default(), |ui| ghost_words(&ui.painter().with_clip_rect(room), at, words.clone()));
+            let mut stand = Vec::new();
+            let out = ctx.run_ui(Default::default(), |ui| stand = ghost_words(&ui.painter().with_clip_rect(room), at, words.clone()));
             let drawn: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(Rect::from_min_size(t.pos, t.galley.size())) } else { None }).collect();
             out.drop_without_applying_deltas();
             // (Each twice: its shadow, then itself.)
             assert_eq!(drawn.len(), words.len() * 2);
-            drawn.into_iter().skip(1).step_by(2).collect()
+            let drawn: Vec<Rect> = drawn.into_iter().skip(1).step_by(2).collect();
+            assert_eq!(drawn, stand, "where it says they stand");
+            drawn
         };
         let words = ["+20 energy", "Reclaims what is in the way first: 300 energy"];
         let free = lines(Pos2::new(600.0, 400.0), &words);

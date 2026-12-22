@@ -1199,7 +1199,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the 4×4 art pixels (a quarter blended with a B-spline, overshoot clamped), so the dithered
   squares become smooth colour with every painted pixel's hue kept; fine grain in proportion
   to the painted speckle fades in octave by octave as it grows past a few screen pixels, and
-  the smoothed luminance's slope (plus the grain's) relights the ground as relief. Models
+  the smoothed luminance's slope (plus the grain's) relights the ground as relief. Seen grazing,
+  as from a unit's own eyes, the art is squeezed along the view, and its dither would lie across
+  the ground as streaks of colour: there the colours are the art's averaged over a few pixels
+  (`calmed_paint`), over two past the HD surfaces' reach. Rain and moonlight (`weathered`) change
+  the paint, these surfaces and the materials below alike, so that a place keeps one colour as the
+  camera nears. Models
   mirror the sky and ground on bright metal (Fresnel), and light textures (lamps, beacons,
   glows) shine in HDR for bloom while their unit works (`Sim::working`: switched on, powered,
   not stunned; the scene eases its lights on and out over a third of a second, the flags' bits
@@ -2872,7 +2877,8 @@ only sense, the building being placed and a unit the pointer rests on: a clean r
 band inside it and only a breath of it over the ground within; a beam sweeping round a radar's, pings from a
 sonar's, a jammer's rim dashed, the unit's own sight thin and
 dashed beside them, a weapon's reach in red, each captioned (WEAPON 300) once a type, out of the view's reach
-beside the unit; the colours are the sight
+beside the unit (the captions wait for the last ring, `ranges::captions`, and stand clear of what is
+lettered over the units; the card of what is pointed at, `HoverCard`, is painted over them all); the colours are the sight
 overlay's, which outlines what radar and sonar cover together,
 and the minimap shows the same discs, a radar's whole coverage at a glance; a unit switched
 off dims them and says OFF; `--demo radar`, `TA_RADAR_UNIT`, `TA_RADAR_OFF`; the player's RANGES,

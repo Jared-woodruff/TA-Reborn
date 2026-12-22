@@ -343,9 +343,25 @@ pub(super) struct Canvas<'a> {
     pub clock: f32,
     pub still: bool,
     /// Where captions have been put this frame (and what they keep clear of: the minimap's
-    /// plate).
+    /// plate, the card of what is pointed at, what is lettered over units and a building being
+    /// placed).
     pub placed: std::cell::RefCell<Vec<Rect>>,
+    /// The captions of the ranges drawn so far, lettered once every ring is drawn ([`captions`]).
+    pub waiting: std::cell::RefCell<Vec<Caption>>,
 }
+
+/// A range's caption, to stand on its rim at `at`.
+pub(super) struct Caption {
+    at: Pos2,
+    text: String,
+    colour: Color32,
+    dim: f32,
+    /// The pointer a blast is round, which its caption keeps clear of.
+    pointer: Option<Rect>,
+}
+
+/// The room a pointer takes on the screen (points a side, round the place it points at).
+const POINTER: f32 = 60.0;
 
 /// Whether the unit whose range it is covers anything: one that is switched off does not, and
 /// says so.
@@ -367,8 +383,8 @@ pub(crate) fn tint(c: Color32, a: f32) -> Color32 {
 }
 
 /// Draws `range` round `centre`: the ground it covers, shaded along its rim, the rim, what moves in
-/// it, and its caption at the rim's upper right (`captioned`: not another unit's of the same kind
-/// alike). Whatever its reach, only what is in view is made into points ([`super::ground_line`]):
+/// it; and has its caption wait to stand at the rim's upper right (`captioned`: not another unit's of
+/// the same kind alike; see [`captions`]). Whatever its reach, only what is in view is made into points ([`super::ground_line`]):
 /// a few thousand at most. Its centre may be behind the eye (a building below a low camera): its
 /// rim is still drawn where it crosses the view, a radar's beam, drawn from the centre, left out.
 pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, captioned: bool) {
@@ -486,7 +502,16 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
     if off {
         text = format!("{text} · {}", t(n("OFF")));
     }
-    caption(c, anchor, &text, colour, dim);
+    let pointer = middle.filter(|_| matches!(range.reach, Reach::Blast(_))).map(|m| Rect::from_center_size(m, EVec2::splat(POINTER)));
+    c.waiting.borrow_mut().push(Caption { at: anchor, text, colour, dim, pointer });
+}
+
+/// Letters the captions of the ranges drawn, over every ring: each lettered with its own ring, the
+/// next unit's ran through its words.
+pub(super) fn captions(c: &Canvas) {
+    for waiting in c.waiting.take() {
+        caption(c, waiting);
+    }
 }
 
 /// The edges of what radar and sonar cover together (the sight overlay's), as clean lines on the
@@ -512,9 +537,28 @@ fn plate_place(min: Pos2, size: EVec2, room: Rect, placed: &[Rect]) -> Option<Re
         .find(|plate| !placed.iter().any(|other| other.intersects(*plate)))
 }
 
+/// Where a caption's plate of `size` stands by the `pointer`: over it, just over what stands there
+/// already (three plates high at most), else beside it or under it; in `room`, clear of those
+/// `placed`.
+fn plate_by(pointer: Rect, size: EVec2, room: Rect, placed: &[Rect]) -> Option<Rect> {
+    const GAP: f32 = 2.0;
+    let clear = |plate: &Rect| room.contains_rect(*plate) && !placed.iter().any(|other| other.intersects(*plate));
+    let middle = pointer.center() - size / 2.0;
+    let at = |x: f32, y: f32| Rect::from_min_size(Pos2::new(x, y), size);
+    let mut over = at(middle.x, pointer.top() - GAP - size.y);
+    // (Each it comes over is under it from then on: no more steps than there are plates.)
+    for _ in placed {
+        let Some(top) = placed.iter().filter(|other| other.intersects(over)).map(|other| other.top()).min_by(f32::total_cmp) else { break };
+        over = at(middle.x, top - GAP - size.y);
+    }
+    let near = over.top() >= pointer.top() - 3.0 * (size.y + GAP);
+    let beside = [at(pointer.left() - GAP - size.x, middle.y), at(pointer.right() + GAP, middle.y), at(middle.x, pointer.bottom() + GAP)];
+    near.then_some(over).into_iter().chain(beside).find(clear)
+}
+
 /// A small plate of lettering in `colour` standing on `at`, kept in the free view.
-fn caption(c: &Canvas, at: Pos2, text: &str, colour: Color32, dim: f32) {
-    let galley = c.painter.layout_no_wrap(text.to_string(), crate::theme::strong(10.5), tint(colour, dim.max(0.7)));
+fn caption(c: &Canvas, Caption { at, text, colour, dim, pointer }: Caption) {
+    let galley = c.painter.layout_no_wrap(text, crate::theme::strong(10.5), tint(colour, dim.max(0.7)));
     let size = galley.size() + EVec2::new(10.0, 4.0);
     let mut min = at + EVec2::new(-size.x / 2.0, -size.y - 3.0);
     let room = c.free.shrink(4.0);
@@ -524,7 +568,13 @@ fn caption(c: &Canvas, at: Pos2, text: &str, colour: Color32, dim: f32) {
     // leave the view, and with `+showranges` many units' crowd together. None where every place
     // near it is taken: its ring is still drawn.)
     let mut placed = c.placed.borrow_mut();
-    let Some(plate) = plate_place(min, size, room, &placed) else { return };
+    // (A blast's no larger than the pointer: by it, which hid its name.)
+    let by = pointer.filter(|pointer| pointer.contains(at)).and_then(|pointer| plate_by(pointer, size, room, &placed));
+    let others = placed.len();
+    placed.extend(pointer);
+    let plate = by.or_else(|| plate_place(min, size, room, &placed));
+    placed.truncate(others);
+    let Some(plate) = plate else { return };
     placed.push(plate);
     c.painter.rect_filled(plate, 3.0, Color32::from_black_alpha(175));
     c.painter.rect_stroke(plate, 3.0, Stroke::new(1.0, tint(colour, 0.55 * dim)), egui::StrokeKind::Inside);
@@ -762,12 +812,90 @@ mod tests {
         crate::theme::install_compact(&ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1920.0, 1080.0));
         let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-            let canvas = Canvas { painter: ui.painter(), weapons: &weapons, lens, ground: &flat, free: screen, clock: 0.0, still: true, placed: Default::default() };
+            let canvas = Canvas { painter: ui.painter(), weapons: &weapons, lens, ground: &flat, free: screen, clock: 0.0, still: true, placed: Default::default(), waiting: Default::default() };
             draw(&canvas, centre, Range { reach: laser, radius }, Power::On, true);
+            captions(&canvas);
         });
         output.textures_delta.clear();
         let lines = output.shapes.iter().filter(|s| matches!(&s.shape, Shape::Path(path) if path.points.len() > 1)).count();
         assert!(lines > 0, "the rim in view is drawn: {} shapes", output.shapes.len());
+    }
+
+    /// Every caption is lettered over every ring, clear of what stands over the units: two units'
+    /// rings crossing, the second's ran through the first's words.
+    #[test]
+    fn captions_stand_over_every_ring() {
+        use super::super::ground_line::Lens;
+        let (_, _, weapons) = armoury(&[("TOWER", "Weapon1=LASER;")], WEAPONS);
+        let laser = Reach::Weapon(weapons.by_name("LASER").unwrap().id);
+        let mut camera = ta_render::Camera::new(glam::Vec2::new(1920.0, 1080.0));
+        camera.focus = Vec3::new(4000.0, 0.0, 4000.0);
+        let lens = Lens::new(&camera, 1.0);
+        let flat = |_: f32, _: f32| 0.0;
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1920.0, 1080.0));
+        let card = std::cell::Cell::new(Rect::NOTHING);
+        let run = |clear: Option<Rect>| {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let canvas = Canvas { painter: ui.painter(), weapons: &weapons, lens, ground: &flat, free: screen, clock: 0.0, still: true, placed: std::cell::RefCell::new(clear.into_iter().collect()), waiting: Default::default() };
+                for (k, reach) in [laser, Reach::Sight, Reach::Build].into_iter().enumerate() {
+                    draw(&canvas, camera.focus + Vec3::X * 60.0 * k as f32, Range { reach, radius: 300.0 }, Power::On, true);
+                }
+                captions(&canvas);
+                card.set(*canvas.placed.borrow().last().unwrap());
+            });
+            output.textures_delta.clear();
+            let rings = output.shapes.iter().rposition(|s| matches!(&s.shape, Shape::Path(_) | Shape::LineSegment { .. })).unwrap();
+            let words: Vec<usize> = output.shapes.iter().enumerate().filter(|(_, s)| matches!(s.shape, Shape::Text(_))).map(|(i, _)| i).collect();
+            assert_eq!(words.len(), 3, "each captioned");
+            assert!(words.iter().all(|&i| i > rings), "words at {words:?}, the last ring at {rings}");
+            card.get()
+        };
+        // (And clear of what the canvas is told of: a lamp where the last caption stood.)
+        let stood = run(None);
+        assert!(!run(Some(stood)).intersects(stood));
+    }
+
+    /// The names of the blasts round the pointer stand clear of it: a ring smaller than the pointer
+    /// had its name under it. Other ranges' captions do not mind the pointer (they would hop out of
+    /// its way as it passes).
+    #[test]
+    fn a_blasts_name_stands_clear_of_the_pointer() {
+        use super::super::ground_line::Lens;
+        let (_, _, weapons) = armoury(&[("ART", "Weapon1=SHELL;")], WEAPONS);
+        let shell = Reach::Blast(weapons.by_name("SHELL").unwrap().id);
+        let mut camera = ta_render::Camera::new(glam::Vec2::new(1920.0, 1080.0));
+        camera.focus = Vec3::new(4000.0, 0.0, 4000.0);
+        let lens = Lens::new(&camera, 1.0);
+        let flat = |_: f32, _: f32| 0.0;
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1920.0, 1080.0));
+        let plates = |ranges: &[Range], there: Option<Rect>| {
+            let mut plates = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let canvas = Canvas { painter: ui.painter(), weapons: &weapons, lens, ground: &flat, free: screen, clock: 0.0, still: true, placed: std::cell::RefCell::new(there.into_iter().collect()), waiting: Default::default() };
+                for &range in ranges {
+                    draw(&canvas, camera.focus, range, Power::On, true);
+                }
+                captions(&canvas);
+                plates = canvas.placed.take();
+            });
+            output.textures_delta.clear();
+            plates
+        };
+        let at = lens.project(camera.focus + Vec3::Y * 2.0).unwrap();
+        let pointer = Rect::from_center_size(at, EVec2::splat(POINTER));
+        // (Two, one over the other; and one over another caption that stands there already.)
+        let small = Range { reach: shell, radius: 12.0 };
+        let two = plates(&[small, Range { radius: 10.0, ..small }], None);
+        for pair in [&two, &plates(&[small], Some(two[0]))] {
+            let [first, second] = pair[..] else { panic!("each captioned: {pair:?}") };
+            assert!(first.bottom() <= pointer.top() && second.bottom() <= first.top(), "{pair:?} over {pointer:?}");
+            assert!(second.bottom() > pointer.top() - 1.5 * first.height(), "near it: {pair:?} over {pointer:?}");
+        }
+        assert!(plates(&[Range { reach: Reach::Build, ..small }], None)[0].intersects(pointer), "a constructor's is where its ring is");
     }
 
     /// TA's +showranges shows every range a unit has: each weapon's reach (one ring a distance;
