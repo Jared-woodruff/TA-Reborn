@@ -452,12 +452,12 @@ pub const LESSONS: [Lesson; 5] = [
                 .aim(Aim::Order("patrol"))
                 .hint(n("With the Construction Kbot selected, press {patrol}, then click on the ground: it walks back and forth between there and where it stood.")),
             Step::new(
-                n("Units keep standing orders. Select your Peewees and set their fire order to Hold fire with the button beside the orders: they will not shoot until you say."),
+                n("Units keep standing orders. Select your Peewees and set their fire order to Hold fire in the row under the orders: they will not shoot until you say."),
                 Check::HoldFire,
             )
             .aim(Aim::FireState)
             .classic(Classic::Text(n("Units keep standing orders. Select your Peewees and set their FIRE ORDERS to Hold fire: they will not shoot until you say.")))
-            .hint(n("Select the Peewees, then click the fire order button until it shows HOLD FIRE: each click is the next order.")),
+            .hint(n("Select only the Peewees, then press {fire_orders}, or click their fire order, until it says HOLD FIRE.")),
             Step::new(n("You are ready for a skirmish: start against an Easy computer player, then Normal. {help} lists every key. Good hunting, Commander!"), Check::Continue),
         ],
     },
