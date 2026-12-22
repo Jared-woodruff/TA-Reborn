@@ -404,35 +404,45 @@ pub struct Gpu {
     /// A suboptimal frame remains valid until presentation. Reconfigure only before
     /// acquiring the next frame, after that texture has been presented or dropped.
     needs_reconfigure: bool,
-    /// Whether the window's surface has been configured, shared with the presenters
+    /// What the window's surface was last configured as, shared with the presenters
     /// [`Gpu::loading_clone`] makes (see [`Gpu::open`]).
     surface_ready: Arc<SurfaceReady>,
 }
 
-/// Whether a window's surface has been configured, for a thread to wait for (see [`Gpu::open`]).
+/// What a window's surface was last configured as, by whichever of its presenters did it; none
+/// before the first, which a thread can wait for (see [`Gpu::open`]).
 #[derive(Default)]
 struct SurfaceReady {
-    configured: Mutex<bool>,
+    configured: Mutex<Option<wgpu::SurfaceConfiguration>>,
     changed: std::sync::Condvar,
+    /// How many times it was configured.
+    #[cfg(test)]
+    times: std::sync::atomic::AtomicU32,
 }
 
 impl SurfaceReady {
-    fn lock(&self) -> MutexGuard<'_, bool> {
+    fn lock(&self) -> MutexGuard<'_, Option<wgpu::SurfaceConfiguration>> {
         self.configured.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn set(&self) {
-        *self.lock() = true;
+    fn set(&self, config: &wgpu::SurfaceConfiguration) {
+        *self.lock() = Some(config.clone());
+        #[cfg(test)]
+        self.times.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.changed.notify_all();
     }
 
     fn is_set(&self) -> bool {
-        *self.lock()
+        self.lock().is_some()
+    }
+
+    fn is(&self, config: &wgpu::SurfaceConfiguration) -> bool {
+        self.lock().as_ref() == Some(config)
     }
 
     fn wait(&self) {
         let mut configured = self.lock();
-        while !*configured {
+        while configured.is_none() {
             configured = self.changed.wait(configured).unwrap_or_else(|p| p.into_inner());
         }
     }
@@ -580,8 +590,22 @@ impl Gpu {
 
     /// Configures the window's surface with this presenter's configuration.
     fn configure(&self) {
+        log::debug!("the window's surface: {} x {}, {:?}", self.config.width, self.config.height, self.config.present_mode);
         self.surface().configure(&self.device, &self.config);
-        self.surface_ready.set();
+        self.surface_ready.set(&self.config);
+    }
+
+    /// Configures the window's surface where it is not what this presenter's configuration makes
+    /// it (or is due to be: `needs_reconfigure`). A window tells its size again when it is shown,
+    /// and the renderer is given it at the end of every load, mostly the size it has: configured
+    /// for that each time, the driver replaced the window's pictures four times in the game's
+    /// start, while the loader had it compile shaders on other threads. Now and then, on a busy
+    /// computer, NVIDIA's never came back from that (the window's thread waiting in the system for
+    /// the old pictures to go, the shaders' threads for the window's), or lost the device.
+    fn fit_surface(&mut self) {
+        if std::mem::take(&mut self.needs_reconfigure) || !self.surface_ready.is(&self.config) {
+            self.configure();
+        }
     }
 
     /// A lightweight presenter for the same window while the renderer is constructed
@@ -620,14 +644,12 @@ impl Gpu {
         }
         self.config.width = width;
         self.config.height = height;
-        self.configure();
-        self.needs_reconfigure = false;
+        self.fit_surface();
     }
 
     pub fn set_vsync(&mut self, vsync: bool) {
         self.config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        self.configure();
-        self.needs_reconfigure = false;
+        self.fit_surface();
     }
 
     /// Whether a window frame has been rendered and queued for presentation. A hidden
@@ -683,6 +705,7 @@ impl Gpu {
                 let mut shared = self.surface();
                 *shared = surface;
                 shared.configure(&self.device, &self.config);
+                self.surface_ready.set(&self.config);
                 log::warn!("graphics: the window's surface was lost and has been made again");
             }
             Err(e) => log::error!("graphics: the window's surface was lost and could not be made again: {e}"),
@@ -869,7 +892,9 @@ mod tests {
 
     /// On a hidden window (`WGPU_BACKEND=vulkan` tries Vulkan): a surface made again, as one lost
     /// is, draws at once, for the loading screen's presenter sharing it too (the lost one gone:
-    /// its swapchain held the window). And (one window a process: winit makes one event loop)
+    /// its swapchain held the window); and it is configured only for what changes: a window that
+    /// tells its size again, or a renderer handed back at the size the loading screen had, leaves
+    /// it as it is ([`Gpu::fit_surface`]). And (one window a process: winit makes one event loop)
     /// the renderer made on it fills the ground map again when a change of world draws the
     /// ground again, as the map editor's change of planet does.
     #[cfg(windows)]
@@ -890,9 +915,21 @@ mod tests {
         gpu.remake_surface();
         let frame = gpu.acquire().expect("a frame on the surface made again");
         gpu.present(frame);
+        let times = |gpu: &Gpu| gpu.surface_ready.times.load(std::sync::atomic::Ordering::Relaxed);
+        let before = times(&gpu);
         loading.resize(640, 480);
+        assert_eq!(times(&gpu), before, "the size it has");
         let frame = loading.acquire().expect("the loading screen's presenter draws on it too");
         loading.present(frame);
+        loading.resize(600, 400);
+        assert_eq!(times(&gpu), before + 1, "another size");
+        gpu.resize(600, 400);
+        gpu.set_vsync(true);
+        assert_eq!(times(&gpu), before + 1, "handed back as the loading screen left it");
+        gpu.set_vsync(false);
+        assert_eq!(times(&gpu), before + 2, "shown another way");
+        gpu.set_vsync(true);
+        gpu.resize(640, 480);
         drop(loading);
         // A rock west of x = 32 in the void.
         let (w, h) = (64u32, 64u32);

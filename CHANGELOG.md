@@ -364,6 +364,10 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- The loading screen no longer freezes for good, nor closes the game saying "The graphics card
+  stopped working", now and then on a busy computer. The window's picture was set up four times over
+  while the game loaded, at the size it had, and an NVIDIA driver busy with the shaders could hang
+  on it. It is set up once, and again only when the window's size or VSYNC changes.
 - The battle no longer stands still for a moment every thirty seconds. Saving the career took longer
   with every battle in it (about 70 ms after 120, 180 ms after 400), between two frames, in
   multiplayer too; it is written on a thread of its own now.
