@@ -48,6 +48,9 @@
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
+- On Linux the game closes at once. With an NVIDIA card it sometimes hung for 5 to 10 seconds first:
+  the graphics driver crashed as it shut down while still at work on shaders, and the system wrote
+  the whole game's memory to disk.
 
 ## 1.1.6 — 2026-12-23
 
