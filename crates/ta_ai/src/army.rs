@@ -516,7 +516,7 @@ impl SkirmishAi {
         for (k, (e, _)) in targets.iter().enumerate() {
             squares.entry(square(e.pos)).or_default().push(k);
         }
-        let mut shooters: Vec<(&Unit, FxVec3)> = Vec::new();
+        let mut shooters: Vec<(&Unit, FxVec3, Vec<FxVec3>)> = Vec::new();
         let repairing: FxHashSet<UnitId> = self.repairing.iter().map(|r| r.0).collect();
         // (Not those given orders earlier in this think, falling back, sent in with a wave or to
         // meet a raid: an attack and their old fight would take those orders back.)
@@ -526,31 +526,27 @@ impl SkirmishAi {
             if i.kind == Locomotion::Air || i.ground_dps == 0 || repairing.contains(&u.id) || ordered.contains(&u.id) || Some(u.id) == self.ground_scout {
                 continue;
             }
-            // Units fighting their way somewhere, idle, or already on a target: where they are
-            // going. (After an attack that is queued behind it, and stays behind the attack-move the
-            // simulation puts in its place once its target is lost, to where that was last seen.)
-            let dest = match (u.orders.front(), u.orders.get(1)) {
-                (Some(Order::Fight(_) | Order::Attack(Target::Unit(_))), Some(Order::Fight(p))) => *p,
-                (Some(Order::Fight(p)), _) => *p,
-                (None | Some(Order::Attack(Target::Unit(_))), _) => u.pos,
-                _ => continue,
-            };
+            // Units fighting their way somewhere, idle, or already on a target: where they are going.
+            let Some((dest, stops)) = self.way_on(u) else { continue };
             // A target still in reach is kept (switching wastes the aim and the reload).
             if let Some(Order::Attack(Target::Unit(t))) = u.orders.front() && let Some(&k) = index.get(t).filter(|&&k| reach(u, targets[k].0, 24)) {
                 given[k] += i.ground_dps;
                 continue;
             }
-            shooters.push((u, dest));
+            shooters.push((u, dest, stops));
         }
-        let mut orders: Vec<(UnitId, FxVec3, Vec<UnitId>)> = Vec::new();
-        let mut order_of: FxHashMap<(UnitId, FxVec3), usize> = FxHashMap::default();
-        let mut released: Vec<(FxVec3, Vec<UnitId>)> = Vec::new();
-        let mut released_to: FxHashMap<FxVec3, usize> = FxHashMap::default();
+        // (The stops of a search round past the next one: none for the rest of the army.)
+        type Way = (FxVec3, Vec<FxVec3>);
+        let mut orders: Vec<(UnitId, Way, Vec<UnitId>)> = Vec::new();
+        let mut order_of: FxHashMap<(UnitId, Way), usize> = FxHashMap::default();
+        let mut released: Vec<(Way, Vec<UnitId>)> = Vec::new();
+        let mut released_to: FxHashMap<Way, usize> = FxHashMap::default();
         // (The squares with targets in them lie within these: a mod's gun may reach across thousands of
         // empty ones.)
         let ends = |axis: fn(&(i32, i32)) -> i32| (squares.keys().map(axis).min().unwrap_or(0), squares.keys().map(axis).max().unwrap_or(0));
         let (across, down) = (ends(|q| q.0), ends(|q| q.1));
-        for (u, dest) in shooters {
+        for (u, dest, stops) in shooters {
+            let way = (dest, stops);
             // (Only the squares within its reach hold targets it can have.)
             let r = fx(self.info[u.type_id].range + 24) + widest;
             let (lo, hi) = (square(u.pos - FxVec3::new(r, Fx::ZERO, r)), square(u.pos + FxVec3::new(r, Fx::ZERO, r)));
@@ -567,32 +563,63 @@ impl SkirmishAi {
             match best {
                 Some((k, target)) => {
                     given[k] += self.info[u.type_id].ground_dps;
-                    match order_of.get(&(target, dest)) {
+                    let key = (target, way);
+                    match order_of.get(&key) {
                         Some(&o) => orders[o].2.push(u.id),
                         None => {
-                            order_of.insert((target, dest), orders.len());
-                            orders.push((target, dest, vec![u.id]));
+                            orders.push((target, key.1.clone(), vec![u.id]));
+                            order_of.insert(key, orders.len() - 1);
                         }
                     }
                 }
                 // Chasing a target out of reach: back to the fight order.
-                None if matches!(u.orders.front(), Some(Order::Attack(_))) => match released_to.get(&dest) {
+                None if matches!(u.orders.front(), Some(Order::Attack(_))) => match released_to.get(&way) {
                     Some(&r) => released[r].1.push(u.id),
                     None => {
-                        released_to.insert(dest, released.len());
-                        released.push((dest, vec![u.id]));
+                        released.push((way.clone(), vec![u.id]));
+                        released_to.insert(way, released.len() - 1);
                     }
                 },
                 None => {}
             }
         }
-        for (target, dest, units) in orders {
+        for (target, (dest, stops), units) in orders {
             out.push(Command::Order { player: me, units: units.clone(), order: Order::Attack(Target::Unit(target)), queue: false });
-            out.push(Command::Order { player: me, units, order: Order::Fight(dest), queue: true });
+            for p in std::iter::once(dest).chain(stops) {
+                out.push(Command::Order { player: me, units: units.clone(), order: Order::Fight(p), queue: true });
+            }
         }
-        for (dest, units) in released {
-            out.push(Command::Order { player: me, units, order: Order::Fight(dest), queue: false });
+        for ((dest, stops), units) in released {
+            for (k, p) in std::iter::once(dest).chain(stops).enumerate() {
+                out.push(Command::Order { player: me, units: units.clone(), order: Order::Fight(p), queue: k > 0 });
+            }
         }
+    }
+
+    /// Where a unit fighting its way somewhere, idle, or on a target goes on to once it has shot what
+    /// it met: its next stop, and, of a search party, the rest of its round. After an attack that is
+    /// queued behind it, and stays behind the attack-move the simulation puts in its place once its
+    /// target is lost, to where that was last seen. That place is left out; a stop of a round, which
+    /// is an attack-move with others behind it as well, is not. (The two are told apart by the places
+    /// given out, `searched`, each of which a round has once: whatever is not among them, the next
+    /// round goes to.)
+    fn way_on(&self, u: &Unit) -> Option<(FxVec3, Vec<FxVec3>)> {
+        let fight = |k: usize| match u.orders.get(k) {
+            Some(Order::Fight(p)) => Some(*p),
+            _ => None,
+        };
+        // (A formation's units each have a place of their own near the stop.)
+        let near = |a: FxVec3, b: FxVec3| a.within_xz(b, fx(SEARCH_APART / 2));
+        let stop = |p: FxVec3| self.searched.iter().any(|&(s, _)| near(p, s) && !(1..).map_while(fight).any(|q| near(q, s)));
+        let next = match u.orders.front() {
+            None => return Some((u.pos, Vec::new())),
+            Some(Order::Attack(Target::Unit(_))) => 1,
+            Some(Order::Fight(p)) if fight(1).is_some() && !stop(*p) => 1,
+            Some(Order::Fight(_)) => 0,
+            _ => return None,
+        };
+        let Some(dest) = fight(next) else { return Some((u.pos, Vec::new())) };
+        Some((dest, (next + 1..).map_while(fight).collect()))
     }
 
     /// Where the next wave goes: a mission's priority target, else the known enemy building

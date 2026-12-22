@@ -587,3 +587,47 @@ fn riders_set_down_on_their_own_ground_are_home_not_landed_across() {
     assert!(ai.landed.contains(&across), "set down across the water: landed over there");
     assert!(ai.landed.contains(&up), "set down up the cliff from the foot of it: landed up there");
 }
+
+/// A search party that meets the enemy shoots it together, and goes on with its round where it was:
+/// the stop it was on its way to, and every one after that. (It left out the one and forgot the
+/// others, which the rounds after it took for searched.) Where a target it lost was last seen is no
+/// stop: the simulation has it go there by itself, and by then there is another target.
+#[test]
+fn a_search_party_goes_on_with_its_round_after_a_fight() {
+    let round = [(700, 300), (800, 800), (200, 800)].map(|(x, z)| FxVec3::from_ints(x, 60, z));
+    // (In a formation each has a place of its own near the stop.)
+    let own = round.map(|p| p + FxVec3::from_ints(60, 0, -40));
+    let fights = |k: usize| own[k..].iter().map(|&p| Order::Fight(p)).collect::<Vec<_>>();
+    // What a tank with those orders is told to do, one enemy tank about at (`x`, `z`); and that one.
+    let told = |(x, z): (i64, i64), orders: &dyn Fn(UnitId) -> Vec<Order>| {
+        let mut sim = fixture();
+        sim.los_enabled = false;
+        let tank = put(&mut sim, "TANK", 0, 200, 300);
+        let enemy = put(&mut sim, "TANK", 1, x, z);
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+        ai.searched = round.map(|p| (p, 8 * MINUTE)).to_vec();
+        sim.give_orders(tank, orders(enemy));
+        let mut out = Vec::new();
+        ai.focus_fire(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+        let mut queue = Vec::new();
+        for c in out {
+            if let ta_ai_api::Command::Order { units, order, queue: after, .. } = c && units.contains(&tank) {
+                if !after { queue.clear(); }
+                queue.push(order);
+            }
+        }
+        (enemy, queue)
+    };
+    let (_, back) = told((900, 900), &|far| [vec![Order::Attack(Target::Unit(far))], fights(0)].concat());
+    assert_eq!(back, fights(0), "out of reach of what it was after, and of all else: on with its round");
+    for k in 0..3 {
+        let meets = |before: Option<FxVec3>, what: &str| {
+            let (met, next) = told((300, 300), &|_| before.map(Order::Fight).into_iter().chain(fights(k)).collect());
+            assert_eq!(next, [vec![Order::Attack(Target::Unit(met))], fights(k)].concat(), "{what} stop {k}");
+        };
+        meets(None, "on its way to");
+        meets(Some(FxVec3::from_ints(320, 60, 420)), "on its way to where a target was lost, then to");
+        // (The stop is there once, though the place where a target was lost is near it.)
+        meets(Some(own[k] + FxVec3::from_ints(30, 0, 30)), "a target lost by");
+    }
+}
