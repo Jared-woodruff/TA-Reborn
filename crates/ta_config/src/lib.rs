@@ -390,6 +390,7 @@ pub const RECORD_VERSION: u32 = 50;
 /// seen, a mission's scripted attacks for what is out of sight too; the front of a queue left alone
 /// by a change behind it; aircraft fire once up; the ceasefire's gaps closed; a D-gun charge refused
 /// where the gun would not fire; computer players' economy.
+/// 154: a unit driven off from where it stood gives up its orders, and stays where it is let go.
 /// 155: an enemy's shot hits a building where its model's faces are, as its script holds them, not
 /// within its collision sphere (`combat::building_entry`); one fired by hand hits its own
 /// side too.

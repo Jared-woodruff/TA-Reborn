@@ -16,6 +16,9 @@
   language.
 - In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes
   stand level with their values.
+- A unit you drove in first person no longer turns round and goes back once you leave it: driven
+  off, it drops the order it had and stays where you left it. One you only looked round from,
+  without moving, goes on with what it was doing (a constructor with its building).
 - A Rocko's wreck slumps a little, its body and launcher drooping. TA's file has the Rocko itself,
   standing whole in a wreck's colours.
 - Enemy shots hit a building where its model is, piece by piece as it moves, and nowhere else. They

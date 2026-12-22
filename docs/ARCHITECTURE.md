@@ -60,7 +60,7 @@ sdk/            the computer players' kit (a Cargo workspace of its own, built f
                 MIT OR Apache-2.0 but the starter kit, GPL): the contract (`wit/`), the kit's
                 crate (`ta-reborn-ai/`), an example, the game's own computer player as a starter
                 kit, TA42 AI (`ta42/`, GPL: the module `assets/mods/ta42` ships), `README.md`
-docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's banners and captures
+docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's pictures, tour/ its chapters
                 (filmed from the game: `--screenshot` strips with `TA_CAPTURE_FPS`)
 README.md, CHANGELOG.md, LICENSE (GPL-3.0-or-later)
 ```
@@ -3931,7 +3931,11 @@ where the units go (`hud/domain.rs`, below).
   spectating alike, unless the player takes control of one of their own ground units, hovercraft
   or ships (`ride_control`, E; a pad's Y): its input then goes to the battle as
   `Command::DirectControl`, as it changes and once a second besides, until E again or leaving lets
-  it go (`sim/possession.rs`: the battle lets go of one it hears nothing from for 90 ticks). It
+  it go (`sim/possession.rs`: the battle lets go of one it hears nothing from for 90 ticks). Its
+  orders wait while its driver only looks round, or turns it on the spot, and it takes them up again
+  let go; the first step it is driven gives them up, with the place it would go back to
+  (`Sim::direct_step`), so that it stays where it is left (one on duty goes back to its duty:
+  `ta_ai`'s officer keeps that, and leaves a driven unit alone). It
   goes where the player looks (`perspective::drive`): `ride_forward` and its like, W, A, S and D
   unless the player changes them (a pad's left stick, its throttle as far as it is pushed), give a
   way, turned by the look, and the battle steers the hull to that course at its turn rate

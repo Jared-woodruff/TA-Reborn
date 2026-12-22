@@ -5,7 +5,7 @@ for each on the ground. Writes the frames as RGBA PNGs, the anchor (the model's 
 one's `origin`, a decorated fir's frames as its lights twinkle, `manifest.json` for
 `ta-tools gaf-pack`, and the features' TDF (festive.py's FEATURES).
 
-    "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b -P tools/features/sprites.py -- --out scratch/festive [--only snowpine_a,cottage_a] [--preview]
+    "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe" -b -P tools/features/sprites.py -- --out scratch/festive [--only snowpine_a,cottage_a] [--preview]
     target/release/ta-tools gaf-pack scratch/festive/manifest.json assets/reborn/anims/festive.gaf
     copy scratch/festive/festive.tdf to assets/reborn/features/festive/festive.tdf
 
