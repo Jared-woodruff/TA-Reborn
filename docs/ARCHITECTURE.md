@@ -60,7 +60,7 @@ sdk/            the computer players' kit (a Cargo workspace of its own, built f
                 MIT OR Apache-2.0 but the starter kit, GPL): the contract (`wit/`), the kit's
                 crate (`ta-reborn-ai/`), an example, the game's own computer player as a starter
                 kit, TA42 AI (`ta42/`, GPL: the module `assets/mods/ta42` ships), `README.md`
-docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's banners and captures
+docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's pictures, tour/ its chapters
                 (filmed from the game: `--screenshot` strips with `TA_CAPTURE_FPS`)
 README.md, CHANGELOG.md, LICENSE (GPL-3.0-or-later)
 ```

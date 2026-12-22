@@ -360,6 +360,17 @@ class ReleaseTests(unittest.TestCase):
         (self.root / 'Cargo.toml').write_text('[package]\nversion="0.1.0"\n[workspace.package]\nversion = "2.1.0-rc.1"\n')
         self.assertEqual(release.version(self.root), '2.1.0-rc.1')
 
+    def test_the_readme_links_to_the_files_of_the_version_being_released(self):
+        def readme(tag, name):
+            (self.root / 'README.md').write_text(f'[The setup](https://github.com/x/y/releases/download/{tag}/{name}), [all](https://github.com/x/y/releases/latest)\n')
+
+        readme('v2.1.0', 'TA-Reborn-2.1.0-windows-x64-setup.exe')
+        release.validate_readme('2.1.0', self.root)
+        for tag, name in (('v2.0.9', 'TA-Reborn-2.0.9-windows-x64-setup.exe'), ('v2.1.0', 'TA-Reborn-2.0.9-windows-x64-setup.exe'), ('v2.1.0', 'TA-Reborn-2.1.0-windows-setup.exe')):
+            readme(tag, name)
+            with self.assertRaisesRegex(ValueError, 'README.md links to files that 2.1.0 does not have'):
+                release.validate_readme('2.1.0', self.root)
+
     def test_every_lock_file_must_name_the_version_being_released(self):
         for folder, name in (('crates/ta_fixed', 'ta_fixed'), ('apps/ta_game', 'ta_game')):
             (self.root / folder).mkdir(parents=True)

@@ -18,7 +18,8 @@ Vulkan drivers are required. macOS uses Metal. The launcher uses OpenGL.
 
 ## Making a release
 
-1. Set `[workspace.package].version` in `Cargo.toml`, update the lockfile and changelog,
+1. Set `[workspace.package].version` in `Cargo.toml`, update both lockfiles (`sdk/` has its own),
+   the README's version and download links, and the changelog,
    and merge the release changes. Do not push the release tag yet: pushing it publishes.
 2. Run **Actions → Release → Run workflow** on the default branch, at the release commit, for
    a rehearsal. This runs tests and packaging and produces a `release-files` artifact; a

@@ -27,7 +27,7 @@ body:
     attributes:
       label: TA Reborn version
       description: Shown in the launcher's header and on the title screen.
-      placeholder: "1.12.0"
+      placeholder: "1.1.6"
     validations:
       required: true
   - type: dropdown
@@ -41,19 +41,15 @@ body:
         - Other
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: system
     attributes:
-      label: Windows version and graphics card
-      placeholder: "Windows 11, NVIDIA GeForce RTX 4070"
-  - type: input
-    id: mods
-    attributes:
-      label: Mods enabled
-      placeholder: "None"
+      label: Your computer and mods
+      description: "The launcher's About page, **COPY SYSTEM INFO**, copies all of it: paste it here. Or write down the system, the graphics card and the mods that are on."
+      placeholder: "Windows 11, NVIDIA GeForce RTX 4070, no mods"
   - type: textarea
     id: log
     attributes:
       label: Game log
-      description: "The end of `%APPDATA%\\TA Reborn\\logs\\game.log` after it happened."
+      description: "The end of `game.log` after it happened: the launcher's About page opens its folder (`%APPDATA%\\TA Reborn\\logs` on Windows, `~/.config/ta-reborn/logs` on macOS and Linux)."
       render: text
