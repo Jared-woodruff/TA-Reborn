@@ -2789,7 +2789,7 @@ unknown), and once it is decided, the goals that decided it.
 #### A battle of computer players: `ta-tools soak`
 
 ```text
-ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--players <n>] [--starts <n>,<n>...] [--ai <id>[:<option>=<choice>,...]] [--against easy|normal|hard|<id>[:...]] [--once] [--details] [--json]
+ta-tools soak [--mod <mod>]... [--map "<map>"] [--minutes <n>] [--sides <A>,<B>] [--difficulty easy|normal|hard] [--seed <n>] [--players <n>] [--starts <n>,<n>...] [--ai <id>[:<option>=<choice>,...]] [--against easy|normal|hard|<id>[:...]] [--once] [--commander] [--details] [--json]
 ```
 
 Two computer players fight a battle with the mod on, with no window, as fast as the computer goes
@@ -2811,12 +2811,18 @@ other player from it): TA Reborn's own at a level (`easy`, `normal`, `hard`; els
 the game runs it, and the battle is played twice, to prove it plays the same each time, as
 multiplayer needs (`--once` plays it once).
 
+The battle goes on to its last minute whatever becomes of the Commanders, so that there is more of it
+to learn from; with `--commander` a player that loses its Commander is beaten, and the battle ends
+with one side left, as a skirmish does by default.
+
 It tells:
 
-- who won, or, when no side was beaten, which is ahead (what each owns, at its cost);
+- who won, or, when no side was beaten, which is ahead (what each owns, at its cost, unfinished work by the share built);
+- when a side lost its Commander, if it fought on without;
 - each side's income at 5, 10, 20 and 30 minutes and in all, its army at the end by tier, the
   units it built by type (your mod's by name), and those its menus offer that it never built;
-- how long its factories stood idle, and how long it was short of metal and of energy;
+- how long its factories stood idle, and how long it was short of metal and of energy, and out of
+  energy with its metal store full (metal thrown away for want of power);
 - your mod's units that are on no menu of the sides that played;
 - script faults, and the other warnings the game logged;
 - a mod's computer players' thinks, how long they took on this computer (on average and at

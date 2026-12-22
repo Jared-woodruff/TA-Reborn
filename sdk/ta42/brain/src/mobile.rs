@@ -233,7 +233,7 @@ impl SkirmishAi {
     fn towers_over(&self, pos: FxVec3) -> i64 {
         self.enemy_buildings
             .iter()
-            .filter(|(_, p, t, _)| self.info[*t].role == Role::Defense && self.info[*t].guards(*p, pos))
+            .filter(|(id, p, t, _)| self.info[*t].role == Role::Defense && self.info[*t].guards(*p, pos) && !self.enemy_frames.contains_key(id))
             .map(|(_, _, t, _)| self.info[*t].cost)
             .sum()
     }

@@ -461,6 +461,28 @@ pub fn cut_off_spot(scene: &Scene, name: &str) -> Option<FxVec3> {
     best.map(|(_, p)| p)
 }
 
+/// Four solar collectors of ours side by side on ground our Commander can walk to, 500 px and more from `at` and near
+/// enough to be the base of a constructor on duty there.
+pub fn base_below(scene: &mut Scene, at: FxVec3) {
+    use ta_sim::world::{MoveSpec, MoveSpecExt, World};
+    let spec = MoveSpec::for_type(scene.sim.types.get(scene.type_id("ARMCK")), &scene.sim.data.move_classes);
+    let home = scene.sim.world.component(&spec, World::pos_to_anchor(scene.start, spec.footprint));
+    let solar = scene.type_id("ARMSOLAR");
+    for r in (500..1200).step_by(100) {
+        for k in 0..16 {
+            let middle = at + ta_sim::fixed::heading_vector(k * 4096).scale(Fx::from_int(r));
+            let places = [(0, 0), (96, 0), (0, 96), (96, 96)].map(|(x, z)| scene.sim.snap_to_grid(solar, middle + FxVec3::from_ints(x, 0, z)));
+            if places.iter().all(|&p| scene.sim.world.component(&spec, World::pos_to_anchor(p, spec.footprint)) == home && scene.sim.can_place(solar, p)) {
+                for p in places {
+                    scene.spawn_at("ARMSOLAR", 0, p);
+                }
+                return;
+            }
+        }
+    }
+    panic!("no room for a base near the spot");
+}
+
 /// The free metal deposits (and features that are no wrecks) near our start, nearest first: where an extractor may go.
 pub fn deposits_near(scene: &Scene, within: i64) -> Vec<FxVec3> {
     let mut spots: Vec<FxVec3> = scene

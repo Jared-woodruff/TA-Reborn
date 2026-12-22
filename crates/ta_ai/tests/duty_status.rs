@@ -111,10 +111,14 @@ fn a_defender_says_whether_the_towers_stand_or_it_is_saving_up() {
 /// constructor waiting for the metal income to pay for its mines.
 #[test]
 fn an_economy_builder_says_why_it_has_nothing_more_to_build() {
-    // Every deposit within its reach taken.
+    // Every deposit within its reach taken (round the middle of the economy that makes).
     let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
-    for d in deposits_near(&scene, 2600) {
+    for d in deposits_near(&scene, 3800) {
         scene.spawn_at("ARMMEX", 0, d);
+    }
+    // (And the power to run them all.)
+    for k in 0..2 {
+        scene.spawn("ARMFUS", -200, 200 + 160 * k);
     }
     scene.sim.players[0].economy.metal = Fx::from_int(5000);
     scene.sim.players[0].economy.energy = Fx::from_int(20000);
@@ -138,11 +142,13 @@ fn an_economy_builder_says_why_it_has_nothing_more_to_build() {
     assert_eq!(why, Some(IdleReason::WaitingForIncome(10)));
 }
 
-/// A constructor away from home with no way back says so.
+/// A constructor away from home with no way back says so: on a height it was carried to, the base it is
+/// put on duty for on the ground below.
 #[test]
 fn a_constructor_that_cannot_get_home_says_so() {
     let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
     let Some(at) = cut_off_spot(&scene, "ARMCK") else { return };
+    base_below(&mut scene, at);
     let id = scene.spawn_at("ARMCK", 0, at);
     scene.officer.set(id, Some(Duty::Reclaim));
     let why = play_until_idle(&mut scene, id, 40);

@@ -341,6 +341,16 @@ fn arrived(in_flight: &mut Vec<(Command, u64)>, bundle: &[Command]) {
     }
 }
 
+/// Multiplayer: whether any of the orders sent to the host (`in_flight`) is yet to be played as a
+/// tick comes with its `bundle`: on its way, or in the bundle itself. Those back in it are taken
+/// out, and those the host never bundled let go of.
+fn still_out(in_flight: &mut Vec<(Command, u64)>, bundle: &[Command], tick: u64) -> bool {
+    let out = !in_flight.is_empty();
+    arrived(in_flight, bundle);
+    in_flight.retain(|&(_, given)| tick <= given + LOST_AFTER);
+    out
+}
+
 /// Ways of narrowing a selection (see [`Game::filter_selection`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionFilter {
@@ -579,6 +589,9 @@ pub struct Game {
     /// The officer that sends the player's constructors on duty to work (made when the first is
     /// put on one): see `game/duty.rs`.
     duty: Option<ta_ai::DutyOfficer>,
+    /// Multiplayer: its orders sent to the host and not yet back in a tick's bundle, and the tick
+    /// each was given on ([`Game::duty_orders`]).
+    duty_in_flight: Vec<(Command, u64)>,
     /// Chat: our name, the line being typed (when open) and recent lines.
     pub player_name: String,
     pub chat_input: Option<String>,
@@ -1144,6 +1157,7 @@ impl Game {
             countdown_said: None,
             last_idle_builder: None,
             duty: None,
+            duty_in_flight: Vec::new(),
             player_name: String::new(),
             chat_input: None,
             chat_allies: false,
@@ -5518,7 +5532,7 @@ pub(crate) fn enhancement_orders(sim: &Sim, units: &[UnitId], player: u8, type_i
 /// Why the simulation refused an order (`SimEvent::OrderFailed`), for the translations: shown
 /// through `t`.
 #[allow(dead_code)]
-const ORDER_FAILURES: [&str; 13] = [
+const ORDER_FAILURES: [&str; 14] = [
     ta_ui::i18n::n("cannot carry that"),
     ta_ui::i18n::n("out of reach"),
     ta_ui::i18n::n("no room to unload"),
@@ -5527,6 +5541,7 @@ const ORDER_FAILURES: [&str; 13] = [
     ta_ui::i18n::n("build site blocked"),
     ta_ui::i18n::n("too near an enemy base in the ceasefire"),
     ta_ui::i18n::n("no captures in the ceasefire"),
+    ta_ui::i18n::n("enemy units are off limits in the ceasefire"),
     ta_ui::i18n::n("it has no build power"),
     ta_ui::i18n::n("cannot upgrade into that"),
     ta_ui::i18n::n("no room to upgrade into that"),
@@ -6181,6 +6196,23 @@ mod tests {
         assert!(in_flight.is_empty());
         arrived(&mut in_flight, &[go(30, 0)]);
         assert!(in_flight.is_empty());
+    }
+
+    /// Multiplayer: the duty officer waits for all of its orders to be played before it is asked
+    /// again: while they are on their way, and on the very tick that brings the last of them (the
+    /// game it would look at has not had them yet). One the host lost is waited for a while only.
+    #[test]
+    fn the_officer_waits_for_its_orders_to_come_back() {
+        let unit = UnitId { slot: 1, generation: 1 };
+        let go = |x: i64| Command::Order { player: 0, units: vec![unit], order: Order::Move(FxVec3::from_ints(x, 0, 0)), queue: false };
+        let mut out = vec![(go(10), 15), (go(20), 15)];
+        assert!(still_out(&mut out, &[], 16));
+        assert!(still_out(&mut out, &[go(10)], 30), "one of two back");
+        assert!(still_out(&mut out, &[go(20)], 45), "the last in this tick's bundle, and yet to be played");
+        assert!(!still_out(&mut out, &[], 46), "all of them played");
+        out.push((go(30), 60));
+        assert!(still_out(&mut out, &[], 60 + LOST_AFTER) && still_out(&mut out, &[], 61 + LOST_AFTER));
+        assert!(!still_out(&mut out, &[], 62 + LOST_AFTER), "the host never bundled it");
     }
 
     /// What shows ahead of its tick is what tells units; what changes more waits for the tick.

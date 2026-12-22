@@ -385,6 +385,34 @@ pub struct DirectControl {
     pub charge: u32,
 }
 
+/// What a unit's attack order is after, one that can move, as its side last had it in sight or on
+/// radar: where the unit goes on to once it is lost (`Sim::lose_contact`), never where it has got to
+/// by then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quarry {
+    pub unit: UnitId,
+    /// Where it was last seen.
+    pub at: FxVec3,
+    /// Lost: an attack-move to `at` stands in the order's place, until it is found again or the unit
+    /// has been there (`Sim::seek_quarry`).
+    pub lost: bool,
+    /// A plane looking for it: on its way in at `at`, past which it has looked.
+    pub run_in: bool,
+    /// The order was to fire by hand (`Order::ManualFire`), and is again once the target is found.
+    pub manual: bool,
+}
+
+impl Quarry {
+    /// Whether `order` is the attack order on it, or the attack-move in that one's place.
+    pub(crate) fn is_of(&self, order: Option<&Order>) -> bool {
+        match order {
+            Some(Order::Attack(Target::Unit(t)) | Order::ManualFire(Target::Unit(t))) => *t == self.unit,
+            Some(Order::Fight(p)) => self.lost && *p == self.at,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Unit {
     /// Driven by its owner from the first-person view: their input, its orders waiting meanwhile.
@@ -456,6 +484,8 @@ pub struct Unit {
     pub radar_guided: bool,
     pub move_state: u8,
     pub orders: VecDeque<Order>,
+    /// What its attack order is after, as last seen (one that can move; none without such an order).
+    pub quarry: Option<Quarry>,
     /// Remaining waypoints (anchor cells) of the current path.
     pub path: Vec<(i32, i32)>,
     pub path_goal: Option<FxVec3>,
@@ -700,6 +730,7 @@ impl Unit {
             radar_guided: false,
             move_state: 1,
             orders: VecDeque::new(),
+            quarry: None,
             path: Vec::new(),
             path_goal: None,
             move_request: None,

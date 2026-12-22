@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use super::economy::UPGRADE_INCOME;
+use super::economy::{BROKE_INCOME, UPGRADE_INCOME};
 
 /// What a constructor on duty does by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
@@ -30,7 +30,7 @@ pub enum Duty {
     /// Metal extractors on free deposits, power plants when power runs short (solar collectors,
     /// wind generators where the wind pays better, tidal generators at sea; an advanced
     /// constructor's big plant), an advanced constructor's better extractors in place of the
-    /// player's small ones once the free metal in reach is taken and the income can pay (each old
+    /// player's small ones once the free metal at hand is taken and the income can pay (each old
     /// one reclaimed for its metal, never blown up; the player told of each), metal makers when
     /// there is power to spare, and buildings of those kinds left unfinished near it; nothing else
     /// (kept plain, so that it can be counted on: no storage, geothermal plants, reclaiming or help
@@ -90,13 +90,22 @@ impl Duty {
     }
 }
 
-/// The format byte of what [`DutyOfficer::export`] writes: bytes of another format are not read.
-pub(crate) const SAVED_FORMAT: u8 = 1;
-/// Bytes a saved game may hold of duties at most (nine for each constructor on duty).
+/// The format byte of what [`DutyOfficer::export`] writes. Format 1 (up to 1.1.5) had the units and
+/// their duties, without the places they work round; bytes of any other format are not read.
+pub(crate) const SAVED_FORMAT: u8 = 2;
+/// Bytes a saved game holds of a constructor on duty, by format: the unit, its duty, its place.
+const SAVED_ENTRY: [usize; 2] = [9, 17];
+/// Bytes a saved game may hold of duties at most (seventeen for each constructor on duty).
 pub const MAX_SAVED_BYTES: usize = 1 << 20;
 
-/// How far from the middle of the base a unit may be sent to a job, and a builder's
-/// working radius: the Commander stays close to home, the others go further.
+/// A home (the player's base, or that of a unit on duty) is the middle of the finished economy
+/// buildings this near, from this many.
+const HOME_ROUND: i64 = 1400;
+const HOME_BUILDINGS: i64 = 4;
+/// Homes nearer one another than this are one as far as sites found or not found round them go.
+const HOMES_APART: i64 = 600;
+/// How far from its home a unit may be sent to a job, and a builder's working radius: the
+/// Commander stays close to home, the others go further.
 pub(crate) const COMMANDER_REACH: i64 = 700;
 const BUILDER_REACH: i64 = 1600;
 /// Armed enemies within this many px of a constructor, worth this much together or more, are
@@ -126,6 +135,9 @@ const IDLE_AGAIN: u64 = 2 * MINUTE;
 /// income of `UPGRADE_INCOME`.)
 const ADVANCED_INCOME: i64 = 10;
 const ADVANCED_STOCK: i64 = 1500;
+/// An advanced constructor on the economy duty goes to a free deposit this much farther off (px) than an
+/// extractor of ours it could replace only after that one.
+const UPGRADE_AT_HAND: i64 = 800;
 
 /// Something the officer did on its own that the player should hear of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,9 +158,10 @@ pub enum DutyEvent {
 /// Why a constructor on duty has nothing to do (the words are the game's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdleReason {
-    /// Economy: every free metal deposit in its reach is taken (or is where it will not go).
+    /// Economy: every free metal deposit in its reach is taken (or is where it will not go; an advanced
+    /// constructor's: or others are at them, and at the extractors to upgrade, two at a time).
     NoDeposits,
-    /// Economy: it has built what the economy wants.
+    /// Economy: it has built what the economy wants, and no extractor waits to be upgraded.
     EconomyDone,
     /// Economy, an advanced constructor: it waits for this much metal income (a second) before it
     /// upgrades extractors or raises mines of its own.
@@ -178,14 +191,41 @@ pub enum DutyStatus {
     Idle(IdleReason),
 }
 
+/// Where a unit on duty works.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Post {
+    /// Where it stood as its duty began.
+    pub(crate) at: FxVec3,
+    /// Whether that is settled: until the unit is through with the orders it was given before (they
+    /// may take it across the map) and stands on its own feet, `at` goes with it.
+    pub(crate) settled: bool,
+    /// The middle of the player's economy round there: the "base" its work is measured from.
+    pub(crate) home: FxVec3,
+}
+
+/// The searches round a home away from the player's base that found no site lately
+/// (`SkirmishAi::place_failed`, `cut_off`), kept apart from the base's own: a base with no room left
+/// would bar a building from an outpost with all the room there is, and the other way round.
+#[derive(Clone)]
+pub(crate) struct HomeNotes {
+    at: FxVec3,
+    place_failed: Vec<(usize, u64)>,
+    cut_off: Vec<(ta_ai_api::world::MoveSpec, ta_ai_api::world::Region, u64)>,
+}
+
 /// The player's helper: the constructors it has on duty and the brain that sends them to work.
 #[derive(Clone)]
 pub struct DutyOfficer {
     pub(crate) ai: SkirmishAi,
     duties: BTreeMap<UnitId, Duty>,
+    /// Where each unit on duty works: round the place it was put on duty at, wherever on the map that
+    /// is. (All worked round the middle of the base at the player's start: one put on the economy
+    /// duty at an outpost drove home across the map, past the free metal beside it.)
+    pub(crate) posts: BTreeMap<UnitId, Post>,
+    home_notes: Vec<HomeNotes>,
     /// The units just put on a duty (or moved to another) that have not been looked at since.
     pub(crate) fresh: BTreeSet<UnitId>,
-    /// When the middle of the base was last worked out.
+    /// When the middle of the base (and of the units' homes) was last worked out.
     homed: u64,
     /// What happened that the player is to be told, until taken (`take_events`).
     events: Vec<DutyEvent>,
@@ -208,7 +248,7 @@ impl DutyOfficer {
         ai.helper = true;
         // (Metal makers, which only the player switches off again, in moderation.)
         ai.tweak("max_makers", 10);
-        let mut officer = DutyOfficer { ai, duties: BTreeMap::new(), fresh: BTreeSet::new(), homed: sim.tick, events: Vec::new(), status: BTreeMap::new(), idle_since: BTreeMap::new(), told: BTreeSet::new(), notified: Vec::new() };
+        let mut officer = DutyOfficer { ai, duties: BTreeMap::new(), posts: BTreeMap::new(), home_notes: Vec::new(), fresh: BTreeSet::new(), homed: sim.tick, events: Vec::new(), status: BTreeMap::new(), idle_since: BTreeMap::new(), told: BTreeSet::new(), notified: Vec::new() };
         officer.rehome(sim);
         officer
     }
@@ -233,8 +273,20 @@ impl DutyOfficer {
         }
         match duty {
             Some(d) => {
+                // The first on duty after a while without any: the officer looked at nothing
+                // meanwhile, so what went since is no loss of this moment. (The extractors raided
+                // minutes ago counted as lost just now, and their deposits were left alone, bare, by
+                // the constructor put on duty beside them to see to it.)
+                if self.duties.is_empty() {
+                    self.ai.buildings.clear();
+                    self.ai.yard.clear();
+                    self.ai.health.clear();
+                    self.ai.at_sites.clear();
+                }
                 if self.duties.insert(unit, d) != Some(d) {
-                    // (A new duty: what the last said no longer holds, and nothing was told of this one.)
+                    // (A new duty: what the last said no longer holds, and nothing was told of this one.
+                    // It goes on round the same place, which the officer's own work may have taken it
+                    // from.)
                     self.fresh.insert(unit);
                     self.status.remove(&unit);
                     self.idle_since.remove(&unit);
@@ -243,6 +295,7 @@ impl DutyOfficer {
             }
             None => {
                 self.duties.remove(&unit);
+                self.posts.remove(&unit);
                 self.fresh.remove(&unit);
                 self.status.remove(&unit);
                 self.idle_since.remove(&unit);
@@ -274,10 +327,11 @@ impl DutyOfficer {
         self.duties.is_empty()
     }
 
-    /// What is kept of units on duty (fresh, their status, since when idle, whether told) kept to
-    /// those still on one.
+    /// What is kept of units on duty (their posts, fresh, their status, since when idle, whether
+    /// told) kept to those still on one.
     pub(crate) fn keep_to_duties(&mut self) {
         let duties = &self.duties;
+        self.posts.retain(|id, _| duties.contains_key(id));
         self.fresh.retain(|id| duties.contains_key(id));
         self.status.retain(|id, _| duties.contains_key(id));
         self.idle_since.retain(|id, _| duties.contains_key(id));
@@ -292,18 +346,23 @@ impl DutyOfficer {
     /// The constructors on duty, as the few bytes a saved game keeps of them: the duties are the
     /// player's machine's own (the orders they led to are in the battle's record, the duties are
     /// not), so a loaded battle would start with every constructor under command without them.
-    /// Nothing on duty is nothing to keep.
+    /// With each, the place it works round (whole px; none for one whose duty has not begun). Nothing on
+    /// duty is nothing to keep.
     pub fn export(&self) -> Vec<u8> {
         if self.duties.is_empty() {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(5 + 9 * self.duties.len());
+        let mut out = Vec::with_capacity(5 + SAVED_ENTRY[1] * self.duties.len());
         out.push(SAVED_FORMAT);
         out.extend_from_slice(&(self.duties.len() as u32).to_le_bytes());
         for (id, duty) in &self.duties {
             out.extend_from_slice(&id.slot.to_le_bytes());
             out.extend_from_slice(&id.generation.to_le_bytes());
             out.push(duty.code());
+            let post = self.posts.get(id).filter(|p| p.settled);
+            for v in post.map_or([i32::MIN; 2], |p| [p.at.x.to_int() as i32, p.at.z.to_int() as i32]) {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
         }
         out
     }
@@ -313,16 +372,26 @@ impl DutyOfficer {
     /// a battle is never lost for want of its duties.
     pub fn import_on(&mut self, sim: &Battle, bytes: &[u8]) -> usize {
         let me = self.ai.player;
-        let Some((&SAVED_FORMAT, rest)) = bytes.split_first() else { return 0 };
+        let Some((&format @ 1..=SAVED_FORMAT, rest)) = bytes.split_first() else { return 0 };
         let Some((count, mut rest)) = rest.split_first_chunk::<4>().map(|(count, rest)| (u32::from_le_bytes(*count) as usize, rest)) else { return 0 };
+        let size = SAVED_ENTRY[format as usize - 1];
         let mut put = 0;
-        for _ in 0..count.min(rest.len() / 9) {
-            let (entry, more) = rest.split_at(9);
+        for _ in 0..count.min(rest.len() / size) {
+            let (entry, more) = rest.split_at(size);
             rest = more;
             let id = UnitId { slot: u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]), generation: u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]) };
             let Some(duty) = Duty::from_code(entry[8]) else { continue };
             if sim.unit(id).is_some_and(|u| !u.dead && u.owner == me && u.is_complete() && Self::serves(sim, u)) {
                 self.set(id, Some(duty));
+                // (Where it worked. An older game kept none: it works round where it stands.)
+                if let Some(&[a, b, c, d, e, f, g, h]) = entry.get(9..) {
+                    let (x, z) = (i32::from_le_bytes([a, b, c, d]), i32::from_le_bytes([e, f, g, h]));
+                    let at = FxVec3::from_ints(x as i64, 0, z as i64);
+                    if x != i32::MIN && SkirmishAi::clamp_to_map(sim, at).within_xz(at, fx(64)) {
+                        let home = self.economy_round(sim, at);
+                        self.posts.insert(id, Post { at, settled: true, home });
+                    }
+                }
                 put += 1;
             }
         }
@@ -347,6 +416,7 @@ impl DutyOfficer {
             self.homed = sim.tick;
             self.rehome(sim);
         }
+        self.settle(sim);
         let s = self.ai.survey(sim);
         if s.own.is_empty() {
             return out;
@@ -372,7 +442,7 @@ impl DutyOfficer {
             self.events.push(DutyEvent::Danger(id));
         }
         let upgrading: Vec<(UnitId, UnitId)> = self.ai.upgrades.iter().map(|u| (u.builder, u.old)).collect();
-        self.ai.run_duties(sim, &s, &self.duties, &mut self.fresh, &mut self.status, &mut out);
+        self.ai.run_duties(sim, &s, &self.duties, &self.posts, &mut self.home_notes, &mut self.fresh, &mut self.status, &mut out);
         // (An extractor of the player's to be taken down for a better one: told of, and where.)
         for u in &self.ai.upgrades {
             if !upgrading.contains(&(u.builder, u.old)) && let Some(old) = sim.unit(u.old) {
@@ -408,16 +478,41 @@ impl DutyOfficer {
         }
     }
 
-    /// The middle of the player's base: of the finished economy buildings within reach of
-    /// where they started, once there are a few, else that start. (A Commander far afield, or
-    /// dead, makes no difference to where "near the base" is.)
+    /// Notes where the units just put on duty work: round where each stands once it is through with the
+    /// orders it had (a duty begins then), on its own feet: one in a transport, where it is set down.
+    fn settle(&mut self, sim: &Battle) {
+        for &id in self.duties.keys() {
+            let Some(u) = sim.unit(id) else { continue };
+            let (settled, carried) = (self.posts.get(&id).is_some_and(|p| p.settled), u.carried_by.is_some());
+            if settled && !carried {
+                continue;
+            }
+            // (Helping at a factory is what it does with nothing better to do: its duty has begun.)
+            let free = u.orders.is_empty() && u.build.is_none() || u.orders.iter().any(|o| matches!(o, Order::Guard(_)));
+            let home = self.economy_round(sim, u.pos);
+            self.posts.insert(id, Post { at: u.pos, settled: free && !carried, home });
+        }
+    }
+
+    /// The middle of the player's base (round where they started) and of the homes of the units on
+    /// duty worked out anew: the economy grows. (A Commander far afield, or dead, makes no difference
+    /// to where "near the base" is.)
     fn rehome(&mut self, sim: &Battle) {
-        let me = self.ai.player;
-        let start = sim.players.get(me as usize).map(|p| p.start).filter(|&p| p != FxVec3::ZERO);
-        let anchor = start.unwrap_or(self.ai.base);
+        let start = sim.players.get(self.ai.player as usize).map(|p| p.start).filter(|&p| p != FxVec3::ZERO);
+        self.ai.base = self.economy_round(sim, start.unwrap_or(self.ai.base));
+        let mut posts = std::mem::take(&mut self.posts);
+        for post in posts.values_mut() {
+            post.home = self.economy_round(sim, post.at);
+        }
+        self.posts = posts;
+    }
+
+    /// The middle of the player's finished economy buildings round a place, once there are a few
+    /// there, else that place.
+    fn economy_round(&self, sim: &Battle, at: FxVec3) -> FxVec3 {
         let (mut sum, mut n) = (FxVec3::ZERO, 0i64);
         for u in sim.units() {
-            if u.owner != me || u.dead || !u.is_complete() || !u.pos.within_xz(anchor, fx(1400)) {
+            if u.owner != self.ai.player || u.dead || !u.is_complete() || !u.pos.within_xz(at, fx(HOME_ROUND)) {
                 continue;
             }
             if matches!(self.ai.info[u.type_id].role, Role::Factory | Role::Extractor | Role::Generator | Role::MetalMaker | Role::Storage) {
@@ -425,14 +520,16 @@ impl DutyOfficer {
                 n += 1;
             }
         }
-        self.ai.base = if n >= 4 { FxVec3::new(sum.x / n, Fx::ZERO, sum.z / n) } else { anchor };
+        if n >= HOME_BUILDINGS { FxVec3::new(sum.x / n, Fx::ZERO, sum.z / n) } else { at }
     }
 }
 
 impl SkirmishAi {
     /// The orders for every constructor on duty that is free for a new job: as a computer
-    /// player's builders are sent out, but each by its own duty's rules.
-    pub(crate) fn run_duties(&mut self, sim: &Battle, s: &Survey, duties: &BTreeMap<UnitId, Duty>, fresh: &mut BTreeSet<UnitId>, status: &mut BTreeMap<UnitId, DutyStatus>, out: &mut Vec<Command>) {
+    /// player's builders are sent out, but each by its own duty's rules and round its own home
+    /// (`posts`: what "near the base" is, how far it goes and where it comes back to).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_duties(&mut self, sim: &Battle, s: &Survey, duties: &BTreeMap<UnitId, Duty>, posts: &BTreeMap<UnitId, Post>, notes: &mut Vec<HomeNotes>, fresh: &mut BTreeSet<UnitId>, status: &mut BTreeMap<UnitId, DutyStatus>, out: &mut Vec<Command>) {
         let mine: Vec<(&Unit, Duty)> = s.builders.iter().copied().filter_map(|b| duties.get(&b.id).map(|&d| (b, d))).collect();
         if mine.is_empty() {
             return;
@@ -452,76 +549,102 @@ impl SkirmishAi {
             }
         }
         self.retreating.retain(|&(_, until)| s.now < until + MINUTE);
-        let me = self.player;
-        let power_out = self.energy_avg < Fx::from_ratio(6, 100) && s.e_inc <= s.e_exp;
+        notes.retain(|n| n.place_failed.iter().any(|&(_, until)| s.now < until) || n.cut_off.iter().any(|&(_, _, until)| s.now < until));
+        let base = self.base;
         for (b, duty) in mine {
-            // (In a transport, or busy upgrading an extractor, or just told to build the better
-            // one: left as it is.)
-            if b.carried_by.is_some() || self.upgrades.iter().any(|u| u.builder == b.id) || upgrading.contains(&b.id) {
-                status.insert(b.id, DutyStatus::Working);
-                continue;
+            let home = posts.get(&b.id).map_or(base, |p| p.home);
+            let apart = (!home.within_xz(base, fx(HOMES_APART))).then(|| {
+                notes.iter().position(|n| n.at.within_xz(home, fx(HOMES_APART))).unwrap_or_else(|| {
+                    notes.push(HomeNotes { at: home, place_failed: Vec::new(), cut_off: Vec::new() });
+                    notes.len() - 1
+                })
+            });
+            if let Some(k) = apart {
+                std::mem::swap(&mut self.place_failed, &mut notes[k].place_failed);
+                std::mem::swap(&mut self.cut_off, &mut notes[k].cut_off);
             }
-            // Armed enemies close: away from them first, and it holds back a while after.
-            if self.keep_away(sim, s, b, out) {
-                status.insert(b.id, DutyStatus::GettingAway);
-                continue;
+            self.base = home;
+            self.duty_turn(duty, sim, s, b, &mut plan, &upgrading, fresh, status, out);
+            self.base = base;
+            if let Some(k) = apart {
+                std::mem::swap(&mut self.place_failed, &mut notes[k].place_failed);
+                std::mem::swap(&mut self.cut_off, &mut notes[k].cut_off);
             }
-            // (A helper at a factory, a Guard among its orders, is left to its factory but looked at
-            // again every couple of seconds, and at once when it has just been given this duty: work
-            // of the duty's own takes it off the factory. One on its way to a job, or at it, finishes
-            // that first: a duty starts when the unit is free.)
-            let helper = b.orders.iter().any(|o| matches!(o, Order::Guard(_)));
-            let new = fresh.remove(&b.id);
-            let look = helper && (new || (s.now / THINK_TICKS + b.id.slot as u64).is_multiple_of(HELPER_LOOK));
-            if !look && self.leave_alone(s, b, power_out, out) {
-                status.insert(b.id, DutyStatus::Working);
-                continue;
-            }
-            // (A job whose way leads through the guns of something armed it has seen is passed over,
-            // and another looked for: up to three tries.)
-            let mut task = None;
-            for _ in 0..3 {
-                match self.duty_task(duty, sim, s, b, &mut plan) {
-                    Some(t) if !self.route_safe(sim, b, &t) => self.shun(s, &t),
-                    other => {
-                        task = other;
-                        break;
-                    }
-                }
-            }
-            if log::log_enabled!(log::Level::Debug) {
-                let name = |t: usize| sim.types.get(t).name.clone();
-                let what = match &task {
-                    Some(Task::Build(t, p) | Task::ReclaimBuild(_, t, p)) => format!("build {} at ({}, {})", name(*t), p.x.to_int(), p.z.to_int()),
-                    Some(t) => format!("{t:?}"),
-                    None => "nothing".into(),
-                };
-                log::debug!("{} min {}: P{me} {} on {} duty at ({}, {}) -> {what}", s.minutes, s.now, name(b.type_id), duty.name(), b.pos.x.to_int(), b.pos.z.to_int());
-            }
-            let Some(task) = task else {
-                // (Nothing to do, and why: looked at again every couple of seconds rather than every
-                // beat, but at once for a unit that was at work till now.)
-                let known = matches!(status.get(&b.id), Some(DutyStatus::Idle(_)));
-                if !known || (s.now / THINK_TICKS + b.id.slot as u64).is_multiple_of(HELPER_LOOK) {
-                    let why = self.idle_why(duty, sim, s, b, &plan);
-                    status.insert(b.id, DutyStatus::Idle(why));
-                }
-                continue;
-            };
-            status.insert(b.id, DutyStatus::Working);
-            // (A helper whose duty has only the same help for it stays as it is.)
-            let same = match &task {
-                Task::Guard(f) => b.orders.iter().any(|o| *o == Order::Guard(*f)),
-                Task::Repair(id) => b.orders.front() == Some(&Order::Repair(*id)),
-                _ => false,
-            };
-            if look && same {
-                continue;
-            }
-            // (Only the defence duty puts up towers: an extractor out in the field is not
-            // given a guard.)
-            self.give_task(sim, s, b, task, duty == Duty::Defence, &mut plan, out);
         }
+    }
+
+    /// One constructor's turn: left at what it is at, taken out of harm's way or given its next job,
+    /// and what it is about noted.
+    #[allow(clippy::too_many_arguments)]
+    fn duty_turn(&mut self, duty: Duty, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan, upgrading: &[UnitId], fresh: &mut BTreeSet<UnitId>, status: &mut BTreeMap<UnitId, DutyStatus>, out: &mut Vec<Command>) {
+        let me = self.player;
+        let power_out = self.power_out(s);
+        // (In a transport, or busy upgrading an extractor, or just told to build the better
+        // one: left as it is.)
+        if b.carried_by.is_some() || self.upgrades.iter().any(|u| u.builder == b.id) || upgrading.contains(&b.id) {
+            status.insert(b.id, DutyStatus::Working);
+            return;
+        }
+        // Armed enemies close: away from them first, and it holds back a while after.
+        if self.keep_away(sim, s, b, out) {
+            status.insert(b.id, DutyStatus::GettingAway);
+            return;
+        }
+        // (A helper at a factory, a Guard among its orders, is left to its factory but looked at
+        // again every couple of seconds, and at once when it has just been given this duty: work
+        // of the duty's own takes it off the factory. One on its way to a job, or at it, finishes
+        // that first: a duty starts when the unit is free.)
+        let helper = b.orders.iter().any(|o| matches!(o, Order::Guard(_)));
+        let new = fresh.remove(&b.id);
+        let look = helper && (new || (s.now / THINK_TICKS + b.id.slot as u64).is_multiple_of(HELPER_LOOK));
+        if !look && self.leave_alone(s, b, power_out, out) {
+            status.insert(b.id, DutyStatus::Working);
+            return;
+        }
+        // (A job whose way leads through the guns of something armed it has seen is passed over,
+        // and another looked for: up to three tries.)
+        let mut task = None;
+        for _ in 0..3 {
+            match self.duty_task(duty, sim, s, b, plan) {
+                Some(t) if !self.route_safe(sim, b, &t) => self.shun(s, &t),
+                other => {
+                    task = other;
+                    break;
+                }
+            }
+        }
+        if log::log_enabled!(log::Level::Debug) {
+            let name = |t: usize| sim.types.get(t).name.clone();
+            let what = match &task {
+                Some(Task::Build(t, p) | Task::ReclaimBuild(_, t, p)) => format!("build {} at ({}, {})", name(*t), p.x.to_int(), p.z.to_int()),
+                Some(t) => format!("{t:?}"),
+                None => "nothing".into(),
+            };
+            log::debug!("{} min {}: P{me} {} on {} duty at ({}, {}) -> {what}", s.minutes, s.now, name(b.type_id), duty.name(), b.pos.x.to_int(), b.pos.z.to_int());
+        }
+        let Some(task) = task else {
+            // (Nothing to do, and why: looked at again every couple of seconds rather than every
+            // beat, but at once for a unit that was at work till now.)
+            let known = matches!(status.get(&b.id), Some(DutyStatus::Idle(_)));
+            if !known || (s.now / THINK_TICKS + b.id.slot as u64).is_multiple_of(HELPER_LOOK) {
+                let why = self.idle_why(duty, sim, s, b, plan);
+                status.insert(b.id, DutyStatus::Idle(why));
+            }
+            return;
+        };
+        status.insert(b.id, DutyStatus::Working);
+        // (A helper whose duty has only the same help for it stays as it is.)
+        let same = match &task {
+            Task::Guard(f) => b.orders.iter().any(|o| *o == Order::Guard(*f)),
+            Task::Repair(id) => b.orders.front() == Some(&Order::Repair(*id)),
+            _ => false,
+        };
+        if look && same {
+            return;
+        }
+        // (Only the defence duty puts up towers: an extractor out in the field is not
+        // given a guard.)
+        self.give_task(sim, s, b, task, duty == Duty::Defence, plan, out);
     }
 
     /// Why a builder on a duty found nothing to do (for the player to be told): looked at only then.
@@ -538,9 +661,13 @@ impl SkirmishAi {
                 let free = self.deposit_in_reach(sim, s, b, plan);
                 if free && t2 && !(s.m_inc >= fx(ADVANCED_INCOME) || s.metal >= fx(ADVANCED_STOCK)) {
                     IdleReason::WaitingForIncome(ADVANCED_INCOME)
-                } else if !free && t2 && s.m_inc < fx(UPGRADE_INCOME) && self.upgrade_in_reach(sim, s, b, plan) {
-                    // (Small extractors of ours it would replace, once the income can pay.)
-                    IdleReason::WaitingForIncome(UPGRADE_INCOME)
+                } else if t2 && self.upgrade_in_reach(sim, s, b, plan) {
+                    // (Small extractors of ours it would replace, once the income can pay; or the
+                    // others are at them, two at a time.)
+                    match self.upgrade_income(sim, s, b) {
+                        Some(wanted) => IdleReason::WaitingForIncome(wanted),
+                        None => IdleReason::NoDeposits,
+                    }
                 } else if !free {
                     IdleReason::NoDeposits
                 } else {
@@ -580,14 +707,16 @@ impl SkirmishAi {
         }
     }
 
-    /// Whether a free metal deposit is within an economy builder's reach: not taken, not lately lost,
-    /// not deep in enemy land or under fire, explored, and where a builder of its kind can go.
+    /// Whether a free metal deposit is within an economy builder's reach: not taken (nor by one on its
+    /// way there), not lately lost, not deep in enemy land or under fire, explored, and where a
+    /// builder of its kind can go.
     fn deposit_in_reach(&self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> bool {
         let far = self.economy_far(s, b, plan);
         let walker = !self.expander(b.type_id) && !self.info[b.type_id].commander && self.info[b.type_id].kind == Locomotion::Ground;
         self.deposits.iter().any(|d| {
             d.owner.is_none()
                 && d.avoid_until <= s.now
+                && plan.free(d.pos, fx(16))
                 && !(walker && d.far)
                 && dist(d.pos, self.base) <= far
                 && !self.enemy_ground(d.pos)
@@ -604,7 +733,19 @@ impl SkirmishAi {
         }
         let (_, opts) = self.duty_options(sim, b);
         let far = Some(self.economy_far(s, b, plan));
-        self.best_upgrade(sim, &opts).is_some_and(|best| !self.upgrade_candidates(sim, s, best, far).is_empty())
+        self.best_upgrade(sim, &opts).is_some_and(|best| self.upgrade_candidates(sim, s, best, far).into_iter().any(|(i, old)| self.room_for_better(sim, best, i, old)))
+    }
+
+    /// The metal income an advanced constructor waits for before it replaces an extractor of ours
+    /// (none: it is not the metal that keeps it from it).
+    fn upgrade_income(&self, sim: &Battle, s: &Survey, b: &Unit) -> Option<i64> {
+        let (_, opts) = self.duty_options(sim, b);
+        let best = self.best_upgrade(sim, &opts)?;
+        if s.m_inc < fx(UPGRADE_INCOME) {
+            Some(UPGRADE_INCOME)
+        } else {
+            self.too_broke_to_upgrade(sim, s, best).then_some(BROKE_INCOME)
+        }
     }
 
     /// The next job for a constructor on a duty.
@@ -634,8 +775,9 @@ impl SkirmishAi {
     /// The economy, kept plain so that a player can tell what it will do: its own kinds of
     /// building left unfinished near by finished first; power when it is all but gone; free metal
     /// (an advanced constructor's costly mines once the income can pay for them); more power when
-    /// it runs short; an advanced constructor's better extractors in place of small ones of ours;
-    /// metal makers with power to spare; else home.
+    /// it runs short; an advanced constructor's better extractors in place of small ones of ours
+    /// (before free metal, when that is a good deal farther off); metal makers with power to spare;
+    /// else home.
     fn economy_duty(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         let (all_opts, opts) = self.duty_options(sim, b);
         let t2 = self.info[b.type_id].tech >= 2;
@@ -660,18 +802,26 @@ impl SkirmishAi {
         // at a time.)
         let mines = !t2 || (s.m_inc >= fx(ADVANCED_INCOME) || s.metal >= fx(ADVANCED_STOCK)) && pend(plan, Role::Extractor) < 2;
         let far = Some(self.economy_far(s, b, plan));
-        if mines && let Some(t) = self.extractor_task(sim, s, b, &all_opts, far, plan) {
-            return Some(t);
-        }
-        if e_low && pend(plan, Role::Generator) < gen_limit && let Some(t) = self.plant_task(sim, s, b, &all_opts, plan) {
-            return Some(t);
-        }
-        // With the free metal in reach taken, an advanced constructor puts better extractors in
+        // With the free metal at hand taken, an advanced constructor puts better extractors in
         // place of small ones of ours, the richest nearest home first, once the income can pay
         // (`upgrade_task`: two at a time, with power to run them). The old one is reclaimed for
         // its metal and never blown up, and only where the better one will stand once it is gone:
         // no deposit is left bare. The player is told of each (`DutyEvent::Upgrade`).
-        if mines && t2 && sim.unit_type(b).def.can_reclaim && let Some(t) = self.upgrade_task(sim, s, b, &opts, far) {
+        let upgrade = if t2 && sim.unit_type(b).def.can_reclaim { self.upgrade_task(sim, s, b, &opts, far) } else { None };
+        if mines && let Some(t) = self.extractor_task(sim, s, b, &all_opts, far, plan) {
+            // (Not at the far edge of its reach while one of ours stands at hand: a free deposit two
+            // screens off took every advanced constructor from the base's own, whichever way a new
+            // building had moved the middle of the base.)
+            let off = |t: &Task| Self::task_places(sim, self, t).first().map_or(0, |&p| dist(b.pos, p));
+            return match upgrade {
+                Some(u) if off(&t) > off(&u) + UPGRADE_AT_HAND => Some(u),
+                _ => Some(t),
+            };
+        }
+        if e_low && pend(plan, Role::Generator) < gen_limit && let Some(t) = self.plant_task(sim, s, b, &all_opts, plan) {
+            return Some(t);
+        }
+        if let Some(t) = upgrade {
             return Some(t);
         }
         // Power to spare: metal makers (sooner when metal is what holds everything up).

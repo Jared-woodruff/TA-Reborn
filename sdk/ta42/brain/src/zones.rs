@@ -416,10 +416,13 @@ impl SkirmishAi {
             let i = &self.info[t];
             let profile = self.threat_profiles.get(t).cloned().unwrap_or_default();
             let z = &mut self.zones.zones[zi];
-            add(&mut z.enemy, profile.values);
+            // (One last seen unfinished is something to go for, and no threat yet.)
+            if !self.enemy_frames.contains_key(&id) {
+                add(&mut z.enemy, profile.values);
+                z.enemy_range = z.enemy_range.max(i.range.max(i.air_range));
+            }
             z.known.push((t, pos));
             z.enemy_value = z.enemy_value.saturating_add(i.cost);
-            z.enemy_range = z.enemy_range.max(i.range.max(i.air_range));
         }
     }
 }

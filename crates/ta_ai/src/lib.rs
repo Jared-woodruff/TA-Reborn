@@ -96,6 +96,8 @@ impl Clone for ReachKnown {
 const START_NEAR: i64 = 400;
 /// Enemy buildings within this (px) of one of `enemy_bases` are that base.
 const BASE_NEAR: i64 = 900;
+/// How long an enemy building seen unfinished, and not seen since, is taken for unfinished.
+const FRAME_TICKS: u64 = 2 * MINUTE;
 /// An enemy factory further than this (px) from every base known is a base of its own.
 const FOUND_APART: i64 = 1500;
 /// A radar contact, of a kind not known, as a threat: the reach and worth of an armed unit.
@@ -633,15 +635,19 @@ pub struct SkirmishAi {
     /// Our buildings and unit health last think (to notice losses and damage).
     buildings: Vec<(UnitId, FxVec3)>,
     health: Vec<(UnitId, Fx)>,
+    /// The site each of our builders was on its way to or at last think, and what it was to build
+    /// there (to notice those lost on it).
+    at_sites: Vec<(UnitId, usize, FxVec3)>,
     /// Where we recently lost buildings, and where our units were hurt.
     lost_spots: Vec<(FxVec3, u64)>,
     alerts: Vec<(FxVec3, u64)>,
     /// Enemy buildings we have seen (id, place, type, whose), until we see their place without
-    /// them or their player is out of the game; and of those, the ones last seen unfinished.
+    /// them or their player is out of the game; and of those, the ones last seen unfinished, and
+    /// when: they guard nothing yet (one not seen for `FRAME_TICKS` is taken for finished).
     /// (Never looked up unseen: a building destroyed out of our sight is remembered until we
     /// look.)
     enemy_buildings: Vec<(UnitId, FxVec3, usize, u8)>,
-    enemy_frames: std::collections::BTreeSet<UnitId>,
+    enemy_frames: std::collections::BTreeMap<UnitId, u64>,
     /// Enemy fighting units seen in the last few minutes: id, cost, when last seen, whether a
     /// ship, and whose; and where an enemy Commander was last seen, when, and whose (and its
     /// type).
@@ -697,14 +703,23 @@ pub struct SkirmishAi {
     /// (The player's helper only.) How often each feature has been found out of a builder's reach
     /// (the memory of it grows each time: the same trip is not made every few minutes for ever).
     feature_strikes: Vec<(usize, u8)>,
-    /// Constructors told to go home lately (builder, tick), and those that could
+    /// Constructors told to go home lately (builder, where to, tick), and those that could
     /// not (until when they are not told again).
-    issued_homes: Vec<(UnitId, u64)>,
+    issued_homes: Vec<(UnitId, FxVec3, u64)>,
     homeless: Vec<(UnitId, u64)>,
     /// Constructors getting away from armed enemies: until when they hold back.
     retreating: Vec<(UnitId, u64)>,
+    /// When the power was last not out (`power_out`).
+    lit_at: u64,
+    /// The energy income an upgrade in place waits for (`run_upgrades_in_place`), 0 with none waiting.
+    upgrade_power: Fx,
     /// Types no site was found for lately, and until when not to search again.
     place_failed: Vec<(usize, u64)>,
+    /// Ground cut off from the base (a movement class's region, as a builder carried across the
+    /// water stands on): sites round the base were free but none could be reached from it. Until
+    /// when its builders are not sent searching again (each search looks at some twenty thousand
+    /// places, and a cut-off builder searched them all, for every kind of building in turn).
+    cut_off: Vec<(ta_ai_api::world::MoveSpec, ta_ai_api::world::Region, u64)>,
     /// Strips in front of our factories that must stay free (x0, z0, x1, z1).
     lanes: Vec<(i64, i64, i64, i64)>,
     /// Where finished units gather.
@@ -762,6 +777,10 @@ pub struct SkirmishAi {
     /// When a plane last swept the map for what is left of an all-but-beaten enemy, and the
     /// most enemy buildings known at once.
     last_hunt: u64,
+    /// When idle attackers were last sent to search for what is left of a beaten enemy, and the
+    /// places searched lately, by them or by a plane, with when they may be again (`search_rounds`).
+    last_search: u64,
+    searched: Vec<(FxVec3, u64)>,
     enemy_buildings_peak: usize,
     /// Factories that started a unit lately, and when (Easy's slower production).
     produced: Vec<(UnitId, u64)>,
@@ -888,6 +907,8 @@ struct Survey<'a> {
     m_inc: Fx,
     e_inc: Fx,
     e_exp: Fx,
+    /// What our builders, weapons and buildings ask for, paid or not (`e_exp`: what was paid).
+    e_wanted: Fx,
     metal: Fx,
     energy: Fx,
     /// Storage room for energy.
@@ -1286,6 +1307,7 @@ impl SkirmishAi {
             reach_known: Default::default(),
             buildings: Vec::new(),
             health: Vec::new(),
+            at_sites: Vec::new(),
             lost_spots: Vec::new(),
             alerts: Vec::new(),
             enemy_buildings: Vec::new(),
@@ -1316,7 +1338,10 @@ impl SkirmishAi {
             issued_homes: Vec::new(),
             homeless: Vec::new(),
             retreating: Vec::new(),
+            lit_at: 0,
+            upgrade_power: Fx::ZERO,
             place_failed: Vec::new(),
+            cut_off: Vec::new(),
             lanes: Vec::new(),
             rally: base,
             tech_site: None,
@@ -1348,6 +1373,8 @@ impl SkirmishAi {
             scout_lost: None,
             massing_since: None,
             last_hunt: 0,
+            last_search: 0,
+            searched: Vec::new(),
             enemy_buildings_peak: 0,
             produced: Vec::new(),
             yard: Vec::new(),
@@ -1415,6 +1442,7 @@ impl SkirmishAi {
         }
         self.plan_air_cover(sim, &s);
         self.run_makers(sim, &s, &mut out);
+        self.run_extractors(sim, &s, &mut out);
         self.arm_defenses(sim, &s, &mut out);
         self.run_commander(sim, &s, &mut out);
         self.plan_navy(sim, &s);
@@ -1511,6 +1539,7 @@ impl SkirmishAi {
             m_inc: eco.metal_income,
             e_inc: eco.energy_income,
             e_exp: eco.energy_expense,
+            e_wanted: eco.energy_wanted,
             metal: eco.metal,
             energy: eco.energy,
             e_cap: eco.energy_capacity,
@@ -1741,6 +1770,29 @@ impl SkirmishAi {
             }
         }
         self.buildings = now_buildings;
+        // Builders lost on their way to a site, or at one before its frame was laid: the place is as
+        // one where a building was lost. (Nothing told so, and the next free one went for the same
+        // deposit, still the nearest, and the one after it, each to the same guns: ten in six
+        // minutes, and a factory making nothing else.)
+        let at_sites: Vec<(UnitId, usize, FxVec3)> = s
+            .builders
+            .iter()
+            .filter_map(|b| b.orders.iter().find_map(|o| if let Order::Build { type_id, pos } = o { Some((b.id, *type_id, *pos)) } else { None }))
+            .collect();
+        for (id, type_id, pos) in std::mem::replace(&mut self.at_sites, at_sites) {
+            if sim.unit(id).is_some_and(|u| !u.dead) {
+                continue;
+            }
+            if self.info[type_id].role != Role::Extractor {
+                self.failed.push((type_id, pos, now));
+                continue;
+            }
+            // (Once, where its frame went with it.)
+            for d in self.deposits.iter_mut().filter(|d| d.avoid_until <= now && d.pos.within_xz(pos, fx(48))) {
+                d.losses += 1;
+                d.avoid_until = now + LOST_SPOT_TICKS * d.losses.min(4) as u64;
+            }
+        }
         self.lost_spots.retain(|(_, t)| now < t + 4 * MINUTE);
         self.failed.retain(|(_, _, t)| now < t + 3 * MINUTE);
 
@@ -1824,7 +1876,7 @@ impl SkirmishAi {
                 if e.is_complete() {
                     self.enemy_frames.remove(&e.id);
                 } else {
-                    self.enemy_frames.insert(e.id);
+                    self.enemy_frames.insert(e.id, now);
                 }
             }
             if e.is_complete() && kind != Locomotion::Static && (i.ground_dps > 0 || i.air_dps > 0) {
@@ -1874,7 +1926,7 @@ impl SkirmishAi {
         let friendly: rustc_hash::FxHashSet<_> = s.own.iter().chain(&s.allies).map(|u| u.id).collect();
         self.enemy_buildings.retain(|&(id, p, _, _)| !friendly.contains(&id) && (seen_now.contains(&id) || !sim.in_sight(me, p)));
         let kept: rustc_hash::FxHashSet<UnitId> = self.enemy_buildings.iter().map(|b| b.0).collect();
-        self.enemy_frames.retain(|id| kept.contains(id));
+        self.enemy_frames.retain(|id, &mut seen| kept.contains(id) && now < seen + FRAME_TICKS);
         self.enemy_buildings_peak = self.enemy_buildings_peak.max(self.enemy_buildings.len());
         self.enemy_air_plant = self.enemy_buildings.iter().any(|&(_, _, t, _)| self.info[t].role == Role::Factory && self.info[t].kind == Locomotion::Air);
         // Anti-aircraft buildings seen finished cover where they stand when out of sight too: the
@@ -1884,7 +1936,7 @@ impl SkirmishAi {
         for &(id, pos, ty, _) in &self.enemy_buildings {
             let i = &self.info[ty];
             let (armed, aa) = (self.helper && i.ground_dps > 0, i.air_dps > 0);
-            if !(armed || aa) || seen_now.contains(&id) || self.enemy_frames.contains(&id) {
+            if !(armed || aa) || seen_now.contains(&id) || self.enemy_frames.contains_key(&id) {
                 continue;
             }
             if armed {
@@ -2005,7 +2057,7 @@ impl SkirmishAi {
         self.enemy_buildings.retain(|b| !out(b.3));
         if self.enemy_buildings.len() < known {
             let kept: rustc_hash::FxHashSet<UnitId> = self.enemy_buildings.iter().map(|b| b.0).collect();
-            self.enemy_frames.retain(|id| kept.contains(id));
+            self.enemy_frames.retain(|id, _| kept.contains(id));
         }
         self.enemy_army.retain(|a| !out(a.4));
         if self.enemy_commander.is_some_and(|c| out(c.3)) {
@@ -2287,10 +2339,12 @@ impl SkirmishAi {
         self.deposits.iter().any(|d| d.marked && d.pos.within_xz(pos, r)) || self.vents.iter().any(|v| v.pos.within_xz(pos, r))
     }
 
-    /// Cells of slack a builder needs around a site to work on it.
+    /// Cells of slack a builder needs around a site to work on it (a reach longer than the map is as
+    /// good as the map's length).
     fn build_slack(sim: &Battle, b: &Unit, type_id: usize) -> i32 {
         let t = sim.types.get(type_id);
-        (sim.unit_type(b).build_distance.to_int() / 16) as i32 + (t.footprint.0.max(t.footprint.1) as i32 + 1) / 2 + 1
+        let reach = (sim.unit_type(b).build_distance.to_int() / 16).min(sim.world.width.max(sim.world.height) as i64);
+        reach as i32 + (t.footprint.0.max(t.footprint.1) as i32 + 1) / 2 + 1
     }
 
     fn builder_reaches(&self, sim: &Battle, b: &Unit, site: FxVec3, type_id: usize) -> bool {
@@ -2333,6 +2387,11 @@ impl SkirmishAi {
         if self.place_failed.iter().any(|&(t, until)| t == type_id && sim.tick < until) {
             return None;
         }
+        let ground = self.info[b.type_id].spec.map(|spec| (spec, map::region_at(&sim.world, &spec, b.pos)));
+        self.cut_off.retain(|&(_, _, until)| sim.tick < until);
+        if ground.is_some_and(|(spec, region)| self.cut_off.iter().any(|&(s, r, _)| s == spec && r == region)) {
+            return None;
+        }
         let points = [self.zone_point(sim, zone, radius), self.zone_point(sim, zone, radius + 90)];
         let r = fx(sim.types.get(type_id).radius.to_int() + 16);
         // (A factory that walks and builds only standing is put up on dry land: in the sea it
@@ -2352,6 +2411,23 @@ impl SkirmishAi {
             .find_map(|&p| self.find_site_for_where(sim, b, type_id, p, 20, &|_| true, &free, &reaches))
             // A crowded base: search outwards from the centre.
             .or_else(|| self.find_site_for_where(sim, b, type_id, self.base, 64, &|_| true, &free, &reaches));
+        // Room there was, but not where the builder can get to, nor can it get home: the ground
+        // it stands on is cut off from the base (its other builders too), not the base full. (Noted
+        // as the base full, it barred every builder from that building for 15 seconds, over and
+        // over.) (The searches above left the places out of reach out first: whether one would have
+        // done but for its reach is asked again, of them alone, the first such place enough.)
+        if site.is_none()
+            && let Some((spec, region)) = ground
+            && !self.builder_reaches(sim, b, self.base, type_id)
+            && {
+                let out_of_reach = |site: FxVec3| !self.builder_reaches(sim, b, site, type_id);
+                points.iter().any(|&p| self.find_site_where(sim, type_id, p, 20, &|_| true, &free, &out_of_reach).is_some()) || self.find_site_where(sim, type_id, self.base, 64, &|_| true, &free, &out_of_reach).is_some()
+            }
+        {
+            log::debug!("P{} finds region {region} cut off from its base", self.player);
+            self.cut_off.push((spec, region, sim.tick + 15 * SECOND));
+            return None;
+        }
         if site.is_none() {
             log::debug!("P{} found no site for {} ({:?} zone)", self.player, sim.types.get(type_id).name, zone as u8);
             self.place_failed.retain(|&(t, _)| t != type_id);

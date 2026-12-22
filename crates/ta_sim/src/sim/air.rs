@@ -317,6 +317,20 @@ impl Sim {
         t.locomotion == Locomotion::Air && !t.hover_attack
     }
 
+    /// How far over the ground an aircraft that cruises at `cruise_alt` is clear of it.
+    fn clear_height(cruise_alt: Fx) -> Fx {
+        (cruise_alt / 3).min(Fx::from_int(30))
+    }
+
+    /// Whether aircraft `u`, of type `t`, is in flight, clear of the ground (or the water) under it:
+    /// not standing there, nor on a deck, nor on its way up from either or from its plant's floor.
+    /// Only there do its weapons fire (`update_weapons`): one standing on the ground fired its
+    /// missiles and its lasers at what went by.
+    pub(crate) fn clear_of_ground(&self, u: &Unit, t: &UnitType) -> bool {
+        let under = self.world.height_at(u.pos.x, u.pos.z).max(self.world.sea_level);
+        !u.landed && u.pos.y >= under + Self::clear_height(u.cruise_alt.unwrap_or(t.cruise_alt))
+    }
+
     /// Aircraft flight: climb to cruise altitude, fly towards the goal (banking into
     /// turns), land when idle over land and take off again when given something to do.
     /// Attack passes keep full speed through the goal. A gunship firing on what it holds over
@@ -403,7 +417,7 @@ impl Sim {
                 Some(Order::Attack(t) | Order::ManualFire(t)) => Some(*t),
                 _ => current.weapons.iter().find_map(|w| w.target),
             }?;
-            self.target_point(target).filter(|_| self.target_known(target, current.owner)).map(|point| (target, point))
+            self.target_point(target).filter(|_| self.attack_follows(id, target, current.owner)).map(|point| (target, point))
         }).flatten();
         let aim = aimed.map(|(_, point)| point);
         // A gunship firing on what it holds over strafes round it rather than hang still
@@ -448,7 +462,7 @@ impl Sim {
         let landing = !external && can_land && (pad.is_some() || !busy && u.idle_ticks > IDLE_BEFORE_LANDING);
         // Horizontal flight only once clear of the ground (take-off climbs first; on its way to
         // land, clear of all the ground on the way).
-        let airborne = u.pos.y >= under + (cruise_alt / 3).min(Fx::from_int(30));
+        let airborne = u.pos.y >= under + Self::clear_height(cruise_alt);
         // Going to its place to land (on the ground or a deck), a plane moves as it hovers when
         // idle: a place nearer than its turning circle it would circle for ever.
         let plane = t.is_plane() && (external || u.path_goal.is_none());

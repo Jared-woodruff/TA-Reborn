@@ -6,6 +6,7 @@
 //! the Commander, `TA_TEST_ANTI=1` gives the computer a Fortitude with two interceptors beside
 //! its Commander as the first strike is ordered (those two print what happens, unjudged).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use ta_ai::{Difficulty, SkirmishAi};
@@ -16,10 +17,11 @@ use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, Target, Uni
 
 /// Our silo strikes at the computer's Commander, as it builds and repairs round its base among
 /// its buildings, every 40 seconds: each missile comes down where the Commander stood as it was
-/// launched (never after it, as TA's), on the Commander at its work there (the first leaves it
-/// what TA's 2,900 to a Commander leave, or less, the buildings round it blowing up too), and the
-/// second at the latest destroys it. Steered straight at it from the top of their climb, they
-/// came in low and went off against the buildings in front of it, 100 to 300 px short.
+/// launched (never after it, as TA's: in the half minute of its flight the Commander may have
+/// walked away), or against a tall building right beside it there. One that finds it still at its
+/// work takes what TA's 2,900 to a Commander take, and the strikes destroy it. Steered straight at
+/// it from the top of their climb, they came in low and went off against the buildings in front of
+/// it, 100 to 300 px short.
 #[test]
 fn nukes_destroy_a_computer_players_commander_about_its_base() {
     let Ok(install) = ta_vfs::install::discover(None) else { eprintln!("TA install not found; skipping"); return };
@@ -50,8 +52,10 @@ fn nukes_destroy_a_computer_players_commander_about_its_base() {
     let anti = std::env::var("TA_TEST_ANTI").is_ok_and(|v| v == "1");
     let first: u64 = 30 * 60 * std::env::var("TA_TEST_FIRST").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
     let weapon = sim.unit_type(sim.unit(silo).unwrap()).weapons[0].unwrap();
-    let (mut ordered, mut aimed, mut blasts) = (0usize, Vec::new(), Vec::new());
-    for tick in 0..first + 30 * 60 * 6 {
+    // (Where the Commander stood as each missile now in flight was launched; how far from there each
+    // went off, and whether it was still there then, with its health before and after.)
+    let (mut ordered, mut stood, mut blasts) = (0usize, VecDeque::new(), Vec::new());
+    for tick in 0..first + 30 * 60 * 8 {
         let mut commands = ai.think(&sim);
         if tick == first && anti {
             let t = types.id("CORFMD").unwrap();
@@ -60,24 +64,28 @@ fn nukes_destroy_a_computer_players_commander_about_its_base() {
                 sim.grant_stockpile(fmd, 2);
             }
         }
-        if tick >= first && (tick - first).is_multiple_of(30 * 40) && ordered < 4 && let Some(c) = sim.unit(core).filter(|c| !c.dead) {
+        if tick >= first && (tick - first).is_multiple_of(30 * 40) && ordered < 10 && let Some(c) = sim.unit(core).filter(|c| !c.dead) {
             println!("tick {tick}: strike {ordered} at the Commander ({} health, at {:?})", c.health.to_f32(), c.pos.to_f32());
             let target = if by_ground { Target::Ground(c.pos) } else { Target::Unit(core) };
             commands.push(Command::Order { player: 0, units: vec![silo], order: Order::Attack(target), queue: false });
-            aimed.push(c.pos);
             ordered += 1;
         }
+        let before = sim.unit(core).map(|c| (c.pos, c.health.to_f32()));
         sim.step(&commands);
         for e in sim.take_events() {
             match e {
+                SimEvent::WeaponFired { unit, .. } if unit == silo => stood.extend(before.map(|b| b.0)),
                 SimEvent::Explosion { weapon: w, pos, .. } if w == weapon => {
-                    let c = sim.unit(core).filter(|c| !c.dead);
-                    let target_pos = aimed.get(blasts.len()).copied();
-                    let off = target_pos.map(|t| t.distance_xz(pos).to_f32());
-                    println!("tick {tick}: the missile went off at {:?}, {off:?} px from where the Commander stood at launch, left {:?} health", pos.to_f32(), c.map(|c| c.health.to_f32()));
-                    blasts.push(off);
+                    let (Some(at), Some((now, health))) = (stood.pop_front(), before) else { continue };
+                    let left = sim.unit(core).filter(|c| !c.dead).map_or(0.0, |c| c.health.to_f32());
+                    let (off, there) = (at.distance_xz(pos).to_f32(), at.within_xz(now, Fx::from_int(40)));
+                    println!("tick {tick}: the missile went off at {:?}, {off} px from where the Commander stood at launch ({}), {health} health to {left}", pos.to_f32(), if there { "still there" } else { "gone from there" });
+                    blasts.push((off, there, health, left));
                 }
-                SimEvent::Intercepted { pos, .. } => println!("tick {tick}: intercepted at {:?}", pos.to_f32()),
+                SimEvent::Intercepted { pos, .. } => {
+                    println!("tick {tick}: intercepted at {:?}", pos.to_f32());
+                    stood.pop_front();
+                }
                 _ => {}
             }
         }
@@ -88,9 +96,9 @@ fn nukes_destroy_a_computer_players_commander_about_its_base() {
     if anti || by_ground {
         return;
     }
-    assert!(sim.unit(core).is_none_or(|u| u.dead), "two nukes destroy the computer's Commander: {blasts:?}");
-    assert!(blasts.len() <= 2, "the second at the latest: {blasts:?}");
-    for off in blasts.iter().flatten() {
-        assert!(*off <= 40.0, "each comes down on the Commander: {blasts:?}");
+    assert!(sim.unit(core).is_none_or(|u| u.dead), "the strikes destroy the computer's Commander: {blasts:?}");
+    for &(off, there, health, left) in &blasts {
+        assert!(off <= 64.0, "each comes down where the Commander stood: {blasts:?}");
+        assert!(!there || left <= (health - 2000.0).max(0.0), "one that finds it there takes most of its health: {blasts:?}");
     }
 }

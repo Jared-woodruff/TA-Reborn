@@ -17,7 +17,7 @@ use ta_sim::{Command, Fx, FxVec3, SignalKind, Sim, SimEvent};
 /// The made-up battle's checksum after ten minutes of the starter kit against itself. The game's
 /// own computer players (on a module's turns) and the simulation decide it: a change to either
 /// changes it (the test prints the new one), and every computer must come to the same.
-const MADE_UP_CHECKSUM: u64 = 0x7aef_4500_06fa_1d83;
+const MADE_UP_CHECKSUM: u64 = 0xb688_f66b_75a7_c14b;
 
 /// A computer player, as the game's own takes it and as the starter's options.
 #[derive(Clone, Copy, Debug)]

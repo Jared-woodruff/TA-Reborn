@@ -74,6 +74,15 @@ impl Sim {
         Some(if charges { AltFire::Charge } else { AltFire::Trigger })
     }
 
+    /// Whether what unit `id`'s second trigger fires can be fired where it is: not a Commander's
+    /// D-gun wholly under the water, which is not charged there either.
+    pub fn alt_fires_here(&self, id: UnitId) -> bool {
+        let Some(unit) = self.unit(id) else { return false };
+        let slots = unit.weapon_slots(self.types.get(unit.type_id));
+        let [_, alt] = self.trigger_slots(self.types.get(unit.type_id), slots);
+        (0..MAX_WEAPONS).any(|slot| alt[slot] && slots[slot].is_some_and(|w| self.weapon_can_fire_from(unit, self.weapon_types.get(w))))
+    }
+
     /// The weapons, by slot, that a driven unit's two triggers fire, of a unit of type `ty` carrying
     /// `slots`, each weapon on one of them: the second trigger has those a manual-fire order fires
     /// (`Sim::dgun_slots`: a Commander's D-gun), else the second of two weapons (a destroyer's depth

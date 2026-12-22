@@ -25,7 +25,9 @@ behind.
   threat in it, ours and the enemy's, by kind (direct and indirect fire, anti-air, aircraft,
   ships), kept afresh each think from what its side sees and remembers.
 - **Demand-led building** (`ta42ai_build.rs`): defences, anti-air and power where the ledger says
-  they are wanted, before more of the usual; production held while the economy stalls.
+  they are wanted, before more of the usual; production held while the economy stalls. Small
+  power plants up to twelve, eight once it has an advanced constructor, but past that too while
+  its power is out and metal lies unused.
 - **Zone forces** (`ta42ai_unit.rs`): groups sent at the enemy's zones worth the most against the
   defence seen there, raiders on the side, recalled when the base is threatened and they can be
   back in time; waves held until the zone ahead can be taken.
@@ -43,9 +45,6 @@ behind.
   says to keep to them.
 - **Its styles** (`ta42ai.rs`): general, rush, turtle, tech, air, land and naval, each a set of
   priorities over the same decisions.
-- **Ground cut off from the base** (`SkirmishAi::place`): a builder carried across the water, with
-  free sites round the base that it cannot get to, is not sent searching the base again for a
-  while, nor are the others on that ground (each search looks at some twenty thousand places).
 
 ## Its options
 

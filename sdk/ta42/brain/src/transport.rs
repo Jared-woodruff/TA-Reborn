@@ -335,7 +335,7 @@ impl SkirmishAi {
 
     /// Enemy buildings that shoot at aircraft: position, reach, cost.
     fn aa_sites(&self) -> Vec<(FxVec3, i64, i64)> {
-        self.enemy_buildings.iter().filter(|(_, _, t, _)| self.info[*t].air_dps > 0).map(|&(_, p, t, _)| (p, 560, self.info[t].cost)).collect()
+        self.enemy_buildings.iter().filter(|(id, _, t, _)| self.info[*t].air_dps > 0 && !self.enemy_frames.contains_key(id)).map(|&(_, p, t, _)| (p, 560, self.info[t].cost)).collect()
     }
 
     /// A spot near `target` to set units of movement class `spec` down: ground they can

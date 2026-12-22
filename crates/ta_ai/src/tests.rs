@@ -593,11 +593,11 @@ fn remembered_factory_remains_an_air_target_after_los_is_lost() {
     let mut commands = Vec::new();
     ai.run_air(&w(&sim), &survey, &mut commands);
     let at = sim.unit(factory).unwrap().pos;
-    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Move(p), queue: false, .. } if *p == at)), "planes first approach the remembered position");
-    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Attack(Target::Unit(id)), queue: true, .. } if *id == factory)));
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Attack(Target::Unit(id)), queue: false, .. } if *id == factory)), "planes sent at the building as it is remembered");
+    assert!(commands.iter().any(|c| matches!(c, ta_ai_api::Command::Order { order: Order::Move(p), queue: true, .. } if *p == at)), "and on to its place");
     sim.step(&sim_cmds(&commands));
     for id in planes {
-        assert!(matches!(sim.unit(id).unwrap().orders.front(), Some(Order::Move(p)) if *p == at));
+        assert!(matches!(sim.unit(id).unwrap().orders.front(), Some(Order::Attack(Target::Unit(t))) if *t == factory), "the order holds with the building out of sight");
     }
 }
 
@@ -1337,8 +1337,11 @@ fn the_duties_are_kept_for_a_saved_game_and_put_back_on_what_is_still_there() {
     for (id, duty) in [(lost, Duty::Reclaim), (given, Duty::Repair), (plant, Duty::Repair), (not_a_builder, Duty::Economy)] {
         officer.set(id, Some(duty));
     }
+    // (One has worked a while: it has a place to work round. The others' duties have not begun.)
+    let place = |x: i64, z: i64| crate::duty::Post { at: FxVec3::from_ints(x, 0, z), settled: true, home: FxVec3::ZERO };
+    officer.posts.insert(b, place(700, 520));
     let bytes = officer.export();
-    assert_eq!(bytes.len(), 5 + 9 * 6);
+    assert_eq!(bytes.len(), 5 + 17 * 6);
     assert_eq!(bytes, officer.clone().export(), "the same bytes every time");
     // The battle goes on: one constructor is lost, another given to an ally; the plant and the tank
     // never could serve (the bytes are the officer's own, but a hand-made file may name them).
@@ -1349,8 +1352,16 @@ fn the_duties_are_kept_for_a_saved_game_and_put_back_on_what_is_still_there() {
     assert_eq!(loaded.units().collect::<Vec<_>>(), [(a, Duty::Economy), (b, Duty::Defence)]);
     // (Put back, a duty is a fresh one: the unit is looked at at the next beat.)
     assert!(loaded.fresh.contains(&a) && loaded.fresh.contains(&b));
+    // It works on round the same place, not round where it stood as the battle was saved.
+    assert_eq!(loaded.posts.iter().map(|(&id, p)| (id, p.at, p.settled)).collect::<Vec<_>>(), [(b, FxVec3::from_ints(700, 0, 520), true)]);
+    // A game saved before the places were kept: the duties alone.
+    let old: Vec<u8> = [vec![1], bytes[1..5].to_vec(), bytes[5..].chunks(17).flat_map(|e| e[..9].to_vec()).collect()].concat();
+    let mut from_old = DutyOfficer::new(0, &sim);
+    assert_eq!(from_old.import(&sim, &old), 2);
+    assert_eq!(from_old.units().collect::<Vec<_>>(), loaded.units().collect::<Vec<_>>());
+    assert!(from_old.posts.is_empty());
     // What makes no sense puts back nothing, and never fails.
-    let unknown = [bytes[..5].to_vec(), vec![0; 9]].concat();
+    let unknown = [bytes[..5].to_vec(), vec![0; 17]].concat();
     let mut other = DutyOfficer::new(0, &sim);
     for junk in [&[][..], &[SAVED_FORMAT][..], &[7, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..], &[SAVED_FORMAT, 255, 255, 255, 255][..], &[SAVED_FORMAT, 255, 255, 255, 255, 1, 2, 3][..], &unknown[..]] {
         assert_eq!(other.import(&sim, junk), 0, "{junk:?}");
@@ -1424,6 +1435,11 @@ fn the_ai_sets_its_fixed_guns_built_on_hold_fire_going() {
 /// either side of the first extractor, where the better one would have to stand. The deposits,
 /// nearest home first, and the extractors on them.
 fn upgrade_scene(walled: bool, can_reclaim: bool) -> (Sim, DutyOfficer, UnitId, Vec<(FxVec3, UnitId)>) {
+    upgrade_scene_with(walled, can_reclaim, &[])
+}
+
+/// [`upgrade_scene`] with patches of free metal at these cells besides, farther from home than ours.
+fn upgrade_scene_with(walled: bool, can_reclaim: bool, free: &[(usize, usize)]) -> (Sim, DutyOfficer, UnitId, Vec<(FxVec3, UnitId)>) {
     let mut sim = fixture_edit(|d| {
         let ext = d.unit_id("EXTRACTOR").unwrap();
         d.units[ext].extracts_metal = 0.004;
@@ -1443,7 +1459,7 @@ fn upgrade_scene(walled: bool, can_reclaim: bool) -> (Sim, DutyOfficer, UnitId, 
     });
     // (Three patches of metal on the lattice the deposits are looked for on, 2 × 2 cells each.)
     let width = sim.world.width as usize;
-    for (x, z) in [(16, 16), (24, 16), (16, 24)] {
+    for (x, z) in [(16, 16), (24, 16), (16, 24)].into_iter().chain(free.iter().copied()) {
         for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             sim.world.metal[(z + dz) * width + x + dx] = 200;
         }
@@ -1458,8 +1474,9 @@ fn upgrade_scene(walled: bool, can_reclaim: bool) -> (Sim, DutyOfficer, UnitId, 
     let mut officer = DutyOfficer::new(0, &sim);
     officer.ai.base = FxVec3::from_ints(300, 0, 300);
     let mut deposits: Vec<FxVec3> = officer.ai.deposits.iter().map(|d| d.pos).collect();
-    assert_eq!(deposits.len(), 3, "a deposit on each patch");
+    assert_eq!(deposits.len(), 3 + free.len(), "a deposit on each patch");
     deposits.sort_by_key(|p| (dist(*p, sim.world.anchor_to_pos((17, 17), (2, 2))), p.x.0, p.z.0));
+    deposits.truncate(3);
     let ext = sim.types.id("EXTRACTOR").unwrap();
     let ours = deposits.into_iter().map(|p| (p, sim.spawn_unit(ext, 0, p, 0, true).unwrap())).collect();
     officer.set(builder, Some(Duty::Economy));
@@ -1534,6 +1551,358 @@ fn the_economy_duty_takes_down_no_extractor_its_better_one_could_not_replace() {
     assert!(replacing(&told).is_empty() && ordered.is_empty(), "a constructor that cannot reclaim: {told:?} {ordered:?}");
     assert!(ours.iter().all(|&(_, id)| sim.unit(id).is_some_and(|u| !u.dead)));
     assert_eq!(officer.status(builder), Some(DutyStatus::Idle(IdleReason::NoDeposits)));
+}
+
+/// Free metal at the far edge of its reach does not take an advanced constructor from the extractors
+/// of ours at hand (a player's: three solar collectors moved the middle of the base by 80 px, a
+/// deposit 2,200 px off came into reach with it, and every advanced constructor left for that one or
+/// went home, the metal store full). Free metal at hand still comes first, and that far off is mined
+/// by one with nothing to upgrade. With no free metal at all, one with nothing to do while two are
+/// being upgraded is not told that the economy has all it needs.
+#[test]
+fn extractors_at_hand_are_upgraded_before_free_metal_far_off_is_mined() {
+    for (free, upgrade) in [((60, 60), true), ((28, 28), false)] {
+        let (mut sim, mut officer, builder, ours) = upgrade_scene_with(false, true, &[free]);
+        sim.reveal_map_for(0);
+        let moho = sim.types.id("BOMBER").unwrap();
+        let others: Vec<UnitId> = [(300, 340), (340, 300)].iter().map(|&(x, z)| sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(x, 0, z), 0, true).unwrap()).collect();
+        let (mut told, mut ordered) = (Vec::new(), Vec::new());
+        play_paid(&mut officer, &mut sim, 20, 3, &mut told, &mut ordered);
+        let first = ordered.iter().find_map(|c| match c {
+            Command::Order { units, order: Order::Build { type_id, pos }, .. } if units == &[builder] && *type_id == moho => Some(*pos),
+            Command::Order { units, order: Order::ReclaimUnit(old), .. } if units == &[builder] => ours.iter().find(|o| o.1 == *old).map(|o| o.0),
+            _ => None,
+        });
+        let at = if upgrade { ours[0].0 } else { FxVec3::from_ints(464, 60, 464) };
+        assert_eq!(first, Some(at), "free metal at {free:?}: {ordered:?}");
+        if !upgrade {
+            continue;
+        }
+        // Two more on the duty: one at the next extractor, the other off to the free metal.
+        for &b in &others {
+            officer.set(b, Some(Duty::Economy));
+        }
+        play_paid(&mut officer, &mut sim, 20, 2, &mut told, &mut ordered);
+        assert_eq!(replacing(&told).len(), 2, "two at a time: {ordered:?}");
+        assert!(others.iter().all(|&b| officer.status(b) == Some(DutyStatus::Working)), "{ordered:?}");
+    }
+    let (mut sim, mut officer, _, _) = upgrade_scene_with(false, true, &[]);
+    sim.reveal_map_for(0);
+    let others: Vec<UnitId> = [(300, 340), (340, 300)].iter().map(|&(x, z)| sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(x, 0, z), 0, true).unwrap()).collect();
+    for &b in &others {
+        officer.set(b, Some(Duty::Economy));
+    }
+    let (mut told, mut ordered) = (Vec::new(), Vec::new());
+    play_paid(&mut officer, &mut sim, 20, 5, &mut told, &mut ordered);
+    assert_eq!(replacing(&told).len(), 2, "two at a time: {ordered:?}");
+    let idle: Vec<_> = others.iter().filter_map(|&b| if let Some(DutyStatus::Idle(why)) = officer.status(b) { Some(why) } else { None }).collect();
+    assert_eq!(idle, [IdleReason::NoDeposits], "an extractor still waits to be upgraded");
+}
+
+/// A constructor on duty works round the place it was put on it, wherever on the map that is: where it
+/// stands once it is through with the orders it had, or where a transport sets it down; the middle of
+/// the economy there, once there are a few buildings. It is kept as the duty changes, and forgotten
+/// when the player takes the unit back.
+#[test]
+fn a_duty_begins_where_the_unit_is_through_with_its_orders() {
+    let (mut sim, mut officer, builder, _) = upgrade_scene(false, true);
+    let to = FxVec3::from_ints(700, 0, 640);
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Move(to), queue: false }]);
+    let think = |officer: &mut DutyOfficer, sim: &mut Sim, seconds: u64| {
+        for _ in 0..30 * seconds {
+            let commands = officer.think(sim);
+            sim.step(&commands);
+        }
+    };
+    think(&mut officer, &mut sim, 1);
+    let on_the_way = officer.posts[&builder].at;
+    assert!(!on_the_way.within_xz(to, fx(200)), "still on its way");
+    for _ in 0..60 {
+        if sim.unit(builder).unwrap().orders.is_empty() {
+            break;
+        }
+        think(&mut officer, &mut sim, 1);
+    }
+    let at = officer.posts[&builder].at;
+    assert!(at.within_xz(to, fx(64)), "where the move took it: {at:?}");
+    assert_eq!(officer.posts[&builder].home, at, "three economy buildings are no base");
+    officer.set(builder, Some(Duty::Reclaim));
+    think(&mut officer, &mut sim, 5);
+    assert_eq!(officer.posts[&builder].at, at, "another duty, the same place");
+    // A fourth: the middle of them all, at the next look (every minute).
+    let plant = sim.types.id("FACTORY").unwrap();
+    sim.spawn_unit(plant, 0, FxVec3::from_ints(720, 0, 720), 0, true).unwrap();
+    think(&mut officer, &mut sim, 61);
+    let home = officer.posts[&builder].home;
+    let mid = sim.units().filter(|u| u.id != builder).fold(FxVec3::ZERO, |a, u| a + u.pos);
+    assert_eq!((home.x, home.z), (mid.x / 4, mid.z / 4), "the middle of the four");
+    officer.set(builder, None);
+    assert!(officer.posts.is_empty());
+}
+
+/// What is left of a beaten enemy is found and destroyed: with nothing of it known and its start
+/// empty, idle attackers go round the deposits and the parts of the map out of their sight, and the
+/// army goes for what they find. (It stood in the empty start to the end of a battle that goes on
+/// without Commanders, sent there again every ten seconds.)
+#[test]
+fn what_is_left_of_a_beaten_enemy_is_searched_for() {
+    for difficulty in [Difficulty::Hard, Difficulty::Easy] {
+        let mut sim = fixture_map(2, 128, |d| {
+            let tank = d.unit_id("TANK").unwrap();
+            (d.units[tank].acceleration, d.units[tank].brake_rate, d.units[tank].turn_rate) = (1.0, 1.0, 32768.0);
+        });
+        sim.start_spots = vec![FxVec3::from_ints(300, 0, 300), FxVec3::from_ints(1700, 0, 1700)];
+        (sim.players[0].start, sim.players[1].start) = (sim.start_spots[0], sim.start_spots[1]);
+        // (Metal in every corner, and the last extractor of theirs in the far one.)
+        let width = sim.world.width as usize;
+        for (x, z) in [(16, 108), (108, 16), (60, 60), (108, 60)] {
+            for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                sim.world.metal[(z + dz) * width + x + dx] = 200;
+            }
+        }
+        let spawn = |sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64| sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(x, 60, z), 0, true).unwrap();
+        let tanks: Vec<UnitId> = (0..20).map(|k| spawn(&mut sim, "TANK", 0, 1600 + 40 * (k % 5), 1620 + 40 * (k / 5))).collect();
+        spawn(&mut sim, "EXTRACTOR", 0, 300, 300);
+        let last = spawn(&mut sim, "EXTRACTOR", 1, 272, 1744);
+        sim.tick = 12 * MINUTE;
+        let mut ai = SkirmishAi::new(0, &sim, difficulty);
+        ai.enemy_base_seen = vec![true; ai.enemy_bases.len()];
+        ai.attacking = tanks.clone();
+        let (mut again, mut found) = (0, None);
+        for _ in 0..5 * MINUTE {
+            let commands = ai.think(&sim);
+            again += commands.iter().filter(|c| matches!(c, Command::Order { order: Order::Fight(p), .. } if p.within_xz(FxVec3::from_ints(1700, 0, 1700), fx(100)))).count();
+            sim.step(&commands);
+            if sim.unit(last).is_none_or(|u| u.dead) {
+                found = Some(sim.tick - 12 * MINUTE);
+                break;
+            }
+        }
+        assert!(found.is_some(), "{difficulty:?}: the last extractor stands, {} units still search", tanks.iter().filter(|&&t| sim.unit(t).is_some_and(|u| !u.orders.is_empty())).count());
+        assert!(again <= 1, "{difficulty:?}: sent to the empty start {again} times");
+    }
+}
+
+/// Rounds of a search go over all there is before they come to a place again, whoever goes on them.
+#[test]
+fn a_search_goes_over_all_the_map_before_it_begins_again() {
+    let mut sim = fixture_sized(128, &[(300, 300), (1700, 1700)]);
+    let plane = sim.spawn_unit(sim.types.id("BOMBER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    sim.step(&[]);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let sim = w(&sim);
+    let s = ai.survey(&sim);
+    let u = sim.unit(plane).unwrap();
+    let mut seen: Vec<FxVec3> = Vec::new();
+    loop {
+        let round = ai.search_rounds(&sim, &s, &[u]).remove(0);
+        if round.is_empty() {
+            break;
+        }
+        assert!(round.iter().all(|p| !seen.iter().any(|q| q.within_xz(*p, fx(300)))), "{round:?} after {seen:?}");
+        seen.extend(round);
+        assert!(seen.len() <= 36);
+    }
+    for corner in [(100, 1900), (1900, 100), (1900, 1900)] {
+        assert!(seen.iter().any(|p| p.within_xz(FxVec3::from_ints(corner.0, 0, corner.1), fx(400))), "{corner:?} not searched: {seen:?}");
+    }
+    assert!(!ai.search_rounds(&sim, &s, &[u])[0].is_empty(), "and begins again");
+}
+
+/// A tower only just laid guards nothing: an attack fell back from the frames of two. Seen
+/// unfinished and not seen since for a while, it is taken for finished.
+#[test]
+fn a_tower_only_just_laid_guards_nothing() {
+    let mut sim = fixture_edit(|d| {
+        let tower = d.unit_id("EXTRACTOR").unwrap();
+        d.units[tower].extracts_metal = 0.0;
+        d.units[tower].weapons[0] = Some("GUN".into());
+    });
+    let tower = sim.types.id("EXTRACTOR").unwrap();
+    let at = FxVec3::from_ints(600, 60, 600);
+    let frame = sim.spawn_unit(tower, 1, at, 0, false).unwrap();
+    let watcher = sim.spawn_unit(sim.types.id("TANK").unwrap(), 0, FxVec3::from_ints(560, 60, 600), 0, true).unwrap();
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    assert_eq!(ai.info[tower].role, Role::Defense);
+    let look = |sim: &mut Sim, ai: &mut SkirmishAi, now: u64| {
+        sim.tick = now;
+        let sim = w(sim);
+        let s = ai.survey(&sim);
+        ai.remember(&sim, &s);
+        (ai.opposition(&s, at), ai.defence_at(at))
+    };
+    assert_eq!(look(&mut sim, &mut ai, 5 * MINUTE), (0, 0), "a frame");
+    // Out of sight: a frame a moment ago, finished by now two minutes later.
+    sim.remove_unit(watcher);
+    sim.vision.rebuild(&[]);
+    assert_eq!(look(&mut sim, &mut ai, 5 * MINUTE + 30 * SECOND), (0, 0));
+    let (facing, guard) = look(&mut sim, &mut ai, 8 * MINUTE);
+    assert!(facing == 100 && guard >= 100, "{facing} {guard}");
+    // And finished before our eyes.
+    sim.vision.set_all(0, ta_sim::vision::LOS);
+    assert_eq!(look(&mut sim, &mut ai, 9 * MINUTE).0, 0, "still a frame, as we see");
+    sim.remove_unit(frame);
+    sim.spawn_unit(tower, 1, at, 0, true).unwrap();
+    assert_eq!(look(&mut sim, &mut ai, 9 * MINUTE + SECOND).0, 100);
+}
+
+/// Five extractors whose upkeep is all a raid left of the power: with the store empty and metal to
+/// build with, only those stay on that half the income pays for; all are on again with the power back.
+/// (Their upkeep is paid before a builder draws anything: no power plant went up any more.)
+#[test]
+fn extractors_do_not_eat_the_power_a_new_plant_needs() {
+    let mut sim = fixture_edit(|d| {
+        let ext = d.unit_id("EXTRACTOR").unwrap();
+        (d.units[ext].energy_use, d.units[ext].on_offable, d.units[ext].extracts_metal) = (3.0, true, 0.004);
+    });
+    let ext = sim.types.id("EXTRACTOR").unwrap();
+    let mines: Vec<UnitId> = (0..5).map(|k| sim.spawn_unit(ext, 0, FxVec3::from_ints(200 + 64 * k, 60, 200), 0, true).unwrap()).collect();
+    sim.step(&[]);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    // (Three energy a tick each, as the fixture's figures are read: 90 a second.)
+    let upkeep = (sim.types.get(ext).energy_use * 30).to_int();
+    assert!(upkeep > 0);
+    let play = |sim: &mut Sim, ai: &mut SkirmishAi, energy: i64, income: i64, avg: Fx| {
+        let mut s = ai.survey(&w(sim));
+        (s.now, s.energy, s.e_inc, s.e_wanted, s.e_cap) = (0, fx(energy), fx(income), fx(5 * upkeep + 500), fx(1000));
+        (ai.energy_avg, ai.metal_avg) = (avg, Fx::HALF);
+        let mut out = Vec::new();
+        ai.run_extractors(&w(sim), &s, &mut out);
+        drop(s);
+        sim.step(&sim_cmds(&out));
+        mines.iter().filter(|&&m| sim.unit(m).unwrap().activated).count()
+    };
+    assert_eq!(play(&mut sim, &mut ai, 0, 5 * upkeep, Fx::ZERO), 2, "half the income pays for two");
+    assert_eq!(play(&mut sim, &mut ai, 0, 5 * upkeep, Fx::ZERO), 2, "and no order is given twice");
+    assert_eq!(play(&mut sim, &mut ai, 900, 5 * upkeep, Fx::HALF), 5, "the store fills: all of them");
+}
+
+/// A builder that does not come back from a site leaves word of it: the deposit it was sent to is kept
+/// clear of for a while, longer each time, and no other building of the kind goes up at that place.
+/// (Constructor after constructor was sent to the same deposit under the enemy's guns.)
+#[test]
+fn where_a_builder_was_lost_no_other_is_sent() {
+    let mut sim = fixture_edit(|d| {
+        let ext = d.unit_id("EXTRACTOR").unwrap();
+        d.units[ext].extracts_metal = 0.004;
+        let builder = d.unit_id("BUILDER").unwrap();
+        d.units[builder].build_options = vec!["EXTRACTOR".into(), "FACTORY".into()];
+    });
+    let width = sim.world.width as usize;
+    for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        sim.world.metal[(40 + dz) * width + 40 + dx] = 200;
+    }
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let at = ai.deposits[0].pos;
+    for (what, site) in [("EXTRACTOR", at), ("FACTORY", FxVec3::from_ints(352, 60, 704))] {
+        let type_id = sim.types.id(what).unwrap();
+        let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Build { type_id, pos: site }, queue: false }]);
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+        assert!(ai.deposits[0].losses == u32::from(what == "FACTORY") && ai.failed.is_empty(), "nothing lost yet");
+        sim.remove_unit(builder);
+        ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+        if what == "EXTRACTOR" {
+            assert!(ai.deposits[0].losses == 1 && ai.deposits[0].avoid_until > sim.tick, "the deposit is kept clear of");
+        } else {
+            assert!(matches!(&ai.failed[..], [(t, p, _)] if *t == type_id && p.within_xz(site, fx(32))), "{:?}", ai.failed);
+        }
+    }
+    // One that is through with its work, or was given other orders, leaves nothing.
+    ai.remember(&w(&sim), &ai.survey(&w(&sim)));
+    assert!(ai.deposits[0].losses == 1 && ai.failed.len() == 1);
+}
+
+/// With little power in store a factory begins nothing that would take all the power made for minutes
+/// on end (Supreme Commander's third tier: 105,000 energy); what the income pays for it goes on with.
+#[test]
+fn a_factory_begins_nothing_the_power_cannot_pay_for() {
+    for (income, wanted) in [(100, false), (2000, true)] {
+        let mut sim = fixture_edit(|d| {
+            let tank = d.unit_id("TANK").unwrap();
+            d.units[tank].build_cost_energy = 100_000.0;
+            let factory = d.unit_id("FACTORY").unwrap();
+            d.units[factory].build_options = vec!["TANK".into()];
+        });
+        let factory = sim.spawn_unit(sim.types.id("FACTORY").unwrap(), 0, FxVec3::from_ints(400, 60, 400), 0, true).unwrap();
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+        (ai.energy_avg, ai.metal_avg) = (Fx::from_ratio(1, 5), Fx::HALF);
+        let mut out = Vec::new();
+        {
+            let sim = w(&sim);
+            let mut s = ai.survey(&sim);
+            (s.now, s.minutes, s.e_inc, s.metal) = (10 * MINUTE, 10, fx(income), fx(900));
+            ai.run_factories(&sim, &s, &mut out);
+        }
+        let made = out.iter().any(|c| matches!(c, ta_ai_api::Command::Produce { factory: f, .. } if *f == factory));
+        assert_eq!(made, wanted, "at {income} a second: {out:?}");
+    }
+}
+
+/// A mod's builder that reaches "from anywhere" and a gun that does, by numbers of any size, cost no
+/// more than ones that reach across the map: the searches over all they reach, most of it off the map,
+/// froze every battle with a computer player in it.
+#[test]
+fn a_reach_past_the_map_looks_no_farther_than_the_map() {
+    const ANY: f64 = 2_147_483_648.0;
+    let mut sim = fixture_edit(|d| {
+        let (builder, gun) = (d.unit_id("BUILDER").unwrap(), d.weapon_id("GUN").unwrap());
+        d.units[builder].build_distance = ANY;
+        d.weapons[gun].range = ANY;
+    });
+    sim.los_enabled = false;
+    let spawn = |sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64| sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(x, 60, z), 0, true).unwrap();
+    let builder = spawn(&mut sim, "BUILDER", 0, 300, 300);
+    let gunner = spawn(&mut sim, "TANK", 0, 200, 300);
+    let target = spawn(&mut sim, "TANK", 1, 900, 900);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let factory = sim.types.id("FACTORY").unwrap();
+    let mut out = Vec::new();
+    {
+        let sim = w(&sim);
+        let b = sim.unit(builder).unwrap();
+        let slack = SkirmishAi::build_slack(&sim, b, factory);
+        assert_eq!(slack, 64 + 2, "the map's length, and round the building");
+        assert!(ai.builder_reaches(&sim, b, FxVec3::from_ints(1000, 0, 20), factory));
+        let spec = ai.info[b.type_id].spec.unwrap();
+        for (at, near) in [((300, 300), 3), ((0, 0), 5), ((1020, 700), 9)] {
+            let at = FxVec3::from_ints(at.0, 0, at.1);
+            let a = World::pos_to_anchor(at, spec.footprint);
+            let mut all: Vec<_> = (-near..=near).flat_map(|dz| (-near..=near).map(move |dx| (a.0 + dx, a.1 + dz))).map(|c| sim.world.component(&spec, c)).filter(|&c| c != 0).collect();
+            all.sort_unstable();
+            all.dedup();
+            assert_eq!(map::regions_near(&sim.world, &spec, at, near), all, "as before within {near} cells of {at:?}");
+            assert_eq!(map::regions_near(&sim.world, &spec, at, i32::MAX), map::regions_near(&sim.world, &spec, at, 64));
+        }
+        ai.focus_fire(&sim, &ai.survey(&sim), &mut out);
+    }
+    assert!(matches!(&out[..], [ta_ai_api::Command::Order { units, order: Order::Attack(Target::Unit(t)), .. }, ..] if units == &[gunner] && *t == target), "the only target, across the map: {out:?}");
+}
+
+/// Points: what each player owns at its cost, a building going up by the share built, no Commander.
+/// (A silo just laid counted as much as one standing.)
+#[test]
+fn what_is_unfinished_counts_by_the_share_built() {
+    let mut sim = fixture();
+    let spawn = |sim: &mut Sim, name: &str, x: i64, done: bool| sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::from_ints(x, 60, 300), 0, done).unwrap();
+    spawn(&mut sim, "COMMANDER", 200, true);
+    let builder = spawn(&mut sim, "BUILDER", 300, true);
+    assert_eq!(crate::soak::worth(&sim, 0), 100, "the builder alone");
+    let at = FxVec3::from_ints(400, 60, 300);
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Build { type_id: sim.types.id("FACTORY").unwrap(), pos: at }, queue: false }]);
+    let mut seen = Vec::new();
+    for _ in 0..600 {
+        sim.step(&[]);
+        if let Some(frame) = sim.units().find(|u| sim.unit_type(u).name == "FACTORY") {
+            let done = frame.build_progress;
+            assert_eq!(crate::soak::worth(&sim, 0), 100 + (fx(100) * done).to_int(), "at {done:?}");
+            seen.push(done);
+        }
+    }
+    assert!(seen.first().is_some_and(|&p| p < Fx::HALF) && seen.last() == Some(&Fx::ONE), "laid, built and finished: {:?} to {:?}", seen.first(), seen.last());
+    assert_eq!(crate::soak::worth(&sim, 0), 200);
+    assert_eq!(crate::soak::worth(&sim, 1), 0);
 }
 
 /// A map 128 cells square whose builders can put up a radar tower (seeing 2,000 px), and

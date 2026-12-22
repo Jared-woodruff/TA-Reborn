@@ -9,7 +9,7 @@ use ta_data::{GameData, MapInfo};
 use ta_formats::tdf;
 use ta_formats::tnt::{FEATURE_NONE, TntMap};
 use ta_sim::mission::{MissionSetup, Objective};
-use ta_sim::{Cheat, Command, Fx, FxVec3, Order, PlayerSetup, Sim, SimEvent, Target, UnitId, UnitTypes};
+use ta_sim::{Cheat, Command, Fx, FxVec3, Order, PlayerSetup, Seen, Sim, SimEvent, Target, UnitId, UnitTypes};
 
 struct Loaded {
     sim: Sim,
@@ -597,8 +597,9 @@ fn missions_play_their_scripts() {
     }
 }
 
-/// Prints, each second, where the units named in `TA_TRACE_UNITS` (idents, or unit types for
-/// their first one) are and what they do (`TA_MISSION`, `TA_SECONDS`).
+/// Prints, each second, where the units named in `TA_TRACE_UNITS` (idents, unit types for their
+/// first one, or `#37`: the number `what_the_scripted_raids_come_to` gives a raider) are and what
+/// they do (`TA_MISSION`, `TA_SECONDS`).
 #[test]
 #[ignore]
 fn trace_mission_units() {
@@ -609,7 +610,7 @@ fn trace_mission_units() {
         .split(',')
         .filter_map(|n| {
             let n = n.trim().to_ascii_uppercase();
-            let id = idents.get(&n).copied().or_else(|| sim.units().find(|u| sim.unit_type(u).name.eq_ignore_ascii_case(&n)).map(|u| u.id))?;
+            let id = idents.get(&n).copied().or_else(|| sim.units().find(|u| sim.unit_type(u).name.eq_ignore_ascii_case(&n) || n == format!("#{}", u.id.slot)).map(|u| u.id))?;
             Some((n, id))
         })
         .collect();
@@ -684,6 +685,170 @@ fn trace_mission_deaths() {
             }
         }
     }
+}
+
+/// What the computer players' scripted raids come to (`a NAME` in their scripts), mission by
+/// mission, with nobody at the player's controls: how many attack steps on the player's units there
+/// were, how many were given up with their target alive (at once, or on the way), got to within
+/// reach of it, ended with it destroyed or with the raider dead; when the player lost a unit first,
+/// what they had at the end, and how it was decided. `TA_MISSION=AC07.ota,CC22.ota` for some (every
+/// campaign mission with a raid by default), `TA_TEST_MINUTES` (8), `TA_TEST_DIFFICULTY` (Medium),
+/// `TA_TEST_BATTLES=2` at once, `TA_TEST_DETAILS=1` each raider's raids.
+#[test]
+#[ignore]
+fn what_the_scripted_raids_come_to() {
+    let Some(vfs) = game_vfs() else { return };
+    let data = Arc::new(GameData::load(&vfs));
+    let types = Arc::new(UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+    let number = |name: &str, usual: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
+    let (minutes, battles) = (number("TA_TEST_MINUTES", 8), number("TA_TEST_BATTLES", 1));
+    let details = std::env::var("TA_TEST_DETAILS").is_ok();
+    let difficulty = std::env::var("TA_TEST_DIFFICULTY").unwrap_or_else(|_| "Medium".into());
+    let files: Vec<String> = match std::env::var("TA_MISSION") {
+        Ok(names) => names.split(',').map(|n| n.trim().to_string()).collect(),
+        Err(_) => {
+            let raids = |file: &str| {
+                let Some(m) = Mission::load(&vfs, file) else { return false };
+                let Some(s) = m.schema(&difficulty) else { return false };
+                s.units.iter().any(|u| u.player != 1 && u.script.iter().any(|c| matches!(c, ta_data::mission::MissionCommand::Attack(_)))) && ta_sim::mission::unplayable(&m, s, &types).is_none()
+            };
+            mission::campaigns(&vfs).iter().flat_map(|c| c.missions.iter().map(|m| m.file.clone())).filter(|f| raids(f)).collect()
+        }
+    };
+    let next = AtomicU32::new(0);
+    let lines = std::sync::Mutex::new(vec![String::new(); files.len()]);
+    std::thread::scope(|scope| {
+        for _ in 0..battles {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed) as usize;
+                    let Some(file) = files.get(i) else { break };
+                    let Some(loaded) = load_from(&vfs, data.clone(), types.clone(), file, &difficulty) else { continue };
+                    let line = raids_of(loaded, file, minutes, details);
+                    println!("{line}");
+                    lines.lock().unwrap()[i] = line;
+                }
+            });
+        }
+    });
+    println!("---- {} missions, {minutes} minutes each, {difficulty}", files.len());
+    for line in lines.into_inner().unwrap() {
+        println!("{line}");
+    }
+}
+
+/// A scripted attack step on one of the player's units.
+struct Raid {
+    unit: UnitId,
+    what: String,
+    target: UnitId,
+    began: u64,
+    /// How far the target was when it began, and the nearest the raider came to it (px); whether it
+    /// came within its guns' reach.
+    far: i32,
+    near: i32,
+    reached: bool,
+    /// Whether its attack became an attack-move on the way (to where its side last saw its target).
+    searched: bool,
+    end: Option<(u64, &'static str)>,
+}
+
+/// Plays a mission for `minutes` with nobody at the player's controls: a line on what the raids came
+/// to (see `what_the_scripted_raids_come_to`).
+fn raids_of(loaded: Loaded, file: &str, minutes: u64, details: bool) -> String {
+    let Loaded { mut sim, mission, .. } = loaded;
+    let mut ais = computer_players(&sim);
+    let ours = |sim: &Sim| sim.units().filter(|u| u.owner == 0 && !u.dead).count();
+    let at_start = ours(&sim);
+    let commander = sim.units().find(|u| u.owner == 0 && sim.unit_type(u).def.is_commander).map(|u| u.id);
+    let mut raids: Vec<Raid> = Vec::new();
+    let (mut first_loss, mut losses, mut commander_lost, mut ended) = (None, Vec::new(), None, None);
+    for t in 1..=30 * 60 * minutes {
+        for e in tick(&mut sim, &mut ais, &[]) {
+            match e {
+                SimEvent::UnitDestroyed { id, owner: 0, removed: false, killer, .. } => {
+                    first_loss.get_or_insert(t / 30);
+                    losses.push(t / 30);
+                    if Some(id) == commander {
+                        let by = killer.and_then(|k| sim.unit(k)).map_or_else(|| "?".into(), |k| sim.unit_type(k).name.clone());
+                        commander_lost = Some((t / 30, by));
+                    }
+                }
+                SimEvent::MissionEnded { victory } => ended = Some((victory, t / 30)),
+                _ => {}
+            }
+        }
+        for raid in raids.iter_mut().filter(|r| r.end.is_none()) {
+            let Some(u) = sim.unit(raid.unit).filter(|u| !u.dead) else {
+                raid.end = Some((t, "died"));
+                continue;
+            };
+            let Some(target) = sim.unit(raid.target).filter(|x| !x.dead) else {
+                raid.end = Some((t, "destroyed"));
+                continue;
+            };
+            let gap = (target.pos - u.pos).length_xz().to_int() as i32;
+            raid.near = raid.near.min(gap);
+            let reach = sim.unit_type(u).weapons.iter().flatten().map(|&w| sim.weapon_types.get(w).range.to_int() as i32).max().unwrap_or(0);
+            raid.reached |= gap <= reach + sim.unit_type(target).radius.to_int() as i32;
+            match u.orders.front() {
+                Some(Order::Attack(Target::Unit(x))) if *x == raid.target => {}
+                Some(Order::Fight(_)) => raid.searched = true,
+                _ => raid.end = Some((t, "given up")),
+            }
+        }
+        for u in sim.units().filter(|u| !u.dead && u.owner != 0 && sim.runs_mission_script(u.id)) {
+            let Some(Order::Attack(Target::Unit(target))) = u.orders.front() else { continue };
+            let Some(x) = sim.unit(*target).filter(|x| x.owner == 0) else { continue };
+            if raids.iter().any(|r| r.end.is_none() && r.unit == u.id) {
+                continue;
+            }
+            let far = (x.pos - u.pos).length_xz().to_int() as i32;
+            raids.push(Raid { unit: u.id, what: sim.unit_type(u).name.clone(), target: *target, began: t, far, near: far, reached: false, searched: false, end: None });
+        }
+        if ended.is_some() {
+            break;
+        }
+    }
+    if details {
+        for r in &raids {
+            let end = r.end.map_or("still at it".into(), |(t, how)| format!("{how} after {} s", (t - r.began) / 30));
+            println!("    {} {:?} at {} s: from {} px to {} px{}{}, {end}", r.what, r.unit.slot, r.began / 30, r.far, r.near, if r.reached { ", in reach" } else { "" }, if r.searched { ", searched" } else { "" });
+        }
+    }
+    let count = |f: &dyn Fn(&Raid) -> bool| raids.iter().filter(|r| f(r)).count();
+    let ended_as = |how: &str| count(&|r| r.end.is_some_and(|e| e.1 == how));
+    let mut raiders: Vec<UnitId> = raids.iter().map(|r| r.unit).collect();
+    raiders.sort();
+    raiders.dedup();
+    let by = |s: u64| losses.iter().filter(|&&l| l <= s).count();
+    let outcome = match ended {
+        Some((victory, s)) => {
+            let (won, lost) = sim.mission_goals_met();
+            let goals: Vec<String> = won.iter().chain(&lost).map(|o| o.describe(&sim.types)).collect();
+            format!("{} at {s} s ({})", if victory { "WON" } else { "LOST" }, goals.join(", "))
+        }
+        None => "undecided".into(),
+    };
+    format!(
+        "{file}\t{}\traiders {}\tsteps {}\tat once {}\tgiven up {}\tin reach {}\tdestroyed {}\tdied {}\tat it {}\tsearched {}\tfirst loss {}\tlost {}/{}/{}\tours {at_start} to {}\tcommander {}\t{outcome}",
+        mission.name,
+        raiders.len(),
+        raids.len(),
+        count(&|r| r.end.is_some_and(|(t, how)| how == "given up" && t - r.began <= 30)),
+        ended_as("given up"),
+        count(&|r| r.reached),
+        ended_as("destroyed"),
+        ended_as("died"),
+        count(&|r| r.end.is_none()),
+        count(&|r| r.searched),
+        first_loss.map_or("none".into(), |s| format!("{s} s")),
+        by(120),
+        by(300),
+        losses.len(),
+        ours(&sim),
+        commander_lost.map_or_else(|| if commander.is_some() { "alive".into() } else { "none".to_string() }, |(s, by)| format!("lost at {s} s to {by}")),
+    )
 }
 
 // ---- The mission editor's unit keys in TA's missions -------------------------------------------
@@ -872,6 +1037,8 @@ fn made_up_data() -> GameData {
         unit("BIG", "MaxVelocity=1;\nCanMove=1;\nFootprintX=6;\nFootprintZ=6;"),
         // (A vehicle that steers: the others above only creep the way they face.)
         unit("ROVER", "MaxVelocity=2;\nAcceleration=1;\nBrakeRate=1;\nTurnRate=2048;\nCanMove=1;\nFootprintX=2;\nFootprintZ=2;"),
+        // (The same with a gun.)
+        unit("RAIDER", "Weapon1=GUN;\nMaxVelocity=2;\nAcceleration=1;\nBrakeRate=1;\nTurnRate=2048;\nCanMove=1;\nFootprintX=2;\nFootprintZ=2;"),
         unit("PLANT", "Builder=1;\nWorkerTime=100;\nFootprintX=4;\nFootprintZ=4;"),
         // (A gun TA builds on hold fire, though its file says fire at will: the Annihilator.)
         unit("ANNI", "Weapon1=GUN;\nNoAutoFire=1;\nStandingFireOrder=2;\nBuildTime=300;\nFootprintX=2;\nFootprintZ=2;"),
@@ -1011,6 +1178,45 @@ fn a_players_scripted_unit_is_the_missions_until_its_s_or_its_end() {
     }
     assert!(!sim.held_by_mission(on_its_way), "its script over, it is the player's: at {:?}, {:?}", sim.unit(on_its_way).unwrap().pos, sim.unit(on_its_way).unwrap().orders);
     assert!(sim.unit(on_its_way).unwrap().pos.within_xz(FxVec3::from_ints(300, 0, 100), Fx::from_int(32)), "where its script took it");
+}
+
+/// A computer player's unit told to attack in its script (`a ARMCOM`, `a <group>`) sets out for its
+/// target wherever that is, as TA's raids do across the map: it gave the order up at once, what
+/// stands across the map being neither in its side's sight nor on its radar. A unit of the player's
+/// that the mission still holds does so too, but not one it has let go of (`s`) after a unit that
+/// can move: that one would show the player where what they cannot see has got to.
+#[test]
+fn a_scripted_attack_goes_for_what_is_out_of_sight() {
+    for (raider, script, goes) in [(2, "a prey,m 100 900", true), (1, "a prey,m 100 900", true), (1, "s,a prey,m 100 900", false)] {
+        let (mut sim, _) = made_up_mission("", &[
+            ("RAIDER", raider, 100, 100, &format!("InitialMission={script};")),
+            ("ROVER", 3 - raider, 900, 900, "Ident=prey;"),
+        ]);
+        let placed = placed_units(&sim);
+        let (unit, prey) = (placed[0], placed[1]);
+        for _ in 0..12 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.seen_by(sim.unit(prey).unwrap(), raider as u8 - 1), Seen::Hidden, "out of sight");
+        let front = |sim: &Sim| sim.unit(unit).unwrap().orders.front().cloned();
+        let after = Order::Move(FxVec3::from_ints(100, 0, 900));
+        if !goes {
+            assert_eq!(front(&sim), Some(after), "player {raider}, {script}: on with its script");
+            continue;
+        }
+        assert_eq!(front(&sim), Some(Order::Attack(Target::Unit(prey))), "player {raider}, {script}");
+        let fires = (0..30 * 40).any(|_| {
+            sim.step(&[]);
+            sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit: u, .. } if *u == unit))
+        });
+        assert!(fires, "player {raider}: it gets there and fires, from {:?}", sim.unit(unit).unwrap().pos);
+        // Its target destroyed, on with its script.
+        sim.step(&[Command::Cheat { player: 0, cheat: Cheat::Destroy(vec![prey]) }]);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        assert_eq!(front(&sim), Some(after), "player {raider}");
+    }
 }
 
 #[test]

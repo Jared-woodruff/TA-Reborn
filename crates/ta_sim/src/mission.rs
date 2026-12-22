@@ -607,8 +607,9 @@ impl Sim {
     /// whose every weapon fires on order only (a bomber: TA's bombs are `commandfire`, never
     /// aimed of their own accord, and an attack-move flew it over the human's base without a
     /// bomb dropped) is sent at the nearest of the human's side its own side sees, in sight or
-    /// on radar, that its weapons can hit: it keeps on that one while it stands and is seen, then
-    /// takes the next. Seeing none, it attack-moves on as the others do.
+    /// on radar, that its weapons can hit: it keeps on that one while it stands and is seen (a
+    /// building, seen once: [`Sim::held_building`]), then takes the next. Seeing none, it
+    /// attack-moves on as the others do.
     fn hunt(&mut self) {
         let Some(rules) = &mut self.mission else { return };
         if rules.hunters.is_empty() {
@@ -633,7 +634,7 @@ impl Sim {
                     Some(&Order::Attack(Target::Unit(t))) => Some(t),
                     _ => None,
                 };
-                if on.is_some_and(|t| self.sees_to_hit(u, t)) {
+                if on.is_some_and(|t| self.sees_to_hit(u, t) || self.held_building(Target::Unit(t), u.owner)) {
                     (h.still, h.mark) = (0, pos);
                     continue;
                 }

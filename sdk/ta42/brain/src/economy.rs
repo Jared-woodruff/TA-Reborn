@@ -21,6 +21,15 @@ const BIG_PLANT_ENERGY_MINUTES: i64 = 3;
 /// Helpers a factory of one tier higher takes before a builder goes to help one of the tier
 /// below at the same distance (`factory_to_help`).
 const HANDS_PER_TIER: i64 = 2;
+
+/// How long the power is out before a builder leaves what it is at for a power plant
+/// (`run_builders`).
+const DARK_TICKS: u64 = 20 * SECOND;
+
+/// A factory begins no unit that costs more energy than so many seconds of our income pay for while
+/// the store is less than half full (`run_factories`).
+const UNIT_ENERGY: i64 = 120;
+
 /// The metal income (a second) below which no extractor of ours is replaced with a better one:
 /// an upgrade pays for itself within minutes, but not on next to nothing.
 pub(crate) const UPGRADE_INCOME: i64 = 12;
@@ -30,7 +39,8 @@ impl SkirmishAi {
 
     /// Energy income we want: enough to spend our metal (TA costs run about ten energy per
     /// metal; a mod's army of the tier we are at may cost more, TA: Escalation's tier 2 some
-    /// 18: `energy_per_metal`), to run the metal makers, and later to feed strategic weapons.
+    /// 18: `energy_per_metal`), to run the metal makers, to pay for an upgrade that waits for it
+    /// (`upgrade_power`), and later to feed strategic weapons.
     pub(crate) fn energy_want(&self, s: &Survey) -> Fx {
         let per_metal = self.energy_per_metal[(s.factory_tier as usize).clamp(1, 3)].max(10);
         let spend = s.m_inc * per_metal + s.maker_upkeep + fx(40);
@@ -45,7 +55,7 @@ impl SkirmishAi {
         } else {
             0
         };
-        spend.max(fx(strategic))
+        spend.max(fx(strategic)).max(self.upgrade_power)
     }
 
     /// The energy income advanced power plants are put up for (`fusion_task`): what we want, and
@@ -89,6 +99,54 @@ impl SkirmishAi {
         }
     }
 
+    /// Extractors follow the power too, but only once it is out: their upkeep is paid as each tick's
+    /// energy comes in, before any builder draws, and where a raid had taken the power plants they
+    /// took all that was still made: with the metal store full nothing went up any more, a power
+    /// plant least of all, to the end of the battle. With the energy store empty and metal to build
+    /// with, only those stay on that half our income pays for, the most metal for their energy first.
+    /// The others are on again once half the income pays for them, once the store holds what turns
+    /// the makers on ([`Self::run_makers`]), or once the metal runs short. (Looked at every few
+    /// seconds: a mod's extractor that cannot be switched off is told no more often.)
+    pub(crate) fn run_extractors(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
+        if s.now % (4 * SECOND) >= THINK_TICKS {
+            return;
+        }
+        let upkeep = |u: &Unit| sim.types.get(u.type_id).energy_use * 30;
+        let ours: Vec<&Unit> = s.own.iter().copied().filter(|u| self.info[u.type_id].role == Role::Extractor && upkeep(u) > Fx::ZERO && Self::can_command(sim, u)).collect();
+        let dark = self.energy_avg < Fx::from_ratio(3, 100) && self.metal_avg > Fx::from_ratio(15, 100);
+        if !dark && ours.iter().all(|u| u.activated) {
+            return;
+        }
+        let every = s.energy > (s.e_cap * 3 / 10).min(fx(1500)) || self.metal_avg < Fx::from_ratio(8, 100);
+        let mut ranked: Vec<(i64, UnitId, &Unit)> = ours
+            .into_iter()
+            .map(|u| {
+                let t = sim.types.get(u.type_id);
+                let metal = self.deposits.iter().find(|d| d.ours.is_some_and(|(id, _)| id == u.id)).map_or(0, |d| d.metal);
+                (metal * t.extracts_metal.0 * 1024 / t.energy_use.0.max(1), u.id, u)
+            })
+            .collect();
+        ranked.sort_by_key(|&(worth, id, _)| (Reverse(worth), id.slot));
+        let mut used = Fx::ZERO;
+        let (mut on, mut off) = (Vec::new(), Vec::new());
+        for (_, id, u) in ranked {
+            used += upkeep(u);
+            if every || used * 2 <= s.e_inc {
+                if !u.activated {
+                    on.push(id);
+                }
+            } else if dark && u.activated {
+                off.push(id);
+            }
+        }
+        for (units, on) in [(on, true), (off, false)] {
+            if !units.is_empty() {
+                log::debug!("{} min: P{} switches {} extractors {}", s.minutes, self.player, units.len(), if on { "on" } else { "off: the power is out" });
+                out.push(Command::SetActive { player: self.player, units, on });
+            }
+        }
+    }
+
     pub(crate) fn run_builders(&mut self, sim: &Battle, s: &Survey, out: &mut Vec<Command>) {
         self.lanes = s.own.iter().filter(|u| self.info[u.type_id].role == Role::Factory).map(|u| Self::exit_lane(u.pos, sim.unit_type(u).footprint, u.heading)).collect();
         self.reserve_tech_site(sim, s);
@@ -105,7 +163,11 @@ impl SkirmishAi {
         let (mut plan, upgrading) = self.start_builders(sim, s, out);
         let ordered = ordered_units(out);
         let me = self.player;
-        let power_out = self.energy_avg < Fx::from_ratio(6, 100) && s.e_inc <= s.e_exp;
+        let power_out = self.power_out(s);
+        if !power_out {
+            self.lit_at = s.now;
+        }
+        let dear = if power_out { s.builders.iter().flat_map(|b| b.orders.iter().map(move |o| (b, o))).filter(|(b, o)| self.at_dear_plant(sim, s, b, o)).count() } else { 0 };
         for b in &s.builders {
             // (Busy upgrading, or just told to build the better extractor: not given another
             // job in the same think, which took that order back.)
@@ -115,7 +177,20 @@ impl SkirmishAi {
             if s.commander.is_some_and(|c| c.id == b.id) && s.now < self.retreat_until {
                 continue;
             }
+            let told = out.len();
             if self.leave_alone(s, b, power_out, out) {
+                // (The power out for a while, the metal piling up and nobody at a power plant, or only at
+                // one too dear by far (`dear_plant`): what this one is at gets on no further without one,
+                // so it leaves that for one. While the metal is spent the work goes on, if slowly: in an
+                // opening, with next to nothing coming in yet, the Commander left its third extractor half
+                // built, for minutes.)
+                if out.len() == told && s.now > self.lit_at + DARK_TICKS && self.metal_avg > Fx::HALF && plan.pending[Role::Generator as usize] == dear && self.at_work_in_the_dark(sim, s, b) {
+                    let opts: Vec<usize> = b.ai_build_options(sim.unit_type(b)).iter().copied().filter(|&o| sim.is_allowed(o)).collect();
+                    if let Some(task) = self.energy_task(sim, s, b, &opts, &plan) {
+                        log::debug!("{} min: P{me} leaves what {} was at for power", s.minutes, sim.unit_type(b).name);
+                        self.give_task(sim, s, b, task, false, &mut plan, out);
+                    }
+                }
                 continue;
             }
             // (Past half the think's allowance, the builders still to be given work wait for the
@@ -144,6 +219,41 @@ impl SkirmishAi {
     /// allowance is counted.
     pub(crate) fn past_half(sim: &Battle) -> bool {
         sim.allowance().is_some_and(|a| a.fuel_left < a.fuel / 2 || a.work_left < a.work / 2)
+    }
+
+    /// Whether the power has run out: the store empty, and less coming in than is asked for. (Not
+    /// than is paid: with nothing in store that is what comes in, to the last digit, and rounding
+    /// said "no" four times in ten: the next job was another extractor.)
+    pub(crate) fn power_out(&self, s: &Survey) -> bool {
+        self.energy_avg < Fx::from_ratio(6, 100) && s.e_inc < s.e_wanted
+    }
+
+    /// Whether builder `b` is at a frame that is no power plant, or at one too dear (`dear_plant`) or on
+    /// its way to put one up.
+    fn at_work_in_the_dark(&self, sim: &Battle, s: &Survey, b: &Unit) -> bool {
+        let power = |t: usize| self.info[t].role == Role::Generator;
+        match b.orders.front() {
+            Some(o @ Order::Build { type_id, .. }) => b.build.is_some() && !power(*type_id) || self.at_dear_plant(sim, s, b, o),
+            Some(Order::Repair(id)) => sim.unit(*id).is_some_and(|u| !u.is_complete() && (!power(u.type_id) || self.dear_plant(sim, s, u.type_id, u.build_progress))),
+            _ => false,
+        }
+    }
+
+    /// Whether a power plant of type `t`, `done` so far, is no help while the power is out: a big or a
+    /// geothermal one that what we make would take more than `BIG_PLANT_ENERGY_MINUTES` to pay for. (TA's
+    /// geothermal takes 9,375 energy: begun on the 18 a second a raid had left, it was a quarter of an hour
+    /// going up, taking most of that from all else, with the metal store full.)
+    fn dear_plant(&self, sim: &Battle, s: &Survey, t: usize, done: Fx) -> bool {
+        let ty = sim.types.get(t);
+        let left = ty.cost_energy * (Fx::ONE - done.clamp(Fx::ZERO, Fx::ONE));
+        (ty.needs_geo || self.info[t].energy >= fx(300)) && left.to_int() > s.energy.to_int() + s.e_inc.to_int() * 60 * BIG_PLANT_ENERGY_MINUTES
+    }
+
+    /// Whether builder `b`'s order is to put up such a plant.
+    fn at_dear_plant(&self, sim: &Battle, s: &Survey, b: &Unit, order: &Order) -> bool {
+        let Order::Build { type_id, .. } = *order else { return false };
+        let done = b.build.and_then(|job| sim.unit(job.target)).filter(|u| u.type_id == type_id).map_or(Fx::ZERO, |u| u.build_progress);
+        self.info[type_id].role == Role::Generator && self.dear_plant(sim, s, type_id, done)
     }
 
     /// What the builders' jobs this think start from: the sites and jobs already in hand (from
@@ -535,6 +645,12 @@ impl SkirmishAi {
         true
     }
 
+    /// Metal holds everything up (while power piles up, that power should become metal: makers,
+    /// wrecks), and more hands at the factories or at a project would change nothing.
+    pub(crate) fn metal_starved(&self, s: &Survey) -> bool {
+        s.minutes >= 4 && self.metal_avg < Fx::from_ratio(8, 100)
+    }
+
     /// How the economy stands this think, as the builders' choices read it.
     pub(crate) fn ledger(&self, s: &Survey) -> Ledger {
         let want_e = self.energy_want(s);
@@ -545,10 +661,8 @@ impl SkirmishAi {
         let banked = self.energy_banked(s);
         let overflowing = self.brimming > Fx::from_ratio(1, 10);
         let e_low = self.energy_avg < Fx::from_ratio(2, 10) && banked < fx(2500) || s.e_inc < want_e && self.energy_avg < Fx::from_ratio(5, 10) && banked < fx(1500) && !overflowing;
-        let e_crit = self.energy_avg < Fx::from_ratio(6, 100) && s.e_inc <= s.e_exp;
-        // Metal holds everything up while power piles up: that power should become metal
-        // (makers, wrecks), and more hands at the factories would change nothing.
-        let metal_starved = s.minutes >= 4 && self.metal_avg < Fx::from_ratio(8, 100);
+        let e_crit = self.power_out(s);
+        let metal_starved = self.metal_starved(s);
         let power_spare = self.power_spare(s);
         Ledger { e_low, e_crit, overflowing, metal_starved, power_spare }
     }
@@ -708,6 +822,19 @@ impl SkirmishAi {
         if t2 && s.first_missiles > 0 && s.e_inc < self.power_wanted(s) && let Some(t) = self.fusion_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
+        // Out of metal with power to spare: a metal maker first (it costs no metal and pays
+        // at once; an extractor far off waits for the very metal that is missing), and room
+        // in store for the gusts. (Before the projects, which wait for the same metal: with every
+        // constructor a hand at a silo and a Gantry for twenty minutes, half the makers it might
+        // have were never built, and the power for them was thrown away.)
+        if metal_starved && power_spare {
+            if let Some(t) = self.maker_task(sim, s, b, &opts, plan, true) {
+                return Some(t);
+            }
+            if overflowing && let Some(t) = self.storage_task(sim, s, b, &opts, plan) {
+                return Some(t);
+            }
+        }
         // The big projects (anti-nuclear cover, silos, heavy defences, long-range guns,
         // experimentals), one at a time, as the economy grows.
         if t2 && let Some(t) = self.project_task(sim, s, b, &opts, plan) {
@@ -746,20 +873,11 @@ impl SkirmishAi {
         if metal_banked && factory_room && pending(Role::Factory) == 0 && let Some(t) = self.growth_factory_task(sim, s, b, &opts, plan) {
             return Some(t);
         }
-        // Out of metal with power to spare: a metal maker first (it costs no metal and pays
-        // at once; an extractor far off waits for the very metal that is missing), and room
-        // in store for the gusts.
-        if metal_starved && power_spare {
-            if let Some(t) = self.maker_task(sim, s, b, &opts, plan, true) {
-                return Some(t);
-            }
-            if overflowing && let Some(t) = self.storage_task(sim, s, b, &opts, plan) {
-                return Some(t);
-            }
-        }
         // Metal piling up in storage: more extractors won't help (on a metal world the spots
         // never run out); spend it instead.
-        let metal_rich = self.metal_avg > Fx::from_ratio(8, 10) && s.m_inc >= fx(20);
+        // (Nor with power short and metal to spare: a plant first. A metal world always has another
+        // spot, and where the wind is light the power stayed out for minutes, metal running over.)
+        let metal_rich = self.metal_avg > Fx::from_ratio(8, 10) && s.m_inc >= fx(20) || !t2 && e_low && self.metal_avg > Fx::HALF;
         if !t2 && !metal_rich {
             if let Some(t) = self.extractor_task(sim, s, b, &all_opts, home, plan) {
                 return Some(t);
@@ -779,7 +897,9 @@ impl SkirmishAi {
         // With advanced constructors around, power comes from advanced power plants (one
         // building instead of fifty); small ones only when it is running out.
         let advanced_power = s.builders_t2 > 0 && s.minutes >= 15;
-        if e_low && pending(Role::Generator) < gen_limit && (t2 || !advanced_power || self.energy_avg < Fx::from_ratio(1, 10)) && let Some(t) = self.energy_task(sim, s, b, &all_opts, plan) {
+        // (And, two at a time, for an upgrade that waits for a larger income, its store full or not.)
+        let waited_for = s.e_inc < self.upgrade_power && pending(Role::Generator) < 2;
+        if (e_low || waited_for) && pending(Role::Generator) < gen_limit && (t2 || !advanced_power || self.energy_avg < Fx::from_ratio(1, 10)) && let Some(t) = self.energy_task(sim, s, b, &all_opts, plan) {
             return Some(t);
         }
         if t2 && !army_first {
@@ -1184,10 +1304,7 @@ impl SkirmishAi {
         let g = self.best_generator(sim, s, opts)?;
         // Many builders think at once: the snapshot's small count alone would let each of them
         // start one more, so include this think's already-planned generator tasks.
-        if self.ta42ai.ta42ai
-            && self.info[g].energy < fx(300)
-            && self.ta42ai_small_generators(s) + plan.pending[Role::Generator as usize] >= self.ta42ai_small_generator_cap(s)
-        {
+        if self.info[g].energy < fx(300) && self.ta42ai_small_capped(s, plan.pending[Role::Generator as usize]) {
             return None;
         }
         // Beside a factory of ours its bonuses reach, where one is near (adjacency: Forged
@@ -1218,7 +1335,7 @@ impl SkirmishAi {
                 // to a small one (within the cap) instead of dropping power altogether.
                 let fallback_small = self.ta42ai.ta42ai
                     && self.info[g].energy >= fx(300)
-                    && self.ta42ai_small_generators(s) + plan.pending[Role::Generator as usize] < self.ta42ai_small_generator_cap(s);
+                    && !self.ta42ai_small_capped(s, plan.pending[Role::Generator as usize]);
                 let g2 = if fallback_small {
                     self.best_small_generator(sim, opts)
                 } else {
@@ -1263,10 +1380,16 @@ impl SkirmishAi {
         s.count[Role::Generator as usize].saturating_sub(s.advanced_plants)
     }
 
-    /// Keep cheap plants as a fallback: twelve before advanced constructors are around, eight
-    /// afterwards (when the advanced power plant should take over).
-    fn ta42ai_small_generator_cap(&self, s: &Survey) -> usize {
-        if s.builders_t2 > 0 { 8 } else { 12 }
+    /// Whether TA42AI has its fill of small plants, with so many more on the way: it keeps cheap
+    /// ones as a fallback, twelve before advanced constructors are around, eight afterwards (when
+    /// the advanced power plant should take over). Not while its power is out and it has metal to
+    /// spare: where the wind is light twelve make no more than 100 to 175 a second, and the fusion
+    /// plant, 36,000 energy, never got its share of that; the metal store ran over beside an empty
+    /// energy store for ten minutes and more. (A small plant's energy comes back within a minute.)
+    fn ta42ai_small_capped(&self, s: &Survey, pending: usize) -> bool {
+        let cap = if s.builders_t2 > 0 { 8 } else { 12 };
+        let power_out = self.energy_avg < Fx::from_ratio(1, 10) && self.metal_avg > Fx::from_ratio(1, 4);
+        self.ta42ai.ta42ai && self.ta42ai_small_generators(s) + pending >= cap && !power_out
     }
 
     /// TA42AI's best small generator (wind/solar/tidal), ignoring the fusion reservation.
@@ -1307,8 +1430,7 @@ impl SkirmishAi {
             || s.e_inc < s.e_exp && self.energy_avg < Fx::from_ratio(5, 10);
         let advanced_generator = self.ta42ai_advanced_generator(sim, s);
         let save_for_fusion = self.ta42ai.ta42ai && !power_emergency && advanced_generator.is_some();
-        let cheap_capped = self.ta42ai.ta42ai && self.ta42ai_small_generators(s) >= self.ta42ai_small_generator_cap(s);
-        if save_for_fusion || cheap_capped {
+        if save_for_fusion || self.ta42ai_small_capped(s, 0) {
             return None;
         }
         self.best_small_generator(sim, opts).filter(|&o| usable(o))
@@ -1316,7 +1438,7 @@ impl SkirmishAi {
 
     pub(crate) fn geo_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
         let plant = opts.iter().copied().filter(|&o| sim.types.get(o).needs_geo && self.info[o].role == Role::Generator).max_by_key(|&o| (self.info[o].energy.0, Reverse(o)))?;
-        if self.vents.is_empty() {
+        if self.vents.is_empty() || self.power_out(s) && self.dear_plant(sim, s, plant, Fx::ZERO) {
             return None;
         }
         let spec = self.info[b.type_id].spec;
@@ -1661,9 +1783,9 @@ impl SkirmishAi {
     }
 
     /// An extractor of ours worth replacing with a better one we can build (`upgrade_candidates`:
-    /// the richest safe deposits nearest home first), when metal and power allow and the builder
-    /// can get there. `max_dist`: only deposits that near the base (a constructor on the economy
-    /// duty works within its reach).
+    /// the richest safe deposits nearest home first), when metal and power allow, the better one
+    /// would fit there (`room_for_better`) and the builder can get there. `max_dist`: only deposits
+    /// that near the base (a constructor on the economy duty works within its reach).
     pub(crate) fn upgrade_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], max_dist: Option<i64>) -> Option<Task> {
         if self.upgrades.len() >= self.p.upgrades || s.m_inc < fx(UPGRADE_INCOME) || self.energy_avg < Fx::from_ratio(3, 10) {
             return None;
@@ -1677,13 +1799,29 @@ impl SkirmishAi {
         let spec = self.info[b.type_id].spec;
         let region = spec.map(|sp| map::region_at(&sim.world, &sp, b.pos));
         let slack = Self::build_slack(sim, b, best_ext);
-        for (i, old) in self.upgrade_candidates(sim, s, best_ext, max_dist).into_iter().take(4) {
+        let mut looked = 0;
+        for (i, old) in self.upgrade_candidates(sim, s, best_ext, max_dist) {
+            if !self.room_for_better(sim, best_ext, i, old) {
+                continue;
+            }
             if let (Some(sp), Some(r)) = (spec, region) && !self.deposits[i].reachable(&sim.world, &sp, r, slack) {
+                looked += 1;
+                if looked == 4 {
+                    break;
+                }
                 continue;
             }
             return Some(Task::Upgrade(i, old, best_ext));
         }
         None
+    }
+
+    /// Whether extractor `best` would fit on deposit `i` with ours there, `old`, gone. (TA's moho
+    /// mine takes five cells a side, its small extractor three: beside a second deposit, by a slope
+    /// or a wood there is often no room for one, and the small one came down for nothing, was put
+    /// back minutes later by a small constructor, and came down again.)
+    pub(crate) fn room_for_better(&self, sim: &Battle, best: usize, i: usize, old: UnitId) -> bool {
+        self.extractor_site_without(sim, best, self.deposits[i].pos, old).is_some()
     }
 
     /// The extractor a builder with these options would put in place of ours: the one that
@@ -1696,10 +1834,9 @@ impl SkirmishAi {
     /// its deposit, the richest deposits nearest home first: finished, not upgraded already or in
     /// hand, not lost there too often, under fire or nearer an enemy's base than ours, and only
     /// where the better one can stand, as for a free deposit (`pick_deposit`): a land extractor on
-    /// dry land, one built under water under it (the old one would be taken down for nothing).
-    /// The economy duty's also only once its better one would fit there with the old one gone
-    /// (`extractor_site_without`: a larger footprint hemmed in by other buildings would leave the
-    /// player a deposit with nothing on it), and within `max_dist` of the base.
+    /// dry land, one built under water under it (the old one would be taken down for nothing); and
+    /// within `max_dist` of the base. (Whether it would fit is asked of those taken up alone:
+    /// `room_for_better`.)
     pub(crate) fn upgrade_candidates(&self, sim: &Battle, s: &Survey, best: usize, max_dist: Option<i64>) -> Vec<(usize, UnitId)> {
         let rate = sim.types.get(best).extracts_metal;
         let (sea, land) = (sim.world.sea_level, self.info[best].land);
@@ -1723,9 +1860,6 @@ impl SkirmishAi {
             if self.nearest_enemy_base(d.pos).is_some_and(|e| db * 10 > dist(d.pos, e) * 9) || max_dist.is_some_and(|far| db > far) {
                 continue;
             }
-            if self.helper && self.extractor_site_without(sim, best, d.pos, old).is_none() {
-                continue;
-            }
             cands.push((db / 4 - d.metal, i, old));
         }
         cands.sort_unstable();
@@ -1744,15 +1878,22 @@ impl SkirmishAi {
         for k in 0..self.upgrades.len() {
             let up = self.upgrades[k];
             let Some(b) = sim.unit(up.builder).filter(|b| !b.dead && b.owner == me) else {
+                // (Lost on its way there: not the next one after it at once.)
+                self.avoid_deposit(self.deposits[up.deposit].pos, s.now + LOST_SPOT_TICKS);
                 done.push(k);
                 continue;
             };
             let d = &self.deposits[up.deposit];
+            let told = ordered.contains(&b.id) || !Self::can_command(sim, b);
             if s.now > up.since + 90 * SECOND || self.threat.at(d.pos) > 0 {
+                // (Given up, the old one stays: it was taken down all the same, and nothing followed.)
+                if !told && b.orders.front() == Some(&Order::ReclaimUnit(up.old)) {
+                    out.push(Command::Order { player: me, units: vec![b.id], order: Order::Stop, queue: false });
+                }
                 done.push(k);
                 continue;
             }
-            if ordered.contains(&b.id) || !Self::can_command(sim, b) { continue; }
+            if told { continue; }
             match sim.unit(up.old).filter(|u| !u.dead) {
                 Some(old) if old.owner != me => done.push(k),
                 Some(old) => {
@@ -1933,9 +2074,9 @@ impl SkirmishAi {
         // Storage brimming, or power to spare already: more would only be thrown away. (Not while
         // our strategic silos will draw more than we make: their missiles take all they are
         // given, and the power for them goes up while the silo does, as Forged Alliance's own
-        // computer players have it.)
-        let for_silos = s.silo_draw > 0 && s.e_inc < self.power_wanted(s);
-        let full = (self.energy_avg > Fx::from_ratio(8, 10) || self.power_spare(s)) && !for_silos;
+        // computer players have it. Nor while an upgrade waits for a larger income.)
+        let waited_for = (s.silo_draw > 0 || self.upgrade_power > Fx::ZERO) && s.e_inc < self.power_wanted(s);
+        let full = (self.energy_avg > Fx::from_ratio(8, 10) || self.power_spare(s)) && !waited_for;
         if full || s.e_inc >= self.power_wanted(s) || !self.advanced_power_plant_may_start(s, plan) {
             return None;
         }
@@ -2174,7 +2315,14 @@ impl SkirmishAi {
             // the simulation takes what floats with no depth it keeps to for a ship: its Croc, Seal
             // and Gimp, from the advanced vehicle plants and Core's advanced kbot lab.)
             let ships = self.launches_ships(sim, f.type_id);
-            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o) && self.build_allowed(s, o) && (ships || self.info[o].kind != Locomotion::Naval)).collect();
+            // (Nor, short of energy, what would take all we make for minutes, the Supreme Commander
+            // factions' strategic bombers, 105,000 each, before all; none of TA's costs so much, and
+            // the experimentals' factories have a measure of their own.)
+            let dear = |o: usize| {
+                let left = UNIT_ENERGY * s.e_inc.to_int().max(1);
+                self.energy_avg < Fx::HALF && !fi.experimental_factory && self.info[o].role != Role::Builder && sim.types.get(o).cost_energy.to_int() > left
+            };
+            let opts: Vec<usize> = sim.unit_type(f).ai_build_options.iter().copied().filter(|&o| sim.is_allowed(o) && self.build_allowed(s, o) && (ships || self.info[o].kind != Locomotion::Naval) && !dear(o)).collect();
             // Constructors: the fastest worker that builds extractors and power.
             let builder = |tech: u8| {
                 opts.iter()

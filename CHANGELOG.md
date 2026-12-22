@@ -140,6 +140,10 @@
   Commander ordered to D-gun from the battle's view fires and loads as in TA.
 - `TA_SHADERS=<folder>` reads the renderer's shaders from that folder, for trying a change without
   building the game again.
+- `ta-tools soak --commander` plays a battle by the skirmish's default rule: a player that loses
+  its Commander is beaten, and the battle ends with one side left. Without it the report now says
+  when a player lost its Commander in a battle that went on, and how long each was out of energy
+  with its metal store full.
 
 ### Changed
 - The command deck is slimmer and laid out anew: the forces' plate only as tall as its rows, the
@@ -362,6 +366,21 @@
   if it had struck something. Ordered to fire, it is as it was.
 - A D-gun's ball burns a blackened trail on the ground as it tears along it, scorch marks all the
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
+- In the missions the enemy's scripted attacks set out again, as TA's own did: units told to attack
+  your Commander, a building, a group or a kind of unit go for it across the map, whether their
+  side sees it or not. Every such order on something out of sight was dropped the moment it began,
+  and the raid never came. Many missions are harder for it.
+- The computer players, Reborn AI and TA42 AI, keep their economy going better. With their power
+  plants destroyed they switch extractors off until they can build again, and a builder leaves what
+  it is at for a new power plant. They no longer send one constructor after another to the deposit
+  where the last was killed, nor take an extractor down for a larger one that has no room there.
+  Short of metal with power to spare they put up metal makers before anything else, and fewer hands
+  at a big project; short of power with metal to spare, power plants before more extractors. They
+  wait with an upgrade or a unit that would take all their energy for minutes (Supreme Commander's
+  factions), and put up the power for it first.
+- In a battle that goes on without Commanders, the computer players send small parties round the
+  map to find what is left of a beaten enemy, instead of standing in its empty start. Their attacks
+  no longer turn back from towers that are only just laid.
 
 ### Fixed
 - The loading screen no longer freezes for good, nor closes the game saying "The graphics card
@@ -603,6 +622,30 @@
   and red beyond it.
 - A shot that flies out of your sight fades out over half a second, with its glow and its light. It
   vanished at once at the edge of the fog of war.
+- Aircraft (and all other units) no longer give up an attack when its target goes out of sight. An
+  order on a building goes on until the building is gone; after something that can move they go on
+  to where it was last seen, take the attack up again if they find it, and then carry on with their
+  next orders. Planes used to make one pass, stop and land in the enemy's base (issue 283).
+- Aircraft standing on the ground, or just leaving it, no longer fire their weapons.
+- In a NO RUSH battle's ceasefire, enemy units can no longer be reclaimed or picked up by
+  transports.
+- Taking a plan out of a constructor's queue, or moving it to the front, leaves its other orders as
+  they were (a patrol got one more leg each time, and a plan could stay in and the rest be
+  doubled).
+- You are told that you are under attack when an enemy takes one of your units apart.
+- Driving a Commander in the first-person view, its D-gun no longer charges under water, where it
+  cannot be fired.
+- Constructors on a duty work round the place where they were put on it, not the base at your
+  start: one at an outpost drove back across the map. On the economy duty, advanced constructors
+  upgrade the extractors at hand before they leave for free metal far off, and extractors lost
+  while nobody was on duty are put up again at once.
+- In a fast or far-off multiplayer battle, a guest's constructors on duty are no longer given a
+  second job while the order for the first is still on its way.
+- TA42 AI keeps building small power plants past its limit while its power is out and it has metal
+  to spare, and its gunships no longer turn back as they set out for a target behind a hill.
+- A mod's builder or gun with an enormous reach no longer freezes a battle with computer players.
+- `ta-tools soak` counts what each side owns with unfinished work by the share built, not at its
+  full cost.
 
 ## 1.1.5 — 2026-12-18
 

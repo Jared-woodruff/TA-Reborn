@@ -72,6 +72,9 @@ pub struct Setup {
     pub mutators: Option<String>,
     /// Stop once one team is left (else the winner plays on to the end).
     pub until_decided: bool,
+    /// Losing its Commander loses a player the battle, as a skirmish's rules have it by default (else
+    /// it plays on with what it has left).
+    pub commander: bool,
     /// Every building and Commander lost and what hit it last, and any unit finished a second
     /// time, with the builders at it.
     pub trace: bool,
@@ -100,6 +103,7 @@ impl Default for Setup {
             give_way: false,
             mutators: None,
             until_decided: false,
+            commander: false,
             trace: false,
             dump_at: None,
             fire_rate: false,
@@ -187,8 +191,7 @@ pub enum Phase {
 pub enum Outcome {
     /// One player left.
     Won { player: u8 },
-    /// More than one left: the one ahead on points (what each owns, at its cost, the Commander
-    /// left out, as the ladder counts it), and every player's worth.
+    /// More than one left: the one ahead on points (`worth`), and every player's worth.
     Standing { leader: u8, worth: Vec<i64> },
     /// Not known: the battle stopped before its end.
     Unknown,
@@ -264,6 +267,9 @@ pub struct PlayerReport {
     /// (none in a battle shorter than that).
     pub short_of_metal: Option<f64>,
     pub short_of_energy: Option<f64>,
+    /// And the share of the time it was short of energy with its metal store full: metal thrown
+    /// away for want of power.
+    pub short_of_energy_metal_full: Option<f64>,
     /// The computer player that played it, where not the game's own (`Battle::play_with`): its
     /// name (its difficulty and persona are then the game's own's, unused).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -407,9 +413,10 @@ pub struct Battle {
     ally_kills: u32,
     // Ticks (from minute 3, past the opening) per player: out of metal (under 2% of the
     // store), out of metal with the energy store over half full (power idle while metal holds
-    // everything up), the energy store brimming (income thrown away), and both stores over
-    // half full (production not keeping up).
-    dry: Vec<[u64; 4]>,
+    // everything up), the energy store brimming (income thrown away), both stores over half full
+    // (production not keeping up), and out of energy with the metal store at its cap (its twin:
+    // metal thrown away for want of power).
+    dry: Vec<[u64; 5]>,
     // Units started in a factory, and those destroyed there unfinished, per player.
     in_yard: HashSet<UnitId>,
     yard_losses: Vec<u32>,
@@ -482,6 +489,7 @@ impl Battle {
         // comparable).
         sim.local_avoidance = setup.give_way;
         sim.group_formations = sim.local_avoidance;
+        sim.commander_ends_game = setup.commander;
         if let Some(spec) = &setup.mutators {
             sim.set_mutators(ta_sim::Mutators::parse(spec));
         }
@@ -576,7 +584,7 @@ impl Battle {
             ordered: BTreeMap::new(),
             spent: vec![[0.0; 4]; n],
             ally_kills: 0,
-            dry: vec![[0; 4]; n],
+            dry: vec![[0; 5]; n],
             in_yard: HashSet::new(),
             yard_losses: vec![0; n],
             last_hit: HashMap::new(),
@@ -901,8 +909,10 @@ impl Battle {
                 d[3] += (half(e.metal, e.metal_capacity) && half(e.energy, e.energy_capacity)) as u64;
                 // (Short: the store all but empty while the builders ask for more than comes in.)
                 let s = &mut self.short[p];
+                let dark = e.energy * 50 < e.energy_capacity && e.energy_wanted > e.energy_income;
                 s[0] += (out_of_metal && e.metal_wanted > e.metal_income) as u64;
-                s[1] += (e.energy * 50 < e.energy_capacity && e.energy_wanted > e.energy_income) as u64;
+                s[1] += dark as u64;
+                d[4] += (dark && e.metal * 20 >= e.metal_capacity * 19) as u64;
             }
         }
         // Once a second: each player as it stands, and its factories at work or idle (as the
@@ -1083,9 +1093,10 @@ impl Battle {
             let span = (played - 3 * 1800) as f32 / 100.0;
             for (p, d) in self.dry.iter().enumerate() {
                 out(&format!(
-                    "P{p} from minute 3: out of metal {:.0}% of the time, out of metal with energy banked (store half full) {:.0}%, energy store brimming {:.0}%, both stores half full {:.0}%; units lost unfinished in a factory {}",
+                    "P{p} from minute 3: out of metal {:.0}% of the time, out of metal with energy banked (store half full) {:.0}%, out of energy with metal at its cap {:.0}%, energy store brimming {:.0}%, both stores half full {:.0}%; units lost unfinished in a factory {}",
                     d[0] as f32 / span,
                     d[1] as f32 / span,
+                    d[4] as f32 / span,
                     d[2] as f32 / span,
                     d[3] as f32 / span,
                     self.yard_losses[p]
@@ -1263,6 +1274,7 @@ impl Battle {
                     experimentals: self.experimentals_done.iter().filter(|e| e.1 as usize == p).map(|e| (e.0, e.2.clone())).collect(),
                     short_of_metal: from_minute_3.map(|span| self.short[p][0] as f64 / span as f64),
                     short_of_energy: from_minute_3.map(|span| self.short[p][1] as f64 / span as f64),
+                    short_of_energy_metal_full: from_minute_3.map(|span| self.dry[p][4] as f64 / span as f64),
                     computer: self.others[p].as_ref().map(|(name, _)| name.clone()),
                 }
             })
@@ -1315,16 +1327,26 @@ fn seen_now(sim: &Sim, p: usize) -> Seen {
     }
 }
 
-/// Who won: the one left standing, else the one ahead on what each owns (cost, the Commander left
-/// out, as the ladder counts it).
+/// What a unit is worth: its cost (metal, and a sixtieth of its energy), of one unfinished the share built.
+/// (A silo just laid counted as a silo standing: whoever began the most won on points.)
+pub fn unit_worth(sim: &Sim, u: &ta_sim::Unit) -> i64 {
+    let t = sim.unit_type(u);
+    ((t.cost_metal + t.cost_energy / 60) * u.build_progress.clamp(Fx::ZERO, Fx::ONE)).to_int()
+}
+
+/// What a player owns (`unit_worth`), the Commander left out: the Arm's costs 6,300 more than the Core's, which
+/// would decide close battles by side alone.
+pub fn worth(sim: &Sim, player: u8) -> i64 {
+    sim.units().filter(|u| u.owner == player && !u.dead && !sim.unit_type(u).def.is_commander).map(|u| unit_worth(sim, u)).sum()
+}
+
+/// Who won: the one left standing, else the one ahead on what each owns (`worth`).
 fn outcome(sim: &Sim, n: usize) -> Outcome {
     let standing: Vec<usize> = (0..n).filter(|&p| !sim.players[p].defeated).collect();
     if let [w] = standing.as_slice() {
         return Outcome::Won { player: *w as u8 };
     }
-    let worth: Vec<i64> = (0..n)
-        .map(|p| sim.units().filter(|u| u.owner == p as u8 && !u.dead && !sim.unit_type(u).def.is_commander).map(|u| (sim.unit_type(u).cost_metal + sim.unit_type(u).cost_energy / 60).to_int()).sum())
-        .collect();
+    let worth: Vec<i64> = (0..n).map(|p| worth(sim, p as u8)).collect();
     let leader = (0..n).max_by_key(|&p| (worth[p], std::cmp::Reverse(p))).unwrap_or(0);
     Outcome::Standing { leader: leader as u8, worth }
 }

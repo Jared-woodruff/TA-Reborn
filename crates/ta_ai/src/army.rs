@@ -22,6 +22,16 @@ pub(crate) struct Muster {
 /// A wave whose units stand further apart than this (px) gathers first.
 const MUSTER_SPREAD: i64 = 450;
 
+/// How often idle attackers go out to search for what is left of a beaten enemy, in how many parties
+/// at most and of how many units; how many places a round of one has, how far apart those are, and how
+/// long a place searched is left out of the next.
+const SEARCH_EVERY: u64 = 2 * MINUTE;
+const SEARCH_PARTIES: usize = 4;
+const SEARCH_PARTY: usize = 6;
+const SEARCH_STOPS: usize = 8;
+const SEARCH_APART: i64 = 400;
+const SEARCHED_FOR: u64 = 8 * MINUTE;
+
 /// An air strike under way: its targets and planes with their worth, and when it began.
 #[derive(Clone)]
 pub(crate) struct AirStrike {
@@ -259,7 +269,11 @@ impl SkirmishAi {
             // Far stronger: go for what ends the game (factories, the Commander).
             let target = if dominant { self.finishing_target(sim, &mobile) } else { None };
             let target_was_finishing = target;
-            if let Some(target) = target.or_else(|| self.asked_target(now)).or_else(|| self.pick_target(sim, &mobile)) {
+            let target = target.or_else(|| self.asked_target(now)).or_else(|| self.pick_target(sim, &mobile));
+            if target.is_none() && self.attacking.is_empty() {
+                self.search_parties(sim, s, &mobile, out);
+            }
+            if let Some(target) = target {
                 let mut by_home: Vec<(i64, &Unit)> = mobile.iter().map(|u| (dist(u.pos, self.base), *u)).collect();
                 by_home.sort_by_key(|(d, u)| (*d, u.id.slot));
                 let mut kept = 0;
@@ -357,6 +371,8 @@ impl SkirmishAi {
                     if !units.is_empty() {
                         out.push(Command::Order { player: me, units, order: Order::Fight(target), queue: false });
                     }
+                } else {
+                    self.search_parties(sim, s, &idle, out);
                 }
             }
         }
@@ -510,14 +526,13 @@ impl SkirmishAi {
             if i.kind == Locomotion::Air || i.ground_dps == 0 || repairing.contains(&u.id) || ordered.contains(&u.id) || Some(u.id) == self.ground_scout {
                 continue;
             }
-            // Units fighting their way somewhere, idle, or already on a target.
-            let dest = match u.orders.front() {
-                None => u.pos,
-                Some(Order::Fight(p)) => *p,
-                Some(Order::Attack(Target::Unit(_))) => match u.orders.get(1) {
-                    Some(Order::Fight(p)) => *p,
-                    _ => u.pos,
-                },
+            // Units fighting their way somewhere, idle, or already on a target: where they are
+            // going. (After an attack that is queued behind it, and stays behind the attack-move the
+            // simulation puts in its place once its target is lost, to where that was last seen.)
+            let dest = match (u.orders.front(), u.orders.get(1)) {
+                (Some(Order::Fight(_) | Order::Attack(Target::Unit(_))), Some(Order::Fight(p))) => *p,
+                (Some(Order::Fight(p)), _) => *p,
+                (None | Some(Order::Attack(Target::Unit(_))), _) => u.pos,
                 _ => continue,
             };
             // A target still in reach is kept (switching wastes the aim and the reload).
@@ -531,10 +546,15 @@ impl SkirmishAi {
         let mut order_of: FxHashMap<(UnitId, FxVec3), usize> = FxHashMap::default();
         let mut released: Vec<(FxVec3, Vec<UnitId>)> = Vec::new();
         let mut released_to: FxHashMap<FxVec3, usize> = FxHashMap::default();
+        // (The squares with targets in them lie within these: a mod's gun may reach across thousands of
+        // empty ones.)
+        let ends = |axis: fn(&(i32, i32)) -> i32| (squares.keys().map(axis).min().unwrap_or(0), squares.keys().map(axis).max().unwrap_or(0));
+        let (across, down) = (ends(|q| q.0), ends(|q| q.1));
         for (u, dest) in shooters {
             // (Only the squares within its reach hold targets it can have.)
             let r = fx(self.info[u.type_id].range + 24) + widest;
             let (lo, hi) = (square(u.pos - FxVec3::new(r, Fx::ZERO, r)), square(u.pos + FxVec3::new(r, Fx::ZERO, r)));
+            let (lo, hi) = ((lo.0.max(across.0), lo.1.max(down.0)), (hi.0.min(across.1), hi.1.min(down.1)));
             let best = (lo.1..=hi.1)
                 .flat_map(|z| (lo.0..=hi.0).map(move |x| (x, z)))
                 .filter_map(|q| squares.get(&q))
@@ -634,13 +654,14 @@ impl SkirmishAi {
             .chain(self.enemy_commander.map(|(_, p, _, _)| p))
             .chain(mined)
             .chain(buildings)
-            .chain(self.enemy_bases.iter().copied())
+            .chain(self.enemy_bases.iter().copied().filter(|&p| !self.found_empty(sim, p)))
             .filter(|p| !self.cleared.iter().any(|(c, _)| c.within_xz(*p, fx(300))))
             .find(|&p| self.unit_reaches(sim, probe, p))
     }
 
     /// Enemy firepower (cost) an army at `pos` faces: the armed units in sight within 500 px
-    /// and the towers we know of that cover the spot, each counted once (the threat grid
+    /// and the towers we know of that cover the spot, finished ones (an attack turned back from
+    /// towers only just laid), each counted once (the threat grid
     /// stamps a unit into every cell its guns reach, so sums over it count units many times).
     pub(crate) fn opposition(&self, s: &Survey, pos: FxVec3) -> i64 {
         let units: i64 = s
@@ -655,7 +676,7 @@ impl SkirmishAi {
         let towers: i64 = self
             .enemy_buildings
             .iter()
-            .filter(|(_, p, t, _)| self.info[*t].role == Role::Defense && self.info[*t].guards(*p, pos))
+            .filter(|(id, p, t, _)| self.info[*t].role == Role::Defense && self.info[*t].guards(*p, pos) && !self.enemy_frames.contains_key(id))
             .map(|(_, _, t, _)| self.info[*t].cost)
             .sum();
         units + towers
@@ -667,7 +688,7 @@ impl SkirmishAi {
         let towers: i64 = self
             .enemy_buildings
             .iter()
-            .filter(|(_, p, t, _)| self.info[*t].role == Role::Defense && self.info[*t].guards(*p, pos))
+            .filter(|(id, p, t, _)| self.info[*t].role == Role::Defense && self.info[*t].guards(*p, pos) && !self.enemy_frames.contains_key(id))
             .map(|(_, _, t, _)| self.info[*t].cost)
             .sum();
         towers + self.threat.at(pos) + self.dome_guard(pos)
@@ -728,11 +749,92 @@ impl SkirmishAi {
                 return Some(p);
             }
         }
-        self.nearest_enemy_base(from).filter(|&p| self.unit_reaches(sim, probe, p))
+        // (Not a start of theirs found empty: with nothing else known of them the army was sent there
+        // again and again.)
+        let mut bases: Vec<(bool, i128, FxVec3)> = self.enemy_bases.iter().zip(&self.enemy_base_seen).filter(|&(&p, _)| !self.found_empty(sim, p)).map(|(&p, &seen)| (!seen, (p - from).xz().length_sq_raw(), p)).collect();
+        bases.sort_unstable_by_key(|&(unseen, d, p)| (unseen, d, p.x.0, p.z.0));
+        bases.into_iter().map(|(_, _, p)| p).find(|&p| self.unit_reaches(sim, probe, p))
+    }
+
+    /// Whether a start of the enemy's is empty: our army just stood there and found nothing to fight,
+    /// or we look at it now and know of no building of theirs near it.
+    fn found_empty(&self, sim: &Battle, p: FxVec3) -> bool {
+        self.cleared.iter().any(|(c, _)| c.within_xz(p, fx(300))) || sim.in_sight(self.player, p) && !self.enemy_buildings.iter().any(|(_, b, _, _)| b.within_xz(p, fx(BASE_NEAR)))
+    }
+
+    /// Nothing to go for, and we dominate, or know of nothing of the enemy's at all with every start of
+    /// theirs found empty (so Easy too, which never takes itself for far stronger; not a start our army
+    /// just does not get to): the fastest of `idle` go out in a few parties, each on a round
+    /// (`search_rounds`) that they fight their way along, as on any attack-move. What they find is known
+    /// from then on, and the rest go for it. (In a battle that goes on without Commanders the winner's
+    /// army stood in the loser's empty start to the end, while a constructor put up extractor after
+    /// extractor in a corner.)
+    fn search_parties(&mut self, sim: &Battle, s: &Survey, idle: &[&Unit], out: &mut Vec<Command>) {
+        let nothing_known = self.enemy_buildings.is_empty() && self.enemy_army_value() == 0 && self.enemy_bases.iter().all(|&p| self.found_empty(sim, p));
+        if idle.is_empty() || !(nothing_known || self.dominant(s)) || s.now < self.last_search + SEARCH_EVERY {
+            return;
+        }
+        self.last_search = s.now;
+        let mut units = idle.to_vec();
+        units.sort_by_key(|u| (Reverse(self.info[u.type_id].speed), u.id.slot));
+        let parties = (units.len() / 4).clamp(1, SEARCH_PARTIES);
+        units.truncate(parties * SEARCH_PARTY);
+        let rounds = self.search_rounds(sim, s, &units[..parties]);
+        for (k, round) in rounds.into_iter().enumerate() {
+            let Some(&first) = round.first() else { continue };
+            let party: Vec<UnitId> = units.iter().skip(k).step_by(parties).filter(|u| self.unit_reaches(sim, u, first)).map(|u| u.id).collect();
+            log::debug!("{} min: P{} sends {} units round {} places for what is left of the enemy, ({}, {}) first", s.minutes, self.player, party.len(), round.len(), first.x.to_int(), first.z.to_int());
+            for (i, p) in round.into_iter().enumerate() {
+                out.push(Command::Order { player: self.player, units: party.clone(), order: Order::Fight(p), queue: i > 0 });
+            }
+            for id in party {
+                if !self.attacking.contains(&id) {
+                    self.attacking.push(id);
+                }
+            }
+        }
+    }
+
+    /// Rounds for so many searchers (eight at most) of what is out of our sight and was not searched
+    /// lately: the metal deposits, which any economy stands on, then the map's other parts (the middles
+    /// of a 6×6 grid), none near another. Each takes in its turn the place nearest to it, of those it
+    /// gets to.
+    pub(crate) fn search_rounds(&mut self, sim: &Battle, s: &Survey, searchers: &[&Unit]) -> Vec<Vec<FxVec3>> {
+        self.searched.retain(|&(_, until)| s.now < until);
+        let slot = sim.vision_slot(self.player);
+        let (w, h) = sim.world.size_px();
+        let grid = (0..36).map(|k| FxVec3::new(w * (2 * (k % 6) + 1) / 12, Fx::ZERO, h * (2 * (k / 6) + 1) / 12));
+        // (Each with who gets there, a bit a searcher.)
+        let mut places: Vec<(FxVec3, u8)> = Vec::new();
+        for p in self.deposits.iter().map(|d| d.pos).chain(grid) {
+            let near = |q: FxVec3| q.within_xz(p, fx(SEARCH_APART));
+            if sim.vision.flags_at(slot, p) & ta_ai_api::vision::LOS != 0 || places.iter().any(|q| near(q.0)) || self.searched.iter().any(|q| near(q.0)) {
+                continue;
+            }
+            let who = searchers.iter().take(8).enumerate().filter(|(_, u)| self.unit_reaches(sim, u, p)).fold(0, |a, (k, _)| a | 1 << k);
+            if who != 0 {
+                places.push((p, who));
+            }
+        }
+        let mut rounds = vec![Vec::new(); searchers.len()];
+        let mut at: Vec<FxVec3> = searchers.iter().map(|u| u.pos).collect();
+        for _ in 0..SEARCH_STOPS {
+            for (k, round) in rounds.iter_mut().enumerate().take(8) {
+                let next = (0..places.len()).filter(|&i| places[i].1 >> k & 1 == 1).min_by_key(|&i| ((places[i].0 - at[k]).xz().length_sq_raw(), i));
+                let Some(i) = next else { continue };
+                at[k] = places.swap_remove(i).0;
+                self.searched.push((at[k], s.now + SEARCHED_FOR));
+                round.push(at[k]);
+            }
+        }
+        // (All of it was searched: all over again, the next time.)
+        if rounds.iter().all(|r| r.is_empty()) {
+            self.searched.clear();
+        }
+        rounds
     }
 
     // ---- Air wing ---------------------------------------------------------------------------
-
 
     /// Planes strike together at the enemy's economy away from its anti-aircraft cover: the
     /// best building and the valuable ones around it in one sortie, then home. Each strike
@@ -771,7 +873,7 @@ impl SkirmishAi {
                 let bombers = ready.iter().filter(|id| bomber(id)).count();
                 if bombers >= self.commander_strike_size(sim, commander, at) {
                     log::debug!("{} min: P{me} sends {} planes ({bombers} bombers) at the enemy Commander", s.minutes, ready.len());
-                    self.air_attack(sim, &ready, commander, at, false, out);
+                    self.air_attack(sim, &ready, commander, at, out);
                     let cost = self.info[self.enemy_commander_type].cost;
                     let planes = ready.iter().filter_map(|&id| sim.unit(id)).map(|u| (u.id, self.info[u.type_id].cost)).collect();
                     self.air_strike = Some(AirStrike { targets: vec![(commander, cost)], planes, started: s.now });
@@ -804,8 +906,8 @@ impl SkirmishAi {
                 .map(|t| t.id);
             if let Some(scout) = ready.first().copied().or(spare_lift) {
                 log::debug!("{} min: P{me} sweeps the map for what is left of the enemy", s.minutes);
-                let from = sim.unit(scout).map_or(self.base, |u| u.pos);
-                for (k, p) in self.hunt_points(sim, from).into_iter().enumerate() {
+                let round = sim.unit(scout).map(|u| self.search_rounds(sim, s, &[u])).unwrap_or_default();
+                for (k, p) in round.into_iter().flatten().enumerate() {
                     out.push(Command::Order { player: me, units: vec![scout], order: Order::Move(p), queue: k > 0 });
                 }
                 self.last_hunt = s.now;
@@ -816,9 +918,17 @@ impl SkirmishAi {
             {
                 self.last_air_strike = s.now;
                 let targets = self.air_cluster(sim, target);
+                // (Straight at each, in sight or not: an order on a building holds, though the
+                // planes' runs carry them out of sight of it and back. Told to fly to it first, they
+                // were over it with no room for a run.)
                 for (k, &(t, _)) in targets.iter().enumerate() {
-                    let at = self.enemy_buildings.iter().find(|b| b.0 == t).unwrap().1;
-                    self.air_attack(sim, &ready, t, at, k > 0, out);
+                    out.push(Command::Order { player: me, units: ready.clone(), order: Order::Attack(Target::Unit(t)), queue: k > 0 });
+                }
+                // (And a look at where the first stood. An order on one destroyed out of our sight
+                // ends as soon as its turn comes: the planes would stay at home with that one still
+                // on our list, and be sent at it again and again.)
+                if let Some(&(_, at, _, _)) = self.enemy_buildings.iter().find(|b| b.0 == target) {
+                    out.push(Command::Order { player: me, units: ready.clone(), order: Order::Move(at), queue: true });
                 }
                 let planes = ready.iter().filter_map(|&id| sim.unit(id)).map(|u| (u.id, self.info[u.type_id].cost)).collect();
                 self.air_strike = Some(AirStrike { targets, planes, started: s.now });
@@ -827,15 +937,15 @@ impl SkirmishAi {
         }
     }
 
-    /// Approach a remembered position before attacking an unseen unit. The simulation
-    /// drops unit-target orders without sensor contact, so the approach must stand alone.
-    fn air_attack(&self, sim: &Battle, planes: &[UnitId], target: UnitId, at: FxVec3, queue: bool, out: &mut Vec<Command>) {
+    /// Sends planes at a unit that can move: once out of sight and off radar, by way of `at`, where
+    /// it was last seen (an order on it alone would have nowhere to go, and end).
+    fn air_attack(&self, sim: &Battle, planes: &[UnitId], target: UnitId, at: FxVec3, out: &mut Vec<Command>) {
         // (A contact on radar is not hidden: it is attacked as it is.)
         let hidden = sim.unit(target).is_none_or(|u| u.dead || sim.seen_by(u, self.player) == Seen::Hidden) && !sim.contacts.iter().any(|c| c.id == target);
         if hidden {
-            out.push(Command::Order { player: self.player, units: planes.to_vec(), order: Order::Move(at), queue });
+            out.push(Command::Order { player: self.player, units: planes.to_vec(), order: Order::Move(at), queue: false });
         }
-        out.push(Command::Order { player: self.player, units: planes.to_vec(), order: Order::Attack(Target::Unit(target)), queue: queue || hidden });
+        out.push(Command::Order { player: self.player, units: planes.to_vec(), order: Order::Attack(Target::Unit(target)), queue: hidden });
     }
 
     /// How many bombers a strike on the enemy Commander at `at` takes: six, and one more for
@@ -953,27 +1063,6 @@ impl SkirmishAi {
         i.kind == Locomotion::Air && i.role == Role::Other && i.transport == 0 && i.worker == Fx::ZERO && i.ground_dps == 0 && i.air_dps == 0
     }
 
-    /// A sweep over the map's parts out of our sight now: the centres of a 6×6 grid not in
-    /// view, nearest first from `from` (eight at most).
-    fn hunt_points(&self, sim: &Battle, from: FxVec3) -> Vec<FxVec3> {
-        let slot = sim.vision_slot(self.player);
-        let (w, h) = sim.world.size_px();
-        let mut left: Vec<FxVec3> = (0..36)
-            .map(|k| FxVec3::new(w * (2 * (k % 6) + 1) / 12, Fx::ZERO, h * (2 * (k / 6) + 1) / 12))
-            .filter(|&p| sim.vision.flags_at(slot, p) & ta_ai_api::vision::LOS == 0)
-            .collect();
-        let mut tour = Vec::new();
-        let mut at = from;
-        while let Some(i) = (0..left.len()).min_by_key(|&i| (dist(left[i], at), i)) {
-            at = left.swap_remove(i);
-            tour.push(at);
-            if tour.len() == 8 {
-                break;
-            }
-        }
-        tour
-    }
-
     /// The target and up to four more valuable buildings within 350 px of it that have no
     /// more anti-aircraft cover than it (the sortie takes them in turn), with their cost.
     fn air_cluster(&self, _sim: &Battle, first: UnitId) -> Vec<(UnitId, i64)> {
@@ -982,7 +1071,7 @@ impl SkirmishAi {
         let mut near: Vec<(i64, UnitId, i64)> = self
             .enemy_buildings
             .iter()
-            .filter(|&&(id, p, t, _)| id != first && p.within_xz(at, fx(350)) && !self.enemy_frames.contains(&id) && self.info[t].role != Role::AntiAir && self.enemy_aa.at(p) <= cover)
+            .filter(|&&(id, p, t, _)| id != first && p.within_xz(at, fx(350)) && !self.enemy_frames.contains_key(&id) && self.info[t].role != Role::AntiAir && self.enemy_aa.at(p) <= cover)
             .map(|&(id, p, t, _)| (dist(p, at), id, self.info[t].cost))
             .collect();
         near.sort_by_key(|&(d, id, _)| (d, id.slot));
@@ -1020,7 +1109,7 @@ impl SkirmishAi {
             .priority_targets()
             .iter()
             .filter_map(|&id| self.enemy_buildings.iter().find(|b| b.0 == id))
-            .filter(|b| !self.enemy_frames.contains(&b.0))
+            .filter(|b| !self.enemy_frames.contains_key(&b.0))
             .min_by_key(|b| (dist(b.1, self.base), b.0.slot))
             .map(|b| b.0);
         if first.is_some() {
@@ -1028,7 +1117,7 @@ impl SkirmishAi {
         }
         let mut best: Option<(i64, UnitId)> = None;
         for &(id, pos, t, _) in &self.enemy_buildings {
-            if self.enemy_frames.contains(&id) {
+            if self.enemy_frames.contains_key(&id) {
                 continue;
             }
             let i = &self.info[t];
@@ -1243,7 +1332,7 @@ impl SkirmishAi {
         let anti: Vec<(FxVec3, Fx, bool)> = self
             .enemy_buildings
             .iter()
-            .filter(|(id, _, _, _)| !self.enemy_frames.contains(id))
+            .filter(|(id, _, _, _)| !self.enemy_frames.contains_key(id))
             .filter_map(|&(_, p, t, _)| covers(t).map(|(r, unstocked)| (p, r, unstocked)))
             // Mobile defences only contribute where we can actually see them now;
             // remembered buildings stay put, but vehicles must not be tracked through fog.

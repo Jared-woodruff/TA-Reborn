@@ -556,11 +556,14 @@ impl World {
     }
 
     /// Whether a cell of `region` lies within `slack` cells (Chebyshev) of `anchor`: the anchor
-    /// first, then ring by ring ([`ring`]: `(2 slack + 1)²` cells looked at, at most).
+    /// first, then ring by ring ([`ring`]: `(2 slack + 1)²` cells looked at, at most), no farther than
+    /// the map's farthest edge.
     pub fn region_within(&self, spec: &MoveSpec, region: Region, anchor: (i32, i32), slack: i32) -> bool {
         let Some(comp) = self.components.get(spec) else { return false };
         let at = |c: (i32, i32)| self.in_bounds(c.0, c.1) && comp[self.idx(c.0, c.1)] == region;
-        (0..=slack).any(|r| ring(anchor, r).any(at))
+        let (w, h) = (self.width as i32, self.height as i32);
+        let farthest = anchor.0.max(w - 1 - anchor.0).max(anchor.1).max(h - 1 - anchor.1);
+        (0..=slack.min(farthest)).any(|r| ring(anchor, r).any(at))
     }
 
     /// Nearest anchor cell to `goal` inside region `region` (spiral search).
@@ -1160,6 +1163,29 @@ pub(crate) mod tests {
                 assert_eq!(ring(c, r).collect::<Vec<_>>(), edge, "ring {r} round {c:?}");
             }
             assert_eq!((0..=30).map(|r| ring(c, r).count()).sum::<usize>(), 61 * 61);
+        }
+    }
+
+    /// Whether a region lies within so many cells is answered as by a look at every cell, on the map and
+    /// off it, and for a builder that reaches "from anywhere" (a mod's `BuildDistance` of any size) as
+    /// soon as the map ends.
+    #[test]
+    fn a_region_within_reach_is_looked_for_on_the_map_alone() {
+        let mut world = test_world();
+        let spec = MoveSpec { footprint: (2, 2), max_slope: 12, max_depth: 12, min_depth: -10_000, hover: false };
+        world.prepare(&spec);
+        let regions: Vec<Region> = world.components_of(&spec).unwrap().to_vec();
+        let (w, h) = (world.width as i32, world.height as i32);
+        let most = regions.iter().copied().max().unwrap();
+        assert!(most >= 1);
+        for anchor in [(20, 10), (0, 0), (63, 47), (40, 5), (-6, 20), (70, 60)] {
+            for region in 1..=most + 1 {
+                for slack in [0, 1, 3, 9, 30, 100] {
+                    let there = (0..h).any(|z| (0..w).any(|x| (x - anchor.0).abs() <= slack && (z - anchor.1).abs() <= slack && regions[(z * w + x) as usize] == region));
+                    assert_eq!(world.region_within(&spec, region, anchor, slack), there, "region {region} within {slack} of {anchor:?}");
+                }
+                assert_eq!(world.region_within(&spec, region, anchor, i32::MAX), region <= most, "region {region} from {anchor:?} within any distance");
+            }
         }
     }
 

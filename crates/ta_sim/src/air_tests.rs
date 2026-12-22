@@ -674,6 +674,54 @@ fn an_idle_plane_with_a_target_of_its_own_lands_or_circles() {
     }
 }
 
+/// Nothing an aircraft carries fires while it stands on the ground, or is just leaving it: not the
+/// guns of its own accord at what comes by (TA's Vamps their missiles, its Hurricanes their laser),
+/// nor its bombs at what it is told to bomb. In flight, clear of the ground, they do.
+#[test]
+fn an_aircraft_on_the_ground_fires_nothing() {
+    let data = data_of(&[
+        // (Three of a kind but for what they carry: a gun it turns, one it points, bombs.)
+        unit("TURRETED", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=90; Weapon1=GUN; BadTargetCategory=NOTAIR; FootprintX=1; FootprintZ=1;"),
+        unit("POINTED", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=90; Weapon1=FIXED; BadTargetCategory=NOTAIR; FootprintX=1; FootprintZ=1;"),
+        unit("BOMBER", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=0.2; BrakeRate=1; TurnRate=2048; CruiseAlt=90; Weapon1=BOMB; FootprintX=1; FootprintZ=1;"),
+        unit("TANK", "CanMove=1; MaxVelocity=1; Category=NOTAIR; FootprintX=2; FootprintZ=2; MaxDamage=100000;"),
+        weapon_file("GUN", "range=300; reloadtime=0.2; weaponvelocity=300; turret=1;"),
+        weapon_file("FIXED", "range=300; reloadtime=0.2; weaponvelocity=300; tolerance=8000;"),
+        weapon_file("BOMB", "range=1280; reloadtime=0.2; dropped=1; commandfire=1; areaofeffect=128;"),
+    ]);
+    let mut start = sim_of(data, 2);
+    for p in &mut start.players { p.endless = true; }
+    start.los_enabled = false;
+    // How far over the ground each is as it fires.
+    let shots = |sim: &mut Sim, id: UnitId, ticks: usize| {
+        let mut heights = Vec::new();
+        for _ in 0..ticks {
+            sim.step(&[]);
+            let y = sim.unit(id).unwrap().pos.y - Fx::from_int(60);
+            heights.extend(sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == id)).map(|_| y));
+        }
+        heights
+    };
+    for name in ["TURRETED", "POINTED", "BOMBER"] {
+        let mut sim = start.clone();
+        let plane = put(&mut sim, name, 0, 300);
+        for _ in 0..600 { sim.step(&[]); }
+        assert!(sim.unit(plane).unwrap().landed, "{name} has landed");
+        // (The tank dead ahead of it.)
+        let u = sim.unit(plane).unwrap();
+        let ahead = u.pos + heading_vector(u.heading).scale(Fx::from_int(120));
+        let tank = sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, ahead, 0, true).unwrap();
+        let standing = shots(&mut sim, plane, 300);
+        let u = sim.unit(plane).unwrap();
+        assert!(u.landed && standing.is_empty(), "{name} on the ground fires nothing: {standing:?}");
+        assert!(name == "BOMBER" || u.weapons[0].target == Some(Target::Unit(tank)), "{name} has it as its target all the same");
+        // Told to attack, it takes off: a third of its cruising height up, it fires.
+        sim.give_orders(plane, [Order::Attack(Target::Unit(tank))]);
+        let flying = shots(&mut sim, plane, 600);
+        assert!(!flying.is_empty() && flying.iter().all(|&y| y >= Fx::from_int(30)), "{name}: {flying:?}");
+    }
+}
+
 /// Hovering aircraft other than gunships (scouts, builders, transports) with nothing to do over
 /// the sea circle where they came to rest, as planes do, rather than hang there on top of each
 /// other: several sent to one place keep apart, each round its own size of circle, and a

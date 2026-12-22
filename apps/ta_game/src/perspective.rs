@@ -1185,7 +1185,7 @@ impl Perspective {
         let u = game.sim.unit(self.unit)?;
         let t = game.sim.unit_type(u);
         let loaded = (1..ta_data::unit::MAX_WEAPONS).all(|s| u.weapon_slots(t)[s].is_none_or(|w| !game.sim.weapon_types.get(w).command_fire || u.weapons[s].reload == 0));
-        Some(loaded && !self.alt_starved(game))
+        Some(loaded && !self.alt_starved(game) && game.sim.alt_fires_here(self.unit))
     }
 
     /// Whether the unit's second trigger is a Commander's D-gun without the energy for a shot.
