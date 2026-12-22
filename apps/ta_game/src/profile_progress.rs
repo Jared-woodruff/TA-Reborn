@@ -90,7 +90,9 @@ impl MatchProgress {
         let ours = |id: &ta_sim::UnitId| sim.unit(*id).is_some_and(|u| u.owner == player);
         let commander = |id: &ta_sim::UnitId| sim.unit(*id).is_some_and(|u| sim.unit_type(u).def.is_commander);
         match event {
-            SimEvent::UnitCompleted { id, type_id } if ours(id) => {
+            // Only what we built (an upgrade too): not what the battle gave us whole, a Commander or a
+            // mission's forces, which are nobody's favourites.
+            SimEvent::UnitCompleted { id, type_id, built: true } | SimEvent::UnitUpgraded { to: id, type_id, .. } if ours(id) => {
                 let ty = sim.types.get(*type_id);
                 let def = &ty.def;
                 if def.is_building() { self.buildings = self.buildings.saturating_add(1); }
@@ -545,6 +547,35 @@ mod tests {
         assert_eq!((back.width(), back.height()), (1280, 720));
         assert!(jpeg.len() < 1024 * 1024);
         assert!(unlock_picture(&rgba[..16], w, h).is_err());
+    }
+
+    /// A unit the battle gives us whole (a Commander, a mission's forces) is not one we built: it
+    /// counts towards no favourite, kind or building; one built, or upgraded into, does.
+    #[test]
+    fn units_given_at_the_start_are_not_counted_as_built() {
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        data.units.push(ta_data::unit::UnitDef { name: "GATE".into(), max_damage: 100.0, footprint_x: 1, footprint_z: 1, build_time: 10.0, ..Default::default() });
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap {
+            width: 32, height: 32, sea_level: 0, heights: vec![60; 32 * 32], features: vec![ta_formats::tnt::FEATURE_NONE; 32 * 32],
+            tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new(),
+        };
+        let at = |x| ta_sim::FxVec3::from_ints(x, 60, 80);
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: at(80), metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: false };
+        let mut sim = Sim::new(types, std::sync::Arc::new(data), &map, &ta_data::MapInfo::default(), 0, &[player], 7);
+        let mut progress = MatchProgress::default();
+        let mut noted = |sim: &mut Sim| {
+            for e in sim.take_events() { progress.note(&e, sim, 0); }
+            (progress.unit_builds.get("GATE").copied().unwrap_or(0), progress.buildings)
+        };
+        let given = sim.spawn_unit(0, 0, at(80), 0, true).unwrap();
+        assert_eq!(noted(&mut sim), (0, 0), "given whole");
+        let frame = sim.spawn_unit(0, 0, at(200), 0, false).unwrap();
+        assert_eq!(noted(&mut sim), (0, 0), "a frame");
+        sim.finish_frame(frame);
+        assert_eq!(noted(&mut sim), (1, 1), "built");
+        progress.note(&SimEvent::UnitUpgraded { from: frame, to: given, type_id: 0 }, &sim, 0);
+        assert_eq!(progress.unit_builds["GATE"], 2, "upgraded into");
     }
 
     #[test]

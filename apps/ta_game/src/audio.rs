@@ -586,7 +586,7 @@ impl GameAudio {
                     self.type_sound(sim, *type_id, &[SoundEvent::Arrive], pos.to_f32(), 1.0);
                 }
             }
-            SimEvent::UnitCompleted { id, type_id } => {
+            SimEvent::UnitCompleted { id, type_id, .. } => {
                 // Done, where it stands (seen): its `donebuilt`.
                 if let Some(pos) = sim.unit(*id).map(|u| u.pos).filter(|p| seen(*p)) {
                     self.type_sound(sim, *type_id, &[SoundEvent::DoneBuilt], pos.to_f32(), 1.0);
@@ -1627,7 +1627,7 @@ number = 1
         // The radar: done where it stands, open, at work, closed.
         let radar = sim.spawn_unit(1, 0, FxVec3::from_ints(200, 0, 300), 0, false).unwrap();
         step(&mut sim, &mut audio, 1, &[]);
-        audio.on_event(&SimEvent::UnitCompleted { id: radar, type_id: 1 }, &sim, 0, None);
+        audio.on_event(&SimEvent::UnitCompleted { id: radar, type_id: 1, built: true }, &sim, 0, None);
         assert_eq!(started(&mut audio), ["done"]);
         let dish = sim.spawn_unit(1, 0, FxVec3::from_ints(250, 0, 300), 0, true).unwrap();
         let switch = |on| ta_sim::sim::Command::SetActive { player: 0, units: vec![dish], on };
@@ -1658,7 +1658,7 @@ number = 1
         let frame = sim.spawn_unit(5, 0, FxVec3::from_ints(500, 0, 300), 0, false).unwrap();
         step(&mut sim, &mut audio, 1, &[]);
         assert_eq!(started(&mut audio), ["warp"], "as its frame appears");
-        audio.on_event(&SimEvent::UnitCompleted { id: frame, type_id: 5 }, &sim, 0, None);
+        audio.on_event(&SimEvent::UnitCompleted { id: frame, type_id: 5, built: true }, &sim, 0, None);
         assert!(started(&mut audio).is_empty(), "nothing more as it is finished");
         let _ = std::fs::remove_dir_all(dir);
     }
