@@ -29,8 +29,8 @@ use super::economy::UPGRADE_INCOME;
 pub enum Duty {
     /// Metal extractors on free deposits, power plants when power runs short (solar collectors,
     /// wind generators where the wind pays better, tidal generators at sea; an advanced
-    /// constructor's big plant), an advanced constructor's better extractors in place of the
-    /// player's small ones once the free metal in reach is taken and the income can pay (each old
+    /// constructor's advanced power plant), an advanced constructor's better extractors in place
+    /// of the player's small ones once the free metal in reach is taken and the income can pay (each old
     /// one reclaimed for its metal, never blown up; the player told of each), metal makers when
     /// there is power to spare, and buildings of those kinds left unfinished near it; nothing else
     /// (kept plain, so that it can be counted on: no storage, geothermal plants, reclaiming or help

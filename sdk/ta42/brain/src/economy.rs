@@ -12,9 +12,9 @@ const EXPERIMENTAL_LEAD: u64 = 10;
 const ARTILLERY_SHARE: usize = 30;
 
 /// How long (minutes) of our income, metal and energy alike, a factory of the next tier past the
-/// advanced may cost (`next_tier_task`), and a big power plant's energy (`best_generator`: one
-/// that drains the store for longer starves what it is for; TA's fusion, 36,000 energy, goes up
-/// on 200 energy a second).
+/// advanced may cost (`next_tier_task`), and an advanced power plant's energy (`best_generator`:
+/// one that drains the store for longer starves what it is for; TA's fusion, 36,000 energy, goes
+/// up on 200 energy a second).
 const NEXT_TIER_INCOME_MINUTES: i64 = 5;
 const BIG_PLANT_ENERGY_MINUTES: i64 = 3;
 
@@ -48,10 +48,10 @@ impl SkirmishAi {
         spend.max(fx(strategic))
     }
 
-    /// The energy income big power plants are put up for (`fusion_task`): what we want, and what
-    /// our strategic silos take building their missiles on top (Forged Alliance's draw four times
-    /// what TA's do). (Not the economy's measure of power short, `ledger`: a silo takes all it is
-    /// given, and with its draw counted every project would wait while it builds a missile.)
+    /// The energy income advanced power plants are put up for (`fusion_task`): what we want, and
+    /// what our strategic silos take building their missiles on top (Forged Alliance's draw four
+    /// times what TA's do). (Not the economy's measure of power short, `ledger`: a silo takes all
+    /// it is given, and with its draw counted every project would wait while it builds a missile.)
     pub(crate) fn power_wanted(&self, s: &Survey) -> Fx {
         self.energy_want(s) + fx(s.silo_draw)
     }
@@ -776,10 +776,10 @@ impl SkirmishAi {
         if metal_starved && let Some(t) = self.wreck_task(sim, b, plan) {
             return Some(t);
         }
-        // With advanced constructors around, power comes from big plants (one building
-        // instead of fifty); small ones only when it is running out.
-        let big_power = s.builders_t2 > 0 && s.minutes >= 15;
-        if e_low && pending(Role::Generator) < gen_limit && (t2 || !big_power || self.energy_avg < Fx::from_ratio(1, 10)) && let Some(t) = self.energy_task(sim, s, b, &all_opts, plan) {
+        // With advanced constructors around, power comes from advanced power plants (one
+        // building instead of fifty); small ones only when it is running out.
+        let advanced_power = s.builders_t2 > 0 && s.minutes >= 15;
+        if e_low && pending(Role::Generator) < gen_limit && (t2 || !advanced_power || self.energy_avg < Fx::from_ratio(1, 10)) && let Some(t) = self.energy_task(sim, s, b, &all_opts, plan) {
             return Some(t);
         }
         if t2 && !army_first {
@@ -832,7 +832,7 @@ impl SkirmishAi {
         }
         // Short of metal with every deposit taken: turn power into metal, building the
         // power first where the surplus can't run another maker yet.
-        if self.metal_avg < Fx::from_ratio(25, 100) && s.minutes >= 4 && s.makers < self.p.max_makers && (t2 || !big_power) {
+        if self.metal_avg < Fx::from_ratio(25, 100) && s.minutes >= 4 && s.makers < self.p.max_makers && (t2 || !advanced_power) {
             if let Some(t) = self.maker_task(sim, s, b, &opts, plan, true) {
                 return Some(t);
             }
@@ -1172,9 +1172,15 @@ impl SkirmishAi {
     }
 
     /// The power plant that pays best here ([`SkirmishAi::best_generator`]: solar, wind where the
-    /// wind is worth it, tidal at sea; a big plant once one can be paid for), on a site near the
-    /// builder: never a geothermal plant (see [`SkirmishAi::geo_task`]).
+    /// wind is worth it, tidal at sea; an advanced power plant once one can be paid for), on a
+    /// site near the builder: never a geothermal plant (see [`SkirmishAi::geo_task`]).
     pub(crate) fn plant_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
+        // (TA42AI starts one advanced power plant at a time: while one is going up, choose the
+        // best small plant instead. `fusion_task` checks the same rule for advanced constructors,
+        // so neither path can start a second advanced power plant meanwhile.)
+        let small_opts = (self.ta42ai.ta42ai && !self.advanced_power_plant_may_start(s, plan))
+            .then(|| opts.iter().copied().filter(|&o| self.info[o].energy < fx(300)).collect::<Vec<_>>());
+        let opts = small_opts.as_deref().unwrap_or(opts);
         let g = self.best_generator(sim, s, opts)?;
         // Many builders think at once: the snapshot's small count alone would let each of them
         // start one more, so include this think's already-planned generator tasks.
@@ -1189,8 +1195,8 @@ impl SkirmishAi {
         if let Some(site) = self.plant_beside_factory(sim, s, b, g, plan) {
             return Some(Task::Build(g, site));
         }
-        let big = self.info[g].energy >= fx(300);
-        let first = self.place(sim, b, g, Zone::Back, if big { 260 } else { 150 }, plan);
+        let advanced = self.info[g].energy >= fx(300);
+        let first = self.place(sim, b, g, Zone::Back, if advanced { 260 } else { 150 }, plan);
         if let Some(site) = first.filter(|&p| dist(p, b.pos) <= 600) {
             return Some(Task::Build(g, site));
         }
@@ -1198,18 +1204,18 @@ impl SkirmishAi {
         // around a start at sea): the best plant of the other kind, if that goes up nearer.
         let other: Vec<usize> = opts.iter().copied().filter(|&o| self.info[o].land != self.info[g].land).collect();
         let alternative = self.best_generator(sim, s, &other).and_then(|g| {
-            let big = self.info[g].energy >= fx(300);
-            self.place(sim, b, g, Zone::Back, if big { 260 } else { 150 }, plan).map(|p| (g, p))
+            let advanced = self.info[g].energy >= fx(300);
+            self.place(sim, b, g, Zone::Back, if advanced { 260 } else { 150 }, plan).map(|p| (g, p))
         });
         match (first, alternative) {
             (Some(p), Some((g2, p2))) => Some(if dist(p2, b.pos) < dist(p, b.pos) { Task::Build(g2, p2) } else { Task::Build(g, p) }),
             (Some(p), None) => Some(Task::Build(g, p)),
             (None, Some((g2, p2))) => Some(Task::Build(g2, p2)),
-            // Nowhere for either (a plant no ground of this map suits, or no room for a big one
-            // in a crowded base): the next best of the same kind.
+            // Nowhere for either (a plant no ground of this map suits, or no room for an
+            // advanced one in a crowded base): the next best of the same kind.
             (None, None) => {
-                // A big plant that could not find a site near the builder: fall back to a small
-                // one (within the cap) instead of dropping power altogether.
+                // An advanced power plant that could not find a site near the builder: fall back
+                // to a small one (within the cap) instead of dropping power altogether.
                 let fallback_small = self.ta42ai.ta42ai
                     && self.info[g].energy >= fx(300)
                     && self.ta42ai_small_generators(s) + plan.pending[Role::Generator as usize] < self.ta42ai_small_generator_cap(s);
@@ -1219,8 +1225,8 @@ impl SkirmishAi {
                     let rest: Vec<usize> = opts.iter().copied().filter(|&o| o != g && self.info[o].land == self.info[g].land).collect();
                     self.best_generator(sim, s, &rest)
                 }?;
-                let big = self.info[g2].energy >= fx(300);
-                self.place(sim, b, g2, Zone::Back, if big { 260 } else { 150 }, plan).map(|p| Task::Build(g2, p))
+                let advanced = self.info[g2].energy >= fx(300);
+                self.place(sim, b, g2, Zone::Back, if advanced { 260 } else { 150 }, plan).map(|p| Task::Build(g2, p))
             }
         }
     }
@@ -1239,9 +1245,9 @@ impl SkirmishAi {
         e
     }
 
-    /// A big generator an advanced constructor can build (fusion, or a mod's equivalent), for
-    /// TA42AI's "save for fusion once advanced constructors exist" policy.
-    fn ta42ai_advanced_big_generator(&self, sim: &Battle, s: &Survey) -> Option<usize> {
+    /// An advanced power plant an advanced constructor can build (fusion, or a mod's
+    /// equivalent), for TA42AI's "save for fusion once advanced constructors exist" policy.
+    fn ta42ai_advanced_generator(&self, sim: &Battle, s: &Survey) -> Option<usize> {
         if !self.ta42ai.ta42ai || s.builders_t2 == 0 {
             return None;
         }
@@ -1254,11 +1260,11 @@ impl SkirmishAi {
     }
 
     fn ta42ai_small_generators(&self, s: &Survey) -> usize {
-        s.count[Role::Generator as usize].saturating_sub(s.big_plants)
+        s.count[Role::Generator as usize].saturating_sub(s.advanced_plants)
     }
 
     /// Keep cheap plants as a fallback: twelve before advanced constructors are around, eight
-    /// afterwards (when the big plant should take over).
+    /// afterwards (when the advanced power plant should take over).
     fn ta42ai_small_generator_cap(&self, s: &Survey) -> usize {
         if s.builders_t2 > 0 { 8 } else { 12 }
     }
@@ -1280,10 +1286,10 @@ impl SkirmishAi {
             let t = sim.types.get(o);
             self.info[o].role == Role::Generator && !t.needs_geo
         };
-        // A big plant (fusion) once we can pay for it, its energy too (TA: Escalation's
-        // advanced fusion, 600,000, would drain the store for many minutes on the income that
-        // goes for the first fusions): one building instead of fifty.
-        let big = opts
+        // An advanced power plant (fusion) once we can pay for it, its energy too (TA:
+        // Escalation's advanced fusion, 600,000, would drain the store for many minutes on the
+        // income that goes for the first fusions): one building instead of fifty.
+        let advanced = opts
             .iter()
             .copied()
             .filter(|&o| {
@@ -1291,16 +1297,16 @@ impl SkirmishAi {
                 usable(o) && self.info[o].energy >= fx(300) && (s.metal * 3 >= t.cost_metal || s.m_inc >= fx(12)) && t.cost_energy.to_int() <= s.e_inc.to_int() * 60 * BIG_PLANT_ENERGY_MINUTES
             })
             .max_by_key(|&o| ((self.info[o].energy * 1000 / fx(self.info[o].cost)).0, Reverse(o)));
-        if big.is_some() {
-            return big;
+        if advanced.is_some() {
+            return advanced;
         }
-        // TA42AI: once advanced constructors can put up a big plant, don't spend the metal on
-        // cheap ones while power is not critical; save for fusion. (A mod without a big plant on
-        // offer keeps the normal small-plant choice.)
+        // TA42AI: once advanced constructors can put up an advanced power plant, don't spend the
+        // metal on cheap ones while power is not critical; save for fusion. (A mod without an
+        // advanced power plant on offer keeps the normal small-plant choice.)
         let power_emergency = self.energy_avg < Fx::from_ratio(1, 10)
             || s.e_inc < s.e_exp && self.energy_avg < Fx::from_ratio(5, 10);
-        let advanced_big = self.ta42ai_advanced_big_generator(sim, s);
-        let save_for_fusion = self.ta42ai.ta42ai && !power_emergency && advanced_big.is_some();
+        let advanced_generator = self.ta42ai_advanced_generator(sim, s);
+        let save_for_fusion = self.ta42ai.ta42ai && !power_emergency && advanced_generator.is_some();
         let cheap_capped = self.ta42ai.ta42ai && self.ta42ai_small_generators(s) >= self.ta42ai_small_generator_cap(s);
         if save_for_fusion || cheap_capped {
             return None;
@@ -1922,25 +1928,15 @@ impl SkirmishAi {
         self.fusion_task(sim, s, b, opts, plan)
     }
 
-    /// A big power plant (fusion) when power is short and none is going up yet.
+    /// An advanced power plant (fusion) when power is short and one may start.
     pub(crate) fn fusion_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
-        let big_building = s.nanoframes.iter().any(|n| self.info[n.type_id].role == Role::Generator && self.info[n.type_id].energy >= fx(300));
         // Storage brimming, or power to spare already: more would only be thrown away. (Not while
         // our strategic silos will draw more than we make: their missiles take all they are
         // given, and the power for them goes up while the silo does, as Forged Alliance's own
         // computer players have it.)
         let for_silos = s.silo_draw > 0 && s.e_inc < self.power_wanted(s);
         let full = (self.energy_avg > Fx::from_ratio(8, 10) || self.power_spare(s)) && !for_silos;
-        // TA42AI starts one big plant at a time: a second fusion before the first is finished
-        // only spends metal that could be building the army. Hard may still build two in
-        // succession when more power would help; legacy personas keep the preset.
-        let at_total = self.big_power_plants_target().is_some_and(|target| s.big_plants + usize::from(big_building) >= target);
-        if full
-            || s.e_inc >= self.power_wanted(s)
-            || big_building
-            || at_total
-            || plan.pending[Role::Generator as usize] >= self.big_power_plants_at_once()
-        {
+        if full || s.e_inc >= self.power_wanted(s) || !self.advanced_power_plant_may_start(s, plan) {
             return None;
         }
         let g = self.best_generator(sim, s, opts).filter(|&g| self.info[g].energy >= fx(300))?;
@@ -1948,17 +1944,20 @@ impl SkirmishAi {
         Some(Task::Build(g, site))
     }
 
-    /// How many big power plants may be under construction for us at once. TA42AI keeps one
+    /// How many advanced power plants may be under construction for us at once. TA42AI keeps one
     /// (a second fusion before the first is finished wastes metal); legacy personas use the
     /// difficulty preset.
-    pub(crate) fn big_power_plants_at_once(&self) -> usize {
+    pub(crate) fn advanced_power_plants_at_once(&self) -> usize {
         if self.ta42ai.ta42ai { 1 } else { self.p.power_plants }
     }
 
-    /// TA42AI Hard may build two big plants in succession; other TA42AI levels and legacy
-    /// personas have no total target (one at a time or the legacy preset still applies).
-    pub(crate) fn big_power_plants_target(&self) -> Option<usize> {
-        (self.ta42ai.ta42ai && self.difficulty == Difficulty::Hard).then_some(2)
+    /// Whether an advanced power plant may be started now: none is going up or has been ordered
+    /// this think. TA42AI starts one advanced power plant at a time at every difficulty, from
+    /// both the regular plant tasks and the advanced constructors' fusion task; there is no
+    /// total cap.
+    fn advanced_power_plant_may_start(&self, s: &Survey, plan: &Plan) -> bool {
+        let advanced_building = s.nanoframes.iter().any(|n| self.info[n.type_id].role == Role::Generator && self.info[n.type_id].energy >= fx(300));
+        !advanced_building && plan.pending[Role::Generator as usize] < self.advanced_power_plants_at_once()
     }
 
     /// Help: finish our most valuable unfinished building nearby, or (with metal to spare)

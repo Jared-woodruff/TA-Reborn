@@ -318,9 +318,9 @@ struct Params {
     micro: bool,
     /// Constructors that fly or hover kept for the metal on other islands (at most).
     expanders: usize,
-    /// Extractor upgrades under way at once, big power plants going up at once, towers beyond
-    /// the usual, transports for a stranded army (at most). (TA42AI starts one big plant at a
-    /// time; legacy personas keep this value.)
+    /// Extractor upgrades under way at once, advanced power plants going up at once, towers beyond
+    /// the usual, transports for a stranded army (at most). (TA42AI starts one advanced power
+    /// plant at a time; legacy personas keep this value.)
     upgrades: usize,
     power_plants: usize,
     extra_towers: usize,
@@ -1064,7 +1064,7 @@ struct Survey<'a> {
     maker_upkeep: Fx,
     maker_capacity: Fx,
     makers: usize,
-    big_plants: usize,
+    advanced_plants: usize,
     /// Where our radar towers stand, built or going up.
     radars: Vec<FxVec3>,
     /// What our finished army and buildings are worth (cost).
@@ -1785,7 +1785,7 @@ impl SkirmishAi {
             maker_upkeep: Fx::ZERO,
             maker_capacity: Fx::ZERO,
             makers: 0,
-            big_plants: 0,
+            advanced_plants: 0,
             radars: Vec::new(),
             army_value: 0,
             building_value: 0,
@@ -1917,7 +1917,7 @@ impl SkirmishAi {
                         s.maker_upkeep += i.maker_upkeep;
                     }
                 }
-                Role::Generator if i.energy >= fx(300) => s.big_plants += 1,
+                Role::Generator if i.energy >= fx(300) => s.advanced_plants += 1,
                 Role::Defense => s.defenses.push(u.pos),
                 _ => {}
             }

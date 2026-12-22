@@ -221,6 +221,10 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- TA42 AI starts one advanced power plant (a fusion reactor and the like) at a time on every
+  difficulty. A second could still be ordered by its ordinary power-plant task while the first
+  was going up, though the advanced constructors' fusion task kept to one; a second may follow
+  once the first is finished, when power still calls for it, with no cap on how many follow.
 - Computer players no longer put up two radar towers side by side. Reborn AI did not count a
   tower ordered but not yet begun, so it sent a second constructor to build one while the first
   was still on its way to its own; it counts them now. And the second tower a computer player
