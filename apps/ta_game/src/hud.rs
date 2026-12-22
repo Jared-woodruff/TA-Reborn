@@ -1331,7 +1331,7 @@ impl Hud {
         // (Far out the strategic icons' rings mark the selection.)
         let strategic = crate::strategic::shown(game, camera, ppp) > 0.5;
         // Control group digits (every group a unit is in).
-        let group_of = crate::game::group_digits(&game.groups);
+        let group_of = crate::game::groups_by_unit(&game.groups);
         let close = camera.zoom >= 0.8;
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         let steady = game.scene.reduced_flashes;
@@ -1349,7 +1349,7 @@ impl Hud {
             let t = game.sim.unit_type(u);
             let damaged = u.health < u.max_health(t);
             let countdown = u.self_destruct_manual && u.self_destruct_at.is_some();
-            let group = if close || selected { group_of.get(&u.id) } else { None };
+            let group = if close || selected { group_of.get(&u.id).copied() } else { None };
             let capturing = u.capture_progress > ta_sim::Fx::ZERO;
             // Upgrading in place (ours and our allies'): how far along, under its health.
             let remaking = game.sim.self_work_progress(u).filter(|_| game.may_inspect(u.owner)).map(|(_, done)| done.to_f32().clamp(0.0, 1.0));
@@ -1379,10 +1379,10 @@ impl Hud {
             if let Some(g) = group {
                 // Its groups, side by side on a small dark plate at the end of the health bar, as on
                 // the group bar.
-                let badge = Rect::from_min_size(Pos2::new(s.x + w / 2.0 + 2.5, s.y - 10.5), EVec2::new(4.0 + 7.0 * g.len() as f32, 13.0));
+                let badge = Rect::from_min_size(Pos2::new(s.x + w / 2.0 + 2.5, s.y - 10.5), EVec2::new(4.0 + 7.0 * g.count_ones() as f32, 13.0));
                 painter.rect_filled(badge, 2.0 * round, Color32::from_black_alpha(190));
                 painter.rect_stroke(badge, 2.0 * round, Stroke::new(1.0, pal().accent_dim), egui::StrokeKind::Inside);
-                for (k, digit) in g.char_indices() {
+                for (k, digit) in crate::game::group_digits(g).enumerate() {
                     let at = Pos2::new(badge.left() + 5.5 + 7.0 * k as f32, badge.center().y + 0.5);
                     painter.text(at, egui::Align2::CENTER_CENTER, digit, crate::theme::display(11.0), pal().button_text);
                 }

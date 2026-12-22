@@ -263,15 +263,20 @@ impl Playback {
     }
 }
 
-/// The digits of the control groups each unit is in, in the keys' order (1 to 9, then 0).
-pub fn group_digits(groups: &[Vec<UnitId>; 10]) -> rustc_hash::FxHashMap<UnitId, String> {
-    let mut digits: rustc_hash::FxHashMap<UnitId, String> = Default::default();
-    for g in (1..=10).map(|k| k % 10) {
-        for &id in &groups[g] {
-            digits.entry(id).or_default().push((b'0' + g as u8) as char);
+/// The control groups each unit is in: a bit for each, the lowest for group 0.
+pub fn groups_by_unit(groups: &[Vec<UnitId>; 10]) -> rustc_hash::FxHashMap<UnitId, u16> {
+    let mut of: rustc_hash::FxHashMap<UnitId, u16> = Default::default();
+    for (g, ids) in groups.iter().enumerate() {
+        for &id in ids {
+            *of.entry(id).or_default() |= 1 << g;
         }
     }
-    digits
+    of
+}
+
+/// The digits of a unit's control groups ([`groups_by_unit`]), in the keys' order (1 to 9, then 0).
+pub fn group_digits(groups: u16) -> impl Iterator<Item = char> {
+    (1..=10u8).map(|k| k % 10).filter(move |g| groups >> g & 1 == 1).map(|g| (b'0' + g) as char)
 }
 
 /// The control groups a saved game kept (`Record::groups`).

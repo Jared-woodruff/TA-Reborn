@@ -536,9 +536,10 @@ impl Record {
         self
     }
 
-    /// A saved battle keeps the constructors on duty and the control groups with it: they are the player's machine's own
-    /// (the orders they led to are in the commands, the duties are in none), so a loaded battle would
-    /// otherwise start with every constructor under command and no groups. Replays have none.
+    /// A saved battle keeps the constructors on duty and the control groups with it: they are the
+    /// player's machine's own (the orders they led to are in the commands, they are in none), so a
+    /// loaded battle would otherwise start with every constructor under command and no groups.
+    /// Replays have none.
     pub fn with_client_state(mut self, game: &crate::game::Game) -> Self {
         if self.kind == RecordKind::Save {
             self.duties = game.duties_saved();

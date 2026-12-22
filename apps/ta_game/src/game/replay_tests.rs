@@ -116,7 +116,7 @@ fn a_unit_in_two_control_groups_wears_both_numbers() {
     let unit = |slot| UnitId { slot, generation: 1 };
     let groups = groups_of(&[(0, unit(3)), (1, unit(3)), (1, unit(4)), (2, unit(5)), (2, unit(3))]);
     assert_eq!((groups[1].as_slice(), groups[2].as_slice()), ([unit(3), unit(4)].as_slice(), [unit(5), unit(3)].as_slice()));
-    let digits = group_digits(&groups);
-    assert_eq!([3, 4, 5].map(|slot| digits[&unit(slot)].as_str()), ["120", "1", "2"]);
-    assert_eq!(digits.len(), 3);
+    let of = groups_by_unit(&groups);
+    assert_eq!([3, 4, 5].map(|slot| group_digits(of[&unit(slot)]).collect::<String>()), ["120", "1", "2"]);
+    assert_eq!(of.len(), 3);
 }
