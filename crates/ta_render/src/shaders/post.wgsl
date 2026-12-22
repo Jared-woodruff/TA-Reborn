@@ -284,7 +284,8 @@ fn photo_look(c: vec3<f32>, frag: vec2<f32>, marker: f32) -> vec3<f32> {
         // Night sight: brightness as a green phosphor's (its brightest whiter), lifted from the
         // dark, every other line a little dimmer.
         let l = clamp(pow(luma(g), 0.85) * 1.1, 0.0, 1.0);
-        let scan = 1.0 - 0.16 * pow(sin(frag.y * 1.5707963), 2.0);
+        let line = sin(frag.y * 1.5707963);
+        let scan = 1.0 - 0.16 * line * line;
         g = (vec3<f32>(0.3, 1.0, 0.38) * l + vec3<f32>(0.35, 0.0, 0.3) * l * l * l + vec3<f32>(0.0, 0.02, 0.0)) * scan;
     } else if (special > 0.5) {
         // Thermal: the land cool, what is bright (lit metal, fires, a blast) hot, and hotter
@@ -310,6 +311,12 @@ fn photo_look(c: vec3<f32>, frag: vec2<f32>, marker: f32) -> vec3<f32> {
     return pow(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
 }
 
+// A pixel whose colour is no number (a NaN, an infinity) is black or very bright here, and stays
+// one pixel.
+fn finite(c: vec3<f32>) -> vec3<f32> {
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(65000.0));
+}
+
 @fragment
 fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     var scene = textureSampleLevel(hdr, lin, in.uv, 0.0);
@@ -322,7 +329,7 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     if (post.look.x > 0.5) {
         return vec4<f32>(space_look(in.uv, scene.rgb, in.pos.xy), 1.0);
     }
-    var c = scene.rgb;
+    var c = finite(scene.rgb);
     if (post.heat.x > 0.0) {
         c = heat_haze(in.uv, scene);
     }
@@ -332,7 +339,7 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     if (post.photo.w > 0.0) {
         c = fringe(in.uv, c, post.photo.w);
     }
-    c = c * post.grade.x;
+    c = finite(c) * post.grade.x;
     c += textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * post.grade.y;
     let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     c = max(mix(vec3<f32>(l), c, post.grade.w), vec3<f32>(0.0));

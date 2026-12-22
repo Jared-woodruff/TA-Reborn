@@ -31,6 +31,9 @@ const COLOURS: [[f32; 3]; 7] = [
 const CLIMB: f32 = 240.0;
 const SPREAD: f32 = 120.0;
 
+/// The sparks a climbing shell leaves behind it, a second.
+const TRAIL: f32 = 48.0;
+
 impl Effects {
     /// Fireworks over the `racks` in view (feature indices and where their shells go up from) by
     /// night (`lamps`, 0..1, how dark it is: none by day), at game time `now`, `dt` seconds on.
@@ -72,7 +75,9 @@ impl Effects {
             s.pos += s.vel * dt;
             s.vel.y -= 90.0 * dt;
             if now < s.burst {
-                if self.rand() < 0.8 {
+                // (By the time gone by: none while the battle stands still, where they piled up
+                // into a ball of light, and as many a second at any frame rate.)
+                if self.rand() < dt * TRAIL {
                     let p = s.pos + self.rand_dir() * 1.5;
                     self.emit(Particle { sprite: self.glow, pos: p, vel: Vec3::new(0.0, -12.0, 0.0), start: now, life: 0.5, size0: 4.5, size1: 1.2, alpha: 0.9, additive: true, gravity: SPARK_FALL, tint: [1.0, 0.7, 0.35], brightness: 3.2, rotation: 0.0 });
                 }
@@ -82,6 +87,12 @@ impl Effects {
             false
         });
         self.shells = shells;
+    }
+
+    /// Whether any shell is on its way up ([`Effects::fireworks`] carries it on, with no rack in
+    /// view any more).
+    pub fn shells_in_flight(&self) -> bool {
+        !self.shells.is_empty()
     }
 
     /// The racks within `reach` of `round` send their shells up one after another until `until`

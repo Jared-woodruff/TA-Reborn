@@ -466,7 +466,7 @@ fn reflected(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
         let k = a * 0.5;
         let visibility = 0.25 / ((nv * (1.0 - k) + k) * (ndl * (1.0 - k) + k));
         let f0 = mix(vec3<f32>(0.04), albedo, metal);
-        let fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+        let fresnel = f0 + (1.0 - f0) * pow(saturate(1.0 - vh), 5.0);
         let physical = albedo * (1.0 - 0.72 * metal) * light + p.sun_color.rgb * min(ggx * visibility, 60.0) * fresnel * ndl;
         shaded = mix(shaded, physical, select(0.3, 1.0, (p.grid_dims.w & 2u) != 0u));
     }

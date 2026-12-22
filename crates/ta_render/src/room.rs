@@ -1220,7 +1220,7 @@ fn vs_shadow(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
 /// The room's shader (the full-screen triangle and the room), reading a depth buffer of
 /// `samples` samples.
 pub(crate) fn shader_source(samples: u32) -> String {
-    let source = format!("{}\n{}", include_str!("shaders/fullscreen.wgsl"), include_str!("shaders/room.wgsl"));
+    let source = format!("{}\n{}", crate::wgsl!("fullscreen.wgsl"), crate::wgsl!("room.wgsl"));
     if samples > 1 { source } else { source.replace("texture_depth_multisampled_2d", "texture_depth_2d") }
 }
 

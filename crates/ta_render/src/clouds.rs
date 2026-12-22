@@ -161,10 +161,10 @@ impl CloudShadows {
 pub(crate) fn shader_source() -> String {
     format!(
         "{}\n{}\n{}\n{}",
-        include_str!("shaders/fullscreen.wgsl"),
-        include_str!("shaders/noise.wgsl"),
-        include_str!("shaders/clouds.wgsl"),
-        include_str!("shaders/cloud_shadow.wgsl")
+        crate::wgsl!("fullscreen.wgsl"),
+        crate::wgsl!("noise.wgsl"),
+        crate::wgsl!("clouds.wgsl"),
+        crate::wgsl!("cloud_shadow.wgsl")
     )
 }
 

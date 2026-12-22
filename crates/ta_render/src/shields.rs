@@ -40,7 +40,7 @@ pub struct ShieldRenderer {
 
 impl ShieldRenderer {
     pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, hdr: wgpu::TextureFormat, samples: u32) -> Self {
-        let shader = crate::util::shader(device, "shields", include_str!("shaders/shield.wgsl"));
+        let shader = crate::util::shader(device, "shields", crate::wgsl!("shield.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("shields"), bind_group_layouts: &[Some(frame_layout)], immediate_size: 0 });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shields"),

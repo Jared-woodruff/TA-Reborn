@@ -2607,7 +2607,7 @@ mod tests {
             let m = drawn[0].pieces[1];
             (m.w_axis.y - drawn[0].pieces[0].w_axis.y, m.y_axis.z.atan2(m.y_axis.y))
         };
-        let mut run = |sim: &mut Sim, scene: &mut Scene, commands: Vec<Command>, ticks: usize| -> Vec<(f32, f32)> {
+        let run = |sim: &mut Sim, scene: &mut Scene, commands: Vec<Command>, ticks: usize| -> Vec<(f32, f32)> {
             let mut seen = Vec::new();
             sim.step(&commands);
             for _ in 0..ticks {

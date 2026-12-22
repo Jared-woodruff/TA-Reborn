@@ -17,8 +17,9 @@
 //!   loaded into a 32² coverage mask (walls outline it and enclosed interiors are filled, so a
 //!   cross-shaped lab darkens a cross, not its bounding box, and the open ground between a
 //!   plant's ramps stays open), blurred by the falloff, and kept in an atlas; it turns with the
-//!   unit and fades out with height above the ground, so aircraft in flight cast none. Trees
-//!   and rocks get a round footprint.
+//!   unit and fades out with height above the ground, so aircraft in flight cast none. The 3D
+//!   rocks and vehicles (`foliage`) have masks of their own too; paintings of trees and rocks
+//!   get a round footprint.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
@@ -166,12 +167,29 @@ pub(crate) struct Footprint {
 impl Footprint {
     /// Footprint of a model from its polygons in model space (rest pose, z already negated).
     pub fn of(polygons: &[Vec<Vec3>], root_offset: Vec3) -> Footprint {
+        Self::soft(polygons, root_offset, false, |height, _| (0.35 * height).clamp(3.0, 16.0))
+    }
+
+    /// Footprint of a 3D rock or vehicle (`foliage`), whose model may be any size (a stone one
+    /// unit across, scaled where it stands): its falloff goes by its own height and width, and
+    /// its faces count only as far up as its lower half (a crystal's run from its foot to its
+    /// tip, far out over the ground where it leans).
+    pub fn of_rock(polygons: &[Vec<Vec3>]) -> Footprint {
+        Self::soft(polygons, Vec3::ZERO, true, |height, width| (0.35 * height).min(0.2 * width))
+    }
+
+    /// Footprint of a model with the falloff that `falloff` gives for its height and the width
+    /// of its lower half; `clipped`: its faces cut off where that ends.
+    fn soft(polygons: &[Vec<Vec3>], root_offset: Vec3, clipped: bool, falloff: impl Fn(f32, f32) -> f32) -> Footprint {
         let points = || polygons.iter().flatten();
         let height = points().fold(0f32, |m, p| m.max(p.y));
         let low = points().fold(f32::MAX, |m, p| m.min(p.y));
         // The lower half (at least the bottom 4 units): hulls, tracks, legs and building
         // bases, but not barrels, wings of turrets or antennae sticking out higher up.
         let cut = (low + (height - low) * 0.5).max(low + 4.0);
+        let lower: Vec<Vec<Vec3>> = if clipped { polygons.iter().map(|p| below(p, cut)).filter(|p| p.len() >= 3).collect() } else { Vec::new() };
+        let polygons = if clipped { &lower[..] } else { polygons };
+        let points = || polygons.iter().flatten();
         let xz_bounds = |points: &mut dyn Iterator<Item = &Vec3>| {
             points.fold(None, |b: Option<[f32; 4]>, p| {
                 let b = b.unwrap_or([p.x, p.z, p.x, p.z]);
@@ -180,11 +198,11 @@ impl Footprint {
         };
         let bounds = xz_bounds(&mut points().filter(|p| p.y <= cut)).or_else(|| xz_bounds(&mut points())).unwrap_or([0.0; 4]);
         let height = height.max(0.0);
-        let falloff = (0.35 * height).clamp(3.0, 16.0);
+        let falloff = falloff(height, (bounds[2] - bounds[0]).max(bounds[3] - bounds[1]));
         // The mask: a square around the bounds' centre with room for the falloff (twice the
         // width: the blur's reach).
         let centre = Vec2::new(bounds[0] + bounds[2], bounds[1] + bounds[3]) * 0.5;
-        let half = ((bounds[2] - bounds[0]).max(bounds[3] - bounds[1]) * 0.5 + 2.0 * falloff).max(1.0);
+        let half = ((bounds[2] - bounds[0]).max(bounds[3] - bounds[1]) * 0.5 + 2.0 * falloff).max(1e-3);
         let mask_rect = [centre.x - half, centre.y - half, centre.x + half, centre.y + half];
         let mask = if polygons.is_empty() { Vec::new() } else { footprint_mask(polygons, cut, mask_rect, 2.0 * falloff) };
         Footprint { bounds, height, root_offset, falloff, mask_rect, mask }
@@ -232,6 +250,21 @@ impl Footprint {
             None => Some(Occluder { center: [middle.x, middle.z], axis, half: footprint.to_array(), shape: [self.falloff, strength], mask: [0.0; 4] }),
         }
     }
+}
+
+/// The part of `polygon` no higher than `cut` (convex as it is, or nothing).
+fn below(polygon: &[Vec3], cut: f32) -> Vec<Vec3> {
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for (i, &a) in polygon.iter().enumerate() {
+        let b = polygon[(i + 1) % polygon.len()];
+        if a.y <= cut {
+            out.push(a);
+        }
+        if (a.y <= cut) != (b.y <= cut) {
+            out.push(a.lerp(b, (cut - a.y) / (b.y - a.y)));
+        }
+    }
+    out
 }
 
 /// Whether `p` lies inside triangle `a b c` (either winding).
@@ -339,20 +372,16 @@ pub(crate) fn sprite_occluder(pos: [f32; 3], width: f32, strength: f32) -> Optio
     })
 }
 
-/// The contact occluder of a 3D rock or vehicle meeting the ground `half` (along its length and
-/// across, a rock's the same) from its foot at `pos`, turned by `yaw` (as the model is: its
-/// length along (cos, -sin)): dark under it and at its edge, fading out over half as far again,
-/// the shade where it meets the ground (round a rock's bulge, the ground it shelters).
-pub(crate) fn contact_occluder(pos: [f32; 3], half: [f32; 2], yaw: f32, strength: f32) -> Option<Occluder> {
-    let (s, c) = yaw.sin_cos();
-    let least = half[0].min(half[1]);
-    (strength > 0.01 && least > 1.0 && pos.iter().all(|v| v.is_finite())).then(|| Occluder {
-        center: [pos[0], pos[2]],
-        axis: [c, -s],
-        half: half.map(|h| h * 1.05),
-        shape: [(least * 0.5).clamp(2.0, 20.0), strength.min(1.0)],
-        mask: [0.0; 4],
-    })
+/// The contact occluder of a 3D rock or vehicle standing at `pos`, `scale` its model's size and
+/// turned by `yaw` (as the model is: its length along (cos, -sin)): the ground dark under its
+/// own outline (each splinter of a cluster its own; a square as wide as the cluster lay round it
+/// like a stain, plainest on snow), fading out a little beyond, the ground its bulge shelters.
+pub(crate) fn rock_occluder(footprint: &Footprint, pos: [f32; 3], scale: [f32; 3], yaw: f32, strength: f32, mask_uv: Option<[f32; 4]>) -> Option<Occluder> {
+    if !pos.iter().chain(&scale).all(|v| v.is_finite()) {
+        return None;
+    }
+    let root = Mat4::from_scale_rotation_translation(Vec3::from(scale), glam::Quat::from_rotation_y(yaw), Vec3::from(pos));
+    footprint.occluder(&root, |_| pos[1], strength, mask_uv)
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -407,11 +436,13 @@ struct OcclusionUniform {
     region: [f32; 4],
 }
 
-/// The contact occlusion map and the pass that draws it.
-/// Footprint masks per atlas row and rows in the atlas (capacity: models with a mask).
+/// Footprint masks per atlas row and rows of the units' models in the atlas (capacity: models
+/// with a mask), and the rows after them, the 3D rocks' and vehicles'.
 const ATLAS_COLUMNS: usize = 32;
 const ATLAS_ROWS: usize = 64;
+const ROCK_ROWS: usize = 2;
 
+/// The contact occlusion map and the pass that draws it.
 pub(crate) struct OcclusionMap {
     pub target: Target,
     pipeline: wgpu::RenderPipeline,
@@ -425,6 +456,8 @@ pub(crate) struct OcclusionMap {
     atlas: wgpu::Texture,
     /// Atlas uv rectangle of each model's mask by model id (`None`: no mask, or no room).
     masks: Vec<Option<[f32; 4]>>,
+    /// The same of the 3D trees, rocks and vehicles (`foliage`'s models), by theirs.
+    rock_masks: Vec<Option<[f32; 4]>>,
 }
 
 impl OcclusionMap {
@@ -473,7 +506,7 @@ impl OcclusionMap {
         });
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("footprint masks"),
-            size: wgpu::Extent3d { width: (ATLAS_COLUMNS * MASK) as u32, height: (ATLAS_ROWS * MASK) as u32, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: (ATLAS_COLUMNS * MASK) as u32, height: ((ATLAS_ROWS + ROCK_ROWS) * MASK) as u32, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -496,7 +529,7 @@ impl OcclusionMap {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
             ],
         });
-        let shader = crate::util::shader_standalone(device, "contact occlusion", include_str!("shaders/occlusion.wgsl"));
+        let shader = crate::util::shader_standalone(device, "contact occlusion", crate::wgsl!("occlusion.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("contact occlusion"),
             bind_group_layouts: &[Some(&layout)],
@@ -544,6 +577,7 @@ impl OcclusionMap {
             region: Region { origin: Vec2::ZERO, size: MIN_REGION },
             atlas,
             masks: Vec::new(),
+            rock_masks: Vec::new(),
         }
     }
 
@@ -556,27 +590,48 @@ impl OcclusionMap {
                 self.masks.push(None);
                 continue;
             }
-            let (col, row) = (id % ATLAS_COLUMNS, id / ATLAS_COLUMNS);
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.atlas,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x: (col * MASK) as u32, y: (row * MASK) as u32, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &fp.mask,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(MASK as u32), rows_per_image: Some(MASK as u32) },
-                wgpu::Extent3d { width: MASK as u32, height: MASK as u32, depth_or_array_layers: 1 },
-            );
-            let (w, h) = ((ATLAS_COLUMNS * MASK) as f32, (ATLAS_ROWS * MASK) as f32);
-            self.masks.push(Some([(col * MASK) as f32 / w, (row * MASK) as f32 / h, MASK as f32 / w, MASK as f32 / h]));
+            let uv = self.upload(queue, id, fp);
+            self.masks.push(Some(uv));
         }
         debug_assert_eq!(self.masks.len(), total);
+    }
+
+    /// Uploads the footprint masks of the 3D rocks and vehicles, the first time it is asked
+    /// (`footprints` by model id, the shipped library's whole list; `None` for a tree's).
+    pub fn upload_rock_masks<'a>(&mut self, queue: &wgpu::Queue, footprints: impl Iterator<Item = Option<&'a Footprint>>) {
+        if !self.rock_masks.is_empty() {
+            return;
+        }
+        let mut cells = ATLAS_ROWS * ATLAS_COLUMNS..(ATLAS_ROWS + ROCK_ROWS) * ATLAS_COLUMNS;
+        self.rock_masks = footprints.map(|fp| fp.filter(|fp| fp.mask.len() == MASK * MASK).and_then(|fp| cells.next().map(|cell| self.upload(queue, cell, fp)))).collect();
+    }
+
+    /// Writes a footprint's mask into the atlas's cell `cell`; returns its uv rectangle there.
+    fn upload(&self, queue: &wgpu::Queue, cell: usize, fp: &Footprint) -> [f32; 4] {
+        let (col, row) = (cell % ATLAS_COLUMNS, cell / ATLAS_COLUMNS);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.atlas,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: (col * MASK) as u32, y: (row * MASK) as u32, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &fp.mask,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(MASK as u32), rows_per_image: Some(MASK as u32) },
+            wgpu::Extent3d { width: MASK as u32, height: MASK as u32, depth_or_array_layers: 1 },
+        );
+        let (w, h) = ((ATLAS_COLUMNS * MASK) as f32, ((ATLAS_ROWS + ROCK_ROWS) * MASK) as f32);
+        [(col * MASK) as f32 / w, (row * MASK) as f32 / h, MASK as f32 / w, MASK as f32 / h]
     }
 
     /// Atlas uv rectangle of model `id`'s footprint mask, once uploaded.
     pub fn mask_uv(&self, id: u32) -> Option<[f32; 4]> {
         self.masks.get(id as usize).copied().flatten()
+    }
+
+    /// The same of the 3D rock or vehicle `id` (of `foliage`'s models).
+    pub fn rock_mask_uv(&self, id: u16) -> Option<[f32; 4]> {
+        self.rock_masks.get(id as usize).copied().flatten()
     }
 
     fn make_instances(device: &wgpu::Device, n: usize) -> wgpu::Buffer {
@@ -698,6 +753,38 @@ mod tests {
         let t = (p - Vec2::new(r[0], r[1])) / (r[2] - r[0]) * MASK as f32;
         let (x, z) = (t.x.floor().clamp(0.0, MASK as f32 - 1.0) as usize, t.y.floor().clamp(0.0, MASK as f32 - 1.0) as usize);
         fp.mask[z * MASK + x] as f32 / 255.0
+    }
+
+    /// Every 3D rock and vehicle shades the ground under its own outline (`foliage`'s models).
+    #[test]
+    fn rocks_shade_the_ground_under_their_own_outline() {
+        let library = crate::foliage::FoliageLibrary::load().unwrap();
+        let rocks: Vec<_> = library.models.iter().filter_map(|m| m.footprint.as_ref().map(|f| (m.name.as_str(), f))).collect();
+        assert!((20..=ROCK_ROWS * ATLAS_COLUMNS).contains(&rocks.len()), "{} of them: ROCK_ROWS holds {}", rocks.len(), ROCK_ROWS * ATLAS_COLUMNS);
+        for &(name, f) in &rocks {
+            assert_eq!(f.mask.len(), MASK * MASK, "{name}");
+            // Nothing is cut off at the mask's edge, and something is dark (a line of lanterns
+            // on thin poles the least).
+            assert!((0..MASK).all(|i| [f.mask[i], f.mask[(MASK - 1) * MASK + i], f.mask[i * MASK], f.mask[i * MASK + MASK - 1]].iter().all(|&a| a < 40)), "{name}");
+            assert!(f.mask.iter().any(|&a| a > 60), "{name}: {:?}", f.mask.iter().max());
+        }
+        // (A leaning splinter counts to half its height.)
+        let leaning = [vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(40.0, 40.0, 0.0)], vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(40.0, 40.0, 0.0)]];
+        assert_eq!(Footprint::of_rock(&leaning).bounds, [0.0, 0.0, 21.0, 2.0]);
+        // The dark is as wide as the rock's own foot, not as its whole reach (a square as wide as
+        // a cluster's farthest splinter lay round ice and spires like a stain).
+        for m in library.models.iter().filter(|m| m.footprint.is_some()) {
+            let f = m.footprint.as_ref().unwrap();
+            let cell = (f.mask_rect[2] - f.mask_rect[0]) / MASK as f32;
+            let dark = f.mask.iter().filter(|&&a| a > 128).count() as f32 * cell * cell;
+            let foot = (f.bounds[2] - f.bounds[0] + f.falloff) * (f.bounds[3] - f.bounds[1] + f.falloff);
+            assert!(dark < 1.25 * foot, "{}: {dark} of {foot}", m.name);
+        }
+        // It turns and grows with the rock.
+        let f = rocks.iter().find(|r| r.0 == "ice_a").unwrap().1;
+        let o = rock_occluder(f, [100.0, 50.0, 200.0], [2.0, 1.0, 2.0], 0.0, 0.5, Some([0.0, 0.0, 0.1, 0.1])).expect("occluder");
+        assert!((o.half[0] - (f.mask_rect[2] - f.mask_rect[0])).abs() < 0.02 * o.half[0], "{:?}", o.half);
+        assert!(rock_occluder(f, [f32::NAN, 0.0, 0.0], [1.0; 3], 0.0, 0.5, None).is_none());
     }
 
     #[test]

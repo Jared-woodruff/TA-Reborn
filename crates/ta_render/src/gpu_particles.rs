@@ -1286,13 +1286,13 @@ fn billow_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureVi
 
 /// The compute shader: noise (for the swirls), the shared declarations, the simulation.
 pub(crate) fn sim_source() -> String {
-    format!("{}\n{}\n{}", include_str!("shaders/noise.wgsl"), include_str!("shaders/particle_common.wgsl"), include_str!("shaders/particle_sim.wgsl"))
+    format!("{}\n{}\n{}", crate::wgsl!("noise.wgsl"), crate::wgsl!("particle_common.wgsl"), crate::wgsl!("particle_sim.wgsl"))
 }
 
 /// The draw shader: noise (the fireballs' turbulence), the shared declarations, the draws
 /// (`common.wgsl` is prepended by [`crate::util::shader`]).
 pub(crate) fn draw_source() -> String {
-    format!("{}\n{}\n{}", include_str!("shaders/noise.wgsl"), include_str!("shaders/particle_common.wgsl"), include_str!("shaders/particle_draw.wgsl"))
+    format!("{}\n{}\n{}", crate::wgsl!("noise.wgsl"), crate::wgsl!("particle_common.wgsl"), crate::wgsl!("particle_draw.wgsl"))
 }
 
 /// Adds `bursts` to the queue of those still to be emitted, keeping at most `room`: a window that

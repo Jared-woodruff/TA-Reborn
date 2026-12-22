@@ -1782,10 +1782,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let nv = max(dot(spec_n, v), 1e-3);
         let kg = rough * rough * 0.5;
         let g1 = nv / (nv * (1.0 - kg) + kg);
-        let f_rough = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+        let f_rough = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(saturate(1.0 - nv), 5.0);
         // (Masked too: rough ground does not glow along its crests, where it turns edge-on.)
         let nvp = max(dot(n, v), 1e-3);
-        let f_plain = (f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - nvp, 5.0)) * (nvp / (nvp * (1.0 - kg) + kg));
+        let f_plain = (f0 + (vec3<f32>(1.0) - f0) * pow(saturate(1.0 - nvp), 5.0)) * (nvp / (nvp * (1.0 - kg) + kg));
         let env_f = mix(f_plain, f_rough * g1, saturate(mat_metal / 0.8));
         let environment = wet_sky(reflect(-v, spec_n));
         let lobe = pow(saturate(dot(spec_n, h)), exponent) * (exponent + 2.0) / 30.0 * saturate(dot(spec_n, frame.sun_dir.xyz)) * g1;
@@ -1843,7 +1843,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let nv = max(dot(nn, v), 1e-3);
         let kg = wet_rough * wet_rough * 0.5;
         let masking = nv / (nv * (1.0 - kg) + kg);
-        let fres = (f0 + (max(1.0 - wet_rough, f0) - f0) * pow(1.0 - nv, 5.0)) * masking;
+        let fres = (f0 + (max(1.0 - wet_rough, f0) - f0) * pow(saturate(1.0 - nv), 5.0)) * masking;
         let gloss = mix(0.45 * gleam, 1.0, puddle);
         // (Under the rain's cloud the sun has no disc for them to mirror: its glint fades while
         // it rains, or, spread by the rings over the whole puddle, it laid a flat pale sheet on
@@ -1907,7 +1907,8 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     }
     if (in_beyond > 0.0) {
         let f = beyond_fog(in.world, in_beyond);
-        return vec4<f32>(mix(fog_of_war(faded, in.world), fog_color_at(in.world), f), 1.0);
+        let edge = shelf(in.world.xz, in_beyond);
+        return vec4<f32>(mix(fog_of_war(faded, in.world), fog_color_at(in.world), f) * edge.y, edge.x);
     }
     return vec4<f32>(apply_fog(faded, in.world), 1.0);
 }

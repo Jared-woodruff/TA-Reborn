@@ -27,13 +27,15 @@
 //!   Water and lava continue over it at sea level (the water pass draws the same mesh
 //!   flattened, with the far shorelines resolved per pixel); painted voids stay empty (their
 //!   mist continues, no surface is drawn), as on the map.
-//! * **In a battle** ([`Beyond::Clouds`], which the game sets outside its films) none of that
-//!   ground or water is drawn: below the horizon the sky pass draws a sea of dark clouds some
+//! * **In a battle** ([`Beyond::Clouds`], which the game sets outside its films) that ground and
+//!   water do not go on to the horizon: below it the sky pass draws a sea of dark clouds some
 //!   way under the map instead (`beyond_void` in `sky.wgsl`, the frame uniform's `liquid.z`),
 //!   drifting slowly, faintly lit from above, shaded along the map's edges and pooling a
 //!   little of the map's own colour under it ([`map_hue`]), merging far out into an even dark
-//!   that lies along the horizon as a bank. The battlefield stands out, as in Supreme
-//!   Commander, and nothing drawn beyond it can shimmer or fight over depth.
+//!   that lies along the horizon as a bank. The map stands in them on a shelf ([`SHELF`],
+//!   `shelf` in `terrain_common.wgsl`): the mirror image goes on a few hundred units, darker from
+//!   the edge itself on, and sinks into the clouds, blended over the sky pass. The battlefield
+//!   stands out, as in Supreme Commander, and nothing is drawn far enough beyond it to shimmer.
 //! * Everything above is off in the classic projection, which never shows the horizon: the
 //!   frame uniform's `sky.w` flag is 0 there and every shader keeps its original path.
 //!
@@ -76,6 +78,10 @@ pub struct SkySettings {
     pub beyond: Beyond,
 }
 
+/// How far a battle's map carries on beyond its edges (world units, [`Beyond::Clouds`]) before the
+/// ground and the sea have sunk into the clouds: the shelf it stands on.
+pub(crate) const SHELF: f32 = 560.0;
+
 /// What lies beyond the map's edges (perspective camera with the sky).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Beyond {
@@ -106,10 +112,10 @@ impl Default for SkySettings {
 pub(crate) fn shader_source() -> String {
     format!(
         "{}\n{}\n{}\n{}",
-        include_str!("shaders/noise.wgsl"),
-        include_str!("shaders/clouds.wgsl"),
-        include_str!("shaders/sky_common.wgsl"),
-        include_str!("shaders/sky.wgsl")
+        crate::wgsl!("noise.wgsl"),
+        crate::wgsl!("clouds.wgsl"),
+        crate::wgsl!("sky_common.wgsl"),
+        crate::wgsl!("sky.wgsl")
     )
 }
 

@@ -155,12 +155,12 @@ pub(crate) fn shader_source() -> String {
 pub(crate) fn shader_source_for(far_land: bool) -> String {
     format!(
         "const FAR_LAND: bool = {far_land};\n{}\n{}\n{}\n{}\n{}\n{}",
-        include_str!("shaders/terrain_common.wgsl"),
-        include_str!("shaders/noise.wgsl"),
-        include_str!("shaders/water_common.wgsl"),
-        include_str!("shaders/clouds.wgsl"),
-        include_str!("shaders/sky_common.wgsl"),
-        include_str!("shaders/water.wgsl")
+        crate::wgsl!("terrain_common.wgsl"),
+        crate::wgsl!("noise.wgsl"),
+        crate::wgsl!("water_common.wgsl"),
+        crate::wgsl!("clouds.wgsl"),
+        crate::wgsl!("sky_common.wgsl"),
+        crate::wgsl!("water.wgsl")
     )
 }
 

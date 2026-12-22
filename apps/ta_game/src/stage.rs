@@ -30,7 +30,7 @@
 //! moon = [245, 16]           # where the moon is: compass degrees (0 north, 90 east) and degrees
 //!                            #   above the horizon (default: 42 high in TA's north-west); it
 //!                            #   lights the night from there
-//! rain = true                # in the middle of a shower on any world (false: dry weather;
+//! rain = true                # in the middle of a shower on any world (false: dry to the end;
 //!                            #   unset: the map's own, else its world's)
 //! reveal = true              # no fog of war: everything is seen, by everyone (default true)
 //! hud = false                # the battle's interface, as player 0's (default false)

@@ -107,7 +107,7 @@ impl Sorter {
 }
 
 fn source() -> String {
-    format!("{}\n{}", include_str!("../shaders/particle_common.wgsl"), include_str!("../shaders/particle_sort.wgsl"))
+    format!("{}\n{}", crate::wgsl!("particle_common.wgsl"), crate::wgsl!("particle_sort.wgsl"))
 }
 
 #[cfg(test)]

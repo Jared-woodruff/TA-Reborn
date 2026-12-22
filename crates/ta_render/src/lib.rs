@@ -467,6 +467,9 @@ pub struct Lighting {
     /// Rain clouds over the battlefield (0 = the map's own light, 1 = a downpour): the sun
     /// dims, shadows soften, the sky clouds over and the haze darkens (perspective camera).
     pub overcast: f32,
+    /// A lightning strike's light over the whole land for the instant it lasts (0..1): cold, from
+    /// the clouds, which glow with it while the storm stays as dark behind it (perspective camera).
+    pub lightning: f32,
     /// Strength (0..1) of the shadows the relief casts: ridges shade the valleys and what
     /// stands in them, long under a low sun (perspective camera; see [`terrain_shadow`]).
     /// Costs a compute pass whenever the light moves, and a lookup per lit pixel.
@@ -559,6 +562,7 @@ impl Default for Lighting {
             soft_smoke: 12.0,
             water_reflections: WaterReflections::Half,
             overcast: 0.0,
+            lightning: 0.0,
             terrain_shadows: 1.0,
             wind: Vec2::new(0.5, 0.2),
             foliage_sway: 1.0,
@@ -594,6 +598,10 @@ const MELT_GLOW: f32 = 1.0;
 /// rain's mood is in its flat light, grey haze and wet sheen; the land keeps enough light to
 /// keep its colour and its relief.
 const RAIN_DIM: f32 = 0.35;
+/// What a lightning strike at its brightest adds to the light on the land and to the clouds', as
+/// shares of what they have (see [`Lighting::lightning`]).
+const STRIKE_LAND: Vec3 = Vec3::new(0.62, 0.74, 0.98);
+const STRIKE_SKY: Vec3 = Vec3::new(1.2, 1.45, 1.9);
 
 /// How deep (world units) the sun's shadow map reaches, from its near plane, at the least: as
 /// deep as the ground across it rises and falls along the sun's way (`shadow_depth`).
@@ -676,7 +684,7 @@ fn steady_shadow_extent(current: f32, needed: f32) -> f32 {
 
 /// Strength of the contact occlusion of upright sprites (trees, rocks) relative to models.
 const SPRITE_OCCLUSION: f32 = 0.6;
-/// How strongly the ground darkens round a 3D rock's foot (see `occlusion::contact_occluder`).
+/// How strongly the ground darkens round a 3D rock's foot (see `occlusion::rock_occluder`).
 const ROCK_OCCLUSION: f32 = 1.0;
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -1434,16 +1442,30 @@ impl Renderer {
     }
 
     /// How far the land and sea are carried on beyond the map's edges (world units): not at all in
-    /// space, nor in a battle, where the sky pass draws its sea of clouds.
+    /// space; in a battle, where the sky pass draws its sea of clouds, only as the shelf that sinks
+    /// into them ([`sky::SHELF`]).
     fn land_reach(&self) -> f32 {
-        if self.world_sky.space > 0.0 || self.lighting.sky.beyond == Beyond::Clouds { 0.0 } else { self.lighting.sky.horizon_extent.clamp(0.0, 1.0e6) }
+        if self.world_sky.space > 0.0 {
+            0.0
+        } else if self.shelf() {
+            sky::SHELF
+        } else {
+            self.lighting.sky.horizon_extent.clamp(0.0, 1.0e6)
+        }
+    }
+
+    /// Whether the ground beyond the map is a battle's shelf, sinking into its sea of clouds
+    /// ([`Beyond::Clouds`]), not the films' land to the horizon.
+    fn shelf(&self) -> bool {
+        self.lighting.sky.beyond == Beyond::Clouds
     }
 
     /// The land carried on beyond the map's edges where `camera` sees it (the films), none where
     /// nothing lies there: what falls over the map falls on that land too.
     pub fn land_beyond(&self, camera: &Camera) -> Option<LandBeyond<'_>> {
         let terrain = self.terrain.as_ref()?;
-        (self.sky_visible(camera) && self.land_reach() > 0.0).then(|| terrain.land_beyond())
+        // (A battle's shelf is no land to fall on: it dissolves into the clouds.)
+        (self.sky_visible(camera) && !self.shelf() && self.land_reach() > 0.0).then(|| terrain.land_beyond())
     }
 
     /// Whether this frame draws the sky and the ground beyond the map.
@@ -1606,11 +1628,10 @@ impl Renderer {
             f.prepare(&self.gpu.device, &self.gpu.queue, list, sight, self.lighting.soft_shadows > 0.0);
             // The ground darkens where a rock meets it (a boulder filling its painting's width
             // hides the sprite's contact blob under itself; it looked set down on the sand).
+            self.occlusion.upload_rock_masks(&self.gpu.queue, f.library.models.iter().map(|m| m.footprint.as_ref()));
             for (model, _, inst) in list {
-                let Some(m) = f.library.models.get(*model as usize).filter(|m| m.contact > 0.0 && inst.fade > 0.0) else { continue };
-                // (A vehicle's along its length and breadth, a rock's round.)
-                let half = if m.length > 0.0 { [m.length * 0.5 * inst.scale[0], m.breadth * 0.5 * inst.scale[2]] } else { [m.contact * inst.scale[0]; 2] };
-                self.foliage_occluders.extend(occlusion::contact_occluder(inst.pos, half, inst.yaw, ROCK_OCCLUSION * inst.fade));
+                let Some(footprint) = f.library.models.get(*model as usize).filter(|_| inst.fade > 0.0).and_then(|m| m.footprint.as_ref()) else { continue };
+                self.foliage_occluders.extend(occlusion::rock_occluder(footprint, inst.pos, inst.scale, inst.yaw, ROCK_OCCLUSION * inst.fade, self.occlusion.rock_mask_uv(*model)));
             }
         }
     }
@@ -1974,9 +1995,12 @@ impl Renderer {
         // (And the light they let through is a little cooler: the land under them is not the
         // sunlit land, darkened, but it keeps its own colour.)
         let cool = Vec3::ONE.lerp(Vec3::new(0.95, 0.985, 1.04), overcast);
+        // A strike lights the clouds from within, and the land under them, cold.
+        let strike = if camera.mode == CameraMode::Perspective { self.lighting.lightning.clamp(0.0, 1.0) } else { 0.0 };
+        let (cool, glow) = (cool * (Vec3::ONE + STRIKE_LAND * strike), Vec3::ONE + STRIKE_SKY * strike);
         // (The backdrop's pool of the map's own colour: the map's hue whatever the sky does.)
         let map_hue = atmosphere.map_or(Vec3::ONE, |atm| sky::map_hue(&atm));
-        FrameSky { fog_color: rainy(fog_color), zenith: rainy(zenith), sun_dim, cool, map_hue }
+        FrameSky { fog_color: rainy(fog_color) * glow, zenith: rainy(zenith) * glow, sun_dim, cool, map_hue }
     }
 
     /// The cockpit's depth for the picture as it now is, made before the frame is put together (in
@@ -2045,7 +2069,7 @@ impl Renderer {
         let sky_on = self.sky_visible(camera);
         let s = &l.sky;
         let FrameSky { fog_color, zenith, cool, map_hue, .. } = self.frame_sky(camera);
-        let reach = if self.skirt.is_some() { s.horizon_extent } else { 0.0 };
+        let reach = if self.skirt.is_some() { self.land_reach() } else { 0.0 };
         let painted = self.water.as_ref().and_then(|w| w.painted);
         let beyond_sea = painted.map_or([0.0; 4], |p| [p.sea[0], p.sea[1], p.sea[2], 1.0]);
         let beyond_shore = painted.and_then(|p| p.shore).map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]);
@@ -2144,7 +2168,9 @@ impl Renderer {
             },
             wind: [l.wind.x, l.wind.y, if perspective { l.foliage_sway.clamp(0.0, 2.0) } else { 0.0 }, 0.0],
             rain: if perspective {
-                [l.wetness.clamp(0.0, 1.0), l.rain.clamp(0.0, 1.0), ground_life_strength(l.ground_life, self.post.settings.reduced_motion), 0.0]
+                // (No clouds, no closing: a world without air keeps its stars.)
+                let closed = if self.world_sky.clouds > 0.0 { self.overcast(camera) } else { 0.0 };
+                [l.wetness.clamp(0.0, 1.0), l.rain.clamp(0.0, 1.0), ground_life_strength(l.ground_life, self.post.settings.reduced_motion), closed]
             } else {
                 [0.0; 4]
             },
@@ -2229,7 +2255,8 @@ impl Renderer {
         self.sprites.draw_reflection(&mut pass, SpriteLayer::Billboard);
         if let Some(t) = &self.terrain {
             t.draw_reflection(&mut pass, &self.terrain_pipeline);
-            if let (Some(skirt), true) = (&self.skirt, sky_on) {
+            // (Not a battle's shelf: the water would mirror whole what fades into the clouds.)
+            if let (Some(skirt), true) = (&self.skirt, sky_on && !self.shelf()) {
                 pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
                 skirt.draw(&mut pass, &self.terrain_pipeline.skirt_reflection, t.bind_group());
             }
@@ -2846,8 +2873,9 @@ impl Renderer {
             }
             if let Some(t) = &self.terrain {
                 t.draw(&mut pass, &self.terrain_pipeline);
-                // The ground beyond the map, after the terrain so it is mostly depth-rejected.
-                if let (Some(skirt), true) = (&self.skirt, sky_on) {
+                // The ground beyond the map, after the terrain so it is mostly depth-rejected (a
+                // battle's shelf is drawn over the clouds it sinks into: below).
+                if let (Some(skirt), true) = (&self.skirt, sky_on && !self.shelf()) {
                     pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
                     skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
                 }
@@ -2867,6 +2895,11 @@ impl Renderer {
             // The sky fills whatever background is left after the opaque scene.
             if sky_on {
                 self.sky_pipeline.draw(&mut pass);
+            }
+            // The shelf the map stands on, dissolving into the clouds just drawn.
+            if let (Some(t), Some(skirt), true) = (&self.terrain, &self.skirt, sky_on && self.shelf()) {
+                pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
+                skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
             }
             if water_scene.is_none() && !text_over {
                 self.draw_translucent(&mut pass, &fx, sky_on, None);
@@ -3623,7 +3656,8 @@ struct FrameSky {
     /// The horizon's haze and the zenith (linear).
     fog_color: Vec3,
     zenith: Vec3,
-    /// How much of the sun's and the sky's light the rain clouds let through, and its tint.
+    /// How much of the sun's and the sky's light the rain clouds let through, and its tint (a
+    /// lightning strike's light with it).
     sun_dim: f32,
     cool: Vec3,
     /// The map's own hue for the backdrop under it (`sky::map_hue`; white when unknown).

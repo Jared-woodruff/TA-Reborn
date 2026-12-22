@@ -7355,7 +7355,8 @@ impl State {
         }
         // And over TA Reborn's racks of fireworks the New Year is seen in.
         let racks = self.game.features.fireworks_in_view(&self.game.sim, (view_min, view_max));
-        if !racks.is_empty() {
+        // (The shells in flight go on when the racks they came from are out of view.)
+        if !racks.is_empty() || self.game.effects.shells_in_flight() {
             self.game.effects.fireworks(&racks, lamps, time, effect_dt);
         }
         self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
@@ -10401,6 +10402,7 @@ impl State {
         // and no units.)
         self.renderer.lighting.time_of_day = None;
         self.renderer.lighting.overcast = 0.0;
+        self.renderer.lighting.lightning = 0.0;
         self.renderer.lighting.wetness = 0.0;
         self.renderer.lighting.rain = 0.0;
         self.renderer.set_icons(&[]);

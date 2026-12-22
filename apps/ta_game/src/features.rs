@@ -639,6 +639,9 @@ pub(crate) fn kind_of(def: &FeatureDef, p: &Painting, burns_from: Option<Kind>) 
 pub(crate) fn painted_lying(def: &FeatureDef, p: &Painting) -> bool {
     match kind_of(def, p, None) {
         Some(k) => k.painted_lying(),
+        // (TA Reborn's own: presents, a sleigh and lanterns set down on the snow lie; a cottage, as
+        // broad as it is tall, stands, and so does a string of lanterns on its poles.)
+        None if !def.reborn_model.is_empty() => def.height < 20.0,
         None => ta_render::sprites::painted_lying(def.height as f32, def.footprint_x.max(def.footprint_z), p.above, p.below),
     }
 }
@@ -2144,10 +2147,11 @@ mod tests {
     /// and the trees (3D stand-ins up close) stand. (Skipped without a TA install.)
     #[test]
     fn low_features_painted_from_above_lie_down() {
-        let Some(vfs) = install() else {
+        let Some(mut vfs) = install() else {
             eprintln!("TA install not found; skipping");
             return;
         };
+        vfs.mount_builtin();
         let data = ta_data::GameData::load(&vfs);
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
         let lies = |name: &str| {
@@ -2158,6 +2162,13 @@ mod tests {
             assert!(lies(name), "{name} stands");
         }
         for name in ["Tree1", "Tree4", "Building01", "Building05", "widget11", "MetalTower01", "Rail01", "comstat01", "Kelp-WithShadow"] {
+            assert!(!lies(name), "{name} lies down");
+        }
+        // TA Reborn's own, for whoever plays the winter maps without 3D trees.
+        for name in ["Presents1", "Sleigh", "IceLanterns"] {
+            assert!(lies(name), "{name} stands");
+        }
+        for name in ["Cottage1", "Cottage2", "Cottage3", "LanternString", "ClockTower", "Snowman1", "GreatFir", "IceStar"] {
             assert!(!lies(name), "{name} lies down");
         }
     }

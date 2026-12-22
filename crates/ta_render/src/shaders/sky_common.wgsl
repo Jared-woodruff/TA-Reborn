@@ -50,7 +50,8 @@ fn space_backdrop(dir: vec3<f32>) -> vec3<f32> {
     var c = vec3<f32>(0.002, 0.002, 0.004);
     // The galaxy's band: a great circle tilted across the sky, brighter towards its core.
     let pole = normalize(vec3<f32>(0.35, 0.55, 0.76));
-    let band = exp(-pow(dot(dir, pole) / 0.22, 2.0));
+    let from_band = dot(dir, pole) / 0.22;
+    let band = exp(-from_band * from_band);
     let core = pow(max(dot(dir, normalize(vec3<f32>(-0.6, 0.3, 0.5))), 0.0), 3.0);
     let cloud = fbm3(dir * 3.2) * 0.5 + 0.5;
     c += vec3<f32>(0.05, 0.045, 0.06) * band * (0.4 + 0.8 * cloud) * (0.6 + 1.2 * core);
@@ -125,7 +126,8 @@ fn star_grid(uv: vec2<f32>, face: u32, pixel: f32, time: f32) -> vec3<f32> {
 // horizon. About a pixel across whatever the zoom (`pixel` = angular size of a pixel).
 fn star_field(dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     // (By day too where there is no air.)
-    let n = max(frame.night.a, frame.celestial.w);
+    // (None through rain clouds: they came in with the stars still out behind them.)
+    let n = max(frame.night.a, frame.celestial.w) * (1.0 - frame.rain.w);
     // (In space there is no horizon: stars below as above, but not over the planet below.)
     let space = frame.liquid.y > 0.5;
     if (n <= 0.0 || (dir.y <= 0.0 && !space) || (space && frame.liquid.y < 1.5 && -dir.y > 0.62)) {
@@ -176,8 +178,9 @@ fn sky_clouds(dir: vec3<f32>, plane: vec3<f32>, footprint: f32) -> vec4<f32> {
     // Coverage 0..1: the threshold falls as the cover rises; soft, wispy edges.
     let threshold = cloud_threshold(cover);
     var coverage = cloud_coverage(density, threshold);
-    // Thin out towards the horizon (hazy and foreshortened) and a little at the zenith.
-    coverage *= smoothstep(0.0, 0.1, dir.y) * (1.0 - 0.4 * smoothstep(0.6, 1.0, dir.y));
+    // Thin out towards the horizon (hazy and foreshortened) and a little at the zenith (rain
+    // clouds do not: they are closed overhead).
+    coverage *= smoothstep(0.0, 0.1, dir.y) * (1.0 - 0.4 * (1.0 - frame.rain.w) * smoothstep(0.6, 1.0, dir.y));
     if (coverage <= 0.002) {
         return vec4<f32>(0.0);
     }
@@ -224,5 +227,6 @@ fn sun_disc(dir: vec3<f32>, pixel: f32) -> vec3<f32> {
         let seas = 0.78 + 0.22 * smoothstep(-0.2, 0.4, noise(local * 2.3 + vec2<f32>(3.1, 1.7)));
         color = mix(color, vec3<f32>(1.0, 0.97, 0.9) * seas, night);
     }
-    return color * frame.sun_dir.w * (14.0 * inside * limb * above);
+    // (Rain clouds close over it, as over the stars: a disc blazing through them lit nothing.)
+    return color * frame.sun_dir.w * (14.0 * inside * limb * above * (1.0 - frame.rain.w));
 }

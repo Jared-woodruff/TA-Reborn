@@ -82,7 +82,7 @@ pub(crate) struct WakeRenderer {
 /// The wake shader: noise (the streaks in the churn) and the wake's entry points; `common.wgsl`
 /// is prepended by [`crate::util::shader`].
 pub(crate) fn shader_source() -> String {
-    format!("{}\n{}", include_str!("shaders/noise.wgsl"), include_str!("shaders/wake.wgsl"))
+    format!("{}\n{}", crate::wgsl!("noise.wgsl"), crate::wgsl!("wake.wgsl"))
 }
 
 impl WakeRenderer {

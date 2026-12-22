@@ -333,6 +333,7 @@ impl Effects {
         renderer.lighting.rain = self.ambient.raining;
         // Rain clouds dim the sun while it rains.
         renderer.lighting.overcast = self.ambient.overcast;
+        renderer.lighting.lightning = self.ambient.strike;
     }
 
     /// A blast's sparks, flames, embers, chunks, grit and dust (see `blast_bursts`); `water` =

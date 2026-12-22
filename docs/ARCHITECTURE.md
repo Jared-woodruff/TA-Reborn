@@ -1032,7 +1032,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   billow shapes, and a fireball is drawn per pixel (domain-warped turbulence: lumpy outline,
   billows hotter than their creases, a white-hot start cooling into soot that thins into
   wisps), so it keeps its detail at any size. A burst marked `speck` (the embers over lava) is
-  never drawn wider than a few pixels however near the eye it passes, a little fainter there.
+  never drawn wider than a few pixels however near the eye it passes, a little fainter there;
+  any other ember or spark than about a hundredth of the screen's height, and a clod than a
+  twentieth. A clod some sixteen pixels across is a lump: solid, hardly blurred along its flight,
+  lit from where the sun stands (`clod_light`), and crumbling at its life's end where a far one
+  fades (from a cockpit they were glowing balls and flat brown discs).
   The recipes live in `apps/ta_game/src/effects_particles.rs`; a mod's own effects
   (`effects/*.tdf`, ta_data's `effect`) are made bursts by `apps/ta_game/src/effects_mods.rs`.
 * **Frame bindings** (group 0, shared by every pipeline): frame uniform, shadow map +
@@ -1394,8 +1398,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     and twigs thinner than a pixel show as their mean coverage. Crystal is a dielectric: dark
     and glassy as painted, the sky mirrored at its rims, light through it in its body's hue, a
     sun glint in streaks along its striations, an energy node's tips glowing in its painting's
-    blue. Where a rock meets the ground the contact occlusion map darkens a ring
-    (`occlusion::contact_occluder`). A burning tree chars and glows,
+    blue. Where a rock meets the ground the contact occlusion map darkens the ground under its
+    own outline, a mask of its lower half as a unit's (`Footprint::of_rock`,
+    `occlusion::rock_occluder`; a square as wide as a cluster's farthest splinter lay round ice
+    and spires like a stain). A burning tree chars and glows,
     its flames in its crown (`FeatureView::flames` → `Effects::tree_flames`).
     Reborn emphasizes leaf transmission and physical crystal sheen; Enhanced Classic uses
     more wrapped crown light and restrained transmission/gloss. Both keep the source-derived
@@ -1586,7 +1592,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   meets the ground (soft, as the smoke and particles do). TA painted every feature from its
   camera high above: the low ones it stood up (cars, trucks, pipes, barriers, ruins, transit
   nodes: `sprites::painted_lying`, low or no taller than half again their footprint's length
-  with their painting round the anchor, and no 3D stand-in) the perspective camera lays on the
+  with their painting round the anchor, and no 3D stand-in; of TA Reborn's own, with 3D trees
+  off, those under 20 high: presents, a sleigh, lanterns on the snow, not its cottages) the perspective camera lays on the
   ground as TA showed them, north up and draped over the ground in 8 × 8 cells, their outlines
   smooth and lit as the ground they lie on (`SpriteLayer::Lying`, `vs_lying`/`fs_lying`); the
   classic camera shows them as TA did. A metal deposit's painted patch is the classic camera's
@@ -1724,8 +1731,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   instanced pass over the finished image, after the tone map and before the interface, with
   no depth test (they show over hills and buildings). Each is a screen-aligned quad whose
   fragments evaluate its shape's signed distance (circle, square, triangle, diamond, star,
-  hexagon, ring, hollow square and circle), filled in the colour, lit a little from above,
-  inside a 1.5 px dark outline: crisp at any size.
+  hexagon, ring, hollow square and circle), filled flat in the colour with a thin lighter rim
+  inside a 1.5 px dark outline: signs, crisp at any size (shaded round, a crowd of them read as
+  spheres).
 * **The intro's room** (`room.rs`, `shaders/room.wgsl`; the model `room/room.glb`, built by
   `tools/room/build.py`, read by the GLB reader the cockpits share, `glb.rs`): drawn in place
   of the battlefield (`Renderer::render_room`). Materials by name give each surface its role
@@ -1904,14 +1912,19 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   as much of it sea, its coasts wandering by noise where the edge is part land and part sea,
   its land as high and as rugged, in patches of those colours; as the far land takes over,
   the mirror image is read ever more coarsely, so land crossing the edge shrinks back from its
-  coasts rather than ending on a line. In a battle none of this ground is drawn
+  coasts rather than ending on a line. In a battle this land does not go on to the horizon
   (`SkySettings::beyond`, `Beyond::Clouds`, which the game sets outside its films: the menu's,
-  a staged scene's, the credits'; the map editor too; `TA_BEYOND=clouds|land` for captures): no
-  skirt, no water beyond the map, and below the horizon the sky pass draws a sea of dark clouds
-  160 units under the sea level instead (`beyond_void` in sky.wgsl, the frame's `liquid.z`):
-  billows drifting slowly with a slower murk under them, band-limited by the pixel footprint as
-  the sky's clouds are, lit faintly from above, shaded under the map's edges, a dull glow between
-  them on a lava world, merging far out into an even dark that lies along the horizon as a bank.
+  a staged scene's, the credits'; the map editor too; `TA_BEYOND=clouds|land` for captures):
+  below the horizon the sky pass draws a sea of dark clouds 160 units under the sea level instead
+  (`beyond_void` in sky.wgsl, the frame's `liquid.z`): billows drifting slowly with a slower murk
+  under them, band-limited by the pixel footprint as the sky's clouds are, lit faintly from above,
+  shaded under the map's edges, a dull glow between them on a lava world, merging far out into an
+  even dark that lies along the horizon as a bank. The map stands in it on a shelf (`sky::SHELF`,
+  560 units; `shelf` in terrain_common.wgsl): its mirror image, never the far land, ground and sea,
+  darker by two fifths from the very edge on, so the battlefield still ends where it ends, and gone
+  under tongues of the drifting cloud well before the shelf's own end. It is drawn after the sky,
+  blended over it by its alpha (the colour alone: the target's alpha is the heat haze's), and left
+  out of the water's reflections; the last of it lies a few hundred units out, too near to shimmer.
   Rain, snow and a lava world's embers stop at the map's edges there (`weather_band` in
   effects_ambient.rs), and go on over the land beyond where it is drawn (the frame's `liquid.w`),
   coming down on it as it lies: `Renderer::land_beyond` gives its height, the extended ground's
@@ -3899,7 +3912,10 @@ where the units go (`hud/domain.rs`, below).
   per world unit, where a light tank is 16 then 8 points long) every unit the viewer sees
   fades into an icon in its owner's colour: the Commander a star, buildings squares
   (factories hollow, armed ones hexagons), land units circles (constructors hollow),
-  aircraft triangles, ships and hovercraft diamonds, bigger for costlier units; unfinished
+  aircraft triangles, ships and hovercraft diamonds, bigger for costlier units, smaller where
+  many stand close together (`Crowd`: the icons' cover of each patch of ground, 36 points across;
+  past a third of it they shrink, to half their size at the least, the Commander's star never), so
+  that an army of thousands stays an army and not a carpet; unfinished
   buildings are paler, the selection wears white rings (the HUD's selection circles give
   way to them). A click picks the unit whose sphere (round its model) the pointer's ray meets
   first, unless a smaller finished unit the ray meets lies inside that one's sphere, resting on it or
@@ -4011,7 +4027,11 @@ where the units go (`hud/domain.rs`, below).
   paintings); weather by planet (snow; on lava worlds the odd ember lifting a few pixels off
   the melt, a bubble bursting now and then, the more of them the higher the effects quality;
   dust, spores, glitter; on green, water and Earth worlds showers every few minutes, timed by
-  the game clock, with lightning while they pour and `Lighting::overcast` dimming the sun; it all
+  the game clock, with lightning while they pour (a cold double flash from the clouds and over
+  the land, `Lighting::lightning`, none with REDUCED FLASHES) and `Lighting::overcast` dimming the
+  sun and closing the clouds over the stars and the moon; dry weather asked for (`TA_RAIN=0`, a staged
+  scene's or a scenario's `rain = false`) stays dry to the end, and any other weather than rain,
+  chosen in photo mode on a world without showers, leaves nothing of the rain behind; it all
   drifts with the simulation's wind, `Sim::wind_heading`, the way the wind generators
   face), the ways of ships and hovercraft for their wakes (drawn on the water, see
   `wakes.rs`), tread marks and footprints (decals), dust behind units on dry
