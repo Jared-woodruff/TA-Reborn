@@ -29,6 +29,10 @@
 - In first person your shots hit whatever they meet, your own and your allies' units and buildings as
   the enemy's: lasers and flames flew through them. Units you are not driving still fire past their
   own side as before.
+- A unit in more than one control group shows the number of each of them beside its health bar; it
+  showed only the lowest, so putting it in another group as well seemed to do nothing.
+- Saved games keep your control groups. Loading one lost them all. (Saves made before this load as
+  they did, without them.)
 
 ## 1.1.6 — 2026-12-23
 
