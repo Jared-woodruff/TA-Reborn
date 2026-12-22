@@ -1453,7 +1453,7 @@ impl Sim {
     /// goes out of sight and radar. An attack order on it goes on ([`Sim::attack_keeps`]), and a
     /// bomber that found it for itself keeps it as its target through the turn for the next run, as it
     /// does what is in sight ([`Sim::target_known`]).
-    pub(crate) fn held_building(&self, target: Target, owner: u8) -> bool {
+    pub fn held_building(&self, target: Target, owner: u8) -> bool {
         matches!(target, Target::Unit(id) if self.unit(id).is_some_and(|tu| {
             !tu.dead && tu.carried_by.is_none() && !tu.cloaked && self.is_enemy(owner, tu.owner) && self.types.get(tu.type_id).locomotion == Locomotion::Static
         }))

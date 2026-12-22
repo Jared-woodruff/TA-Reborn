@@ -7827,10 +7827,6 @@ impl State {
     }
 }
 
-/// Pause menu, the end-of-battle panel and the notices over a battle, in the middle of `room`,
-/// the part of the screen the battle's interface leaves free (over it, the statistics covered
-/// the deck's charts).
-#[allow(clippy::too_many_arguments)]
 /// Captures: `TA_BATTLE_RECORD=<xp>,<achievements>` shows the result's career record as if the
 /// battle had earned that much XP (by a made-up mix of sources) and those achievements (`a+b`).
 fn sample_battle_record(career: &ta_config::profiles::Career) -> Option<ta_ui::profiles::BattleRecord> {
@@ -7852,6 +7848,10 @@ fn sample_battle_record(career: &ta_config::profiles::Career) -> Option<ta_ui::p
         breakdown: Some(breakdown), achievements, achievement_xp, voided: false })
 }
 
+/// Pause menu, the end-of-battle panel and the notices over a battle, in the middle of `room`,
+/// the part of the screen the battle's interface leaves free (over it, the statistics covered
+/// the deck's charts).
+#[allow(clippy::too_many_arguments)]
 fn in_game_overlays(
     ctx: &egui::Context,
     game: &mut Game,

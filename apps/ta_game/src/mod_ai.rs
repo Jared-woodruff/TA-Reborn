@@ -162,6 +162,9 @@ pub fn options_row(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug
 pub fn room_for(ui: &mut egui::Ui, width: f32) {
     if ui.available_size_before_wrap().x < width && ui.cursor().min.x > ui.max_rect().min.x + 1.0 {
         ui.end_row();
+        // (As tall as the first from its start: a name put in a line without a height yet stands
+        // higher than the drop-down after it.)
+        ui.set_row_height(ui.spacing().interact_size.y);
     }
 }
 

@@ -421,6 +421,15 @@ pub(crate) fn counted(ctx: &egui::Context, id: egui::Id, of: u64, target: f32) -
     chase(ctx, id, of, target, 0.5)
 }
 
+/// Whether `now` is the selection `before` still, to someone reading its figures: the same units, or
+/// those left of them after losses (`stands`: which are there yet). One narrowed down by hand is
+/// another: its figures start where they are, not from the sum of all that was let go.
+fn same_selection(before: &[UnitId], now: &[UnitId], stands: impl Fn(UnitId) -> bool) -> bool {
+    let set = |ids: &[UnitId]| ids.iter().copied().collect::<rustc_hash::FxHashSet<UnitId>>();
+    let (before, now) = (set(before), set(now));
+    !now.is_empty() && now.is_subset(&before) && before.difference(&now).all(|&id| !stands(id))
+}
+
 /// A Share menu choice: resources for an ally, or the selection.
 pub(crate) enum Gift {
     Resources(u8, i64, i64),
@@ -508,9 +517,7 @@ impl Hud {
             return summary.clone();
         }
         if self.card_of.0 != game.selection {
-            // (Fewer of the same, units lost or let go: the same selection.)
-            let before: rustc_hash::FxHashSet<UnitId> = self.card_of.0.iter().copied().collect();
-            if game.selection.is_empty() || !game.selection.iter().all(|id| before.contains(id)) {
+            if !same_selection(&self.card_of.0, &game.selection, |id| game.sim.unit(id).is_some()) {
                 self.card_of.1 += 1;
             }
             self.card_of.0.clone_from(&game.selection);
@@ -1107,7 +1114,7 @@ impl Hud {
                     ta_sim::Order::Build { pos, .. } => (Some(pos.to_f32()), Color32::from_rgb(90, 220, 220)),
                     ta_sim::Order::Attack(ta_sim::Target::Ground(p)) | ta_sim::Order::ManualFire(ta_sim::Target::Ground(p)) => (Some(p.to_f32()), Color32::from_rgb(235, 70, 60)),
                     ta_sim::Order::Attack(ta_sim::Target::Unit(t)) | ta_sim::Order::ManualFire(ta_sim::Target::Unit(t)) | ta_sim::Order::Capture(t) => {
-                        (game.sim.unit(*t).filter(|x| game.seen(x) != ta_sim::Seen::Hidden).map(|x| x.pos.to_f32()), Color32::from_rgb(235, 70, 60))
+                        (game.target_place(*t, u.owner), Color32::from_rgb(235, 70, 60))
                     }
                     ta_sim::Order::Repair(t) | ta_sim::Order::Guard(t) | ta_sim::Order::Load(t) => (game.sim.unit(*t).map(|x| x.pos.to_f32()), Color32::from_rgb(90, 220, 220)),
                     ta_sim::Order::Reclaim(f) => (game.sim.features.get(*f).map(|x| x.pos.to_f32()), Color32::from_rgb(200, 200, 90)),
@@ -3355,6 +3362,22 @@ mod tests {
         let small = Rect::from_min_size(Pos2::ZERO, EVec2::new(900.0, 560.0));
         assert_eq!(beside_wing(small, Some(500.0), &forms), (1, None), "and on three rows where the screen is no wider");
         assert_eq!(beside_wing(small, None, &forms), (1, Some(450.0)));
+    }
+
+    /// A selection's figures count on while it is the same one, or what losses left of it. Narrowed
+    /// down by hand, or another, they start afresh (three Hammers picked out of twenty units read
+    /// "10330 / 2400" for a moment).
+    #[test]
+    fn a_selection_narrowed_down_is_another() {
+        let ids: Vec<UnitId> = (0..5).map(|slot| UnitId { slot, generation: 1 }).collect();
+        let all = |_: UnitId| true;
+        assert!(same_selection(&ids, &ids, all));
+        assert!(same_selection(&ids, &[ids[4], ids[0], ids[2], ids[1], ids[3]], all), "in another order");
+        assert!(same_selection(&ids, &ids[..4], |id| id != ids[4]), "one of them lost");
+        assert!(!same_selection(&ids, &ids[..3], all), "narrowed down to three");
+        assert!(!same_selection(&ids, &ids[..3], |id| id != ids[4]), "one lost as another was let go");
+        assert!(!same_selection(&ids[..3], &ids, all), "added to");
+        assert!(!same_selection(&ids, &[], all) && !same_selection(&[], &ids, all));
     }
 
     /// A silo's line says how far its next missile is; at the most it holds, that it is full

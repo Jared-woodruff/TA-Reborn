@@ -1366,6 +1366,14 @@ impl Game {
         }
     }
 
+    /// Where an order of `owner`'s against the enemy `t` is drawn to: where it is while in sight or on
+    /// radar, and a building's place out of both too, where the order goes on (`Sim::held_building`).
+    /// Anything else hidden has none.
+    pub fn target_place(&self, t: UnitId, owner: u8) -> Option<[f32; 3]> {
+        let x = self.sim.unit(t)?;
+        (self.seen(x) != Seen::Hidden || self.sim.held_building(ta_sim::Target::Unit(t), owner)).then(|| x.pos.to_f32())
+    }
+
     /// How the viewer perceives a unit (fog of war).
     pub fn seen(&self, u: &Unit) -> Seen {
         match self.viewer() {

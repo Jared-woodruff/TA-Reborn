@@ -176,6 +176,9 @@
 - The menus and a battle's result are larger in windows more than 1080 points tall, laid out as at
   1080p: a third larger at 1440p, twice at 4K (Windows at 100%). They were small in the middle of
   such screens. An INTERFACE SCALE larger than that still counts.
+- A battle's result shows the promotion and the achievements it earned without scrolling in a full HD
+  window with Windows at 150%: the rank's progress stands beside its name, the achievements in one
+  row with their caption, and the title and the margins give way there.
 - The menus with the keyboard or a gamepad alone: every control can be reached and is ringed when it
   has the focus, a page opened with a gamepad starts on its main button (BEGIN MISSION on a
   briefing), and closing a dialog or a list goes back to what opened it. The left stick works as the
@@ -623,9 +626,10 @@
 - A shot that flies out of your sight fades out over half a second, with its glow and its light. It
   vanished at once at the edge of the fog of war.
 - Aircraft (and all other units) no longer give up an attack when its target goes out of sight. An
-  order on a building goes on until the building is gone; after something that can move they go on
-  to where it was last seen, take the attack up again if they find it, and then carry on with their
-  next orders. Planes used to make one pass, stop and land in the enemy's base (issue 283).
+  order on a building goes on until the building is gone, its line drawn and the building named on
+  the unit's card; after something that can move they go on to where it was last seen, take the
+  attack up again if they find it, and then carry on with their next orders. Planes used to make one
+  pass, stop and land in the enemy's base (issue 283).
 - Aircraft standing on the ground, or just leaving it, no longer fire their weapons.
 - In a NO RUSH battle's ceasefire, enemy units can no longer be reclaimed or picked up by
   transports.
@@ -644,6 +648,9 @@
 - TA42 AI keeps building small power plants past its limit while its power is out and it has metal
   to spare, and its gunships no longer turn back as they set out for a target behind a hill.
 - A mod's builder or gun with an enormous reach no longer freezes a battle with computer players.
+- A result's key moments no longer call the loss of a single unit the largest battle, and the unit
+  viewer no longer warns that a Krogoth's player cannot store the energy for its shots: nobody owns
+  the unit on show.
 - `ta-tools soak` counts what each side owns with unfinished work by the share built, not at its
   full cost.
 
