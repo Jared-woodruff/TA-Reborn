@@ -52,6 +52,15 @@ def validate_locks(ver, root=ROOT):
         raise ValueError(f'Not at version {ver}: {"; ".join(stale)}')
 
 
+def validate_readme(ver, root=ROOT):
+    """The README's download links must be files of the version being released: a link left on the
+    last one hands its visitors the old game."""
+    links = re.findall(r'/releases/download/([^/\s"]+)/([^\s")]+)', (root / 'README.md').read_text(encoding='utf-8'))
+    stale = sorted({f'{tag}/{name}' for tag, name in links if tag != 'v' + ver or name not in expected_assets(ver)})
+    if stale:
+        raise ValueError(f'README.md links to files that {ver} does not have: {", ".join(stale)}')
+
+
 def commit():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
 
@@ -358,6 +367,7 @@ def main():
         event = json.loads(Path(event_path).read_text(encoding='utf-8')) if event_path else {}
         validate_event(ver, os.environ.get('GITHUB_EVENT_NAME', ''), event, os.environ.get('GITHUB_REF', ''))
         validate_locks(ver)
+        validate_readme(ver)
         print(f'Building TA Reborn {ver} from {commit()}')
     elif args.command == 'record':
         record(args.dir, ver, args.target, commit())

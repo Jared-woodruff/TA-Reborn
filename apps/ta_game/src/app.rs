@@ -3293,13 +3293,15 @@ impl State {
                 }
                 // (A saved game's constructors on duty, put back once it has caught up.)
                 let duties = if resume { record.duties.clone() } else { Vec::new() };
+                // (And its control groups; one from before they were kept has a mission's first ones.)
+                let groups = (resume && record.version >= 51).then(|| record.groups.clone());
                 // Replays keep their record to start over from when seeking backwards.
                 let source = (!resume).then(|| std::sync::Arc::new(record));
                 // (Their big moments found ahead, on a copy of the battle from its start.)
                 if let Some(record) = &source {
                     self.game.replay_scan = Some(crate::replay_scan::ReplayScan::start(record.clone(), ta_sim::Sim::clone(&self.game.sim), self.game.ais()));
                 }
-                self.game.playback = Some(crate::game::Playback { ticks, end_tick, resume, source, seek_to: None, full_commands, duties });
+                self.game.playback = Some(crate::game::Playback { ticks, end_tick, resume, source, seek_to: None, full_commands, duties, groups });
                 // (Captures: `TA_CAST=1` with the cast's view on, `TA_REPLAY_AT=<seconds>` that far in.)
                 if !resume && (std::mem::take(&mut self.cast_capture) || std::env::var("TA_CAST").is_ok_and(|v| v == "1")) {
                     (self.game.cast, self.game.action_camera) = (true, true);
@@ -3341,7 +3343,7 @@ impl State {
                 (self.game.replay_scan, self.game.cast, self.game.action_camera) = (scan.filter(|s| s.is_for(&record)), cast, action);
                 self.game.view_placed = placed;
                 let ticks = record.ticks.iter().cloned().collect();
-                self.game.playback = Some(crate::game::Playback { ticks, end_tick: record.end_tick, resume: false, source: Some(record), seek_to: Some(tick), full_commands, duties: Vec::new() });
+                self.game.playback = Some(crate::game::Playback { ticks, end_tick: record.end_tick, resume: false, source: Some(record), seek_to: Some(tick), full_commands, duties: Vec::new(), groups: None });
             }
             Transition::PlayIntro => self.start_intro(),
             Transition::StartTutorial(lesson) => {
@@ -5961,7 +5963,7 @@ impl State {
         let Some(ticks) = g.record.snapshot() else { return false };
         // (Its title the battle's alone: the file, `autosave`, says it is the autosave.)
         let title = record_title(g, &self.assets);
-        let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
+        let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
         match record.write_as("autosave") {
             Ok(_) => true,
             Err(e) => {
@@ -6545,7 +6547,7 @@ impl State {
         if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && self.script.is_empty() {
             if self.autosave.due(g.sim.tick, now) && let Some(ticks) = g.record.snapshot() {
                 let title = record_title(g, &self.assets);
-                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
+                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
                 match record.write_as("autosave") {
                     Ok(_) => {
                         self.autosave.saved(self.game.sim.tick);
@@ -6566,7 +6568,7 @@ impl State {
             let g = &self.game;
             if g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && let Some(ticks) = g.record.snapshot() {
                 let title = ta_ui::i18n::tf("Quick save · {game}", &[("game", &record_title(g, &self.assets))]);
-                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_duties(g);
+                let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
                 match record.write_as("quicksave") {
                     Ok(_) => {
                         self.game.saved_at = Some(self.game.sim.tick);
@@ -8055,7 +8057,7 @@ fn save_battle(game: &mut Game, assets: &Assets) -> bool {
         return false;
     };
     let title = record_title(game, assets);
-    let record = crate::replay::Record::new(crate::replay::RecordKind::Save, assets.data_hash, assets.mods.record_for(&game.setup), game.setup.clone(), ticks, game.sim.tick, title).with_profile(game).with_duties(game);
+    let record = crate::replay::Record::new(crate::replay::RecordKind::Save, assets.data_hash, assets.mods.record_for(&game.setup), game.setup.clone(), ticks, game.sim.tick, title).with_profile(game).with_client_state(game);
     match record.write() {
         Ok(_) => {
             game.saved_at = Some(game.sim.tick);

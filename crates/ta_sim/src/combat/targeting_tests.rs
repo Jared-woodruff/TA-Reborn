@@ -27,11 +27,11 @@ fn possession_turns_in_place_even_when_normal_steering_requires_movement() {
 }
 
 #[test]
-fn possession_preserves_orders_limits_motion_and_resumes_them() {
+fn possession_limits_motion_and_gives_up_orders_once_driven_off() {
     let mut sim = game_of(&[("DRIVER", "CanMove=1; MaxVelocity=2; Acceleration=0.5; BrakeRate=0.5; TurnRate=1000; SteeringMode=2;")]);
     let unit = spawn(&mut sim, "DRIVER", 0, 300, 300);
     let order = Order::Move(FxVec3::from_ints(800, 0, 300));
-    sim.step(&[crate::Command::Order { player: 0, units: vec![unit], order: order.clone(), queue: false }]);
+    sim.step(&[crate::Command::Order { player: 0, units: vec![unit], order, queue: false }]);
     let before = sim.unit(unit).unwrap().pos;
     let input = crate::DirectInput { throttle: 100, turn: 1, course: None, heading: 0, pitch: 0, fire: false, alt: crate::AltTrigger::Off, eye: None };
     let command = crate::Command::DirectControl { player: 0, unit, input: Some(input) };
@@ -42,14 +42,12 @@ fn possession_preserves_orders_limits_motion_and_resumes_them() {
         let ty = sim.unit_type(u);
         assert!(crate::fixed::wrap_angle(u.heading - heading).abs() <= ty.turn_rate);
         assert!(u.speed.abs() <= ty.max_speed);
-        assert_eq!(u.orders.front(), Some(&order));
     }
     assert_ne!(sim.unit(unit).unwrap().pos, before);
     sim.step(&[crate::Command::DirectControl { player: 0, unit, input: None }]);
     let u = sim.unit(unit).unwrap();
     assert!(u.direct_control.is_none());
-    assert_eq!(u.orders.front(), Some(&order));
-    assert!(u.path_goal.is_some());
+    assert!(u.orders.is_empty() && u.path_goal.is_none(), "it stays where it was driven");
 }
 
 #[test]
@@ -125,7 +123,7 @@ fn possession_fires_only_on_trigger_and_replays_deterministically() {
 }
 
 /// A game of made-up units (`UnitName` and their FBI keys) armed with LASER, on flat ground.
-fn game_of(units: &[(&str, &str)]) -> Sim {
+pub(super) fn game_of(units: &[(&str, &str)]) -> Sim {
     game_on(units, vec![60; 64 * 64])
 }
 
@@ -240,7 +238,7 @@ fn ranking_keeps_visibility_categories_priority_retaliation_and_id_ties() {
             u.last_attacker = Some(attacker);
             u.last_hit_tick = 0;
         }
-        sim.grid.rebuild(sim.units.iter().flatten());
+        sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
         sim.vision.set_all(0, crate::vision::LOS);
         let weapons = sim.weapon_types.clone();
         let weapon = sim.unit_type(sim.unit(gun).unwrap()).weapons[0].unwrap();
@@ -463,12 +461,12 @@ fn a_bad_target_is_taken_on_last() {
     // `+shootall`: the nearest, bad target or not.
     sim.step(&[crate::Command::SetShootAll { player: 0, on: true }]);
     assert!(sim.players[0].shoot_all);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let weapons = sim.weapon_types.clone();
     let w = sim.unit_type(sim.unit(gun).unwrap()).weapons[0].unwrap();
     assert_eq!(sim.find_target(gun, 0, weapons.get(w), 0, None, weapons.get(w).range), Some(Target::Unit(decoy)), "with +shootall the nearest");
     sim.step(&[crate::Command::SetShootAll { player: 0, on: false }]);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     assert_eq!(sim.find_target(gun, 0, weapons.get(w), 0, None, weapons.get(w).range), Some(Target::Unit(target)), "and without it the better one again");
 }
 
@@ -484,7 +482,7 @@ fn each_weapon_keeps_its_own_bad_targets() {
     let twin = spawn(&mut sim, "TWIN", 0, 300, 300);
     let decoy = spawn(&mut sim, "DECOY", 1, 340, 300);
     let target = spawn(&mut sim, "TARGET", 1, 380, 300);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     sim.vision.set_all(0, crate::vision::LOS);
     let weapons = sim.weapon_types.clone();
     let w = |sim: &Sim, k: usize| sim.unit_type(sim.unit(twin).unwrap()).weapons[k].unwrap();
@@ -536,7 +534,7 @@ fn a_weapon_naming_its_only_targets_takes_no_other_by_order_either() {
         u.landed = false;
         u.pos.y += Fx::from_int(120);
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     sim.vision.set_all(0, crate::vision::LOS);
     let weapons = sim.weapon_types.clone();
     let t = types.by_name("TOWER").unwrap();
@@ -579,7 +577,7 @@ fn a_clear_shot_is_one_of_a_weapon_that_can_fire_at_the_target() {
         u.landed = false;
         u.pos.y += Fx::from_int(120);
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let shot = |from: UnitId, target: Target| sim.clear_shot(sim.unit(from).unwrap(), target);
     let (beyond, here) = (Target::Ground(FxVec3::from_ints(450, 60, 250)), Target::Ground(FxVec3::from_ints(420, 60, 760)));
     // Its laser: clear on its side of the ridge, not over it. Its missiles take aircraft alone,
@@ -853,7 +851,7 @@ fn a_weapon_whose_bad_targets_are_all_it_could_hit_takes_on_what_it_can() {
         u.landed = false;
         u.pos.y += Fx::from_int(120);
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     sim.vision.set_all(0, crate::vision::LOS);
     let weapons = sim.weapon_types.clone();
     let w = |sim: &Sim, id: UnitId| sim.unit_type(sim.unit(id).unwrap()).weapons[0].unwrap();

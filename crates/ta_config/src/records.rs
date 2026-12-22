@@ -33,8 +33,8 @@ pub const fn record_version_readable(version: u32) -> bool {
     // (45 is 44's layout: only what its data hash covers changed; 46 adds the mods' trailer; 47
     // each computer player's persona in the setup; 48 each computer player's bonus after it; 49
     // the second a Conquest battle's aircraft fly in; 50 a controller for a mod's computer player,
-    // after the others: 49 is read by 50's layout.)
-    matches!(version, 36..=50)
+    // after the others: 49 is read by 50's layout; 51 a saved game's control groups.)
+    matches!(version, 36..=51)
 }
 
 /// Records of this version keep the mods they were made with ([`split_mods`]); older ones do
@@ -61,7 +61,7 @@ pub const fn inputs_before_alt(simulation_version: u32) -> bool {
 pub fn simulation_compatible(version: u32, metadata: Option<&RecordMetadata>) -> bool {
     match version {
         36..=40 => metadata.is_none() && version == crate::SIMULATION_VERSION,
-        41..=50 => metadata.is_some_and(|m| m.simulation_version == crate::SIMULATION_VERSION),
+        41..=51 => metadata.is_some_and(|m| m.simulation_version == crate::SIMULATION_VERSION),
         _ => false,
     }
 }
@@ -311,8 +311,8 @@ mod tests {
 
     #[test]
     fn readable_layout_does_not_imply_safe_save_resume() {
-        for version in 36..=50 { assert!(record_version_readable(version)); }
-        for version in [0, 35, 51, u32::MAX] { assert!(!record_version_readable(version)); }
+        for version in 36..=51 { assert!(record_version_readable(version)); }
+        for version in [0, 35, 52, u32::MAX] { assert!(!record_version_readable(version)); }
         assert!(record_has_mods(46) && !record_has_mods(45));
         assert!(simulation_compatible(46, Some(&fixture())));
         assert!(!simulation_compatible(46, None));

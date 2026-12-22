@@ -43,9 +43,10 @@ pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 /// are read as 0: with the rest, as they came then); 50, a computer player a mod brings (a
 /// controller of its own after the others: the mod's and the computer player's ids, its name, the
 /// choices made for its options and its bonus; 36 to 49 have none, and 49's layout is 50's without
-/// it). Simulation changes no longer imply an unreadable file; update [`SIMULATION_VERSION`] for
-/// those instead.
-pub const RECORD_VERSION: u32 = 50;
+/// it); 51, a saved game's control groups, after the duties (the player's own, in no command).
+/// Simulation changes no longer imply an unreadable file; update [`SIMULATION_VERSION`] for those
+/// instead.
+pub const RECORD_VERSION: u32 = 51;
 /// Deterministic simulation revision, separate from the record's file layout. Saved
 /// games resume only on a matching revision; older replays can be watched with a warning.
 /// Revision 40 includes factory ownership, transport recovery and AI cancelled-job fixes; 41,
@@ -390,7 +391,11 @@ pub const RECORD_VERSION: u32 = 50;
 /// seen, a mission's scripted attacks for what is out of sight too; the front of a queue left alone
 /// by a change behind it; aircraft fire once up; the ceasefire's gaps closed; a D-gun charge refused
 /// where the gun would not fire; computer players' economy.
-pub const SIMULATION_VERSION: u32 = 153;
+/// 154: a unit driven off from where it stood gives up its orders, and stays where it is let go.
+/// 155: an enemy's shot hits a building where its model's faces are, as its script holds them, not
+/// within its collision sphere (`combat::building_entry`); one fired by hand hits its own
+/// side too.
+pub const SIMULATION_VERSION: u32 = 155;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

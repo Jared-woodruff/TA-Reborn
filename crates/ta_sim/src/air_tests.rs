@@ -150,7 +150,7 @@ fn repair_pads_mend_landed_gunships_and_unarmed_aircraft() {
         sim.unit_mut(aircraft).unwrap().health = Fx::from_int(500);
         sim.unit_mut(aircraft).unwrap().landed = true;
         sim.unit_mut(aircraft).unwrap().air_pad = Some((pad, None));
-        sim.grid.rebuild(sim.units.iter().flatten());
+        sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
         let t = sim.types.by_name("PAD").unwrap().clone();
         sim.tick = 5;
         sim.update_air_base(pad, &t);
@@ -263,7 +263,7 @@ fn newly_loaded_cargo_is_not_damaged_through_a_stale_combat_grid() {
     let transport = put(&mut sim, "TRANSPORT", 0, 300);
     let passenger = put(&mut sim, "TANK", 0, 300);
     let attacker = put(&mut sim, "TANK", 1, 100);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     sim.attach(transport, passenger, None);
     let pos = sim.unit(passenger).unwrap().pos;
     let weapon = sim.weapon_types.by_name("GUN").unwrap().clone();
@@ -272,7 +272,7 @@ fn newly_loaded_cargo_is_not_damaged_through_a_stale_combat_grid() {
     assert_eq!(sim.unit(passenger).unwrap().health, health, "cargo attached after the grid snapshot is still inaccessible");
     sim.unit_mut(transport).unwrap().pos.y += Fx::from_int(100);
     let from = pos + FxVec3::from_ints(-32, 4, 0);
-    sim.projectiles.push(crate::Projectile { id: 99, weapon: weapon.id, owner: attacker, owner_player: 1, pos: from, prev_pos: from, vel: FxVec3::from_ints(64, 0, 0), target: Some(Target::Unit(passenger)), target_pos: pos, age: 0, ttl: 100, hits: Vec::new(), dead: false, own_way: false });
+    sim.projectiles.push(crate::Projectile { id: 99, weapon: weapon.id, owner: attacker, owner_player: 1, pos: from, prev_pos: from, vel: FxVec3::from_ints(64, 0, 0), target: Some(Target::Unit(passenger)), target_pos: pos, age: 0, ttl: 100, hits: Vec::new(), dead: false, own_way: false, by_hand: false });
     sim.update_projectiles();
     assert_eq!(sim.unit(passenger).unwrap().health, health, "direct projectiles must also ignore newly loaded cargo");
 }
@@ -330,7 +330,7 @@ fn scripted_deck_height_and_reservations_keep_planes_out_of_the_building() {
     let mut sim = airfield();
     let kind = sim.types.id("PAD").unwrap();
     let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
-    t.model = Arc::new(ModelDef { pieces: vec![PieceDef { name: "deck".into(), parent: None, offset: FxVec3::from_ints(0, 10, 0), top: Fx::from_int(20) }], height: Fx::from_int(30), reach: Fx::from_int(30) });
+    t.model = Arc::new(ModelDef { pieces: vec![PieceDef { name: "deck".into(), parent: None, offset: FxVec3::from_ints(0, 10, 0), top: Fx::from_int(20) }], height: Fx::from_int(30), reach: Fx::from_int(30), ..Default::default() });
     t.script = Some(Arc::new(crate::cob::CobProgram::new(CobScript { pieces: vec!["deck".into()], functions: vec![CobFunction { name: "QueryLandingPad".into(), offset: 0 }], code: vec![op::PUSH_CONSTANT, 0, op::RETURN], ..Default::default() }, &["deck".into()])));
     let pad = put(&mut sim, "PAD", 0, 300);
     let a = put(&mut sim, "FIGHTER", 0, 300);
@@ -585,7 +585,7 @@ fn aircraft_keep_their_wings_off_the_foot_of_a_cliff() {
     let mut sim = airfield_on_map(&shaped_map(0, |x, _| if x < 30 { 60 } else { 200 }));
     let kind = sim.types.id("FIGHTER").unwrap();
     let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
-    t.model = Arc::new(crate::defs::ModelDef { pieces: Vec::new(), height: Fx::from_int(10), reach: Fx::from_int(40) });
+    t.model = Arc::new(crate::defs::ModelDef { pieces: Vec::new(), height: Fx::from_int(10), reach: Fx::from_int(40), ..Default::default() });
     let fighter = put(&mut sim, "FIGHTER", 0, 456);
     settle(&mut sim, fighter, 900);
     let u = sim.unit(fighter).unwrap();
@@ -1038,7 +1038,7 @@ fn a_pad_switched_off_is_not_used_and_mends_nothing() {
         u.landed = true;
         u.air_pad = Some((pad, None));
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let t = sim.types.get(kind).clone();
     for _ in 0..5 {
         sim.tick += 1;
@@ -1066,7 +1066,7 @@ fn a_pad_mends_the_aircraft_on_its_deck_not_those_parked_beside_it() {
         u.landed = true;
     }
     sim.unit_mut(on).unwrap().air_pad = Some((pad, None));
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let t = sim.types.by_name("PAD").unwrap().clone();
     for _ in 0..5 {
         sim.tick += 1;
@@ -1091,7 +1091,7 @@ fn a_pad_sprays_the_aircraft_it_mends_from_the_beams_its_script_names() {
         let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
         let names: Vec<String> = ["base", "beam1", "beam2"].map(String::from).to_vec();
         let pieces = names.iter().map(|name| PieceDef { name: name.clone(), parent: None, offset: FxVec3::from_ints(0, 10, 0), top: Fx::from_int(4) }).collect();
-        t.model = Arc::new(ModelDef { pieces, height: Fx::from_int(20), reach: Fx::from_int(30) });
+        t.model = Arc::new(ModelDef { pieces, height: Fx::from_int(20), reach: Fx::from_int(30), ..Default::default() });
         // QueryNanoPiece(piece): piece = beam1 + s; s = !s.
         let code = vec![op::PUSH_STATIC, 0, op::PUSH_CONSTANT, 1, op::ADD, op::POP_LOCAL, 0, op::PUSH_STATIC, 0, op::LOGICAL_NOT, op::POP_STATIC, 0, op::PUSH_CONSTANT, 0, op::RETURN];
         let script = CobScript { pieces: names.clone(), static_var_count: 1, functions: vec![CobFunction { name: "QueryNanoPiece".into(), offset: 0 }], code, ..Default::default() };
@@ -1130,7 +1130,7 @@ fn a_pad_sprays_the_aircraft_it_mends_from_the_beams_its_script_names() {
         u.landed = true;
         u.air_pad = Some((pad, None));
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let t = sim.types.get(kind).clone();
     for _ in 0..5 {
         sim.tick += 1;

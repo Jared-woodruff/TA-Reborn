@@ -32,6 +32,65 @@ pub struct ModelDef {
     /// How far the rest pose reaches from the model origin across the ground (its barrels and
     /// all): the room a unit takes in a formation.
     pub reach: Fx,
+    /// The faces of each piece that has any, as drawn: what shots at a building meet. (Buildings'
+    /// alone: [`ModelDef::with_shells`].)
+    pub shells: Vec<PieceShell>,
+    /// The farthest any of them comes from the model's origin, however its script turns its pieces.
+    pub bound: Fx,
+}
+
+/// A piece's faces as drawn (its ground selection plate aside), from the piece's own origin.
+#[derive(Clone, Debug)]
+pub struct PieceShell {
+    pub piece: usize,
+    /// The faces, those near one another together.
+    pub faces: Vec<[FxVec3; 3]>,
+    /// The boxes round them: the first round them all, and after each that holds more than a few
+    /// those of its two halves. (A shot is tried against the few faces in its way: a building
+    /// made from Forged Alliance's has thousands.)
+    pub boxes: Vec<ShellBox>,
+}
+
+/// A box round some of a [`PieceShell`]'s faces: its least corner and its greatest.
+#[derive(Clone, Debug)]
+pub struct ShellBox {
+    pub low: FxVec3,
+    pub high: FxVec3,
+    /// The faces in it, where no smaller boxes after it hold them.
+    pub faces: std::ops::Range<usize>,
+    /// The box to go on with past it and all it holds.
+    pub next: usize,
+}
+
+/// How far (px) a building's script may move its pieces out from where they stand at rest.
+pub(crate) const WALLS_MOVE: i64 = 32;
+
+impl PieceShell {
+    pub(crate) fn new(piece: usize, mut faces: Vec<[FxVec3; 3]>) -> PieceShell {
+        let mut boxes = Vec::new();
+        box_in(&mut faces, 0, &mut boxes);
+        PieceShell { piece, faces, boxes }
+    }
+}
+
+/// Adds to `boxes` the box round `faces` (the shell's from `first` on), then those of its halves.
+fn box_in(faces: &mut [[FxVec3; 3]], first: usize, boxes: &mut Vec<ShellBox>) {
+    const FEW: usize = 8;
+    let Some(&start) = faces.iter().flatten().next() else { return };
+    let (low, high) = faces.iter().flatten().fold((start, start), |(l, h), v| (FxVec3::new(l.x.min(v.x), l.y.min(v.y), l.z.min(v.z)), FxVec3::new(h.x.max(v.x), h.y.max(v.y), h.z.max(v.z))));
+    let at = boxes.len();
+    let held = if faces.len() <= FEW { first..first + faces.len() } else { 0..0 };
+    boxes.push(ShellBox { low, high, faces: held, next: 0 });
+    if faces.len() > FEW {
+        // (Across its longest side.)
+        let (size, half) = (high - low, faces.len() / 2);
+        let across = |v: &FxVec3| if size.x >= size.y.max(size.z) { v.x } else if size.z >= size.y { v.z } else { v.y };
+        faces.select_nth_unstable_by_key(half, |f| across(&f[0]) + across(&f[1]) + across(&f[2]));
+        let (near, far) = faces.split_at_mut(half);
+        box_in(near, first, boxes);
+        box_in(far, first + half, boxes);
+    }
+    boxes[at].next = boxes.len();
 }
 
 impl ModelDef {
@@ -59,7 +118,27 @@ impl ModelDef {
                 reach = reach.max(x * x + z * z);
             }
         }
-        ModelDef { pieces, height: Fx(height), reach: Fx(crate::fixed::isqrt_u128(reach as u128) as i64) }
+        ModelDef { pieces, height: Fx(height), reach: Fx(crate::fixed::isqrt_u128(reach as u128) as i64), ..Default::default() }
+    }
+
+    /// With the faces of `m`, the model it was made from: a building's, which shots meet where they are.
+    pub fn with_shells(mut self, m: &Model3do) -> ModelDef {
+        let mut arms: Vec<Fx> = Vec::with_capacity(self.pieces.len());
+        for (i, (p, piece)) in self.pieces.iter().zip(&m.pieces).enumerate() {
+            let arm = p.parent.map_or(Fx::ZERO, |q| arms[q]) + p.offset.length();
+            arms.push(arm);
+            let at = |v: &u16| piece.vertices.get(*v as usize).map(|v| FxVec3::new(Fx(v[0] as i64), Fx(v[1] as i64), Fx(-(v[2] as i64))));
+            let mut faces = Vec::new();
+            for (_, face) in piece.primitives.iter().enumerate().filter(|&(k, p)| Some(k) != piece.selection_primitive && p.indices.len() >= 3) {
+                let Some(corners) = face.indices.iter().map(at).collect::<Option<Vec<_>>>() else { continue };
+                faces.extend(corners[1..].windows(2).map(|w| [corners[0], w[0], w[1]]));
+            }
+            if let Some(farthest) = faces.iter().flatten().map(|v| v.length()).max() {
+                self.bound = self.bound.max(arm + farthest);
+                self.shells.push(PieceShell::new(i, faces));
+            }
+        }
+        self
     }
 
     pub fn piece_index(&self, name: &str) -> Option<usize> {
@@ -713,6 +792,12 @@ impl UnitType {
         self.radius.max(self.model.height.max(Fx::from_int(8)) / 2).max(Fx::from_int(8)) * 3 / 4
     }
 
+    /// How far from its middle a shot may meet the faces of its model, a building's; none where a
+    /// shot meets its sphere.
+    pub(crate) fn walls_reach(&self) -> Fx {
+        if self.model.shells.is_empty() { Fx::ZERO } else { self.model.bound + Fx::from_int(WALLS_MOVE) }
+    }
+
     /// A factory as TA's are, `TEDClass=PLANT` every one: it opens when it has work and closes up
     /// when it has none, never switched on as it is finished. A mod's other building that builds
     /// (one making its own upgrade module) keeps its switch as its file and its script set it, its
@@ -796,18 +881,32 @@ impl UnitTypes {
                 CategorySet::CAPACITY
             );
         }
-        let mut model_cache: FxHashMap<String, Arc<ModelDef>> = FxHashMap::default();
+        let mut model_cache: FxHashMap<(String, bool), Arc<ModelDef>> = FxHashMap::default();
         let mut types = Vec::with_capacity(data.units.len());
         for (id, u) in data.units.iter().enumerate() {
+            // (A unit that cannot get going stands where it was made: `UnitDef::cannot_get_going`.)
+            let locomotion = if u.can_fly {
+                Locomotion::Air
+            } else if !u.can_move || u.max_velocity <= 0.0 || u.cannot_get_going {
+                Locomotion::Static
+            } else if u.can_hover {
+                Locomotion::Hover
+            } else if u.min_water_depth > 0.0 || u.floater && u.max_water_depth <= 0.0 {
+                Locomotion::Naval
+            } else {
+                Locomotion::Ground
+            };
             let object = u.object.to_ascii_lowercase();
+            // (A building's with its faces, which shots meet.)
+            let building = locomotion == Locomotion::Static;
             let model = model_cache
-                .entry(object.clone())
+                .entry((object.clone(), building))
                 .or_insert_with(|| {
                     let parsed = load(&format!("objects3d/{object}.3do")).and_then(|b| Model3do::parse(&b).ok());
                     if parsed.is_none() {
                         log::warn!("{}: model {object}.3do missing or invalid", u.name);
                     }
-                    Arc::new(parsed.as_ref().map(ModelDef::from_3do).unwrap_or_default())
+                    Arc::new(parsed.map(|m| if building { ModelDef::from_3do(&m).with_shells(&m) } else { ModelDef::from_3do(&m) }).unwrap_or_default())
                 })
                 .clone();
             let piece_names: Vec<String> = model.pieces.iter().map(|p| p.name.clone()).collect();
@@ -822,18 +921,6 @@ impl UnitTypes {
                 .map(|mi| script.as_ref().and_then(|s| s.piece_map.iter().position(|&m| m == Some(mi))))
                 .collect();
 
-            // (A unit that cannot get going stands where it was made: `UnitDef::cannot_get_going`.)
-            let locomotion = if u.can_fly {
-                Locomotion::Air
-            } else if !u.can_move || u.max_velocity <= 0.0 || u.cannot_get_going {
-                Locomotion::Static
-            } else if u.can_hover {
-                Locomotion::Hover
-            } else if u.min_water_depth > 0.0 || u.floater && u.max_water_depth <= 0.0 {
-                Locomotion::Naval
-            } else {
-                Locomotion::Ground
-            };
             let fp = (u.footprint_x.clamp(1, ta_data::MAX_FOOTPRINT_SIDE), u.footprint_z.clamp(1, ta_data::MAX_FOOTPRINT_SIDE));
             let radius = Fx::from_f64((fp.0.max(fp.1) as f64) * 8.0);
             // (A unit given no footprint takes no ground: `UnitDef::takes_no_ground`.)

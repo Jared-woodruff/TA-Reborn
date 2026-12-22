@@ -16,7 +16,10 @@ so that every contribution is reviewed the same way.
 - **Licence.** TA Reborn is licensed under the GNU GPL, version 3 or any later version.
   Contributions are accepted under the same licence. New dependencies must be compatible with
   it: permissive licences, MPL-2.0, LGPL, GPL-3.0 or later, and the SIL Open Font License for
-  fonts; not GPL-2.0-only, nothing non-commercial or proprietary.
+  fonts; not GPL-2.0-only, nothing non-commercial or proprietary. The parts a modder builds on
+  (`crates/ta_fixed`, `crates/ta_ai_api` and, in `sdk/`, the contract, the kit and its example)
+  are under MIT or Apache-2.0, so that a computer player made with them can have any licence:
+  changes to those come under both, and may not bring GPL code in.
 - **The name.** The project is Total Annihilation Reborn, TA Reborn for short: an unofficial
   reimplementation. Please don't call it a remaster or a remake.
 
@@ -24,6 +27,10 @@ so that every contribution is reviewed the same way.
 
 - For anything larger than a small fix, open an issue first (a bug report or an idea), so the
   approach is agreed before you spend time on it.
+- **It may be a mod.** Units, maps, skins, scenarios, soundtracks and whole computer players need
+  no change to TA Reborn: a mod brings them, everyone can install it, and it stays yours.
+  `ta-tools mod new` and `ta-tools ai new` start one ([docs/MODDING.md](docs/MODDING.md)). When a
+  mod cannot do what you have in mind, the missing piece makes a good pull request.
 - Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crates and the order of a tick, and
   [docs/FORMATS.md](docs/FORMATS.md) before changing how formats are read, how things are drawn
   or how the simulation plays.
@@ -42,6 +49,9 @@ so that every contribution is reviewed the same way.
 - **Interface text is translatable.** Pass it to the `ta_ui` widgets, or through `t` / `tf`
   (with `{name}` placeholders, never `format!` for a translated sentence), and mark constants
   with `n(..)`. Then run `ta-tools i18n lang` from the repository root.
+- **Every page works from the keyboard and from a gamepad alone.** Whatever can be clicked can be
+  reached with Tab and the arrows and pressed with Enter, and says its name to a screen reader:
+  the `ta_ui` widgets do all of it, so use them rather than bare `egui` ones.
 
 ### Versions
 
@@ -54,6 +64,8 @@ drifting apart in a game:
 | What goes over the network (`Command` variants, other messages) | `PROTOCOL` | `crates/ta_net/src/lib.rs` |
 | The layout of `GameSetup` (saved games and replays) | `RECORD_VERSION` | `crates/ta_config/src/lib.rs` |
 | What the mod check reports | `SCHEMA_VERSION` | `crates/ta_data/src/validation.rs` |
+| What a mod's computer player sees or can ask | the contract's version; modules made for earlier 1.x ones must keep working | `sdk/wit/` |
+| What an import from Supreme Commander makes | that maker's `VERSION`, so that the launcher offers UPDATE | `crates/ta_supcom/src/` |
 
 Each bump adds a few words beside the constant saying what changed, as the earlier ones do.
 

@@ -110,6 +110,7 @@ mod tips;
 mod tutorial;
 mod ui_walk;
 mod world_text;
+mod wreck_pose;
 
 use std::path::PathBuf;
 
