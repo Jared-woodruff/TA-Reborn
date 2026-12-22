@@ -18,7 +18,7 @@ game. These preferences are saved with the other settings and can be searched by
 
 | Control | Behaviour |
 | --- | --- |
-| Interface scale | Applies 75–200% zoom in the launcher and game Options. Settings reflow into a narrow layout with scrolling. Battlefield HUD and other game menus still cap enlargement to fit; some launcher pages use horizontal scrolling. |
+| Interface scale | Applies 75–200% zoom in the launcher and game Options. Settings reflow into a narrow layout with scrolling. In windows more than 1080 points tall the game's menus and a battle's result are larger by themselves, and a larger interface scale still counts. The battlefield HUD and the game's other menus still cap enlargement to fit; some launcher pages use horizontal scrolling. |
 | Colour-blind colours | Alternative team palette; can be combined with the colour-independent player markers below. |
 | Player markers | Optional black-and-white player-slot numbers and relation symbols on visible units and the minimap: `=1` yours, `+2` allied, `×3` enemy. Existing unit-class shapes remain. Unidentified radar contacts stay unidentified; unrestricted spectators use neutral labels. Nearby units of the same player may share a label. |
 | Keyboard pointer | Optional pointer operation using arrows, Shift for precision, Enter to select/place/activate, End to order, Home to centre, and PageUp/PageDown to zoom. Tab/Shift+Tab cycle your available units; Backspace/Shift+Backspace aim at visible enemies while preserving your selection. Alt+K toggles it by default. |
@@ -43,13 +43,20 @@ using the same accessibility settings; the reference machine's baseline uses bot
 
 ## Functional improvements
 
+- The game's menus work with the keyboard or a gamepad alone (since 1.1.6). Every control can be
+  reached and is ringed when it has the focus; a page opened with a gamepad starts on its main
+  button, and closing a dialog or a list goes back to what opened it. The left stick works as the
+  d-pad does, and holding either goes on; up and down scroll a long text. Escape, or a gamepad's B
+  or Start, closes the pages that open over a battle.
 - Keyboard focus has a consistent visible outline on shared controls. Tabbing to a shared
   control in a scrollable panel brings it into view. Decorative scroll blockers no longer
   create empty Tab stops.
 - Native AccessKit backends are connected in the launcher and game, including loading
   transitions. Loading stages, battle resource/selection summaries and standard controls
   enter the native accessibility tree. Battle live announcements coalesce to at most one
-  update per 1.5 seconds. This is foundational support, not complete screen-reader gameplay.
+  update per 1.5 seconds. The idle builders' and factories' buttons, the settings' sliders, the
+  cheats' switches, an ally's card and a mod's check in the load order have names of their own
+  (since 1.1.6). This is foundational support, not complete screen-reader gameplay.
 - Overflowing scroll areas accept arrow keys, PageUp/PageDown and Home/End when focused,
   including virtualized lists. Settings remain reachable at 200% UI scale.
 - Keyboard pointer mode avoids holds/drags for its primary clicks and supports the build

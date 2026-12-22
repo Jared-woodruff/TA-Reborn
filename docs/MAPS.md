@@ -319,7 +319,7 @@ packed into TA's palette by `ta-tools gaf-pack`:
 
 ```
 python tools/features/build.py
-"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup -P tools/features/sprites.py -- --out scratch/festive [--only cottage_a] [--preview]
+"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe" -b --factory-startup -P tools/features/sprites.py -- --out scratch/festive [--only cottage_a] [--preview]
 target/release/ta-tools gaf-pack scratch/festive/manifest.json assets/reborn/anims/festive.gaf
 cp scratch/festive/festive.tdf assets/reborn/features/festive/festive.tdf
 ```
