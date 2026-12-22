@@ -2456,7 +2456,7 @@ impl Sim {
             self.change_wind();
         }
         self.economy_begin();
-        self.grid.rebuild(self.units.iter().flatten().filter(|u| u.carried_by.is_none()));
+        self.grid.rebuild(self.units.iter().flatten().filter(|u| u.carried_by.is_none()), &self.types);
         let tv = std::time::Instant::now();
         if (self.tick - 1).is_multiple_of(vision::VISION_INTERVAL) {
             self.rebuild_vision();
@@ -6995,6 +6995,7 @@ impl Sim {
             mix(p.ttl as i64);
             mix(p.dead as i64);
             mix(p.own_way as i64);
+            mix(p.by_hand as i64);
             mix(p.hits.len() as i64);
             for id in &p.hits { mix(id.slot as i64); mix(id.generation as i64); }
         }

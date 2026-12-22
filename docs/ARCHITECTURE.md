@@ -323,7 +323,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   has run as far as its first wait (see FORMATS.md: tried on a copy of the script,
   `Sim::trial_script` and `host::TrialHost`, which changes nothing; the function itself runs with
   the unit's other threads, as ever); ballistic launch angles solved
-  analytically; projectiles swept against unit spheres, going off where they meet the first
+  analytically; projectiles swept against unit spheres, and against the faces of an enemy's
+  buildings as their pieces stand (`building_entry`; one fired at the building counts as well where
+  it passes the middle within the sphere, no higher than the roof; each piece's faces lie in a tree
+  of boxes, `PieceShell`, and the few buildings wider than any unit's sphere are listed apart in the
+  grid, `UnitGrid::query_hits`, so that no shot looks far round for the rest), going off where they
+  meet the first
   unit along the tick's flight, or the ground or the sea (`Sim::spent` keeps those that ended,
   and the explosion event says how far through the tick, for the client to draw the last
   stretch and set the blast off as the drawn shot arrives); TA/Spring edge falloff; deaths run
@@ -379,7 +384,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   An aircraft fires nothing until it is up (`Sim::clear_of_ground`: a third of its cruise altitude,
   30 px at most, over the ground or water). Shells pick targets
   they carry to (v² / g on level ground, with the height between: `Sim::weapon_reach`).
-  Direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
+  A shot fired by hand (`Projectile::by_hand`, its unit driven in first person) meets friend and enemy
+  alike. Of the others, direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
   friendly fire. A weapon that says `collidefriendly=0` (`WeaponDef::passes_friends`: Supreme
   Commander's, nearly all) sends its shells and missiles through friends too, meeting only what
   they were fired at among them; one that says `noselfdamage=1` (`WeaponDef::no_self_damage`: all

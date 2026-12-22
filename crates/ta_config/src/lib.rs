@@ -391,7 +391,10 @@ pub const RECORD_VERSION: u32 = 50;
 /// by a change behind it; aircraft fire once up; the ceasefire's gaps closed; a D-gun charge refused
 /// where the gun would not fire; computer players' economy.
 /// 154: a unit driven off from where it stood gives up its orders, and stays where it is let go.
-pub const SIMULATION_VERSION: u32 = 154;
+/// 155: an enemy's shot hits a building where its model's faces are, as its script holds them, not
+/// within its collision sphere (`combat::building_entry`); one fired by hand hits its own
+/// side too.
+pub const SIMULATION_VERSION: u32 = 155;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

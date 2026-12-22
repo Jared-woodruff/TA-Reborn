@@ -19,6 +19,16 @@
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven
   off, it drops the order it had and stays where you left it. One you only looked round from,
   without moving, goes on with what it was doing (a constructor with its building).
+- A Rocko's wreck slumps a little, its body and launcher drooping. TA's file has the Rocko itself,
+  standing whole in a wreck's colours.
+- Enemy shots hit a building where its model is, piece by piece as it moves. They went off in the air
+  over it and in front of it, and flew through the ends and corners of the wide ones, the Galactic
+  Gate's most of all: only a ball round its middle was solid. Shots and bombs that pass over a low
+  roof now go on to where they fall. (One fired at the building that passes close beside it, below
+  its roof, still hits it: artillery scatters its shells about the towers it is used on.)
+- In first person your shots hit whatever they meet, your own and your allies' units and buildings as
+  the enemy's: lasers and flames flew through them. Units you are not driving still fire past their
+  own side as before.
 
 ## 1.1.6 — 2026-12-23
 
