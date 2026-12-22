@@ -721,9 +721,14 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   what the work done so far is worth less what it was worth before, so a build costs
   exactly its price. Repair, reclaiming (features and own units), resurrection, capture and
   stockpiled missiles count their work the same way; `build_progress` and the other 0..1
-  progresses are derived from it. Capturing a unit is four times its cost in work (its metal, a
-  sixtieth of its energy and 20), never more than two minutes of a Commander's (300 worker
-  time; TA's Galactic Gate, a campaign building costing 197,485 metal, took 51 minutes).
+  progresses are derived from it. How long reclaiming and
+  capturing take is in `sim/work_times.rs`: TA's times, taken from Core Prime's guide to TA
+  ([reclaiming](https://guide.coreprime.net/en/ta/mechanics/reclaim/),
+  [capture](https://guide.coreprime.net/en/ta/mechanics/capture/)), whose tables its tests check. A
+  feature takes (metal + energy) / 60 + 0.5 seconds, whoever does it (aircraft half a second more); a
+  unit about 10.7 times its metal / build power; a capture energy / 2000 + metal / 140 + 5 seconds, a
+  minute at most, less for a damaged unit and more for one with kills. TA Reborn's own: a campaign's
+  Galactic Gate (197,485 metal) takes half a minute, not a whole one, and builders share a job.
 * **Clearing a site** (`sim/site.rs`): a building may be ordered over trees, rocks and wrecks,
   which TA refused. Its builder, come within reach of the site (`update_build_order`), puts an
   `Order::Reclaim` of the nearest thing standing there in front of its build order
@@ -801,8 +806,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   and its heap) its metal alone whatever its file says (`Sim::reclaim_value`, `Sim::is_wreckage`:
   docs/FORMATS.md); own units are taken
   apart like construction in reverse, refunding metal, and vanish without a wreck, in time by
-  their metal as a feature is (twenty times it in worker time: a metal maker, which costs none,
-  at once). Either pays when it is done, as TA's reclaiming does: a feature's metal and energy
+  their metal (`work_times::reclaim_pulse`: a metal maker, which costs none, in a moment). Either pays when it is done, as TA's reclaiming does: a feature's metal and energy
   when it is reclaimed whole (the work stays on it if left), a unit's metal when it is gone
   (`Unit::reclaim_owed`, kept across goes, lost with it if it dies first). A unit is
   finished once (`Unit::finished`: its `UnitCompleted`, its count in the stats, switched on and
@@ -5099,8 +5103,8 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   A script ends with its unit, a change of side, or the end mark gone (someone gave
   the unit orders of their own); computer players leave units to their scripts
   (`Sim::runs_mission_script`).
-* **Capture**: `CanCapture` units (the Commander) convert enemy units like reclaim:
-  time ∝ (metal + energy/60 + 20) / worker time.
+* **Capture**: `CanCapture` units (the Commander) convert enemy units, in a time
+  that goes by the unit alone (`work_times::capture_ticks`); it takes its captor's fire order.
 * **Client**: campaign page (unlocked missions, glamour art, colour-coded briefing,
   objectives, narration, difficulty), objective rings on the ground and minimap, mission
   outcome screens, progress in `progress.toml`.

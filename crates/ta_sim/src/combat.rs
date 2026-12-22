@@ -2202,9 +2202,8 @@ impl Sim {
         }
         let (owner, pos) = (u.owner, u.pos);
         let t = types.get(u.type_id);
-        let dmg = if u.armored { damage * Fx::from_f64(t.def.damage_modifier) } else { damage };
         // ...veterans shrug off up to a third of it.
-        let dmg = dmg * (Fx::ONE - u.veterancy() * 3 / 10);
+        let dmg = u.spared(t, damage);
         // (A personal shield up takes it first, but for the unit's own blast: `sim/shield.rs`.)
         let (dmg, shielded) = if source == id { (dmg, None) } else { crate::sim::shield::absorb(u, t, dmg, tick) };
         u.health -= dmg;

@@ -531,6 +531,9 @@ pub struct Unit {
     /// the cost a capture takes, see `Sim::update_capture_order`).
     pub capture_progress: Fx,
     pub capture_work: u64,
+    /// The ticks of work capturing it takes, worked out as the last capture of it began
+    /// (`sim::work_times::capture_ticks`).
+    pub capture_total: u64,
     /// Cloaking: wanted by the player, active this tick (paid for, not just fired),
     /// shimmering visible after firing until this tick, and the players whose units are
     /// close enough to see through the cloak (a [`player_bit`] each).
@@ -692,6 +695,13 @@ impl Unit {
         ta_ai_api::veterancy_of(self.xp)
     }
 
+    /// What `damage` done to it comes to: its armour (its script's `ARMORED`) and its veterancy (up to
+    /// 30% less) spare it a part.
+    pub fn spared(&self, t: &UnitType, damage: Fx) -> Fx {
+        let damage = if self.armored { damage * Fx::from_f64(t.def.damage_modifier) } else { damage };
+        damage * (Fx::ONE - self.veterancy() * 3 / 10)
+    }
+
     /// Rank shown to players: 0 recruit, 1 veteran, 2 hardened, 3 elite.
     pub fn rank(&self) -> u8 {
         ta_ai_api::rank_of(self.xp)
@@ -750,6 +760,7 @@ impl Unit {
             strafe: None,
             capture_progress: Fx::ZERO,
             capture_work: 0,
+            capture_total: 0,
             cloak_on: false,
             cloaked: false,
             decloak_until: 0,

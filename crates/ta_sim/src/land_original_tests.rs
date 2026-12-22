@@ -60,8 +60,25 @@ fn original_dguns_run_along_the_ground_past_their_aim_and_spare_the_commanders_s
     }
 }
 
+/// TA's units come apart in the times of the table in Core Prime's guide (`sim/work_times.rs`), which
+/// counts whole bites of sixteen ticks.
 #[test]
-fn original_commanders_capture_the_galactic_gate_in_two_minutes() {
+fn original_units_are_reclaimed_in_the_guides_times() {
+    use crate::sim::work_times::{PULSE_TICKS, reclaim_pulse};
+    let Some((_, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    for (name, commander, constructor) in [("ARMPW", 2.1, 7.5), ("ARMSOLAR", 5.3, 21.9), ("ARMBULL", 17.1, 62.4)] {
+        let t = types.by_name(name).unwrap();
+        for (builder, expected) in [("ARMCOM", commander), ("ARMCK", constructor)] {
+            let pulse = reclaim_pulse(types.by_name(builder).unwrap().work_rate, t.max_health, t.cost_metal, 0);
+            let bites = (t.max_health.0 as u64).div_ceil(pulse.0 as u64);
+            let seconds = (bites * PULSE_TICKS) as f64 / 30.0;
+            assert!((seconds - expected).abs() <= 0.55, "{name} by {builder}: {seconds:.1} s, {expected} in the guide");
+        }
+    }
+}
+
+#[test]
+fn original_commanders_capture_the_galactic_gate_in_half_a_minute() {
     let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
     let (Some(commander), Some(gate)) = (types.id("ARMCOM"), types.id("CORGATE")) else { return };
     let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, heights: vec![60; 128 * 128], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 128], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
@@ -82,7 +99,7 @@ fn original_commanders_capture_the_galactic_gate_in_two_minutes() {
     }
     assert_eq!(sim.unit(target).map(|u| u.owner), Some(0), "captured within five minutes");
     let seconds = ticks as f64 / 30.0;
-    assert!((120.0..125.0).contains(&seconds), "two minutes of work and the walk up, not {seconds:.1} s");
+    assert!((30.0..35.0).contains(&seconds), "half a minute of work and the walk up, not {seconds:.1} s");
 }
 
 #[test]

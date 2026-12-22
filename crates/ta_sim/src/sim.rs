@@ -37,6 +37,7 @@ pub mod teleport;
 mod toggle;
 pub mod transport;
 mod upgrade;
+pub(crate) mod work_times;
 
 /// How much farther from a ship or hovercraft transport than its own and its cargo's radii a unit
 /// alongside may be and still be taken aboard, where its loading script's boom fell short
@@ -44,11 +45,6 @@ mod upgrade;
 const BOOM_SLACK: i64 = 64;
 /// Base resource storage every player has regardless of buildings (TA default).
 const BASE_STORAGE: i64 = 1000;
-/// The most work capturing a unit takes, in worker time by seconds: what a Commander (300)
-/// does in two minutes. Four times the cost of anything over 9,000 metal is more: TA's own
-/// Galactic Gate, a campaign building never meant to be built (197,485 metal and 1,982,431
-/// energy), took a Commander 51 minutes.
-const CAPTURE_WORK_MOST: i64 = 300 * 120;
 const PATH_EXPANSIONS: usize = 20_000;
 /// A* node expansions allowed per tick across all units. Searches that exceed it return a
 /// partial path and re-plan on arrival, bounding the cost of army-wide orders on huge maps.
@@ -3020,8 +3016,8 @@ impl Sim {
         }
     }
 
-    /// Capturing: walk into range, aim the nano-lathe, then convert the enemy unit. Time
-    /// scales with the target's cost and the capturer's worker time.
+    /// Capturing: walk into range, aim the nano-lathe, then convert the enemy unit. The time goes
+    /// by the target alone (`work_times::capture_ticks`).
     fn update_capture_order(&mut self, id: UnitId, t: &UnitType, target: UnitId) {
         let done = |sim: &mut Sim| {
             sim.finish_build_job(id);
@@ -3082,22 +3078,20 @@ impl Sim {
                 }
             }
             self.start_script(id, "StartBuilding", &[script_angle(heading), script_angle(pitch)]);
+            if let Some(tu) = self.unit_mut(target) {
+                tu.capture_total = work_times::capture_ticks(tt.cost_metal, tt.cost_energy, tu.health, tu.max_health(tt), tu.kills);
+            }
             self.events.push(SimEvent::NanoSpray { builder: id, target });
             return;
         }
         if !self.unit(id).is_some_and(|u| u.in_build_stance) {
             return;
         }
-        // A Commander (300 worker time) takes a Flash tank in about two seconds and nothing in
-        // more than two minutes: the work is four times the cost (its metal, a sixtieth of its
-        // energy and twenty), counted as construction counts it, up to `CAPTURE_WORK_MOST`.
-        let cost = tt.cost_metal + tt.cost_energy / 60 + Fx::from_int(20);
-        let work = (cost * 4).min(Fx::from_int(CAPTURE_WORK_MOST));
-        let total = (work.0.max(1) as u64).saturating_mul(TICKS_PER_SECOND as u64);
-        let rate = self.unit(id).map_or(t.work_rate, |u| u.work_rate(t));
         let finished = {
             let Some(tu) = self.unit_mut(target) else { return };
-            tu.capture_work = tu.capture_work.saturating_add(rate.max(1)).min(total);
+            // (Whoever does it: `work_times::capture_ticks`, worked out as the capture began.)
+            let total = tu.capture_total.max(1);
+            tu.capture_work = tu.capture_work.saturating_add(1).min(total);
             tu.capture_progress = Fx::fraction(tu.capture_work, total);
             tu.capture_work >= total
         };
@@ -3108,7 +3102,28 @@ impl Sim {
                 return;
             }
             self.transfer_unit(target, owner);
+            self.take_fire_order(target, id);
             done(self);
+        }
+    }
+
+    /// A unit just captured, and what it carries, fires as its captor `by` is told to: as its old side
+    /// had left it, one told to hold its fire stood by among its new friends. (What fires only when
+    /// told to, a Big Bertha and its like (`noautofire`), holds its fire as a new one does.)
+    fn take_fire_order(&mut self, captured: UnitId, by: UnitId) {
+        let Some(fire) = self.unit(by).map(|u| u.fire_state) else { return };
+        let types = self.types.clone();
+        let mut pending = vec![captured];
+        let mut seen = 0;
+        while let Some(u) = pending.get(seen).and_then(|&id| self.unit_mut(id)) {
+            seen += 1;
+            let t = types.get(u.type_id);
+            if !t.def.no_auto_fire {
+                u.fire_state = fire;
+            }
+            for &c in &u.cargo {
+                if !pending.contains(&c) { pending.push(c); }
+            }
         }
     }
 
@@ -3155,6 +3170,7 @@ impl Sim {
             u.remote_view = None;
             u.capture_progress = Fx::ZERO;
             u.capture_work = 0;
+            u.capture_total = 0;
             u.transport_job = None;
             u.hover_alt = None;
             u.factory_queue.clear();
@@ -4510,8 +4526,8 @@ impl Sim {
     }
 
     /// Reclaiming: walk into range, aim the nano-lathe, then dissolve the feature into
-    /// metal and energy. Reclaim time scales with the feature's value, speed with the
-    /// builder's worker time.
+    /// metal and energy. The time goes by the feature's metal and energy, whoever does it
+    /// (`work_times::feature_ticks`).
     fn update_reclaim_order(&mut self, id: UnitId, t: &UnitType, index: usize) {
         let done = |sim: &mut Sim| {
             sim.finish_build_job(id);
@@ -4584,16 +4600,15 @@ impl Sim {
         if !self.unit(id).is_some_and(|u| u.in_build_stance) {
             return;
         }
-        // Work units: TA-like pacing where a 300-worker Commander reclaims a 100-metal
-        // rock in about two seconds (twenty times its metal and a tenth of its energy, at
-        // least a hundred, counted as construction counts it). Its metal and energy come when
-        // it is reclaimed whole, as in TA: paid as the work went, reclaiming was worth more than
-        // TA's (players), its income felt at once. (The work stays on it if left unfinished.)
-        let work = (metal + energy / 10).max(Fx::from_int(5)) * 20;
-        let total = (work.0 as u64).saturating_mul(TICKS_PER_SECOND as u64);
-        let rate = self.unit(id).map_or(t.work_rate, |u| u.work_rate(t));
+        // Its metal and energy come when it is reclaimed whole, as in TA: paid as the work went,
+        // reclaiming was worth more than TA's (players), its income felt at once. (The work stays on
+        // it if left unfinished, and several builders share it: each does its own share a tick of the
+        // time it would take alone, aircraft taking a little longer.)
+        let (ground, air) = (work_times::feature_ticks(metal, energy, false), work_times::feature_ticks(metal, energy, true));
+        let total = ground * air;
+        let share = if t.locomotion == Locomotion::Air { ground } else { air };
         let f = &mut self.features[index];
-        f.reclaim_work = f.reclaim_work.saturating_add(rate.max(1)).min(total);
+        f.reclaim_work = f.reclaim_work.saturating_add(share).min(total);
         f.reclaimed = Fx::fraction(f.reclaim_work, total);
         if f.reclaim_work >= total {
             let owner = self.unit(id).map_or(0, |u| u.owner) as usize;
@@ -4689,13 +4704,16 @@ impl Sim {
         if !self.unit(id).is_some_and(|u| u.in_build_stance) {
             return;
         }
-        // Construction in reverse: what the work undone was worth comes back. At TA's pace, by
-        // the unit's metal as a feature's (twenty times it in worker time): a metal maker, which
-        // costs none, is gone at once.
+        // Construction in reverse: what the work undone was worth comes back. At TA's pace, as much of
+        // the whole a tick as the hull it wears off (`work_times::reclaim_pulse`).
         let total = tt.build_work;
-        let reclaim_total = ((tt.cost_metal * 20).0.max(0) as u64).saturating_mul(TICKS_PER_SECOND as u64).max(1);
-        let rate = self.unit(id).map_or(t.work_rate, |u| u.work_rate(t));
-        let step = ((rate.max(1) as u128 * total as u128) / reclaim_total as u128).clamp(1, u64::MAX as u128) as u64;
+        let (power, kills) = self.unit(id).map_or((t.work_rate, 0), |u| (u.work_rate(t), u.kills));
+        let step = self.unit(target).map_or(1, |tu| {
+            let most = tu.max_health(tt).max(Fx::ONE);
+            // (Armour and veterancy spare it as they spare it a shot's damage.)
+            let pulse = tu.spared(tt, work_times::reclaim_pulse(power, most, tt.cost_metal, kills));
+            (total as u128 * pulse.0.max(0) as u128 / (most.0 as u128 * work_times::PULSE_TICKS as u128)).clamp(1, u64::MAX as u128) as u64
+        });
         if enemy {
             if self.reclaim_enemy(id, target, owner, tt, step, total) {
                 done(self);
@@ -6846,6 +6864,7 @@ impl Sim {
             mix(u.worked_at.map_or(-1, |t| t as i64));
             target(&mut mix, u.field_site.map(Target::Ground));
             mix(u.capture_work as i64);
+            mix(u.capture_total as i64);
             mix(u.in_build_stance as i64);
             mix(u.yard_open as i64);
             mix(u.activated as i64);
