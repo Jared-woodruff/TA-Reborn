@@ -60,7 +60,7 @@ sdk/            the computer players' kit (a Cargo workspace of its own, built f
                 MIT OR Apache-2.0 but the starter kit, GPL): the contract (`wit/`), the kit's
                 crate (`ta-reborn-ai/`), an example, the game's own computer player as a starter
                 kit, TA42 AI (`ta42/`, GPL: the module `assets/mods/ta42` ships), `README.md`
-docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's banners and captures
+docs/           this file, FORMATS.md, ROADMAP.md; media/ the README's pictures, tour/ its chapters
                 (filmed from the game: `--screenshot` strips with `TA_CAPTURE_FPS`)
 README.md, CHANGELOG.md, LICENSE (GPL-3.0-or-later)
 ```
@@ -323,7 +323,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   has run as far as its first wait (see FORMATS.md: tried on a copy of the script,
   `Sim::trial_script` and `host::TrialHost`, which changes nothing; the function itself runs with
   the unit's other threads, as ever); ballistic launch angles solved
-  analytically; projectiles swept against unit spheres, going off where they meet the first
+  analytically; projectiles swept against unit spheres, and against the faces of an enemy's
+  buildings as their pieces stand (`building_entry`; one fired at the building counts as well where
+  it passes the middle within the sphere, no higher than the roof; each piece's faces lie in a tree
+  of boxes, `PieceShell`, and the few buildings wider than any unit's sphere are listed apart in the
+  grid, `UnitGrid::query_hits`, so that no shot looks far round for the rest), going off where they
+  meet the first
   unit along the tick's flight, or the ground or the sea (`Sim::spent` keeps those that ended,
   and the explosion event says how far through the tick, for the client to draw the last
   stretch and set the blast off as the drawn shot arrives); TA/Spring edge falloff; deaths run
@@ -379,7 +384,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   An aircraft fires nothing until it is up (`Sim::clear_of_ground`: a third of its cruise altitude,
   30 px at most, over the ground or water). Shells pick targets
   they carry to (v² / g on level ground, with the height between: `Sim::weapon_reach`).
-  Direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
+  A shot fired by hand (`Projectile::by_hand`, its unit driven in first person) meets friend and enemy
+  alike. Of the others, direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
   friendly fire. A weapon that says `collidefriendly=0` (`WeaponDef::passes_friends`: Supreme
   Commander's, nearly all) sends its shells and missiles through friends too, meeting only what
   they were fired at among them; one that says `noselfdamage=1` (`WeaponDef::no_self_damage`: all
@@ -3934,7 +3940,11 @@ where the units go (`hud/domain.rs`, below).
   spectating alike, unless the player takes control of one of their own ground units, hovercraft
   or ships (`ride_control`, E; a pad's Y): its input then goes to the battle as
   `Command::DirectControl`, as it changes and once a second besides, until E again or leaving lets
-  it go (`sim/possession.rs`: the battle lets go of one it hears nothing from for 90 ticks). It
+  it go (`sim/possession.rs`: the battle lets go of one it hears nothing from for 90 ticks). Its
+  orders wait while its driver only looks round, or turns it on the spot, and it takes them up again
+  let go; the first step it is driven gives them up, with the place it would go back to
+  (`Sim::direct_step`), so that it stays where it is left (one on duty goes back to its duty:
+  `ta_ai`'s officer keeps that, and leaves a driven unit alone). It
   goes where the player looks (`perspective::drive`): `ride_forward` and its like, W, A, S and D
   unless the player changes them (a pad's left stick, its throttle as far as it is pushed), give a
   way, turned by the look, and the battle steers the hull to that course at its turn rate
@@ -4165,9 +4175,10 @@ where the units go (`hud/domain.rs`, below).
   `tick_orders`), in multiplayer they go through `Session::submit` like any command of the
   player's (not while a client is catching up), so they are recorded and replayed with the
   battle; the duties themselves are client state, kept beside the commands in a saved game
-  (`Record::duties`, from `RECORD_VERSION` 44, `Record::with_duties` at the three places that
-  save: autosave, quick save, Save game) and put back by `Game::restore_duties` when the save has
-  caught up (`Playback::duties`); replays have none. Any `Command::Order`, `Formation`, `EditQueue` or `DropOrder` that comes through `Game::issue`
+  (`Record::duties`, from `RECORD_VERSION` 44, `Record::with_client_state` at the places
+  that save: autosave, quick save, Save game; the control groups beside them, `Record::groups`, from
+  51) and put back by `Game::restore_duties` when the save has caught up (`Playback::duties`,
+  `Playback::groups`); replays have none. Any `Command::Order`, `Formation`, `EditQueue` or `DropOrder` that comes through `Game::issue`
   takes the units it names off duty (`Game::release_from_duty`: clicks, keys, buttons, the build
   menu, Stop); a Commander on duty that an enemy hits, or that has armed enemies in sight close by
   (`DutyEvent::Danger`, told by `DutyOfficer::take_events`), leaves it at once. Units on duty are left

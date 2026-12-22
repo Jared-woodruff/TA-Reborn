@@ -19,7 +19,7 @@ impl Sim {
         let (Some(stun), Some(player)) = (w.stun, player) else { return };
         let r = stun.radius.unwrap_or(w.aoe_radius);
         let mut near = std::mem::take(&mut self.scratch);
-        self.grid.query(pos, r + self.types.collision_reach, &mut near);
+        self.grid.query_hits(pos, r, &self.types, &mut near);
         let mut hit: Vec<UnitId> = Vec::new();
         for &slot in &near {
             let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };

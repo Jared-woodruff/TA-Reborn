@@ -211,7 +211,7 @@ fn cancelling_the_unit_in_production_stops_it() {
     for _ in 0..30 * 60 {
         sim.step(&[]);
         for e in sim.take_events() {
-            if let SimEvent::UnitCompleted { id, type_id } = e
+            if let SimEvent::UnitCompleted { id, type_id, .. } = e
                 && sim.unit(id).is_some()
             {
                 done.push(sim.types.get(type_id).name.clone());

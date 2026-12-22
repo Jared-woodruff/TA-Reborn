@@ -710,7 +710,7 @@ impl Chatter {
                     self.speak(v, Moment::LostBuilding, now, 1.0);
                 }
             }
-            SimEvent::UnitCompleted { id, type_id } => {
+            SimEvent::UnitCompleted { id, type_id, .. } => {
                 let t = sim.types.get(*type_id);
                 if t.cost_metal.to_f32() < EXPERIMENTAL || t.def.is_commander {
                     return;

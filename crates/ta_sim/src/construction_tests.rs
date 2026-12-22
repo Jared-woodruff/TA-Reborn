@@ -350,7 +350,7 @@ fn repair_pads_accumulate_precise_healing_at_the_modified_work_rate() {
     sim.unit_mut(plane).unwrap().health = Fx::from_ratio(1, 2);
     sim.unit_mut(plane).unwrap().landed = true;
     sim.unit_mut(plane).unwrap().air_pad = Some((pad, None));
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     sim.mutators.build_speed = 2;
     let t = sim.types.by_name("PAD").unwrap().clone();
     let pt = sim.types.by_name("PLANE").unwrap().clone();

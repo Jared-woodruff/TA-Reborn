@@ -168,24 +168,3 @@ records, maps and worlds won on, unlock details; battles voided for cheats, and 
 battle gave beyond the totals). Older executables reject the new ledger
 instead of silently discarding achievements and detailed history. This is a
 local profile format change; simulation, save/replay and network formats are unchanged.
-
-## Validation for this pass
-
-- `cargo test --release --locked -p ta_config -p ta_ui -p ta_launcher -p ta_game -p ta_tools --lib --bins`:
-  488 passed, 12 existing opt-in tests ignored. This includes real map-archive import,
-  profile handover and isolation, filtered-map network starts, legacy ledger migration,
-  imported-save baselines, repeated results, co-op/PvP classification and achievement totals.
-- `cargo check --workspace --all-targets --locked` and the optimized launcher/game/tools
-  build pass. The workspace check retains the existing unused-field warning in the
-  unrelated `crowd_jitter` test.
-- Native launcher captures cover the profile menu, all four dossier tabs, real installed
-  map previews, German at 150% UI scale and Japanese achievements. Game captures cover
-  the dossier and achievements. Populated career data in these captures is a synthetic
-  QA fixture; the captures leave its ledger byte-for-byte unchanged.
-- All 2,980 active strings are populated in each of the 13 non-English languages,
-  with matching placeholders and all previously populated active translations preserved.
-- Windows installer, portable archive and symbols are rebuilt. Archive integrity,
-  SHA-256 manifests and packaged binaries are checked; no original TA archives are shipped.
-
-GitHub's Quality workflow is configured for manual dispatch only. These are local Windows
-checks; this pass does not claim a fresh Linux run or a played network endurance test.

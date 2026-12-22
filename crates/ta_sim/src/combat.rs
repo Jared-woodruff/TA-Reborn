@@ -11,9 +11,9 @@ use ta_data::RenderType;
 use ta_data::unit::{MAX_WEAPONS, WeaponFunction};
 
 use crate::cob::{TICKS_PER_SECOND, ThreadTag};
-use crate::defs::{Locomotion, Trajectory, WeaponType};
+use crate::defs::{Locomotion, PieceShell, Trajectory, UnitTypes, WALLS_MOVE, WeaponType};
 use crate::events::SimEvent;
-use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, sin, wrap_angle};
+use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, rotate_z, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
 use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Quarry, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
@@ -27,6 +27,9 @@ mod launch_tests;
 
 #[cfg(test)]
 mod targeting_tests;
+
+#[cfg(test)]
+mod walls_tests;
 
 #[cfg(test)]
 mod water_tests;
@@ -98,6 +101,9 @@ pub struct Projectile {
     /// launch climbs on along that way, gathering speed along it whichever way it points, where
     /// one without climbs straight up (or straight down, launched at a negative speed).
     pub own_way: bool,
+    /// Fired by hand, its unit driven from the first-person view: it meets whatever is in its way,
+    /// its own side's units and buildings as an enemy's.
+    pub by_hand: bool,
 }
 
 /// Uniform grid of unit slots for proximity queries, rebuilt every tick.
@@ -106,6 +112,10 @@ pub struct UnitGrid {
     width: i32,
     height: i32,
     cells: Vec<Vec<u32>>,
+    /// Per cell, those of its units that are buildings whose models reach farther than any unit's
+    /// sphere (`UnitTypes::collision_reach`), and how far the widest of them does (zero: none stands).
+    wide: Vec<Vec<u32>>,
+    widest: Fx,
     /// Per cell, a [`player_bit`] for each player with a unit in it: target searches skip
     /// crowds with no enemy in them without looking at every unit.
     owners: Vec<u64>,
@@ -118,16 +128,20 @@ impl UnitGrid {
     pub fn new(world: &World) -> UnitGrid {
         let width = (world.width as i64 * CELL / GRID_CELL + 1) as i32;
         let height = (world.height as i64 * CELL / GRID_CELL + 1) as i32;
-        UnitGrid { width, height, cells: vec![Vec::new(); (width * height) as usize], owners: vec![0; (width * height) as usize], slot_cells: Vec::new() }
+        UnitGrid { width, height, cells: vec![Vec::new(); (width * height) as usize], wide: vec![Vec::new(); (width * height) as usize], widest: Fx::ZERO, owners: vec![0; (width * height) as usize], slot_cells: Vec::new() }
     }
 
     fn cell_of(&self, p: FxVec3) -> (i32, i32) {
         (((p.x.to_int() / GRID_CELL) as i32).clamp(0, self.width - 1), ((p.z.to_int() / GRID_CELL) as i32).clamp(0, self.height - 1))
     }
 
-    pub fn rebuild<'a>(&mut self, units: impl Iterator<Item = &'a Unit>) {
+    pub fn rebuild<'a>(&mut self, units: impl Iterator<Item = &'a Unit>, types: &UnitTypes) {
         for c in &mut self.cells {
             c.clear();
+        }
+        if !self.widest.is_zero() {
+            self.wide.iter_mut().for_each(Vec::clear);
+            self.widest = Fx::ZERO;
         }
         self.owners.clear();
         self.owners.resize(self.cells.len(), 0);
@@ -139,6 +153,11 @@ impl UnitGrid {
             let (x, z) = self.cell_of(u.pos);
             let i = (z * self.width + x) as usize;
             self.cells[i].push(u.id.slot);
+            let reach = types.get(u.type_id).walls_reach();
+            if reach > types.collision_reach {
+                self.wide[i].push(u.id.slot);
+                self.widest = self.widest.max(reach);
+            }
             self.owners[i] |= player_bit(u.owner);
             let slot = u.id.slot as usize;
             if self.slot_cells.len() <= slot {
@@ -190,6 +209,28 @@ impl UnitGrid {
         }
     }
 
+    /// The slots of the units a shot may meet within `r` of `p`: those [`UnitGrid::query`] finds as
+    /// far out as any unit's collision sphere reaches, and past them the buildings whose models
+    /// reach farther. (Looking as far for every unit, each shot was tried against three times as
+    /// many.)
+    pub fn query_hits(&self, p: FxVec3, r: Fx, types: &UnitTypes, out: &mut Vec<u32>) {
+        let near = r + types.collision_reach;
+        self.query(p, near, out);
+        if self.widest.is_zero() {
+            return;
+        }
+        let square = |r: Fx| (self.cell_of(p - FxVec3::new(r, Fx::ZERO, r)), self.cell_of(p + FxVec3::new(r, Fx::ZERO, r)));
+        let ((x0, z0), (x1, z1)) = square(near);
+        let ((far_x0, far_z0), (far_x1, far_z1)) = square(r + self.widest);
+        for z in far_z0..=far_z1 {
+            for x in far_x0..=far_x1 {
+                if !(x0..=x1).contains(&x) || !(z0..=z1).contains(&z) {
+                    out.extend_from_slice(&self.wide[(z * self.width + x) as usize]);
+                }
+            }
+        }
+    }
+
     /// Unit slots in cells overlapping the square of half-size `r` around `p`.
     pub fn query(&self, p: FxVec3, r: Fx, out: &mut Vec<u32>) {
         out.clear();
@@ -210,7 +251,7 @@ fn eye_line(unit: &Unit, input: &DirectInput, from: FxVec3) -> FxVec3 {
 }
 
 /// Collision sphere of a unit: centre and radius.
-fn hit_sphere(u: &Unit, sim: &Sim) -> (FxVec3, Fx) {
+pub(crate) fn hit_sphere(u: &Unit, sim: &Sim) -> (FxVec3, Fx) {
     let t = sim.types.get(u.type_id);
     let h = t.model.height.max(Fx::from_int(8));
     let r = t.collision_radius();
@@ -250,6 +291,14 @@ fn segment_distance(a: FxVec3, b: FxVec3, c: FxVec3) -> Fx {
     (a + d.scale(t)).distance(c)
 }
 
+/// Whether a shot's flight `a`..`b` passes `c` by more than `r` to one side of it, as it does nearly
+/// all it comes near: told without a division or a root. (By a pixel more than `r`, so that the
+/// rounding of the exact tests that follow never disagrees.)
+fn passes_by(a: FxVec3, b: FxVec3, c: FxVec3, r: Fx) -> bool {
+    let r = r + Fx::ONE;
+    a.x.max(b.x) + r < c.x || a.x.min(b.x) - r > c.x || a.z.max(b.z) + r < c.z || a.z.min(b.z) - r > c.z
+}
+
 /// How far along the segment `a`..`b` (0 to 1) it first comes within `r` of `c`: 0 if it starts
 /// within, None if it never does.
 pub(crate) fn segment_entry(a: FxVec3, b: FxVec3, c: FxVec3, r: Fx) -> Option<Fx> {
@@ -269,6 +318,127 @@ pub(crate) fn segment_entry(a: FxVec3, b: FxVec3, c: FxVec3, r: Fx) -> Option<Fx
     }
     let entry = t - (r * r - off * off).sqrt() / len2.sqrt();
     (Fx::ZERO..=Fx::ONE).contains(&entry).then_some(entry)
+}
+
+/// Whether the segment `a`..`b` comes into the box between the corners `low` and `high`.
+fn meets_box(a: FxVec3, b: FxVec3, low: FxVec3, high: FxVec3) -> bool {
+    // (A hair wider: a flat piece's box has no depth of its own.)
+    let hair = Fx::from_ratio(1, 16);
+    let sides = [(a.x, b.x, low.x - hair, high.x + hair), (a.y, b.y, low.y - hair, high.y + hair), (a.z, b.z, low.z - hair, high.z + hair)];
+    // (Nearly all pass by it altogether, told without a division.)
+    if sides.iter().any(|&(a, b, low, high)| a.max(b) < low || a.min(b) > high) {
+        return false;
+    }
+    let (mut enter, mut leave) = (Fx::ZERO, Fx::ONE);
+    for (a, b, low, high) in sides {
+        if a.min(b) < low || a.max(b) > high {
+            let (s, t) = ((low - a) / (b - a), (high - a) / (b - a));
+            (enter, leave) = (enter.max(s.min(t)), leave.min(s.max(t)));
+        }
+    }
+    enter <= leave
+}
+
+/// How far along the segment `a`..`b` (0 to 1) it first meets a face of `shell`, both seen from its
+/// piece.
+fn shell_entry(a: FxVec3, b: FxVec3, shell: &PieceShell) -> Option<Fx> {
+    let (mut first, mut i) = (None, 0);
+    while let Some(held) = shell.boxes.get(i) {
+        if meets_box(a, b, held.low, held.high) {
+            first = shell.faces[held.faces.clone()].iter().filter_map(|f| face_entry(a, b, f)).chain(first).min();
+            i += 1;
+        } else {
+            i = held.next;
+        }
+    }
+    first
+}
+
+/// How far along the segment `a`..`b` (0 to 1) it meets the triangle `face`, from either side.
+/// (In whole numbers throughout: exact, and the same on every machine.)
+fn face_entry(a: FxVec3, b: FxVec3, face: &[FxVec3; 3]) -> Option<Fx> {
+    let raw = |v: FxVec3| [v.x.0 as i128, v.y.0 as i128, v.z.0 as i128];
+    let cross = |p: [i128; 3], q: [i128; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    let dot = |p: [i128; 3], q: [i128; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let (way, e1, e2, from) = (raw(b - a), raw(face[1] - face[0]), raw(face[2] - face[0]), raw(a - face[0]));
+    let h = cross(way, e2);
+    let det = dot(e1, h);
+    if det == 0 {
+        return None;
+    }
+    let (sign, det) = (det.signum(), det.abs());
+    let u = dot(from, h) * sign;
+    if u < 0 || u > det {
+        return None;
+    }
+    let q = cross(from, e1);
+    let v = dot(way, q) * sign;
+    if v < 0 || u + v > det {
+        return None;
+    }
+    let t = dot(e2, q) * sign;
+    (0..=det).contains(&t).then(|| Fx((t * Fx::ONE.0 as i128 / det) as i64))
+}
+
+/// How far along the segment `a`..`b` (0 to 1) a shot first meets a building's model: the faces of
+/// its pieces ([`crate::defs::PieceShell`]) as its script holds them, those it hides aside.
+fn walls_entry(u: &Unit, sim: &Sim, a: FxVec3, b: FxVec3) -> Option<Fx> {
+    let t = sim.types.get(u.type_id);
+    let (at, reach) = (u.model_pos(t), t.model.bound + Fx::from_int(WALLS_MOVE));
+    if t.locomotion != Locomotion::Static || t.model.shells.is_empty() || segment_distance(a, b, at) > reach {
+        return None;
+    }
+    // (The segment seen from each piece in turn, its parent's first: `piece_world_position`, back.)
+    let own = |v: FxVec3| rotate_z(rotate_x(rotate_y(v - at, u.heading.wrapping_neg()), u.pitch.wrapping_neg()), u.roll.wrapping_neg());
+    let mut seen: Vec<(FxVec3, FxVec3)> = Vec::with_capacity(t.model.pieces.len());
+    let mut shells = t.model.shells.iter().peekable();
+    let mut first: Option<Fx> = None;
+    for (i, piece) in t.model.pieces.iter().enumerate() {
+        let (off, rot, visible) = u.piece_anim(t, i);
+        let origin = piece.offset + FxVec3::new(Fx(-(off[0] as i64)), Fx(off[1] as i64), Fx(off[2] as i64));
+        let turned = rot != [0; 3];
+        let local = |v: FxVec3| if turned { rotate_z(rotate_x(rotate_y(v - origin, rot[1].wrapping_neg()), rot[0].wrapping_neg()), rot[2]) } else { v - origin };
+        let (from, to) = piece.parent.and_then(|q| seen.get(q).copied()).unwrap_or_else(|| (own(a), own(b)));
+        let (from, to) = (local(from), local(to));
+        seen.push((from, to));
+        if let Some(shell) = shells.next_if(|s| s.piece == i) && visible {
+            first = shell_entry(from, to, shell).into_iter().chain(first).min();
+        }
+    }
+    first
+}
+
+/// How far along its tick's flight (0 to 1) a shot of `p` meets an enemy's building `u`, whose
+/// collision sphere for it is `centre` and `radius`: where it meets the model. One fired at the
+/// building that misses the model goes off as it passes the middle, within the sphere and no higher
+/// than the roof (over a low, wide building the sphere is mostly air), or as its flight ends in it:
+/// guns aim at the middle, so a hollow building (an arch, a mast's lattice, a pop-up turret put
+/// away) would never be hit, and the shells of guns that scatter them (TA's mobile artillery's)
+/// would mostly fly past the slender towers they are for. (A model without faces: its sphere.)
+pub(crate) fn building_entry(p: &Projectile, u: &Unit, sim: &Sim, centre: FxVec3, radius: Fx) -> Option<Fx> {
+    let (a, b) = (p.prev_pos, p.pos);
+    if sim.types.get(u.type_id).model.shells.is_empty() {
+        return segment_entry(a, b, centre, radius);
+    }
+    walls_entry(u, sim, a, b).or_else(|| {
+        if p.target != Some(Target::Unit(u.id)) {
+            return None;
+        }
+        let way = b - a;
+        let len2 = way.dot(way);
+        let when = if len2 > Fx::ZERO { (centre - a).dot(way) / len2 } else { Fx::ZERO };
+        if (Fx::ZERO..=Fx::ONE).contains(&when) {
+            let nearest = a + way.scale(when);
+            let t = sim.types.get(u.type_id);
+            // (A mine lies flatter than its sphere takes it to be: `hit_sphere`.)
+            let roof = u.model_pos(t).y + t.model.height.max(Fx::from_int(8));
+            let within = if nearest.y <= roof { radius } else { radius / 2 };
+            if nearest.distance(centre) <= within {
+                return Some(when);
+            }
+        }
+        (p.age >= p.ttl && b.distance(centre) <= radius).then_some(Fx::ONE)
+    })
 }
 
 /// First contact with the terrain along a tick's flight. The terrain is linear inside
@@ -1029,7 +1199,7 @@ impl Sim {
             let (target, point, pitch, takes) = match assisted {
                 Some((target, point, pitch)) => (target, point, pitch, true),
                 None => {
-                    let (point, over) = self.sight_point(sight, direction, input.heading, weapon, self.driven_reach(ty, weapon));
+                    let (point, over) = self.sight_point(id, sight, direction, input.heading, weapon, self.driven_reach(ty, weapon));
                     // (Fired to strike that place, a shell in its arc: along the sight's line it fell
                     // short. With none on the sight, looking over the ground, a shell still goes to
                     // the end of its range, the rest to what the sight is on farther off.)
@@ -1133,17 +1303,17 @@ impl Sim {
     /// far as it flies, or the sight's end there. (Guided missiles given a point in the air for
     /// their target circled it and burst there: the place on the ground stays theirs.)
     /// (`reach`: how far the shot flies, where its driven unit holds it to less: [`Sim::driven_reach`].)
-    fn sight_point(&self, from: FxVec3, direction: FxVec3, heading: i32, w: &WeaponType, reach: Option<Fx>) -> (FxVec3, Option<FxVec3>) {
+    fn sight_point(&self, id: UnitId, from: FxVec3, direction: FxVec3, heading: i32, w: &WeaponType, reach: Option<Fx>) -> (FxVec3, Option<FxVec3>) {
         // (Looking steeply up or down, as far along as four ranges at most.)
         let end = |range: Fx| from + direction.scale(range / direction.length_xz().max(Fx::from_ratio(1, 4)));
-        if let Some(p) = self.sight_meets(from, end(w.range)) {
+        if let Some(p) = self.sight_rests(id, from, end(w.range), w) {
             return (p, None);
         }
         let p = from + heading_vector(heading).scale(w.range);
         let p = FxVec3::new(p.x, self.world.height_at(p.x, p.z).max(self.world.sea_level), p.z);
         let over = (w.trajectory != Trajectory::Ballistic).then(|| {
             let end = end(reach.unwrap_or(w.velocity * Fx::from_int(i64::from(w.flight_ticks))).clamp(w.range, w.range * 2));
-            self.sight_meets(from, end).unwrap_or(end)
+            self.sight_rests(id, from, end, w).unwrap_or(end)
         });
         (p, over)
     }
@@ -1154,6 +1324,32 @@ impl Sim {
     /// target.) Meeting nothing by then, it fizzles out (`projectiles.rs`).
     fn driven_reach(&self, ty: &crate::defs::UnitType, w: &WeaponType) -> Option<Fx> {
         (ty.def.is_commander && !w.command_fire && w.trajectory == Trajectory::Straight).then(|| ty.sight.max(w.range))
+    }
+
+    /// Where the sight of driven unit `id` from `from` to `end` comes to rest: on the first building or
+    /// unit it meets that its player sees and a shot of `w` can hit, a friend's as an enemy's, else on
+    /// the ground or the water ([`Sim::sight_meets`]). (Past a friend, the gun beside the eye was sent
+    /// at the ground beyond, and its shot went by what the sight lay on.)
+    fn sight_rests(&self, id: UnitId, from: FxVec3, end: FxVec3, w: &WeaponType) -> Option<FxVec3> {
+        let ground = self.sight_meets(from, end);
+        let to = ground.unwrap_or(end);
+        let Some(owner) = self.unit(id).map(|u| u.owner) else { return ground };
+        let mut near = Vec::new();
+        self.grid.query_hits(from + (to - from).scale(Fx::from_ratio(1, 2)), from.distance(to) / 2, &self.types, &mut near);
+        let met = near.iter().filter_map(|&slot| self.units.get(slot as usize)?.as_ref()).filter(|u| {
+            let t = self.types.get(u.type_id);
+            let flying = !u.landed && t.locomotion == Locomotion::Air;
+            u.id != id && !u.dead && u.carried_by.is_none() && (!flying || w.hits_air) && self.reaches(w, u) && (self.allied(u.owner, owner) || self.seen_by(u, owner) == crate::Seen::Visible)
+        }).filter_map(|u| {
+            let t = self.types.get(u.type_id);
+            if t.locomotion == Locomotion::Static && !t.model.shells.is_empty() {
+                walls_entry(u, self, from, to)
+            } else {
+                let (centre, radius) = hit_sphere(u, self);
+                segment_entry(from, to, centre, radius)
+            }
+        }).filter(|&share| share > Fx::ZERO).min();
+        met.map(|share| from + (to - from).scale(share)).or(ground)
     }
 
     /// Where a sight from `from` to `end` first meets the ground, or the water from above it. (One
@@ -1947,7 +2143,7 @@ impl Sim {
         let over = u.direct_control.filter(|_| !w.torpedo && matches!(target, Target::Ground(_))).and_then(|control| {
             let input = control.input;
             let direction = rotate_y(rotate_x(FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE), -input.pitch), input.heading);
-            self.sight_point(eye_line(u, &input, muzzle), direction, input.heading, w, self.driven_reach(t, w)).1
+            self.sight_point(id, eye_line(u, &input, muzzle), direction, input.heading, w, self.driven_reach(t, w)).1
         });
         let pitch = if let Some(way) = launch {
             atan2(way.y, way.length_xz())
@@ -2019,6 +2215,7 @@ impl Sim {
             hits: Vec::new(),
             dead: false,
             own_way: launch.is_some(),
+            by_hand: self.unit(id).is_some_and(|u| u.direct_control.is_some()),
         });
         // (Whether it is its burst's first shot: for the sound a burst plays once. Read, never
         // changed: display only.)
@@ -2096,7 +2293,7 @@ impl Sim {
         // `sim/shield.rs`. None in a game without shields.)
         let cover = self.blast_on_bubbles(w, pos, r, source, source_player, struck);
         let mut near = std::mem::take(&mut self.scratch);
-        self.grid.query(pos, r + self.types.collision_reach, &mut near);
+        self.grid.query_hits(pos, r, &self.types, &mut near);
         let mut victims: Vec<(UnitId, Fx)> = Vec::new();
         for &slot in &near {
             let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };

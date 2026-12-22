@@ -43,9 +43,10 @@ pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 /// are read as 0: with the rest, as they came then); 50, a computer player a mod brings (a
 /// controller of its own after the others: the mod's and the computer player's ids, its name, the
 /// choices made for its options and its bonus; 36 to 49 have none, and 49's layout is 50's without
-/// it). Simulation changes no longer imply an unreadable file; update [`SIMULATION_VERSION`] for
-/// those instead.
-pub const RECORD_VERSION: u32 = 50;
+/// it); 51, a saved game's control groups, after the duties (the player's own, in no command).
+/// Simulation changes no longer imply an unreadable file; update [`SIMULATION_VERSION`] for those
+/// instead.
+pub const RECORD_VERSION: u32 = 51;
 /// Deterministic simulation revision, separate from the record's file layout. Saved
 /// games resume only on a matching revision; older replays can be watched with a warning.
 /// Revision 40 includes factory ownership, transport recovery and AI cancelled-job fixes; 41,
@@ -390,6 +391,10 @@ pub const RECORD_VERSION: u32 = 50;
 /// seen, a mission's scripted attacks for what is out of sight too; the front of a queue left alone
 /// by a change behind it; aircraft fire once up; the ceasefire's gaps closed; a D-gun charge refused
 /// where the gun would not fire; computer players' economy.
+/// 154: a unit driven off from where it stood gives up its orders, and stays where it is let go.
+/// 155: an enemy's shot hits a building where its model's faces are, as its script holds them, not
+/// within its collision sphere (`combat::building_entry`); one fired by hand hits its own
+/// side too.
 /// 156: reclaiming and capturing take TA's times, as Core Prime's guide gives them
 /// (`sim/work_times.rs`), and a captured unit its captor's fire order.
 pub const SIMULATION_VERSION: u32 = 156;

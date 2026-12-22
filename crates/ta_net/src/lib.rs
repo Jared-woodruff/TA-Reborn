@@ -175,6 +175,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 164: simulation 152, computer players' base defence only with units that can hit the raiders.
 /// 165: simulation 153, attack orders on what goes out of sight, scripted raids, computer players'
 /// economy.
+/// 166: simulation 154, a unit driven off gives up its orders.
+/// 167: simulation 155, shots hit a building where its model is.
 /// 168: simulation 156, reclaiming and capturing at TA's pace.
 pub const PROTOCOL: u32 = 168;
 pub const DEFAULT_PORT: u16 = 7890;

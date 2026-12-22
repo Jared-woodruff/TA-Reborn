@@ -14,8 +14,8 @@
 //! to the sight at their scripts' own pace, and a click fires them as they come on (the DRIVING
 //! setting's TANK CONTROLS: W and S along the hull, A and D turn it). Its input goes to the battle
 //! as `Command::DirectControl`, sent as it changes and once a second besides (`ta_sim`'s
-//! `sim/possession.rs`). Its orders wait meanwhile; E again, or leaving, lets it go, and it takes
-//! them up where they were.
+//! `sim/possession.rs`). Its orders wait while it stands; E again, or leaving, lets it go, and it
+//! takes them up where they were, or, driven off, stays where it was left.
 //!
 //! Entering, the camera dives from the map view into the unit; leaving (Escape), it climbs back
 //! out. A unit destroyed with the player inside loses its signal before the camera pulls away.
@@ -1067,7 +1067,7 @@ impl Perspective {
         u.weapon_slots(t).iter().flatten().next().is_some_and(|&w| !game.sim.weapon_types.get(w).def.turret)
     }
 
-    /// Lets the unit go, if the player was driving it: it takes up its orders.
+    /// Lets the unit go, if the player was driving it: it takes up its orders, unless it was driven off.
     fn release_control(&mut self, game: &mut Game) {
         if self.controlling {
             game.issue(ta_sim::Command::DirectControl { player: game.local_player, unit: self.unit, input: None });

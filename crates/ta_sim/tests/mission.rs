@@ -309,7 +309,7 @@ fn factories_build_what_their_scripts_ask() {
     let fast = [Command::Cheat { player: 0, cheat: Cheat::Unlimited(true) }];
     for t in 0..30 * 600 {
         for e in tick(&mut sim, &mut ais, if t == 0 { &fast } else { &[] }) {
-            if let SimEvent::UnitCompleted { id, type_id } = e
+            if let SimEvent::UnitCompleted { id, type_id, .. } = e
                 && let Some(f) = sim.unit(id).and_then(|u| u.factory)
             {
                 built.push((f, sim.types.get(type_id).name.clone()));
@@ -581,7 +581,7 @@ fn missions_play_their_scripts() {
         for t in 0..30 * 60 * minutes {
             for e in tick(&mut sim, &mut ais, &[]) {
                 match e {
-                    SimEvent::UnitCompleted { id, type_id } if sim.unit(id).and_then(|u| u.factory).is_some_and(|f| factories.contains(&f)) => {
+                    SimEvent::UnitCompleted { id, type_id, .. } if sim.unit(id).and_then(|u| u.factory).is_some_and(|f| factories.contains(&f)) => {
                         *built.entry(sim.types.get(type_id).name.clone()).or_default() += 1;
                     }
                     SimEvent::MissionEnded { victory } => result = Some((victory, t / 30)),
