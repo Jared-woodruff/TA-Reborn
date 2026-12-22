@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Fixed
+- Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
+  violet ran across it, plainest on deserts and metal worlds.
+- Rain and moonlight change the ground close to the camera as they do farther off. Zooming in on wet
+  ground made it look dry, a fifth brighter than the ground round it, and at night gave it back the
+  colours that moonlight takes away.
+- With `+showranges` and Shift, the ranges' names and the card of the unit under the pointer stand
+  over every ring. Rings ran through their words where several units' ranges met, and names lay on the
+  tags of units on duty, on "IDLE" and on the words over a building being placed. The name of a shot's
+  blast stands over the pointer, which hid it.
+- The tutorial's last lesson says where the fire order now is, on the screen and spoken, in every
+  language.
+- In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes
+  stand level with their values.
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven
   off, it drops the order it had and stays where you left it. One you only looked round from,
   without moving, goes on with what it was doing (a constructor with its building).
