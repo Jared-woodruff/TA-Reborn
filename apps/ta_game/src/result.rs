@@ -531,7 +531,9 @@ fn debrief(ui: &mut egui::Ui, game: &mut Game, best_pic: Option<UnitPic>, t: f32
             crate::stats::series_picker(ui, &mut series);
             game.stats_series = series;
             ui.add_space(6.0);
-            crate::stats::chart(ui, game, &summary.players, Some(&summary.finals), series, if compact { 170.0 } else { 260.0 });
+            // (The summary's key moments along its foot.)
+            let marks: Vec<crate::stats::Mark> = summary.moments.iter().map(|m| crate::stats::Mark { tick: m.tick, text: m.text.clone(), colour: m.colour, weight: 1 }).collect();
+            crate::stats::graph(ui, game, &summary.players, Some(&summary.finals), series, if compact { 170.0 } else { 260.0 }, Some(&marks));
         }
     }
     game.debrief.summary = Some(summary);
@@ -546,21 +548,29 @@ fn summary_page(ui: &mut egui::Ui, game: &Game, s: &Summary, best_pic: Option<Un
     let width = ui.available_width();
     if width >= 620.0 {
         let left = (width * 0.38).floor();
+        // (The two as high as the higher of them came out the last time.)
+        let kept = Id::new("result_cards");
+        let least = ui.data(|d| d.get_temp::<f32>(kept)).unwrap_or(0.0);
+        let mut tall = 0.0f32;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             ui.allocate_ui_with_layout(vec2(left, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(left);
-                best_card(ui, game, s.best, best_pic, compact);
+                tall = tall.max(best_card(ui, game, s.best, best_pic, compact, least));
             });
             ui.allocate_ui_with_layout(vec2(width - left - gap, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(width - left - gap);
-                moments_card(ui, &s.moments, compact);
+                tall = tall.max(moments_card(ui, &s.moments, compact, least));
             });
         });
+        if (tall - least).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(kept, tall));
+            ui.ctx().request_discard("the result's cards are one height");
+        }
     } else {
-        best_card(ui, game, s.best, best_pic, compact);
+        best_card(ui, game, s.best, best_pic, compact, 0.0);
         ui.add_space(gap);
-        moments_card(ui, &s.moments, compact);
+        moments_card(ui, &s.moments, compact, 0.0);
     }
     // What the battle did for the commander's career (in a line on a short screen).
     if let Some(record) = &game.career_record {
@@ -575,8 +585,9 @@ fn summary_page(ui: &mut egui::Ui, game: &Game, s: &Summary, best_pic: Option<Un
     }
 }
 
-/// A card's plate: a sunken panel with its caption.
-fn card<R>(ui: &mut egui::Ui, caption: &str, compact: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// A card's plate: a sunken panel with its caption, its content at least `least` high; how high
+/// that is of itself.
+fn card(ui: &mut egui::Ui, caption: &str, compact: bool, least: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
     egui::Frame::new()
         .fill(INSET)
         .stroke(Stroke::new(1.0, LINE))
@@ -584,9 +595,12 @@ fn card<R>(ui: &mut egui::Ui, caption: &str, compact: bool, add: impl FnOnce(&mu
         .inner_margin(if compact { egui::Margin::symmetric(10, 6) } else { egui::Margin::symmetric(12, 10) })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_min_height(least);
+            let top = ui.cursor().top();
             ui.label(w::caption(caption));
             ui.add_space(if compact { 3.0 } else { 6.0 });
-            add(ui)
+            add(ui);
+            ui.cursor().top() - top - ui.spacing().item_spacing.y
         })
         .inner
 }
@@ -635,8 +649,8 @@ fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, compact: bool) {
 
 /// The player's best unit: its picture, its name, how many it destroyed and whether it
 /// survived; or that none of theirs destroyed anything.
-fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<UnitPic>, compact: bool) {
-    card(ui, n("BEST UNIT"), compact, |ui| {
+fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<UnitPic>, compact: bool, least: f32) -> f32 {
+    card(ui, n("BEST UNIT"), compact, least, |ui| {
         let Some(best) = best else {
             ui.add(egui::Label::new(RichText::new(t("None of your units destroyed an enemy")).color(STEEL)).wrap());
             return;
@@ -662,12 +676,12 @@ fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<Uni
                 ui.label(RichText::new(fate).font(body(12.5)).color(if best.alive { GREEN } else { STEEL }));
             });
         });
-    });
+    })
 }
 
 /// The battle's key moments: each its time and what happened, in the colour of whose it was.
-fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool) {
-    card(ui, n("KEY MOMENTS"), compact, |ui| {
+fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool, least: f32) -> f32 {
+    card(ui, n("KEY MOMENTS"), compact, least, |ui| {
         ui.spacing_mut().item_spacing.y = if compact { 2.0 } else { 4.0 };
         for m in moments {
             ui.horizontal(|ui| {
@@ -678,7 +692,7 @@ fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool) {
                 ui.add(egui::Label::new(RichText::new(&m.text).font(body(13.5)).color(TEXT_BRIGHT)).wrap());
             });
         }
-    });
+    })
 }
 
 /// What next: the battle's highlights on the left; the way home, and the next step in brass,

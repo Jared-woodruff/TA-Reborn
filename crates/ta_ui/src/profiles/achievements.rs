@@ -80,9 +80,23 @@ impl AchievementsView {
             });
         } else {
             widgets::segmented_fill(ui, &mut self.category, &categories);
-            widgets::segmented(ui, &mut self.status, &statuses);
+            // The statuses, the search and the order on one line where there is room for the three
+            // (the statuses as wide as `segmented` makes them: each as the widest).
+            let widest = statuses.iter().map(|(_, l)| widgets::galley(ui, RichText::new(t(l)).font(strong(12.5)).extra_letter_spacing(crate::i18n::tracking(0.9))).size().x).fold(30.0, f32::max);
+            let gaps = 2.0 * ui.spacing().item_spacing.x;
+            let one_line = ui.available_width() - sort_width - 4.0 * (widest + 28.0) - gaps;
+            if one_line < 170.0 {
+                widgets::segmented(ui, &mut self.status, &statuses);
+            }
             let search_width = ui.available_width() - sort_width - ui.spacing().item_spacing.x;
-            if search_width >= 220.0 {
+            if one_line >= 170.0 {
+                ui.horizontal(|ui| {
+                    widgets::segmented(ui, &mut self.status, &statuses);
+                    let search = ui.available_width() - sort_width - ui.spacing().item_spacing.x;
+                    widgets::search_field(ui, &mut self.query, t("Search achievements…"), search, None);
+                    drop_down(ui, "achievement_sort", &mut self.sort, &sorts);
+                });
+            } else if search_width >= 220.0 {
                 ui.horizontal(|ui| {
                     widgets::search_field(ui, &mut self.query, t("Search achievements…"), search_width, None);
                     drop_down(ui, "achievement_sort", &mut self.sort, &sorts);
@@ -341,41 +355,57 @@ fn summary(ui: &mut Ui, career: &Career) {
         let of = achievements::ALL.iter().filter(|a| a.tier == tier);
         (of.clone().filter(|a| a.is_unlocked(career)).count(), of.count())
     };
-    let wide = ui.available_width() >= 560.0;
+    let room = ui.available_width();
+    // The tiers, each its count and its name (its name left out where the page is narrow), in one
+    // line beside the count of all, or two by two; under it where there is no room beside.
+    let named = room >= 560.0;
+    let cells: Vec<(Tier, std::sync::Arc<egui::Galley>, String)> = Tier::ALL.iter().rev().map(|tier| {
+        let (done, of) = tally(*tier);
+        let mut job = egui::text::LayoutJob::default();
+        job.append(&format!("{done}/{of}"), 0.0, egui::TextFormat { font_id: strong(13.0), color: TEXT_BRIGHT, ..Default::default() });
+        if named {
+            job.append(t(badges::tier_label(*tier)), 5.0, egui::TextFormat { font_id: strong(10.0), color: STEEL,
+                extra_letter_spacing: crate::i18n::tracking(0.8), valign: egui::Align::Center, ..Default::default() });
+        }
+        (*tier, ui.painter().layout_job(job), tf("{tier}: {done} of {total}", &[("tier", &t(badges::tier_label(*tier))), ("done", &done), ("total", &of)]))
+    }).collect();
+    const DOT: f32 = 16.0;
+    const APART: f32 = 14.0;
+    let wide = |k: usize| DOT + cells[k].1.size().x;
+    let line = (0..cells.len()).map(wide).sum::<f32>() + APART * (cells.len() - 1) as f32;
+    let paired = wide(0).max(wide(2)) + APART + wide(1).max(wide(3));
+    let columns = if !named || line + 300.0 <= room { cells.len() } else { 2 };
+    let across = if columns == cells.len() { line } else { paired };
     let left = |ui: &mut Ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{earned} / {total}")).font(strong(26.0)).color(AMBER));
             ui.label(RichText::new(t("ACHIEVEMENTS EARNED")).font(strong(11.0)).color(STEEL));
         });
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(320.0), 10.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(420.0), 10.0), Sense::hover());
         super::paint_xp_track(ui, rect, earned as f32 / total.max(1) as f32);
     };
+    let rows = cells.len().div_ceil(columns);
     let tiers = |ui: &mut Ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            for tier in Tier::ALL.iter().rev() {
-                let (done, of) = tally(*tier);
-                let mut job = egui::text::LayoutJob::default();
-                job.append(&format!("{done}/{of}"), 0.0, egui::TextFormat { font_id: strong(13.0), color: TEXT_BRIGHT, ..Default::default() });
-                if wide {
-                    job.append(t(badges::tier_label(*tier)), 5.0, egui::TextFormat { font_id: strong(10.0), color: STEEL,
-                        extra_letter_spacing: crate::i18n::tracking(0.8), valign: egui::Align::Center, ..Default::default() });
-                }
-                let text = ui.painter().layout_job(job);
-                let (rect, response) = ui.allocate_exact_size(vec2(16.0 + text.size().x, text.size().y.max(14.0)), Sense::hover());
-                let dot = pos2(rect.min.x + 6.0, rect.center().y);
-                ui.painter().circle_filled(dot, 5.5, badges::tier_color(*tier));
-                ui.painter().circle_stroke(dot, 5.5, Stroke::new(1.0, Color32::from_black_alpha(160)));
-                ui.painter().galley(pos2(rect.min.x + 16.0, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
-                let label = tf("{tier}: {done} of {total}", &[("tier", &t(badges::tier_label(*tier))), ("done", &done), ("total", &of)]);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label.clone()));
-            }
-        });
+        const ROW: f32 = 20.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(across.min(ui.available_width()), ROW * rows as f32), Sense::hover());
+        let mut x = rect.min.x;
+        for (k, (tier, text, label)) in cells.iter().enumerate() {
+            let column = k % columns;
+            if column == 0 { x = rect.min.x; }
+            let at = Rect::from_min_size(pos2(x, rect.min.y + ROW * (k / columns) as f32), vec2(wide(k), ROW));
+            x += APART + if columns == 2 { wide(column).max(wide(column + 2)) } else { wide(k) };
+            let dot = pos2(at.min.x + 6.0, at.center().y);
+            ui.painter().circle_filled(dot, 5.5, badges::tier_color(*tier));
+            ui.painter().circle_stroke(dot, 5.5, Stroke::new(1.0, Color32::from_black_alpha(160)));
+            ui.painter().galley(pos2(at.min.x + DOT, at.center().y - text.size().y / 2.0), text.clone(), TEXT_BRIGHT);
+            let response = ui.interact(at, ui.id().with(("tier", k)), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label.clone()));
+        }
     };
-    if wide {
+    if named && across + 220.0 <= room {
         ui.horizontal(|ui| {
-            ui.vertical(|ui| { ui.set_width(ui.available_width() * 0.55); left(ui); });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.vertical(tiers));
+            ui.vertical(|ui| { ui.set_width(room - across - 24.0); left(ui); });
+            tiers(ui);
         });
     } else {
         left(ui);

@@ -565,6 +565,15 @@ impl Conquest {
             && self.systems.get(i).is_some_and(|s| s.owner == Owner::Player)
     }
 
+    /// The next battle to fight, and whether it is a defence: the system the enemy strikes at,
+    /// else the next on the way to their capital, else any within reach.
+    pub fn next_battle(&self) -> Option<(usize, bool)> {
+        if let Some(c) = self.counter.filter(|c| self.defendable(c.system)) {
+            return Some((c.system, true));
+        }
+        self.route_to_capital().into_iter().chain(0..self.systems.len()).find(|&i| self.attackable(i)).map(|i| (i, false))
+    }
+
     pub fn held(&self) -> usize {
         self.systems.iter().filter(|s| s.owner == Owner::Player).count()
     }

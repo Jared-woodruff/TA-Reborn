@@ -203,6 +203,56 @@ fn layouts(size: Size, screen: Vec2) -> Vec<Layout> {
         .collect()
 }
 
+/// Escape (a gamepad's B) puts away what is open on the page, one thing after another, and then
+/// leaves it; NEW CONQUEST over a finished campaign asks before it is cleared.
+#[test]
+fn escape_puts_away_what_is_open_and_a_finished_campaign_is_not_cleared_unasked() {
+    let maps = entries(40, |_| 3);
+    let assets = test_assets(maps.clone());
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    ta_ui::motion::set_reduced(&ctx, true);
+    ta_ui::motion::set_still(&ctx, true);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+    let mut portraits = crate::encyclopaedia::Portraits::default();
+    let mut time = 0.0;
+    // A frame with `events`: whether the page asks to leave, and where it shows the words `find`.
+    let mut frame = |page: &mut ConquestPage, events: Vec<egui::Event>, find: &str| {
+        time += 0.05;
+        let mut left = false;
+        let mut output = ctx.run_ui(egui::RawInput { time: Some(time), screen_rect: Some(screen), events, ..Default::default() }, |ui| left |= matches!(page.draw(ui, &assets, &mut portraits), ConquestAction::Back));
+        output.textures_delta.clear();
+        let at = output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(text) if text.galley.text() == find => Some(text.visual_bounding_rect().center()),
+            _ => None,
+        });
+        (left, at)
+    };
+    let escape = || vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+    let mut page = ConquestPage::default();
+    page.state = Conquest::new(&maps, "ARM", Level::Standard, Size::Small, 14);
+    page.select_target();
+    page.confirm_abandon = true;
+    (0..3).for_each(|_| { frame(&mut page, Vec::new(), ""); });
+    assert!(!frame(&mut page, escape(), "").0 && !page.confirm_abandon && page.selected.is_some(), "the question first");
+    assert!(!frame(&mut page, escape(), "").0 && page.selected.is_none(), "then the system chosen");
+    assert!(frame(&mut page, escape(), "").0, "then the page");
+
+    page.state = Conquest::demo(&maps).map(|c| Conquest { won: true, ..c });
+    (page.briefing, page.debrief, page.perk_later) = (None, false, true);
+    let mut at = None;
+    for _ in 0..4 {
+        at = frame(&mut page, Vec::new(), "NEW CONQUEST").1;
+    }
+    let at = at.expect("GALAXY CONQUERED offers a new one");
+    for pressed in [true, false] {
+        frame(&mut page, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }], "");
+    }
+    assert!(page.confirm_abandon && page.state.is_some(), "asked, the record still there");
+    assert!(frame(&mut page, Vec::new(), "START ANEW").1.is_some() && frame(&mut page, Vec::new(), "KEEP IT").1.is_some(), "the two answers");
+    assert!(!frame(&mut page, escape(), "").0 && !page.confirm_abandon && page.state.is_some(), "Escape keeps it");
+}
+
 #[test]
 fn names_keep_clear_of_each_other_and_of_the_rings() {
     // (The largest galaxies on the smallest wide screen are crowded: a name or two in a hundred

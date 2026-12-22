@@ -90,6 +90,8 @@ mod film;
 mod companion;
 mod result;
 mod rivals;
+mod page_fit;
+mod sand_table;
 mod scenario;
 mod scene;
 mod setup;

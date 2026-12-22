@@ -67,6 +67,7 @@ pub mod post;
 pub mod raytrace;
 pub mod reflection;
 pub mod room;
+pub mod sand_table;
 pub mod sky;
 pub mod space;
 pub mod sprites;

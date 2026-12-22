@@ -83,9 +83,15 @@ impl ConquestPage {
         let room = if short { (width * 0.4).clamp(110.0, 170.0) } else { height.map_or(220.0, |h| (h - 420.0).clamp(140.0, 260.0)) };
         let picture = |ui: &mut egui::Ui, across: f32| match crate::map_preview::picture(ui.ctx(), assets, &s.map, across.max(room)) {
             Some(picture) => {
-                let tall = room.min((across - 10.0) / picture.aspect());
+                // (On the sand table where there is the width for one to be told from its picture.)
+                let table = across >= 200.0;
+                let tall = room.min(((across - 10.0) / picture.aspect()).max(if table { across * 0.6 } else { 0.0 }));
                 let (frame, _) = ui.allocate_exact_size(vec2(across, tall + 10.0), Sense::hover());
-                crate::map_preview::show(ui.painter(), &picture, frame);
+                if !table {
+                    crate::map_preview::show(ui.painter(), &picture, frame);
+                } else if let Some(placed) = crate::sand_table::show(ui, assets, "conquest_system", &s.map, frame) {
+                    placed.hint(ui, "conquest_system_picture", "");
+                }
             }
             None => {
                 let (frame, _) = ui.allocate_exact_size(vec2(across, room * 0.6), Sense::hover());

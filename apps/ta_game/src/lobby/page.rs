@@ -902,7 +902,7 @@ impl NetLobby {
     fn map_preview(&mut self, ui: &mut egui::Ui, assets: &Assets) {
         let name = self.state.map.clone();
         let (frame, _) = ui.allocate_exact_size(vec2(300.0, 300.0), Sense::hover());
-        let Some(picture) = crate::map_preview::picture(ui.ctx(), assets, &name, 290.0) else {
+        let Some(placed) = crate::sand_table::show(ui, assets, "lobby", &name, frame) else {
             ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
             // (A map we have no copy of: said in the well its picture would fill.)
             if !name.is_empty() && !assets.maps.iter().any(|m| m.name == name) {
@@ -910,7 +910,7 @@ impl NetLobby {
             }
             return;
         };
-        let placed = crate::map_preview::show(ui.painter(), &picture, frame);
+        placed.hint(ui, "lobby_picture", "");
         // Where each player will start, as the battle seats them (in slot order, empty seats
         // skipped; a team game's allies side by side); random starts are drawn when it begins.
         let random = self.state.rules.random_starts;
@@ -922,9 +922,7 @@ impl NetLobby {
         if !seats.is_empty() {
             crate::setup::assign_starts(&mut seats, offered, 0, false, &crate::setup::start_spots(assets, &name));
         }
-        for (i, &(_, x, z)) in starts.iter().enumerate() {
-            let fill = seats.iter().find(|s| s.start == i).map_or(Color32::from_gray(58), |s| team_color(s.color));
-            crate::map_preview::start_marker(ui.painter(), placed.marker_at(x, z, 10.0), fill, &format!("{}", i + 1));
-        }
+        let colour = |i: usize| seats.iter().find(|s| s.start == i).map_or(Color32::from_gray(58), |s| team_color(s.color));
+        placed.starts(ui.painter(), starts.iter().enumerate().map(|(i, &(_, x, z))| ((x, z), colour(i), i + 1)));
     }
 }

@@ -189,14 +189,19 @@ impl<'a> Panel<'a> {
         let margin = Margin { left: side, right: side, top: side - 4, bottom: side };
         let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
             crate::theme::roomy(ui.style_mut());
-            ui.set_width(self.width);
+            // (As wide as the body came out the pass before, where its words needed more room than
+            // it was given: the way out and the header's rule reach the frame's corner then too.)
+            let wide_id = ui.id().with("ta_ui::panel::wide");
+            let kept = ui.ctx().data(|d| d.get_temp::<f32>(wide_id));
+            let wide = kept.unwrap_or(0.0).max(self.width);
+            ui.set_width(wide);
             if !self.title.is_empty() || self.exit != Exit::None {
                 ui.horizontal(|ui| {
                     let top = ui.min_rect().min.y;
                     let mut title_mid = None;
                     // The title in the room the way out leaves it: a longer one (a unit's name,
                     // a translation) set smaller in the same place, so the panel keeps its width.
-                    let room = self.width
+                    let room = wide
                         - match self.exit {
                             Exit::None => 0.0,
                             Exit::Close => 26.0 + space::S,
@@ -249,16 +254,27 @@ impl<'a> Panel<'a> {
             // (The footer's room under the body, and the gap above it: the space after the body
             // and a little more.)
             let footer = if footer_height > 0.0 { footer_height + ui.spacing().item_spacing.y + space::M } else { 0.0 };
-            let body = match self.max_height {
-                None => add_contents(ui),
-                Some(height) => {
-                    // Down to the plate's foot, less its margin and the footer's room. (An area
-                    // offers only the room it took last frame: the height is asked for outright.)
-                    let room = (ui.min_rect().min.y - margin.top as f32 + height - margin.bottom as f32 - ui.cursor().min.y - footer).max(48.0);
-                    let area = egui::ScrollArea::vertical().id_salt("ta_ui::panel::body").max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
-                    crate::scroll::show(ui, area, crate::scroll::Behind::Plate, add_contents).inner
+            // Down to the plate's foot, less its margin and the footer's room. (An area offers only
+            // the room it took last frame: the height is asked for outright.)
+            let room = self.max_height.map(|height| (ui.min_rect().min.y - margin.top as f32 + height - margin.bottom as f32 - ui.cursor().min.y - footer).max(48.0));
+            // (In the width asked for, whatever the header has: with shorter words it comes back to
+            // it.)
+            let body = ui.scope(|ui| {
+                ui.set_width(self.width);
+                match room {
+                    None => add_contents(ui),
+                    Some(room) => {
+                        let area = egui::ScrollArea::vertical().id_salt("ta_ui::panel::body").max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
+                        crate::scroll::show(ui, area, crate::scroll::Behind::Plate, add_contents).inner
+                    }
                 }
-            };
+            });
+            let came = body.response.rect.width().max(self.width);
+            if (came - wide).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(wide_id, came));
+                ui.ctx().request_discard("a panel's header is as wide as its body");
+            }
+            let body = body.inner;
             if footer > 0.0 {
                 ui.add_space(space::M);
             }
@@ -277,11 +293,18 @@ fn typing_id() -> Id {
     Id::new("ta_ui::panel::typing")
 }
 
+/// Enter was pressed for a page's one main button (BEGIN MISSION, LAUNCH BATTLE): only while nothing
+/// has the focus. Where something has, the key presses that (BACK among them), as a gamepad's A does.
+pub fn enter_for_main(ctx: &Context) -> bool {
+    ctx.memory(|m| m.focused().is_none()) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
 /// Escape was pressed to go back: not to leave a text field (egui has already let go of its
 /// focus, so this asks about the frame before), to close a drop-down, or to close a dialog over
 /// the page (`layer` the page's: a dialog open over it last frame, other than itself, takes the
-/// key; the page went back under the dialog closing).
-fn escape_goes_back(ctx: &Context, layer: egui::LayerId) -> bool {
+/// key; the page went back under the dialog closing). For the pages with a way back of their own;
+/// a [`Panel`]'s [`Exit::Back`] asks it itself.
+pub fn escape_goes_back(ctx: &Context, layer: egui::LayerId) -> bool {
     let typing = ctx.data(|d| d.get_temp::<bool>(typing_id())).unwrap_or(false);
     let dialog_over = ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer);
     !typing && !dialog_over && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
@@ -1235,13 +1258,47 @@ pub fn switch_row(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> boo
 
 // ---- Backgrounds ---------------------------------------------------------------------------
 
-/// Darkens the left side and the bottom of `rect` (the title screen over the live battle),
-/// so the menu reads on any terrain; `amount` (0 to 1) fades it in and out.
+/// `rect` darkened as `dark` says (0..1 at a place 0..1 across and down it), in one mesh of
+/// `across` × `down` parts.
+pub fn shade(rect: Rect, across: u32, down: u32, dark: impl Fn(f32, f32) -> f32) -> Shape {
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=down {
+        for i in 0..=across {
+            let (u, v) = (i as f32 / across as f32, j as f32 / down as f32);
+            let alpha = (dark(u, v).clamp(0.0, 1.0) * 255.0).round() as u8;
+            mesh.colored_vertex(rect.min + vec2(u * rect.width(), v * rect.height()), Color32::from_black_alpha(alpha));
+        }
+    }
+    for j in 0..down {
+        for i in 0..across {
+            let at = j * (across + 1) + i;
+            mesh.add_triangle(at, at + 1, at + across + 1);
+            mesh.add_triangle(at + 1, at + across + 2, at + across + 1);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
+/// A shade's fall from all of it (`s` 0) to none of it (1 and on), level at both ends: a straight
+/// gradient shows an edge where it stops.
+pub fn shade_fall(s: f32) -> f32 {
+    let s = s.clamp(0.0, 1.0);
+    (1.0 - s * s).powi(2)
+}
+
+/// Darkens the left side and the foot of `rect` (the title screen over the live battle), its top a
+/// little and its right corner under the film's caption and the footer, so that they read on any
+/// ground, with no edge where the shade ends; `amount` (0 to 1) fades it in and out.
 pub fn vignette(painter: &egui::Painter, rect: Rect, amount: f32) {
-    let shade = |a: f32| Color32::from_black_alpha((a * amount) as u8);
-    crate::widgets::gradient_h(painter, Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * 0.45, rect.max.y)), shade(185.0), shade(0.0));
-    crate::widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.3), rect.max), shade(0.0), shade(150.0));
-    crate::widgets::gradient_v(painter, Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 90.0)), shade(120.0), shade(0.0));
+    let top = 130.0 / rect.height().max(1.0);
+    let light = |u: f32, v: f32| {
+        let left = 0.74 * shade_fall(u / 0.60);
+        let foot = 0.56 * shade_fall((1.0 - v) / 0.36);
+        let head = 0.44 * shade_fall(v / top);
+        let corner = 0.46 * shade_fall(((1.0 - u) / 0.44).hypot((1.0 - v) / 0.34));
+        (1.0 - left) * (1.0 - foot) * (1.0 - head) * (1.0 - corner)
+    };
+    painter.add(shade(rect, 40, 26, |u, v| (1.0 - light(u, v)) * amount));
 }
 
 /// How dark a [`modal`]'s backdrop is (alpha): the screen behind a dialog that takes the input.
@@ -1290,10 +1347,16 @@ pub fn page_backdrop(painter: &egui::Painter, rect: Rect, amount: f32) {
     painter.add(Shape::mesh(mesh));
 }
 
-/// A soft dark pool under text straight on the battle (a footer's line), `rect` the text's.
+/// A soft dark pool under text straight on the battle (a caption's line), `rect` the text's: all of
+/// it under the words, falling off slowly round them, no edge to it.
 pub fn scrim(rect: Rect) -> Shape {
-    let pool = Shadow { offset: [0, 0], blur: 32, spread: 6, color: Color32::from_black_alpha(150) };
-    Shape::Rect(pool.as_shape(rect, CornerRadius::same(12)))
+    const REACH: f32 = 58.0;
+    let whole = rect.expand(REACH);
+    let away = |at: f32, from: f32, to: f32| (from - at).max(at - to).max(0.0);
+    shade(whole, 28, 16, |u, v| {
+        let p = whole.min + vec2(u * whole.width(), v * whole.height());
+        0.52 * shade_fall(away(p.x, rect.min.x, rect.max.x).hypot(away(p.y, rect.min.y, rect.max.y)) / REACH)
+    })
 }
 
 /// A title in the display font, outlined and shadowed as TA's are, for text straight on
@@ -1643,6 +1706,62 @@ mod tests {
             .drop_without_applying_deltas();
         }
         assert_eq!(held, [false; 3]);
+    }
+
+    /// A page whose body needs more room than it was given has its way out in the frame's corner all
+    /// the same, and still there once the body is narrower again.
+    #[test]
+    fn the_way_out_keeps_to_the_corner_of_a_page_wider_than_asked() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        crate::motion::set_reduced(&ctx, true);
+        // (Not interface text: kept out of the languages' template.)
+        let title = String::from("A PAGE");
+        let mut time = 0.0;
+        // How far the way out's right edge is from the page's, and the page's width.
+        let mut settled = |wide: f32| {
+            let mut out = (0.0, 0.0);
+            for _ in 0..6 {
+                time += 0.05;
+                let raw = egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    let shown = page(ui.ctx(), "wide", Panel::new(&title).width(300.0).exit(Exit::Close), |ui| ui.allocate_space(vec2(wide, 60.0)));
+                    out.1 = shown.rect.width();
+                    // (The page itself takes clicks too, to be brought to the front.)
+                    let layer = egui::LayerId::new(Order::Middle, Id::new("wide"));
+                    out.0 = ui.ctx().viewport(|v| v.prev_pass.widgets.get_layer(layer).filter(|w| w.sense.senses_click() && w.rect.width() < 100.0).map(|w| shown.rect.right() - w.rect.right()).fold(f32::MAX, f32::min));
+                })
+                .drop_without_applying_deltas();
+            }
+            out
+        };
+        let (inset, asked) = settled(300.0);
+        assert!(inset > 0.0 && inset < 60.0, "the way out by the frame's right side ({inset})");
+        let (wider, width) = settled(460.0);
+        assert_eq!((wider, width), (inset, asked + 160.0), "as far in on a page 160 points wider than asked");
+        assert_eq!(settled(300.0), (inset, asked), "and back with it");
+    }
+
+    /// Enter is a page's main button's only while nothing has the focus: what has it is pressed by
+    /// the key, BACK among them.
+    #[test]
+    fn enter_is_the_main_buttons_while_nothing_has_the_focus() {
+        let ctx = Context::default();
+        let frame = |focus: bool| {
+            let mut main = false;
+            for _ in 0..2 {
+                let key = egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+                ctx.run_ui(egui::RawInput { events: vec![key], ..Default::default() }, |ui| {
+                    let back = ui.button(String::from("a way back"));
+                    if focus { back.request_focus() } else { back.surrender_focus() }
+                    main = enter_for_main(ui.ctx());
+                })
+                .drop_without_applying_deltas();
+            }
+            main
+        };
+        assert!(frame(false), "nothing has the focus: the page's button");
+        assert!(!frame(true), "a button has it: that one");
     }
 
     #[test]

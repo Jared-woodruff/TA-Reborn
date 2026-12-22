@@ -67,13 +67,8 @@ impl Briefing {
         let brief = crate::campaign::briefing(&assets.vfs, &mission.brief);
         let path = format!("camps/briefs/{}.wav", mission.narration.to_ascii_lowercase());
         let narration = (!mission.narration.is_empty()).then(|| assets.vfs.read_opt(&path)).flatten().and_then(|bytes| wav_envelope(&bytes)).map(|(seconds, envelope)| Narration { path, seconds, envelope });
-        // The theatre: the player's units on the map (player 1 of the mission's file), and
-        // its start.
-        let schema = mission.schema(difficulty);
-        let mut forces: Vec<(f32, f32)> = schema.map(|s| s.units.iter().filter(|u| u.player <= 1).map(|u| (u.x, u.z)).collect()).unwrap_or_default();
-        if let Some(start) = schema.and_then(|s| s.start) {
-            forces.push(start);
-        }
+        // The theatre: where the player's forces stand.
+        let forces = forces(mission, difficulty);
         Briefing {
             setup,
             side: side.to_uppercase(),
@@ -198,11 +193,13 @@ impl Briefing {
                     ui.vertical(|ui| {
                         ui.set_width(side);
                         panel::section(ui, "THEATRE OF OPERATIONS");
-                        // (Its bezel 5 points round it.)
-                        let tall = ((side - 10.0) / picture.aspect()).min(height - 56.0) + 10.0;
+                        // (Its bezel 5 points round it; a wide map's table no lower than it needs to
+                        // be turned on.)
+                        let tall = ((side - 10.0) / picture.aspect()).max(side * 0.72).min(height - 56.0) + 10.0;
                         let (cell, _) = ui.allocate_exact_size(vec2(side, tall), Sense::hover());
+                        let Some(placed) = crate::sand_table::show(ui, assets, "theatre", &self.setup.map, cell) else { return };
+                        placed.hint(ui, "theatre_picture", "");
                         let painter = ui.painter();
-                        let placed = crate::map_preview::show(painter, picture, cell);
                         let rect = placed.rect;
                         // Your forces: each unit a dot of our colour, a ring pulsing round each
                         // group of them.
@@ -245,8 +242,9 @@ impl Briefing {
         if response.exit {
             action = BriefingAction::Back;
         }
-        // Enter begins; Space shows the words at once.
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        // Enter begins (nothing having the focus: else it presses that); Space shows the words at
+        // once.
+        if panel::enter_for_main(&ctx) {
             action = BriefingAction::Begin;
         }
         if ui.input(|i| i.key_pressed(egui::Key::Space)) {
@@ -254,6 +252,22 @@ impl Briefing {
         }
         action
     }
+}
+
+/// Where the player's forces stand on a mission's map as it begins (world pixels): their units
+/// (player 1 of the mission's file), and its start.
+pub(crate) fn forces(mission: &Mission, difficulty: &str) -> Vec<(f32, f32)> {
+    let schema = mission.schema(difficulty);
+    let mut forces: Vec<(f32, f32)> = schema.map(|s| s.units.iter().filter(|u| u.player <= 1).map(|u| (u.x, u.z)).collect()).unwrap_or_default();
+    forces.extend(schema.and_then(|s| s.start));
+    forces
+}
+
+/// The middle of the largest group of `forces` (those within a screen's half of one another).
+pub(crate) fn most_of(forces: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let points: Vec<egui::Pos2> = forces.iter().map(|&(x, z)| pos2(x, z)).collect();
+    let near = |c: egui::Pos2, reach: f32| points.iter().filter(|p| p.distance(c) <= reach + 1.0).count();
+    groups(&points, 400.0).into_iter().max_by_key(|&(c, reach)| near(c, reach)).map(|(c, _)| (c.x, c.y))
 }
 
 /// `points` gathered into groups: those within `link` of one another, and of those, together.

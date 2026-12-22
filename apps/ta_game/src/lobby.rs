@@ -14,6 +14,7 @@ mod connect;
 mod data;
 mod page;
 mod portraits;
+mod radar;
 mod reconnect;
 pub(crate) mod signal;
 
@@ -722,14 +723,18 @@ impl NetLobby {
 /// Seconds the battle counts down from once the host starts it.
 const COUNTDOWN: u8 = 5;
 
-/// Where players on this computer's network reach a lobby on `port`: the address the computer
-/// goes out on. (Connecting a UDP socket sends nothing: the system only picks the way out,
-/// here towards a documentation address no one owns.)
-fn local_address(port: u16) -> Option<String> {
+/// This computer's address on its network: the one it goes out on. (Connecting a UDP socket sends
+/// nothing: the system only picks the way out, here towards a documentation address no one owns.)
+fn local_ip() -> Option<std::net::IpAddr> {
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
     let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_unspecified() && !ip.is_loopback()).then(|| format!("{ip}:{port}"))
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+/// Where players on this computer's network reach a lobby on `port`.
+fn local_address(port: u16) -> Option<String> {
+    local_ip().map(|ip| format!("{ip}:{port}"))
 }
 
 /// Player slots the lobby offers: the chosen map's start positions.

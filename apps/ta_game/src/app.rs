@@ -21,6 +21,7 @@ mod credits_play;
 mod clip_play;
 mod spy;
 mod memory_guard;
+mod pause;
 
 use crate::Args;
 use crate::audio::GameAudio;
@@ -6857,12 +6858,12 @@ impl State {
                             *options_open = false;
                             options_closed = true;
                         }
-                    } else if !game.history_open && let Some(t) = in_game_overlays(ui.ctx(), game, assets, in_game_menu, options_open, controls_open, open_photo, back_to, view.shrink(16.0)) {
+                    } else if !game.history_open && let Some(t) = in_game_overlays(ui.ctx(), game, assets, in_game_menu, options_open, controls_open, open_photo, back_to, ui.ctx().content_rect()) {
                         transition = Some(t);
                     }
-                    // "Change keys" in the reference opens the options at the controls. (It keeps
-                    // clear of the interface's bars.)
-                    if *controls_open && crate::controls::window(ui.ctx(), controls_open, &settings.keys, &settings.gameplay, view.shrink(16.0)) {
+                    // "Change keys" in the reference opens the options at the controls. (It has the
+                    // whole screen, as the menu does: the screen behind it is dimmed anyway.)
+                    if *controls_open && crate::controls::window(ui.ctx(), controls_open, &settings.keys, &settings.gameplay, ui.ctx().content_rect()) {
                         settings_view.open(ta_ui::settings::Category::Controls);
                         *options_open = true;
                     }
@@ -6875,9 +6876,14 @@ impl State {
                 Screen::Editor | Screen::Space => {}
             }
             // The commander's identity card, on the title screen (`shows_identity_card`).
+            // The jukebox stands under it; where the window is too low for both, the card gives way.
             let film_watch = menu.film.as_ref().map_or(0.0, |f| f.watch);
-            if screen == Screen::Menu && shows_identity_card(menu.page, *options_open, film_watch) && let Some(profile) = profile {
-                egui::Area::new(egui::Id::new("game_profile_identity"))
+            let mut jukebox_top = crate::jukebox::TOP;
+            let gives_way = jukebox.open && ui.ctx().content_rect().height() < crate::jukebox::WITH_CARD;
+            if screen == Screen::Menu && gives_way {
+                jukebox_top = 14.0;
+            } else if screen == Screen::Menu && shows_identity_card(menu.page, *options_open, film_watch) && let Some(profile) = profile {
+                let card = egui::Area::new(egui::Id::new("game_profile_identity"))
                     .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 14.0))
                     .show(ui.ctx(), |ui| {
                         ui.multiply_opacity(1.0 - film_watch);
@@ -6915,6 +6921,7 @@ impl State {
                         ta_ui::widgets::focus_ring(ui, &response, response.rect);
                         if response.clicked() { open_career = true; }
                     });
+                jukebox_top = card.response.rect.max.y - ui.ctx().content_rect().min.y + 8.0;
             }
             // Achievements earned: their notices at the top right (on the title screen, under
             // the commander's card).
@@ -6936,7 +6943,7 @@ impl State {
                 } else {
                     (14.0, None)
                 };
-                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, bottom, left, lockup);
+                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, (jukebox_top, bottom), left, lockup);
             }
             if dev.visible && !minimal_view {
                 draw_dev_panel(ui.ctx(), dev, lighting, post, camera, game);
@@ -7164,6 +7171,8 @@ impl State {
                 self.egui.renderer.update_texture(&self.renderer.gpu.device, &self.renderer.gpu.queue, id, &delta);
             }
         }
+        // The maps on the menus' sand tables, as this frame's interface has them.
+        crate::sand_table::draw(&self.egui.ctx, &self.renderer.gpu.device, &self.renderer.gpu.queue, &mut self.egui.renderer);
 
         // The portraits of units the interface asked for, drawn now, before the frame's models are
         // prepared (they draw with the same buffers): shown from the next frame on.
@@ -7704,7 +7713,7 @@ fn in_game_overlays(
     use crate::theme::*;
     use egui::RichText;
     use ta_ui::panel::{self, Exit, Panel};
-    use ta_ui::widgets::{self as w, ActionButton};
+    use ta_ui::widgets::ActionButton;
     let mut out = None;
     // A dialog's width in the room (its frame takes 48 more, and it keeps 10 from the edges).
     let fit_room = |preferred: f32| preferred.min(room.width() - 68.0).max(320.0);
@@ -7804,198 +7813,20 @@ fn in_game_overlays(
         if let Some(who) = game.setup.bonus_words() {
             subtitle = format!("{subtitle} · {}", ta_ui::i18n::tf("COMPUTER BONUS · {who}", &[("who", &ta_ui::i18n::upper(&who))]));
         }
-        let page = Panel::new("BATTLE STATISTICS").subtitle(&subtitle).width(fit_room(940.0)).exit(Exit::Close);
+        let fit = crate::page_fit::PageFit::of(ctx, "stats", fit_room(1040.0), (150.0, 400.0));
+        let page = Panel::new("BATTLE STATISTICS").subtitle(&subtitle).width(fit.width).exit(Exit::Close);
         let response = panel::modal_within(ctx, "stats", page, false, room, |ui| {
             let mut series = game.stats_series;
-            crate::stats::panel(ui, game, &mut series);
+            crate::stats::panel(ui, game, &mut series, fit.body);
             game.stats_series = series;
         });
+        fit.drawn(ctx, response.rect.height(), fit.body);
         if response.exit {
             game.stats_open = false;
         }
     } else if *in_game_menu {
-        let subtitle = format!("{} · {clock}", map_title(game, assets).to_uppercase());
-        let briefing = game.mission.is_some() || game.scenario.is_some();
-        // Its buttons in two columns, as wide as their longest label (translated) needs.
-        let companion = if game.companion_open { "CLOSE THE COMPANION SCREEN" } else { "COMPANION SCREEN" };
-        let resign = if game.resign_armed { ta_ui::i18n::n("REALLY RESIGN?") } else { ta_ui::i18n::n("RESIGN") };
-        // (The way back names where it goes: the page the battle came from.)
-        let leave = if game.from_editor { ta_ui::i18n::n("BACK TO THE EDITOR") } else { back_label(back_to) };
-        let labels = ["SAVE GAME", "STATISTICS", "BATTLE EVENT HISTORY", "PHOTO MODE", companion, "OPTIONS", "CONTROLS", "CHEATS", resign, "RESTART", leave, "QUIT TO DESKTOP"];
-        let column = labels.iter().map(|label| button_width(ctx, label)).fold(196.0, f32::max).ceil();
-        let buttons = column * 2.0 + 10.0;
-        // (A multiplayer battle goes on while the menu is open.)
-        let (title, subtitle) = if game.net.is_some() && !game.paused {
-            (ta_ui::i18n::n("BATTLE MENU"), format!("{} · {}", ta_ui::i18n::t("THE BATTLE GOES ON"), subtitle))
-        } else {
-            (ta_ui::i18n::n("PAUSED"), subtitle)
-        };
-        let page = Panel::new(title).subtitle(&subtitle).width(if briefing { 460.0 } else { 268.0 } + 22.0 + buttons).exit(Exit::Close);
-        let response = panel::modal_within(ctx, "pause", page, false, room, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                // The battle so far, at a glance (a mission's or a scenario's briefing in its
-                // place).
-                if !briefing {
-                    ui.vertical(|ui| {
-                        ui.set_width(268.0);
-                        battle_card(ui, game);
-                    });
-                }
-                if let Some(m) = &game.mission {
-                    // Mission objectives and briefing, as a reminder.
-                    ui.vertical(|ui| {
-                        ui.set_width(460.0);
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        if !m.name.is_empty() {
-                            w::fitted_title(ui, &crate::campaign::mission_title(&m.name), 24.0, TEXT_BRIGHT);
-                            ui.add_space(6.0);
-                        }
-                        panel::section(ui, "OBJECTIVES");
-                        crate::campaign::objectives(ui, &m.victory, &m.defeat, assets);
-                        // (In the language picked since, where a mod translates it.)
-                        if game.briefing_in != ta_ui::i18n::data_generation() && !m.brief.is_empty() {
-                            game.briefing = crate::campaign::briefing(&assets.vfs, &m.brief);
-                            game.briefing_in = ta_ui::i18n::data_generation();
-                        }
-                        if !game.briefing.is_empty() {
-                            ui.add_space(10.0);
-                            let narration = format!("camps/briefs/{}.wav", m.narration.to_ascii_lowercase());
-                            ui.horizontal(|ui| {
-                                ui.label(w::caption("BRIEFING"));
-                                // The narrator again.
-                                if !m.narration.is_empty() && assets.vfs.exists(&narration) && ui.add(ActionButton::secondary("HEAR IT AGAIN")).clicked() {
-                                    game.music_requests.push(crate::chat::MusicRequest::Narration(narration.clone()));
-                                }
-                            });
-                            let area = egui::ScrollArea::vertical().max_height(ta_ui::scroll::whole_lines(240.0, crate::campaign::BRIEF_LINE, 6.0));
-                            ta_ui::scroll::well(ui, area, |ui| {
-                                egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    crate::campaign::briefing_text(ui, &game.briefing);
-                                });
-                            });
-                        }
-                    });
-                }
-                if let Some(run) = &game.scenario {
-                    // The scenario's briefing, as a reminder (its goals are on screen).
-                    ui.vertical(|ui| {
-                        ui.set_width(460.0);
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        w::fitted_title(ui, crate::scenario::words(&run.id, &run.title), 24.0, TEXT_BRIGHT);
-                        ui.add_space(6.0);
-                        panel::section(ui, "BRIEFING");
-                        ta_ui::scroll::well(ui, egui::ScrollArea::vertical().max_height(300.0), |ui| {
-                            egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.add(egui::Label::new(RichText::new(crate::scenario::words(&run.id, run.briefing.trim())).color(TEXT)).wrap());
-                            });
-                        });
-                    });
-                }
-                ui.vertical(|ui| {
-                    ui.set_width(buttons);
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    if ui.add(ActionButton::primary(if game.net.is_some() && !game.paused { "BACK TO THE BATTLE" } else { "RESUME" }).size(buttons, 42.0)).clicked() {
-                        *in_game_menu = false;
-                    }
-                    if !game.record.available() {
-                        ui.label(RichText::new(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED)).color(AMBER));
-                    }
-                    ui.add_space(4.0);
-                    let b = |ui: &mut egui::Ui, button: ActionButton| ui.add(button.size(column, 34.0)).clicked();
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        // The battle: keeping it, its figures, its story, its pictures.
-                        ui.vertical(|ui| {
-                            ui.set_width(column);
-                            ui.spacing_mut().item_spacing.y = 5.0;
-                            ui.label(w::caption("THE BATTLE"));
-                            let can_save = game.net.is_none() && game.playback.is_none() && !game.spectator && !game.tutorial;
-                            if can_save && ui.add_enabled(game.record.available(), ActionButton::secondary("SAVE GAME").size(column, 34.0)).on_disabled_hover_text(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED)).clicked() {
-                                save_battle(game, assets);
-                            }
-                            // (When it was last saved, in the battle's time: the menu stays open.)
-                            if can_save && let Some(at) = game.saved_at {
-                                let secs = at / 30;
-                                ui.label(RichText::new(ta_ui::i18n::tf("Saved at {time}", &[("time", &format!("{:02}:{:02}", secs / 60, secs % 60))])).font(body(12.0)).color(STEEL));
-                            }
-                            if b(ui, ActionButton::secondary("STATISTICS")) {
-                                game.stats_open = !game.stats_open;
-                            }
-                            if ui.add(ActionButton::secondary("BATTLE EVENT HISTORY").size(column, 34.0))
-                                .on_hover_text(game.keys.tip(ta_ui::i18n::n("What happened in this battle, and where ({key})"), "event_history")).clicked() {
-                                game.history_open = true;
-                            }
-                            if b(ui, ActionButton::secondary("PHOTO MODE")) {
-                                *open_photo = true;
-                                *in_game_menu = false;
-                            }
-                            if ui.add(ActionButton::secondary(if game.companion_open { "CLOSE THE COMPANION SCREEN" } else { "COMPANION SCREEN" }).size(column, 34.0))
-                                .on_hover_text(game.keys.tip(ta_ui::i18n::n("The map and intel on a second display, or over the battle with one ({key})"), "companion")).clicked() {
-                                game.companion_toggle = true;
-                            }
-                        });
-                        // The settings, and the ways out.
-                        ui.vertical(|ui| {
-                            ui.set_width(column);
-                            ui.spacing_mut().item_spacing.y = 5.0;
-                            ui.label(w::caption("SETTINGS"));
-                            if b(ui, ActionButton::secondary("OPTIONS")) {
-                                *options_open = true;
-                            }
-                            if b(ui, ActionButton::secondary("CONTROLS")) {
-                                *controls_open = !*controls_open;
-                            }
-                            if game.cheats_available() && b(ui, ActionButton::secondary("CHEATS")) {
-                                game.cheat_panel = true;
-                                *in_game_menu = false;
-                            }
-                            ui.add_space(4.0);
-                            ui.label(w::caption("LEAVE"));
-                            // Resign (skirmish and multiplayer): a second click confirms.
-                            // (In a team game the army goes to the allies: said on hover.)
-                            let to_allies = !game.allies().is_empty();
-                            if game.mission.is_none() && !game.tutorial && !game.spectator && game.playback.is_none() && {
-                                let r = ui.add(ActionButton::danger(resign).size(column, 34.0));
-                                (if to_allies { r.on_hover_text(ta_ui::i18n::t("Your army goes to your allies; your Commander blows up")) } else { r }).clicked()
-                            } {
-                                if game.resign_armed {
-                                    game.issue(ta_sim::Command::Resign { player: game.local_player });
-                                    *in_game_menu = false;
-                                }
-                                game.resign_armed = !game.resign_armed;
-                            }
-                            // Starting over (single player): asked first.
-                            if game.can_save() && !game.from_editor && game.outcome.is_none()
-                                && ui.add(ActionButton::secondary("RESTART").size(column, 34.0)).on_hover_text(ta_ui::i18n::t("The same battle again, from its start")).clicked()
-                            {
-                                game.leave_asked = Some(crate::game::Leave::Restart);
-                            }
-                            // The ways out: asked first while there is something to lose.
-                            if b(ui, ActionButton::secondary(leave)) {
-                                if game.leaving_asks() { game.leave_asked = Some(crate::game::Leave::Menu); } else { out = Some(Transition::ToMenu); }
-                            }
-                            if b(ui, ActionButton::secondary("QUIT TO DESKTOP")) {
-                                if game.leaving_asks() { game.leave_asked = Some(crate::game::Leave::Quit); } else { out = Some(Transition::Quit); }
-                            }
-                        });
-                    });
-                });
-            });
-            ui.add_space(10.0);
-            panel::rule(ui);
-            ui.add_space(2.0);
-            let back = if game.net.is_some() && !game.paused { ta_ui::i18n::n("BACK TO THE BATTLE") } else { ta_ui::i18n::n("RESUME") };
-            let keyed = [("photo_mode", ta_ui::i18n::n("PHOTO MODE")), ("screenshot", ta_ui::i18n::n("SCREENSHOT"))].into_iter().filter(|(action, _)| game.keys.has(action));
-            let hints: Vec<(String, &str)> = std::iter::once(("Esc".to_string(), back)).chain(keyed.map(|(action, what)| (game.keys.text(action), what))).collect();
-            panel::key_hints(ui, &hints.iter().map(|(key, what)| (key.as_str(), *what)).collect::<Vec<_>>());
-        });
-        if response.exit {
-            *in_game_menu = false;
-            game.leave_asked = None;
-        }
+        let opens = pause::Opens { menu: in_game_menu, options: options_open, controls: controls_open, photo: open_photo };
+        out = pause::menu(ctx, game, assets, opens, back_to, room).or(out);
         // Leaving (or starting over) asked: the question over the menu.
         if let Some(leave) = game.leave_asked
             && let Some(answer) = leave_question(ctx, game, assets, leave)
@@ -8131,104 +7962,6 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
         answer = Some(None);
     }
     answer
-}
-
-/// How wide a pause menu's button must be for its label (`label`, translated): as an
-/// `ActionButton` of its height sizes itself.
-fn button_width(ctx: &egui::Context, label: &str) -> f32 {
-    let text = ta_ui::i18n::t(label);
-    let width = ctx.fonts_mut(|f| f.layout_no_wrap(text.to_string(), crate::theme::strong(13.5), egui::Color32::WHITE).size().x);
-    width + ta_ui::i18n::tracking(0.8) * text.chars().count().saturating_sub(1) as f32 + 30.0
-}
-
-/// The pause menu's card of the battle so far, for the player: the army and the economy now,
-/// what has been built, lost and destroyed, and the Commander's health.
-fn battle_card(ui: &mut egui::Ui, game: &Game) {
-    use crate::theme::*;
-    use egui::RichText;
-    use ta_ui::i18n::n;
-    use ta_ui::widgets as w;
-    let me = game.local_player as usize;
-    let Some(player) = game.sim.players.get(me) else { return };
-    let now = crate::stats::finals(game).get(me).copied().flatten();
-    w::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 4.0;
-        w::card_title(ui, "YOUR FORCES");
-        // A figure, large, over what it is.
-        let figure = |ui: &mut egui::Ui, value: String, what: &str, colour: egui::Color32| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(value).font(display(26.0)).color(colour));
-                ui.label(w::caption(what));
-            });
-        };
-        ui.columns(2, |cols| {
-            figure(&mut cols[0], now.map_or(player.unit_count, |s| s.units).to_string(), n("UNITS"), TEXT_BRIGHT);
-            figure(&mut cols[1], now.map_or_else(|| "0".to_string(), |s| crate::stats::big(s.army_value)), n("ARMY VALUE"), TEXT_BRIGHT);
-        });
-        ui.add_space(4.0);
-        ta_ui::panel::rule(ui);
-        // A caption with its figure at the right.
-        let row = |ui: &mut egui::Ui, what: &str, value: String, colour: egui::Color32| {
-            ui.horizontal(|ui| {
-                ui.label(w::caption(what));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(value).font(strong(15.0)).color(colour));
-                });
-            });
-        };
-        // The economy: what each brings in a second.
-        row(ui, n("METAL"), format!("+{:.1}", now.map_or(0.0, |s| s.metal_income.to_f32())), STEEL);
-        row(ui, n("ENERGY"), format!("+{:.1}", now.map_or(0.0, |s| s.energy_income.to_f32())), AMBER);
-        ui.add_space(4.0);
-        ta_ui::panel::rule(ui);
-        let s = &player.stats;
-        row(ui, n("BUILT"), s.built.to_string(), TEXT);
-        row(ui, n("LOST"), s.lost.to_string(), if s.lost > 0 { RED } else { TEXT });
-        row(ui, n("KILLS"), s.kills.to_string(), if s.kills > 0 { GREEN } else { TEXT });
-        // The Commander, while there is one.
-        if let Some(unit) = game.local_commander().and_then(|id| game.sim.unit(id)).filter(|_| !game.spectator) {
-            ui.add_space(4.0);
-            ta_ui::panel::rule(ui);
-            let health = unit.health_percent(game.sim.unit_type(unit));
-            ui.horizontal(|ui| {
-                ui.label(w::caption("COMMANDER"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let colour = if health > 60 { GREEN } else if health > 30 { AMBER } else { RED };
-                    ui.label(RichText::new(format!("{health}%")).font(strong(15.0)).color(colour));
-                });
-            });
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
-            ui.painter().add(ta_ui::metal::well(rect, INSET));
-            let fill = egui::Rect::from_min_max(rect.min + egui::vec2(1.0, 1.0), egui::pos2(rect.min.x + 1.0 + (rect.width() - 2.0) * health as f32 / 100.0, rect.max.y - 1.0));
-            if fill.width() > 0.5 {
-                let (top, bottom) = if health > 60 { (GREEN, GREEN.gamma_multiply(0.45)) } else if health > 30 { (AMBER_BRIGHT, AMBER_DIM) } else { (RED, RED.gamma_multiply(0.45)) };
-                ui.painter().add(ta_ui::metal::vgrad(fill, top, bottom));
-            }
-        }
-        // The skirmish's mutators, and the ceasefire's time left.
-        let tags = crate::menu::mutator_tags(&game.sim.mutators);
-        if !tags.is_empty() {
-            ui.add_space(4.0);
-            ta_ui::panel::rule(ui);
-            ui.horizontal(|ui| {
-                ui.label(w::caption("MUTATORS"));
-                if let Some(left) = game.sim.ceasefire_left() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let s = left / 30;
-                        let clock = format!("{:02}:{:02}", s / 60, s % 60);
-                        ui.label(RichText::new(ta_ui::i18n::tf("ceasefire {clock}", &[("clock", &clock)])).font(strong(13.0)).color(AMBER));
-                    });
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for tag in &tags {
-                    w::tag(ui, tag, AMBER);
-                }
-            });
-        }
-    });
 }
 
 /// A new battle's single-player touches: our name on the chat line, and the enemy's computer

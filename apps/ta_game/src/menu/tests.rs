@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Arc;
 
-pub(super) fn assets() -> Assets {
+pub(crate) fn assets() -> Assets {
     let vfs = Arc::new(ta_vfs::Vfs::new());
     let data = Arc::new(ta_data::GameData::load(&vfs));
     let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
@@ -313,7 +313,7 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
     for _ in 0..45 {
         tree = frame(&mut menu, Vec::new()).or(tree);
     }
-    let row = tree.unwrap().nodes.iter().find(|(_, node)| node.label() == Some("unplayable")).map(|(id, _)| *id).expect("the greyed scenario's row");
+    let row = tree.unwrap().nodes.iter().find(|(_, node)| node.label().is_some_and(|label| label.starts_with("unplayable · "))).map(|(id, _)| *id).expect("the greyed scenario's row");
     let click = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: row, data: None };
     frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click)]);
     frame(&mut menu, Vec::new());
@@ -360,6 +360,50 @@ fn a_smaller_match_up_takes_seats_away_as_the_page_shows_them() {
     }
     assert_eq!(menu.slots.iter().map(|s| s.kind).collect::<Vec<_>>(), [SlotKind::Human, SlotKind::AiNormal], "the player and the first computer kept");
     assert_ne!(menu.slots[0].team, menu.slots[1].team, "one against one");
+}
+
+/// With "You" on the third seat of a four player map, a map for two was chosen: the player's seat
+/// went out of view with the rest, and START BATTLE started two computers' battle for them to
+/// watch. They change places with the last seat in view, or one that leaves two teams to fight.
+#[test]
+fn a_smaller_map_keeps_the_player_in_the_battle() {
+    let mut assets = assets();
+    for (i, map) in assets.maps.iter_mut().chain(assets.selectable_maps.iter_mut()).enumerate() {
+        map.start_positions = if i % 2 == 0 { 4 } else { 2 };
+    }
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    let page = |menu: &mut Menu| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            menu.skirmish(ui, &assets);
+        }).drop_without_applying_deltas();
+    };
+    let me = |menu: &Menu| menu.slots.iter().position(|s| s.kind == SlotKind::Human);
+    let teams = |team: [u8; 4], menu: &mut Menu| {
+        menu.slots = team.iter().enumerate().map(|(i, &team)| Slot { team, side: i % 2, ..seat(if i == 2 { SlotKind::Human } else { SlotKind::AiHard }, i as u8) }).collect();
+    };
+    let mut menu = Menu::new(&assets);
+    (menu.page, menu.selected_map) = (Page::Skirmish, 0);
+    teams([0, 1, 2, 3], &mut menu);
+    page(&mut menu);
+    assert_eq!(me(&menu), Some(2), "room for all four: where they sat");
+    menu.selected_map = 1;
+    page(&mut menu);
+    assert_eq!(me(&menu), Some(1), "the last seat in view");
+    assert_eq!((menu.slots.len(), menu.slots[1].color, menu.slots[1].team), (4, 2, 2), "their colour and team with them, nobody lost");
+    let setup = menu.build_setup(&assets, "Second map", 2);
+    assert_eq!((setup.players.len(), setup.local_player), (2, Some(1)), "in the battle it starts");
+    // An ally on the first seat: the enemy's place would leave one team, the ally's does not.
+    menu.selected_map = 0;
+    teams([5, 6, 5, 6], &mut menu);
+    menu.selected_map = 1;
+    page(&mut menu);
+    assert_eq!((me(&menu), menu.slots[1].team), (Some(0), 6));
+    // With nobody's seat the player's, it is a battle to watch, whatever its size.
+    menu.slots.iter_mut().for_each(|s| s.kind = SlotKind::AiHard);
+    page(&mut menu);
+    assert_eq!(menu.build_setup(&assets, "Second map", 2).local_player, None);
 }
 
 /// A computer's seat says who plays it ("Reborn AI", TA Reborn's own) and, on a line under it, its difficulty, the

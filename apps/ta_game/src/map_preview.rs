@@ -2,7 +2,8 @@
 //! briefing): drawn from each map's own art at the size they are shown
 //! (`ta_render::map_preview`, on a worker: TA's own minimap stands in for the moment it
 //! takes), kept while the game runs, framed in a steel bezel that hugs the picture, with the
-//! pickers' markers kept on it.
+//! pickers' markers kept on it. Where a page shows a map large it stands on the sand table
+//! (`sand_table.rs`), its flat picture shown until it does and wherever it cannot.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use egui::emath::GuiRounding;
 use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
 use ta_formats::tnt::TntMap;
+use ta_render::sand_table::Sight;
+use ta_ui::i18n::t;
 
 use crate::setup::Assets;
 
@@ -30,6 +33,13 @@ impl Picture {
     /// The picture's shape, width over height.
     pub fn aspect(&self) -> f32 {
         self.area.0 / self.area.1.max(1.0)
+    }
+
+    /// The part of it (its texture's, 0 to 1) that fills a frame `aspect` wide for its height: its
+    /// middle, as much of it as there is.
+    pub fn filling(&self, aspect: f32) -> egui::Rect {
+        let part = (aspect / self.aspect().max(1e-3)).clamp(1e-3, 1e3);
+        egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(part.min(1.0), (1.0 / part).min(1.0)))
     }
 }
 
@@ -124,10 +134,12 @@ fn drawn(ctx: &egui::Context, entry: &mut Entry, name: &str, pixels: u32) -> Opt
     entry.picture.clone()
 }
 
-/// Forgets map `name`'s pictures (the map editor saved a new version of it).
+/// Forgets map `name`'s pictures (the map editor saved a new version of it), and its ground on the
+/// sand table.
 pub fn forget(ctx: &egui::Context, name: &str) {
     let cache = cache(ctx);
     cache.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _), _| !k.eq_ignore_ascii_case(name));
+    crate::sand_table::forget(ctx, name);
 }
 
 /// Draws `picture` as large as fits in `frame`, centred, in a riveted steel bezel that hugs
@@ -139,33 +151,167 @@ pub fn show(painter: &egui::Painter, picture: &Picture, frame: Rect) -> Placed {
     let rect = Rect::from_center_size(room.center(), size).round_to_pixels(painter.pixels_per_point());
     painter.image(picture.texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     painter.add(ta_ui::metal::bezel(rect, 4.0, true));
-    Placed { rect, area: picture.area }
+    Placed { rect, area: picture.area, table: None }
 }
 
-/// A picture as drawn: points of the ground on it.
+/// A picture as drawn, flat or on the sand table: points of the ground on it.
 pub struct Placed {
     pub rect: Rect,
     area: (f32, f32),
+    /// On the table: where it is seen from, how far its ground has risen (0..1), and what the
+    /// pointer does on its bare ground.
+    table: Option<(Sight, f32, egui::Response)>,
 }
 
 impl Placed {
-    /// Where the ground at world (`x`, `z`) is on the picture.
-    pub fn at(&self, x: f32, z: f32) -> Pos2 {
-        self.rect.min + vec2(x / self.area.0 * self.rect.width(), z / self.area.1 * self.rect.height())
+    /// A map on the sand table, drawn in `rect` as `sight` sees it, `ground` its bare ground.
+    pub fn on_table(rect: Rect, area: (f32, f32), sight: Sight, risen: f32, ground: egui::Response) -> Placed {
+        Placed { rect, area, table: Some((sight, risen, ground)) }
     }
 
-    /// [`Placed::at`], kept a marker of `radius` inside the picture.
+    /// A flat picture, the whole map in `rect`.
+    pub fn flat(rect: Rect, area: (f32, f32)) -> Placed {
+        Placed { rect, area, table: None }
+    }
+
+    /// Says `words` where the pointer rests on the map and on nothing the page put on it (the page
+    /// does that for what it did put there), and on the table how it is turned.
+    pub fn hint(&self, ui: &egui::Ui, id: &str, words: &str) {
+        let (response, words) = match &self.table {
+            Some((_, _, ground)) if ground.dragged() => return,
+            Some((_, _, ground)) => (ground.clone(), [words, t("Drag bare ground to turn the map; double-click to set it straight.")].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n")),
+            None if words.is_empty() => return,
+            None => (ui.interact(self.rect, egui::Id::new(id), egui::Sense::hover()), words.to_string()),
+        };
+        response.on_hover_text(words);
+    }
+
+    /// Where the ground at world (`x`, `z`) is on the picture.
+    pub fn at(&self, x: f32, z: f32) -> Pos2 {
+        match &self.table {
+            Some((sight, ..)) => {
+                let (x, y) = sight.at(x, z);
+                self.rect.min + vec2(x, y)
+            }
+            None => self.rect.min + vec2(x / self.area.0 * self.rect.width(), z / self.area.1 * self.rect.height()),
+        }
+    }
+
+    /// Where a marker of `radius` for the ground at world (`x`, `z`) goes, kept inside the
+    /// picture: at its place on a flat one, on a pin stuck there on the sand table ([`Placed::pin`]).
     pub fn marker_at(&self, x: f32, z: f32, radius: f32) -> Pos2 {
         let inner = self.rect.shrink(radius + 2.0);
         // (A picture smaller than the marker: its middle, that way.)
         let keep = |v: f32, lo: f32, hi: f32| if lo <= hi { v.clamp(lo, hi) } else { (lo + hi) * 0.5 };
-        let p = self.at(x, z);
+        let p = self.at(x, z) + self.lift(x, z, radius);
         egui::pos2(keep(p.x, inner.min.x, inner.max.x), keep(p.y, inner.min.y, inner.max.y))
     }
 
-    /// How many points across a world pixel is.
-    pub fn scale(&self) -> f32 {
-        self.rect.width() / self.area.0.max(1.0)
+    /// How far a marker's pin holds it off its place: more the lower the table is seen from, not
+    /// at all from straight above, nor on a flat picture.
+    fn lift(&self, x: f32, z: f32, radius: f32) -> egui::Vec2 {
+        let Some((sight, risen, _)) = &self.table else { return egui::Vec2::ZERO };
+        let (foot, up) = (sight.at(x, z), sight.raised(x, z, 0.1));
+        let up = vec2(up.0 - foot.0, up.1 - foot.1);
+        up.normalized() * (radius + 13.0) * (sight.level() * 1.55).min(1.25) * *risen
+    }
+
+    /// The pin under a marker of `radius` for the ground at world (`x`, `z`), in the marker's
+    /// `colour`: drawn before the marker. Nothing on a flat picture.
+    pub fn pin(&self, painter: &egui::Painter, x: f32, z: f32, radius: f32, colour: Color32) {
+        let Some((sight, risen, _)) = self.table.as_ref().filter(|t| t.1 > 0.05) else { return };
+        let (foot, head) = (self.at(x, z), self.marker_at(x, z, radius));
+        // Its shade on the ground, away from the lamp, the hole it stands in, and its shaft.
+        let flat = (1.0 - sight.level() * sight.level()).sqrt();
+        let mark = |r: f32, by: egui::Vec2, fill: Color32| egui::Shape::Ellipse(egui::epaint::EllipseShape { center: foot + by, radius: vec2(r, (r * flat).max(1.0)), fill, stroke: Stroke::NONE, angle: 0.0 });
+        let shade = |alpha: f32| Color32::from_black_alpha((alpha * risen) as u8);
+        painter.line_segment([foot, foot + vec2(9.0, 5.0 * flat)], Stroke::new(3.0, shade(70.0)));
+        painter.add(mark(5.0, egui::Vec2::ZERO, shade(120.0)));
+        painter.line_segment([foot, head], Stroke::new(4.0, shade(190.0)));
+        painter.line_segment([foot, head], Stroke::new(1.8, colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(*risen)));
+        painter.add(mark(2.4, egui::Vec2::ZERO, colour.lerp_to_gamma(Color32::WHITE, 0.55).gamma_multiply(*risen)));
+    }
+
+    /// Numbered starts on the map ([`start_marker`]), each at its place (world pixels) in its colour,
+    /// on its pin where the map is a sand table, those further off first.
+    pub fn starts(&self, painter: &egui::Painter, starts: impl IntoIterator<Item = ((f32, f32), Color32, usize)>) {
+        const RADIUS: f32 = 10.0;
+        let mut starts: Vec<_> = starts.into_iter().map(|((x, z), colour, n)| (self.marker_at(x, z, RADIUS), (x, z), colour, n)).collect();
+        starts.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+        for (at, (x, z), colour, n) in starts {
+            self.pin(painter, x, z, RADIUS, colour);
+            start_marker(painter, at, colour, &n.to_string());
+        }
+    }
+
+    /// Marks the ground round world (`x`, `z`) out to `radius` world pixels (a hill to hold, a point
+    /// to reach): a ring in `colour` lying on the ground's own rise and fall, its inside tinted, and
+    /// at `beat` (0..1) another run out from its middle that far.
+    pub fn mark_ground(&self, painter: &egui::Painter, (x, z): (f32, f32), radius: f32, colour: Color32, beat: Option<f32>) {
+        let radius = radius.max(8.0 / self.scale_at(x, z).max(1e-6));
+        let ring = self.ring(x, z, radius);
+        let mut inside = egui::Mesh::default();
+        inside.colored_vertex(self.at(x, z), colour.gamma_multiply(0.10));
+        ring.iter().for_each(|&p| inside.colored_vertex(p, colour.gamma_multiply(0.34)));
+        let n = ring.len() as u32;
+        (0..n).for_each(|k| inside.add_triangle(0, 1 + k, 1 + (k + 1) % n));
+        painter.add(egui::Shape::mesh(inside));
+        painter.add(egui::Shape::closed_line(ring.clone(), Stroke::new(4.0, Color32::from_black_alpha(150))));
+        painter.add(egui::Shape::closed_line(ring, Stroke::new(1.8, colour)));
+        if let Some(beat) = beat {
+            painter.add(egui::Shape::closed_line(self.ring(x, z, radius * beat.clamp(0.02, 1.0)), Stroke::new(1.4, colour.gamma_multiply((1.0 - beat) * 0.8))));
+        }
+    }
+
+    /// Arrowheads on the ground from world `from` towards `to`: where an attack comes from, and
+    /// which way it goes. Lit one after the other as `time` goes on (all of them without one).
+    pub fn advance(&self, painter: &egui::Painter, from: (f32, f32), to: (f32, f32), colour: Color32, time: Option<f64>) {
+        const HEADS: usize = 4;
+        let way = vec2(to.0 - from.0, to.1 - from.1);
+        let far = way.length();
+        // (So many world pixels from one to the next: 11 points as the map is shown.)
+        let step = 11.0 / self.scale_at(from.0, from.1).max(1e-6);
+        if far < step {
+            return;
+        }
+        let along = |d: f32| self.at(from.0 + way.x / far * d, from.1 + way.y / far * d);
+        for k in 0..HEADS {
+            let d = step * (0.7 + k as f32);
+            if d > far * 0.7 {
+                break;
+            }
+            let (p, on) = (along(d), (along(d + step * 0.5) - along(d)).normalized());
+            let side = vec2(-on.y, on.x);
+            let head = vec![p - on * 2.0 + side * 5.5, p + on * 3.5, p - on * 2.0 - side * 5.5];
+            let lit = time.map_or(1.0, |t| 0.42 + 0.58 * (((t * 0.9 - k as f64 * 0.2) * std::f64::consts::TAU).sin().max(0.0) as f32));
+            painter.add(egui::Shape::line(head.clone(), Stroke::new(5.0, Color32::from_black_alpha(150))));
+            painter.add(egui::Shape::line(head, Stroke::new(2.6, colour.gamma_multiply(lit))));
+        }
+    }
+
+    /// A circle of `radius` world pixels on the ground round world (`x`, `z`), as the picture shows
+    /// it: a closed line's points, no further out than the map goes.
+    fn ring(&self, x: f32, z: f32, radius: f32) -> Vec<Pos2> {
+        const STEPS: usize = 40;
+        (0..STEPS)
+            .map(|k| {
+                let a = k as f32 / STEPS as f32 * std::f32::consts::TAU;
+                self.at((x + a.cos() * radius).clamp(0.0, self.area.0), (z + a.sin() * radius).clamp(0.0, self.area.1))
+            })
+            .collect()
+    }
+
+    /// The ground shown (world pixels from the map's top left).
+    pub fn area(&self) -> (f32, f32) {
+        self.area
+    }
+
+    /// How many points across a world pixel is, at world (`x`, `z`).
+    pub fn scale_at(&self, x: f32, z: f32) -> f32 {
+        match &self.table {
+            Some((sight, ..)) => sight.scale(x, z),
+            None => self.rect.width() / self.area.0.max(1.0),
+        }
     }
 }
 

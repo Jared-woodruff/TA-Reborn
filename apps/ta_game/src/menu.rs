@@ -10,12 +10,16 @@ use ta_ui::widgets::{self as w, ActionButton};
 use crate::setup::{Assets, Controller, GameSetup, REBORN_AI, SlotSetup};
 use crate::theme::*;
 
+mod medals;
 mod record_prompt;
 mod scenarios;
 mod skirmish;
+mod way_back;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::assets as test_assets;
 
 pub use record_prompt::installed_now;
 
@@ -312,13 +316,25 @@ impl MenuItems {
         self.menu_item_beacon(ui, label, detail, enabled, false)
     }
 
-    /// [`Self::menu_item`] whose line is kept however little room there is (the save to
-    /// continue), lit as the place to start when `beacon`.
+    /// [`Self::menu_item`] whose line is kept however little room there is, lit as the place to
+    /// start when `beacon`.
     fn menu_item_beacon(&mut self, ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool, beacon: bool) -> Response {
         let (compact, scale) = (self.compact, self.scale);
         let response = panel::stagger(ui, self.since, self.count, 0.035, self.from * scale, |ui| title_entry(ui, label, detail, enabled, compact, beacon, scale));
         self.count += 1;
         if enabled && self.first.is_none() {
+            self.first = Some(response.clone());
+        }
+        response
+    }
+
+    /// The way back into the war, at the head of the menu ([`way_back::card`]; `None`: its place,
+    /// while it is not known what it leads to).
+    fn way_back(&mut self, ui: &mut Ui, assets: &Assets, back: Option<&way_back::WayBack>) -> Response {
+        let (compact, dense, scale) = (self.compact, self.dense, self.scale);
+        let response = panel::stagger(ui, self.since, self.count, 0.035, self.from * scale, |ui| way_back::card(ui, assets, back, compact, dense, scale));
+        self.count += 1;
+        if back.is_some() && self.first.is_none() {
             self.first = Some(response.clone());
         }
         response
@@ -500,11 +516,16 @@ pub struct Menu {
     pub rules: ta_sim::GameRules,
     /// The newest saved game, for "Continue": its file, when it was written, and its title
     /// (re-read only when a newer file appears).
-    latest_save: Option<(std::path::PathBuf, std::time::SystemTime, String)>,
+    latest_save: Option<(std::path::PathBuf, std::time::SystemTime, crate::replay::SaveCard)>,
+    /// The saves have been looked at once: with no `latest_save`, there is none.
+    saves_known: bool,
+    /// The map of the skirmish last fought, as it was kept (`skirmish.toml`).
+    fought: Option<String>,
     /// When the saves folder was last looked at.
     saves_checked: Option<std::time::Instant>,
     latest_cache: crate::replay::LatestSaveCache,
-    latest_loading: Option<std::sync::mpsc::Receiver<(Option<(std::path::PathBuf, std::time::SystemTime, String)>, crate::replay::LatestSaveCache)>>,
+    #[allow(clippy::type_complexity)]
+    latest_loading: Option<std::sync::mpsc::Receiver<(Option<(std::path::PathBuf, std::time::SystemTime, crate::replay::SaveCard)>, crate::replay::LatestSaveCache)>>,
     /// A record whose delete button was clicked once (the second click deletes it).
     delete_armed: Option<std::path::PathBuf>,
     /// The page drawn last (a new one slides in from the side the player went).
@@ -570,9 +591,9 @@ fn film_bars(ui: &Ui, screen: Rect, watch: f32) {
 }
 
 /// The film's caption at the window's foot, on the right: the world's name in brass capitals,
-/// a rule before it, over the moment, rising a little as it fades in (`alpha`); lower while the
-/// film plays on its own (`watch`), in the bar under the picture, the footer gone. `s` times its
-/// own size ([`title_scale`]).
+/// a rule before it, over the moment, rising a little as it fades in (`alpha`), on the title's own
+/// shade (`panel::vignette`); lower while the film plays on its own (`watch`), in the bar under
+/// the picture, the footer gone. `s` times its own size ([`title_scale`]).
 fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, watch: f32, s: f32) {
     let still = ta_ui::motion::still(ui.ctx());
     let mut painter = ui.painter().clone();
@@ -584,8 +605,6 @@ fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, wa
     let foot = screen.max.y - egui::lerp(52.0..=30.0, watch.clamp(0.0, 1.0)) * s + rise;
     let line_at = pos2((right - line.size().x).round(), (foot - line.size().y).round());
     let name_at = pos2((right - name.size().x).round(), (line_at.y - name.size().y - s).round());
-    let left = line_at.x.min(name_at.x - 40.0 * s);
-    painter.add(panel::scrim(Rect::from_min_max(pos2(left - 6.0, name_at.y - 2.0), pos2(right + 6.0, foot + 2.0))));
     let rule_at = pos2(name_at.x - 38.0 * s, name_at.y + name.size().y * 0.5 - 1.5 * s).round();
     let rule = Rect::from_min_size(rule_at, (vec2(28.0, 3.0) * s).round());
     painter.rect_filled(rule.expand(1.0), CornerRadius::same(1), ta_ui::metal::STEEL_EDGE);
@@ -762,6 +781,8 @@ impl Menu {
             seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64),
             rules: Default::default(),
             latest_save: None,
+            saves_known: false,
+            fought: None,
             saves_checked: None,
             latest_loading: None,
             latest_cache: Default::default(),
@@ -795,8 +816,8 @@ impl Menu {
     fn refresh_latest_save(&mut self, assets: &Assets) {
         if let Some(receiver) = &self.latest_loading {
             match receiver.try_recv() {
-                Ok((latest, cache)) => { self.latest_save = latest; self.latest_cache = cache; self.latest_loading = None; }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.latest_loading = None,
+                Ok((latest, cache)) => { self.latest_save = latest; self.latest_cache = cache; self.latest_loading = None; self.saves_known = true; }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.latest_loading = None; self.saves_known = true; }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
             }
         }
@@ -1163,6 +1184,7 @@ impl Menu {
             crate::setup::ModComputer { options, ..offered.seat() }
         };
         let room = self.seats_room(assets);
+        self.seat_player_in(room);
         let player = self.slots.iter().take(room).find(|s| s.kind == SlotKind::Human).map(|s| s.team);
         let mut seated = false;
         for slot in self.slots.iter_mut().take(room) {
@@ -1200,6 +1222,17 @@ impl Menu {
     /// none is chosen): the seats the skirmish page shows and plays.
     fn seats_room(&self, assets: &Assets) -> usize {
         assets.selectable_maps.get(self.selected_map).map_or(2, |m| m.start_positions.min(10))
+    }
+
+    /// Keeps the player among the seats a map with `room` for so many plays: on a seat past them
+    /// (a map with fewer starts was chosen) they change places with the last of those, or the last
+    /// that leaves two teams to fight (START BATTLE started the battle without them, to watch).
+    fn seat_player_in(&mut self, room: usize) {
+        let shown = self.slots.len().min(room.max(2));
+        let Some(me) = self.slots.iter().position(|s| s.kind == SlotKind::Human).filter(|&me| me >= shown) else { return };
+        let fought = |at: &usize| (0..shown).any(|k| k != *at && self.slots[k].kind != SlotKind::Closed && self.slots[k].team != self.slots[me].team);
+        let at = (0..shown).rev().find(fought).unwrap_or(shown - 1);
+        self.slots.swap(me, at);
     }
 
     /// Opens the saved games and replays page (read from disk now) on one kind of the two.
@@ -1567,7 +1600,7 @@ impl Menu {
             ui.set_width(title_width(compact) * s);
             ui.spacing_mut().item_spacing.y = if compact { 5.0 } else { 6.0 * s };
             match list {
-                TitleMenu::Main => self.main_entries(ui, &mut items, gap, progress, &mut action),
+                TitleMenu::Main => self.main_entries(ui, &mut items, gap, assets, progress, &mut action),
                 TitleMenu::SinglePlayer => self.single_player_entries(ui, &mut items, gap, assets, progress),
                 TitleMenu::Extras => self.extras_entries(ui, &mut items, gap, game, &mut action),
             }
@@ -1586,13 +1619,12 @@ impl Menu {
             }
             ui.ctx().request_repaint();
         }
-        // The footer: the film's WATCH, the jukebox and the version, on a soft dark pool, the
-        // words rimmed in black, so they read over whatever passes behind.
+        // The footer: the film's WATCH, the jukebox and the version, in the corner the title's
+        // shade darkens, the words rimmed in black, so they read over whatever passes behind.
         let pad = self.pad;
         egui::Area::new(egui::Id::new("title_footer")).anchor(Align2::RIGHT_BOTTOM, [-24.0, -18.0]).show(ui.ctx(), |ui| {
             ui.multiply_opacity(shown * fade);
-            let pool = ui.painter().add(egui::Shape::Noop);
-            let row = ui.horizontal(|ui| {
+            ui.horizontal(|ui| {
                 if pad {
                     // (A gamepad in use: how it works the menus.)
                     ui.label(RichText::new(t("D-pad: move · A: choose · B: back")).font(strong(12.0)).color(STEEL));
@@ -1615,7 +1647,6 @@ impl Menu {
                 }
                 version_line(ui);
             });
-            ui.painter().set(pool, panel::scrim(row.response.rect.expand2(vec2(16.0, 6.0))));
         });
         action
     }
@@ -1625,20 +1656,20 @@ impl Menu {
         progress.tutorials.is_empty() && progress.completed.values().all(|&n| n == 0) && progress.scenarios.is_empty() && self.latest_save.is_none()
     }
 
-    /// The main entries: the last saved game to pick up, playing alone or with others, the
-    /// extras, the options, and leaving.
-    fn main_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, gap: f32, progress: &ta_config::CampaignProgress, action: &mut MenuAction) {
-        // Pick up the newest saved game where it was left.
-        if let Some((path, time, title)) = self.latest_save.clone() {
-            let age = time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            if items.menu_item_beacon(ui, "CONTINUE", Some(&tf("{title} · saved {age}", &[("title", &title), ("age", &format_age(age))])), true, false).clicked() {
-                self.load_record(path);
+    /// The main entries: the way back into the war (the newest saved game, the campaign's next
+    /// mission, a newcomer's first lesson: `way_back`), playing alone or with others, the extras,
+    /// the options, and leaving.
+    fn main_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, gap: f32, assets: &Assets, progress: &ta_config::CampaignProgress, action: &mut MenuAction) {
+        let back = self.way_back(assets, progress);
+        // (Its place kept while the saved games are looked at, a moment.)
+        if back.is_some() || !self.saves_known {
+            let clicked = items.way_back(ui, assets, back.as_ref()).clicked();
+            ui.add_space(gap * 0.5);
+            if clicked && let Some(back) = back {
+                *action = self.go_back(back.way, assets, progress);
             }
         }
-        // A player new to the game: playing alone lit as the way in (the tutorial is lit in it).
-        let newcomer = self.newcomer(progress);
-        let detail = if newcomer { t("New to Total Annihilation? Start with the tutorial") } else { t("Skirmish · campaign · Conquest · scenarios") };
-        if items.menu_item_beacon(ui, "SINGLE PLAYER", Some(detail), true, newcomer).clicked() {
+        if items.menu_item(ui, "SINGLE PLAYER", Some(t("Skirmish · campaign · Conquest · scenarios")), true).clicked() {
             self.show_title_menu(TitleMenu::SinglePlayer);
         }
         if items.menu_item(ui, "MULTIPLAYER", None, true).clicked() {
@@ -1666,7 +1697,14 @@ impl Menu {
             self.show_title_menu(TitleMenu::Main);
             return;
         }
-        if items.menu_item(ui, "SKIRMISH", None, true).clicked() {
+        // The last one's battlefield, or what there is.
+        let maps = assets.selectable_maps.len();
+        let fought = self.fought.as_ref().and_then(|map| assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(map)));
+        let skirmish = match fought {
+            Some(m) => tf("Last fought on {map} · {n} maps", &[("map", &m.title), ("n", &maps)]),
+            None => tf("{n} maps, against up to 9 computer players", &[("n", &maps)]),
+        };
+        if items.menu_item(ui, "SKIRMISH", Some(&skirmish), true).clicked() {
             sound::play(ui.ctx(), UiSound::Skirmish);
             self.page = Page::Skirmish;
         }
@@ -1777,7 +1815,8 @@ impl Menu {
 
     /// Keeps the skirmish as set up for the next (`skirmish.toml`, the profile's): its map,
     /// players and rules.
-    fn keep_skirmish(&self, assets: &Assets, map: &str) {
+    fn keep_skirmish(&mut self, assets: &Assets, map: &str) {
+        self.fought = Some(map.to_string());
         let sides = crate::setup::side_choices(&assets.data);
         let kept = KeptSkirmish {
             map: map.to_string(),
@@ -1815,6 +1854,7 @@ impl Menu {
     /// The skirmish last set up (see [`Menu::keep_skirmish`]), if any: its map, players and
     /// rules, but the unit limit the settings give.
     pub fn restore_skirmish(&mut self, assets: &Assets) {
+        self.fought = None;
         let Ok(text) = std::fs::read_to_string(ta_config::player_data_dir().join(KEPT_SKIRMISH)) else { return };
         let kept: KeptSkirmish = match toml::from_str(&text) {
             Ok(k) => k,
@@ -1828,6 +1868,7 @@ impl Menu {
         }
         // (The starts kept were chosen on the map kept.)
         self.starts_map = kept.map.clone();
+        self.fought = Some(kept.map.clone());
         let sides = crate::setup::side_choices(&assets.data);
         let slots: Vec<Slot> = kept
             .slots
@@ -1869,6 +1910,7 @@ impl Menu {
         let index = assets.selectable_maps.iter().position(|m| m.name.eq_ignore_ascii_case(&kept.map))?;
         self.selected_map = index;
         let (map, max_players) = (assets.selectable_maps[index].name.clone(), assets.selectable_maps[index].start_positions.min(10));
+        self.seat_player_in(max_players);
         let seats: Vec<&Slot> = self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed).collect();
         let teams: std::collections::BTreeSet<u8> = seats.iter().map(|s| s.team).collect();
         if seats.len() < 2 || seats.iter().filter(|s| s.kind == SlotKind::Human).count() > 1 || teams.len() < 2 {

@@ -39,6 +39,9 @@ impl ConquestPage {
                 action = ConquestAction::Back;
             }
         });
+        if self.steps_back(ui) {
+            action = ConquestAction::Back;
+        }
         let top = title.max.y + 40.0;
         let galaxy = self.new_galaxy(assets).cloned();
         let start_height = 58.0;

@@ -85,7 +85,7 @@ pub fn hero(ui: &mut Ui, profile: &Profile, data: &CareerData, size: HeroSize) -
                 ui.set_width(rail);
                 ui.add_space(4.0);
                 ui.label(widgets::caption("SHOWCASE"));
-                ui.horizontal(|ui| clicked = badges_row(ui, &shown, badge));
+                ui.horizontal(|ui| clicked = badges_row(ui, &shown, badge, 10.0));
             });
         }
         if insignia > 0.0 { super::rank_insignia(ui, career, insignia); }
@@ -95,7 +95,7 @@ pub fn hero(ui: &mut Ui, profile: &Profile, data: &CareerData, size: HeroSize) -
         if !shown.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(widgets::caption("SHOWCASE"));
-                clicked = badges_row(ui, &shown, badge);
+                clicked = badges_row(ui, &shown, badge, 10.0);
             });
         } else if achievements::ALL.iter().any(|a| a.is_unlocked(career)) {
             ui.add(egui::Label::new(RichText::new(t("Show up to five achievements here: open one you have earned and choose SHOW ON YOUR PROFILE."))
@@ -103,6 +103,74 @@ pub fn hero(ui: &mut Ui, profile: &Profile, data: &CareerData, size: HeroSize) -
         }
     }
     ui.spacing_mut().item_spacing.y = spacing;
+    clicked
+}
+
+/// The commander's file, down the left of a wide dialog `tall` high: the head's own words, one
+/// under the other on a plate of their own. Returns the showcased achievement clicked, if any.
+pub fn file(ui: &mut Ui, profile: &Profile, data: &CareerData, tall: f32) -> Option<&'static str> {
+    const PAD: f32 = 15.0;
+    let career = &data.career;
+    let rank = career.rank();
+    let tight = tall < 460.0;
+    let whole = egui::Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), tall));
+    ui.painter().add(crate::metal::riveted_plate(ui.ctx(), whole, PANEL, 0.0));
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(whole.shrink2(vec2(PAD, if tight { 11.0 } else { PAD }))).layout(egui::Layout::top_down(egui::Align::Min)));
+    let ui = &mut ui;
+    ui.spacing_mut().item_spacing = vec2(10.0, if tight { 3.0 } else { 6.0 });
+    let wide = ui.available_width();
+    let texture = data.avatar_path.as_ref().filter(|_| profile.has_avatar).and_then(|p| crate::portrait::texture_at(ui.ctx(), p));
+    let (picture, insignia) = if tight { (76.0, 64.0) } else { (108.0, 88.0) };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        super::avatar_picture(ui, texture.as_ref(), Some(profile.allegiance), picture);
+        // (The shield in the middle of what the picture leaves.)
+        ui.add_space(((wide - picture - insignia) / 2.0).max(6.0));
+        super::rank_insignia(ui, career, insignia);
+    });
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(RichText::new(&profile.name).font(display(if tight { 21.0 } else { 27.0 })).color(TEXT_BRIGHT)).wrap());
+    if !profile.motto.is_empty() {
+        ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", profile.motto)).font(body(13.0)).italics().color(CREAM)).wrap());
+    }
+    ui.add(egui::Label::new(RichText::new(super::rank_text(career)).font(strong(15.0)).color(AMBER)).wrap());
+    let gap = if tight { 1.0 } else { 7.0 };
+    ui.add_space(gap);
+    let value = super::progress_text(&rank);
+    ui.label(widgets::caption(if rank.xp_for_next_level.is_some() { n("RANK PROGRESS") } else { n("SERVICE STARS") }));
+    let (bar, response) = ui.allocate_exact_size(vec2(wide, 13.0), Sense::hover());
+    super::paint_xp_track(ui, bar, rank.progress);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, value.clone()));
+    ui.label(RichText::new(&value).font(strong(13.0)).color(TEXT_BRIGHT));
+    let small = |ui: &mut Ui, text: String| ui.add(egui::Label::new(RichText::new(text).color(STEEL).size(12.0)).wrap());
+    small(ui, super::next_rank_text(&rank));
+    ui.add_space(gap);
+    crate::panel::rule(ui);
+    ui.add_space(gap);
+    small(ui, tf("{faction} allegiance", &[("faction", &profile.allegiance.label())]));
+    if profile.created_at > 0 { small(ui, tf("Serving since {date}", &[("date", &utc_date(profile.created_at))])); }
+    if career.played_seconds > 0 { small(ui, tf("{time} played", &[("time", &duration(career.played_seconds))])); }
+    small(ui, if career.achievement_xp() > 0 {
+        tf("{xp} career XP, {achievements} from achievements", &[("xp", &grouped(career.total_xp())), ("achievements", &grouped(career.achievement_xp()))])
+    } else {
+        tf("{xp} career XP", &[("xp", &grouped(career.total_xp()))])
+    });
+    let shown = showcased(profile, data);
+    let mut clicked = None;
+    if !shown.is_empty() {
+        ui.add_space(gap);
+        crate::panel::rule(ui);
+        ui.add_space(gap);
+        ui.label(widgets::caption("SHOWCASE"));
+        // (Five in a row: as large as the plate has room for.)
+        let size = ((wide - 4.0 * 7.0) / 5.0).floor().min(if tight { 34.0 } else { 44.0 });
+        ui.horizontal(|ui| clicked = badges_row(ui, &shown, size, 7.0));
+    } else if !tight && achievements::ALL.iter().any(|a| a.is_unlocked(career)) {
+        ui.add_space(gap);
+        crate::panel::rule(ui);
+        ui.add_space(gap);
+        small(ui, t("Show up to five achievements here: open one you have earned and choose SHOW ON YOUR PROFILE.").to_string());
+    }
     clicked
 }
 
@@ -127,10 +195,10 @@ fn showcased(profile: &Profile, data: &CareerData) -> Vec<&'static Achievement> 
     profile.showcase.iter().filter_map(|id| achievements::find(id)).filter(|a| a.is_unlocked(&data.career)).collect()
 }
 
-/// The showcase's badges, each a click away from its page.
-fn badges_row(ui: &mut Ui, shown: &[&'static Achievement], size: f32) -> Option<&'static str> {
+/// The showcase's badges `gap` apart, each a click away from its page.
+fn badges_row(ui: &mut Ui, shown: &[&'static Achievement], size: f32, gap: f32) -> Option<&'static str> {
     let mut clicked = None;
-    ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
+    ui.spacing_mut().item_spacing = vec2(gap, 6.0);
     for a in shown {
         let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);

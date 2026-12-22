@@ -46,23 +46,7 @@ impl Menu {
         let mut action = MenuAction::None;
         self.selected_map = self.selected_map.min(assets.selectable_maps.len().saturating_sub(1));
         let ctx = ui.ctx().clone();
-        // (A seat nobody plays is gone: seats are added and taken away whole. A skirmish kept
-        // from before had closed ones.)
-        self.slots.retain(|s| s.kind != SlotKind::Closed);
-        let room = self.seats_room(assets);
-        // The seats in view (as many as the map has starts, two at least) each a colour of their
-        // own: a seat back in view on a map with more starts, or a skirmish kept from before, may
-        // share one.
-        let shown = self.slots.len().min(room.max(2));
-        settle_colours(&mut self.slots[..shown], None);
-        // (Starts chosen on another map are no choice on this one.)
-        let map = assets.selectable_maps.get(self.selected_map).map_or_else(String::new, |m| m.name.clone());
-        if !self.starts_map.eq_ignore_ascii_case(&map) {
-            for slot in &mut self.slots {
-                slot.start = None;
-            }
-            self.starts_map = map;
-        }
+        self.settle_seats(assets);
         // The page as tall as the screen leaves it, whatever the seats (they scroll where more
         // than fit: the page no longer grew past the screen with every seat, to be shown smaller);
         // the map as large as the room under it leaves it; the page as wide as that and the
@@ -84,7 +68,12 @@ impl Menu {
                 ui.spacing_mut().item_spacing.x = GAP;
                 ui.vertical(|ui| {
                     ui.set_width(LIST);
+                    let map = self.selected_map;
                     self.map_list(ui, assets, top + body, reveal);
+                    // (Another map chosen: its seats settled before they are shown and played.)
+                    if self.selected_map != map {
+                        self.settle_seats(assets);
+                    }
                 });
                 ui.vertical(|ui| {
                     ui.set_width(middle);
@@ -116,6 +105,29 @@ impl Menu {
             self.page = Page::Title;
         }
         action
+    }
+
+    /// Settles the seats on the map chosen: the player's among those in view, each of those a
+    /// colour of its own, and no start chosen on another map.
+    fn settle_seats(&mut self, assets: &Assets) {
+        // (A seat nobody plays is gone: seats are added and taken away whole. A skirmish kept
+        // from before had closed ones.)
+        self.slots.retain(|s| s.kind != SlotKind::Closed);
+        let room = self.seats_room(assets);
+        self.seat_player_in(room);
+        // The seats in view (as many as the map has starts, two at least) each a colour of their
+        // own: a seat back in view on a map with more starts, or a skirmish kept from before, may
+        // share one.
+        let shown = self.slots.len().min(room.max(2));
+        settle_colours(&mut self.slots[..shown], None);
+        // (Starts chosen on another map are no choice on this one.)
+        let map = assets.selectable_maps.get(self.selected_map).map_or_else(String::new, |m| m.name.clone());
+        if !self.starts_map.eq_ignore_ascii_case(&map) {
+            for slot in &mut self.slots {
+                slot.start = None;
+            }
+            self.starts_map = map;
+        }
     }
 
     /// The maps: a search, where they come from and their order, and the list down to `foot`.
@@ -289,14 +301,11 @@ impl Menu {
     /// right-click deals a start chosen again; allies' starts are joined.
     fn start_map(&mut self, ui: &mut Ui, assets: &Assets, m: &crate::setup::MapEntry, frame: Rect, hot: Option<usize>, hot_now: &mut Option<usize>) {
         let ctx = ui.ctx().clone();
-        let Some(picture) = crate::map_preview::picture(&ctx, assets, &m.name, frame.width().max(frame.height()) - 10.0) else {
+        let Some(placed) = crate::sand_table::show(ui, assets, "skirmish", &m.name, frame) else {
             ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
             return;
         };
         let painter = ui.painter().clone();
-        let placed = crate::map_preview::show(&painter, &picture, frame);
-        // (Under the markers: the map says what its starts do, where no marker is pointed at.)
-        let whole = ui.interact(placed.rect, Id::new("skirmish_map_picture"), Sense::hover());
         let room = self.seats_room(assets);
         let seats = self.slots.len().min(room);
         let starts = self.starts_shown(assets, &m.name);
@@ -357,9 +366,18 @@ impl Menu {
         if let Some(seat) = pointed.and_then(|i| occupant[i]) {
             *hot_now = Some(seat);
         }
-        // Drawn: the free starts, then the players', then a start dragged.
-        for (i, &p) in at.iter().enumerate() {
-            let seat = occupant[i];
+        // Drawn: each start on its pin (the sand table's), those further off first; then a start
+        // dragged.
+        let colour = |i: usize| match (occupant[i], &starts) {
+            (Some(k), Some(_)) => team_color(self.slots[k].color).gamma_multiply(if dragging == Some(i) { 0.35 } else { 1.0 }),
+            (None, Some(_)) => STEEL,
+            (_, None) => Color32::from_gray(120),
+        };
+        let mut order: Vec<usize> = (0..at.len()).collect();
+        order.sort_by(|&a, &b| at[a].y.total_cmp(&at[b].y));
+        for i in order {
+            let (p, seat) = (at[i], occupant[i]);
+            placed.pin(&painter, spots[i].0, spots[i].1, MARKER + 3.0, colour(i));
             let lit = Some(i) == target || (seat.is_some() && (seat == hot || pointed == Some(i)));
             match (seat, &starts) {
                 (Some(k), Some(_)) => {
@@ -381,8 +399,9 @@ impl Menu {
             painter.extend(Shape::dashed_line(&[at[from], end], Stroke::new(2.0, AMBER_BRIGHT), 6.0, 4.0));
             marker(&painter, to, team_color(self.slots[k].color), &(k + 1).to_string(), true, false);
         }
-        if pointed.is_none() && dragging.is_none() && starts.is_some() {
-            whole.on_hover_text(t(MAP_HINT));
+        // (Where no marker is pointed at, the map says what its starts do.)
+        if pointed.is_none() && dragging.is_none() {
+            placed.hint(ui, "skirmish_map_picture", if starts.is_some() { t(MAP_HINT) } else { "" });
         }
         // The pointer's doing.
         let Some(starts) = starts else { return };

@@ -402,7 +402,26 @@ struct LatestSaveEntry {
     path: PathBuf,
     modified: std::time::SystemTime,
     size: u64,
-    title: Option<String>,
+    card: Option<SaveCard>,
+}
+
+/// What the title menu's way back into a saved battle says of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaveCard {
+    pub title: String,
+    pub map: String,
+    /// The start the player began from (its place among the map's; none in a mission).
+    pub start: Option<usize>,
+    /// How far into the battle it was saved (ticks).
+    pub ticks: u64,
+}
+
+impl From<Record> for SaveCard {
+    fn from(record: Record) -> Self {
+        let setup = record.setup;
+        let start = setup.local_player.filter(|_| setup.mission.is_none()).and_then(|p| setup.players.get(p as usize)).map(|p| p.start);
+        SaveCard { title: record.title, map: setup.map, start, ticks: record.end_tick }
+    }
 }
 
 impl Record {
@@ -609,12 +628,12 @@ impl Record {
         files
     }
 
-    pub fn latest_save(assets: &crate::setup::Assets, cache: &mut LatestSaveCache) -> Option<(PathBuf, std::time::SystemTime, String)> {
+    pub fn latest_save(assets: &crate::setup::Assets, cache: &mut LatestSaveCache) -> Option<(PathBuf, std::time::SystemTime, SaveCard)> {
         Self::latest_save_in(Self::files(RecordKind::Save), cache, assets.data_hash,
             |record| record.validate(assets.expected_record_hash(record.version, &record.setup)).is_ok())
     }
 
-    fn latest_save_in(files: Vec<(PathBuf, std::time::SystemTime)>, cache: &mut LatestSaveCache, asset_hash: u64, compatible: impl Fn(&Record) -> bool) -> Option<(PathBuf, std::time::SystemTime, String)> {
+    fn latest_save_in(files: Vec<(PathBuf, std::time::SystemTime)>, cache: &mut LatestSaveCache, asset_hash: u64, compatible: impl Fn(&Record) -> bool) -> Option<(PathBuf, std::time::SystemTime, SaveCard)> {
         // The global identity includes every scoped map/rules hash. A newly enabled mod
         // or changed map must invalidate both accepted and rejected cached candidates.
         if cache.asset_hash != Some(asset_hash) {
@@ -627,13 +646,13 @@ impl Record {
             let Ok(metadata) = std::fs::metadata(&path) else { continue };
             if !metadata.is_file() { continue; }
             let size = metadata.len();
-            let title = if let Some(entry) = cache.entries.iter().find(|e| e.path == path && e.modified == modified && e.size == size) {
-                entry.title.clone()
+            let card = if let Some(entry) = cache.entries.iter().find(|e| e.path == path && e.modified == modified && e.size == size) {
+                entry.card.clone()
             } else {
-                Self::read(&path).ok().filter(|record| record.kind == RecordKind::Save && compatible(record)).map(|record| record.title)
+                Self::read(&path).ok().filter(|record| record.kind == RecordKind::Save && compatible(record)).map(SaveCard::from)
             };
-            if let Some(title) = &title { latest = Some((path.clone(), modified, title.clone())); }
-            let entry = LatestSaveEntry { path, modified, size, title };
+            if let Some(card) = &card { latest = Some((path.clone(), modified, card.clone())); }
+            let entry = LatestSaveEntry { path, modified, size, card };
             if refreshed.len() < LATEST_SAVE_CACHE_LIMIT {
                 refreshed.push(entry);
             } else if latest.is_some() {

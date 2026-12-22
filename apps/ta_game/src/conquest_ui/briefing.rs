@@ -1,10 +1,10 @@
 //! A battle's briefing, between ATTACK (or DEFEND) and the battle: the battlefield with where we
 //! land and where the enemy holds (or our base and where the attackers come from), what wins it
 //! (and what loses it), the enemy's strength, what the system brings, the force going in and
-//! the supply it starts with. LAUNCH BATTLE (or Enter) starts it; Escape, a click outside or
+//! the supply it starts with. LAUNCH BATTLE (or Enter, nothing else having the focus) starts it; Escape, a click outside or
 //! BACK returns to the galaxy.
 
-use egui::{Key, Modifiers, RichText, Sense, pos2, vec2};
+use egui::{RichText, Sense, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
@@ -44,18 +44,16 @@ impl ConquestPage {
                 w::card_title(ui, "THE BATTLEFIELD");
                 match crate::map_preview::picture(ui.ctx(), assets, &s.map, picture_side) {
                     Some(picture) => {
-                        let tall = (picture_side - 10.0) / picture.aspect();
+                        let tall = ((picture_side - 10.0) / picture.aspect()).max(picture_side * 0.72);
                         let (frame, _) = ui.allocate_exact_size(vec2(picture_side, tall.min(picture_side) + 10.0), Sense::hover());
-                        let placed = crate::map_preview::show(ui.painter(), &picture, frame);
+                        let Some(placed) = crate::sand_table::show(ui, assets, "conquest_briefing", &s.map, frame) else { return };
+                        placed.hint(ui, "conquest_briefing_picture", "");
                         // Our landing zone and the enemy's bases, as the battle places them.
                         let (enemies, _) = c.enemies(i);
                         if let Some(m) = assets.maps.iter().find(|m| m.name == s.map) {
                             let enemies = enemies.min(m.start_positions.saturating_sub(1)).max(1);
                             let starts = m.info.schemas.first().map(|sc| sc.start_positions.clone()).unwrap_or_default();
-                            for (k, &(_, x, z)) in starts.iter().enumerate().take(1 + enemies) {
-                                let fill = if k == 0 { team_color(0) } else { team_color(1) };
-                                crate::map_preview::start_marker(ui.painter(), placed.marker_at(x, z, 12.0), fill, &format!("{}", k + 1));
-                            }
+                            placed.starts(ui.painter(), starts.iter().enumerate().take(1 + enemies).map(|(k, &(_, x, z))| ((x, z), team_color(if k == 0 { 0 } else { 1 }), k + 1)));
                         }
                     }
                     None => {
@@ -149,7 +147,7 @@ impl ConquestPage {
                     launch = Some(false);
                 }
             });
-            if ready && ui.input_mut(|inp| inp.consume_key(Modifiers::NONE, Key::Enter)) {
+            if ready && panel::enter_for_main(ui.ctx()) {
                 launch = Some(true);
             }
             launch
