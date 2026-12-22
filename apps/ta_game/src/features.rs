@@ -92,11 +92,12 @@ impl ReadySprites {
 
 /// A feature's model (`objects3d/<name>.3do`) as it is drawn: the ground plate its file left
 /// unflagged left out, as TA's camera never saw it (from above, a black square at the wreck's
-/// base), and its pads (an air plant's runway) clear of the ground.
+/// base), its pads (an air plant's runway) clear of the ground, and a wreck that stands drooped.
 fn read_feature_model(vfs: &Vfs, name: &str) -> Option<ta_formats::model3do::Model3do> {
     let mut m = vfs.read_opt(&format!("objects3d/{name}.3do")).and_then(|b| ta_formats::model3do::Model3do::parse(&b).ok())?;
     ta_render::model::flag_ground_plates(&mut m);
     ta_render::model::lift_ground_pads(&mut m);
+    crate::wreck_pose::droop(name, &mut m);
     Some(m)
 }
 

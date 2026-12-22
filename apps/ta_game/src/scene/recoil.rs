@@ -582,7 +582,7 @@ mod tests {
                 .map(|((name, parent), o)| ta_sim::defs::PieceDef { name: (*name).into(), parent, offset: ta_sim::FxVec3::new(ta_sim::Fx::from_f32(o.x), ta_sim::Fx::from_f32(o.y), ta_sim::Fx::from_f32(o.z)), top: ta_sim::Fx::ZERO })
                 .collect(),
             height: ta_sim::Fx::from_int(4),
-            reach: ta_sim::Fx::from_int(20),
+            reach: ta_sim::Fx::from_int(20), ..Default::default()
         };
         let mut t = test_type(model);
         t.model_to_cob = vec![Some(0), Some(1), Some(2), Some(3)];

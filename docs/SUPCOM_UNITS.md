@@ -655,7 +655,7 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   first keeping both. Left out, with what TA Reborn does not play yet: the Sacrificial System: one
   none of whose effects is played is not offered, nor one needing such another. FA's "Remove"
   enhancements are TA Reborn's own removal (at once, for nothing).
-- **Adjacency** (`crate::adjacency`; the unit file's `[ADJACENCY]` and `AdjacencySize`,
+- <a id="adjacency"></a>**Adjacency** (`crate::adjacency`; the unit file's `[ADJACENCY]` and `AdjacencySize`,
   docs/MODDING.md): what a structure gives the structures of its player beside it, as Forged
   Alliance's do, read when the factions are made from the player's own copy
   (`lua/sim/AdjacencyBuffs.lua` in `lua.scd`, as data: none of it is kept here). A structure's

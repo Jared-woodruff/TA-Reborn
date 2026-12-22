@@ -4211,8 +4211,9 @@ impl Game {
                 t.is_builder && !t.is_factory
             })
             // (One on duty has its own work, and waits for it when there is none; so does a
-            // building that works round it by itself, an engineering station.)
-            .filter(|u| !self.on_duty(u.id) && !Sim::works_by_itself(self.sim.unit_type(u)))
+            // building that works round it by itself, an engineering station. One we drive has us:
+            // driven off, it has no orders left.)
+            .filter(|u| !self.on_duty(u.id) && !Sim::works_by_itself(self.sim.unit_type(u)) && u.direct_control.is_none())
             .map(|u| u.id)
             .collect()
     }
