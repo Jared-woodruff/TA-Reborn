@@ -60,6 +60,142 @@ fn original_dguns_run_along_the_ground_past_their_aim_and_spare_the_commanders_s
     }
 }
 
+/// An enemy's shot hits a Galactic Gate exactly where the gate is drawn, front and side, facing any
+/// way: through the open air beside, over and in it, it flies on. A friend's shot passes, but for one
+/// fired by hand, which hits as an enemy's.
+#[test]
+fn shots_hit_the_galactic_gates_where_they_are_drawn() {
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let laser = data.weapon_id("ARM_LIGHTLASER").unwrap();
+    let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, heights: vec![60; 128 * 128], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 128], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+    let players = ["ARM", "CORE"].map(|side| PlayerSetup { side: side.into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false });
+    for name in ["ARMGATE", "CORGATE"] {
+        let (gate, shooter) = (types.id(name).unwrap(), types.id("CORAK").unwrap());
+        // Its faces as they stand, flattened as seen from the front and from the side: what is drawn.
+        let model = &types.get(gate).model;
+        let mut rest: Vec<FxVec3> = Vec::new();
+        for p in &model.pieces { rest.push(p.parent.map_or(FxVec3::ZERO, |q| rest[q]) + p.offset); }
+        let faces: Vec<[FxVec3; 3]> = model.shells.iter().flat_map(|s| s.faces.iter().map(|f| f.map(|v| v + rest[s.piece]))).collect();
+        // (How far, px, inside the nearest face's outline: under 0, outside them all.)
+        let inside = |across: f64, up: f64, side: bool| {
+            faces.iter().map(|f| {
+                let p = f.map(|v| (if side { v.z.to_f64() } else { v.x.to_f64() }, v.y.to_f64()));
+                let area = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[1].1 - p[0].1) * (p[2].0 - p[0].0);
+                if area.abs() < 1e-6 { return f64::MIN; }
+                (0..3).map(|i| {
+                    let (a, b) = (p[i], p[(i + 1) % 3]);
+                    ((b.0 - a.0) * (up - a.1) - (b.1 - a.1) * (across - a.0)) * area.signum() / (b.0 - a.0).hypot(b.1 - a.1).max(1e-9)
+                }).fold(f64::MAX, f64::min)
+            }).fold(f64::MIN, f64::max)
+        };
+        let mut told = [0, 0];
+        for (heading, owner, side, by_hand) in [(0, 0u8, false, false), (16384, 0, true, false), (9000, 0, false, false), (0, 1, false, false), (0, 1, false, true), (16384, 1, true, true)] {
+            let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+            let target = sim.spawn_unit(gate, 1, FxVec3::from_ints(600, 60, 600), heading, true).unwrap();
+            let gun = sim.spawn_unit(shooter, owner, FxVec3::from_ints(200, 60, 200), 0, true).unwrap();
+            sim.step(&[]);
+            let at = sim.unit(target).unwrap().pos;
+            for across in (-37..=37).step_by(4) {
+                for up in (3..=45).step_by(4) {
+                    let there = inside(across as f64, up as f64, side);
+                    // (Within a hair of an outline, either.)
+                    if there.abs() < 0.05 { continue; }
+                    let turn = |v: FxVec3| crate::fixed::rotate_y(v, heading);
+                    let (from, vel) = if side { (FxVec3::from_ints(100, up, across), FxVec3::from_ints(-20, 0, 0)) } else { (FxVec3::from_ints(across, up, 100), FxVec3::from_ints(0, 0, -20)) };
+                    let (pos, vel) = (at + turn(from), turn(vel));
+                    let full = sim.unit(target).unwrap().max_health(types.get(gate));
+                    sim.unit_mut(target).unwrap().health = full;
+                    sim.projectiles.push(crate::Projectile { id: 1, weapon: laser, owner: gun, owner_player: owner, pos, prev_pos: pos, vel, target: None, target_pos: at, age: 0, ttl: 12, hits: Vec::new(), dead: false, own_way: false, by_hand });
+                    for _ in 0..14 { sim.step(&[]); }
+                    let hit = sim.unit(target).unwrap().health < full;
+                    assert_eq!(hit, there > 0.0 && (owner == 0 || by_hand), "{name}: {across} across, {up} up, facing {heading}, player {owner}'s, {there:.2} px in");
+                    told[usize::from(hit)] += 1;
+                }
+            }
+        }
+        assert!(told[0] > 100 && told[1] > 100, "{name}: {told:?}");
+    }
+}
+
+/// Driven from the first-person view, a unit's shots hit whatever they are aimed at: its own side's
+/// buildings and units as the enemy's. Ordered to fire, its side's laser still passes through both.
+#[test]
+fn shots_fired_by_hand_hit_friend_and_enemy_alike() {
+    use crate::unit::DirectInput;
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, heights: vec![60; 128 * 128], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 128], tiles: Vec::new(), tile_map: Vec::new(), feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+    let players = ["ARM", "CORE"].map(|side| PlayerSetup { side: side.into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false });
+    // (Lasers, a machine gun, a cannon's shells, a flame.)
+    for shooter in ["CORAK", "ARMCOM", "ARMPW", "ARMSTUMP", "CORPYRO"] {
+        for name in ["ARMGATE", "CORGATE", "ARMSOLAR", "CORREAP"] {
+            for owner in [0u8, 1] {
+                // (The sight on its middle, and near its top, the ground beyond far off: the gun beside
+                // the eye must still come onto what the sight is on.)
+                for (by_hand, up) in [(true, 4), (true, 7), (false, 4)] {
+                    let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 73);
+                    let gun = sim.spawn_unit(types.id(shooter).unwrap(), 0, FxVec3::from_ints(600, 60, 600), 0, true).unwrap();
+                    let target = sim.spawn_unit(types.id(name).unwrap(), owner, FxVec3::from_ints(600, 60, 690), 0, true).unwrap();
+                    for id in [gun, target] { sim.unit_mut(id).unwrap().fire_state = 0; }
+                    sim.step(&[]);
+                    let full = sim.unit(target).unwrap().health;
+                    // (Past it, at the ground beyond, as an order; or the sight on it, from the
+                    // player's eye.)
+                    let (at, eye) = (sim.unit(gun).unwrap().pos, types.get(types.id(shooter).unwrap()).model.height);
+                    let sight = sim.unit(target).unwrap().pos + FxVec3::new(Fx::ZERO, types.get(types.id(name).unwrap()).model.height * up / 8 - eye, Fx::ZERO) - at;
+                    let (heading, pitch, eye) = (crate::fixed::heading_of(sight), crate::fixed::atan2(sight.y, sight.length_xz()), (eye * 4).to_int() as i32);
+                    if !by_hand {
+                        sim.step(&[Command::Order { player: 0, units: vec![gun], order: Order::Attack(Target::Ground(FxVec3::from_ints(600, 60, 760))), queue: false }]);
+                    }
+                    for tick in 0..240 {
+                        let input = DirectInput { throttle: 0, turn: 0, course: None, heading, pitch, fire: tick % 10 < 5, alt: Default::default(), eye: Some(eye) };
+                        let drive = Command::DirectControl { player: 0, unit: gun, input: Some(input) };
+                        sim.step(if by_hand { std::slice::from_ref(&drive) } else { &[] });
+                    }
+                    let hurt = sim.unit(target).is_none_or(|u| u.health < full);
+                    let laser = ["CORAK", "ARMCOM"].contains(&shooter);
+                    if by_hand {
+                        assert!(hurt, "{shooter} by hand at player {owner}'s {name}, {up}/8 up");
+                        // (Unless what it shot blew up beside it.)
+                        assert!(sim.unit(target).is_none() || sim.unit(gun).is_some_and(|u| u.health == u.max_health(types.get(u.type_id))), "{shooter} unhurt by its own");
+                    } else if owner == 0 && laser {
+                        assert!(!hurt, "{shooter} ordered to fire past its own {name}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A shot fired at a building hits it, from any side, level or coming down, gaps in its model or not:
+/// a gun aims at its middle.
+#[test]
+fn shots_at_the_middle_of_any_building_hit_it() {
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let laser = data.weapon_id("ARM_LIGHTLASER").unwrap();
+    let mut sim = field(data, types, false);
+    let mut tried = 0;
+    for t in types.types.iter().filter(|t| t.locomotion == Locomotion::Static && t.waterline.is_zero() && !t.def.is_feature) {
+        let Some(id) = sim.spawn_unit(t.id, 0, FxVec3::from_ints(600, 60, 600), 0, true) else { continue };
+        let u = sim.unit(id).unwrap();
+        let (centre, radius) = crate::combat::hit_sphere(u, &sim);
+        for k in 0..16 {
+            for down in [0, 5, 20] {
+                let vel = crate::fixed::rotate_y(FxVec3::from_ints(0, -down, 20), k * 4096);
+                let mut p = crate::Projectile { id: 1, weapon: laser, owner: id, owner_player: 1, pos: centre - vel.scale(Fx::from_int(8)), prev_pos: centre, vel, target: Some(Target::Unit(id)), target_pos: centre, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, by_hand: false };
+                let hit = (0..12).any(|_| {
+                    p.prev_pos = p.pos;
+                    p.pos += p.vel;
+                    crate::combat::building_entry(&p, u, &sim, centre, radius).is_some()
+                });
+                assert!(hit, "{}: from {k}/16 round, {down} down", t.name);
+                tried += 1;
+            }
+        }
+        sim.units[id.slot as usize] = None;
+    }
+    assert!(tried > 3000, "{tried}");
+}
+
 #[test]
 fn original_commanders_capture_the_galactic_gate_in_two_minutes() {
     let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };

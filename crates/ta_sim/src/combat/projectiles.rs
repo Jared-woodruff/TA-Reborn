@@ -71,7 +71,8 @@ impl Sim {
             return false;
         }
         let flame = w.def.render_type == RenderType::Flame;
-        let friendly = self.allied(u.owner, p.owner_player);
+        // (Fired by hand, it meets friend and enemy alike.)
+        let friendly = !p.by_hand && self.allied(u.owner, p.owner_player);
         // (A shot that passes through friends, `collidefriendly=0`: Supreme Commander's, but for
         // a friend it was fired at.)
         let passes = w.def.passes_friends && p.target != Some(Target::Unit(u.id));
@@ -93,7 +94,12 @@ impl Sim {
                 let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
                 if !self.projectile_hits_unit(p, w, u) { continue; }
                 let (centre, radius) = reach_sphere(u, w, self);
-                if let Some(when) = segment_entry(p.prev_pos, p.pos, centre, radius)
+                // (An enemy's building where its model is, and anyone's for a shot fired by hand; else a
+                // friend's by its sphere, which is what its friends' guns look out for:
+                // `Sim::friend_in_the_way`.)
+                let building = self.types.get(u.type_id).locomotion == Locomotion::Static && (p.by_hand || !self.allied(u.owner, p.owner_player));
+                let entry = if building { building_entry(p, u, self, centre, radius) } else { segment_entry(p.prev_pos, p.pos, centre, radius) };
+                if let Some(when) = entry
                     && first.is_none_or(|(before, _)| when < before)
                 {
                     first = Some((when, u.id));
@@ -312,7 +318,8 @@ impl Sim {
                     let (centre, radius) = hit_sphere(u, self);
                     // (Nor what stands under an enemy's dome it came at from outside: its sweep,
                     // stopped at the dome, reaches no further in.)
-                    if segment_distance(p.prev_pos, stop, centre) <= radius + area && !self.shielded_from(centre, p.prev_pos, Some(p.owner_player)) {
+                    let met = segment_distance(p.prev_pos, stop, centre) <= radius + area || (p.by_hand || !self.allied(u.owner, p.owner_player)) && walls_entry(u, self, p.prev_pos, stop).is_some();
+                    if met && !self.shielded_from(centre, p.prev_pos, Some(p.owner_player)) {
                         p.hits.push(u.id);
                         if !self.ceasefire_spares_side(p.owner_player, u.owner) {
                             self.damage_unit(u.id, w.damage_to(u.type_id), p.owner, p.vel, Some(w.id));
@@ -334,10 +341,12 @@ impl Sim {
                 let fizzles = impact.spent && p.ttl < w.flight_ticks;
                 if !fizzles && (!(p.age >= p.ttl && w.no_explode) || impact.direct.is_some() || impact.shield.is_some()) {
                     let flame = w.def.render_type == RenderType::Flame;
-                    if w.no_explode && impact.shield.is_some() {
-                        self.blast_excluding(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, flame.then_some(p.owner_player), impact.when, impact.shield, &p.hits, true);
+                    // (A flame spares its side; one thrown by hand its thrower alone.)
+                    let spared = (flame && !p.by_hand).then_some(p.owner_player);
+                    if w.no_explode && impact.shield.is_some() || flame && p.by_hand {
+                        self.blast_excluding(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, spared, impact.when, impact.shield, &p.hits, true);
                     } else {
-                        self.blast(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, flame.then_some(p.owner_player), impact.when, impact.shield);
+                        self.blast(w, impact.pos, p.owner, Some(p.owner_player), impact.direct, impact.water, false, spared, impact.when, impact.shield);
                     }
                 }
                 p.dead = true;

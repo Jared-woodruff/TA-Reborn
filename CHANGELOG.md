@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A Rocko's wreck slumps a little, its body and launcher drooping. TA's file has the Rocko itself,
+  standing whole in a wreck's colours.
+- Enemy shots hit a building where its model is, piece by piece as it moves, and nowhere else. They
+  went off in the air over and beside it, and flew through the ends and corners of the wide ones, the
+  Galactic Gate's most of all: only a ball round its middle was solid.
+- In first person your shots hit whatever they meet, your own and your allies' units and buildings as
+  the enemy's: lasers and flames flew through them. Units you are not driving still fire past their
+  own side as before.
+
 ## 1.1.6 — 2026-12-23
 
 The game has a new look from the title menu to the battle screen: every map stands as a lit relief

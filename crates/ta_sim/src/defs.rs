@@ -32,6 +32,20 @@ pub struct ModelDef {
     /// How far the rest pose reaches from the model origin across the ground (its barrels and
     /// all): the room a unit takes in a formation.
     pub reach: Fx,
+    /// The faces of each piece that has any, as drawn: what shots at a building meet.
+    pub shells: Vec<PieceShell>,
+    /// The farthest any of them comes from the model's origin, however its script turns its pieces.
+    pub bound: Fx,
+}
+
+/// A piece's faces as drawn (its ground selection plate aside), from the piece's own origin.
+#[derive(Clone, Debug)]
+pub struct PieceShell {
+    pub piece: usize,
+    /// The box round them: its least corner and its greatest.
+    pub low: FxVec3,
+    pub high: FxVec3,
+    pub faces: Vec<[FxVec3; 3]>,
 }
 
 impl ModelDef {
@@ -49,6 +63,9 @@ impl ModelDef {
         let mut rest: Vec<(i64, i64, i64)> = Vec::with_capacity(pieces.len());
         let mut height = 0i64;
         let mut reach = 0i128;
+        let mut shells = Vec::new();
+        let mut arms: Vec<Fx> = Vec::with_capacity(pieces.len());
+        let mut bound = Fx::ZERO;
         for (i, p) in pieces.iter().enumerate() {
             let base = p.parent.map_or((0, 0, 0), |q| rest[q]);
             let at = (base.0 + p.offset.x.0, base.1 + p.offset.y.0, base.2 + p.offset.z.0);
@@ -58,8 +75,24 @@ impl ModelDef {
                 let (x, z) = ((at.0 + v[0] as i64) as i128, (at.2 - v[2] as i64) as i128);
                 reach = reach.max(x * x + z * z);
             }
+            arms.push(p.parent.map_or(Fx::ZERO, |q| arms[q]) + p.offset.length());
+            let piece = &m.pieces[i];
+            let at = |v: &u16| piece.vertices.get(*v as usize).map(|v| FxVec3::new(Fx(v[0] as i64), Fx(v[1] as i64), Fx(-(v[2] as i64))));
+            let mut faces = Vec::new();
+            for (_, face) in piece.primitives.iter().enumerate().filter(|&(k, p)| Some(k) != piece.selection_primitive && p.indices.len() >= 3) {
+                let Some(corners) = face.indices.iter().map(at).collect::<Option<Vec<_>>>() else { continue };
+                faces.extend(corners[1..].windows(2).map(|w| [corners[0], w[0], w[1]]));
+            }
+            let Some(&first) = faces.iter().flatten().next() else { continue };
+            let (mut low, mut high) = (first, first);
+            for v in faces.iter().flatten() {
+                low = FxVec3::new(low.x.min(v.x), low.y.min(v.y), low.z.min(v.z));
+                high = FxVec3::new(high.x.max(v.x), high.y.max(v.y), high.z.max(v.z));
+                bound = bound.max(arms[i] + v.length());
+            }
+            shells.push(PieceShell { piece: i, low, high, faces });
         }
-        ModelDef { pieces, height: Fx(height), reach: Fx(crate::fixed::isqrt_u128(reach as u128) as i64) }
+        ModelDef { pieces, height: Fx(height), reach: Fx(crate::fixed::isqrt_u128(reach as u128) as i64), shells, bound }
     }
 
     pub fn piece_index(&self, name: &str) -> Option<usize> {
@@ -713,6 +746,11 @@ impl UnitType {
         self.radius.max(self.model.height.max(Fx::from_int(8)) / 2).max(Fx::from_int(8)) * 3 / 4
     }
 
+    /// How far from its middle a shot may meet it: a building's own faces reach past its sphere.
+    fn hit_reach(&self) -> Fx {
+        if self.locomotion == Locomotion::Static { self.collision_radius().max(self.model.bound) } else { self.collision_radius() }
+    }
+
     /// A factory as TA's are, `TEDClass=PLANT` every one: it opens when it has work and closes up
     /// when it has none, never switched on as it is finished. A mod's other building that builds
     /// (one making its own upgrade module) keeps its switch as its file and its script set it, its
@@ -974,7 +1012,7 @@ impl UnitTypes {
         lift_bad_targets_of_everything(&mut types, data);
         let by_name = types.iter().map(|t| (t.name.clone(), t.id)).collect();
         let airbase_reach = types.iter().filter(|t| t.def.is_airbase).map(|t| t.radius + Fx::from_int(24)).max().unwrap_or(Fx::ZERO);
-        let collision_reach = types.iter().map(UnitType::collision_radius).max().unwrap_or(Fx::ZERO);
+        let collision_reach = types.iter().map(UnitType::hit_reach).max().unwrap_or(Fx::ZERO);
         let target_reach = types.iter().map(|t| t.radius).max().unwrap_or(Fx::ZERO);
         // (A unit mends itself by its type's `HealTime`, or by an enhancement's `HealRate`.)
         let heals = types.iter().any(|t| t.heal_ticks > 0 || t.enhancements.iter().any(|e| e.heal_rate > Fx::ZERO));

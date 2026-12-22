@@ -357,7 +357,7 @@ fn an_aircraft_under_a_dome_fires_into_it_in_vain() {
 fn shot(sim: &Sim, id: u32, weapon: &str, owner: UnitId, pos: FxVec3, vel: FxVec3, age: u32) -> Projectile {
     let weapon = sim.weapon_types.by_name(weapon).unwrap().id;
     let owner_player = sim.unit(owner).unwrap().owner;
-    Projectile { id, weapon, owner, owner_player, pos, prev_pos: pos, vel, target: None, target_pos: pos + vel.scale(Fx::from_int(100)), age, ttl: 1000, hits: Vec::new(), dead: false, own_way: false }
+    Projectile { id, weapon, owner, owner_player, pos, prev_pos: pos, vel, target: None, target_pos: pos + vel.scale(Fx::from_int(100)), age, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, by_hand: false }
 }
 
 /// Two tactical missiles (a class domes stop, unlike the strategic ones) come into a weak dome in the

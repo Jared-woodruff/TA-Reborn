@@ -379,7 +379,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   An aircraft fires nothing until it is up (`Sim::clear_of_ground`: a third of its cruise altitude,
   30 px at most, over the ground or water). Shells pick targets
   they carry to (v² / g on level ground, with the height between: `Sim::weapon_reach`).
-  Direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
+  A shot fired by hand (`Projectile::by_hand`, its unit driven in first person) meets friend and enemy
+  alike. Of the others, direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
   friendly fire. A weapon that says `collidefriendly=0` (`WeaponDef::passes_friends`: Supreme
   Commander's, nearly all) sends its shells and missiles through friends too, meeting only what
   they were fired at among them; one that says `noselfdamage=1` (`WeaponDef::no_self_damage`: all

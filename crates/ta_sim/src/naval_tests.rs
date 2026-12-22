@@ -344,7 +344,7 @@ fn a_torpedo_contact_at_the_edge_of_a_large_hull_is_found_and_deals_damage() {
     sim.grid.rebuild(sim.units.iter().flatten());
     let weapon = sim.weapon_types.by_name("TORPEDO").unwrap().id;
     let pos = FxVec3::from_ints(287, 118, 300);
-    sim.projectiles.push(crate::Projectile { id: 500, weapon, owner: source, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(4, 0, 0), target: Some(Target::Unit(victim)), target_pos: FxVec3::from_ints(384, 118, 300), age: 5, ttl: 100, hits: vec![], dead: false, own_way: false });
+    sim.projectiles.push(crate::Projectile { id: 500, weapon, owner: source, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(4, 0, 0), target: Some(Target::Unit(victim)), target_pos: FxVec3::from_ints(384, 118, 300), age: 5, ttl: 100, hits: vec![], dead: false, own_way: false, by_hand: false });
     let before = sim.unit(victim).unwrap().health;
     sim.update_projectiles();
     assert!(sim.projectiles.is_empty(), "the segment enters the hull even though its centre lies beyond the old 48 px query padding");
@@ -370,7 +370,7 @@ fn slow_turning_torpedoes_honor_the_authored_turn_rate() {
     let turn = sim.weapon_types.get(weapon).turn_rate;
     assert_eq!(turn, 3);
     let pos = FxVec3::from_ints(300, 110, 300);
-    sim.projectiles.push(crate::Projectile { id: 500, weapon, owner: source, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(0, 0, 4), target: Some(Target::Unit(victim)), target_pos: FxVec3::from_ints(500, 118, 300), age: 5, ttl: 100, hits: vec![], dead: false, own_way: false });
+    sim.projectiles.push(crate::Projectile { id: 500, weapon, owner: source, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(0, 0, 4), target: Some(Target::Unit(victim)), target_pos: FxVec3::from_ints(500, 118, 300), age: 5, ttl: 100, hits: vec![], dead: false, own_way: false, by_hand: false });
     sim.update_projectiles();
     let p = &sim.projectiles[0];
     assert!(heading_of(p.vel).abs() <= turn + 2, "the generic missile's 200-unit floor must not override a torpedo's slow turn rate: {}", heading_of(p.vel));
