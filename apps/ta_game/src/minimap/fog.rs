@@ -25,9 +25,10 @@ const EXPLORED_SHADE: [f32; 4] = [0.0, 0.0, 0.0, 0.38];
 const UNSEEN_SHADE: [f32; 4] = [0.06, 0.07, 0.09, 0.62];
 /// How much lighter ground in radar or sonar range is.
 const SENSED: f32 = 0.25;
-/// The sight overlay's radar blue and sonar teal (`overlay::sight`), for the SIGHT layer.
-const RADAR_TINT: [f32; 4] = [60.0 / 255.0, 130.0 / 255.0, 1.0, 0.34];
-const SONAR_TINT: [f32; 4] = [40.0 / 255.0, 200.0 / 255.0, 190.0 / 255.0, 0.34];
+/// The sight overlay's radar blue and sonar teal (`overlay::sight`, the sensors' rings), for the
+/// SIGHT layer: a light wash, its edges outlined.
+const RADAR_TINT: [f32; 4] = [88.0 / 255.0, 160.0 / 255.0, 1.0, 0.24];
+const SONAR_TINT: [f32; 4] = [50.0 / 255.0, 214.0 / 255.0, 198.0 / 255.0, 0.24];
 
 /// Whose sight a picture is of, and which: the viewer, the vision grid (its size, and the battle
 /// it is of: its cells' place in memory) and its version.

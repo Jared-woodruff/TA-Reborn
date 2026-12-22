@@ -131,20 +131,39 @@ fn ink(kind: Slab, hot: f32, active: bool) -> Color32 {
     if active { retinted(Color32::from_rgb(255, 246, 204), CREAM, pal().button_text) } else { kind.text(hot) }
 }
 
-/// An order button `width` wide (`compact`: a little lower): its glyph above, and below it the
-/// key that gives the order on a small keycap ("F", or "ALT F" for Alt+F), so the keys are
-/// learnt by looking. Pressed in and lit, with a lamp, while the order waits for its click.
-pub fn order_button(ui: &mut Ui, glyph: Glyph, active: bool, key: &str, width: f32, height: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+/// The room at a button's foot its keycap takes (points).
+const KEY_BAND: f32 = 13.0;
+
+/// The light of an order just given, over its button's steel and under its glyph (`flash` 1, fading
+/// to 0): what the click or the key did, seen where it was done. Dimmer with REDUCED FLASHES.
+fn flashed(painter: &Painter, rect: Rect, flash: f32) {
+    if flash <= 0.0 {
+        return;
+    }
+    let flash = if ta_ui::motion::reduced_flashes(painter.ctx()) { 0.4 * flash } else { flash };
+    let light = pal().accent_bright;
+    painter.rect_filled(rect.shrink(1.0), 2.0, light.gamma_multiply(0.36 * flash));
+    painter.rect_stroke(rect.shrink(0.5), 2.0, egui::Stroke::new(1.5, light.gamma_multiply(flash)), egui::StrokeKind::Inside);
+}
+
+/// An order button `size` large: its glyph above, and below it the key that gives the order on a
+/// small keycap ("F", or "ALT F" for Alt+F), so the keys are learnt by looking. Pressed in and
+/// lit, with a lamp, while the order waits for its click; `flash` lights it as the order is given
+/// ([`flashed`]).
+pub fn order_button(ui: &mut Ui, glyph: Glyph, active: bool, key: &str, size: Vec2, flash: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let hot = if response.hovered() { 1.0 } else { 0.0 };
         let down = active || response.is_pointer_button_down_on();
         let painter = ui.painter();
         painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, hot, down));
+        flashed(painter, rect, flash);
         let dy = if down { 1.0 } else { 0.0 };
-        let color = ink(Slab::Steel, hot, active);
-        let size = if height < 38.0 { 18.0 } else { 20.0 };
-        stamped(painter, Rect::from_center_size(pos2(rect.center().x, rect.top() + size / 2.0 + 4.5 + dy), vec2(size, size)), glyph, color);
+        let color = ink(Slab::Steel, hot, active || flash > 0.5);
+        // (In the middle of the room over its key, as large as that lets it be.)
+        let over = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - KEY_BAND + 1.0));
+        let side = (over.height() - 9.0).min(over.width() - 10.0).clamp(16.0, 28.0);
+        stamped(painter, Rect::from_center_size(over.center() + vec2(0.0, dy + 0.5), Vec2::splat(side)), glyph, color);
         keycap(painter, pos2(rect.center().x, rect.bottom() - 7.5 + dy), key, active, rect.width() - 3.0);
         if active {
             painter.add(metal::lamp(rect.right_top() + vec2(-5.5, 5.5), 2.2, pal().good, 1.0));
@@ -233,8 +252,10 @@ impl Lamp {
 /// `lamp` lit presses it in with its lamp (a cloak that is on), half lit shows it half on (some
 /// of the selection on); `warn` rusts it red (a countdown running); `steps`, which of how many
 /// settings it is at (a bit each: a mixed selection lights each of its own), as a column of lamps
-/// at its right.
-pub fn state_icon_button(ui: &mut Ui, glyph: Glyph, size: Vec2, lamp: Lamp, warn: bool, steps: Option<(u8, u8)>) -> Response {
+/// at its right. `key`, the key that changes it, on a keycap along its foot (none: the glyph has
+/// the button to itself); `flash` lights it as it changes ([`flashed`]).
+#[allow(clippy::too_many_arguments)]
+pub fn stance_button(ui: &mut Ui, glyph: Glyph, size: Vec2, lamp: Lamp, warn: bool, steps: Option<(u8, u8)>, key: &str, flash: f32) -> Response {
     let lit = lamp == Lamp::Lit;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
@@ -243,62 +264,26 @@ pub fn state_icon_button(ui: &mut Ui, glyph: Glyph, size: Vec2, lamp: Lamp, warn
         let kind = if warn { Slab::Rust } else { Slab::Steel };
         let painter = ui.painter();
         painter.add(metal::slab(ui.ctx(), rect, kind, hot, down));
-        let c = rect.center() + vec2(if steps.is_some() { -3.0 } else { 0.0 }, if down { 1.0 } else { 0.0 });
-        let glyph_size = (rect.height() - 8.0).clamp(14.0, 18.0);
-        stamped(painter, Rect::from_center_size(c, vec2(glyph_size, glyph_size)), glyph, ink(kind, hot, lit));
+        flashed(painter, rect, flash);
+        let dy = if down { 1.0 } else { 0.0 };
+        // (Its key along its foot: the glyph and the lamps in the room over it.)
+        let keyed = !key.is_empty() && rect.height() >= 28.0;
+        let over = if keyed { Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - KEY_BAND + 1.0)) } else { rect };
+        let c = over.center() + vec2(if steps.is_some() { -3.0 } else { 0.0 }, dy + if keyed { 0.5 } else { 0.0 });
+        let side = (over.height() - if keyed { 4.0 } else { 8.0 }).clamp(14.0, 18.0);
+        stamped(painter, Rect::from_center_size(c, Vec2::splat(side)), glyph, ink(kind, hot, lit || flash > 0.5));
         if let Some((lit, of)) = steps {
-            let spacing = ((rect.height() - 8.0) / f32::from(of.max(1))).min(6.0);
-            let first = rect.center().y - spacing * f32::from(of.saturating_sub(1)) / 2.0;
+            let spacing = ((over.height() - if keyed { 4.0 } else { 8.0 }) / f32::from(of.max(1))).min(6.0);
+            let first = over.center().y + if keyed { 0.5 } else { 0.0 } - spacing * f32::from(of.saturating_sub(1)) / 2.0;
             for k in 0..of {
                 painter.add(metal::lamp(pos2(rect.right() - 5.0, first + spacing * f32::from(k)), 1.7, pal().accent, if lit & 1 << k != 0 { 1.0 } else { 0.0 }));
             }
         } else if lamp != Lamp::Out {
             painter.add(metal::lamp(rect.right_top() + vec2(-5.5, 5.5), 2.2, pal().good, lamp.glow()));
         }
-    }
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// A standing order as a labelled button `size` large: its glyph at the left, in words what it is
-/// set to ("FIRE AT WILL"), and at the right which of its settings it is at as a row of lamps
-/// (`steps`: those lit, a bit each, a mixed selection's each of its own; how many there are). `lamp` lit presses it in with its lamp (a cloak
-/// that is on), half lit shows it half on (switches some on and some off); `warn` rusts it red (a
-/// countdown running); `text_size` is the lettering the family of buttons shares (see
-/// [`family_size`]).
-#[allow(clippy::too_many_arguments)]
-pub fn stance_button(ui: &mut Ui, glyph: Glyph, label: &str, size: Vec2, lamp: Lamp, warn: bool, steps: Option<(u8, u8)>, text_size: f32) -> Response {
-    let lit = lamp == Lamp::Lit;
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let hot = if response.hovered() { 1.0 } else { 0.0 };
-        let down = lit || response.is_pointer_button_down_on();
-        let kind = if warn { Slab::Rust } else { Slab::Steel };
-        let painter = ui.painter();
-        painter.add(metal::slab(ui.ctx(), rect, kind, hot, down));
-        let dy = if down { 1.0 } else { 0.0 };
-        let ink = ink(kind, hot, lit);
-        let side = (rect.height() - 8.0).clamp(14.0, 18.0);
-        let glyph_at = pos2(rect.left() + 5.0 + side / 2.0, rect.center().y + dy);
-        stamped(painter, Rect::from_center_size(glyph_at, vec2(side, side)), glyph, ink);
-        // The lamps down the right edge (a row of them: which setting it is at), or one when on.
-        let mut edge = rect.right() - 5.0;
-        if let Some((lit, of)) = steps {
-            for k in (0..of).rev() {
-                painter.add(metal::lamp(pos2(edge - 2.0, rect.center().y + dy), 1.9, pal().accent, if lit & 1 << k != 0 { 1.0 } else { 0.0 }));
-                edge -= 6.0;
-            }
-        } else if lamp != Lamp::Out {
-            painter.add(metal::lamp(pos2(edge - 2.5, rect.center().y + dy), 2.3, pal().good, lamp.glow()));
-            edge -= 8.0;
+        if keyed {
+            keycap(painter, pos2(rect.center().x, rect.bottom() - 7.0 + dy), key, lit, rect.width() - 3.0);
         }
-        let left = glyph_at.x + side / 2.0 + 5.0;
-        let room = (edge - 3.0 - left).max(8.0);
-        let galley = lettering(painter, label, text_size, room, ink);
-        let at = pos2(left + galley.size().x / 2.0, rect.center().y + dy);
-        metal::slab_text(&painter.with_clip_rect(rect.shrink(1.0)), at, galley, kind.light_text(), ink, down);
     }
     if response.clicked() {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
@@ -324,11 +309,6 @@ pub fn family_size<'a>(painter: &Painter, labels: impl IntoIterator<Item = (&'a 
 pub fn lettering(painter: &Painter, text: &str, size: f32, room: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let galley = painter.layout_no_wrap(text.to_string(), strong(size), color);
     if galley.size().x <= room { galley } else { painter.layout(text.to_string(), strong(size), color, room) }
-}
-
-/// How many order buttons a row of `width` points has room for: five, or six from 200 up.
-pub fn order_slots(width: f32) -> usize {
-    if width >= 200.0 { 6 } else { 5 }
 }
 
 #[cfg(test)]
@@ -377,9 +357,9 @@ mod tests {
             }
             (said.join(" "), wide)
         };
-        // (The least room a tile of the order grid has: six to a row 200 points wide.)
-        let least = ((200.0 - 5.0 * 4.0) / 6.0_f32).floor() - 3.0;
-        for room in [least, 36.0, 60.0] {
+        // (The least room a button of the command plate has, with nine orders to a row; six, in a
+        // small window; and plenty.)
+        for room in [27.0, crate::hud::ORDER_LEAST - 3.0, 60.0] {
             assert_eq!(drawn("R", room).0, "R");
             for key in ["Alt+F", "Ctrl+R", "Shift+F12", "Ctrl+Alt+Shift+R"] {
                 let (said, wide) = drawn(key, room);

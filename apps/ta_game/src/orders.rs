@@ -22,8 +22,8 @@ pub enum Kind {
     Upgrade,
 }
 
-/// The rows the plate sets the orders in: moving and fighting; work (mending, reclaiming,
-/// taking over, raising wrecks, extractors); and the special ones (cargo, the D-gun, Perspective).
+/// What an order is for: moving and fighting; work (mending, reclaiming, taking over, raising
+/// wrecks, extractors); and the special ones (cargo, the D-gun, Perspective).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Command,
@@ -41,7 +41,30 @@ pub struct Def {
     pub group: Group,
 }
 
+/// How many orders stand side by side on the command plate, in two rows.
+pub const COLUMNS: usize = 6;
+
 impl Def {
+    /// Its home on the command plate, a row (0: moving and fighting; 1: work and the special
+    /// orders) and a column. A few that hardly ever come together share one (a constructor's
+    /// REPAIR, a transport's LOAD).
+    fn home(&self) -> (usize, usize) {
+        match self.action {
+            "stop" => (0, 0),
+            "move" => (0, 1),
+            "attack" => (0, 2),
+            "fight" => (0, 3),
+            "patrol" => (0, 4),
+            "guard" => (0, 5),
+            "repair" | "load" => (1, 0),
+            "reclaim" | "unload" => (1, 1),
+            "capture" | "resurrect" => (1, 2),
+            "area_mex" | "remote_view" => (1, 3),
+            "dgun" | "upgrade" | "teleport" => (1, 4),
+            _ => (1, 5),
+        }
+    }
+
     /// Its key as the player has it bound.
     pub fn key(&self, game: &Game) -> String {
         game.keys.text_or(self.action, "")
@@ -169,43 +192,80 @@ pub fn available(game: &Game) -> Vec<Def> {
     out
 }
 
-/// The orders split into the rows they stand in: each group's, in `columns` to a row (a group
-/// with more than that goes on a second row), the groups apart.
-pub fn rows(defs: &[Def], columns: usize) -> Vec<Vec<Def>> {
-    let columns = columns.max(1);
-    let mut rows = Vec::new();
-    for group in [Group::Command, Group::Work, Group::Special] {
-        let of: Vec<Def> = defs.iter().copied().filter(|d| d.group == group).collect();
-        rows.extend(of.chunks(columns).map(<[Def]>::to_vec));
+/// The orders in their places on the command plate: how many columns, and the places of its two
+/// rows, left to right, the upper row first (none: that place stays empty). An order always stands
+/// at its home (`Def::home`), whatever else the selection can do, so that the hand finds it
+/// without looking; one whose home is taken goes to the next free place, the lower row's first.
+/// [`COLUMNS`] across, or more where a mixed selection can give more orders than those hold.
+pub fn places(defs: &[Def]) -> (usize, Vec<Option<Def>>) {
+    let columns = defs.len().div_ceil(2).max(COLUMNS);
+    let mut places = vec![None; 2 * columns];
+    let mut homeless = Vec::new();
+    for &def in defs {
+        let (row, column) = def.home();
+        let place = &mut places[row * columns + column];
+        if place.is_none() { *place = Some(def) } else { homeless.push(def) }
     }
-    rows
+    // (As many of the free places as they need, the lower row's first; then in reading order, so that
+    // LOAD stands over UNLOAD, or before it.)
+    let mut free: Vec<usize> = (columns..2 * columns).chain(0..columns).filter(|&i| places[i].is_none()).take(homeless.len()).collect();
+    free.sort_unstable();
+    for (place, def) in free.into_iter().zip(homeless) {
+        places[place] = Some(def);
+    }
+    (columns, places)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn def(group: Group, glyph: Glyph) -> Def {
-        Def { kind: Kind::Stop, glyph, action: "stop", group }
+    fn def(action: &'static str) -> Def {
+        Def { kind: Kind::Stop, glyph: Glyph::Stop, action, group: Group::Command }
     }
 
-    /// The groups stand in rows of their own, in order, and one wider than a row goes on.
+    /// Where each order stands: the actions of the places, by row.
+    fn laid_out(actions: &[&'static str]) -> Vec<Vec<&'static str>> {
+        let defs: Vec<Def> = actions.iter().map(|&a| def(a)).collect();
+        let (columns, places) = places(&defs);
+        assert_eq!(places.len(), 2 * columns);
+        assert_eq!(places.iter().flatten().count(), defs.len(), "none lost: {actions:?}");
+        places.chunks(columns).map(|row| row.iter().map(|p| p.map_or("", |d| d.action)).collect()).collect()
+    }
+
+    /// Every order keeps its place on the plate whoever is selected: moving and fighting in the
+    /// upper row, work and the special orders in the lower, an order the selection cannot give
+    /// leaving its place empty.
     #[test]
-    fn the_orders_stand_in_rows_by_group() {
-        let defs = [
-            def(Group::Command, Glyph::Stop),
-            def(Group::Special, Glyph::Load),
-            def(Group::Command, Glyph::Move),
-            def(Group::Work, Glyph::Repair),
-            def(Group::Command, Glyph::Attack),
-        ];
-        let rows = rows(&defs, 6);
-        let glyphs: Vec<Vec<Glyph>> = rows.iter().map(|r| r.iter().map(|d| d.glyph).collect()).collect();
-        assert_eq!(glyphs, [vec![Glyph::Stop, Glyph::Move, Glyph::Attack], vec![Glyph::Repair], vec![Glyph::Load]]);
-        // Six to a row at most: a seventh goes on a row of its own.
-        let seven: Vec<Def> = (0..7).map(|_| def(Group::Command, Glyph::Move)).collect();
-        assert_eq!(super::rows(&seven, 6).iter().map(Vec::len).collect::<Vec<_>>(), [6, 1]);
-        assert!(super::rows(&[], 6).is_empty());
+    fn the_orders_keep_their_places() {
+        let army = laid_out(&["stop", "move", "attack", "fight", "patrol", "guard", "perspective"]);
+        assert_eq!(army, [vec!["stop", "move", "attack", "fight", "patrol", "guard"], vec!["", "", "", "", "", "perspective"]]);
+        let commander = laid_out(&["stop", "move", "attack", "fight", "patrol", "guard", "repair", "reclaim", "capture", "area_mex", "dgun", "perspective"]);
+        assert_eq!(commander[1], ["repair", "reclaim", "capture", "area_mex", "dgun", "perspective"]);
+        // A transport's cargo orders stand where a constructor's work does.
+        let transport = laid_out(&["stop", "move", "patrol", "guard", "load", "unload", "perspective"]);
+        assert_eq!(transport, [vec!["stop", "move", "", "", "patrol", "guard"], vec!["load", "unload", "", "", "", "perspective"]]);
+        // A building's lone Stop.
+        assert_eq!(laid_out(&["stop"]), [vec!["stop", "", "", "", "", ""], vec![""; 6]]);
+        assert_eq!(laid_out(&[]), [vec![""; 6], vec![""; 6]]);
+    }
+
+    /// Orders that share a home, all of them to give at once (a transport among constructors): the
+    /// first keeps it, the others take the free places, the lower row's first; and more orders than
+    /// two rows of six hold take more columns, never a third row.
+    #[test]
+    fn orders_that_share_a_place_find_another() {
+        let mixed = laid_out(&["stop", "move", "attack", "fight", "patrol", "guard", "repair", "reclaim", "load", "unload", "perspective"]);
+        assert_eq!(mixed[1], ["repair", "reclaim", "load", "unload", "", "perspective"]);
+        // The Commander with a transport: a column more, LOAD over UNLOAD in it.
+        let cargo = laid_out(&["stop", "move", "attack", "fight", "patrol", "guard", "repair", "reclaim", "capture", "area_mex", "load", "unload", "dgun", "perspective"]);
+        assert_eq!(cargo.iter().map(|row| row[6]).collect::<Vec<_>>(), ["load", "unload"]);
+        assert_eq!(cargo[1][..6], ["repair", "reclaim", "capture", "area_mex", "dgun", "perspective"]);
+        let every = ["stop", "move", "attack", "fight", "patrol", "guard", "repair", "reclaim", "capture", "resurrect", "area_mex", "load", "unload", "dgun", "remote_view", "teleport", "upgrade", "perspective"];
+        let all = laid_out(&every);
+        assert_eq!((all.len(), all[0].len()), (2, 9));
+        assert_eq!(&all[0][..6], ["stop", "move", "attack", "fight", "patrol", "guard"]);
+        assert_eq!(&all[1][..6], ["repair", "reclaim", "capture", "area_mex", "dgun", "perspective"]);
     }
 
     /// What an upgrade is called: the new type's name where it has its own, its tech level where

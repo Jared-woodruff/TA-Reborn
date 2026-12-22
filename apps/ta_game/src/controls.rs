@@ -2,8 +2,14 @@
 //! appear as `{action}` and show whatever they are bound to; `{order_click}`,
 //! `{order_drag}`, `{deselect}` and `{look_click}` follow the button that gives orders
 //! (`keys::fill`). What has no key is left out.
+//!
+//! It is one sheet, as a reference card is: the sections side by side in as many columns as the
+//! screen is wide enough for, each section whole, the sheet as tall as they are, up to the
+//! screen (where all of them together do not fit, they scroll; one at a time, by its tab, fits).
 
-use egui::RichText;
+use std::sync::Arc;
+
+use egui::{Rect, RichText, Vec2, pos2, vec2};
 use ta_config::keys::Chord;
 use ta_ui::i18n::n;
 use ta_ui::panel::{self, Exit, Panel};
@@ -129,65 +135,101 @@ fn keys_of(keys: &str) -> Vec<&str> {
     keys.split(" / ").flat_map(|alternative| alternative.split(", ")).collect()
 }
 
-/// A key cap ([`panel::keycap`]) no wider than `width`: the lettering of a longer one (a mouse
-/// action in words, a translation) runs on over more lines, so that it keeps to the keys' column.
-fn keycap(ui: &mut egui::Ui, text: &str, width: f32) {
-    let lettering = || RichText::new(text).font(crate::theme::strong(12.0));
-    let line = ta_ui::widgets::galley(ui, lettering());
-    if line.size().x + 14.0 <= width {
-        panel::keycap(ui, text);
-        return;
-    }
-    let galley = egui::WidgetText::from(lettering()).into_galley(ui, Some(egui::TextWrapMode::Wrap), (width - 14.0).max(24.0), egui::TextStyle::Body);
-    // (As tall as a key, 22, and a line more for each line more.)
-    let size = egui::vec2(galley.size().x + 14.0, galley.size().y + 22.0 - line.size().y);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Steel, 0.0, false));
-    ta_ui::metal::slab_text(ui.painter(), rect.center() - egui::vec2(0.0, 0.5), galley, true, CREAM, false);
+/// How high a key's cap is, and its lettering's room each side.
+const CAP: f32 = 22.0;
+const CAP_PAD: f32 = 7.0;
+/// The gap between two caps, and between a row's lines of them.
+const CAP_GAP: f32 = 4.0;
+/// Between a row and the next, between its keys and its words, and the words' size.
+const ROW_GAP: f32 = 4.0;
+const KEYS_GAP: f32 = 10.0;
+const WORDS: f32 = 13.5;
+
+/// How wide the keys have it in a column `width` wide.
+fn keys_width(width: f32) -> f32 {
+    (width * 0.38).clamp(128.0, 180.0)
 }
 
-/// A row: the keys (" / " between alternatives) in a column of their own, the description (as it is
-/// to be read) wrapping beside them, its first line level with the first row of keys. Returns the
-/// room it takes.
-fn row(ui: &mut egui::Ui, keys: &str, what: &str) -> egui::Rect {
-    // (A row of keys is as tall as a key, 22, and a little.)
-    const KEYS_ROW: f32 = 24.0;
-    let key_width = (ui.available_width() * 0.4).clamp(150.0, 220.0);
-    let rect = ui
-        .horizontal_top(|ui| {
-            let keys_layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
-            ui.allocate_ui_with_layout(egui::vec2(key_width, KEYS_ROW), keys_layout, |ui| {
-                ui.set_width(key_width);
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                let slash = ui.painter().layout_no_wrap("/".to_string(), egui::TextStyle::Body.resolve(ui.style()), STEEL_DIM);
-                let parts = keys_of(keys);
-                for (i, part) in parts.iter().enumerate() {
-                    let part = ta_ui::i18n::t(part);
-                    // The "/" goes with the key before it (laid out as one, as wide as both), so
-                    // that a long list wraps after it, as text does, rather than leaving it at the
-                    // head of a line.
-                    let separated = i + 1 < parts.len();
-                    let after = if separated { 4.0 + slash.size().x } else { 0.0 };
-                    let room = key_width - after;
-                    let key = ta_ui::widgets::galley(ui, RichText::new(part).font(crate::theme::strong(12.0)));
-                    let size = egui::vec2((key.size().x + 14.0).min(room) + after, 22.0);
-                    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                        keycap(ui, part, room);
-                        if separated {
-                            ui.label(RichText::new("/").color(STEEL_DIM));
-                        }
-                    });
-                }
-            });
-            ui.vertical(|ui| {
-                ui.add_space(((KEYS_ROW - ui.text_style_height(&egui::TextStyle::Body)) / 2.0).max(0.0));
-                ui.add(egui::Label::new(RichText::new(what).color(TEXT)).wrap());
-            });
-        })
-        .response
-        .rect;
-    ui.add_space(3.0);
+/// One of a row's keys: its cap, down and right from the row's top left, its lettering, and whether
+/// another follows (a stroke between them).
+struct Cap {
+    at: Rect,
+    lettering: Arc<egui::Galley>,
+    more: bool,
+}
+
+/// A row's keys (" / " between alternatives) as caps in `width`, and how tall they stand. The stroke
+/// goes with the key before it, so that a long list wraps after it, as text does, rather than leaving
+/// it at the head of a line; a cap too long for its room (a mouse action in words, a translation) is
+/// lettered over more lines, as tall as a key and a line more for each.
+fn caps(ui: &egui::Ui, keys: &str, width: f32) -> (Vec<Cap>, f32) {
+    let lettering = |words: &str| RichText::new(words).font(crate::theme::strong(12.0));
+    let stroke = w::galley(ui, lettering("/")).size().x + CAP_GAP;
+    let parts = keys_of(keys);
+    let (mut x, mut y, mut tall) = (0.0f32, 0.0f32, 0.0f32);
+    let mut out = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let part = ta_ui::i18n::t(part);
+        let more = i + 1 < parts.len();
+        let after = if more { stroke } else { 0.0 };
+        let line = w::galley(ui, lettering(part));
+        let (galley, size) = if line.size().x + 2.0 * CAP_PAD + after <= width {
+            let size = vec2(line.size().x + 2.0 * CAP_PAD, CAP);
+            (line, size)
+        } else {
+            let galley = egui::WidgetText::from(lettering(part)).into_galley(ui, Some(egui::TextWrapMode::Wrap), (width - after - 2.0 * CAP_PAD).max(24.0), egui::TextStyle::Body);
+            let size = galley.size() + vec2(2.0 * CAP_PAD, CAP - line.size().y);
+            (galley, size)
+        };
+        if x > 0.0 && x + size.x + after > width + 0.5 {
+            (x, y, tall) = (0.0, y + tall + CAP_GAP, 0.0);
+        }
+        out.push(Cap { at: Rect::from_min_size(pos2(x, y), size), lettering: galley, more });
+        x += size.x + after + CAP_GAP;
+        tall = tall.max(size.y);
+    }
+    (out, y + tall)
+}
+
+/// What a row's keys do, in the room its keys leave in a column `width` wide.
+fn words(ui: &egui::Ui, what: &str, width: f32) -> Arc<egui::Galley> {
+    let text = RichText::new(what).font(crate::theme::body(WORDS)).color(TEXT);
+    egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), (width - keys_width(width) - KEYS_GAP).max(60.0), egui::TextStyle::Body)
+}
+
+/// How far down a row its words start: their first line level with its first keys.
+fn words_drop(galley: &egui::Galley) -> f32 {
+    ((CAP - galley.rows.first().map_or(0.0, |row| row.rect().height())) / 2.0).max(0.0)
+}
+
+/// How tall a row is in a column `width` wide.
+fn row_height(ui: &egui::Ui, keys: &str, what: &str, width: f32) -> f32 {
+    let galley = words(ui, what, width);
+    caps(ui, keys, keys_width(width)).1.max(words_drop(&galley) + galley.size().y)
+}
+
+/// A row: the keys in a column of their own, the description (as it is to be read) wrapping beside
+/// them, its first line level with the first row of keys. Returns the room it takes.
+fn row(ui: &mut egui::Ui, keys: &str, what: &str) -> Rect {
+    let width = ui.available_width();
+    let galley = words(ui, what, width);
+    let (caps, tall) = caps(ui, keys, keys_width(width));
+    let drop = words_drop(&galley);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, tall.max(drop + galley.size().y)), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{keys}: {what}")));
+    if !ui.is_rect_visible(rect) {
+        return rect;
+    }
+    let painter = ui.painter();
+    for cap in caps {
+        let at = cap.at.translate(rect.min.to_vec2());
+        painter.add(ta_ui::metal::slab(ui.ctx(), at, ta_ui::metal::Slab::Steel, 0.0, false));
+        ta_ui::metal::slab_text(painter, at.center() - vec2(0.0, 0.5), cap.lettering, true, CREAM, false);
+        if cap.more {
+            painter.text(pos2(at.right() + CAP_GAP, at.top() + CAP / 2.0 - 0.5), egui::Align2::LEFT_CENTER, "/", crate::theme::strong(12.0), STEEL_DIM);
+        }
+    }
+    painter.galley(rect.min + vec2(keys_width(width) + KEYS_GAP, drop), galley, TEXT);
     rect
 }
 
@@ -222,6 +264,11 @@ impl Rows {
     /// The row started ends with what `ui` holds now.
     pub fn end(&mut self, ui: &egui::Ui) {
         self.end_at(ui.min_rect().bottom());
+    }
+
+    /// How far down from the list's top the rows reach.
+    pub fn height(&self) -> f32 {
+        self.spans.iter().fold(0.0, |foot, span| foot.max(span.1))
     }
 
     /// How far down a view onto the rows `room` deep may reach, at most, for its edge to fall
@@ -323,51 +370,74 @@ fn found(sections: Vec<Section>, words: &str) -> Vec<Section> {
         .collect()
 }
 
-/// An entry of the reference's columns.
-#[derive(Debug)]
-enum Entry<'a> {
-    Heading(&'static str),
-    Row(&'a str, &'static str),
+/// A column of the reference: the sections in it, each its title (none where a section alone runs on
+/// from the column before, its title over them all) and its rows.
+type Column<'a> = Vec<(Option<&'static str>, &'a [(String, &'static str)])>;
+
+/// The least a column is wide, and the most, and how many there are at the most.
+const COLUMN: (f32, f32) = (360.0, 470.0);
+const COLUMNS: usize = 4;
+/// A section's heading, and the gap over one that follows another.
+const HEADING: f32 = 27.0;
+const SECTION_GAP: f32 = 16.0;
+/// A section alone on the sheet is dealt out over the columns from this tall on.
+const SHARED: f32 = 190.0;
+
+/// How many columns `width` holds, and how wide each is.
+fn columns(width: f32) -> (usize, f32) {
+    let count = (((width + w::COLUMN_GAP) / (COLUMN.0 + w::COLUMN_GAP)).floor().max(1.0) as usize).min(COLUMNS);
+    (count, (width - w::COLUMN_GAP * (count - 1) as f32) / count as f32)
 }
 
-/// `sections` in two columns about as long as each other (a heading counted as a row and a
-/// half, a row as the lines its words take, about); a section running on into the second column
-/// has its heading again at its top; the first column never ends with a heading, and holds a
-/// section too short to share.
-fn two_columns(sections: &[Section]) -> [Vec<Entry<'_>>; 2] {
-    let mut first: Vec<Entry> = Vec::new();
-    for (title, rows) in sections {
-        first.push(Entry::Heading(title));
-        first.extend(rows.iter().map(|(keys, what)| Entry::Row(keys, what)));
-    }
-    let weight = |entry: &Entry| match entry {
-        Entry::Heading(_) => 1.5,
-        Entry::Row(_, what) => 1.0 + (ta_ui::i18n::t(what).chars().count() / 70) as f32 * 0.6,
+/// How tall a column comes out, `tall` how tall a row is.
+fn column_height(column: &Column, tall: &impl Fn(&(String, &'static str)) -> f32) -> f32 {
+    let of = |(title, rows): &(Option<&'static str>, &[(String, &'static str)])| {
+        title.map_or(0.0, |_| HEADING) + rows.iter().map(tall).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32
     };
-    let half = first.iter().map(weight).sum::<f32>() / 2.0;
-    let mut split = first.len();
-    let mut sum = 0.0;
-    for (i, entry) in first.iter().enumerate() {
-        if sum + weight(entry) / 2.0 > half {
-            split = i;
-            break;
+    column.iter().map(of).sum::<f32>() + SECTION_GAP * column.len().saturating_sub(1) as f32
+}
+
+/// `sections` in `count` columns, `tall` how tall a row is: each section whole, in the column that is
+/// the shortest so far, so that they come out about as long as each other and a section is read down
+/// one of them. A section alone (its tab chosen, or all a search finds) is dealt out over them, its
+/// rows in reading order down each.
+fn in_columns<'a>(sections: &'a [Section], count: usize, tall: &impl Fn(&(String, &'static str)) -> f32) -> Vec<Column<'a>> {
+    let mut out: Vec<Column> = vec![Vec::new(); count.max(1)];
+    if let [(_, rows)] = sections {
+        // (Over no more of them than it fills to a fair height, all about as long as each other: the
+        // least height at which it goes into so many, from an even share of it on.)
+        let pieces = |limit: f32| -> Vec<std::ops::Range<usize>> {
+            let (mut pieces, mut start, mut sum) = (Vec::new(), 0, 0.0);
+            for (i, row) in rows.iter().enumerate() {
+                let row = tall(row);
+                if i > start && sum + ROW_GAP + row > limit {
+                    pieces.push(start..i);
+                    (start, sum) = (i, row);
+                } else {
+                    sum += row + if i > start { ROW_GAP } else { 0.0 };
+                }
+            }
+            pieces.push(start..rows.len());
+            pieces
+        };
+        let whole = rows.iter().map(|row| tall(row) + ROW_GAP).sum::<f32>();
+        let used = ((whole / SHARED).ceil() as usize).clamp(1, out.len());
+        let mut limit = whole / used as f32;
+        let mut dealt = pieces(limit);
+        while dealt.len() > used {
+            limit += 4.0;
+            dealt = pieces(limit);
         }
-        sum += weight(entry);
+        for (column, piece) in out.iter_mut().zip(dealt) {
+            column.push((None, &rows[piece]));
+        }
+        return out;
     }
-    // (A heading goes with its first row.)
-    if split > 0 && matches!(first[split - 1], Entry::Heading(_)) {
-        split -= 1;
+    for (title, rows) in sections {
+        let shortest = (0..out.len()).min_by(|&a, &b| column_height(&out[a], tall).total_cmp(&column_height(&out[b], tall))).unwrap_or(0);
+        out[shortest].push((Some(title), rows));
     }
-    if split == 0 {
-        split = first.len();
-    }
-    let mut second = Vec::new();
-    if matches!(first.get(split), Some(Entry::Row(..))) {
-        let title = first[..split].iter().rev().find_map(|entry| match entry { Entry::Heading(title) => Some(*title), Entry::Row(..) => None });
-        second.extend(title.map(Entry::Heading));
-    }
-    second.extend(first.drain(split..));
-    [first, second]
+    out
 }
 
 /// What the reference shows: everything, or the section of that title.
@@ -379,56 +449,93 @@ enum Shown {
 }
 
 /// Draws the reference (with the current key bindings and mouse buttons) in the middle of
-/// `room`, the part of the screen the battle's interface leaves free, and no bigger than it
-/// (it covered the resource bar): a search over it, and a tab for each section (there was
-/// room for five rows of all of them); `open` turns false once closed. Returns true when the
-/// player asks to change the keys.
-pub fn window(ctx: &egui::Context, open: &mut bool, keys: &ta_config::Keys, controls: &ta_config::Gameplay, room: egui::Rect) -> bool {
+/// `room`, and no bigger than it: a search over it, and a tab for each section; `open` turns false
+/// once closed. Returns true when the player asks to change the keys.
+pub fn window(ctx: &egui::Context, open: &mut bool, keys: &ta_config::Keys, controls: &ta_config::Gameplay, room: Rect) -> bool {
+    let sheet = sheet(ctx, keys, controls, room);
+    if sheet.exit || sheet.change {
+        *open = false;
+    }
+    sheet.change
+}
+
+/// The reference as drawn: the panel, whether it was closed or the keys are to be changed, and
+/// whether all it shows is in sight.
+struct Sheet {
+    #[cfg_attr(not(test), allow(dead_code))]
+    rect: Rect,
+    exit: bool,
+    change: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    whole: bool,
+}
+
+/// What it shows, and what is searched for: kept for the next time it opens.
+fn view_id() -> egui::Id {
+    egui::Id::new("controls_view")
+}
+
+fn sheet(ctx: &egui::Context, keys: &ta_config::Keys, controls: &ta_config::Gameplay, room: Rect) -> Sheet {
     // (Its frame, header and tools round the list, as laid out last frame; and 10 clear of the
     // room's edges, where a dialog is kept, or it is shown smaller to fit, its lettering blurred.)
     let chrome_id = egui::Id::new("controls_chrome");
-    let chrome = ctx.data(|d| d.get_temp::<egui::Vec2>(chrome_id)).unwrap_or(egui::vec2(48.0, 230.0)) + egui::vec2(20.0, 20.0);
-    let page = Panel::new("CONTROLS").width((room.width() - chrome.x).clamp(320.0, 1300.0)).exit(Exit::Close);
-    let max_height = (room.height() - chrome.y).clamp(240.0, 640.0);
-    // What it shows, and what is searched for (kept for the next time it opens).
-    let view_id = egui::Id::new("controls_view");
-    let (mut shown, mut search): (Shown, String) = ctx.data(|d| d.get_temp(view_id)).unwrap_or_default();
+    let chrome = ctx.data(|d| d.get_temp::<Vec2>(chrome_id)).unwrap_or(vec2(56.0, 172.0)) + vec2(20.0, 20.0);
+    let widest = COLUMN.1 * COLUMNS as f32 + w::COLUMN_GAP * (COLUMNS - 1) as f32;
+    let page = Panel::new("CONTROLS").width((room.width() - chrome.x).clamp(320.0, widest)).exit(Exit::Close);
+    let (mut shown, mut search): (Shown, String) = ctx.data(|d| d.get_temp(view_id())).unwrap_or_default();
     // Each column's rows as laid out last frame, for what it showed then: a column shows only
     // the rows wholly above the view's foot (through one, the foot showed the tops of a line of
-    // text). The two columns' rows seldom part at the same height: cut short to where they did,
+    // text). The columns' rows seldom part at the same height: cut short to where they did,
     // the list lost a good part of its height.
     let rows_id = egui::Id::new("controls_rows");
     let (rows_for, shown_rows): ((Shown, String), Vec<Rows>) = ctx.data(|d| d.get_temp(rows_id)).unwrap_or_default();
-    let all = sections(keys, controls);
+    // (The keys named in what a row does filled in too.)
+    let all: Vec<(&'static str, Vec<(String, &'static str)>)> = sections(keys, controls);
+    let what = |row: &(String, &'static str)| crate::keys::fill(row.1, keys, controls.order_button);
     let mut change = false;
-    let mut list = egui::Rect::NOTHING;
+    let mut list = Rect::NOTHING;
+    let mut whole = true;
     let mut laid_out: Vec<Rows> = Vec::new();
     let mut laid_out_for = (shown, search.clone());
     let response = panel::modal_within(ctx, "controls", page, true, room, |ui| {
         // The search, and the sections shown: every one, or one (a drop-down list where their
-        // tabs do not fit).
-        ui.horizontal(|ui| {
+        // tabs do not fit); at the end, the way to the keys' settings.
+        let tools = ui.available_width();
+        ui.allocate_ui_with_layout(vec2(tools, 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if w::search_field(ui, &mut search, ta_ui::i18n::t("Search the controls…"), 240.0, None).changed() && !search.trim().is_empty() {
-                // (Found in every section, as the tabs then say.)
-                shown = Shown::All;
-            }
-            let mut tabs = vec![(Shown::All, n("ALL"))];
-            tabs.extend(all.iter().map(|&(title, _)| (Shown::Section(title), title)));
-            w::segmented(ui, &mut shown, &tabs);
+            change = ui.add(w::ActionButton::secondary("CHANGE KEYS AND BUTTONS").height(28.0)).clicked();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if w::search_field(ui, &mut search, ta_ui::i18n::t("Search the controls…"), (tools * 0.18).clamp(170.0, 260.0), None).changed() && !search.trim().is_empty() {
+                    // (Found in every section, as the tabs then say.)
+                    shown = Shown::All;
+                }
+                let mut tabs = vec![(Shown::All, n("ALL"))];
+                tabs.extend(all.iter().map(|&(title, _)| (Shown::Section(title), title)));
+                w::segmented(ui, &mut shown, &tabs);
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         let picked = all.iter().filter(|(title, _)| shown == Shown::All || shown == Shown::Section(title)).cloned().collect();
         let matching = found(picked, &search.trim().to_lowercase());
         laid_out_for = (shown, search.clone());
         let fresh = rows_for == laid_out_for;
-        // (As tall whatever it shows: the search over it stays where it is as words are typed.)
-        let area = egui::ScrollArea::vertical().id_salt(("controls_list", shown)).max_height(max_height).min_scrolled_height(max_height).auto_shrink([false, false]);
-        list = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
+        // As tall as every section together is, up to the room, whatever it shows: the search and
+        // the tabs over it stay where they are as words are typed and sections gone through.
+        let (count, wide) = columns(ui.available_width());
+        let tall = |width: f32| {
+            let ui = &*ui;
+            move |row: &(String, &'static str)| row_height(ui, &row.0, &crate::keys::fill(row.1, keys, controls.order_button), width)
+        };
+        let most = (room.height() - chrome.y).max(120.0);
+        let takes = in_columns(&all, count, &tall(wide)).iter().map(|column| column_height(column, &tall(wide))).fold(0.0, f32::max) + 8.0;
+        let height = takes.min(most);
+        let area = egui::ScrollArea::vertical().id_salt(("controls_list", shown)).max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+        let shown_list = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if matching.is_empty() {
+                ui.spacing_mut().item_spacing.y = 8.0;
                 ui.add_space(8.0);
                 ui.label(RichText::new(ta_ui::i18n::t("No control matches. Try another word, or clear the search.")).color(STEEL));
-                ui.add_space(4.0);
                 if ui.add(w::ActionButton::secondary("CLEAR")).clicked() {
                     search.clear();
                 }
@@ -436,8 +543,17 @@ pub fn window(ctx: &egui::Context, open: &mut bool, keys: &ta_config::Keys, cont
             }
             // (The content's clip is the view.)
             let foot = ui.clip_rect().bottom();
-            let parts = two_columns(&matching);
-            w::columns(ui, 2, |columns| {
+            let (count, wide) = columns(ui.available_width());
+            let parts = in_columns(&matching, count, &|row: &(String, &'static str)| row_height(ui, &row.0, &what(row), wide));
+            let heading = |ui: &mut egui::Ui, title: &str| {
+                let top = ui.cursor().top();
+                w::card_title(ui, title);
+                ui.add_space((HEADING - (ui.cursor().top() - top)).max(0.0));
+            };
+            if let [(title, _)] = &matching[..] {
+                heading(ui, title);
+            }
+            w::columns(ui, count, |columns| {
                 let mut column_rows: Vec<Rows> = columns.iter().map(Rows::new).collect();
                 if fresh {
                     for (ui, (last, rows)) in columns.iter_mut().zip(shown_rows.iter().zip(&column_rows)) {
@@ -446,44 +562,37 @@ pub fn window(ctx: &egui::Context, open: &mut bool, keys: &ta_config::Keys, cont
                         ui.set_clip_rect(clip);
                     }
                 }
-                for ((ui, entries), rows_here) in columns.iter_mut().zip(&parts).zip(column_rows.iter_mut()) {
-                    for (i, entry) in entries.iter().enumerate() {
-                        match *entry {
-                            Entry::Heading(title) => {
-                                if i > 0 {
-                                    ui.add_space(12.0);
-                                }
-                                rows_here.start(ui);
-                                panel::section(ui, title);
+                for ((ui, sections), rows_here) in columns.iter_mut().zip(&parts).zip(column_rows.iter_mut()) {
+                    for (i, (title, rows)) in sections.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(SECTION_GAP);
+                        }
+                        if let Some(title) = title {
+                            rows_here.start(ui);
+                            heading(ui, title);
+                        }
+                        for (k, r) in rows.iter().enumerate() {
+                            if k > 0 {
+                                ui.add_space(ROW_GAP);
                             }
-                            Entry::Row(on, what) => {
-                                rows_here.start(ui);
-                                let r = row(ui, on, &crate::keys::fill(what, keys, controls.order_button));
-                                rows_here.end_at(r.bottom());
-                            }
+                            rows_here.start(ui);
+                            let taken = row(ui, &r.0, &what(r));
+                            rows_here.end_at(taken.bottom());
                         }
                     }
                 }
                 laid_out = column_rows;
             });
-        })
-        .inner_rect;
-        panel::rule(ui);
-        // (A row as tall as the button: laid out right to left, it took all the height there
-        // was, and the sheet ran down the screen whatever its list.)
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            change = ui.add(ta_ui::widgets::ActionButton::secondary("CHANGE KEYS AND BUTTONS").size(240.0, 34.0)).clicked();
         });
+        whole = shown_list.content_size.y <= shown_list.inner_rect.height() + 0.5;
+        list = shown_list.inner_rect;
     });
-    ctx.data_mut(|d| d.insert_temp(view_id, (shown, search)));
+    ctx.data_mut(|d| d.insert_temp(view_id(), (shown, search)));
     if list.is_positive() {
         ctx.data_mut(|d| d.insert_temp(chrome_id, response.rect.size() - list.size()));
         ctx.data_mut(|d| d.insert_temp(rows_id, (laid_out_for, laid_out)));
     }
-    if response.exit || change {
-        *open = false;
-    }
-    change
+    Sheet { rect: response.rect, exit: response.exit, change, whole }
 }
 
 #[cfg(test)]
@@ -615,24 +724,68 @@ mod tests {
         assert_eq!(super::found(all.clone(), "").len(), all.len());
     }
 
+    /// The sections stand whole, in columns about as long as each other; one alone is dealt out over
+    /// them in reading order, a short one down the first; every row once.
     #[test]
     fn columns_share_the_rows() {
-        use super::Entry::{Heading, Row};
-        let part = |title, rows: usize| (title, (0..rows).map(|i| (format!("K{i}"), "x")).collect::<Vec<_>>());
-        // One section: its heading again over the second column.
-        let one = [part("A", 8)];
-        let [first, second] = super::two_columns(&one);
-        assert!(matches!(first[0], Heading("A")) && matches!(second[0], Heading("A")), "{first:?} {second:?}");
-        assert_eq!(first.len() + second.len(), 10);
-        // A row alone stays in the first.
-        let alone = [part("A", 1)];
-        let [first, second] = super::two_columns(&alone);
-        assert_eq!((first.len(), second.len()), (2, 0));
-        // Never a heading last in the first column; every row once.
-        let two = [part("A", 3), part("B", 3)];
-        let [first, second] = super::two_columns(&two);
-        assert!(matches!(first.last(), Some(Row(..))), "{first:?}");
-        assert_eq!(first.iter().chain(&second).filter(|e| matches!(e, Row(..))).count(), 6);
+        let part = |title, rows: usize| (title, (0..rows).map(|i| (format!("{title}{i}"), "x")).collect::<Vec<_>>());
+        let tall = |_: &(String, &'static str)| 20.0;
+        let keys = |columns: &[super::Column]| columns.iter().map(|c| c.iter().flat_map(|(_, rows)| rows.iter().map(|r| r.0.clone())).collect::<Vec<_>>()).collect::<Vec<_>>();
+        // Several: each whole under its title, in the shortest column so far.
+        let many = [part("A", 6), part("B", 9), part("C", 2), part("D", 5), part("E", 4)];
+        for count in 1..=4 {
+            let columns = super::in_columns(&many, count, &tall);
+            assert_eq!(columns.len(), count);
+            let mut stood: Vec<_> = columns.iter().flatten().map(|(title, rows)| (title.unwrap(), rows.len())).collect();
+            stood.sort_unstable();
+            assert_eq!(stood, [("A", 6), ("B", 9), ("C", 2), ("D", 5), ("E", 4)], "{count}");
+            let heights: Vec<f32> = columns.iter().map(|c| super::column_height(c, &tall)).collect();
+            let (least, most) = heights.iter().fold((f32::MAX, 0.0f32), |(l, m), &h| (l.min(h), m.max(h)));
+            assert!(most - least <= super::HEADING + 9.0 * 25.0, "{count}: {heights:?}");
+        }
+        let three = super::in_columns(&many, 3, &tall);
+        assert_eq!(three.iter().map(|c| c.iter().map(|s| s.0.unwrap()).collect::<Vec<_>>()).collect::<Vec<_>>(), [vec!["A", "E"], vec!["B"], vec!["C", "D"]]);
+        // One: dealt out in reading order, its title over them all.
+        let one = [part("K", 20)];
+        let dealt = super::in_columns(&one, 3, &tall);
+        assert!(dealt.iter().flatten().all(|(title, _)| title.is_none()));
+        let dealt = keys(&dealt);
+        assert_eq!(dealt.concat(), (0..20).map(|i| format!("K{i}")).collect::<Vec<_>>());
+        assert_eq!(dealt.iter().map(Vec::len).collect::<Vec<_>>(), [7, 7, 6]);
+        // A short one stays in the first column, a little longer one takes the next; nothing at all in none.
+        assert_eq!(keys(&super::in_columns(&[part("S", 3)], 3, &tall)).iter().map(Vec::len).collect::<Vec<_>>(), [3, 0, 0]);
+        assert_eq!(keys(&super::in_columns(&[part("S", 9)], 3, &tall)).iter().map(Vec::len).collect::<Vec<_>>(), [5, 4, 0]);
+        assert!(super::in_columns(&[], 2, &tall).iter().all(Vec::is_empty));
+    }
+
+    /// The sheet keeps to its room at every size of screen and in every language, shown at its full
+    /// size; and where the screen is 720 points tall or more, every section stands whole by itself,
+    /// without a scroll bar.
+    #[test]
+    fn the_sheet_fits_the_screen() {
+        crate::hud::languages::each("controls::tests::the_sheet_fits_the_screen", &crate::hud::languages::ALL, |code| {
+            let (keys, play) = (ta_config::Keys::default(), ta_config::Gameplay::default());
+            let views: Vec<super::Shown> = std::iter::once(super::Shown::All).chain(super::sections(&keys, &play).iter().map(|&(title, _)| super::Shown::Section(title))).collect();
+            for (wide, high) in [(1024.0, 576.0), (1067.0, 600.0), (1280.0, 720.0), (1297.0, 730.0), (1920.0, 1080.0), (2293.0, 960.0), (2560.0, 1440.0)] {
+                let ctx = egui::Context::default();
+                ta_ui::theme::install(&ctx);
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(wide, high));
+                let mut clock = 0.0;
+                for &view in &views {
+                    ctx.data_mut(|d| d.insert_temp(super::view_id(), (view, String::new())));
+                    let mut last = None;
+                    for _ in 0..8 {
+                        clock += 0.2;
+                        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+                        ctx.run_ui(input, |ui| last = Some(super::sheet(ui.ctx(), &keys, &play, screen))).drop_without_applying_deltas();
+                    }
+                    let sheet = last.unwrap();
+                    println!("{code} {wide}x{high} {view:?}: {:?} whole {}", sheet.rect, sheet.whole);
+                    assert!(screen.shrink(9.0).contains_rect(sheet.rect), "{code}, {wide}x{high}, {view:?}: {:?}", sheet.rect);
+                    assert!(high < 720.0 || view == super::Shown::All || sheet.whole, "{code}, {wide}x{high}, {view:?}: it scrolls");
+                }
+            }
+        });
     }
 
     #[test]

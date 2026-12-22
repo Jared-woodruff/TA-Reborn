@@ -1,75 +1,84 @@
 //! The modern HUD's command deck, along the foot of the screen, where TA's side panel took a
-//! column of it: up to three plates of steel, each as large as what it holds, the battlefield
-//! between and above them. (The minimap is not on the deck: it stands at the top right, under the
-//! top bar, in a plate of its own, and the economy's readout is in the top bar.)
+//! column of it: plates of steel in two wings, each as large as what it holds, the battlefield
+//! open between them and above. (The minimap is not on the deck: it stands at the top right, under
+//! the top bar, in a plate of its own, and the economy's readout is in the top bar.)
 //!
-//! * At the left, the player's forces by group, a click away each, the group the selection is
-//!   (or is in) lit.
-//! * In the middle, the selection: its picture, what it is doing, its health and rank, beside
-//!   the kinds of a mixed selection (a click keeps one), the switches that narrow it, and a
-//!   factory's or a constructor's queue. With nothing selected there is no middle plate.
-//! * At the right, when something of ours is selected, its orders (in rows by kind) and beside
-//!   them its stance (the standing orders, in words), and its build menu, grouped by purpose on
-//!   tabs, the costs on the pictures, as many across as fit in two rows (on pages past that).
+//! * The left wing: the player's forces by group, a click away each, the group the selection is
+//!   (or is in) lit, in a plate as tall as its rows; beside it the selection's card (`card.rs`),
+//!   with nothing selected none.
+//! * The right wing, when something of ours is selected: the command plate. At its right end, where
+//!   they always stand, the orders and the standing orders (`order_block.rs`); before them, for a
+//!   builder, its build menu: as many pictures across as fit in two rows (on pages past that), their
+//!   costs along their feet, grouped by purpose on tabs that ride on the plate's top edge.
 //!
-//! The other overlays keep above the deck ([`DECK`], [`GAP`]: the HUD's clearance).
+//! What a plate holds stands in recessed trays, [`FRAME`] points of steel round them. The other
+//! overlays keep above the deck and its tabs ([`clearance`]).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2 as EVec2};
 use glam::Vec3;
 use ta_ai::Duty;
 use ta_render::Camera;
-use ta_sim::{Command, Fx, Locomotion, Order, Seen, Target, Unit, UnitId, UnitType};
+use ta_sim::{Fx, Locomotion, Order, Seen, Target, Unit, UnitId, UnitType};
 use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::metal::{self, Slab};
 use ta_vfs::Vfs;
 
 use super::domain::{self, Domain};
-use super::{Hud, count, duration, pic_button, pic_button_on, pic_frame, unit_facts};
-use crate::game::Game;
+use super::enhance::EnhanceClick;
+use super::{Hud, card, count, duration, pic_button, pic_button_on, pic_frame, unit_facts};
+use crate::game::{Game, SelectionFilter};
+use crate::hud_classic_art::SharedPlace;
 use crate::hud_skin;
 use crate::theme::*;
 
 /// Seconds of economy the charts show.
 const HISTORY: usize = 180;
-/// The deck's plates: their height (points) at the most and the least (a quarter of the
-/// screen's between them), the padding inside them, and the room between them and round them.
-const DECK_MOST: f32 = 180.0;
-const DECK_LEAST: f32 = 150.0;
-const PAD: f32 = 8.0;
+/// The deck's plates: their height (points) at the most and the least, their share of the screen's
+/// between those, and the room between them and round them.
+const DECK_MOST: f32 = 181.0;
+const DECK_LEAST: f32 = 141.0;
+const DECK_SHARE: f32 = 0.21;
 pub(super) const GAP: f32 = 8.0;
-/// The command plate's column of orders; the stance (the standing orders) beside it, in words
-/// ([`STANCE`]) or, where there is not the room, as glyphs alone ([`STATES`]); the middle plate
-/// at its widest and narrowest, and wide enough to stand its parts side by side.
-const ORDERS: f32 = 220.0;
-const STANCE: f32 = 134.0;
-const STATES: f32 = 34.0;
-/// The room between the order buttons, and either side of the seam between them and the stance.
-const ORDER_GAP: f32 = 4.0;
-const MIDDLE_MOST: f32 = 620.0;
-const MIDDLE_LEAST: f32 = 250.0;
-const MIDDLE_SPLIT: f32 = 430.0;
-/// The room the selection's plate is given before the others give up their words.
-const MIDDLE_WANTED: f32 = 330.0;
-/// The forces' plate: one column of groups' width, the shortest a group's row is drawn, and
-/// the room its caption takes.
-const FORCE_COLUMN: f32 = 176.0;
-const FORCE_COLUMN_NARROW: f32 = 140.0;
-const FORCE_ROW_LEAST: f32 = 25.0;
+/// The steel round what a plate holds, the room a tray keeps round its buttons and pictures, and
+/// the gap between those.
+pub(super) const FRAME: f32 = 6.0;
+pub(super) const TRAY: f32 = 2.0;
+pub(super) const CELL: f32 = 3.0;
+/// The order buttons' width: a share of the screen's, between these; and where a mixed selection can
+/// give more orders than stand in six columns.
+const ORDER_SHARE: f32 = 0.0315;
+pub(crate) const ORDER_LEAST: f32 = 36.0;
+const ORDER_MOST: f32 = 44.0;
+const ORDER_CROWDED: f32 = 30.0;
+/// The forces' plate's width: as it wants to be, on a narrow screen, and where even that leaves the
+/// selection's card too little, its groups' names on the pointer alone; and a group's row at the
+/// most and the least.
+const FORCES: [f32; 3] = [184.0, 152.0, 82.0];
+const FORCES_NARROW: f32 = 1200.0;
+const FORCE_ROW: (f32, f32) = (30.0, 22.0);
+/// Rows narrower than this have a group's picture and figures alone.
+const BARE_ROW: f32 = 100.0;
 /// Ticks the groups of the forces' plate are kept (their counts, health and idle marks).
 pub(super) const FORCES_EVERY: u64 = 6;
-const FORCE_CAPTION: f32 = 22.0;
-/// The build menu's pictures: three across at the least, the largest, the smallest before they
-/// go on pages, the gap between them; and the most across.
+/// The build menu's pictures: three across at the least and the most across, the smallest before
+/// they go on pages.
 const COLUMNS: usize = 3;
-const TILE: f32 = 66.0;
-const TILE_MIN: f32 = 46.0;
-const GRID_GAP: f32 = 4.0;
 const COLUMNS_MOST: usize = 9;
-/// The pager under a build menu on pages, with the gap over it; and the points of a
-/// trackpad's scrolling that make a notch of the wheel (a page).
-const PAGER: f32 = 18.0;
+const TILE_MIN: f32 = 46.0;
+/// The tabs over the build menu; the pager beside its pictures; and the points of a trackpad's
+/// scrolling that make a notch of the wheel (a page).
+pub(super) const TABS: f32 = 22.0;
+/// How much lower those not shown stand, the gap between tabs, the narrowest; and how they are
+/// lettered, one way for them all: the first of these with which they fit side by side (the size of
+/// their letters, the space between those, the room either side of a word).
+const TAB_LOW: f32 = 3.0;
+const TAB_GAP: f32 = 2.0;
+const TAB_LEAST: f32 = 44.0;
+const TAB_LETTERING: [(f32, f32, f32); 8] = [(11.0, 0.6, 12.0), (10.5, 0.5, 11.0), (10.5, 0.3, 9.0), (10.0, 0.2, 8.0), (9.5, 0.0, 7.0), (9.0, 0.0, 6.0), (8.5, 0.0, 5.0), (8.0, 0.0, 3.0)];
+const PAGER: f32 = 17.0;
 const WHEEL_STEP: f32 = 40.0;
 /// Orders that fight, in the activity line.
 const FIGHTING: Color32 = Color32::from_rgb(236, 128, 96);
@@ -92,21 +101,35 @@ pub(super) struct EconomyTrend {
     player: u8,
 }
 
-/// What the deck says of the selection as a whole (see `Hud::selection_contents`).
+/// What the deck says of the selection as a whole.
 #[derive(Clone, Default)]
 pub(super) struct SelectionSummary {
     /// The types selected, most first.
-    kinds: Vec<(usize, usize)>,
-    many: usize,
-    health: f32,
-    max_health: f32,
-    idle: usize,
-    damaged: usize,
+    pub kinds: Vec<(usize, usize)>,
+    /// How whole each of those kinds is, all its units together (0 to 1).
+    pub whole: Vec<f32>,
+    pub many: usize,
+    pub health: f32,
+    pub max_health: f32,
+    /// How many of it each switch that narrows it down would keep (by [`SelectionFilter`]).
+    pub narrowed: [usize; 4],
     /// What the constructors in it do by themselves.
-    duty: crate::game::duty::SelectionDuty,
+    pub duty: crate::game::duty::SelectionDuty,
     /// What it makes and uses of metal and energy a second now, all of it together (its
     /// finished units: the figures TA's unit bar gives, `Sim::unit_flows`).
-    flows: ta_sim::flows::UnitFlows,
+    pub flows: ta_sim::flows::UnitFlows,
+}
+
+/// Whether narrowing the selection by `keep` would keep `u` (as `Game::filter_selection` has it).
+fn would_keep(game: &Game, keep: SelectionFilter, u: &Unit) -> bool {
+    let ty = game.sim.unit_type(u);
+    match keep {
+        SelectionFilter::Combat => ty.weapons.iter().any(|w| w.is_some()) && !ty.is_builder,
+        SelectionFilter::Builders => ty.is_builder && !ty.is_factory,
+        SelectionFilter::Damaged => u.health < u.max_health(ty),
+        // (One on duty has its own work, and waits for it when there is none.)
+        SelectionFilter::Idle => u.orders.is_empty() && u.build.is_none() && !game.on_duty(u.id),
+    }
 }
 
 /// What `units` make and use a second now, together: the finished ones the player may look
@@ -120,22 +143,24 @@ fn flows_of<'a>(game: &Game, units: impl IntoIterator<Item = &'a Unit>) -> ta_si
 }
 
 impl SelectionSummary {
-    fn of(game: &Game) -> Self {
+    pub(super) fn of(game: &Game) -> Self {
         let units: Vec<&Unit> = game.selection.iter().filter_map(|&id| game.sim.unit(id)).collect();
-        let mut kinds: Vec<(usize, usize)> = Vec::new();
+        // (A kind, how many of it, their health together and what it could be.)
+        let mut kinds: Vec<(usize, usize, f32, f32)> = Vec::new();
         for o in &units {
-            match kinds.iter_mut().find(|(k, _)| *k == o.type_id) {
-                Some((_, k)) => *k += 1,
-                None => kinds.push((o.type_id, 1)),
+            let (health, most) = (o.health.to_f32(), o.max_health(game.sim.unit_type(o)).to_f32());
+            match kinds.iter_mut().find(|k| k.0 == o.type_id) {
+                Some(k) => (k.1, k.2, k.3) = (k.1 + 1, k.2 + health, k.3 + most),
+                None => kinds.push((o.type_id, 1, health, most)),
             }
         }
-        kinds.sort_by_key(|&(k, many)| (std::cmp::Reverse(many), k));
-        let (health, max_health) = units.iter().fold((0.0f32, 0.0f32), |(h, m), o| (h + o.health.to_f32(), m + o.max_health(game.sim.unit_type(o)).to_f32()));
-        // (One on duty has its own work, and waits for it when there is none.)
-        let idle = units.iter().filter(|o| o.orders.is_empty() && o.build.is_none() && o.factory_queue.is_empty() && !game.on_duty(o.id)).count();
-        let damaged = units.iter().filter(|o| o.health < o.max_health(game.sim.unit_type(o))).count();
+        kinds.sort_by_key(|&(k, many, ..)| (std::cmp::Reverse(many), k));
+        let (health, max_health) = kinds.iter().fold((0.0, 0.0), |(h, m), k| (h + k.2, m + k.3));
+        let whole = kinds.iter().map(|&(_, _, health, most)| if most > 0.0 { (health / most).clamp(0.0, 1.0) } else { 1.0 }).collect();
+        let kinds = kinds.into_iter().map(|(k, many, ..)| (k, many)).collect();
+        let narrowed = [SelectionFilter::Combat, SelectionFilter::Builders, SelectionFilter::Damaged, SelectionFilter::Idle].map(|keep| units.iter().filter(|u| would_keep(game, keep, u)).count());
         let flows = flows_of(game, units.iter().copied());
-        SelectionSummary { kinds, many: units.len(), health, max_health, idle, damaged, duty: game.selection_duty(), flows }
+        SelectionSummary { kinds, whole, many: units.len(), health, max_health, narrowed, duty: game.selection_duty(), flows }
     }
 }
 
@@ -364,59 +389,180 @@ impl Purpose {
     }
 }
 
-/// A click in the build menu: the type, whether with the right button, whether with Shift.
-type BuildClick = (usize, bool, bool);
+/// What a click in the build menu asks for: something on its list (with the right button, with
+/// Shift), the upgrade offered first there (with Shift, after the one under way), an enhancement.
+enum Picked {
+    Listed { id: usize, secondary: bool, shift: bool },
+    Upgrade { queue: bool },
+    Enhance(EnhanceClick),
+}
+
+/// The selection's build menu as it stands this frame.
+struct BuildMenu {
+    /// The builders' type, and the first of them.
+    builder: usize,
+    unit: UnitId,
+    factory: bool,
+    /// A factory whose finished units go back on the end of its queue.
+    repeat: bool,
+    /// What it builds, by purpose on tabs (a factory's all together, without one).
+    groups: Vec<(Option<Purpose>, Vec<usize>)>,
+    /// The places of its own pages that several units share: one picture each (see
+    /// `hud_classic_art::shared_places`).
+    shared: Arc<Vec<SharedPlace>>,
+    /// The type a factory becomes by upgrading in place, first among its pictures.
+    upgrade: Option<usize>,
+    /// How many enhancements its type has (they have a tab of their own), and whether they show.
+    enhancements: usize,
+    enhancing: bool,
+    /// The purpose shown.
+    shown: Option<Purpose>,
+    /// What is being placed.
+    placing: Option<usize>,
+    /// How many pictures its fullest tab holds: the menu is laid out for those, so that nothing
+    /// moves from tab to tab.
+    fullest: usize,
+}
+
+impl BuildMenu {
+    /// What the tab shown lists.
+    fn list(&self) -> Vec<usize> {
+        if self.enhancing { Vec::new() } else { self.groups.iter().filter(|(p, _)| p.is_none() || *p == self.shown).flat_map(|(_, list)| list.iter().copied()).collect() }
+    }
+
+    /// The place `o` shares with others the player may build, if it does.
+    fn place_of(&self, game: &Game, o: usize) -> Option<&SharedPlace> {
+        shared_place(&self.shared, game, o)
+    }
+}
+
+/// The place of a builder's own pages that `o` shares with other units the player may build.
+fn shared_place<'a>(shared: &'a [SharedPlace], game: &Game, o: usize) -> Option<&'a SharedPlace> {
+    shared.iter().find(|place| place.iter().any(|&(u, _)| u == o)).filter(|place| place.iter().filter(|&&(u, _)| game.sim.is_allowed(u)).count() > 1)
+}
+
+/// A tab over the command plate, to be painted with it: where it stands, its word, whether it is the
+/// one shown, the pointer's light on it, and a switch's lamp.
+struct Tab {
+    rect: Rect,
+    word: Arc<egui::Galley>,
+    up: bool,
+    hot: f32,
+    lamp: Option<bool>,
+}
+
+impl Tab {
+    fn paint(&self, skin: &hud_skin::Skin, painter: &egui::Painter) {
+        painter.add(skin.tab(painter.ctx(), self.rect, self.up, self.hot));
+        let on = self.up || self.lamp == Some(true);
+        let color = if on { pal().accent_bright } else { pal().steel.lerp_to_gamma(pal().button_text, self.hot) };
+        let mut middle = self.rect.center() + EVec2::new(0.0, 1.0);
+        if let Some(on) = self.lamp {
+            painter.add(metal::lamp(Pos2::new(self.rect.left() + 11.0, middle.y), 2.6, pal().good, if on { 1.0 } else { 0.0 }));
+            middle.x += 6.0;
+        } else if self.up {
+            // (A strip of brass along the top of the one shown.)
+            painter.rect_filled(Rect::from_min_max(self.rect.min + EVec2::new(7.0, 1.5), Pos2::new(self.rect.right() - 7.0, self.rect.top() + 3.0)), 0.0, pal().accent);
+        }
+        metal::slab_text(painter, middle, self.word.clone(), true, color, false);
+    }
+}
+
+/// What a builder has in hand of its menu: how many of each it is still to make, and the one it is
+/// at, once that has a frame: its type, the frame and how far along it is.
+#[derive(Default)]
+struct InHand {
+    queued: HashMap<usize, usize>,
+    making: Option<(usize, UnitId, f32)>,
+}
+
+impl InHand {
+    fn of(game: &Game, u: &Unit) -> InHand {
+        let queue: Vec<usize> = if game.sim.unit_type(u).is_factory { u.factory_queue.iter().copied().collect() } else { game.builder_queue(u.id).into_iter().map(|(_, kind)| kind).collect() };
+        let mut queued = HashMap::new();
+        for &q in &queue {
+            *queued.entry(q).or_default() += 1;
+        }
+        let frame = u.build.and_then(|b| game.sim.unit(b.target)).filter(|b| !b.is_complete() && queue.first() == Some(&b.type_id));
+        InHand { queued, making: frame.map(|b| (b.type_id, b.id, b.build_progress.to_f32().clamp(0.0, 1.0))) }
+    }
+}
+
+/// What the builder whose menu shows was making when it was last drawn, and what it finished last:
+/// that one's picture shines for a moment as its unit is done.
+#[derive(Default)]
+pub(super) struct Finished {
+    of: Option<UnitId>,
+    making: Option<(usize, UnitId)>,
+    done: Option<(usize, f64)>,
+}
+
+/// How long a picture shines, and how long a plate takes to come up and from how far under its place.
+const SHINE: f32 = 0.55;
+const RISE: (f32, f32) = (0.13, 18.0);
+
+impl Finished {
+    /// Whether the unit `builder` was making is done since the last frame, `making` what it makes now.
+    fn watch(&mut self, builder: UnitId, making: Option<(usize, UnitId)>, complete: impl Fn(UnitId) -> bool, now: f64) {
+        if self.of != Some(builder) {
+            *self = Finished { of: Some(builder), making, done: None };
+        }
+        if self.making != making {
+            if let Some((kind, _)) = self.making.filter(|&(_, frame)| complete(frame)) {
+                self.done = Some((kind, now));
+            }
+            self.making = making;
+        }
+    }
+
+    /// How brightly the picture of `kind` shines at `now` (1 as its unit is done, 0 a moment after).
+    fn shine(&self, kind: usize, now: f64) -> f32 {
+        self.done.filter(|&(done, since)| done == kind && now >= since).map_or(0.0, |(_, since)| 1.0 - ta_ui::motion::progress(now, since, SHINE))
+    }
+}
 
 impl Hud {
-    /// The command deck: the forces' plate, the middle plate and the command plate (see the
-    /// module's notes), and the minimap's plate at the top right (see [`Hud::minimap_plate`]).
+    /// The command deck (see the module's notes): the forces and the selection's card in the left
+    /// wing, what the selection can build and be ordered to do in the right; and the minimap's
+    /// plate at the top right (see [`Hud::minimap_plate`]).
     pub(super) fn deck(&mut self, root: &mut egui::Ui, vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut crate::minimap::Minimap) {
         let ctx = root.ctx().clone();
-        let selected = game.selection.iter().any(|&id| game.sim.unit(id).is_some());
-        let commanding = selected && !game.spectator;
+        let selection = self.selection_now(&ctx, game);
+        let commanding = selection.many > 0 && !game.spectator;
+        let offered = if commanding { crate::orders::available(game) } else { Vec::new() };
+        let mut menu = if commanding && selection.kinds.len() == 1 { self.build_menu(vfs, game) } else { None };
         // The forces (in the cast, the scoreboard has those).
         let forces_key = (game.hud_player(), game.sim.tick / FORCES_EVERY, game.shown_version);
         let forces = if game.cast { None } else { Some(self.forces_now(game, forces_key)) };
-        let layout = deck_layout(ctx.content_rect(), forces.as_ref().map(|f| f.len()), selected, commanding, if commanding { self.build_width(game) } else { 0.0 });
+        let shown = Shown { kinds: selection.kinds.len(), orders: commanding.then(|| crate::orders::places(&offered).0), build: menu.as_ref().map(|m| m.fullest) };
+        let layout = deck_layout(ctx.content_rect(), forces.as_ref().map(Vec::len), shown);
         self.minimap_plate(&ctx, game, camera, minimap);
-        if let (Some(plate), Some(forces)) = (layout.forces, forces.as_deref()) {
-            self.plate(&ctx, "deck_forces", plate, true, PAD, |hud, ui| hud.forces_plate(ui, &ctx, vfs, game, forces, layout.force_columns));
-        }
-        // The selection.
-        if let Some(middle) = layout.middle {
-            self.plate(&ctx, "deck_middle", middle, true, PAD, |hud, ui| {
-                let wide = ui.available_width() >= MIDDLE_SPLIT;
-                if wide {
-                    let room = ui.available_rect_before_wrap();
-                    let head = (room.width() * 0.48).floor();
-                    let mut left = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(room.min, EVec2::new(head, room.height()))));
-                    hud.selection_contents(&mut left, &ctx, vfs, game, Part::Head);
-                    let rest = Rect::from_min_max(Pos2::new(room.min.x + head + PAD + 4.0, room.min.y), room.max);
-                    ui.painter().add(metal::seam_down(rest.left() - PAD / 2.0 - 2.0, room.y_range().shrink(4.0)));
-                    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(rest));
-                    egui::ScrollArea::vertical().id_salt("deck_group").auto_shrink([false, false]).show(&mut right, |ui| hud.selection_contents(ui, &ctx, vfs, game, Part::Group));
-                } else {
-                    egui::ScrollArea::vertical().id_salt("deck_selection").auto_shrink([false, false]).show(ui, |ui| {
-                        hud.selection_contents(ui, &ctx, vfs, game, Part::Head);
-                        hud.selection_contents(ui, &ctx, vfs, game, Part::Group);
-                    });
-                }
-            });
-        }
-        // Its orders and stance, and its build menu beside them.
+        // (The right wing first and the forces last: a click on a kind of unit or on a group changes
+        // the selection, which the rest of this frame still shows as it was.)
         if let Some(command) = layout.command {
-            self.plate(&ctx, "deck_command", command, true, PAD, |hud, ui| {
-                let room = ui.available_rect_before_wrap();
-                let orders = Rect::from_min_size(room.min, EVec2::new(layout.orders, room.height()));
-                let mut column = ui.new_child(egui::UiBuilder::new().max_rect(orders));
-                hud.order_buttons(&mut column, game, layout.stance);
-                if layout.build > 0.0 {
-                    let build = Rect::from_min_size(Pos2::new(orders.right() + GAP, room.min.y), EVec2::new(layout.build, room.height()));
-                    ui.painter().add(metal::seam_down(orders.right() + GAP / 2.0, room.y_range().shrink(4.0)));
-                    let mut column = ui.new_child(egui::UiBuilder::new().max_rect(build));
-                    hud.selection_contents(&mut column, &ctx, vfs, game, Part::Build);
+            let tabs = match (&mut menu, layout.tabs) {
+                (Some(menu), Some(row)) => self.build_tabs(&ctx, game, menu, row),
+                _ => Vec::new(),
+            };
+            let back = |hud: &Hud, painter: &egui::Painter| {
+                tabs.iter().filter(|tab| !tab.up).for_each(|tab| tab.paint(&hud.skin, painter));
+                painter.add(hud.skin.deck(painter.ctx(), command, true));
+                tabs.iter().filter(|tab| tab.up).for_each(|tab| tab.paint(&hud.skin, painter));
+            };
+            self.plate_over(&ctx, "deck_command", command, FRAME, back, |hud, ui| {
+                if let (Some(menu), Some(tray)) = (&menu, layout.build) {
+                    hud.build_pictures(ui, tray, &ctx, vfs, game, menu);
                 }
+                hud.order_block(ui, layout.orders, game, &offered);
             });
+        }
+        if let Some(card) = layout.card {
+            self.plate(&ctx, "deck_card", card, true, FRAME, |hud, ui| hud.selection_card(ui, &ctx, vfs, game, true));
+        }
+        self.forces_height = layout.forces.map_or(0.0, |plate| plate.height());
+        self.command_left = layout.command.map(|plate| plate.left());
+        if let (Some(plate), Some(forces)) = (layout.forces, forces.as_deref()) {
+            self.plate(&ctx, "deck_forces", plate, true, FRAME, |hud, ui| hud.forces_plate(ui, &ctx, vfs, game, forces));
         }
         self.forces_cache = forces.map(|f| (forces_key, f));
     }
@@ -441,40 +587,43 @@ impl Hud {
     /// One of the deck's plates at `rect`: its metal (riveted when `rivets`), and what `add`
     /// puts in it, inside `pad` points of steel.
     fn plate(&mut self, ctx: &egui::Context, id: &str, rect: Rect, rivets: bool, pad: f32, add: impl FnOnce(&mut Hud, &mut egui::Ui)) {
-        let back = self.skin.deck(ctx, rect, rivets);
-        egui::Area::new(egui::Id::new(id)).fixed_pos(rect.min).movable(false).constrain(false).order(egui::Order::Middle).show(ctx, |ui| {
+        self.plate_over(ctx, id, rect, pad, |hud, painter| _ = painter.add(hud.skin.deck(painter.ctx(), rect, rivets)), add);
+    }
+
+    /// [`Hud::plate`] over what `back` paints: its metal, and what of it reaches past `rect` (the
+    /// command plate's tabs), where the battlefield still takes the pointer. A plate that was not
+    /// there comes up into its place, worked there from the first frame (not with reduced motion).
+    fn plate_over(&mut self, ctx: &egui::Context, id: &str, rect: Rect, pad: f32, back: impl FnOnce(&Hud, &egui::Painter), add: impl FnOnce(&mut Hud, &mut egui::Ui)) {
+        let id = egui::Id::new(id);
+        let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
+        let since = match self.plates_up.iter_mut().find(|(plate, ..)| *plate == id) {
+            // (There a pass or two ago: a pass may be made again.)
+            Some((_, since, last)) => {
+                if pass > *last + 3 {
+                    *since = now;
+                }
+                *last = pass;
+                *since
+            }
+            None => {
+                self.plates_up.push((id, now, pass));
+                now
+            }
+        };
+        let up = if ta_ui::motion::still(ctx) { 1.0 } else { ta_ui::motion::out_cubic(ta_ui::motion::progress(now, since, RISE.0)) };
+        egui::Area::new(id).fixed_pos(rect.min).movable(false).constrain(false).order(egui::Order::Middle).show(ctx, |ui| {
+            ui.multiply_opacity(up);
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
-            ui.painter().add(back);
+            back(self, ui.painter());
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(pad)).layout(egui::Layout::top_down(egui::Align::Min)));
             inner.set_clip_rect(rect.shrink(2.0));
             add(self, &mut inner);
         });
-    }
-
-    /// How wide the selection's build menu would be (none for no build menu): as many of its
-    /// fullest tab's pictures across as two rows need, between three and [`COLUMNS_MOST`].
-    fn build_width(&self, game: &Game) -> f32 {
-        let units: Vec<&Unit> = game.selection.iter().filter_map(|&id| game.sim.unit(id)).collect();
-        let Some(first) = units.first() else { return 0.0 };
-        if units.iter().any(|u| u.type_id != first.type_id) {
-            return 0.0;
+        if up < 1.0 {
+            ctx.transform_layer_shapes(egui::LayerId::new(egui::Order::Middle, id), egui::emath::TSTransform::from_translation(EVec2::new(0.0, RISE.1 * (1.0 - up))));
+            ctx.request_repaint();
         }
-        let ty = game.sim.unit_type(first);
-        let options: Vec<usize> = first.build_options(ty).iter().copied().filter(|&o| game.sim.is_allowed(o)).collect();
-        if options.is_empty() && ty.enhancements.is_empty() {
-            return 0.0;
-        }
-        let fullest = if ty.is_factory {
-            // (Its upgrade in place first among its pictures, where it has one: `upgrade_tile`.)
-            options.len() + usize::from(game.upgrade_offer().is_some())
-        } else {
-            Purpose::ALL.iter().map(|&p| options.iter().filter(|&&o| Purpose::of(&game.sim.types, game.sim.types.get(o)) == p).count()).max().unwrap_or(0)
-        };
-        // (Its enhancements are a tab of their own.)
-        let fullest = fullest.max(ty.enhancements.len());
-        let columns = fullest.div_ceil(2).clamp(COLUMNS, COLUMNS_MOST);
-        columns as f32 * TILE + (columns - 1) as f32 * GRID_GAP
     }
 }
 
@@ -540,53 +689,62 @@ impl Hud {
 }
 
 impl Hud {
-    /// The forces' plate: the caption, and the groups under it in as many `columns` as the room
-    /// asks (see [`forces_columns`]); a click selects one.
-    fn forces_plate(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force], columns: usize) {
-        section(ui, "FORCES");
+    /// The forces' plate: the groups in one tray, a row each (nothing left: a line that says so).
+    fn forces_plate(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force]) {
+        let room = ui.max_rect();
         if forces.is_empty() {
-            ui.label(RichText::new(t("No units left.")).font(body(12.0)).color(pal().steel_dim));
+            ui.painter().add(metal::well(room, pal().inset));
+            ui.painter().text(room.center(), Align2::CENTER_CENTER, t("No units left."), body(12.0), pal().steel_dim);
             return;
         }
-        self.force_grid(ui, ctx, vfs, game, forces, columns, FORCE_ROW_LEAST);
+        if let Some((i, click)) = self.force_column(ui, room, ctx, vfs, game, forces) {
+            act_on_force(game, &forces[i], click);
+        }
     }
 
     /// The groups in `columns` of rows between `least` and 42 points tall, as the room lets them
-    /// be; a click on one acts on it.
+    /// be; a click on one acts on it. (The companion screen's: the deck has them in one column.)
     #[allow(clippy::too_many_arguments)]
     pub(super) fn force_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force], columns: usize, least: f32) {
-        let mut action = None;
+        const BETWEEN: f32 = 6.0;
         let columns = columns.clamp(1, forces.len().max(1));
-        let width = ((ui.available_width() - 4.0 * (columns - 1) as f32) / columns as f32).floor();
+        let width = ((ui.available_width() - BETWEEN * (columns - 1) as f32) / columns as f32).floor();
         // (Taller with a few, into the room there is.)
         let per_column = forces.len().div_ceil(columns);
-        let tall = ((ui.available_height() + 3.0) / per_column as f32 - 3.0).floor().clamp(least, 42.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing = EVec2::new(4.0, 3.0);
-            for (c, chunk) in forces.chunks(per_column).enumerate() {
-                ui.allocate_ui_with_layout(EVec2::new(width, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(width);
-                    for (k, f) in chunk.iter().enumerate() {
-                        if let Some(a) = self.force_row(ui, ctx, vfs, game, f, tall) {
-                            action = Some((c * per_column + k, a));
-                        }
-                    }
-                });
-            }
-        });
-        if let Some((i, a)) = action {
-            let f = &forces[i];
-            match a {
-                ForceClick::NextIdle if f.group == Group::Factories => game.select_next_idle_factory(),
-                ForceClick::NextIdle => game.select_next_idle_builder(),
-                ForceClick::Select | ForceClick::Look => {
-                    game.selection = f.ids.clone();
-                    if f.group == Group::Commander || a == ForceClick::Look {
-                        game.focus_request = middle_of(game, &f.ids);
-                    }
-                }
+        let tall = ((ui.available_height() - 2.0 * TRAY + 1.0) / per_column as f32 - 1.0).floor().clamp(least, 42.0);
+        let height = |rows: usize| 2.0 * TRAY + rows as f32 * (tall + 1.0) - 1.0;
+        let (room, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), height(per_column)), egui::Sense::hover());
+        let mut clicked = None;
+        for (c, chunk) in forces.chunks(per_column).enumerate() {
+            let column = Rect::from_min_size(room.min + EVec2::new(c as f32 * (width + BETWEEN), 0.0), EVec2::new(width, height(chunk.len())));
+            if let Some((i, click)) = self.force_column(ui, column, ctx, vfs, game, chunk) {
+                clicked = Some((c * per_column + i, click));
             }
         }
+        if let Some((i, click)) = clicked {
+            act_on_force(game, &forces[i], click);
+        }
+    }
+
+    /// `forces` in a dark tray over `room`, a row each, parted by hairlines; which was clicked, and
+    /// what for.
+    fn force_column(&mut self, ui: &mut egui::Ui, room: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, forces: &[Force]) -> Option<(usize, ForceClick)> {
+        ui.painter().add(metal::well(room, pal().inset));
+        let inside = room.shrink(TRAY);
+        // (On whole points, however the room divides.)
+        let step = (inside.height() + 1.0) / forces.len() as f32;
+        let mut clicked = None;
+        for (i, f) in forces.iter().enumerate() {
+            let (from, to) = ((step * i as f32).round(), (step * (i + 1) as f32).round() - 1.0);
+            let row = Rect::from_x_y_ranges(inside.x_range(), inside.top() + from..=inside.top() + to);
+            if i > 0 {
+                ui.painter().hline(row.x_range().shrink(2.0), row.top() - 0.5, Stroke::new(1.0, Color32::from_white_alpha(15)));
+            }
+            if let Some(click) = self.force_row(ui, row, ctx, vfs, game, f) {
+                clicked = Some((i, click));
+            }
+        }
+        clicked
     }
 
     /// What the player's constructors and factories are building, nearest done first: a
@@ -631,24 +789,31 @@ impl Hud {
         }
     }
 
-    /// A group in the overview, `height` tall: its picture, name and size, how many are idle (a
-    /// click on that picks the next of them), and its health along the foot.
-    fn force_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &Game, f: &Force, height: f32) -> Option<ForceClick> {
+    /// A group's row in the forces' tray, over `rect`: its commonest unit's picture, its name and
+    /// its size (the Commander's: its health), how many are idle (a click on that picks the next of
+    /// them), and once any of it is worn its health along the foot. A narrow row has the picture
+    /// and the figures alone, its name on the pointer.
+    fn force_row(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, f: &Force) -> Option<ForceClick> {
         let active = !game.spectator;
-        let (rect, resp) = ui.allocate_exact_size(EVec2::new(ui.available_width(), height), if active { egui::Sense::click() } else { egui::Sense::hover() });
+        let resp = ui.interact(rect, ui.id().with(("force", f.group as u8)), if active { egui::Sense::click() } else { egui::Sense::hover() });
         if !ui.is_rect_visible(rect) {
             return None;
         }
+        let bare = rect.width() < BARE_ROW;
         let hot = active && resp.hovered();
-        ui.painter().add(metal::slab(ctx, rect, Slab::Slot, if hot { 1.0 } else { 0.0 }, active && resp.is_pointer_button_down_on()));
-        // The group the selection is (a brass edge) or has some of (a dimmer one).
-        if f.selected > 0 {
-            let all = f.selected >= f.ids.len();
-            ui.painter().rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(if all { 1.6 } else { 1.0 }, if all { pal().accent_bright } else { pal().accent_dim }), egui::StrokeKind::Inside);
+        // The group the selection is: lit, a brass edge at its left; one it has some of, the edge.
+        let all = f.selected > 0 && f.selected >= f.ids.len();
+        if all {
+            ui.painter().rect_filled(rect, CornerRadius::same(1), pal().accent_deep.gamma_multiply(0.8));
         }
-        // (A narrow row's picture smaller, to leave the name room.)
-        let side = (rect.height() - 8.0).min(if rect.width() < 150.0 { 22.0 } else { f32::MAX });
-        let pic = Rect::from_center_size(Pos2::new(rect.left() + 4.0 + side / 2.0, rect.center().y), EVec2::splat(side));
+        if hot {
+            ui.painter().rect_filled(rect, CornerRadius::same(1), Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 9 } else { 20 }));
+        }
+        if f.selected > 0 {
+            ui.painter().rect_filled(Rect::from_min_size(rect.min, EVec2::new(2.5, rect.height())), 0.0, if all { pal().accent_bright } else { pal().accent_dim });
+        }
+        let side = (rect.height() - 4.0).min(34.0);
+        let pic = Rect::from_center_size(Pos2::new(rect.left() + 5.0 + side / 2.0, rect.center().y), EVec2::splat(side));
         match f.picture().and_then(|ty| self.unit_pic(ctx, vfs, game, ty, pic.width())) {
             Some(p) => p.paint(ui.painter(), pic, Color32::WHITE),
             None => {
@@ -657,51 +822,70 @@ impl Hud {
         }
         ui.painter().add(pic_frame(pic, false));
         let painter = ui.painter();
-        let x = pic.right() + 7.0;
-        let mid = rect.center().y - 1.0;
-        let name = t(f.group.label()).to_string();
-        let name_color = if hot { pal().accent_bright } else { pal().button_text };
-        let name_width = painter.layout_no_wrap(name.clone(), strong(11.0), name_color).size().x;
+        let x = pic.right() + if bare { 4.0 } else { 7.0 };
         let fraction = if f.max_health > 0.0 { (f.health / f.max_health).clamp(0.0, 1.0) } else { 1.0 };
-        let foot = Rect::from_min_max(Pos2::new(x, rect.bottom() - 7.0), Pos2::new(rect.right() - 7.0, rect.bottom() - 5.0));
-        painter.rect_filled(foot, CornerRadius::ZERO, Color32::from_black_alpha(150));
-        painter.rect_filled(Rect::from_min_size(foot.min, EVec2::new(foot.width() * fraction, foot.height())), CornerRadius::ZERO, hud_skin::health_color(fraction));
+        let worn = fraction < 0.995;
+        if worn {
+            let foot = Rect::from_min_max(Pos2::new(x, rect.bottom() - 4.0), Pos2::new(rect.right() - 6.0, rect.bottom() - 2.0));
+            painter.rect_filled(foot, CornerRadius::ZERO, Color32::from_black_alpha(150));
+            painter.rect_filled(Rect::from_min_size(foot.min, EVec2::new(foot.width() * fraction, foot.height())), CornerRadius::ZERO, hud_skin::health_color(fraction));
+        }
+        let mid = rect.center().y - if worn { 1.5 } else { 0.0 };
         // The size at the end (the Commander's health instead, when there is one: in its health's
         // colour once it is worn, so that a Commander in danger stands out).
         let commander = f.group == Group::Commander && f.ids.len() == 1;
         let size = if commander { format!("{:.0}%", (fraction * 100.0).floor()) } else { f.ids.len().to_string() };
         let tone = if commander && fraction < COMMANDER_WORN { hud_skin::health_color(fraction) } else { pal().text_bright };
-        let size = painter.text(Pos2::new(rect.right() - 8.0, mid), Align2::RIGHT_CENTER, size, display(16.0), tone);
+        let size = painter.text(Pos2::new(rect.right() - 6.0, mid), Align2::RIGHT_CENTER, size, display(if bare { 14.0 } else { 16.0 }), tone);
+        let name = t(f.group.label()).to_string();
+        let name_color = if hot || all { pal().accent_bright } else { pal().button_text };
+        let name_width = painter.layout_no_wrap(name.clone(), strong(11.0), name_color).size().x;
+        let idle_words = tf("{n} idle", &[("n", &f.idle)]);
         let mut idle = None;
         if f.idle > 0 {
-            // (The mark's word goes where the name would not fit beside it: its lamp and number.)
-            let galley = painter.layout_no_wrap(tf("{n} idle", &[("n", &f.idle)]), strong(10.5), pal().accent_bright);
+            // (The mark's word goes where the name would not fit beside it: its lamp and number; a
+            // narrow row's number too.)
+            let galley = painter.layout_no_wrap(idle_words.clone(), strong(10.5), pal().accent_bright);
             let galley = if size.left() - 27.0 - galley.size().x - x >= name_width { galley } else { painter.layout_no_wrap(f.idle.to_string(), strong(10.5), pal().accent_bright) };
-            let text = Align2::RIGHT_CENTER.anchor_size(Pos2::new(size.left() - 9.0, mid), galley.size());
-            let lamp = Pos2::new(text.left() - 6.0, text.center().y);
-            let area = Rect::from_min_max(Pos2::new(lamp.x - 6.0, rect.top() + 4.0), Pos2::new(text.right() + 4.0, rect.bottom() - 9.0));
+            let wide = if bare { 0.0 } else { galley.size().x };
+            let text = Align2::RIGHT_CENTER.anchor_size(Pos2::new(size.left() - if bare { 1.0 } else { 9.0 }, mid), EVec2::new(wide, galley.size().y));
+            let lamp = Pos2::new(text.left() - if bare { 3.5 } else { 6.0 }, text.center().y);
+            let area = Rect::from_min_max(Pos2::new(lamp.x - 6.0, rect.top() + 1.0), Pos2::new(text.right() + 4.0, rect.bottom() - 1.0));
             if active && resp.hover_pos().is_some_and(|p| area.contains(p)) {
-                painter.rect_filled(area, CornerRadius::same(2), Color32::from_white_alpha(18));
+                painter.rect_filled(area, CornerRadius::same(2), Color32::from_white_alpha(22));
             }
             painter.add(metal::lamp(lamp, 2.5, pal().accent, 1.0));
-            painter.galley(text.min, galley, pal().accent_bright);
+            if !bare {
+                painter.galley(text.min, galley, pal().accent_bright);
+            }
             idle = Some(area);
         }
-        // The name in the room the count and the idle mark leave it: smaller (to 9 points), then
-        // cut short with an ellipsis. (It was clipped mid-letter: "CONSTI", "FACTOR".)
-        let room = (idle.map_or(size.left(), |a| a.left()) - 6.0 - x).max(1.0);
-        let points = if name_width <= room { 11.0 } else { (11.0 * room / name_width).max(9.0) };
-        let mut job = egui::text::LayoutJob::simple(name, strong(points), name_color, room);
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('…');
-        let label = painter.layout_job(job);
-        painter.galley(Pos2::new(x, mid - label.size().y / 2.0), label, name_color);
+        if !bare {
+            // The name in the room the count and the idle mark leave it: smaller (to 9 points),
+            // then cut short with an ellipsis.
+            let room = (idle.map_or(size.left(), |a| a.left()) - 6.0 - x).max(1.0);
+            let points = if name_width <= room { 11.0 } else { (11.0 * room / name_width).max(9.0) };
+            let mut job = egui::text::LayoutJob::simple(name.clone(), strong(points), name_color, room);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            job.wrap.overflow_character = Some('…');
+            let label = painter.layout_job(job);
+            painter.galley(Pos2::new(x, mid - label.size().y / 2.0), label, name_color);
+        }
+        // (A narrow row's name and idle count, and a group's worn health in figures.)
+        let mut tip = Vec::new();
+        if bare {
+            tip.push(if f.idle > 0 { format!("{name}  ·  {idle_words}") } else { name });
+        }
+        if active {
+            tip.push(if f.group == Group::Commander { game.keys.tip(f.group.tip(), "select_commander") } else { t(f.group.tip()).to_string() });
+            tip.push(t("Double-click to look at them").to_string());
+        }
+        let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip.join("\n")) };
         if !active {
             return None;
         }
-        let tip = if f.group == Group::Commander { game.keys.tip(f.group.tip(), "select_commander") } else { t(f.group.tip()).to_string() };
-        let resp = resp.on_hover_text(format!("{tip}\n{}", t("Double-click to look at them")));
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.double_clicked() {
             Some(ForceClick::Look)
         } else if resp.clicked() {
@@ -760,787 +944,213 @@ impl Hud {
             &[("income", &format!("{income:.1}")), ("spending", &format!("{spending:.1}"))],
         ));
     }
+}
 
-    /// One `part` of the selection: its card, its group and queue, its build menu.
-    pub(super) fn selection_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, part: Part) {
-        let Some(u) = game.selection.iter().find_map(|&id| game.sim.unit(id)) else { return };
-        let (first, owner) = (u.id, u.owner);
-        let ty = game.sim.unit_type(u).clone();
-        // The sums over the selection, once a frame (each part of the deck asks).
-        let pass = ctx.cumulative_pass_nr();
-        let summary = match &self.selection_summary {
-            Some((at, s)) if *at == pass => s.clone(),
-            _ => {
-                let s = SelectionSummary::of(game);
-                self.selection_summary = Some((pass, s.clone()));
-                s
-            }
-        };
-        let SelectionSummary { kinds, many, health, max_health, idle, damaged, duty: duty_sel, flows } = summary;
-        let all_same = kinds.len() == 1;
-        let doing = (many == 1).then(|| activity(game, u));
-        // (A shot it cannot store the price of, or one waiting for it: `info::price_lines`.)
-        let prices = if many == 1 { super::info::price_lines(game, &ty, Some(u)) } else { Vec::new() };
-        let rank = (many == 1 && u.kills > 0).then(|| (u.rank(), u.kills));
-        let stockpile = crate::hud::stockpile(&game.sim, u);
-        let cargo = (many == 1 && ty.transport_capacity > 0).then_some((u.cargo.len(), ty.transport_capacity));
-        // (One building of ours: what the buildings beside it give it, and how many it helps.)
-        let adjacency = if many == 1 && game.may_inspect(owner) && u.is_complete() { super::adjacency::card_lines(game, u) } else { Vec::new() };
-        let queue: Vec<usize> = u.factory_queue.iter().copied().collect();
-        let queued: HashMap<usize, usize> = queue.iter().fold(HashMap::new(), |mut m, &q| {
-            *m.entry(q).or_default() += 1;
-            m
-        });
-        // The unit on the pad and how far along it is.
-        let producing = queue.first().map(|&q| (q, u.build.and_then(|b| game.sim.unit(b.target)).map_or(0.0, |b| b.build_progress.to_f32().clamp(0.0, 1.0))));
-        let repeat_on = u.factory_repeat;
-        let name = crate::chat::unit_label(&game.sim, ty.id);
-
-        if part == Part::Head {
-            // The card: picture, name, what it is or they are, what it is doing; what the type is
-            // good for on the pointer.
-            let facts = if all_same { unit_facts(&game.sim, &ty) } else { Vec::new() };
-            let card = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 9.0;
-                ui.add_space(3.0);
-                let (r, _) = ui.allocate_exact_size(EVec2::splat(56.0), egui::Sense::hover());
-                if all_same {
-                    match self.unit_pic_of(ctx, vfs, game, kinds[0].0, r.width(), owner) {
-                        Some(pic) => pic.paint(ui.painter(), r, Color32::WHITE),
-                        None => {
-                            ui.painter().rect_filled(r, CornerRadius::ZERO, pal().inset);
-                        }
-                    }
-                    ui.painter().add(hud_skin::bezel(r, 3.0, false));
-                    if many > 1 {
-                        count(ui, r.right_bottom() - EVec2::new(4.0, 2.0), Align2::RIGHT_BOTTOM, many, 16.0);
-                    }
-                } else {
-                    // The three commonest types as a stack of pictures, the commonest in front.
-                    let shown = kinds.len().min(3);
-                    let step = 8.0;
-                    let side = r.width() - step * (shown - 1) as f32;
-                    for i in (0..shown).rev() {
-                        let card = Rect::from_min_size(r.min + EVec2::splat(step * (shown - 1 - i) as f32), EVec2::splat(side));
-                        ui.painter().add(egui::Shadow { offset: [2, 2], blur: 5, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(card, 1.0));
-                        match self.unit_pic_of(ctx, vfs, game, kinds[i].0, card.width(), owner) {
-                            Some(pic) => pic.paint(ui.painter(), card, if i == 0 { Color32::WHITE } else { Color32::from_gray(170) }),
-                            None => {
-                                ui.painter().rect_filled(card, CornerRadius::ZERO, pal().inset);
-                            }
-                        }
-                        ui.painter().add(pic_frame(card, false));
-                    }
-                }
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    let title = if many == 1 {
-                        name.clone()
-                    } else if all_same {
-                        tf("{name} × {n}", &[("name", &name), ("n", &many)])
-                    } else {
-                        tf("{n} units", &[("n", &many)])
-                    };
-                    embossed_wrapped(ui, &title, strong(14.0), pal().button_text);
-                    let about = if all_same {
-                        let d = ty.def.description.trim();
-                        (!d.is_empty() && !d.eq_ignore_ascii_case(ty.def.display_name.trim()) && !td(d).eq_ignore_ascii_case(&name)).then(|| td(d).to_string())
-                    } else {
-                        Some(tf("{n} kinds of unit", &[("n", &kinds.len())]))
-                    };
-                    if let Some(about) = about {
-                        ui.label(RichText::new(about).font(body(11.5)).color(pal().steel));
-                    }
-                    match &doing {
-                        Some((text, color)) => {
-                            ui.label(RichText::new(text).font(strong(11.5)).color(*color));
-                        }
-                        None => {
-                            let mut parts = Vec::new();
-                            if idle > 0 {
-                                parts.push(tf("{n} idle", &[("n", &idle)]));
-                            }
-                            if damaged > 0 {
-                                parts.push(tf("{n} damaged", &[("n", &damaged)]));
-                            }
-                            if duty_sel.idle > 0 {
-                                parts.push(tf("{n} on duty ({idle} idle)", &[("n", &duty_sel.on_duty), ("idle", &duty_sel.idle)]));
-                            } else if duty_sel.on_duty > 0 {
-                                parts.push(tf("{n} on duty", &[("n", &duty_sel.on_duty)]));
-                            }
-                            if !parts.is_empty() {
-                                ui.label(RichText::new(parts.join("  ·  ")).font(strong(11.5)).color(pal().steel));
-                            }
-                        }
-                    }
-                    for (text, color) in &prices {
-                        ui.label(RichText::new(text).font(strong(11.5)).color(*color));
-                    }
-                    // A constructor sent to work by itself.
-                    if many == 1
-                        && let Some(duty) = game.duty_of(first)
-                    {
-                        ui.label(RichText::new(tf("ON DUTY · {duty}", &[("duty", &t(crate::game::duty::label(duty)))])).font(strong(11.5)).color(pal().info));
-                    }
-                    // Health (a group's together).
-                    ui.add_space(2.0);
-                    let fraction = if max_health > 0.0 { (health / max_health).clamp(0.0, 1.0) } else { 1.0 };
-                    let (bar, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 16.0), egui::Sense::hover());
-                    ui.painter().add(hud_skin::gauge(bar, fraction, hud_skin::health_color(fraction), 1));
-                    let text = ta_ui::widgets::galley(ui, RichText::new(format!("{health:.0} / {max_health:.0}")).font(strong(11.5)));
-                    metal::slab_text(ui.painter(), bar.center(), text, true, pal().text_bright, false);
-                    // Its shield (a group's together) under its health, and for one unit why it is
-                    // down (`shield.rs`).
-                    if let Some(shield) = super::shield::reading(game) {
-                        ui.add_space(1.0);
-                        let fraction = if shield.most > 0.0 { (shield.health / shield.most).clamp(0.0, 1.0) } else { 0.0 };
-                        let (bar, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 12.0), egui::Sense::hover());
-                        ui.painter().add(hud_skin::gauge(bar, fraction, super::shield::COLOUR, 1));
-                        let words = tf("Shield {now} / {most}", &[("now", &format!("{:.0}", shield.health)), ("most", &format!("{:.0}", shield.most))]);
-                        let text = ta_ui::widgets::galley(ui, RichText::new(words).font(strong(10.0)));
-                        metal::slab_text(ui.painter(), bar.center(), text, true, pal().text_bright, false);
-                        if let Some((status, colour)) = shield.status {
-                            ui.label(RichText::new(status).font(strong(11.0)).color(colour));
-                        }
-                    }
-                });
-            });
-            if !facts.is_empty() {
-                card.response.on_hover_text(facts.join("\n"));
-            }
-            // Rank: three stars, lit as far as it has come.
-            if let Some((rank, kills)) = rank {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
-                    let (r, _) = ui.allocate_exact_size(EVec2::new(40.0, 14.0), egui::Sense::hover());
-                    for i in 0..3u8 {
-                        let lit = i < rank;
-                        star(ui.painter(), Pos2::new(r.left() + 7.0 + 13.0 * f32::from(i), r.center().y), 5.5, if lit { pal().accent_bright } else { Color32::from_black_alpha(90) }, if lit { pal().accent_dim } else { pal().steel_dim });
-                    }
-                    let title = t([n("Recruit"), n("Veteran"), n("Hardened"), n("Elite")][usize::from(rank.min(3))]);
-                    let line = if kills == 1 { tf("{rank}  ·  1 kill", &[("rank", &title)]) } else { tf("{rank}  ·  {n} kills", &[("rank", &title), ("n", &kills)]) };
-                    ui.label(RichText::new(line).font(strong(11.5)).color(pal().accent));
-                });
-            }
-            if let Some((text, next)) = stockpile {
-                ui.add_space(2.0);
-                let (bar, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 15.0), egui::Sense::hover());
-                ui.painter().add(hud_skin::gauge(bar, next, Color32::from_rgb(200, 120, 60), 4));
-                let galley = ta_ui::widgets::galley(ui, RichText::new(text).font(strong(10.5)));
-                metal::slab_text(ui.painter(), bar.center(), galley, true, pal().text_bright, false);
-            }
-            if let Some((aboard, room)) = cargo {
-                ui.label(RichText::new(tf("Cargo: {n} of {room}", &[("n", &aboard), ("room", &room)])).font(strong(11.5)).color(pal().accent));
-            }
-            ui.add_space(3.0);
-        }
-        if part == Part::Group {
-            // Mixed selections: one picture per type with its count; a click keeps only that
-            // type, Shift+click drops it.
-            if !all_same {
-                let mut keep: Option<(usize, bool)> = None;
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = EVec2::new(2.0, 2.0);
-                    for &(kind, k) in kinds.iter().take(24) {
-                        let size = EVec2::splat(34.0);
-                        let label = crate::chat::unit_label(&game.sim, kind);
-                        let resp = match self.unit_pic_of(ctx, vfs, game, kind, size.x, owner) {
-                            Some(p) => pic_button(ui, &p, size),
-                            None => ui.add_sized(size, egui::Button::new(RichText::new(&label).size(8.0))),
-                        };
-                        count(ui, resp.rect.right_bottom() - EVec2::new(3.0, 2.0), Align2::RIGHT_BOTTOM, k, 12.0);
-                        let resp = resp.on_hover_text(tf("{name}: click to keep only these, Shift+click to drop them", &[("name", &label)]));
-                        if resp.clicked() {
-                            keep = Some((kind, ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift));
-                        }
-                    }
-                });
-                if let Some((kind, drop)) = keep {
-                    let sim = &game.sim;
-                    game.selection.retain(|&id| sim.unit(id).is_some_and(|o| (o.type_id == kind) != drop));
-                    return;
-                }
-            }
-            // Narrow a bigger selection down: four switches across the room, or two rows of two
-            // when their names do not fit four across (a long translation).
-            if many > 1 {
-                use crate::game::SelectionFilter as F;
-                let mut chosen = None;
-                let filters = [
-                    (F::Combat, n("COMBAT"), n("Keep only the armed units")),
-                    (F::Builders, n("BUILDERS"), n("Keep only the constructors")),
-                    (F::Damaged, n("DAMAGED"), n("Keep only the damaged units")),
-                    (F::Idle, n("IDLE"), n("Keep only the units with nothing to do")),
-                ];
-                let painter = ui.painter().clone();
-                let fit = |across: usize| {
-                    let width = ((ui.available_width() - 4.0 * (across - 1) as f32) / across as f32).floor();
-                    let size = crate::hud_icons::family_size(&painter, filters.iter().map(|&(_, label, _)| (t(label), width - 8.0)));
-                    let fits = filters.iter().all(|&(_, label, _)| painter.layout_no_wrap(t(label).to_string(), strong(size), Color32::WHITE).size().x <= width - 8.0);
-                    (width, size, fits)
-                };
-                let (across, (width, size, _)) = match fit(4) {
-                    four @ (_, _, true) => (4, four),
-                    _ => (2, fit(2)),
-                };
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing = EVec2::new(4.0, 4.0);
-                    for row in filters.chunks(across) {
-                        ui.horizontal(|ui| {
-                            for &(f, label, tip) in row {
-                                if filter_chip(ui, t(label), width, size).on_hover_text(t(tip)).clicked() {
-                                    chosen = Some(f);
-                                }
-                            }
-                        });
-                    }
-                });
-                if let Some(f) = chosen {
-                    game.filter_selection(f);
-                    return;
-                }
-            }
-        }
-        if part == Part::Group {
-            // A factory's queue in order: the unit in production first with its progress; a click
-            // moves one up to be built next, right-click removes it.
-            if ty.is_factory && !queue.is_empty() {
-                ui.add_space(4.0);
-                section(ui, "QUEUE");
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = EVec2::new(2.0, 2.0);
-                    for (i, &q) in queue.iter().take(14).enumerate() {
-                        let size = EVec2::splat(30.0);
-                        let label = crate::chat::unit_label(&game.sim, q);
-                        let resp = match self.unit_pic_of(ctx, vfs, game, q, size.x, owner) {
-                            Some(p) => pic_button(ui, &p, size),
-                            None => ui.add_sized(size, egui::Button::new(RichText::new(&label).size(8.0))),
-                        };
-                        if i == 0 {
-                            let r = resp.rect;
-                            let done = producing.map_or(0.0, |(_, p)| p);
-                            ui.painter().rect_filled(Rect::from_min_size(Pos2::new(r.min.x, r.max.y - 3.0), EVec2::new(r.width() * done, 3.0)), 0.0, pal().good);
-                        }
-                        let resp = resp.on_hover_text(tf("{name}: click to build it next, right-click to remove it", &[("name", &label)]));
-                        if resp.secondary_clicked() {
-                            game.issue(Command::Produce { player: game.local_player, factory: first, type_id: q, count: -1 });
-                        } else if resp.clicked() && i > 0 {
-                            game.issue(Command::EditQueue { player: game.local_player, unit: first, index: i as u32, type_id: q, pos: None, to_front: true });
-                        }
-                    }
-                    if queue.len() > 14 {
-                        ui.label(RichText::new(format!("+{}", queue.len() - 14)).font(strong(12.0)).color(pal().text));
-                    }
-                });
-            }
-            // A constructor's queued buildings: click one to do it next, right-click to drop it.
-            if !ty.is_factory && ty.is_builder && many == 1 {
-                let later = game.builder_queue(first);
-                if later.len() > 1 {
-                    ui.add_space(4.0);
-                    section(ui, "BUILD QUEUE");
-                    let mut edit = None;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = EVec2::new(2.0, 2.0);
-                        for (i, &(k, q)) in later.iter().take(14).enumerate() {
-                            let size = EVec2::splat(30.0);
-                            let label = crate::chat::unit_label(&game.sim, q);
-                            let resp = match self.unit_pic_of(ctx, vfs, game, q, size.x, owner) {
-                                Some(p) => pic_button(ui, &p, size),
-                                None => ui.add_sized(size, egui::Button::new(RichText::new(&label).size(8.0))),
-                            };
-                            if i == 1 {
-                                self.anchors.queue = Some(resp.rect);
-                            }
-                            let resp = resp.on_hover_text(tf("{name}: click to build it next, right-click to drop it", &[("name", &label)]));
-                            if resp.secondary_clicked() {
-                                edit = Some((k, false));
-                            } else if resp.clicked() && i > 0 {
-                                edit = Some((k, true));
-                            }
-                        }
-                        if later.len() > 14 {
-                            ui.label(RichText::new(format!("+{}", later.len() - 14)).font(strong(12.0)).color(pal().text));
-                        }
-                    });
-                    if let Some((k, to_front)) = edit {
-                        game.edit_builder_queue(first, k, to_front);
-                    }
-                }
-            }
-            // One kind with nothing queued: what it is good for at a glance, and its key for the
-            // information page. First, for any selection that makes or uses something (a metal
-            // extractor, a power plant, the Commander, a factory at work), what it does now, as
-            // TA's unit bar gives it: a whole selection's together.
-            let queues = if ty.is_factory { !queue.is_empty() } else { ty.is_builder && many == 1 && game.builder_queue(first).len() > 1 };
-            let output = super::figure_rows(&flows);
-            let summary = all_same && !queues;
-            if summary || !output.is_empty() {
-                ui.add_space(4.0);
-                let mut more = false;
-                section_with(ui, n("DETAILS"), |ui| {
-                    more = key_button(ui, &game.keys.text_or("help", "?")).on_hover_text(t("Information on the selected unit (with none, the controls reference)")).clicked();
-                });
-                let about = if many == 1 { t("What it makes and uses a second now") } else { t("What they make and use a second now, all together") };
-                // (With what the buildings beside it give it, which follows them too where the plate
-                // has room: not under a factory's queue.)
-                let about = if adjacency.is_empty() { about.to_string() } else { format!("{about}\n{}", adjacency.join("\n")) };
-                // (Side by side where they fit, the metal's then the energy's: in a short plate a
-                // line apiece pushed the figures below out of sight.)
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 18.0;
-                    for row in &output {
-                        ui.label(super::figure_job(row)).on_hover_text(about.as_str());
-                    }
-                    // Adjacency: what the buildings beside it give it, and how many it helps.
-                    if !adjacency.is_empty() && !queues {
-                        ui.label(RichText::new(adjacency.join("  ·  ")).font(body(11.5)).color(pal().good));
-                    }
-                });
-                if summary {
-                    if !output.is_empty() {
-                        ui.add_space(3.0);
-                    }
-                    // (One unit: as its enhancements have it.)
-                    let figures = super::info::summary_figures(game, &ty, (many == 1).then(|| game.sim.unit(first)).flatten());
-                    let width = ui.available_width();
-                    let rows = super::info::figure_rows(ui.painter(), &figures, width);
-                    let (table, _) = ui.allocate_exact_size(EVec2::new(width, rows.len() as f32 * super::info::FIGURE_ROW), egui::Sense::hover());
-                    super::info::paint_figures(ui, table.min, width, &figures, &rows);
-                    let economy = super::info::economy_lines(&ty);
-                    if !economy.is_empty() {
-                        ui.add_space(2.0);
-                        ui.label(RichText::new(economy.join("  ·  ")).font(body(11.5)).color(pal().steel));
-                    }
-                }
-                if more {
-                    game.unit_info = Some(crate::game::UnitInfo { type_id: ty.id, unit: (many == 1).then_some(first) });
-                }
-            }
-        }
-        if part == Part::Build && all_same && (!ty.build_options.is_empty() || !ty.enhancements.is_empty()) && !game.spectator {
-            ui.add_space(4.0);
-            let mut repeat = repeat_on;
-            let mut repeat_changed = false;
-            // (A constructor's tabs say what they hold; a factory's list gets its caption and
-            // the repeat switch.)
-            if ty.is_factory {
-                section_with(ui, n("PRODUCTION"), |ui| {
-                    let switch = ui.checkbox(&mut repeat, t("Repeat"));
-                    self.anchors.repeat = Some(switch.rect);
-                    repeat_changed = switch.on_hover_text(t("Finished units go back on the end of the queue")).changed();
-                });
-            } else {
-                ui.add_space(2.0);
-            }
-            if repeat_changed {
-                game.set_repeat(repeat);
-            }
-            if let Some((opt, secondary, shift)) = self.build_menu(ui, ctx, vfs, game, &ty, game.sim.unit(first), &queued, producing) {
-                if ty.is_factory {
-                    game.produce(opt, if secondary { -1 } else { 1 } * if shift { 5 } else { 1 });
-                } else if !secondary {
-                    game.begin_placement(opt);
-                }
-            }
-            // The upgrade chosen in a factory's menu (its first picture): Shift, the step after.
-            if let Some(queue) = self.upgrade_click.take() {
-                game.upgrade_selection(queue);
-            }
-            // An enhancement chosen in the ENHANCE tab: for each of the selection that may.
-            match self.enhance_click.take() {
-                Some(super::enhance::EnhanceClick::Install { index, queue }) => game.enhance_selection(ty.id, index, false, queue),
-                Some(super::enhance::EnhanceClick::Remove { index }) => game.enhance_selection(ty.id, index, true, false),
-                None => {}
-            }
-        }
-    }
-
-    /// The orders menu: under their own caption the orders the selection can give, each with its
-    /// key, in rows by kind (moving and fighting; work; the special ones), as tall as the room
-    /// lets them be; and beside them under STANCE the standing orders in words, what each is set
-    /// to on the button and what it does on the pointer (a click changes it for the whole
-    /// selection), self-destruct last, apart and in rust. A narrow plate keeps the stance as a
-    /// column of glyphs alone (`stance` is its width).
-    fn order_buttons(&mut self, ui: &mut egui::Ui, game: &mut Game, stance: f32) {
-        use crate::hud_icons::{Glyph, order_button, order_slots, stance_button, state_icon_button};
-        use crate::orders::Kind;
-        // Every order the selection can give, in rows by group.
-        let defs = crate::orders::available(game);
-        const GAP: f32 = ORDER_GAP;
-        let room = ui.available_rect_before_wrap();
-        let wide = stance > STATES + 1.0;
-        let grid = Rect::from_min_max(room.min, Pos2::new(room.right() - stance - 2.0 * GAP - 1.0, room.bottom()));
-        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(grid).layout(egui::Layout::top_down(egui::Align::Min)));
-        left.spacing_mut().item_spacing = EVec2::new(GAP, GAP);
-        section(&mut left, "ORDERS");
-        let slots = order_slots(grid.width());
-        let rows = crate::orders::rows(&defs, slots);
-        // (As wide as in a full row: a building's lone Stop is a button, not a bar.)
-        let button = ((grid.width() - GAP * (slots - 1) as f32) / slots as f32).floor();
-        let breaks = rows.windows(2).filter(|w| w[0][0].group != w[1][0].group).count() as f32;
-        let height = ((left.available_height() - 2.0 * breaks + GAP) / rows.len().max(1) as f32 - GAP).floor().clamp(30.0, 40.0);
-        let mut chosen = None;
-        for (i, row) in rows.iter().enumerate() {
-            // The groups a little apart.
-            if i > 0 && rows[i - 1][0].group != row[0].group {
-                left.add_space(2.0);
-            }
-            left.horizontal(|ui| {
-                for def in row {
-                    let on = matches!(def.kind, Kind::Mode(m) if game.command_mode == Some(m));
-                    let resp = order_button(ui, def.glyph, on, &def.key(game), button, height);
-                    self.anchors.order(def.action, resp.rect);
-                    if resp.on_hover_text(def.tip(game)).clicked() {
-                        chosen = Some(def.kind);
-                    }
-                }
-            });
-        }
-        match chosen {
-            Some(Kind::Stop) => {
-                game.stop_selection();
-                game.command_mode = None;
-            }
-            Some(Kind::Mode(mode)) => game.set_command_mode(if game.command_mode == Some(mode) { None } else { Some(mode) }),
-            Some(Kind::Perspective(id)) => game.perspective_request = Some(id),
-            // (Shift: queued after the upgrade under way.)
-            Some(Kind::Upgrade) => game.upgrade_selection(ui.input(|i| i.modifiers.shift)),
-            None => {}
-        }
-        let Some(u) = game.selection.first().and_then(|&id| game.sim.unit(id)) else { return };
-        // Each standing order shows when any unit of the selection has it (the keys set it for
-        // all of them), as the first such unit has it set.
-        let units: Vec<&ta_sim::Unit> = game.selection.iter().filter_map(|&id| game.sim.unit(id)).collect();
-        let first = |f: &dyn Fn(&ta_sim::UnitType) -> bool| units.iter().copied().find(|x| f(game.sim.unit_type(x)));
-        let gunner = first(&|t| t.weapons.iter().any(|w| w.is_some()));
-        let mover = first(&|t| t.weapons.iter().any(|w| w.is_some()) && t.locomotion != Locomotion::Static);
-        let cloaker = first(&|t| t.def.cloak_cost > 0.0);
-        // (The switches: all on, all off, or some of each, which the button says as TA's does.)
-        let power = game.selection_power();
-        let (armed, mobile) = (gunner.is_some(), mover.is_some());
-        let fire = gunner.map_or(0, |x| x.fire_state);
-        // Every setting the selection's units have, one bit each: more than one, a mixed
-        // selection, shown as TA's panel shows it (no one setting; a lamp lit for each there is).
-        let settings = |f: &dyn Fn(&ta_sim::UnitType) -> bool, of: &dyn Fn(&ta_sim::Unit) -> u8| settings_lit(units.iter().copied().filter(|x| f(game.sim.unit_type(x))).map(of));
-        let fires = settings(&|t| t.weapons.iter().any(|w| w.is_some()), &|x| x.fire_state);
-        let moves = settings(&|t| t.weapons.iter().any(|w| w.is_some()) && t.locomotion != Locomotion::Static, &|x| x.move_state);
-        let movement = mover.map_or(0, |x| x.move_state);
-        let cloak_on = cloaker.is_some_and(|x| x.cloak_on);
-        let counting = u.self_destruct_at.is_some() && u.self_destruct_manual;
-        let cloak = cloaker.map(|x| {
-            let ty = game.sim.unit_type(x);
-            let (cost, moving) = (format!("{:.0}", ty.def.cloak_cost), format!("{:.0}", ty.def.cloak_cost_moving.max(ty.def.cloak_cost)));
-            let words = if cloak_on { n("Cloaked ({key}): click to show yourself. Cloaking costs {cost} energy/s ({moving} while moving)") } else { n("Visible ({key}): click to cloak, for {cost} energy/s ({moving} while moving)") };
-            game.keys.tip_with(words, "cloak", &[("cost", &cost), ("moving", &moving)])
-        });
-        let destruct = if counting {
-            t("Counting down: click to cancel").to_string()
-        } else {
-            game.keys.tip(n("Self-destruct: blow up the selection after a five-second countdown ({key}); again to cancel"), "self_destruct")
-        };
-        /// What a standing order's button does.
-        enum State {
-            Fire,
-            Move,
-            Cloak,
-            Toggle,
-            Power,
-            Formation,
-            Duty,
-            Destruct,
-        }
-        /// A standing order's button: what it does, its glyph, what it is set to and what that
-        /// does, lit (a cloak that is on), half lit (switches some on and some off), rusted (a
-        /// countdown running), which of its settings it is at.
-        struct Button {
-            state: State,
-            glyph: Glyph,
-            label: String,
-            tip: String,
-            lit: bool,
-            mixed: bool,
-            warn: bool,
-            /// Its settings: which are lit (a bit each; more than one, a mixed selection), of how
-            /// many.
-            steps: Option<(u8, u8)>,
-        }
-        let mut states: Vec<Button> = Vec::new();
-        if armed {
-            let (glyph, label, what) = [
-                (Glyph::HoldFire, n("HOLD FIRE"), n("Hold fire: never shoots")),
-                (Glyph::ReturnFire, n("RETURN FIRE"), n("Return fire: shoots back when shot at")),
-                (Glyph::FireAtWill, n("FIRE AT WILL"), n("Fire at will: shoots whatever comes in range")),
-            ][usize::from(fire.min(2))];
-            let (glyph, label, what) = if fires.count_ones() > 1 { (Glyph::Mixed, n("MIXED FIRE"), n("Mixed: the selection's units have different fire orders")) } else { (glyph, label, what) };
-            let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next fire order ({key})"), "fire_orders"));
-            states.push(Button { state: State::Fire, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((fires, 3)) });
-        }
-        if armed && mobile {
-            let (glyph, label, what) = [
-                (Glyph::HoldPosition, n("HOLD POSITION"), n("Hold position: stays where it is")),
-                (Glyph::Maneuver, n("MANEUVER"), n("Maneuver: moves to answer fire nearby")),
-                (Glyph::Roam, n("ROAM"), n("Roam: chases the enemy anywhere")),
-            ][usize::from(movement.min(2))];
-            let (glyph, label, what) = if moves.count_ones() > 1 { (Glyph::Mixed, n("MIXED MOVE"), n("Mixed: the selection's units have different move orders")) } else { (glyph, label, what) };
-            let tip = format!("{}\n{}", t(what), game.keys.tip(n("Click for the next move order ({key})"), "move_orders"));
-            states.push(Button { state: State::Move, glyph, label: t(label).to_string(), tip, lit: false, mixed: false, warn: false, steps: Some((moves, 3)) });
-        }
-        // In formation with the group it is sent with, or free of it (the rule "modern movement").
-        let formation = game.selection_formation();
-        if let Some(f) = formation {
-            // (Two settings, its lamps as the fire and move orders have theirs: a mixed selection,
-            // some in formation and some free, a neutral glyph and both lit; a click sets them all
-            // to the other of its first unit's.)
-            let free = f.pressed();
-            let mixed = matches!(f, crate::game::Power::Mixed { .. });
-            let (glyph, label, what) = if mixed {
-                (Glyph::Mixed, n("MIXED FORMATION"), n("Mixed: some of the selection keep formation, some move freely"))
-            } else if free {
-                (Glyph::FreeMovement, n("FREE MOVEMENT"), n("Free movement: goes at its own speed when sent with a group. Click to keep formation"))
-            } else {
-                (Glyph::Formation, n("FORMATION"), n("Formation: keeps pace and shape with the group it is sent with. Click to move freely"))
-            };
-            let lit = if mixed { 0b11 } else { 1 << free as u8 };
-            states.push(Button { state: State::Formation, glyph, label: t(label).to_string(), tip: t(what).to_string(), lit: false, mixed: false, warn: false, steps: Some((lit, 2)) });
-        }
-        if let Some(tip) = cloak {
-            let (glyph, label) = if cloak_on { (Glyph::Cloaked, t("CLOAKED")) } else { (Glyph::Visible, t("VISIBLE")) };
-            states.push(Button { state: State::Cloak, glyph, label: label.to_string(), tip, lit: cloak_on, mixed: false, warn: false, steps: None });
-        }
-        // A weapon toggle (`game/abilities.rs`): its name, lit while its weapons are in use.
-        if let Some(toggle) = game.weapon_toggle() {
-            states.push(Button { state: State::Toggle, glyph: Glyph::DGun, label: game.weapon_toggle_label(), tip: game.weapon_toggle_tip(), lit: toggle.on, mixed: toggle.mixed, warn: false, steps: None });
-        }
-        if let Some(power) = power {
-            let (label, tip) = crate::hud::power_words(power, &game.keys);
-            let (lit, mixed) = (power == crate::game::Power::On, matches!(power, crate::game::Power::Mixed { .. }));
-            states.push(Button { state: State::Power, glyph: Glyph::Power, label, tip, lit, mixed, warn: false, steps: None });
-        }
-        // The constructors' duty: what they do by themselves (a menu of them opens from it).
-        if let Some(duty) = game.duty_control() {
-            states.push(Button { state: State::Duty, glyph: Glyph::Duty, label: duty.label, tip: duty.tip, lit: duty.lit, mixed: false, warn: false, steps: None });
-        }
-        // Self-destruct last, quiet (red while it counts down).
-        let label = if counting { t("CANCEL") } else { t("SELF-DESTRUCT") };
-        states.push(Button { state: State::Destruct, glyph: Glyph::SelfDestruct, label: label.to_string(), tip: destruct, lit: false, mixed: false, warn: counting, steps: None });
-        ui.painter().add(metal::seam_down(grid.right() + GAP + 0.5, room.y_range().shrink(4.0)));
-        let column = Rect::from_min_max(Pos2::new(room.right() - stance, room.top()), room.max);
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(column).layout(egui::Layout::top_down(egui::Align::Min)));
-        right.spacing_mut().item_spacing = EVec2::new(GAP, GAP);
-        if wide {
-            section(&mut right, "STANCE");
-        }
-        let apart = if wide { 3.0 } else { 0.0 };
-        let tall = ((right.available_height() - apart + GAP) / states.len() as f32 - GAP).floor().clamp(if states.len() > 4 { 19.0 } else { 22.0 }, 30.0);
-        // The lettering one size for them all, in the room each leaves it: its glyph and lamps
-        // out of the button's width.
-        let text_size = if wide {
-            let painter = right.painter().clone();
-            crate::hud_icons::family_size(&painter, states.iter().map(|b| (b.label.as_str(), stance - 18.0 - 6.0 * 3.0 - 20.0)))
-        } else {
-            10.5
-        };
-        let mut clicked = None;
-        let mut duty_button = None;
-        let last = states.len() - 1;
-        for (i, b) in states.iter().enumerate() {
-            if wide && i == last && i > 0 {
-                right.add_space(apart);
-            }
-            let lamp = crate::hud_icons::Lamp::of(b.lit, b.mixed);
-            let resp = if wide {
-                stance_button(&mut right, b.glyph, &b.label, EVec2::new(stance, tall), lamp, b.warn, b.steps, text_size)
-            } else {
-                state_icon_button(&mut right, b.glyph, EVec2::new(stance, tall), lamp, b.warn, b.steps)
-            };
-            if matches!(b.state, State::Fire) {
-                self.anchors.order("fire_state", resp.rect);
-            }
-            if matches!(b.state, State::Duty) {
-                duty_button = Some(resp.clone());
-            }
-            if resp.on_hover_text(format!("{}\n{}", b.label, b.tip)).clicked() {
-                clicked = Some(&b.state);
-            }
-        }
-        match clicked {
-            Some(State::Fire) => game.set_states(Some((fire + 1) % 3), None),
-            Some(State::Move) => game.set_states(None, Some((movement + 1) % 3)),
-            Some(State::Cloak) => game.toggle_cloak(),
-            Some(State::Toggle) => game.toggle_selection_weapons(),
-            // (Some on and some off: all one way, as TA's button and its key do.)
-            Some(State::Power) => {
-                if let Some(power) = power {
-                    game.set_active(power.pressed());
-                }
-            }
-            Some(State::Formation) => game.toggle_formation(),
-            Some(State::Destruct) => game.self_destruct_selection(),
-            // (The duty button opens its menu by itself.)
-            Some(State::Duty) | None => {}
-        }
-        if let Some(button) = duty_button {
-            duty_menu(&button, game);
-        }
-    }
-
-    /// The build menu: a factory's units, a constructor's buildings by purpose on tabs, each list
-    /// land first, then what goes on both, then the sea's, then aircraft, otherwise in TA's order
-    /// (`domain::menu_order`); each picture on its ground (`domain`) with its costs along the foot,
-    /// in whole rows as large as the room lets them be (see [`BuildGrid::fit`]), a page at a time
-    /// when they do not all fit. Returns a click.
-    #[allow(clippy::too_many_arguments)]
-    fn build_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &Game, builder: &UnitType, unit: Option<&Unit>, queued: &HashMap<usize, usize>, producing: Option<(usize, f32)>) -> Option<BuildClick> {
+impl Hud {
+    /// The build menu of the selection, all of one type (none: they build nothing). A factory's units
+    /// are one list, a constructor's buildings go by purpose, each list land first, then what goes
+    /// on both, then the sea's, then aircraft, otherwise in TA's order (`domain::menu_order`). The
+    /// purpose shown is the one last looked at for that kind of builder, or the one that holds what
+    /// is being placed, once as that starts.
+    fn build_menu(&mut self, vfs: &Vfs, game: &Game) -> Option<BuildMenu> {
+        let u = game.selection.iter().find_map(|&id| game.sim.unit(id))?;
+        let types = &game.sim.types;
+        let builder = types.get(u.type_id);
         let allowed = |o: usize| game.sim.is_allowed(o);
-        // (Its own menu: what its enhancements add to it too.)
-        let own_options = unit.map_or(&builder.build_options[..], |u| u.build_options(builder));
         // The units of a place several share on the builder's own page (Total Mayhem's long-range
         // guns, a variant for each way they face round one picture; its plants' halves, land and
         // sea) go as one picture, the plain one's, with the place's zones (`build_tile`).
-        let shared = self.shared_places.entry(builder.id).or_insert_with(|| std::sync::Arc::new(crate::hud_classic_art::shared_places(vfs, &game.sim.types, builder))).clone();
-        let place_of = |o: usize| shared.iter().find(|place| place.iter().any(|&(u, _)| u == o)).filter(|place| place.iter().filter(|&&(u, _)| allowed(u)).count() > 1);
-        let mut options: Vec<usize> = own_options
+        let shared = self.shared_places.entry(builder.id).or_insert_with(|| Arc::new(crate::hud_classic_art::shared_places(vfs, types, builder))).clone();
+        // (Its own menu: what its enhancements add to it too.)
+        let mut options: Vec<usize> = u
+            .build_options(builder)
             .iter()
             .copied()
-            .filter(|&o| allowed(o) && place_of(o).is_none_or(|place| crate::hud_classic_art::plain_of(&game.sim.types, place, allowed) == Some(o)))
+            .filter(|&o| allowed(o) && shared_place(&shared, game, o).is_none_or(|place| crate::hud_classic_art::plain_of(types, place, allowed) == Some(o)))
             .collect();
-        domain::menu_order(&game.sim.types, &game.sim.data.move_classes, &mut options);
-        let groups: Vec<(Option<Purpose>, Vec<usize>)> = if builder.is_factory {
-            vec![(None, options)]
-        } else {
-            Purpose::ALL
-                .iter()
-                .map(|&p| (Some(p), options.iter().copied().filter(|&o| Purpose::of(&game.sim.types, game.sim.types.get(o)) == p).collect::<Vec<_>>()))
-                .filter(|(_, list)| !list.is_empty())
-                .collect()
-        };
-        let placing = game.placement.as_ref().map(|p| p.type_id);
-        // A constructor's buildings one purpose at a time, on tabs (the one last looked at for
-        // that kind of builder, or the one holding what is being placed).
-        let tabs: Vec<Purpose> = groups.iter().filter_map(|(p, _)| *p).collect();
-        let mut shown = self.build_tab.get(&builder.id).copied().filter(|p| tabs.contains(p)).or_else(|| tabs.first().copied());
-        // A unit with enhancements has a tab for them too (ENHANCE), after its buildings'.
-        let enhanceable = unit.filter(|_| !builder.enhancements.is_empty());
-        let mut enhancing = enhanceable.is_some() && (self.enhancing.contains(&builder.id) || groups.is_empty());
-        // Placing something picked elsewhere (a key, the classic panel): its tab, once.
-        if placing != self.build_tab_placing {
-            self.build_tab_placing = placing;
-            if let Some(pl) = placing.map(|o| Purpose::of(&game.sim.types, game.sim.types.get(o))).filter(|p| tabs.contains(p)) {
-                shown = Some(pl);
-                enhancing = false;
-            }
-        }
-        // (A factory with enhancements: its units on a tab of their own, beside them.)
-        let production = builder.is_factory && !groups.is_empty() && enhanceable.is_some();
-        let count = tabs.len() + production as usize + enhanceable.is_some() as usize;
-        if count > 1 {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                let width = ((ui.available_width() - 3.0 * (count - 1) as f32) / count as f32).floor();
-                let mut words: Vec<&str> = tabs.iter().map(|p| t(p.short())).collect();
-                if production {
-                    words.push(t("PRODUCTION"));
-                }
-                if enhanceable.is_some() {
-                    words.push(t("ENHANCE"));
-                }
-                let lettering = tab_lettering(ui, &words, width);
-                if production && build_tab(ui, t("PRODUCTION"), width, lettering, !enhancing).clicked() {
-                    enhancing = false;
-                }
-                for &p in &tabs {
-                    let on = shown == Some(p) && !enhancing;
-                    let resp = build_tab(ui, t(p.short()), width, lettering, on);
-                    if !on {
-                        let holds = groups.iter().find(|(g, _)| *g == Some(p)).map(|(_, list)| list.clone()).unwrap_or_default();
-                        self.anchors.tab(resp.rect, holds);
-                    }
-                    if resp.on_hover_text(t(p.label())).clicked() {
-                        shown = Some(p);
-                        enhancing = false;
-                    }
-                }
-                if enhanceable.is_some() && build_tab(ui, t("ENHANCE"), width, lettering, enhancing).on_hover_text(t("Enhancements: parts it installs on itself, one a slot")).clicked() {
-                    enhancing = true;
-                }
-            });
-            ui.add_space(3.0);
-        }
-        if enhanceable.is_some() {
-            if enhancing {
-                self.enhancing.insert(builder.id);
-            } else {
-                self.enhancing.remove(&builder.id);
-            }
-        }
-        if let (true, Some(u)) = (enhancing, enhanceable) {
-            self.enhance_click = self.enhancement_grid(ui, ctx, vfs, game, u, builder);
+        let enhancements = builder.enhancements.len();
+        if options.is_empty() && enhancements == 0 {
             return None;
         }
-        if let Some(p) = shown {
-            self.build_tab.insert(builder.id, p);
+        domain::menu_order(types, &game.sim.data.move_classes, &mut options);
+        let mut groups: Vec<(Option<Purpose>, Vec<usize>)> = if builder.is_factory {
+            vec![(None, options)]
+        } else {
+            Purpose::ALL.iter().map(|&p| (Some(p), options.iter().copied().filter(|&o| Purpose::of(types, types.get(o)) == p).collect())).collect()
+        };
+        groups.retain(|(_, list)| !list.is_empty());
+        let tabs: Vec<Purpose> = groups.iter().filter_map(|(p, _)| *p).collect();
+        let mut shown = self.build_tab.get(&builder.id).copied().filter(|p| tabs.contains(p)).or_else(|| tabs.first().copied());
+        let mut enhancing = enhancements > 0 && (self.enhancing.contains(&builder.id) || groups.is_empty());
+        // Placing something picked elsewhere (a key, the radial menu): its tab, once.
+        let placing = game.placement.as_ref().map(|p| p.type_id);
+        if placing != self.build_tab_placing {
+            self.build_tab_placing = placing;
+            if let Some(p) = placing.map(|o| Purpose::of(types, types.get(o))).filter(|p| tabs.contains(p)) {
+                (shown, enhancing) = (Some(p), false);
+            }
         }
-        // The pictures of the tab shown, laid out in the room left: whole rows only, as large as
-        // fits them all, else a page of them at a time over a pager; laid out for the fullest
-        // tab, so that they stay as they are from tab to tab.
-        let list: Vec<usize> = groups.iter().filter(|(p, _)| p.is_none() || *p == shown).flat_map(|(_, list)| list.iter().copied()).collect();
         // A factory that upgrades in place offers its next step first among its pictures, as Forged
         // Alliance's build menus do (`upgrade_tile`).
-        let upgrade = if builder.is_factory && unit.is_some() { game.upgrade_offer().map(|(to, _)| to) } else { None };
-        let lead = usize::from(upgrade.is_some());
-        let fullest = groups.iter().map(|(_, list)| list.len()).max().unwrap_or(0) + lead;
-        let grid = BuildGrid::fit(fullest, ui.available_width(), ui.available_height());
+        let upgrade = if builder.is_factory { game.upgrade_offer().map(|(to, _)| to) } else { None };
+        let fullest = (groups.iter().map(|(_, list)| list.len()).max().unwrap_or(0) + usize::from(upgrade.is_some())).max(enhancements);
+        Some(BuildMenu { builder: builder.id, unit: u.id, factory: builder.is_factory, repeat: u.factory_repeat, groups, shared, upgrade, enhancements, enhancing, shown, placing, fullest })
+    }
+
+    /// The tabs over the command plate, along `row` from its left: a constructor's purposes, or a
+    /// factory's production, then its enhancements, and a factory's REPEAT switch. A click turns the
+    /// menu to one. They are worked here, in an area no larger than they are, and painted with the
+    /// plate they ride on ([`Tab::paint`]).
+    fn build_tabs(&mut self, ctx: &egui::Context, game: &mut Game, menu: &mut BuildMenu, row: Rect) -> Vec<Tab> {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum Turn {
+            Production,
+            To(usize),
+            Enhance,
+            Repeat,
+        }
+        let mut entries: Vec<(Turn, String, String)> = Vec::new();
+        if menu.factory && !menu.groups.is_empty() {
+            entries.push((Turn::Production, t("PRODUCTION").to_string(), String::new()));
+        }
+        for (i, purpose) in menu.groups.iter().enumerate().filter_map(|(i, (p, _))| p.map(|p| (i, p))) {
+            entries.push((Turn::To(i), t(purpose.short()).to_string(), t(purpose.label()).to_string()));
+        }
+        if menu.enhancements > 0 {
+            entries.push((Turn::Enhance, t("ENHANCE").to_string(), t("Enhancements: parts it installs on itself, one a slot").to_string()));
+        }
+        if menu.factory {
+            entries.push((Turn::Repeat, ta_ui::i18n::upper(t("Repeat")), t("Finished units go back on the end of the queue").to_string()));
+        }
+        let mut tabs = Vec::new();
+        let mut turned = None;
+        egui::Area::new(egui::Id::new("deck_tabs")).fixed_pos(row.min).movable(false).constrain(false).order(egui::Order::Middle).show(ctx, |ui| {
+            let words = |size: f32, spacing: f32| -> Vec<Arc<egui::Galley>> { entries.iter().map(|(_, word, _)| ta_ui::widgets::galley(ui, RichText::new(word).font(strong(size)).extra_letter_spacing(spacing))).collect() };
+            // (A switch's lamp before its word.)
+            let lamp = |turn: Turn| if turn == Turn::Repeat { 12.0 } else { 0.0 };
+            let across = |words: &[Arc<egui::Galley>], pad: f32| -> Vec<f32> { words.iter().zip(&entries).map(|(g, (turn, ..))| (g.size().x + lamp(*turn) + 2.0 * pad).max(TAB_LEAST).round()).collect() };
+            let mut fits = (Vec::new(), Vec::new());
+            for (size, spacing, pad) in TAB_LETTERING {
+                let words = words(size, ta_ui::i18n::tracking(spacing));
+                let widths = across(&words, pad);
+                let all = widths.iter().sum::<f32>() + TAB_GAP * (widths.len() - 1) as f32;
+                fits = (words, widths);
+                if all <= row.width() {
+                    break;
+                }
+            }
+            let mut x = row.left();
+            for (((turn, _, tip), word), wide) in entries.iter().zip(fits.0).zip(fits.1) {
+                let (turn, whole) = (*turn, Rect::from_min_size(Pos2::new(x, row.top()), EVec2::new(wide, row.height())));
+                x += wide + TAB_GAP;
+                let resp = ui.allocate_rect(whole, egui::Sense::click());
+                let up = match turn {
+                    Turn::Production => !menu.enhancing,
+                    Turn::To(i) => !menu.enhancing && menu.groups[i].0 == menu.shown,
+                    Turn::Enhance => menu.enhancing,
+                    Turn::Repeat => false,
+                };
+                match turn {
+                    Turn::To(i) if !up => self.anchors.tab(whole, menu.groups[i].1.clone()),
+                    Turn::Repeat => self.anchors.repeat = Some(whole),
+                    _ => {}
+                }
+                let hot = if resp.hovered() && !up { 1.0 } else { 0.0 };
+                // (Those not shown stand a little lower, behind the plate's edge.)
+                let rect = if up { whole } else { Rect::from_min_max(whole.min + EVec2::new(0.0, TAB_LOW), whole.max) };
+                tabs.push(Tab { rect, word, up, hot, lamp: (turn == Turn::Repeat).then_some(menu.repeat) });
+                let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip.as_str()) };
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !up {
+                    turned = Some(turn);
+                }
+            }
+        });
+        if let Some(turn) = turned {
+            ta_ui::sound::play(ctx, if turn == Turn::Repeat { ta_ui::sound::UiSound::Toggle } else { ta_ui::sound::UiSound::Tab });
+            match turn {
+                Turn::Production => menu.enhancing = false,
+                Turn::To(i) => (menu.shown, menu.enhancing) = (menu.groups[i].0, false),
+                Turn::Enhance => menu.enhancing = true,
+                Turn::Repeat => game.set_repeat(!menu.repeat),
+            }
+        }
+        if menu.enhancing {
+            self.enhancing.insert(menu.builder);
+        } else {
+            self.enhancing.remove(&menu.builder);
+        }
+        if let Some(p) = menu.shown.filter(|_| !menu.enhancing) {
+            self.build_tab.insert(menu.builder, p);
+        }
+        tabs
+    }
+
+    /// The build menu's pictures in their `tray`: those of the tab shown, in whole rows from the left,
+    /// as large as the fullest tab lets them be ([`BuildGrid`]), the places it does not fill bare;
+    /// a page at a time where they do not all fit, over which the wheel turns the pages, the pager
+    /// at the tray's right end. A click queues a unit, starts placing a building, upgrades or
+    /// installs.
+    fn build_pictures(&mut self, ui: &mut egui::Ui, tray: Rect, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, menu: &BuildMenu) {
+        ui.painter().add(metal::well(tray, pal().inset));
+        let room = tray.shrink(TRAY);
+        let list = menu.list();
+        // (The upgrade first, marked so; then the menu's.)
+        let lead = usize::from(menu.upgrade.is_some() && !menu.enhancing);
+        let total = if menu.enhancing { menu.enhancements } else { list.len() + lead };
+        let grid = BuildGrid::fit(menu.fullest, room.size());
         let per_page = grid.columns * grid.rows;
-        let pages = (list.len() + lead).div_ceil(per_page).max(1);
+        let pages = total.div_ceil(per_page).max(1);
         // The page: the first for another builder or tab; the one holding what is being placed
         // when that starts (as the tab turns to it).
-        let key = (builder.id, shown);
+        let key = (menu.builder, menu.shown, menu.enhancing);
         if self.build_page.0 != key {
             self.build_page = (key, 0);
         }
-        if placing != self.build_page_placing {
-            self.build_page_placing = placing;
-            if let Some(i) = placing.and_then(|o| list.iter().position(|&q| q == o)).map(|i| i + lead) {
-                self.build_page.1 = i / per_page;
+        if menu.placing != self.build_page_placing {
+            self.build_page_placing = menu.placing;
+            if let Some(i) = menu.placing.and_then(|o| list.iter().position(|&q| q == o)) {
+                self.build_page.1 = (i + lead) / per_page;
             }
         }
         let mut page = self.build_page.1.min(pages - 1);
-        self.anchors.pages(list.iter().enumerate().map(|(i, &o)| (o, (i + lead) / per_page)), page);
-        let mut click = None;
-        // The costs lettered in one size across the menu, every tab's (fitted picture by picture,
-        // the larger figures came out smaller than their neighbours').
-        let costs: Vec<(f32, f32)> = groups.iter().flat_map(|(_, list)| list.iter()).chain(upgrade.as_ref()).map(|&o| game.sim.types.get(o)).map(|k| (k.cost_metal.to_f32(), k.cost_energy.to_f32())).collect();
-        let cost_size = cost_lettering(ui.painter(), &costs, grid.tile);
-        let width = grid.columns as f32 * (grid.tile + GRID_GAP) - GRID_GAP;
-        let indent = ((ui.available_width() - width) / 2.0).floor().max(0.0);
-        let shown_rows = ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = EVec2::new(GRID_GAP, GRID_GAP);
-            // (The upgrade first, marked so; then the menu's.)
-            let tiles: Vec<(bool, usize)> = upgrade.map(|to| (true, to)).into_iter().chain(list.iter().map(|&o| (false, o))).collect();
-            for row in tiles.chunks(grid.columns).skip(page * grid.rows).take(grid.rows) {
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    for &(upgrading, opt) in row {
-                        if upgrading {
-                            if let Some(queue) = self.upgrade_tile(ui, ctx, vfs, game, unit, opt, grid.tile, cost_size) {
-                                self.upgrade_click = Some(queue);
-                            }
-                        } else if let Some(c) = self.build_tile(ui, ctx, vfs, game, builder, opt, place_of(opt).map(Vec::as_slice), queued, producing, placing, grid.tile, cost_size) {
-                            click = Some(c);
-                        }
-                    }
-                });
+        if !menu.enhancing {
+            self.anchors.pages(list.iter().enumerate().map(|(i, &o)| (o, (i + lead) / per_page)), page);
+        }
+        let picked = match game.sim.unit(menu.unit) {
+            Some(u) => {
+                let ty = game.sim.unit_type(u).clone();
+                let in_hand = InHand::of(game, u);
+                self.finished.watch(u.id, in_hand.making.map(|(kind, frame, _)| (kind, frame)), |id| game.sim.unit(id).is_some_and(|f| f.is_complete()), ui.input(|i| i.time));
+                // The costs lettered in one size across the menu, every tab's (fitted picture by
+                // picture, the larger figures came out smaller than their neighbours').
+                let mut costs: Vec<(Fx, Fx)> = menu.groups.iter().flat_map(|(_, list)| list.iter()).chain(menu.upgrade.as_ref()).map(|&o| game.sim.types.get(o)).map(|k| (k.cost_metal, k.cost_energy)).collect();
+                costs.extend(ty.enhancements.iter().map(|e| (e.cost_metal, e.cost_energy)));
+                let costs: Vec<(f32, f32)> = costs.into_iter().map(|(m, e)| (m.to_f32(), e.to_f32())).collect();
+                let lettering = cost_lettering(ui.painter(), &costs, grid.tile);
+                let mut picked = None;
+                for (i, rect) in grid.places(room).into_iter().enumerate() {
+                    let i = page * per_page + i;
+                    let click = if i >= total {
+                        socket(ui.painter(), rect);
+                        None
+                    } else if menu.enhancing {
+                        self.enhancement_tile(ui, rect, ctx, vfs, game, u, &ty, i as u16, lettering).map(Picked::Enhance)
+                    } else if i < lead {
+                        menu.upgrade.and_then(|to| self.upgrade_tile(ui, rect, ctx, vfs, game, u, to, lettering)).map(|queue| Picked::Upgrade { queue })
+                    } else {
+                        let o = list[i - lead];
+                        self.build_tile(ui, rect, ctx, vfs, game, &ty, u, o, menu.place_of(game, o), &in_hand, menu.placing, lettering)
+                    };
+                    picked = click.or(picked);
+                }
+                picked
             }
-        });
+            None => None,
+        };
         if pages > 1 {
-            // The pager across the foot, a page's height down whatever the last page holds; the
-            // wheel over the pictures turns the pages too.
-            let top = shown_rows.response.rect.top() + grid.rows as f32 * (grid.tile + GRID_GAP);
-            ui.add_space((top - ui.cursor().top()).max(0.0));
-            let (turn, prev, next) = pager(ui, page, pages);
+            // The pager at the tray's end; the wheel over the pictures turns the pages too.
+            let (turn, prev, next) = pager(ui, Rect::from_min_max(Pos2::new(room.right() - PAGER, room.top()), room.max), page, pages);
             self.anchors.pager(prev, next);
-            let over = Rect::from_min_max(shown_rows.response.rect.min, Pos2::new(shown_rows.response.rect.right(), top));
             // (In notches: a trackpad's points add up to them.)
             let wheel: f32 = ui.input(|i| {
                 i.events
@@ -1553,7 +1163,7 @@ impl Hud {
                     })
                     .sum()
             });
-            self.build_wheel = if ui.rect_contains_pointer(over) { self.build_wheel + wheel } else { 0.0 };
+            self.build_wheel = if ui.rect_contains_pointer(tray) { self.build_wheel + wheel } else { 0.0 };
             let step = if self.build_wheel <= -1.0 { 1 } else if self.build_wheel >= 1.0 { -1 } else { 0 };
             if step != 0 {
                 self.build_wheel = 0.0;
@@ -1565,148 +1175,120 @@ impl Hud {
             }
         }
         self.build_page.1 = page;
-        click
+        match picked {
+            Some(Picked::Listed { id, secondary, shift }) if menu.factory => game.produce(id, if secondary { -1 } else { 1 } * if shift { 5 } else { 1 }),
+            Some(Picked::Listed { id, secondary: false, .. }) => game.begin_placement(id),
+            Some(Picked::Upgrade { queue }) => game.upgrade_selection(queue),
+            // (For each of the selection that may.)
+            Some(Picked::Enhance(EnhanceClick::Install { index, queue })) => game.enhance_selection(menu.builder, index, false, queue),
+            Some(Picked::Enhance(EnhanceClick::Remove { index })) => game.enhance_selection(menu.builder, index, true, false),
+            Some(Picked::Listed { .. }) | None => {}
+        }
     }
 
     /// A factory's next step, first among its pictures (as Forged Alliance's build menus offer an
-    /// upgrade): the unit it becomes, on the ground where that goes (`domain`), stamped UPGRADE, its
-    /// price along the foot, a bar over it while the first selected upgrades. A click upgrades the
-    /// selection (`Game::upgrade_selection`; Shift: the step after, queued).
+    /// upgrade), at `rect`: the unit it becomes, on the ground where that goes (`domain`), stamped
+    /// UPGRADE, its price along the foot, filling while `u` upgrades. A click upgrades the
+    /// selection (`Game::upgrade_selection`; Shift: the step after, queued: what is returned).
     #[allow(clippy::too_many_arguments)]
-    fn upgrade_tile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &Game, unit: Option<&Unit>, to: usize, tile: f32, cost_size: f32) -> Option<bool> {
-        let size = EVec2::splat(tile);
+    fn upgrade_tile(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, u: &Unit, to: usize, lettering: f32) -> Option<bool> {
         let kind = game.sim.types.get(to);
         let ground = Some(Domain::of(kind, &game.sim.data.move_classes));
-        let resp = match self.unit_pic(ctx, vfs, game, to, tile) {
-            Some(p) => pic_button_on(ui, &p, size, ground),
-            None => ui.add_sized(size, egui::Button::new(RichText::new(crate::chat::unit_label(&game.sim, to)).size(10.0)).wrap()),
-        };
-        let rect = resp.rect;
+        let picture = self.unit_pic(ctx, vfs, game, to, rect.width());
+        let resp = tile_button(ui, rect, ("upgrade", to), picture, ground, &crate::chat::unit_label(&game.sim, to));
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
-            cost_strip(painter, rect, kind.cost_metal.to_f32(), kind.cost_energy.to_f32(), cost_size);
+            let under_way = matches!(game.sim.self_work_progress(u), Some((ta_sim::SelfJob::Upgrade(_), _)));
+            if let Some((ta_sim::SelfJob::Upgrade(_), done)) = game.sim.self_work_progress(u) {
+                filling(ui, rect, egui::Id::new("upgrade filling"), key_of(u.id, to), done.to_f32());
+            }
+            cost_strip(painter, rect, kind.cost_metal.to_f32(), kind.cost_energy.to_f32(), lettering);
             // The stamp: no unit made on the pad, the factory's own next step.
-            let stamp = Rect::from_min_size(rect.min + EVec2::new(2.0, 2.0), EVec2::splat((tile * 0.3).clamp(14.0, 26.0)));
+            let stamp = Rect::from_min_size(rect.min + EVec2::new(2.0, 2.0), EVec2::splat((rect.width() * 0.3).clamp(14.0, 26.0)));
             painter.rect_filled(stamp, CornerRadius::same(2), Color32::from_black_alpha(170));
             crate::hud_icons::paint(painter, stamp.shrink(2.0), crate::hud_icons::Glyph::Upgrade, pal().accent_bright);
-            if let Some((ta_sim::SelfJob::Upgrade(_), done)) = unit.and_then(|u| game.sim.self_work_progress(u)) {
-                let done = done.to_f32().clamp(0.0, 1.0);
-                let bar = Rect::from_min_size(Pos2::new(rect.min.x + 1.0, rect.max.y - 18.0), EVec2::new(rect.width() - 2.0, 4.0));
-                painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(170));
-                painter.rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * done, bar.height())), CornerRadius::ZERO, Color32::from_rgb(255, 196, 70));
-                painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().accent_bright), egui::StrokeKind::Inside);
+            if under_way {
+                chosen_frame(painter, rect);
             }
         }
         let resp = resp.on_hover_text(crate::orders::upgrade_tip(game));
         resp.clicked().then(|| ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift)
     }
 
-    /// The ENHANCE tab: `u`'s type's enhancements, each a picture (its name where it has none)
-    /// with its costs along its foot and its slot over it, in whole rows as large as the room lets
-    /// them be; lit where installed, a bar over it while it is being installed, dimmed where it
-    /// may not be installed now (what it needs missing). A click installs one (Shift: queued), a
-    /// right-click takes an installed one out.
-    fn enhancement_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &Game, u: &Unit, ty: &UnitType) -> Option<super::enhance::EnhanceClick> {
-        use super::enhance::EnhanceClick;
+    /// One of `u`'s type's enhancements at `rect`: its picture (its name where it has none), its
+    /// costs along the foot and its slot over it; lit where installed, filling while it is being
+    /// installed, dimmed where it may not be now (what it needs missing). A click installs it
+    /// (Shift: queued), a right-click takes an installed one out.
+    #[allow(clippy::too_many_arguments)]
+    fn enhancement_tile(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, u: &Unit, ty: &UnitType, index: u16, lettering: f32) -> Option<EnhanceClick> {
         use ta_sim::EnhancementFit as Fit;
-        let total = ty.enhancements.len();
-        let grid = BuildGrid::fit(total, ui.available_width(), ui.available_height());
-        let costs: Vec<(f32, f32)> = ty.enhancements.iter().map(|e| (e.cost_metal.to_f32(), e.cost_energy.to_f32())).collect();
-        let cost_size = cost_lettering(ui.painter(), &costs, grid.tile);
-        let width = grid.columns as f32 * (grid.tile + GRID_GAP) - GRID_GAP;
-        let indent = ((ui.available_width() - width) / 2.0).floor().max(0.0);
-        let mut click = None;
-        let progress = game.sim.self_work_progress(u);
-        let queued: Vec<u16> = u.orders.iter().filter_map(|o| if let Order::Enhance { index, remove: false } = o { Some(*index) } else { None }).collect();
-        let indices: Vec<u16> = (0..total as u16).collect();
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = EVec2::new(GRID_GAP, GRID_GAP);
-            for row in indices.chunks(grid.columns.max(1)).take(grid.rows.max(1) * 2) {
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    for &index in row {
-                        let size = EVec2::splat(grid.tile);
-                        let picture = ty.def.enhancements.get(index as usize).map(|d| d.picture.clone()).filter(|p| !p.is_empty());
-                        let pic = picture.and_then(|p| self.enhancement_pic(ctx, vfs, &p));
-                        let fit = game.sim.enhancement_fit(u, index);
-                        let resp = match &pic {
-                            Some(p) => pic_button(ui, p, size),
-                            None => ui.add_sized(size, egui::Button::new(RichText::new(super::enhance::name(ty, index)).size(10.0)).wrap()),
-                        };
-                        let rect = resp.rect;
-                        if ui.is_rect_visible(rect) {
-                            let painter = ui.painter();
-                            let e = &ty.enhancements[index as usize];
-                            cost_strip(painter, rect, e.cost_metal.to_f32(), e.cost_energy.to_f32(), cost_size);
-                            // Its slot, small, at the top left.
-                            let slot = ta_ui::widgets::galley(ui, RichText::new(super::enhance::slot_name(ty, index)).font(strong(10.0)));
-                            let plate = Rect::from_min_size(rect.min + EVec2::new(2.0, 2.0), slot.size() + EVec2::new(6.0, 2.0));
-                            painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(170));
-                            painter.galley(plate.min + EVec2::new(3.0, 1.0), slot, pal().text_bright);
-                            match fit {
-                                Fit::Installed => {
-                                    painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().good), egui::StrokeKind::Inside);
-                                    painter.add(metal::lamp(rect.right_top() + EVec2::new(-8.0, 8.0), 3.0, pal().good, 1.0));
-                                }
-                                Fit::Installing => {
-                                    let done = progress.filter(|(j, _)| *j == ta_sim::SelfJob::Enhance(index)).map_or(0.0, |(_, d)| d.to_f32().clamp(0.0, 1.0));
-                                    let bar = Rect::from_min_size(Pos2::new(rect.min.x + 1.0, rect.max.y - 18.0), EVec2::new(rect.width() - 2.0, 4.0));
-                                    painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(170));
-                                    painter.rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * done, bar.height())), CornerRadius::ZERO, Color32::from_rgb(255, 196, 70));
-                                    painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().accent_bright), egui::StrokeKind::Inside);
-                                }
-                                Fit::Needs(_) | Fit::No => {
-                                    painter.rect_filled(rect, CornerRadius::same(1), Color32::from_black_alpha(140));
-                                }
-                                Fit::Free { .. } => {}
-                            }
-                            if queued.contains(&index) && fit != Fit::Installing {
-                                count(ui, rect.right_top() + EVec2::new(-4.0, 5.0), Align2::RIGHT_TOP, queued.iter().filter(|&&q| q == index).count(), 15.0);
-                            }
-                        }
-                        let resp = resp.on_hover_text(super::enhance::tip(game, u, ty, index));
-                        if resp.clicked() && matches!(fit, Fit::Free { .. } | Fit::Needs(_)) {
-                            // (One needing another: that one first, then it.)
-                            click = Some(EnhanceClick::Install { index, queue: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift });
-                        } else if resp.secondary_clicked() && fit == Fit::Installed {
-                            click = Some(EnhanceClick::Remove { index });
-                        }
-                    }
-                });
+        let e = ty.enhancements.get(index as usize)?;
+        let picture = ty.def.enhancements.get(index as usize).map(|d| d.picture.clone()).filter(|p| !p.is_empty()).and_then(|p| self.enhancement_pic(ctx, vfs, &p));
+        let fit = game.sim.enhancement_fit(u, index);
+        let resp = tile_button(ui, rect, ("enhancement", index), picture, None, &super::enhance::name(ty, index));
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            match fit {
+                Fit::Installing => {
+                    let done = game.sim.self_work_progress(u).filter(|(j, _)| *j == ta_sim::SelfJob::Enhance(index)).map_or(0.0, |(_, d)| d.to_f32());
+                    filling(ui, rect, egui::Id::new("enhancement filling"), key_of(u.id, usize::from(index)), done);
+                }
+                Fit::Needs(_) | Fit::No => {
+                    painter.rect_filled(rect, CornerRadius::same(1), Color32::from_black_alpha(140));
+                }
+                Fit::Installed | Fit::Free { .. } => {}
             }
-        });
-        click
+            cost_strip(painter, rect, e.cost_metal.to_f32(), e.cost_energy.to_f32(), lettering);
+            // Its slot, small, at the top left.
+            let slot = ta_ui::widgets::galley(ui, RichText::new(super::enhance::slot_name(ty, index)).font(strong(10.0)));
+            let plate = Rect::from_min_size(rect.min + EVec2::new(2.0, 2.0), slot.size() + EVec2::new(6.0, 2.0));
+            painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(170));
+            painter.galley(plate.min + EVec2::new(3.0, 1.0), slot, pal().text_bright);
+            if fit == Fit::Installed {
+                painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().good), egui::StrokeKind::Inside);
+                painter.add(metal::lamp(rect.right_top() + EVec2::new(-8.0, 8.0), 3.0, pal().good, 1.0));
+            } else if fit == Fit::Installing {
+                chosen_frame(painter, rect);
+            }
+            let queued = u.orders.iter().filter(|o| matches!(o, Order::Enhance { index: i, remove: false } if *i == index)).count();
+            if queued > 0 && fit != Fit::Installing {
+                count(ui, rect.right_top() + EVec2::new(-4.0, 5.0), Align2::RIGHT_TOP, queued, 15.0);
+            }
+        }
+        let resp = resp.on_hover_text(super::enhance::tip(game, u, ty, index));
+        if resp.clicked() && matches!(fit, Fit::Free { .. } | Fit::Needs(_)) {
+            // (One needing another: that one first, then it.)
+            Some(EnhanceClick::Install { index, queue: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
+        } else if resp.secondary_clicked() && fit == Fit::Installed {
+            Some(EnhanceClick::Remove { index })
+        } else {
+            None
+        }
     }
 
-    /// One picture in the build menu: costs along its foot (lettered `cost_size`), how many are
-    /// queued, the progress of the one on the pad, brass while it is being placed. A place
-    /// several units share (`place`, its zones in shares of the picture) shows the unit whose
-    /// zone is pointed at (the plain one, `opt`, else), lit, and dots where its zones are; a
-    /// click builds the unit pointed at.
+    /// One picture of the build menu at `rect`, on the ground where its unit goes (`domain`): its
+    /// costs along the foot (lettered `lettering`), how many are queued, brass while it is being
+    /// placed; the one being made fills from its foot up. A place several units share (`place`, its
+    /// zones in shares of the picture) shows the unit whose zone is pointed at (the plain one, `o`,
+    /// else), lit, and dots where its zones are; a click builds the unit pointed at.
     #[allow(clippy::too_many_arguments)]
-    fn build_tile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &Game, builder: &UnitType, opt: usize, place: Option<&[(usize, Rect)]>, queued: &HashMap<usize, usize>, producing: Option<(usize, f32)>, placing: Option<usize>, tile: f32, cost_size: f32) -> Option<BuildClick> {
-        let size = EVec2::splat(tile);
-        // (Each picture on the ground where its unit goes.)
+    fn build_tile(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, builder: &UnitType, u: &Unit, o: usize, place: Option<&SharedPlace>, in_hand: &InHand, placing: Option<usize>, lettering: f32) -> Option<Picked> {
+        let side = rect.width();
         let ground = |o: usize| Some(Domain::of(game.sim.types.get(o), &game.sim.data.move_classes));
-        let resp = match self.unit_pic(ctx, vfs, game, opt, tile) {
-            Some(p) => pic_button_on(ui, &p, size, ground(opt)),
-            None => ui.add_sized(size, egui::Button::new(RichText::new(crate::chat::unit_label(&game.sim, opt)).size(10.0)).wrap()),
-        };
-        let rect = resp.rect;
-        let zones = place.unwrap_or_default();
+        let picture = self.unit_pic(ctx, vfs, game, o, side);
+        let resp = tile_button(ui, rect, ("build", o), picture, ground(o), &crate::chat::unit_label(&game.sim, o));
+        let zones = place.map(Vec::as_slice).unwrap_or_default();
         let share = |p: Pos2| Pos2::new((p.x - rect.min.x) / rect.width(), (p.y - rect.min.y) / rect.height());
         let pointed = resp.hover_pos().and_then(|p| crate::hud_classic_art::zone_at(zones, share(p))).filter(|&k| game.sim.is_allowed(zones[k].0));
-        let opt = pointed.map_or(opt, |k| zones[k].0);
+        let o = pointed.map_or(o, |k| zones[k].0);
         for &(unit, _) in zones {
             self.anchors.picture(unit, rect);
             // (Each one's picture drawn by the time it is pointed at.)
-            let _ = self.unit_pic(ctx, vfs, game, unit, tile);
+            let _ = self.unit_pic(ctx, vfs, game, unit, side);
         }
-        let kind = game.sim.types.get(opt);
-        let label = crate::chat::unit_label(&game.sim, opt);
-        let (queued, on_pad) = (queued.get(&opt).copied(), producing.filter(|&(q, _)| q == opt).map(|(_, p)| p));
-        let placing = placing.is_some_and(|p| p == opt || zones.iter().any(|&(u, _)| u == p));
-        self.anchors.picture(opt, rect);
+        let kind = game.sim.types.get(o);
+        let label = crate::chat::unit_label(&game.sim, o);
+        self.anchors.picture(o, rect);
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
             if !zones.is_empty() {
@@ -1714,8 +1296,8 @@ impl Hud {
                 // eighths of the picture, where the zone does not take the pointer); a dot in
                 // each zone.
                 if let Some(k) = pointed {
-                    if let Some(p) = self.unit_pic(ctx, vfs, game, opt, tile) {
-                        p.paint_on(painter, rect, Color32::WHITE, ground(opt));
+                    if let Some(p) = self.unit_pic(ctx, vfs, game, o, side) {
+                        p.paint_on(painter, rect, Color32::WHITE, ground(o));
                         painter.add(pic_frame(rect, true));
                     }
                     let cell = rect.size() / 8.0;
@@ -1734,23 +1316,22 @@ impl Hud {
                     painter.circle_filled(at, if lit { 2.5 } else { 1.8 }, if lit { pal().accent_bright } else { Color32::from_white_alpha(150) });
                 }
             }
-            cost_strip(painter, rect, kind.cost_metal.to_f32(), kind.cost_energy.to_f32(), cost_size);
-            if let Some(done) = on_pad {
-                let bar = Rect::from_min_size(rect.min + EVec2::new(1.0, 1.0), EVec2::new(rect.width() - 2.0, 4.0));
-                painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(170));
-                painter.rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * done, bar.height())), CornerRadius::ZERO, pal().good);
+            if let Some((_, frame, done)) = in_hand.making.filter(|(making, ..)| *making == o) {
+                filling(ui, rect, egui::Id::new(("build filling", u.id, o)), key_of(frame, o), done);
             }
-            if placing {
-                painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().accent_bright), egui::StrokeKind::Inside);
+            glint(ui, rect, self.finished.shine(o, ui.input(|i| i.time)));
+            cost_strip(painter, rect, kind.cost_metal.to_f32(), kind.cost_energy.to_f32(), lettering);
+            if placing.is_some_and(|p| p == o || zones.iter().any(|&(u, _)| u == p)) {
+                chosen_frame(painter, rect);
                 painter.add(metal::lamp(rect.left_top() + EVec2::new(8.0, 8.0), 3.0, pal().good, 1.0));
             }
-            if let Some(k) = queued {
-                count(ui, rect.right_top() + EVec2::new(-4.0, 5.0), Align2::RIGHT_TOP, k, 17.0);
+            if let Some(&k) = in_hand.queued.get(&o) {
+                count(ui, rect.right_top() + EVec2::new(-4.0, 4.0), Align2::RIGHT_TOP, k, 18.0);
             }
         }
         // How long this builder takes on its own, resources allowing.
         let secs = if builder.worker_rate > Fx::ZERO { (kind.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
-        let mut tip = vec![label.clone()];
+        let mut tip = vec![label];
         if !kind.def.description.trim().is_empty() {
             tip.push(td(kind.def.description.trim()).to_string());
         }
@@ -1765,103 +1346,171 @@ impl Hud {
         }
         let resp = resp.on_hover_text(tip.join("\n"));
         if resp.clicked() {
-            Some((opt, false, ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift))
+            Some(Picked::Listed { id: o, secondary: false, shift: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
         } else if resp.secondary_clicked() {
-            Some((opt, true, ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Secondary).shift))
+            Some(Picked::Listed { id: o, secondary: true, shift: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Secondary).shift })
         } else {
             None
         }
     }
 }
 
-/// Which of the selection's parts to draw (see [`Hud::selection_contents`]): its card (picture,
-/// health, rank), its group (the kinds of a mixed selection, the switches that narrow it, its
-/// queue), its build menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Part {
-    Head,
-    Group,
-    Build,
+/// What a click on a group does: selects it, or the next idle of it (and looks at the Commander, or
+/// at any group clicked twice).
+fn act_on_force(game: &mut Game, f: &Force, click: ForceClick) {
+    match click {
+        ForceClick::NextIdle if f.group == Group::Factories => game.select_next_idle_factory(),
+        ForceClick::NextIdle => game.select_next_idle_builder(),
+        ForceClick::Select | ForceClick::Look => {
+            game.selection = f.ids.clone();
+            if f.group == Group::Commander || click == ForceClick::Look {
+                game.focus_request = middle_of(game, &f.ids);
+            }
+        }
+    }
 }
 
-/// Where the deck's plates stand this frame: the forces' plate at the left and how many columns
-/// of groups it holds, the middle plate, the command plate; and how wide the command plate's
-/// parts are (none for none): its orders with the stance beside them, the stance alone, and the
-/// build menu.
+/// A picture of the build menu as a button at `rect`, on its `ground` (its name in place of one that
+/// could not be drawn).
+fn tile_button(ui: &mut egui::Ui, rect: Rect, salt: impl egui::AsIdSalt, picture: Option<super::UnitPic>, ground: Option<Domain>, label: &str) -> egui::Response {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(salt), |ui| match picture {
+        Some(p) => pic_button_on(ui, &p, rect.size(), ground),
+        None => ui.add_sized(rect.size(), egui::Button::new(RichText::new(label).size(10.0)).wrap()),
+    })
+    .inner
+}
+
+/// A picture's brass rim: what is being placed, or worked on.
+fn chosen_frame(painter: &egui::Painter, rect: Rect) {
+    painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().accent_bright), egui::StrokeKind::Inside);
+}
+
+/// What a level that fills is of: the unit (`id`) and what is being made of it or by it. Another: it
+/// starts afresh ([`filling`]).
+pub(super) fn key_of(id: UnitId, what: usize) -> u64 {
+    egui::Id::new((id, what)).value()
+}
+
+/// A picture at `rect` filling from its foot up as what it shows is made (`done` of it, 0 to 1): in
+/// its own light below the level, dimmed above it, a bright line along it. `id`: whose level it is
+/// (it moves smoothly between the simulation's steps); `of`: what is being made ([`key_of`]).
+pub(super) fn filling(ui: &egui::Ui, rect: Rect, id: egui::Id, of: u64, done: f32) {
+    let done = super::chase(ui.ctx(), id, of, done.clamp(0.0, 1.0), 0.001);
+    let inside = rect.shrink(1.0);
+    let level = egui::lerp(inside.bottom()..=inside.top(), done);
+    let painter = ui.painter();
+    painter.rect_filled(Rect::from_min_max(inside.min, Pos2::new(inside.right(), level)), 0.0, Color32::from_black_alpha(158));
+    let glow = pal().good.lerp_to_gamma(Color32::WHITE, 0.25);
+    let above = Rect::from_min_max(Pos2::new(inside.left(), (level - 7.0).max(inside.top())), Pos2::new(inside.right(), level));
+    painter.add(metal::vgrad(above, Color32::TRANSPARENT, glow.gamma_multiply(0.34)));
+    painter.hline(inside.x_range(), level.max(inside.top() + 0.75), Stroke::new(1.5, glow));
+}
+
+/// The light over a picture whose unit has just been finished, `shine` bright: a wash of white in a
+/// green rim (the rim alone with reduced flashes).
+fn glint(ui: &egui::Ui, rect: Rect, shine: f32) {
+    if shine <= 0.0 {
+        return;
+    }
+    if !ta_ui::motion::reduced_flashes(ui.ctx()) {
+        ui.painter().rect_filled(rect.shrink(1.0), 0.0, Color32::from_white_alpha((120.0 * shine * shine) as u8));
+    }
+    ui.painter().rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().good.gamma_multiply(shine)), egui::StrokeKind::Inside);
+    ui.ctx().request_repaint();
+}
+
+/// A place in a tray with nothing in it: bare, but for the faintest edge of a cover plate.
+pub(super) fn socket(painter: &egui::Painter, rect: Rect) {
+    painter.rect_filled(rect, 2.0, Color32::from_white_alpha(4));
+    painter.rect_stroke(rect, 2.0, Stroke::new(1.0, Color32::from_black_alpha(70)), egui::StrokeKind::Inside);
+}
+
+/// What the deck shows this frame, which its plates are as large as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Shown {
+    /// How many kinds of unit are selected (0: nothing is).
+    pub kinds: usize,
+    /// How many columns its orders stand in (none: it takes none, a spectator's).
+    pub orders: Option<usize>,
+    /// How many pictures the fullest tab of its build menu holds (none: it builds nothing).
+    pub build: Option<usize>,
+}
+
+/// Where the deck's plates stand this frame: the forces' and the selection's card from the left, the
+/// command plate at the right; in that the tray of its build menu, and its orders; and over it the
+/// row its tabs ride in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct DeckLayout {
     pub forces: Option<Rect>,
-    pub force_columns: usize,
-    pub middle: Option<Rect>,
+    pub card: Option<Rect>,
     pub command: Option<Rect>,
-    pub orders: f32,
-    pub stance: f32,
-    pub build: f32,
+    pub build: Option<Rect>,
+    pub orders: Rect,
+    pub tabs: Option<Rect>,
 }
 
-/// The deck on `screen`: the forces' plate at the left when there are `forces` groups to show
-/// (none: no plate); the command plate at the right when `commanding`, its orders and stance
-/// beside its build menu `build` wide (none for none, or as wide as the room leaves the middle at
-/// its narrowest, the build menu at three pictures across at the least); the middle plate between
-/// them when something is `selected`, no wider than [`MIDDLE_MOST`] and centred on the screen
-/// where it can be (left out when even narrower than its least).
+/// The deck on `screen`, its plates along the foot in two wings: at the left the plate of `forces`
+/// groups (none: no plate), as tall as its rows, and beside it, while something is selected, its
+/// card; at the right the command plate, its orders always at the same place, before them the
+/// build menu as wide as its pictures.
 ///
-/// Where the room is short the plates give up their words in turn, the least needed first: the
-/// stance goes from words ([`STANCE`]) to glyphs ([`STATES`]), then the forces' columns narrow
-/// ([`FORCE_COLUMN_NARROW`]), until the selection's plate has [`MIDDLE_WANTED`] (or none does).
-pub(super) fn deck_layout(screen: Rect, forces: Option<usize>, selected: bool, commanding: bool, build: f32) -> DeckLayout {
+/// Where the room is short the card is as wide as it is let ([`card::width`]), then the forces'
+/// plate narrows ([`FORCES`]) until the card has [`card::WANTED`], and at the last the build menu
+/// takes smaller pictures, or pages, until the card has its least.
+pub(super) fn deck_layout(screen: Rect, forces: Option<usize>, shown: Shown) -> DeckLayout {
     let deck = deck_height(screen);
-    let top = screen.bottom() - GAP - deck;
-    let force_columns = forces.map_or(1, |count| forces_columns(count, deck));
-    let least_build = COLUMNS as f32 * TILE_MIN + (COLUMNS - 1) as f32 * GRID_GAP;
-    let across = |stance: f32| ORDERS + stance + 2.0 * ORDER_GAP + 1.0;
-    let command_width = |stance: f32, build: f32| across(stance) + if build > 0.0 { GAP + build } else { 0.0 } + 2.0 * PAD;
-    // The plates in a row, the gaps between them and the screen's margins taken off.
-    let plates = usize::from(forces.is_some()) + usize::from(selected) + usize::from(commanding);
-    let room = screen.width() - 2.0 * GAP - GAP * plates.saturating_sub(1) as f32;
-    let forces_wide = |narrow: bool| forces.map_or(0.0, |_| forces_width(force_columns, narrow));
-    // The first of these to leave the selection its wanted room: (narrow forces, the stance's width).
-    let (narrow, stance) = [(false, STANCE), (false, STATES), (true, STATES)]
-        .into_iter()
-        .find(|&(narrow, stance)| !selected || room - forces_wide(narrow) - if commanding { command_width(stance, build) } else { 0.0 } >= MIDDLE_WANTED)
-        .unwrap_or((true, STATES));
-    let plate = forces.map(|_| Rect::from_min_size(Pos2::new(screen.left() + GAP, top), EVec2::new(forces_wide(narrow), deck)));
-    let left = plate.map_or(screen.left() + GAP, |p| p.right() + GAP);
-    let (command, orders, stance, build) = if commanding {
-        // What the command plate may take, the middle plate keeping its least.
-        let orders = across(stance);
-        let most = (screen.right() - GAP - left - MIDDLE_LEAST - GAP - 2.0 * PAD).max(orders + GAP + least_build);
-        let build = if build > 0.0 { build.min(most - orders - GAP).max(least_build) } else { 0.0 };
-        let width = command_width(stance, build);
-        (Some(Rect::from_min_size(Pos2::new(screen.right() - GAP - width, top), EVec2::new(width, deck))), orders, stance, build)
-    } else {
-        (None, 0.0, 0.0, 0.0)
+    let (left, right, foot) = (screen.left() + GAP, screen.right() - GAP, screen.bottom() - GAP);
+    let plate = |x: f32, width: f32, height: f32| Rect::from_min_max(Pos2::new(x, foot - height), Pos2::new(x + width, foot));
+    let orders = shown.orders.map_or(0.0, |columns| orders_width(screen, columns));
+    let mut build = shown.build.filter(|_| shown.orders.is_some()).map_or(0.0, |count| BuildGrid::wanted(count, deck - 2.0 * (FRAME + TRAY)).width(count));
+    let command_width = |build: f32| 2.0 * FRAME + orders + if build > 0.0 { build + FRAME } else { 0.0 };
+    // What is left for the card beside forces so wide and a build menu so wide.
+    let rest = |forces_wide: f32, build: f32| {
+        let forces = if forces.is_some() { forces_wide + GAP } else { 0.0 };
+        let command = if shown.orders.is_some() { command_width(build) + GAP } else { 0.0 };
+        (right - left - forces - command).floor()
     };
-    let right = command.map_or(screen.right() - GAP, |c| c.left() - GAP);
-    let width = (right - left).min(MIDDLE_MOST);
-    let middle = (selected && width >= MIDDLE_LEAST * 0.8).then(|| {
-        let x = (screen.center().x - width / 2.0).clamp(left, (right - width).max(left));
-        Rect::from_min_size(Pos2::new(x, top), EVec2::new(width, deck))
+    let widths = &FORCES[usize::from(screen.width() < FORCES_NARROW)..];
+    let forces_wide = widths.iter().copied().find(|&wide| shown.kinds == 0 || rest(wide, build) >= card::WANTED).unwrap_or(FORCES[2]);
+    if build > 0.0 && shown.kinds > 0 {
+        let least = 2.0 * TRAY + COLUMNS as f32 * (TILE_MIN + CELL) + PAGER;
+        build = (build - (card::LEAST - rest(forces_wide, build)).max(0.0)).max(least.min(build));
+    }
+    let forces = forces.map(|count| plate(left, forces_wide, forces_height(count, deck)));
+    let card = (shown.kinds > 0).then(|| {
+        let x = forces.map_or(left, |p| p.right() + GAP);
+        plate(x, card::width(shown.kinds, deck).min(rest(forces_wide, build)), deck)
     });
-    DeckLayout { forces: plate, force_columns, middle, command, orders, stance, build }
+    let command = shown.orders.map(|_| plate(right - command_width(build), command_width(build), deck));
+    let inside = command.map_or(Rect::NOTHING, |c| c.shrink(FRAME));
+    DeckLayout {
+        forces,
+        card,
+        command,
+        build: command.filter(|_| build > 0.0).map(|_| Rect::from_min_size(inside.min, EVec2::new(build, inside.height()))),
+        orders: Rect::from_min_max(Pos2::new(inside.right() - orders, inside.top()), inside.max),
+        tabs: command.filter(|_| build > 0.0).map(|c| Rect::from_min_max(Pos2::new(c.left() + 6.0, c.top() - TABS), Pos2::new(c.right() - 6.0, c.top()))),
+    }
 }
 
-/// The deck's height on `screen`: a quarter of it, between [`DECK_LEAST`] and [`DECK_MOST`].
+/// The deck's height on `screen`: [`DECK_SHARE`] of it, between [`DECK_LEAST`] and [`DECK_MOST`]
+/// (an odd number of points: two rows of pictures and the gap between them fill it).
 pub(super) fn deck_height(screen: Rect) -> f32 {
-    (screen.height() * 0.25).round().clamp(DECK_LEAST, DECK_MOST)
+    (2.0 * (screen.height() * DECK_SHARE / 2.0).round() + 1.0).clamp(DECK_LEAST, DECK_MOST)
 }
 
-/// How many columns of groups the forces' plate holds in a deck `deck` points tall: one while
-/// they fit one above another (rows of [`FORCE_ROW_LEAST`]), else two.
-pub(super) fn forces_columns(count: usize, deck: f32) -> usize {
-    let room = deck - 2.0 * PAD - FORCE_CAPTION;
-    let rows = (((room + 3.0) / (FORCE_ROW_LEAST + 3.0)).floor() as usize).max(1);
-    count.div_ceil(rows).clamp(1, 2)
+/// How wide the orders are in so many `columns` on `screen`, their tray with them.
+pub(super) fn orders_width(screen: Rect, columns: usize) -> f32 {
+    let button = if columns > crate::orders::COLUMNS { ORDER_CROWDED } else { (screen.width() * ORDER_SHARE).floor().clamp(ORDER_LEAST, ORDER_MOST) };
+    columns as f32 * (button + CELL) - CELL + 2.0 * TRAY
 }
 
-/// How wide the forces' plate is with `columns` of groups, `narrow` ones where the room is short.
-fn forces_width(columns: usize, narrow: bool) -> f32 {
-    columns as f32 * if narrow { FORCE_COLUMN_NARROW } else { FORCE_COLUMN } + 4.0 * (columns - 1) as f32 + 2.0 * PAD
+/// How tall the forces' plate is with `count` groups in a deck `deck` tall: as tall as its rows. With
+/// nearly enough of them to reach the deck's height it takes that, its rows a little taller or closer,
+/// to stand level with the card; with more it rises over it.
+fn forces_height(count: usize, deck: f32) -> f32 {
+    let of = |row: f32| 2.0 * (FRAME + TRAY) + count.max(1) as f32 * (row + 1.0) - 1.0;
+    if of(FORCE_ROW.0) < deck * 0.86 { of(FORCE_ROW.0) } else { of(FORCE_ROW.1).max(deck) }
 }
 
 /// How much steel the minimap's plate keeps round its picture and the bezel on it (points).
@@ -1890,58 +1539,80 @@ struct BuildGrid {
     rows: usize,
 }
 
+/// How large `count` pictures side by side in `room` points can be.
+fn tile_in(room: f32, count: usize) -> f32 {
+    ((room + CELL) / count as f32 - CELL).floor()
+}
+
 impl BuildGrid {
-    /// `count` pictures in `width` by `height` points, in whole rows: of the layouts from three
-    /// to [`COLUMNS_MOST`] across that show them all, the one with the largest pictures (up to
-    /// [`TILE`]; of two alike, the fewer across); if none shows them all at [`TILE_MIN`] or more,
-    /// a page of them at a time over a pager, as many to a page as fit at the largest size that
-    /// keeps three across.
-    fn fit(count: usize, width: f32, height: f32) -> BuildGrid {
+    /// As the menu wants to be, its tray `height` tall inside, for `count` pictures in its fullest
+    /// tab: in two rows as tall as that lets them be, as many across as they need, three at the
+    /// least. More than two rows of [`COLUMNS_MOST`] hold go in three rows of smaller pictures,
+    /// where those are large enough and no wider together; else on pages.
+    fn wanted(count: usize, height: f32) -> BuildGrid {
         let count = count.max(1);
-        let across = |columns: usize| ((width - GRID_GAP * (columns - 1) as f32) / columns as f32).floor().min(TILE);
-        let all = (COLUMNS..=COLUMNS_MOST)
-            .map(|columns| {
-                let rows = count.div_ceil(columns);
-                BuildGrid { columns, tile: across(columns).min(((height + GRID_GAP) / rows as f32 - GRID_GAP).floor()), rows }
-            })
-            .filter(|g| g.tile >= TILE_MIN)
-            .fold(None, |best: Option<BuildGrid>, g| match best {
-                Some(b) if b.tile >= g.tile => Some(b),
-                _ => Some(g),
-            });
-        if let Some(grid) = all {
-            return grid;
+        let (tile, small) = (tile_in(height, 2), tile_in(height, 3));
+        let columns = count.div_ceil(2).max(COLUMNS);
+        if columns <= COLUMNS_MOST {
+            return BuildGrid { columns, tile, rows: 2 };
         }
-        (COLUMNS..=COLUMNS_MOST)
-            .map(|columns| {
-                let tile = across(columns);
-                let rows = (((height - PAGER + GRID_GAP) / (tile + GRID_GAP)).floor() as usize).max(1);
-                BuildGrid { columns, tile, rows }
-            })
+        let most = COLUMNS_MOST as f32 * (tile + CELL);
+        let columns = count.div_ceil(3);
+        if small >= TILE_MIN && columns as f32 * (small + CELL) <= most {
+            return BuildGrid { columns, tile: small, rows: 3 };
+        }
+        BuildGrid { columns: COLUMNS_MOST, tile, rows: 2 }
+    }
+
+    /// How wide its tray is for `count` pictures, with the pager beside them when they take pages.
+    fn width(&self, count: usize) -> f32 {
+        2.0 * TRAY + self.columns as f32 * (self.tile + CELL) - CELL + if count > self.columns * self.rows { CELL + PAGER } else { 0.0 }
+    }
+
+    /// `count` pictures in `room` (a tray's inside), in whole rows: all of them, in the two rows or the three
+    /// that let them be larger; if they are too small so ([`TILE_MIN`]), a page of them at a time
+    /// beside a pager, as many to a page as fit.
+    fn fit(count: usize, room: EVec2) -> BuildGrid {
+        let count = count.max(1);
+        let grid = |columns: usize, rows: usize, across: f32| BuildGrid { columns, tile: tile_in(across, columns).min(tile_in(room.y, rows.max(2))), rows };
+        let (two, three) = (grid(count.div_ceil(2).max(COLUMNS), 2, room.x), grid(count.div_ceil(3).max(COLUMNS), 3, room.x));
+        let all = if three.tile > two.tile { three } else { two };
+        if all.tile >= TILE_MIN {
+            return all;
+        }
+        (1..=3)
+            .flat_map(|rows| (COLUMNS..=2 * COLUMNS_MOST).map(move |columns| (columns, rows)))
+            .map(|(columns, rows)| grid(columns, rows, room.x - CELL - PAGER))
             .filter(|g| g.tile >= TILE_MIN)
             .max_by(|a, b| (a.columns * a.rows).cmp(&(b.columns * b.rows)).then(a.tile.total_cmp(&b.tile)))
             .unwrap_or(BuildGrid { columns: COLUMNS, tile: TILE_MIN, rows: 1 })
     }
+
+    /// Where the places of a page stand in `room`: from its left, the rows in the middle of it.
+    fn places(&self, room: Rect) -> Vec<Rect> {
+        let step = self.tile + CELL;
+        let top = room.top() + ((room.height() - self.rows as f32 * step + CELL) / 2.0).floor().max(0.0);
+        (0..self.columns * self.rows).map(|i| Rect::from_min_size(Pos2::new(room.left() + (i % self.columns) as f32 * step, top + (i / self.columns) as f32 * step), EVec2::splat(self.tile))).collect()
+    }
 }
 
-/// The build menu's pager: the page before, which of how many, the page after. Returns -1 or
-/// 1 for a click on either, and the buttons that can be pressed (before, after).
-fn pager(ui: &mut egui::Ui, page: usize, pages: usize) -> (Option<i32>, Option<Rect>, Option<Rect>) {
-    let (rect, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), PAGER - GRID_GAP), egui::Sense::hover());
-    let side = EVec2::new((rect.width() * 0.3).floor(), rect.height());
+/// The build menu's pager down `rect`: the page before, which of how many, the page after. Returns
+/// -1 or 1 for a click on either, and the buttons that can be pressed (before, after).
+fn pager(ui: &mut egui::Ui, rect: Rect, page: usize, pages: usize) -> (Option<i32>, Option<Rect>, Option<Rect>) {
+    let side = EVec2::new(rect.width(), (rect.height() * 0.3).floor());
     let mut turn = None;
     let mut buttons = [None, None];
-    for (step, r) in [(-1, Rect::from_min_size(rect.min, side)), (1, Rect::from_min_size(Pos2::new(rect.right() - side.x, rect.top()), side))] {
+    for (step, r) in [(-1, Rect::from_min_size(rect.min, side)), (1, Rect::from_min_size(rect.max - side, side))] {
         let usable = if step < 0 { page > 0 } else { page + 1 < pages };
         if usable {
             buttons[usize::from(step > 0)] = Some(r);
         }
         let resp = ui.interact(r, ui.id().with(("build_pager", step)), if usable { egui::Sense::click() } else { egui::Sense::hover() });
         let hot = if usable && resp.hovered() { 1.0 } else { 0.0 };
-        ui.painter().add(metal::slab(ui.ctx(), r, Slab::Steel, hot, usable && resp.is_pointer_button_down_on()));
+        ui.painter().add(metal::slab(ui.ctx(), r, if usable { Slab::Steel } else { Slab::Slot }, hot, usable && resp.is_pointer_button_down_on()));
         // A chevron up for the page before, down for the one after.
         let c = r.center() + EVec2::new(0.0, if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 });
-        let (w, h) = (6.0, if step < 0 { -3.0 } else { 3.0 });
+        let (w, h) = (4.5, if step < 0 { -2.5 } else { 2.5 });
         let colour = if usable { Slab::Steel.text(hot) } else { pal().steel_dim };
         let chevron = vec![Pos2::new(c.x - w, c.y - h), Pos2::new(c.x, c.y + h), Pos2::new(c.x + w, c.y - h)];
         ui.painter().add(egui::Shape::line(chevron, Stroke::new(2.0, colour)));
@@ -1950,16 +1621,19 @@ fn pager(ui: &mut egui::Ui, page: usize, pages: usize) -> (Option<i32>, Option<R
             turn = Some(step);
         }
     }
-    // Which page, between them: a lamp for each, the one shown lit (a number past six).
-    let middle = Rect::from_min_max(Pos2::new(rect.left() + side.x, rect.top()), Pos2::new(rect.right() - side.x, rect.bottom()));
-    if pages <= 6 {
-        let spacing = 11.0;
-        let first = middle.center().x - spacing * (pages - 1) as f32 / 2.0;
+    // Which page, between them: a lamp for each, the one shown lit (past five, its number over how
+    // many there are).
+    let middle = rect.center();
+    if pages <= 5 {
+        let spacing = ((rect.height() - 2.0 * side.y - 6.0) / pages as f32).min(9.0);
+        let first = middle.y - spacing * (pages - 1) as f32 / 2.0;
         for k in 0..pages {
-            ui.painter().add(metal::lamp(Pos2::new(first + spacing * k as f32, middle.center().y), 2.5, pal().accent, if k == page { 1.0 } else { 0.0 }));
+            ui.painter().add(metal::lamp(Pos2::new(middle.x, first + spacing * k as f32), 2.3, pal().accent, if k == page { 1.0 } else { 0.0 }));
         }
     } else {
-        ui.painter().text(middle.center(), Align2::CENTER_CENTER, format!("{} / {pages}", page + 1), strong(11.0), pal().text_bright);
+        ui.painter().text(middle - EVec2::new(0.0, 1.0), Align2::CENTER_BOTTOM, (page + 1).to_string(), strong(11.0), pal().text_bright);
+        ui.painter().hline(middle.x - 5.0..=middle.x + 5.0, middle.y, Stroke::new(1.0, pal().steel_dim));
+        ui.painter().text(middle + EVec2::new(0.0, 1.0), Align2::CENTER_TOP, pages.to_string(), strong(11.0), pal().steel);
     }
     (turn, buttons[0], buttons[1])
 }
@@ -1967,7 +1641,7 @@ fn pager(ui: &mut egui::Ui, page: usize, pages: usize) -> (Option<i32>, Option<R
 /// The menu the DUTY button opens: the four duties, each with what it does in a line and a lamp
 /// on the one the selection is on, and under them "under my command" (none), as the radial menu's
 /// ring has them (`game::duty::CHOICES`). A choice goes to the selected constructors.
-fn duty_menu(button: &egui::Response, game: &mut Game) {
+pub(super) fn duty_menu(button: &egui::Response, game: &mut Game) {
     let now = game.selection_duty();
     let mut chosen: Option<Option<Duty>> = None;
     egui::Popup::menu(button).width(310.0).show(|ui| {
@@ -2023,7 +1697,7 @@ fn duty_row(ui: &mut egui::Ui, glyph: crate::hud_icons::Glyph, title: &str, abou
 }
 
 /// A key as a small steel button (the information page's), lettered with it.
-fn key_button(ui: &mut egui::Ui, key: &str) -> egui::Response {
+pub(super) fn key_button(ui: &mut egui::Ui, key: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(key.to_uppercase(), strong(9.5), pal().text_bright);
     let (rect, resp) = ui.allocate_exact_size(EVec2::new(galley.size().x + 12.0, 16.0), egui::Sense::click());
     let hot = if resp.hovered() { 1.0 } else { 0.0 };
@@ -2034,61 +1708,6 @@ fn key_button(ui: &mut egui::Ui, key: &str) -> egui::Response {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// One of the switches that narrow a selection down, `width` wide, lettered `size` points high
-/// (the size the row shares).
-fn filter_chip(ui: &mut egui::Ui, label: &str, width: f32, size: f32) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(EVec2::new(width, 22.0), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let hot = if response.hovered() { 1.0 } else { 0.0 };
-        let down = response.is_pointer_button_down_on();
-        ui.painter().add(metal::slab(ui.ctx(), rect, Slab::Steel, hot, down));
-        let galley = crate::hud_icons::lettering(ui.painter(), label, size, rect.width() - 8.0, Slab::Steel.text(hot));
-        metal::slab_text(ui.painter(), rect.center(), galley, true, Slab::Steel.text(hot), down);
-    }
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// The build menu's tabs' lettering, `width` wide each: its size and spacing, one for them all
-/// (so that they match), fitted to the longest of `labels` with a margin either side: smaller,
-/// then set closer, as the tabs narrow (an advanced constructor's five, a language with long
-/// words); clipped at the last.
-fn tab_lettering(ui: &egui::Ui, labels: &[&str], width: f32) -> (f32, f32) {
-    let room = width - 8.0;
-    let mut size = if width < 52.0 { 9.0 } else { 10.0 };
-    loop {
-        let spacing = if size > 8.5 { ta_ui::i18n::tracking(0.4) } else { 0.0 };
-        let fits = labels.iter().all(|label| ta_ui::widgets::galley(ui, RichText::new(*label).font(strong(size)).extra_letter_spacing(spacing)).size().x <= room);
-        if fits || size <= 7.0 {
-            return (size, spacing);
-        }
-        size -= 0.5;
-    }
-}
-
-/// A tab of the build menu: gunmetal, pressed in and lettered in brass when it is the one
-/// shown; `lettering` is its size and spacing ([`tab_lettering`]).
-fn build_tab(ui: &mut egui::Ui, label: &str, width: f32, (size, spacing): (f32, f32), on: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(EVec2::new(width, 22.0), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let hot = if response.hovered() { 1.0 } else { 0.0 };
-        ui.painter().add(metal::slab(ui.ctx(), rect, Slab::Steel, hot, on || response.is_pointer_button_down_on()));
-        let color = if on { pal().accent_bright } else { Slab::Steel.text(hot) };
-        let galley = ta_ui::widgets::galley(ui, RichText::new(label).font(strong(size)).extra_letter_spacing(spacing));
-        metal::slab_text(&ui.painter().with_clip_rect(rect.shrink(1.0)), rect.center(), galley, true, color, on);
-        if on {
-            let bar = Rect::from_min_max(Pos2::new(rect.left() + 6.0, rect.bottom() - 3.0), Pos2::new(rect.right() - 6.0, rect.bottom() - 1.5));
-            ui.painter().rect_filled(bar, CornerRadius::ZERO, pal().accent);
-        }
-    }
-    if response.clicked() && !on {
-        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A caption in the panel, in brass, with a seam running on to the panel's edge.
@@ -2109,15 +1728,18 @@ fn section_with(ui: &mut egui::Ui, title: &str, right: impl FnOnce(&mut egui::Ui
     });
 }
 
-/// Embossed lettering wrapped to the width there is (a long unit name).
-fn embossed_wrapped(ui: &mut egui::Ui, text: &str, font: egui::FontId, color: Color32) {
-    let galley = ui.painter().layout(text.to_string(), font, color, ui.available_width() - 2.0);
-    let (rect, _) = ui.allocate_exact_size(galley.size() + EVec2::new(2.0, 2.0), egui::Sense::hover());
-    metal::embossed(ui.painter(), rect.min + EVec2::new(1.0, 0.0), galley, color);
+/// A caption in `rect`, in brass at its left (see [`section`]), a seam running on from it to the end.
+pub(super) fn section_seam(ui: &egui::Ui, rect: Rect, title: &str) {
+    let words = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(title).color(pal().accent));
+    let (size, middle) = (words.size(), rect.center().y);
+    ui.painter().galley(Pos2::new(rect.left(), middle - size.y / 2.0), words, pal().accent);
+    if rect.left() + size.x + 14.0 < rect.right() {
+        ui.painter().add(metal::seam(egui::Rangef::new(rect.left() + size.x + 7.0, rect.right()), middle.round()));
+    }
 }
 
 /// A five-pointed star (a rank).
-fn star(painter: &egui::Painter, c: Pos2, r: f32, fill: Color32, edge: Color32) {
+pub(super) fn star(painter: &egui::Painter, c: Pos2, r: f32, fill: Color32, edge: Color32) {
     let points: Vec<Pos2> = (0..10)
         .map(|i| {
             let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
@@ -2279,85 +1901,147 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
     }
 }
 
-/// The settings (of three: fire or move orders) a selection's units are at, a bit each: one bit,
-/// all alike; more, a mixed selection, a lamp lit for each (as TA's panel lights them).
-fn settings_lit(values: impl Iterator<Item = u8>) -> u8 {
-    values.fold(0, |lit, v| lit | 1 << v.min(2))
-}
-
 #[cfg(test)]
 mod tests {
-
-    /// A selection's standing orders: one setting lit when its units agree, each of theirs when
-    /// they don't (TA's mixed panel), the setting past the last taken as the last.
-    #[test]
-    fn a_mixed_selection_lights_each_of_its_settings() {
-        assert_eq!(super::settings_lit([2, 2, 2].into_iter()), 0b100);
-        assert_eq!(super::settings_lit([0, 2, 0].into_iter()), 0b101);
-        assert_eq!(super::settings_lit([0, 1, 2].into_iter()), 0b111);
-        assert_eq!(super::settings_lit([7].into_iter()), 0b100);
-        assert_eq!(super::settings_lit(std::iter::empty()), 0);
-    }
     use super::*;
 
-    #[test]
-    fn the_build_menu_fills_its_room_in_whole_rows() {
-        let grid = |count, width, height| {
-            let g = BuildGrid::fit(count, width, height);
-            (g.columns, g.tile, g.rows)
-        };
-        // The deck's build menu, as wide as two rows of eleven need: six across at full size.
-        let six = 6.0 * TILE + 5.0 * GRID_GAP;
-        assert_eq!(grid(11, six, 140.0), (6, TILE, 2));
-        // Narrower (a small window): smaller pictures, all of them still.
-        assert_eq!(grid(11, 300.0, 140.0), (6, TILE_MIN, 2));
-        // Too many for the room: on pages, as many to a page as fit over the pager.
-        let paged = BuildGrid::fit(30, 300.0, 140.0);
-        assert!(paged.columns * paged.rows < 30 && paged.tile >= TILE_MIN, "{} x {} at {}", paged.columns, paged.rows, paged.tile);
-        // A few: three across, full size.
-        assert_eq!(grid(3, 300.0, 140.0), (3, TILE, 1));
-        // However short, a row.
-        assert_eq!(grid(11, 300.0, 10.0).2, 1);
+    /// The screens the deck stands on, in the interface's points: a full HD one at a laptop's
+    /// scaling and at 100%, a small window (or the interface at 160%), 1440p's width in an
+    /// ultrawide, 4K at its own scaling, and the least the interface is laid out for.
+    const SCREENS: [(f32, f32); 6] = [(1297.0, 730.0), (1920.0, 1080.0), (1067.0, 600.0), (2293.0, 960.0), (2560.0, 1440.0), (1024.0, 600.0)];
+
+    fn screen(w: f32, h: f32) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, EVec2::new(w, h))
     }
 
-    /// The deck's plates stand along the foot of any window, in order, apart, inside it; the
-    /// command plate only for a selection of ours, its build menu three pictures across at the
-    /// least; the middle only for a selection, centred on the screen where it can be; the forces'
-    /// plate at the left whatever is selected.
+    /// The build menu is as wide as its fullest tab needs, in two rows as tall as the deck, and laid
+    /// out in that width shows them all as large; past two rows of nine it goes on in three rows
+    /// or on pages; narrower, its pictures are smaller, then on pages: always whole ones, inside
+    /// their tray, apart.
     #[test]
-    fn the_deck_keeps_to_the_foot_and_its_plates_stand_apart() {
-        let widest = COLUMNS_MOST as f32 * TILE + (COLUMNS_MOST - 1) as f32 * GRID_GAP;
-        for (w, h) in [(1297.0, 730.0), (1067.0, 600.0), (2560.0, 1440.0), (1024.0, 600.0)] {
-            let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(w, h));
-            for forces in [None, Some(0), Some(3), Some(7)] {
-                for (selected, commanding, build) in [(false, false, 0.0), (true, false, 0.0), (true, true, 0.0), (true, true, 416.0), (true, true, widest)] {
-                    let d = deck_layout(screen, forces, selected, commanding, build);
-                    let plates: Vec<Rect> = [d.forces, d.middle, d.command].into_iter().flatten().collect();
-                    for p in &plates {
-                        assert!(screen.contains_rect(*p), "{p:?} out of {screen:?}");
-                        assert_eq!((p.bottom(), p.height()), (h - GAP, deck_height(screen)));
-                    }
-                    for pair in plates.windows(2) {
-                        assert!(pair[0].right() + GAP <= pair[1].left() + 0.01, "{pair:?}");
-                    }
-                    assert_eq!(d.forces.is_some(), forces.is_some());
-                    assert_eq!(d.command.is_some(), commanding);
-                    assert_eq!(d.middle.is_some(), selected, "{w} wide, forces {forces:?}: the selection's plate");
-                    if commanding {
-                        // The orders keep their 220, the stance its words or its glyphs.
-                        assert!(d.stance == STANCE || d.stance == STATES, "{}", d.stance);
-                        assert!((d.orders - (ORDERS + d.stance + 2.0 * ORDER_GAP + 1.0)).abs() < 0.01);
-                    }
-                    if commanding && build > 0.0 {
-                        assert!(d.build >= COLUMNS as f32 * TILE_MIN + (COLUMNS - 1) as f32 * GRID_GAP - 0.01, "{}", d.build);
-                    }
-                    // Centred on the screen where it can be: else against the plate it is pushed by.
-                    if let Some(m) = d.middle.filter(|_| w >= 1200.0) {
-                        let pushed = d.forces.is_some_and(|p| (m.left() - p.right() - GAP).abs() < 0.01) || d.command.is_some_and(|c| (c.left() - GAP - m.right()).abs() < 0.01);
-                        assert!((m.center().x - screen.center().x).abs() < 1.0 || pushed, "{m:?} on {screen:?}");
+    fn the_build_menu_fills_its_room_in_whole_rows() {
+        for (w, h) in SCREENS {
+            let height = deck_height(screen(w, h)) - 2.0 * (FRAME + TRAY);
+            let full = tile_in(height, 2);
+            assert!(full >= 60.0, "{w}x{h}: pictures {full} across");
+            for count in 1..=60 {
+                let wanted = BuildGrid::wanted(count, height);
+                let room = EVec2::new(wanted.width(count) - 2.0 * TRAY, height);
+                let grid = BuildGrid::fit(count, room);
+                assert!(grid.columns * grid.rows >= count.min(wanted.columns * wanted.rows), "{count}: {grid:?} for {wanted:?}");
+                if count <= 2 * COLUMNS_MOST {
+                    assert_eq!((grid.tile, grid.rows), (full, 2), "{count} at full size");
+                    assert_eq!(grid.columns, count.div_ceil(2).max(COLUMNS));
+                }
+                // As wide, and narrower.
+                for across in [room.x, room.x * 0.8, 3.0 * TILE_MIN + 2.0 * CELL + CELL + PAGER] {
+                    let room = Rect::from_min_size(Pos2::new(100.0, 50.0), EVec2::new(across, height));
+                    let grid = BuildGrid::fit(count, room.size());
+                    assert!(grid.tile >= TILE_MIN && grid.tile <= full && grid.columns >= COLUMNS, "{count} in {across}: {grid:?}");
+                    let places = grid.places(room);
+                    let beside = if count > places.len() { room.right() - CELL - PAGER } else { room.right() };
+                    assert!(places.iter().all(|p| room.contains_rect(*p) && p.right() <= beside + 0.01), "{count} in {across}: {grid:?}");
+                    for (i, a) in places.iter().enumerate() {
+                        assert!(places[i + 1..].iter().all(|b| !a.intersects(b.shrink(0.5))), "{grid:?}");
                     }
                 }
             }
+        }
+        // A Commander's ten, five over five; a kbot lab's seven, four over three.
+        assert_eq!(BuildGrid::wanted(10, 137.0), BuildGrid { columns: 5, tile: 67.0, rows: 2 });
+        assert_eq!(BuildGrid::wanted(7, 137.0).columns, 4);
+        // A small window's eleven: smaller pictures, all of them still.
+        assert_eq!(BuildGrid::fit(11, EVec2::new(300.0, 137.0)), BuildGrid { columns: 6, tile: 47.0, rows: 2 });
+        // However short, a row.
+        assert_eq!(BuildGrid::fit(11, EVec2::new(300.0, 10.0)).rows, 1);
+    }
+
+    /// The deck's plates stand along the foot of any screen, in order, apart, inside it, whatever is
+    /// selected: the card beside the forces, never too narrow to read; the orders always at the
+    /// same place at the right end, the build menu before them, three pictures across at the least;
+    /// the tabs over it, on its plate's edge. Nothing selected: the forces alone.
+    #[test]
+    fn the_deck_keeps_to_the_foot_and_its_plates_stand_apart() {
+        for (w, h) in SCREENS.into_iter().chain([(900.0, 600.0)]) {
+            let screen = screen(w, h);
+            let deck = deck_height(screen);
+            for forces in [None, Some(0), Some(3), Some(7)] {
+                for kinds in [1, 4, 12] {
+                    for build in [None, Some(1), Some(5), Some(10), Some(14), Some(30)] {
+                        for orders in [None, Some(6), Some(9)] {
+                            let build = build.filter(|_| kinds == 1 && orders.is_some());
+                            let d = deck_layout(screen, forces, Shown { kinds, orders, build });
+                            let what = format!("{w}x{h}, forces {forces:?}, {kinds} kinds, build {build:?}, orders {orders:?}: {d:?}");
+                            let plates: Vec<Rect> = [d.forces, d.card, d.command].into_iter().flatten().collect();
+                            assert!(plates.iter().all(|p| screen.contains_rect(*p) && p.bottom() == h - GAP), "{what}");
+                            assert!(plates.windows(2).all(|p| p[0].right() + GAP <= p[1].left() + 0.01), "{what}");
+                            assert_eq!((d.forces.is_some(), d.command.is_some(), d.build.is_some()), (forces.is_some(), orders.is_some(), build.is_some()), "{what}");
+                            let card = d.card.unwrap_or_else(|| panic!("no card: {what}"));
+                            assert!(card.width() >= card::LEAST - 0.01 && card.height() == deck, "{what}");
+                            assert_eq!(card.left(), d.forces.map_or(GAP, |f| f.right() + GAP), "{what}");
+                            let Some(command) = d.command else { continue };
+                            assert_eq!(command.height(), deck, "{what}");
+                            // The orders at the right end, at one place whatever else is there.
+                            let alone = deck_layout(screen, forces, Shown { kinds, orders, build: None });
+                            assert_eq!(d.orders, alone.orders, "{what}");
+                            assert!(command.shrink(FRAME - 0.01).contains_rect(d.orders), "{what}");
+                            let (Some(tray), Some(tabs)) = (d.build, d.tabs) else { continue };
+                            assert!(command.shrink(FRAME - 0.01).contains_rect(tray) && tray.right() + FRAME <= d.orders.left() + 0.01, "{what}");
+                            assert!(BuildGrid::fit(build.unwrap(), tray.shrink(TRAY).size()).columns >= COLUMNS, "{what}");
+                            assert!(tabs.bottom() == command.top() && tabs.left() > command.left() && tabs.right() < command.right(), "{what}");
+                        }
+                    }
+                }
+                let idle = deck_layout(screen, forces, Shown::default());
+                assert_eq!((idle.forces.is_some(), idle.card, idle.command, idle.tabs), (forces.is_some(), None, None, None));
+            }
+        }
+        // On a full HD screen a Commander's ten buildings stand at their full size, and the forces have
+        // their names and the card more than its least beside them.
+        let d = deck_layout(screen(1297.0, 730.0), Some(4), Shown { kinds: 1, orders: Some(6), build: Some(10) });
+        assert_eq!(d.forces.map(|f| f.width()), Some(FORCES[0]));
+        assert!(d.card.unwrap().width() >= 380.0, "{d:?}");
+        // The orders are no further from the corner for a mixed army's nine columns.
+        let d = deck_layout(screen(1067.0, 600.0), Some(4), Shown { kinds: 1, orders: Some(6), build: Some(10) });
+        assert_eq!(d.forces.map(|f| f.width()), Some(FORCES[1]), "a small window's forces keep their names beside a Commander: {d:?}");
+    }
+
+    /// The deck takes a fifth of the screen, within bounds.
+    #[test]
+    fn the_deck_is_slim() {
+        for (w, h) in SCREENS {
+            let deck = deck_height(screen(w, h));
+            assert!(deck <= h * 0.236 && (DECK_LEAST..=DECK_MOST).contains(&deck), "{deck} of {h}");
+            assert_eq!(deck % 2.0, 1.0, "two rows of pictures and their gap fill it");
+        }
+    }
+
+    /// The forces' plate is as tall as its rows: a line for the Commander alone, level with the card
+    /// when its groups come near that, over it with all seven, whose rows are still tall enough.
+    #[test]
+    fn the_forces_plate_is_as_tall_as_its_rows() {
+        for (w, h) in SCREENS {
+            let deck = deck_height(screen(w, h));
+            let tall: Vec<f32> = (0..=7).map(|n| forces_height(n, deck)).collect();
+            assert_eq!(tall[0], tall[1], "a line that says there are none left");
+            assert_eq!(tall[1], 2.0 * (FRAME + TRAY) + FORCE_ROW.0);
+            assert!(tall.windows(2).all(|t| t[0] <= t[1]), "{tall:?}");
+            for n in 1..=7 {
+                let row = (tall[n] - 2.0 * (FRAME + TRAY) + 1.0) / n as f32 - 1.0;
+                assert!((FORCE_ROW.1..=FORCE_ROW.0 + 6.0).contains(&row), "{n} groups in a deck of {deck}: rows of {row}");
+            }
+            assert!(tall.iter().all(|&t| t == deck || t < deck * 0.87 || t > deck), "never a little short of the card: {tall:?}");
+        }
+    }
+
+    /// The orders' plate is no wider in a small window than the hand needs, and holds a mixed army's
+    /// nine columns.
+    #[test]
+    fn the_orders_keep_their_size() {
+        for (w, h) in SCREENS {
+            let screen = screen(w, h);
+            assert!((235.0..=290.0).contains(&orders_width(screen, 6)), "{}", orders_width(screen, 6));
+            assert!(orders_width(screen, 9) <= 300.0);
         }
     }
 
@@ -2382,21 +2066,6 @@ mod tests {
         let mut early = EconomyTrend::default();
         early.seed(&[], 0, 300);
         assert!(early.is_empty());
-    }
-
-    /// The forces' plate holds one column while the groups fit one above another and two when they
-    /// do not (all seven groups at the shortest deck), and is wider with two.
-    #[test]
-    fn the_forces_plate_has_a_column_or_two() {
-        assert_eq!(forces_columns(0, DECK_LEAST), 1);
-        assert_eq!(forces_columns(4, DECK_LEAST), 1);
-        assert_eq!(forces_columns(7, DECK_LEAST), 2);
-        assert_eq!(forces_columns(5, DECK_MOST), 1);
-        assert_eq!(forces_columns(7, DECK_MOST), 2);
-        assert!(forces_width(2, false) > forces_width(1, false) + FORCE_COLUMN - 1.0);
-        assert!(forces_width(2, true) < forces_width(2, false));
-        // However many groups there are, the plate takes no more than two columns.
-        assert_eq!(forces_columns(40, DECK_LEAST), 2);
     }
 
     /// The minimap stands at the top right, under the top bar, in the window, clear of the deck

@@ -200,6 +200,21 @@ pub(crate) fn segment(lens: &Lens, ground: &dyn Fn(f32, f32) -> f32, from: Vec3,
     runs.finish(false)
 }
 
+/// A line through `points` (x and z on the ground), `lift` over it (`ground(x, z)` its height), as
+/// `lens` shows it: in runs of screen points, as [`circle`]'s.
+pub(crate) fn path(lens: &Lens, ground: &dyn Fn(f32, f32) -> f32, points: &[Vec2], lift: f32) -> Vec<Run> {
+    let clip = |p: Vec2| lens.clip(Vec3::new(p.x, ground(p.x, p.y) + lift, p.y));
+    let mut runs = Runs::default();
+    let mut last = points.first().map(|&p| clip(p));
+    for two in points.windows(2) {
+        let next = clip(two[1]);
+        if let Some(from) = last.replace(next) {
+            runs.side(lens, &|t| clip(two[0].lerp(two[1], t)), (0.0, 1.0), (from, next), DEPTH - 2);
+        }
+    }
+    runs.finish(false)
+}
+
 /// The circle's rim at `sides` points, each with its place on the screen where it is in front of
 /// the eye (else None), for a shading fan: unlike [`circle`], these may lie far off the screen.
 pub(crate) fn fan(lens: &Lens, ground: &dyn Fn(f32, f32) -> f32, centre: Vec3, radius: f32, lift: f32, sides: usize) -> Vec<Option<Pos2>> {
@@ -254,6 +269,23 @@ mod tests {
             assert!(p.x.is_finite() && p.y.is_finite());
             assert!(p.x > -1920.0 * 0.15 && p.x < 1920.0 * 1.15 && p.y > -1080.0 * 0.15 && p.y < 1080.0 * 1.15, "{p:?}");
         }
+    }
+
+    /// A line through points: one run where it is in view, in two where it leaves the view and comes
+    /// back, never joined up across what it left out.
+    #[test]
+    fn a_path_breaks_where_it_leaves_the_view() {
+        let lens = Lens::new(&camera(Vec3::ZERO, 1.0, 0.0, 63.0), 1.0);
+        let flat = |_: f32, _: f32| 0.0;
+        let near = path(&lens, &flat, &[Vec2::new(-200.0, 0.0), Vec2::new(0.0, 60.0), Vec2::new(200.0, 0.0)], 0.0);
+        assert_eq!(near.len(), 1);
+        assert_eq!(near[0].points.first().copied(), lens.project(Vec3::new(-200.0, 0.0, 0.0)));
+        kept_near_the_view(&near);
+        let out_and_back = path(&lens, &flat, &[Vec2::ZERO, Vec2::new(9000.0, 0.0), Vec2::new(9000.0, 100.0), Vec2::new(0.0, 100.0)], 0.0);
+        assert_eq!(out_and_back.len(), 2, "{:?}", out_and_back.iter().map(|r| r.points.len()).collect::<Vec<_>>());
+        kept_near_the_view(&out_and_back);
+        assert!(path(&lens, &flat, &[Vec2::new(9000.0, 0.0), Vec2::new(9000.0, 100.0)], 0.0).is_empty(), "wholly out of view");
+        assert!(path(&lens, &flat, &[], 0.0).is_empty());
     }
 
     /// A circle wholly in view: one run, closed, its points on the circle a few points apart.

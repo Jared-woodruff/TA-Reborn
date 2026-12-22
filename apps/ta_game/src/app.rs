@@ -6286,8 +6286,11 @@ impl State {
                     self.result_camera(dt);
                     let ui_pointer = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
                     self.game.ppp = self.egui.ctx.pixels_per_point();
-                    let free = self.hud.free_view(&self.egui.ctx);
-                    self.game.battle_view = Some((Vec2::new(free.min.x, free.min.y) * self.game.ppp, Vec2::new(free.max.x, free.max.y) * self.game.ppp));
+                    let ppp = self.game.ppp;
+                    let pixels = |r: egui::Rect| Some((Vec2::new(r.min.x, r.min.y) * ppp, Vec2::new(r.max.x, r.max.y) * ppp));
+                    let free = pixels(self.hud.free_view(&self.egui.ctx));
+                    // (A box is dragged on down between the deck's plates, to the window's foot.)
+                    self.game.battle_view = pixels(self.hud.box_view(&self.egui.ctx));
                     // The classic interface's page takes TA's own letters (from its last frame).
                     self.game.keys.claimed = self.hud.classic_claims();
                     let keyboard_free = input_free && !self.egui.ctx.egui_wants_keyboard_input();
@@ -6299,7 +6302,11 @@ impl State {
                         self.game.cancel_pointer_gestures();
                     } else {
                         self.game.handle_input(&self.input, &self.camera, &self.renderer, ui_pointer);
+                        if self.game.keys.pressed(&self.input, "stop") && !self.game.selection.is_empty() {
+                            self.hud.stop_pressed();
+                        }
                     }
+                    self.game.battle_view = free;
                     self.game.update(dt);
                     if let Some(t) = self.tutorial.as_mut() {
                         t.update(&mut self.game, &self.camera, dt);
@@ -6322,9 +6329,13 @@ impl State {
         self.film_after_update(dt);
         self.clip_previews_after_update();
         if let Some(at) = self.game.radial.as_mut().and_then(|r| r.warp.take()) {
-            self.input.mouse = at;
-            self.pad.cursor = Some(at);
-            let _ = self.window.set_cursor_position(winit::dpi::PhysicalPosition::new(at.x as f64, at.y as f64));
+            // (A capture leaves the pointer of whoever is at the computer alone.)
+            if self.exit_after_screenshot || self.window.set_cursor_position(winit::dpi::PhysicalPosition::new(at.x as f64, at.y as f64)).is_ok() {
+                self.input.mouse = at;
+                self.pad.cursor = Some(at);
+            } else if let Some(radial) = self.game.radial.as_mut() {
+                radial.stay_at(self.input.mouse);
+            }
         }
         if let Some(at) = self.keyboard_pointer.snap_target(&self.game, &self.camera) {
             self.input.mouse = at;

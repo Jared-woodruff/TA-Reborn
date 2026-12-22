@@ -39,6 +39,9 @@ const MAX_PIXELS: f64 = 3840.0 * 2160.0;
 const MAX_BLUR: f32 = 0.024;
 /// How long a saved photo's notice stays (seconds).
 const NOTICE_TIME: f64 = 8.0;
+/// How long the way back shows once the panel is hidden (seconds), the last of it fading.
+const HINT_TIME: f64 = 3.0;
+const HINT_FADE: f64 = 0.5;
 /// The panel's width (its content's).
 const WIDTH: f32 = 320.0;
 /// The last photos kept under the button, and their thumbnails' width (pixels) and the gap
@@ -281,6 +284,10 @@ pub struct PhotoMode {
     pub caption: bool,
     /// The panel is hidden (H).
     pub hide_panel: bool,
+    /// Whether the panel was up in the last frame, and until when, with it hidden, the strip shows
+    /// that says how to get it back.
+    panel_up: bool,
+    hint_until: f64,
     /// Asked for this frame.
     pub take: bool,
     pub leave: bool,
@@ -333,6 +340,8 @@ impl PhotoMode {
             large: true,
             caption: false,
             hide_panel: false,
+            panel_up: false,
+            hint_until: 0.0,
             take: false,
             leave: false,
             shots: Vec::new(),
@@ -581,10 +590,21 @@ impl PhotoMode {
         }
         self.marks(ctx, camera, now);
         if self.hide_panel {
-            panel::strip(ctx, "photo_hint", Align2::CENTER_BOTTOM, vec2(0.0, -18.0), |ui| {
-                let words = crate::keys::parts(n("PHOTO MODE · {photo_hide} shows the panel · {screenshot} takes a photo · Esc returns"), keys).join(" · ");
-                ui.label(RichText::new(words).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
-            });
+            // The way back, for a moment as the panel goes and whenever the pointer moves (not when a
+            // drag turns the view): then the picture is left alone, as it was hidden for. (A
+            // capture that opens with the panel hidden has none.)
+            let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO && !i.pointer.any_down());
+            if std::mem::take(&mut self.panel_up) || moved {
+                self.hint_until = now + HINT_TIME;
+            }
+            let shown = ta_ui::motion::smooth(ta_ui::motion::clamp01(((self.hint_until - now) / HINT_FADE) as f32));
+            if shown > 0.0 {
+                panel::strip_shown(ctx, "photo_hint", Align2::CENTER_BOTTOM, vec2(0.0, -18.0), shown, |ui| {
+                    let words = crate::keys::parts(n("PHOTO MODE · {photo_hide} shows the panel · {screenshot} takes a photo · Esc returns"), keys).join(" · ");
+                    ui.label(RichText::new(words).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+                });
+                ctx.request_repaint();
+            }
             if let Some((text, _, _)) = &self.notice {
                 let text = text.clone();
                 panel::strip(ctx, "photo_notice", Align2::CENTER_TOP, vec2(0.0, 18.0), |ui| {
@@ -593,6 +613,7 @@ impl PhotoMode {
             }
             return;
         }
+        self.panel_up = true;
         let subtitle = match (multiplayer, self.pace) {
             (true, _) => n("THE BATTLE GOES ON"),
             (false, Pace::Frozen) => n("THE BATTLE HOLDS STILL"),

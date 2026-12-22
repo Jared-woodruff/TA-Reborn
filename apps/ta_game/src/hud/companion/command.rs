@@ -14,13 +14,14 @@ use ta_vfs::Vfs;
 use super::layout::{Plate, Want};
 use crate::game::Game;
 use crate::hud::Hud;
-use crate::hud::deck::{Force, Part, section};
+use crate::hud::deck::{Force, section};
 use crate::hud::eta::Eta;
 use crate::theme::*;
 
-/// A caption's row; a factory's row; the idle line under them; a control group's slot; an
-/// ally's card.
+/// A caption's row; the selection's card and the gap over it; a factory's row; the idle line under
+/// them; a control group's slot; an ally's card.
 const CAPTION: f32 = 30.0;
+const SELECTION: f32 = 100.0;
 const ROW: f32 = 30.0;
 const FOOTER: f32 = 26.0;
 const SLOT: egui::Vec2 = egui::Vec2::new(52.0, 40.0);
@@ -223,7 +224,7 @@ fn sort_rows(rows: &mut [FactoryRow]) {
 pub(super) fn forces_want(game: &Game, groups: usize, inside: f32) -> Want {
     let set = if shows_groups(game) { game.groups.iter().filter(|g| !g.is_empty()).count() } else { 0 };
     let bar = slots_height(set, inside);
-    let selection = if selected(game) { 100.0 } else { 0.0 };
+    let selection = if selected(game) { SELECTION } else { 0.0 };
     let groups = groups.max(1) as f32;
     Want::new(Plate::Forces, CAPTION + 4.0 + bar + groups * 31.0, CAPTION + 4.0 + bar + selection + groups * 43.0, false)
 }
@@ -275,7 +276,8 @@ impl Hud {
         }
         if selected(game) {
             ui.add_space(2.0);
-            ui.scope(|ui| self.selection_contents(ui, &ctx, vfs, game, Part::Head));
+            let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), SELECTION - 4.0), Sense::hover());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room).id_salt("selection"), |ui| self.selection_card(ui, &ctx, vfs, game, false));
         }
         if forces.is_empty() {
             ui.label(RichText::new(t("No units left.")).font(body(12.0)).color(pal().steel_dim));

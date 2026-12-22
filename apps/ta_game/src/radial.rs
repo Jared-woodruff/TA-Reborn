@@ -189,8 +189,10 @@ pub struct Radial {
     pub picked: Option<usize>,
     pub refused: Option<usize>,
     /// The window pixels the pointer was moved to for the menu to fit the screen, for the app to
-    /// carry the cursor there.
+    /// carry the cursor there; where the system will not have it moved (Wayland), the ring stays
+    /// round it instead ([`Radial::stay_at`]).
     pub warp: Option<Vec2>,
+    pub stays: bool,
     /// For each ring opened over the first, which choice of the ring before opened it (and how
     /// many it had), so that the middle can show where it came from and going back can return there.
     pub places: Vec<Place>,
@@ -212,7 +214,14 @@ pub struct Leaving {
 
 impl Radial {
     pub fn open(unit: UnitId, centre: Vec2, held: bool) -> Radial {
-        Radial { unit, centre, held, rings: vec![Menu::Main], hover: None, from_pad: false, born: None, leaving: None, picked: None, refused: None, warp: None, places: Vec::new() }
+        Radial { unit, centre, held, rings: vec![Menu::Main], hover: None, from_pad: false, born: None, leaving: None, picked: None, refused: None, warp: None, stays: false, places: Vec::new() }
+    }
+
+    /// The pointer could not be carried to where the whole ring is on the screen: the ring opens round
+    /// it at `pointer` (window pixels), some of its plates past the screen's edge (their keys, and a
+    /// stick, still choose them).
+    pub fn stay_at(&mut self, pointer: Vec2) {
+        (self.centre, self.stays, self.hover) = (pointer, true, None);
     }
 
     pub fn ring(&self) -> Menu {

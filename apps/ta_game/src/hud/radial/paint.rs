@@ -652,8 +652,9 @@ fn fitted_name(p: &Painter, text: &str, size: f32, room: f32, color: Color32) ->
 /// come) the new words slide up into the plate as the old slide out, and the plate takes the size
 /// of the new on the way; with no words before (or none after) the plate itself comes (or goes).
 /// The words slide `slide` points (at the smallest size) as they change: none with reduced motion,
-/// when they only cross over.
-pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32, slide: f32) {
+/// when they only cross over. With no room under the ring the plate stands `over` it.
+#[allow(clippy::too_many_arguments)]
+pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32, slide: f32, over: bool) {
     let m = mix.clamp(0.0, 1.0);
     let e = m * m * (3.0 - 2.0 * m);
     let prev = if m < 1.0 { prev } else { "" };
@@ -678,7 +679,7 @@ pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32
     if a <= 0.01 {
         return;
     }
-    let top = sp.centre.y + sp.r1 + sp.pt(31.0);
+    let top = if over { sp.centre.y - sp.r1 - sp.pt(31.0) - size.y } else { sp.centre.y + sp.r1 + sp.pt(31.0) };
     let rect = Rect::from_min_size(pos2(sp.centre.x - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
     p.rect_filled(rect.translate(vec2(1.0, 2.0)), 4.0, Color32::from_black_alpha((90.0 * a) as u8));
     p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(34, 33, 29, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(16, 15, 13, (238.0 * a) as u8)));
@@ -774,7 +775,7 @@ mod tests {
     #[test]
     fn the_line_under_the_ring_changes_from_one_set_of_words_to_the_next() {
         let sp = Space { centre: pos2(640.0, 360.0), scale: 1.0, r0: radial::INNER, r1: radial::OUTER, alpha: 1.0, calm: false };
-        let shapes = |cur: &str, prev: &str, mix: f32| painted(|p, _| plate(p, &sp, cur, prev, mix, 330.0, 5.0));
+        let shapes = |cur: &str, prev: &str, mix: f32| painted(|p, _| plate(p, &sp, cur, prev, mix, 330.0, 5.0, false));
         let bounds = |cur: &str, prev: &str, mix: f32| shapes(cur, prev, mix).iter().fold(Rect::NOTHING, |a, b| a.union(*b));
         assert!(shapes("", "", 0.5).is_empty(), "no words, no plate");
         assert!(!shapes("Hold fire", "", 1.0).is_empty());
@@ -802,7 +803,7 @@ mod tests {
                     let ctx = Context::default();
                     crate::theme::install_compact(&ctx);
                     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
-                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| plate(ui.painter(), &sp, "Fight: move there", "Attack: shell it", mix, 330.0, slide));
+                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| plate(ui.painter(), &sp, "Fight: move there", "Attack: shell it", mix, 330.0, slide, false));
                     let shapes = std::mem::take(&mut out.shapes);
                     out.drop_without_applying_deltas();
                     shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some(t.pos.y) } else { None }).collect()
@@ -864,7 +865,7 @@ mod tests {
                         }
                     }
                     hub(p, &sp, &Hub { picture: None, name: "Stumpy", health: Some(0.8), back: None, page: None, page_from: None, page_mix: 1.0, hot: 0.0 }, 1.0);
-                    plate(p, &sp, "Attack (A): click an enemy to destroy it", "", 1.0, 330.0, 5.0);
+                    plate(p, &sp, "Attack (A): click an enemy to destroy it", "", 1.0, 330.0, 5.0, false);
                 });
                 let built = t0.elapsed();
                 let t1 = Instant::now();

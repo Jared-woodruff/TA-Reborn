@@ -137,6 +137,41 @@ impl Skin {
         Shape::Vec(shapes)
     }
 
+    /// A tab riding on the top edge of one of the deck's plates, over `rect` (its foot the plate's
+    /// edge): of the plate's own metal, its upper corners cut. The one shown (`up`) is one sheet with
+    /// the plate, painted after it; the others stand behind it in its shade, painted before it, a
+    /// little lighter under the pointer (`hot`).
+    pub fn tab(&self, ctx: &Context, rect: Rect, up: bool, hot: f32) -> Shape {
+        const CUT: f32 = 5.0;
+        let foot = rect.max.y;
+        // (The one shown reaches over the plate's lit edge, which would part them.)
+        let deep = foot + if up { 1.5 } else { 0.0 };
+        let (l, r, t) = (rect.min.x, rect.max.x, rect.min.y);
+        let sheet = [pos2(l, deep), pos2(l, t + CUT), pos2(l + CUT, t), pos2(r - CUT, t), pos2(r, t + CUT), pos2(r, deep)];
+        let shade = if up { Color32::WHITE } else { Color32::from_gray(118).lerp_to_gamma(Color32::from_gray(176), hot) };
+        let mut shapes = Vec::new();
+        match self.side_tile.as_ref() {
+            Some(tile) => {
+                let mut mesh = egui::Mesh::with_texture(tile.texture.id());
+                mesh.vertices = sheet.iter().map(|&pos| egui::epaint::Vertex { pos, uv: pos2(pos.x / tile.size.x, pos.y / tile.size.y), color: shade }).collect();
+                (1..sheet.len() as u32 - 1).for_each(|k| mesh.add_triangle(0, k, k + 1));
+                shapes.push(Shape::mesh(mesh));
+            }
+            None => {
+                shapes.push(Shape::convex_polygon(sheet.to_vec(), pal().panel.lerp_to_gamma(Color32::BLACK, if up { 0.0 } else { 0.4 * (1.0 - 0.6 * hot) }), Stroke::NONE));
+                shapes.push(metal::grime_over(ctx, Rect::from_min_max(pos2(l + CUT, t), pos2(r - CUT, deep)), 1.0));
+            }
+        }
+        // Lit along its top and its left as the plate is, dark opposite, and outlined (the outline
+        // smooths the cut corners).
+        let lit = if up { 1.0 } else { 0.45 };
+        shapes.push(Shape::line(vec![pos2(l + 1.0, t + CUT + 0.5), pos2(l + CUT + 0.5, t + 1.0), pos2(r - CUT - 0.5, t + 1.0)], Stroke::new(1.0, Color32::from_white_alpha((58.0 * lit) as u8))));
+        shapes.push(Shape::vline(l + 1.0, t + CUT..=foot, Stroke::new(1.0, Color32::from_white_alpha((26.0 * lit) as u8))));
+        shapes.push(Shape::vline(r - 1.0, t + CUT..=foot, Stroke::new(1.0, Color32::from_black_alpha(130))));
+        shapes.push(Shape::line(vec![pos2(l - 0.5, foot), pos2(l - 0.5, t + CUT - 0.2), pos2(l + CUT - 0.2, t - 0.5), pos2(r - CUT + 0.2, t - 0.5), pos2(r + 0.5, t + CUT - 0.2), pos2(r + 0.5, foot)], Stroke::new(1.4, metal::STEEL_EDGE)));
+        Shape::Vec(shapes)
+    }
+
     /// The resource bar's metal over `rect`: TA's tile keeps its own lower edge (stretched
     /// to the bar's height); the plate gets a bevel.
     pub fn top(&self, ctx: &Context, rect: Rect) -> Shape {

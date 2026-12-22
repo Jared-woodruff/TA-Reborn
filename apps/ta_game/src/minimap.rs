@@ -13,7 +13,7 @@
 //! (`minimap/view.rs`), units boxed in by a drag, a line of them drawn with the right button.
 
 mod buttons;
-mod fog;
+pub(crate) mod fog;
 pub(crate) mod marks;
 mod script;
 mod view;
@@ -974,9 +974,9 @@ impl Minimap {
                 let (colour, radius) = (range.reach.colour(), range.radius * unit);
                 let dim = if ringed { 1.0 } else { dim };
                 if !ringed {
-                    painter.circle_filled(centre, radius, crate::hud::ranges::tint(colour, 0.13 * dim));
+                    painter.circle_filled(centre, radius, crate::hud::ranges::tint(colour, 0.06 * dim));
                 }
-                painter.circle_stroke(centre, radius, Stroke::new(1.2, crate::hud::ranges::tint(colour, 0.9 * dim)));
+                painter.circle_stroke(centre, radius, Stroke::new(1.0, crate::hud::ranges::tint(colour, 0.9 * dim)));
             }
         }
         // Nuclear radar contacts and their observed flight paths, above coverage shading: the

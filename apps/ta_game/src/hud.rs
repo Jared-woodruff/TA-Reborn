@@ -19,6 +19,8 @@ pub(crate) mod abilities;
 pub(crate) mod adjacency;
 pub(crate) mod ai_marks;
 pub(crate) mod anchors;
+mod allies;
+mod card;
 mod cast;
 mod ground_line;
 mod cheats;
@@ -35,14 +37,19 @@ mod eta;
 mod idle;
 pub(crate) mod info;
 pub(crate) mod logistics;
+mod order_block;
 mod radial;
 pub(crate) mod ranges;
 pub(crate) mod shield;
 mod scenario;
 mod deck;
+mod top_bar;
 
+pub(crate) use allies::share_menu;
 pub(crate) use companion::companion_zoom;
 pub(crate) use companion_cards::CompanionView;
+#[cfg(test)]
+pub(crate) use deck::ORDER_LEAST;
 pub(crate) use deck::{Purpose, activity};
 
 
@@ -122,21 +129,17 @@ pub struct Hud {
     controls_touched: f64,
     /// The build menu's tab last shown, per kind of constructor.
     build_tab: HashMap<usize, deck::Purpose>,
-    /// The kinds of unit whose build menu shows their enhancements (the ENHANCE tab), and the
-    /// enhancement last clicked there (for the selection, once the menu is drawn).
+    /// The kinds of unit whose build menu shows their enhancements (the ENHANCE tab).
     enhancing: std::collections::HashSet<usize>,
-    enhance_click: Option<enhance::EnhanceClick>,
-    /// The upgrade clicked in a factory's build menu (its first picture), with Shift or not.
-    upgrade_click: Option<bool>,
     /// Enhancements' pictures (`unitpics/<name>.pcx`), by name.
     enhancement_pics: HashMap<String, Option<TextureHandle>>,
     /// The building being placed whose tab the build menu last turned to: it turns there once,
     /// when the placing starts, and the player may look at other tabs meanwhile.
     build_tab_placing: Option<usize>,
-    /// The build menu's page (when its pictures are on pages), for which builder and tab; the
-    /// building being placed whose page it last turned to (as the tab); the wheel's turning
-    /// over it, towards a page.
-    build_page: ((usize, Option<deck::Purpose>), usize),
+    /// The build menu's page (when its pictures are on pages), for which builder and tab (its
+    /// enhancements' or not); the building being placed whose page it last turned to (as the
+    /// tab); the wheel's turning over it, towards a page.
+    build_page: ((usize, Option<deck::Purpose>, bool), usize),
     build_page_placing: Option<usize>,
     build_wheel: f32,
     /// The places of each kind of builder's own build pages that several of its units share
@@ -150,9 +153,6 @@ pub struct Hud {
     hover_since: Option<(UnitId, f32)>,
     /// The replay bar's row of controls, as wide as it was last frame (the timeline spans it).
     replay_width: f32,
-    /// The top bar's right end (the MAP menu, the pace), as wide as it was last frame: the left
-    /// end narrows to leave it room.
-    top_right_width: f32,
     /// The top bar's lower edge, as laid out last frame (the minimap and the economy's panel hang
     /// under it).
     top_bar_bottom: f32,
@@ -167,7 +167,7 @@ pub struct Hud {
     /// [`STALL_HOLD`] after it ends (see [`StallHold`]).
     stalls: StallHold,
     /// How wide the top bar's metal and energy income and spending figures are kept (each only
-    /// grows: see `economy::figure`).
+    /// grows: see `economy::figure_places`).
     figure_widths: [[f32; 2]; 2],
     /// Our idle constructors and factories, and since when they have been idle (interface
     /// clock), for their alerts.
@@ -181,8 +181,24 @@ pub struct Hud {
     /// The forces' groups as the deck last drew them, and for which player and tick (see
     /// `Hud::forces_now`).
     forces_cache: Option<((u8, u64, u64), Vec<deck::Force>)>,
-    /// The deck's sums over the selection, as of a frame (see `deck::SelectionSummary`).
+    /// The deck's sums over the selection, as of a frame (see `deck::SelectionSummary`), of which
+    /// units, and which selection that is, counting: with another the card's figures start afresh,
+    /// with the same they count to their new values ([`counted`]).
     selection_summary: Option<(u64, deck::SelectionSummary)>,
+    card_of: (Vec<UnitId>, u64),
+    /// What the deck's orders answer to what was done with them (`order_block`).
+    answers: order_block::Answers,
+    /// When each of the deck's plates came up, and was last there ([`Hud::plate_over`]).
+    plates_up: Vec<(egui::Id, f64, u64)>,
+    /// What the builder shown finished last (its picture shines).
+    finished: deck::Finished,
+    /// How tall the forces' plate is, as the deck last drew it (with every kind of group it rises
+    /// over the rest): the groups' bar and the chat over the left wing keep above it. And where
+    /// the command plate begins (none: there is none), whose tabs the groups' bar keeps clear of.
+    forces_height: f32,
+    command_left: Option<f32>,
+    /// The battle is only watched: no tabs stand over the deck.
+    watching: bool,
     /// The column of messages under the top bar, as laid out last frame (none when empty): the
     /// idle alerts' arrows keep out of it.
     messages_rect: Option<Rect>,
@@ -222,7 +238,7 @@ pub type PortraitKey = (usize, u32, u32, bool);
 
 /// The sizes portraits are drawn at (pixels): each picture of a unit is drawn from the smallest
 /// at least as large as it is shown (a little smaller will do).
-pub(crate) const PORTRAIT_SIZES: [u32; 5] = [48, 72, 104, 152, 216];
+pub(crate) const PORTRAIT_SIZES: [u32; 6] = [48, 72, 104, 152, 216, 320];
 
 /// Whether the modern interface pictures units by their portraits (`TA_PORTRAITS=0`: TA's
 /// pictures, for comparisons).
@@ -324,6 +340,10 @@ pub(crate) fn portrait_key(game: &Game, type_id: usize, px: f32, player: u8) -> 
     (type_id, colour, size, game.sim.is_enemy(player, game.hud_player()))
 }
 
+/// A control group's slot in their bar over the deck's left wing, and the gap under the bar.
+const GROUP: EVec2 = EVec2::new(58.0, 39.0);
+const GROUP_GAP: f32 = 6.0;
+
 /// Seconds a constructor or factory stands idle before its alert shows (a constructor that has
 /// just finished a building is not forgotten yet), and until it fades (the top bar keeps
 /// counting them).
@@ -343,6 +363,32 @@ struct Clearance {
     /// How far under `top` the minimap's plate reaches at the right edge: what hangs there (the
     /// ally strip, the share and cheat panels, the cast's kill feed) starts below it.
     right_top: f32,
+}
+
+/// A figure on its way to `target` as this frame shows it: it closes in on it rather than jumping, most
+/// of the way in a quarter of a second, and is there within `near` of it. `id`: where it stands (asked
+/// for twice in a frame, it is the same), and `of` whose figure it is: another's starts where that
+/// is, as does one not shown for a second, or any with reduced motion.
+pub(crate) fn chase(ctx: &egui::Context, id: egui::Id, of: u64, target: f32, near: f32) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let was = ctx.data(|d| d.get_temp::<(u64, f32, f64)>(id));
+    let value = match was {
+        Some((whose, value, at)) if whose == of && (0.0..1.0).contains(&(now - at)) && !ta_ui::motion::reduced(ctx) => {
+            let left = (value - target) * (-(now - at) as f32 * 9.0).exp();
+            if left.abs() <= near { target } else { target + left }
+        }
+        _ => target,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (of, value, now)));
+    if value != target {
+        ctx.request_repaint();
+    }
+    value
+}
+
+/// A whole number of a panel counting to `target` ([`chase`]).
+pub(crate) fn counted(ctx: &egui::Context, id: egui::Id, of: u64, target: f32) -> f32 {
+    chase(ctx, id, of, target, 0.5)
 }
 
 /// A Share menu choice: resources for an ally, or the selection.
@@ -408,16 +454,53 @@ impl Hud {
         Rect::from_min_max(egui::pos2(screen.left() + c.left, screen.top() + c.top), egui::pos2(screen.right(), screen.bottom() - c.bottom))
     }
 
+    /// Where a box may be dragged over the battlefield: the free view, and on down between the deck's
+    /// plates to the window's foot.
+    pub fn box_view(&self, ctx: &egui::Context) -> Rect {
+        let mut view = self.free_view(ctx);
+        if !self.classic {
+            view.max.y = ctx.content_rect().bottom();
+        }
+        view
+    }
+
+    /// How far up from the screen's foot the deck's left wing reaches (the forces, the selection's
+    /// card), whether there is a card or not.
+    fn left_wing(&self, ctx: &egui::Context) -> f32 {
+        deck::deck_height(ctx.content_rect()).max(self.forces_height) + deck::GAP
+    }
+
+    /// What the deck says of the selection as a whole, worked out once a frame.
+    fn selection_now(&mut self, ctx: &egui::Context, game: &Game) -> deck::SelectionSummary {
+        let pass = ctx.cumulative_pass_nr();
+        if let Some((_, summary)) = self.selection_summary.as_ref().filter(|(at, _)| *at == pass) {
+            return summary.clone();
+        }
+        if self.card_of.0 != game.selection {
+            // (Fewer of the same, units lost or let go: the same selection.)
+            let before: rustc_hash::FxHashSet<UnitId> = self.card_of.0.iter().copied().collect();
+            if game.selection.is_empty() || !game.selection.iter().all(|id| before.contains(id)) {
+                self.card_of.1 += 1;
+            }
+            self.card_of.0.clone_from(&game.selection);
+        }
+        let summary = deck::SelectionSummary::of(game);
+        self.selection_summary = Some((pass, summary.clone()));
+        summary
+    }
+
     fn clearance(&self, ctx: &egui::Context) -> Clearance {
         let screen = ctx.content_rect();
         if self.classic {
             let view = self.classic_hud.view_rect(screen);
             Clearance { left: view.left() - screen.left(), top: view.top() - screen.top(), bottom: screen.bottom() - view.bottom(), center: view.center().x - screen.center().x, view, right_top: 0.0 }
         } else {
-            // Our resource bar and the command deck along the foot, the minimap at the top right;
-            // messages centre on the screen.
+            // Our resource bar and the command deck along the foot (with the tabs over it, whether
+            // they are there or not: nothing moves with the selection), the minimap at the top
+            // right; messages centre on the screen.
             let right_top = self.minimap_rect.map_or(0.0, |m| (m.bottom() - (screen.top() + 34.0) + deck::GAP).max(0.0));
-            Clearance { left: 0.0, top: 34.0, bottom: deck::deck_height(screen) + 2.0 * deck::GAP, center: 0.0, view: screen, right_top }
+            let tabs = if self.watching { 0.0 } else { deck::TABS };
+            Clearance { left: 0.0, top: 34.0, bottom: deck::deck_height(screen) + tabs + 2.0 * deck::GAP, center: 0.0, view: screen, right_top }
         }
     }
 
@@ -549,6 +632,7 @@ impl Hud {
     pub fn draw(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut crate::minimap::Minimap) {
         let ctx = ui.ctx().clone();
         self.anchors.clear(false);
+        self.watching = game.spectator;
         // (The minimap says again, as it is drawn, what an order given on it would aim at.)
         game.minimap_aim = None;
         // Register the modal before other HUD areas so their controls cannot act behind it.
@@ -850,129 +934,6 @@ impl Hud {
                 cast_switch(ui, game);
             });
         });
-    }
-
-    fn top_bar(&mut self, root: &mut egui::Ui, game: &Game) {
-        use ta_ui::i18n::{t, tf};
-        let p = &game.sim.players[game.hud_player() as usize];
-        let frame = egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 6 });
-        let time = root.ctx().input(|i| i.time);
-        let bar = egui::Panel::top("resources").frame(frame).show(root, |ui| {
-            // (The side's panel metal goes here, behind, once the bar's size is known.)
-            let background = ui.painter().add(egui::Shape::Noop);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                // Narrower windows (or a larger interface) get narrower economy gauges, and then
-                // leave out what matters least: the sparklines, then the wind, then the clock and
-                // the FULL tags; the idle counters merge into one (`economy::Tier`). (The
-                // thresholds count MAP and MENU on the right, about 80 wide; more there, SHARE
-                // with allies, a long overlay's name or the pace, takes it off.)
-                let width = ui.available_width() - (self.top_right_width - 80.0).max(0.0);
-                let tier = economy::Tier::of(width);
-                let (narrow, tight) = (tier <= economy::Tier::Narrow, tier == economy::Tier::Tight);
-                ta_ui::metal::embossed_label(ui, egui::RichText::new(p.side.to_uppercase()).font(crate::theme::display(20.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.5)), pal().accent);
-                ui.add_space(10.0);
-                let gap = if tight { 12.0 } else { 22.0 };
-                // The economy: metal and energy, what is stored, what comes in and goes out.
-                self.economy_readout(ui, game, tier, time);
-                ui.add_space(gap);
-                let units = p.unit_count;
-                if game.sim.unit_limit < u32::MAX {
-                    let full = units >= game.sim.unit_limit;
-                    let value = egui::RichText::new(format!("{units} / {}", game.sim.unit_limit)).color(if full { pal().bad } else { pal().text });
-                    stat(ui, n("UNITS"), value).on_hover_text(t("Factories and builders wait while you are at the unit limit."));
-                } else {
-                    stat(ui, n("UNITS"), egui::RichText::new(units.to_string()).color(pal().text));
-                }
-                let secs = game.sim.tick / 30;
-                if !tight {
-                    ui.add_space(10.0);
-                    let clock = if secs >= 3600 { format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60) } else { format!("{:02}:{:02}", secs / 60, secs % 60) };
-                    stat(ui, n("TIME"), egui::RichText::new(clock).color(pal().text));
-                }
-                if !narrow {
-                    ui.add_space(10.0);
-                    stat(ui, n("WIND"), egui::RichText::new(format!("{:.0}", game.sim.wind.to_f32())).color(pal().text))
-                        .on_hover_text(t("How hard the wind blows now: what each wind generator makes"));
-                }
-                ui.add_space(10.0);
-                let idle_factories = game.idle_factories().len();
-                let idle = game.idle_builders().len();
-                let factory_tip = game.keys.tip(n("Select the next factory with nothing to build ({key})"), "idle_factory");
-                let builder_tip = game.keys.tip(n("Select the next idle constructor ({key})"), "idle_builder");
-                if narrow {
-                    // One counter for both: the constructors first.
-                    let all = idle + idle_factories;
-                    if all > 0 && idle_chip(ui, &tf("{n} idle", &[("n", &all)])).on_hover_text(if idle > 0 { builder_tip } else { factory_tip }).clicked() {
-                        if idle > 0 {
-                            self.select_idle = true;
-                        } else {
-                            self.select_idle_factory = true;
-                        }
-                    }
-                } else {
-                    if idle_factories > 0 && idle_chip(ui, &tf("IDLE FACTORIES {n}", &[("n", &idle_factories)])).on_hover_text(factory_tip).clicked() {
-                        self.select_idle_factory = true;
-                    }
-                    if idle > 0 && idle_chip(ui, &tf("IDLE BUILDERS {n}", &[("n", &idle)])).on_hover_text(builder_tip).clicked() {
-                        self.select_idle = true;
-                    }
-                }
-                // On the right: the menus (the map overlays in one, the one shown named on it;
-                // with allies, what to send them), and the pace when it is not normal.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let menu = ui.add(egui::Button::new(egui::RichText::new(t("MENU")).font(crate::theme::strong(11.0)).color(pal().steel)).frame(false))
-                        .on_hover_text(t("Pause, save, options and the way out (Esc)"));
-                    if menu.clicked() {
-                        self.open_menu = true;
-                    }
-                    let shown = game.shown_overlay();
-                    let label = match shown {
-                        Some(o) => format!("{} · {} ▾", t("MAP"), t(o.label())),
-                        None => format!("{} ▾", t("MAP")),
-                    };
-                    let map = ui.menu_button(egui::RichText::new(label).font(crate::theme::strong(11.0)).color(if shown.is_some() { pal().accent } else { pal().steel }), |ui| {
-                        for o in crate::overlay::Overlay::ALL {
-                            if ui.selectable_label(shown == Some(o), game.keys.with_key(t(o.label()), o.action())).on_hover_text(t(o.legend())).clicked() {
-                                self.toggle_overlay = Some(o);
-                                ui.close();
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(t("Map overlays: where units can go, the heights, the metal, what your units see"));
-                    self.anchors.map_menu = Some(map.rect);
-                    // Allies: send them resources or units. (Here its width is counted with the
-                    // menus'; after the idle counters it ran under them where the bar is narrow.)
-                    if !game.allies().is_empty() {
-                        ui.menu_button(egui::RichText::new(format!("{} ▾", t("SHARE"))).font(crate::theme::strong(11.0)).color(pal().steel), |ui| match share_menu(ui, game) {
-                            Some(Gift::Resources(a, m, e)) => self.share = Some((a, m, e)),
-                            Some(Gift::Units(a)) => {
-                                self.give = Some(a);
-                                ui.close();
-                            }
-                            None => {}
-                        })
-                        .response
-                        .on_hover_text(game.keys.with_key(t("Share resources and units with an ally"), "share"));
-                    }
-                    if game.paused {
-                        ta_ui::widgets::tag(ui, n("PAUSED"), pal().accent);
-                    } else if (game.speed - 1.0).abs() > 0.01 {
-                        ta_ui::widgets::tag(ui, &tf("SPEED ×{speed}", &[("speed", &format!("{:.2}", game.speed))]), pal().accent);
-                    }
-                    net_signal(ui, game);
-                    let used = ui.min_rect().width();
-                    if (used - self.top_right_width).abs() > 0.5 {
-                        self.top_right_width = used;
-                        ui.ctx().request_repaint();
-                    }
-                });
-            });
-            background
-        });
-        root.painter().set(bar.inner, self.skin.top(root.ctx(), bar.response.rect));
-        self.top_bar_bottom = bar.response.rect.bottom();
     }
 
     /// Where the minimap's plate stands this frame (see [`deck::minimap_layout`]), for what hangs
@@ -1748,11 +1709,16 @@ impl Hud {
         // vehicle, a jammer), and the weapons' reach of units carrying a mod's range circle (TA:
         // Escalation's artillery); the Commander's and the fighters' show when the pointer rests on
         // one. With TA's +showranges and Shift held, every range of the selected units and of the
-        // unit pointed at (`ranges::full_ranges`), each kind captioned once a type, and round the
-        // pointer the blast a shot of the selection's would make there.
+        // unit pointed at (`ranges::full_ranges`), and round the pointer the blast a shot of the
+        // selection's would make there. Each is captioned once a type (five radars, one RADAR 1500).
         let ranged = ranges::collect(game, alpha, (rest >= HOVER_CARD_AFTER).then_some(game.hovered).flatten());
         let still = ta_ui::motion::still(ctx);
         let canvas = ranges::Canvas { painter: &painter, weapons: &game.sim.weapon_types, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(self.minimap_rect.filter(|_| !self.classic).map(|m| vec![m.expand(6.0)]).unwrap_or_default()) };
+        // (With the sight overlay on, what radar and sonar cover together is outlined.)
+        if game.overlay == Some(crate::overlay::Overlay::Sight) && let Some(picture) = crate::minimap::fog::picture(game) {
+            ranges::outline(&canvas, &picture.radar, ranges::Reach::Radar);
+            ranges::outline(&canvas, &picture.sonar, ranges::Reach::Sonar);
+        }
         let mut captioned = rustc_hash::FxHashSet::default();
         for r in ranged {
             let t = game.sim.types.get(r.type_id);
@@ -1762,11 +1728,10 @@ impl Hud {
             let weapon = ranges::weapon_reach(t, unit, &game.sim.weapon_types);
             // (The weapons' reach shows with all the ranges, not with the sensors' alone; every
             // weapon's of its own with +showranges.)
-            if !r.full && r.weapons && weapon > 0.0 && game.range_overlays == ta_config::RangeOverlays::All {
-                ring(r.at, weapon, Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 90, 70, 170)));
-            }
-            for range in r.ranges(game) {
-                let caption = !r.full || captioned.insert((r.type_id, range.reach, range.radius.to_bits()));
+            let armed = !r.full && r.weapons && weapon > 0.0 && game.range_overlays == ta_config::RangeOverlays::All;
+            let arms = armed.then_some(ranges::Range { reach: ranges::Reach::Arms, radius: weapon });
+            for range in arms.into_iter().chain(r.ranges(game)) {
+                let caption = captioned.insert((r.type_id, range.reach, range.radius.to_bits()));
                 ranges::draw(&canvas, r.at, range, r.power, caption);
                 if !still && r.power == ranges::Power::On {
                     ctx.request_repaint();
@@ -1952,9 +1917,10 @@ impl Hud {
         }
     }
 
-    /// The control groups along the foot of the battlefield: each with its number, its
-    /// commonest unit's picture, its size and its health. A click selects it (Shift adds it; a
-    /// second click, or a double-click, looks at it); Ctrl+click sets it to the selection.
+    /// The control groups in a row over the deck's left wing (raised over the build menu's tabs where
+    /// it reaches those): each with its number, its commonest unit's picture, its size and its
+    /// health. A click selects it (Shift adds it; a second click, or a double-click, looks at it);
+    /// Ctrl+click sets it to the selection.
     fn group_bar(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, clear: Clearance) {
         use ta_ui::i18n::tf;
         if game.spectator || game.playback.as_ref().is_some_and(|p| !p.resume) {
@@ -1966,9 +1932,13 @@ impl Hud {
         }
         let selection: rustc_hash::FxHashSet<UnitId> = game.selection.iter().copied().collect();
         let mut clicked: Option<(usize, bool, bool)> = None;
-        egui::Area::new(egui::Id::new("group_bar")).anchor(egui::Align2::CENTER_BOTTOM, [clear.left / 2.0, -clear.bottom - 8.0]).order(egui::Order::Middle).show(ctx, |ui| {
+        const BETWEEN: f32 = 4.0;
+        let left = clear.left + deck::GAP;
+        let ends = left + groups.len() as f32 * (GROUP.x + BETWEEN);
+        let foot = self.left_wing(ctx) + GROUP_GAP + if self.command_left.is_some_and(|x| ends > x) { deck::TABS } else { 0.0 };
+        egui::Area::new(egui::Id::new("group_bar")).anchor(egui::Align2::LEFT_BOTTOM, [left, -foot]).order(egui::Order::Middle).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = BETWEEN;
                 for (g, units) in &groups {
                     // Its commonest type, and its health together.
                     let mut kinds: Vec<(usize, usize)> = Vec::new();
@@ -1984,12 +1954,12 @@ impl Hud {
                     }
                     let picture = kinds.iter().max_by_key(|&&(k, n)| (n, std::cmp::Reverse(k))).map(|&(k, _)| k);
                     let chosen = units.len() == selection.len() && units.iter().all(|id| selection.contains(id));
-                    let (rect, resp) = ui.allocate_exact_size(EVec2::new(64.0, 44.0), egui::Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(GROUP, egui::Sense::click());
                     let hot = if resp.hovered() { 1.0 } else { 0.0 };
                     let p = ui.painter();
                     p.add(ta_ui::metal::slab(ctx, rect, ta_ui::metal::Slab::Slot, hot, resp.is_pointer_button_down_on()));
-                    if let Some(pic) = picture.and_then(|k| self.unit_pic(ctx, vfs, game, k, 30.0)) {
-                        let r = Rect::from_min_size(rect.min + EVec2::new(5.0, 5.0), EVec2::splat(30.0));
+                    if let Some(pic) = picture.and_then(|k| self.unit_pic(ctx, vfs, game, k, 27.0)) {
+                        let r = Rect::from_min_size(rect.min + EVec2::new(4.0, 4.0), EVec2::splat(27.0));
                         pic.paint(p, r, Color32::WHITE);
                         p.add(pic_frame(r, false));
                     }
@@ -2026,7 +1996,10 @@ impl Hud {
         use ta_ui::i18n::{t, tf};
         // (While a line is being typed, the chat so far is on its panel, over it.)
         let typing_open = game.chat_input.is_some();
-        let above = 52.0;
+        // Over the deck's left wing and the groups' bar there, whether or not there are groups; over
+        // the foot of the view with TA's own panels.
+        let foot = if self.classic { clear.bottom + 14.0 } else { self.left_wing(ctx) + GROUP_GAP + GROUP.y + 10.0 };
+        let above = if self.classic { clear.bottom + 52.0 } else { foot };
         // Long lines wrap (an Area wider than the screen would be pushed off its left edge).
         let width = (ctx.content_rect().width() - clear.left - 48.0).clamp(240.0, 640.0);
         // Who is typing (the computer players think before they answer).
@@ -2088,7 +2061,7 @@ impl Hud {
             ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(0.0, 2.0), EVec2::new(3.0, r.height() - 4.0)), 1.0, color.gamma_multiply(0.5));
         };
         if !typing_open {
-            egui::Area::new(egui::Id::new("chat_log")).anchor(egui::Align2::LEFT_BOTTOM, [clear.left + 16.0, -clear.bottom - above]).interactable(false).show(ctx, |ui| {
+            egui::Area::new(egui::Id::new("chat_log")).anchor(egui::Align2::LEFT_BOTTOM, [clear.left + 16.0, -above]).interactable(false).show(ctx, |ui| {
                 ui.set_max_width(width);
                 ui.spacing_mut().item_spacing.y = 3.0;
                 // (The computer players' lines come in on their transmission card.)
@@ -2109,7 +2082,7 @@ impl Hud {
         // scroll back through), who is typing, and the line being typed across the foot. It
         // comes up as a dialog does (at once with reduced motion).
         let (shown, _) = ta_ui::panel::entrance(ctx, egui::Id::new("chat_input"), ta_ui::motion::Pace::FULL.dialog_in);
-        ta_ui::panel::strip_shown(ctx, "chat_input", egui::Align2::LEFT_BOTTOM, EVec2::new(clear.left + 16.0, -clear.bottom - 14.0), shown, |ui| {
+        ta_ui::panel::strip_shown(ctx, "chat_input", egui::Align2::LEFT_BOTTOM, EVec2::new(clear.left + 16.0, -foot), shown, |ui| {
             let inner = width - ta_ui::panel::strip_margin().sum().x;
             ui.set_width(inner);
             if !chat_history.is_empty() {
@@ -2161,93 +2134,6 @@ impl Hud {
             }
         } else if close {
             game.chat_input = None;
-        }
-    }
-
-    /// Our allies at a glance (the modern interface; not watching): a card each under the top
-    /// bar's right end, in their colour, with their army and their Commander, an alarm while
-    /// they are under attack; a click looks where they were attacked, or at their Commander.
-    fn ally_strip(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
-        use ta_ui::i18n::{t, tf};
-        if game.spectator || game.playback.is_some() || game.outcome.is_some() || game.show_players {
-            return;
-        }
-        let allies = game.allies();
-        if allies.is_empty() {
-            return;
-        }
-        // What each has: the worth of its army, and its Commander's health and place.
-        let n = game.sim.players.len();
-        let mut army = vec![0.0f32; n];
-        let mut commander: Vec<Option<(f32, Vec3)>> = vec![None; n];
-        for u in game.sim.units() {
-            if u.dead || !u.is_complete() || !allies.contains(&u.owner) {
-                continue;
-            }
-            let ty = game.sim.unit_type(u);
-            if ty.def.is_commander {
-                commander[u.owner as usize] = Some(((u.health / u.max_health(ty)).to_f32().clamp(0.0, 1.0), Vec3::from_array(u.pos.to_f32())));
-            } else if ty.locomotion != ta_sim::Locomotion::Static && ty.weapons.iter().any(|w| w.is_some()) {
-                army[u.owner as usize] += ty.cost_metal.to_f32() + ty.cost_energy.to_f32() / 60.0;
-            }
-        }
-        let now = game.sim.tick as f32 / 30.0;
-        let clock = ctx.input(|i| i.time) as f32;
-        let mut look = None;
-        let mut alarm = false;
-        egui::Area::new(egui::Id::new("ally_strip")).anchor(egui::Align2::RIGHT_TOP, [-12.0, clear.top + clear.right_top + 10.0]).interactable(true).show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            for &a in &allies {
-                let colour = crate::palette::team_color(game.sim.players[a as usize].color);
-                let attacked = game.attacks.iter().rev().find(|(_, t, who)| *who == Some(a) && now - *t < 8.0).map(|(at, ..)| *at);
-                alarm |= attacked.is_some();
-                let pulse = if attacked.is_some() { 0.5 + 0.5 * (clock * 6.0).sin() } else { 0.0 };
-                let edge = if attacked.is_some() { Color32::from_rgb(255, 70, 50).gamma_multiply(0.4 + 0.6 * pulse) } else { Color32::from_white_alpha(30) };
-                let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(if attacked.is_some() { 1.5 } else { 1.0 }, edge)).corner_radius(CornerRadius::same(2)).inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 5 });
-                let card = frame.show(ui, |ui| {
-                    ui.set_width(196.0);
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.horizontal(|ui| {
-                        let (chip, _) = ui.allocate_exact_size(EVec2::new(10.0, 10.0), egui::Sense::hover());
-                        ui.painter().rect_filled(chip, 2.0, colour);
-                        let name = egui::Label::new(egui::RichText::new(game.player_label(a)).font(crate::theme::strong(13.0)).color(Color32::WHITE)).truncate();
-                        if attacked.is_some() {
-                            // The alarm at the right first, then the name, cut short in the room it
-                            // leaves (put after the name, the alarm lay over one too long for both:
-                            // a computer player's, "Reborn AI (Hard)").
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ta_ui::widgets::tag(ui, "UNDER ATTACK", pal().bad);
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(name));
-                            });
-                        } else {
-                            ui.add(name);
-                        }
-                    });
-                    let worth = army[a as usize];
-                    let worth = if worth >= 1000.0 { format!("{:.1}k", worth / 1000.0) } else { format!("{worth:.0}") };
-                    let line = match commander[a as usize] {
-                        Some((health, _)) => tf("ARMY {army} · COMMANDER {health}%", &[("army", &worth), ("health", &((health * 100.0).round() as i32))]),
-                        None => tf("ARMY {army}", &[("army", &worth)]),
-                    };
-                    ui.label(egui::RichText::new(line).font(crate::theme::strong(10.5)).color(pal().steel).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
-                    if let Some((health, _)) = commander[a as usize] {
-                        let (bar, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 3.0), egui::Sense::hover());
-                        ui.painter().rect_filled(bar, 1.0, Color32::from_white_alpha(25));
-                        let tone = if health > 0.5 { pal().good } else if health > 0.25 { pal().accent } else { pal().bad };
-                        ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, EVec2::new(bar.width() * health, bar.height())), 1.0, tone);
-                    }
-                });
-                let response = card.response.interact(egui::Sense::click()).on_hover_text(if attacked.is_some() { t("Look where they are under attack") } else { t("Look at their Commander") });
-                if response.clicked() {
-                    look = attacked.or(commander[a as usize].map(|c| c.1));
-                }
-            }
-        });
-        if alarm {
-            ctx.request_repaint();
-        }
-        if let Some(at) = look {
-            game.focus_request = Some(at);
         }
     }
 
@@ -2440,20 +2326,19 @@ fn notice_ink(colour: Color32) -> Color32 {
     crate::theme::legible(colour, NOTICE_BACKDROP, 3.0)
 }
 
-/// Multiplayer, in the top bar: the slowest connection's bars and milliseconds (the battle goes
-/// at the pace of its slowest player); on hover, everyone's: their round trips, who is behind
-/// and who is away, with the time left to come back.
-fn net_signal(ui: &mut egui::Ui, game: &Game) {
-    use ta_ui::i18n::{t, tf};
-    let Some(net) = &game.net else { return };
-    let people: Vec<u8> = (0..game.sim.players.len() as u8).filter(|&p| net.player_name(p).is_some()).collect();
-    if people.len() < 2 {
-        return;
-    }
+/// The people in a multiplayer battle (none in one's own).
+fn net_people(game: &Game) -> Vec<u8> {
+    let people: Vec<u8> = game.net.as_ref().map_or_else(Vec::new, |net| (0..game.sim.players.len() as u8).filter(|&p| net.player_name(p).is_some()).collect());
+    if people.len() < 2 { Vec::new() } else { people }
+}
+
+/// What the top bar's connection says: the slowest round trip in milliseconds, or how many are
+/// away; with that round trip, and the colour of the words.
+fn net_words(ui: &egui::Ui, net: &ta_net::Session) -> (std::sync::Arc<egui::Galley>, Option<u16>, Color32) {
+    use ta_ui::i18n::tf;
     let host = net.host_player();
-    let pings = net.player_pings();
     // (The host's own round trip is nothing: not the slowest.)
-    let worst = pings.iter().filter(|(p, _)| Some(*p) != host).map(|(_, ms)| *ms).max();
+    let worst = net.player_pings().iter().filter(|(p, _)| Some(*p) != host).map(|(_, ms)| *ms).max();
     // (Someone away says so in place of the milliseconds.)
     let (text, colour) = if !net.away.is_empty() {
         (tf("{n} AWAY", &[("n", &net.away.len())]), pal().accent)
@@ -2463,8 +2348,27 @@ fn net_signal(ui: &mut egui::Ui, game: &Game) {
             None => ("—".to_string(), pal().steel_dim),
         }
     };
-    let galley = ui.painter().layout_no_wrap(text, crate::theme::strong(11.5), colour);
-    let (rect, response) = ui.allocate_exact_size(EVec2::new(19.0 + galley.size().x + 4.0, 20.0), egui::Sense::hover());
+    (ui.painter().layout_no_wrap(text, crate::theme::strong(11.5), colour), worst, colour)
+}
+
+/// How wide [`net_signal`] is (nothing in a battle of one's own).
+fn net_width(ui: &egui::Ui, game: &Game) -> f32 {
+    game.net.as_ref().filter(|_| !net_people(game).is_empty()).map_or(0.0, |net| 23.0 + net_words(ui, net).0.size().x)
+}
+
+/// Multiplayer, in the top bar: the slowest connection's bars and milliseconds (the battle goes
+/// at the pace of its slowest player); on hover, everyone's: their round trips, who is behind
+/// and who is away, with the time left to come back.
+fn net_signal(ui: &mut egui::Ui, game: &Game) {
+    use ta_ui::i18n::{t, tf};
+    let Some(net) = &game.net else { return };
+    let people = net_people(game);
+    if people.is_empty() {
+        return;
+    }
+    let (host, pings) = (net.host_player(), net.player_pings());
+    let (galley, worst, colour) = net_words(ui, net);
+    let (rect, response) = ui.allocate_exact_size(EVec2::new(23.0 + galley.size().x, 20.0), egui::Sense::hover());
     crate::lobby::signal::bars(ui.painter(), rect, worst);
     ui.painter().galley(egui::pos2(rect.min.x + 19.0, rect.center().y - galley.size().y / 2.0 + 1.0), galley, colour);
     response.on_hover_ui(|ui| {
@@ -2571,78 +2475,6 @@ pub(crate) fn players_panel(ctx: &egui::Context, game: &Game, offset: [f32; 2], 
             });
         }
     });
-}
-
-/// The Share menu's entries: resources for each ally, and the selected units.
-pub(crate) fn share_menu(ui: &mut egui::Ui, game: &Game) -> Option<Gift> {
-    use ta_ui::i18n::{t, tf};
-    let mut gift = None;
-    for a in game.allies() {
-        let side = game.sim.players.get(a as usize).map_or("", |p| td(&p.side)).to_string();
-        ui.label(egui::RichText::new(format!("{} · {side}", game.player_label(a))).strong());
-        ui.horizontal(|ui| {
-            for (m, e) in [(100, 0), (500, 0), (0, 1000), (0, 5000)] {
-                let label = if m > 0 { tf("{n} metal", &[("n", &m)]) } else { tf("{n} energy", &[("n", &e)]) };
-                if ui.button(label).clicked() {
-                    gift = Some(Gift::Resources(a, m, e));
-                }
-            }
-        });
-        let n = game.selection.len();
-        if n > 0 {
-            let label = if n == 1 { t("Give the selected unit").to_string() } else { tf("Give the {n} selected units", &[("n", &n)]) };
-            if ui.button(label).on_hover_text(t("They change sides with their orders dropped; Commanders stay with you")).clicked() {
-                gift = Some(Gift::Units(a));
-            }
-        }
-    }
-    gift
-}
-
-impl Hud {
-    /// The share panel (TA's H): resources and the selected units for an ally.
-    fn share_panel(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
-        if !game.share_panel {
-            return;
-        }
-        if game.allies().is_empty() || game.spectator {
-            game.share_panel = false;
-            return;
-        }
-        let mut close = false;
-        egui::Area::new(egui::Id::new("share_panel")).anchor(egui::Align2::RIGHT_TOP, [-14.0, clear.top + clear.right_top + 12.0]).order(egui::Order::Foreground).show(ctx, |ui| {
-            let subtitle = game.keys.tip(ta_ui::i18n::n("WITH YOUR ALLIES · {key} CLOSES"), "share");
-            let page = ta_ui::panel::Panel::new("SHARE").subtitle(&subtitle).width(330.0).exit(ta_ui::panel::Exit::Close);
-            let response = page.show(ui, |ui| {
-                ui.set_width(330.0);
-                // What goes to them on its own (TA's +sharemetal and +shareenergy), as the last
-                // change says (a second, made before the first came, is made on it).
-                let mut s = game.sharing();
-                let before = s;
-                ui.label(egui::RichText::new(ta_ui::i18n::t("SPARE RESOURCES GO TO YOUR ALLIES")).font(crate::theme::strong(11.0)).color(pal().steel));
-                ui.horizontal(|ui| {
-                    let keep = |k: Option<ta_sim::Fx>| k.map(|k| ta_ui::i18n::tf(" (above {n})", &[("n", &format!("{:.0}", k.to_f32()))])).unwrap_or_default();
-                    ui.checkbox(&mut s.metal, format!("{}{}", ta_ui::i18n::t("Metal"), keep(s.keep_metal)))
-                        .on_hover_text(ta_ui::i18n::t("What your storage cannot hold goes to allies with room (+setsharemetal N shares everything above N)"));
-                    ui.checkbox(&mut s.energy, format!("{}{}", ta_ui::i18n::t("Energy"), keep(s.keep_energy)))
-                        .on_hover_text(ta_ui::i18n::t("What your storage cannot hold goes to allies with room (+setshareenergy N shares everything above N)"));
-                });
-                if s != before {
-                    game.issue(ta_sim::Command::SetSharing { player: game.local_player, sharing: s });
-                }
-                ui.add_space(6.0);
-                match share_menu(ui, game) {
-                    Some(Gift::Resources(a, m, e)) => self.share = Some((a, m, e)),
-                    Some(Gift::Units(a)) => self.give = Some(a),
-                    None => {}
-                }
-            });
-            close = response.exit;
-        });
-        if close {
-            game.share_panel = false;
-        }
-    }
 }
 
 /// A missile silo's or anti-missile system's stockpile: the line telling the missiles ready
@@ -3000,17 +2832,6 @@ impl Store {
     }
 }
 
-/// A caption and its value, side by side ("UNITS 12 / 1500").
-fn stat(ui: &mut egui::Ui, label: &str, value: egui::RichText) -> egui::Response {
-    // (The caption translates it.)
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        ui.label(ta_ui::widgets::caption(label));
-        ui.label(value.font(crate::theme::strong(12.5)));
-    })
-    .response
-}
-
 /// What a button of the replay's transport does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Transport {
@@ -3178,25 +2999,6 @@ fn timeline(ui: &mut egui::Ui, tick: u64, end: u64, width: f32, scan: Option<&cr
     None
 }
 
-/// A counter of idle units on the top bar ("IDLE BUILDERS 2"): a gunmetal button with an
-/// amber lamp, as the deck marks idle units.
-fn idle_chip(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    use crate::theme::{pal};
-    let galley = ta_ui::widgets::galley(ui, egui::RichText::new(text).font(crate::theme::strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
-    let (rect, response) = ui.allocate_exact_size(EVec2::new(galley.size().x + 28.0, 22.0), egui::Sense::click());
-    let hot = if response.hovered() { 1.0 } else { 0.0 };
-    let down = response.is_pointer_button_down_on();
-    let painter = ui.painter();
-    painter.add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Steel, hot, down));
-    // The lamp breathes, as an alert does, slowly.
-    let pulse = 0.65 + 0.35 * (ui.input(|i| i.time) * 2.4).sin() as f32;
-    painter.add(ta_ui::metal::lamp(Pos2::new(rect.left() + 10.0, rect.center().y + if down { 1.0 } else { 0.0 }), 3.0, pal().accent, pulse));
-    let text = Pos2::new(rect.center().x + 6.0, rect.center().y);
-    ta_ui::metal::slab_text(painter, text, galley, true, if hot > 0.0 { pal().accent_bright } else { pal().button_text }, down);
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// A unit's picture as a button: set in the panel with a dark rim, lit brass under the
 /// pointer, pressed in when clicked.
 fn pic_button(ui: &mut egui::Ui, picture: &UnitPic, size: EVec2) -> egui::Response {
@@ -3303,6 +3105,18 @@ fn per_second(v: f32) -> String {
     ta_ui::i18n::tf("{rate}/s", &[("rate", &if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") })])
 }
 
+/// What a figure comes to a second, made less used, in a word: "METAL +2.2/s".
+fn net_job(r: &Figure) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let net = r.make - r.uses;
+    let mut job = LayoutJob::default();
+    let mut add = |text: &str, font: egui::FontId, color: Color32| job.append(text, 0.0, TextFormat { font_id: font, color, valign: egui::Align::Center, ..Default::default() });
+    add(&format!("{}  ", ta_ui::i18n::upper(ta_ui::i18n::t(r.label))), crate::theme::strong(10.5), r.colour);
+    let (sign, color) = if net <= -0.05 { ("-", Color32::from_rgb(240, 130, 105)) } else { ("+", pal().good) };
+    add(&format!("{sign}{}", per_second(net.abs())), crate::theme::strong(12.0), color);
+    job
+}
+
 /// One figure's row: the resource, what is made (green) and used (red) a second, and the net
 /// where it does both.
 fn figure_job(r: &Figure) -> egui::text::LayoutJob {
@@ -3376,6 +3190,36 @@ fn hover_card(bounds: Rect, painter: &egui::Painter, mouse: Pos2, lines: Vec<(St
                 y += gh + 2.0;
             }
             y += 2.0;
+        }
+    }
+}
+
+/// Tests of what the interface says in the player's language.
+#[cfg(test)]
+pub(crate) mod languages {
+    /// Every language the interface comes in, English first.
+    pub(crate) const ALL: [&str; 14] = ["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "uk", "zh-Hans", "zh-Hant"];
+
+    /// Runs `check` with the interface in each of `languages`, in a process of its own: the language
+    /// is the whole program's, and the other tests want theirs. `test` is the test's full name, which
+    /// that process runs again.
+    pub(crate) fn each(test: &str, languages: &[&str], check: impl FnOnce(&str)) {
+        const LANGUAGE: &str = "TA_TEST_LANGUAGE";
+        if let Ok(code) = std::env::var(LANGUAGE) {
+            ta_ui::i18n::set_language(&code, &[std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang")]).unwrap();
+            return check(&code);
+        }
+        let runs: Vec<_> = languages
+            .iter()
+            .map(|code| (code, std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env(LANGUAGE, code).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()))
+            .collect();
+        for (code, run) in runs {
+            let result = run.wait_with_output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            assert!(result.status.success() && said.contains("1 passed"), "{code}:\n{said}");
+            if std::env::args().any(|a| a == "--nocapture") {
+                println!("{said}");
+            }
         }
     }
 }
