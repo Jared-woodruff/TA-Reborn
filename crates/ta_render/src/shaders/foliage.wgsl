@@ -283,13 +283,14 @@ fn shade_glowing(in: VOut, albedo_in: vec3<f32>, n: vec3<f32>, leaf: bool, glow:
         shadow *= cloud_light(in.world);
     }
     let ndl = dot(n, l);
+    let deep = sky_in_shadow(ndl, shadow);
     var direct = max(ndl, 0.0);
     if (leaf) {
         // Light wraps round a crown, and shines through its leaves towards the sun; leaves in the
         // shade of others still get some of it, through them.
         let wrap = mix(0.7, 0.45, reborn);
         direct = saturate((ndl + wrap) / (1.0 + wrap)) + pow(saturate(dot(-v, l)), 4.0) * mix(0.08, 0.3, reborn);
-        shadow = mix(0.3, 1.0, shadow);
+        shadow = mix(0.3 * shade_deepened(), 1.0, shadow);
     }
     // Wet from the rain: darker. By moonlight colours fade, as on the ground.
     var albedo = albedo_in * (1.0 - 0.15 * frame.rain.x);
@@ -307,6 +308,7 @@ fn shade_glowing(in: VOut, albedo_in: vec3<f32>, n: vec3<f32>, leaf: bool, glow:
     if (frame.ground_bounce.a > 0.0) {
         ambient = mix(ambient, sky_and_ground_light(n, ground), frame.ground_bounce.a);
     }
+    ambient *= deep;
     var ao = in.ao;
     if (frame.ao.z > 0.0) {
         ao *= near_ground_occlusion(in.world, in.world.y - in.foot, 10.0);
@@ -558,7 +560,7 @@ fn crystal(in: VOut, body_in: vec3<f32>, stria: f32, n_face: vec3<f32>) -> vec3<
     let body = body_in * (1.0 - 0.15 * frame.rain.x);
     let sky = frame.ambient.rgb * mix(vec3<f32>(1.0), frame.daylight.rgb, 0.6);
     let ground = frame.ambient.rgb * vec3<f32>(0.75, 0.62, 0.5);
-    let ambient = mix(ground, sky, n.y * 0.5 + 0.5);
+    let ambient = mix(ground, sky, n.y * 0.5 + 0.5) * sky_in_shadow(ndl, shadow);
     var ao = in.ao;
     if (frame.ao.z > 0.0) {
         ao *= near_ground_occlusion(in.world, in.world.y - in.foot, 10.0);

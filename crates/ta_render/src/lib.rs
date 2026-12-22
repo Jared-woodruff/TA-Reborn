@@ -491,8 +491,9 @@ pub struct Lighting {
     /// plain 3×3 filter. Costs a blocker search and a wider filter per shadowed pixel.
     pub soft_shadows: f32,
     /// How deep the shadows are (0..1; both cameras): 0 the sky's fill lights them as it
-    /// does, 1 they keep a third of it, near black. (The game also makes them sharper and
-    /// stronger with it: [`Lighting::soft_shadows`], [`Lighting::shadow_strength`].)
+    /// does, 1 they keep a third of it, near black, and they are sharp-edged, however soft
+    /// [`Lighting::soft_shadows`] and the ray tracing make them ([`Lighting::shadow_softness`]).
+    /// (The game also makes them stronger with it: [`Lighting::shadow_strength`].)
     pub shadow_depth: f32,
     /// Ray-traced shadows and ambient occlusion of the models, where the device traces rays
     /// (perspective camera; see [`raytrace`] and [`Renderer::ray_tracing_available`]).
@@ -571,6 +572,14 @@ impl Default for Lighting {
             time_of_day: None,
             moon_dir: None,
         }
+    }
+}
+
+impl Lighting {
+    /// How much of their softness the sun's shadows keep (1 all, 0 none: sharp-edged), the
+    /// shadow map's and the ray-traced ones alike: less the deeper they are set.
+    fn shadow_softness(&self) -> f32 {
+        1.0 - self.shadow_depth.clamp(0.0, 1.0)
     }
 }
 
@@ -2140,7 +2149,7 @@ impl Renderer {
                 [0.0; 4]
             },
             shadow_soft: [
-                if perspective { l.soft_shadows.clamp(0.0, 0.5) } else { 0.0 },
+                if perspective { l.soft_shadows.clamp(0.0, 0.5) * l.shadow_softness() } else { 0.0 },
                 SHADOW_SEARCH_TEXELS,
                 self.shadow_depth,
                 self.shadow_texel,
@@ -2695,6 +2704,7 @@ impl Renderer {
                 eye: camera.eye(),
                 time: material_time,
                 light: l.sun_dir,
+                softness: l.shadow_softness(),
                 sun_color: l.sun_color * l.sun_intensity * sun_dim,
                 ambient: l.ambient * sun_dim,
                 clip: camera.clip_range(),

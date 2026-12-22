@@ -429,6 +429,13 @@ fn shadow_fill() -> vec3<f32> {
     return shade_fill() * shade_deepened();
 }
 
+// How much of the sky's light a face turned to the sun by `ndl` keeps under `shadow` (1 = lit): where
+// another's shadow falls on it, as deep as the shadows are set (a face turned away keeps it: its
+// own dark side).
+fn sky_in_shadow(ndl: f32, shadow: f32) -> f32 {
+    return mix(1.0, mix(shade_deepened(), 1.0, shadow), smoothstep(0.0, 0.05, ndl));
+}
+
 // Ambient light on a surface facing `n` from the sky above and the painted ground below
 // (perspective camera, `Lighting::sky_light`): the sky's own colours at the brightness of the
 // plain ambient, and the light the map's ground bounces up, its brightness drawn towards that

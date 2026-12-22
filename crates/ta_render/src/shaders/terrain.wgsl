@@ -1729,9 +1729,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let fill = shade_fill();
         let sky_view = 0.5 + 0.5 * relief_n.y;
         let ground = frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(l.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3));
-        // (In a cast shadow the sky's fill is as deep as the shadows are set; a wall turned
-        // from the sun keeps it.)
-        let deep = mix(1.0, mix(shade_deepened(), 1.0, shadow), smoothstep(0.0, 0.05, ndl));
+        let deep = sky_in_shadow(ndl, shadow);
         let wall_light = (vec3<f32>(1.0) - fill) * min(ndl / flat_ndl, 1.7) * shadow + fill * sky_view * deep + ground * (0.5 - 0.5 * relief_n.y) * frame.ground_bounce.w;
         sun = mix(sun, wall_light, wall_k);
     }
