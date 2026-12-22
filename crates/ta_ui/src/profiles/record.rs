@@ -70,11 +70,32 @@ pub fn battle_record(ui: &mut Ui, record: &BattleRecord) {
             badges::insignia(ui, rank_shown.grade, 60.0);
             ui.vertical(|ui| {
                 ui.add(egui::Label::new(widgets::caption("SERVICE RECORD")).wrap());
-                ui.add(egui::Label::new(RichText::new(super::rank_line(&rank_shown)).font(strong(17.0)).color(AMBER)).wrap());
-                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().min(320.0), 12.0), Sense::hover());
+                let bar = ui.available_width().min(320.0);
+                // (How far it is to the next one at the other end of the rank's line, over the
+                // bar's end, where both fit there as the battle found the rank and left it; else
+                // under the bar.)
+                let line = |ui: &Ui, r: &ta_config::profiles::Rank| (
+                    widgets::galley(ui, RichText::new(super::rank_line(r)).font(strong(17.0)).color(AMBER)),
+                    widgets::galley(ui, RichText::new(super::progress_text(r)).font(body(12.0)).color(STEEL)),
+                );
+                let beside = [&first, &last, &rank_shown].into_iter().map(|r| line(ui, r)).all(|(name, far)| name.size().x + 14.0 + far.size().x <= bar);
+                if beside {
+                    let (name, far) = line(ui, &rank_shown);
+                    let (rect, response) = ui.allocate_exact_size(vec2(bar, name.size().y), Sense::hover());
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, super::rank_line(&last)));
+                    // (Their capitals on one line.)
+                    let foot = rect.min.y + crate::metal::cap_band(&name).1 - crate::metal::cap_band(&far).1;
+                    ui.painter().galley(egui::pos2(rect.max.x - far.size().x, foot.round()), far, STEEL);
+                    ui.painter().galley(rect.min, name, AMBER);
+                } else {
+                    ui.add(egui::Label::new(RichText::new(super::rank_line(&rank_shown)).font(strong(17.0)).color(AMBER)).wrap());
+                }
+                let (rect, response) = ui.allocate_exact_size(vec2(bar, 12.0), Sense::hover());
                 crate::progress::paint(ui, rect, Some(rank_shown.progress), false);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, super::progress_text(&last)));
-                ui.add(egui::Label::new(RichText::new(super::progress_text(&rank_shown)).font(body(12.0)).color(STEEL)).wrap());
+                if !beside {
+                    ui.add(egui::Label::new(RichText::new(super::progress_text(&rank_shown)).font(body(12.0)).color(STEEL)).wrap());
+                }
                 if promoted && t_fill >= 1.0 {
                     ui.add(egui::Label::new(RichText::new(tf("Promoted: {rank}", &[("rank", &super::rank_line(&last))])).font(strong(13.0)).color(GREEN)).wrap());
                 }
@@ -108,9 +129,18 @@ pub fn battle_record(ui: &mut Ui, record: &BattleRecord) {
     }
     if !record.achievements.is_empty() {
         ui.add_space(4.0);
-        ui.add(egui::Label::new(widgets::caption("ACHIEVEMENTS EARNED IN THIS BATTLE")).wrap());
+        // (Their caption leads the row where a few of them fit beside it, else it stands over it.)
+        let caption = widgets::caption("ACHIEVEMENTS EARNED IN THIS BATTLE");
+        let leads = widgets::galley(ui, caption.clone()).size().x + 420.0 <= ui.available_width();
+        if !leads {
+            ui.add(egui::Label::new(caption.clone()).wrap());
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
+            if leads {
+                ui.set_row_height(34.0);
+                ui.label(caption);
+            }
             for a in record.achievements.iter().filter_map(|id| ta_config::achievements::find(id)) {
                 // (One piece each, badge and words, so that a row wraps between them.)
                 let room = (ui.available_width() - 40.0).max(60.0);

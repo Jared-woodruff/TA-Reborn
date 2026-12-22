@@ -241,6 +241,11 @@ impl Memory {
         }
     }
 
+    /// What the structure `id` was when the viewer last saw it; none for one they do not remember.
+    pub fn type_of(&self, id: UnitId) -> Option<usize> {
+        self.seen.get(&(id.slot, id.generation)).map(|r| r.type_id)
+    }
+
     /// The structures remembered, to be drawn where they stood.
     pub fn ghosts(&self) -> impl Iterator<Item = &Remembered> {
         self.seen.values()
@@ -356,6 +361,7 @@ mod tests {
         watch(&mut sim);
         memory.update(&sim, Some(0));
         assert_eq!(memory.ghosts().count(), 1, "out of sight it is remembered as it was");
+        assert_eq!((memory.type_of(structure), memory.type_of(first)), (Some(tower), None), "what it was, by its unit; a unit of the viewer's own is none");
         sim.remove_unit(structure);
         watch(&mut sim);
         memory.update(&sim, Some(0));
@@ -364,7 +370,7 @@ mod tests {
         sim.spawn_unit(eye, 0, at(400), 0, true).unwrap();
         watch(&mut sim);
         memory.update(&sim, Some(0));
-        assert_eq!(memory.ghosts().count(), 0, "its place in sight, it is not there: forgotten");
+        assert_eq!((memory.ghosts().count(), memory.type_of(structure)), (0, None), "its place in sight, it is not there: forgotten");
         // Another viewer starts afresh.
         sim.spawn_unit(tower, 1, at(700), 0, true).unwrap();
         sim.spawn_unit(eye, 0, at(600), 0, true).unwrap();

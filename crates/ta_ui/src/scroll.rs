@@ -140,15 +140,17 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
 /// beside the bar's lane but not without it (a picture as wide as the area and as tall as it is
 /// wide) would make egui show the bar one frame and hide it the next, for as long as nothing
 /// changed: the contents flickered between two widths. Once the widths they were given
-/// alternate, the lane is kept for them, until the area's room or its contents change.
+/// alternate, the lane is kept for them, until the area's room or its contents change. (Twice
+/// over: the bar also comes for a frame and goes for good, where contents that grew are given
+/// more room. A battle's result, a line longer with a promotion, kept a lane for no bar.)
 #[derive(Clone, Copy, Debug, Default)]
 struct Lane {
     /// The room the area had across, lane and all.
     room: f32,
-    /// The area, and the widths its contents were given over the last three frames (newest
+    /// The area, and the widths its contents were given over the last four frames (newest
     /// last).
     area: Option<Id>,
-    widths: [f32; 3],
+    widths: [f32; 4],
     /// The lane is kept for contents this tall beside it.
     held: Option<f32>,
 }
@@ -158,14 +160,16 @@ impl Lane {
         if self.area != Some(area) {
             *self = Lane { room: self.room, area: Some(area), ..Lane::default() };
         }
-        self.widths = [self.widths[1], self.widths[2], width];
+        self.widths.rotate_left(1);
+        self.widths[3] = width;
         match self.held {
             // (Other contents, or as many again: let the bar decide afresh.)
             Some(kept) if (kept - height).abs() > 1.0 => self.held = None,
             Some(_) => {}
             None => {
-                let [a, b, c] = self.widths;
-                if a > 0.0 && (a - c).abs() < 0.25 && (a - b).abs() > 0.5 {
+                // (Kept by their height beside it: this frame's is the lane's.)
+                let [full, beside, full_again, now] = self.widths;
+                if beside > 0.0 && beside + 0.5 < full && (full - full_again).abs() < 0.25 && (beside - now).abs() < 0.25 {
                     self.held = Some(height);
                 }
             }
@@ -1266,5 +1270,31 @@ mod tests {
         // whole width, no lane kept for a bar they never need.
         let widths = run(egui::vec2(500.0, 900.0), 200.0);
         assert_eq!(widths.last(), Some(&500.0), "{widths:?}");
+    }
+
+    /// Contents a line taller than before, in a page placed by its height as last drawn: they are past
+    /// the view for a frame, the bar comes, and the page gives them room. The bar goes, and its lane.
+    #[test]
+    fn contents_that_grew_and_were_given_room_get_their_width_back() {
+        for (late, line) in [(1, 20.0), (2, 20.0), (3, 60.0)] {
+            let ctx = egui::Context::default();
+            let mut widths = Vec::new();
+            let mut heights = Vec::new();
+            for frame in 0..24 {
+                let height = if frame < 6 { 100.0 } else { 100.0 + line };
+                heights.push(height);
+                // (The view the page gives them follows their height some frames late.)
+                let view = heights[heights.len().saturating_sub(1 + late)] + 5.0;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 600.0))), ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    show(ui, ScrollArea::vertical().id_salt("test_grown").max_height(view).auto_shrink([false, true]), Behind::Plate, |ui| {
+                        widths.push(ui.available_width());
+                        ui.allocate_exact_size(egui::vec2(100.0, height), Sense::hover());
+                    });
+                }).drop_without_applying_deltas();
+            }
+            assert!(widths.iter().any(|&w| w < 399.5), "the bar came: {widths:?}");
+            assert_eq!(widths.last(), Some(&400.0), "{late} frames late: {widths:?}");
+        }
     }
 }

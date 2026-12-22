@@ -743,9 +743,9 @@ fn picture_at(ui: &mut egui::Ui, rect: Rect, salt: impl egui::AsIdSalt, pic: Opt
 }
 
 /// The health of a selection (`whose`: another's another number) together on its gauge, the figures
-/// counting rather than jumping.
+/// counting rather than jumping, never to more than the most it could have.
 fn health_gauge(ui: &egui::Ui, rect: Rect, of: &SelectionSummary, whose: u64) {
-    let health = counted(ui.ctx(), egui::Id::new("card health"), whose, of.health);
+    let health = counted(ui.ctx(), egui::Id::new("card health"), whose, of.health).min(of.max_health);
     let fraction = if of.max_health > 0.0 { (health / of.max_health).clamp(0.0, 1.0) } else { 1.0 };
     ui.painter().add(hud_skin::gauge(rect, fraction, hud_skin::health_color(fraction), 1));
     gauge_words(ui, rect, &format!("{health:.0} / {:.0}", of.max_health), 11.5);

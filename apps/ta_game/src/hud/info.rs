@@ -93,7 +93,7 @@ impl Hud {
         let (facing, whole) = (&*game, screen.width() - clear.left - 2.0 * MARGIN >= wide + chrome.x);
         let parts: [Part; 6] = [
             &|ui| head(ui, facing, ty, unit, pic),
-            &|ui| weapons(ui, facing, ty, unit),
+            &|ui| weapons(ui, facing, ty, unit, true),
             &|ui| economy(ui, ty),
             &|ui| abilities(ui, facing, ty, unit),
             &|ui| adjacency(ui, facing, ty, unit),
@@ -442,15 +442,17 @@ pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, fig
     }
 }
 
-/// Its weapons, what it makes and what else it can do (`unit`: one in play, as its
-/// enhancements have it).
-pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) {
-    weapons(ui, game, ty, unit);
+/// The weapons of a kind of unit, what it makes and what else it can do: for the encyclopaedia,
+/// where it is nobody's (no storage its shots' price could be past).
+pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType) {
+    weapons(ui, game, ty, None, false);
     economy(ui, ty);
-    abilities(ui, game, ty, unit);
+    abilities(ui, game, ty, None);
 }
 
-fn weapons(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) {
+/// Its weapons (`unit`: one in play, as its enhancements have it); `owned`: with what keeps them
+/// from firing for their price ([`price_lines`]).
+fn weapons(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, owned: bool) {
     // (Weapons that read the same, in several of its slots, once, with how many it carries.)
     let mut weapons: Vec<(WeaponBlock, usize)> = Vec::new();
     for &id in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().flatten() {
@@ -467,7 +469,7 @@ fn weapons(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::
     if !weapons.is_empty() {
         panel::section(ui, n("WEAPONS"));
         // (First, a shot its owner cannot store the price of, or one waiting for it.)
-        for (text, color) in price_lines(game, ty, unit) {
+        for (text, color) in if owned { price_lines(game, ty, unit) } else { Vec::new() } {
             ui.add(egui::Label::new(RichText::new(text).font(strong(12.0)).color(color)).wrap());
         }
         for (block, count) in weapons {

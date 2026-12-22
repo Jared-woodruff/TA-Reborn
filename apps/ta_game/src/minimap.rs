@@ -1236,7 +1236,7 @@ impl Minimap {
                     Order::Build { pos, .. } => (Some(pos.to_f32()), Color32::from_rgb(90, 220, 220)),
                     Order::Attack(Target::Ground(p)) | Order::ManualFire(Target::Ground(p)) => (Some(p.to_f32()), Color32::from_rgb(235, 70, 60)),
                     Order::Attack(Target::Unit(t)) | Order::ManualFire(Target::Unit(t)) | Order::Capture(t) => {
-                        (game.sim.unit(*t).filter(|x| game.seen(x) != Seen::Hidden).map(|x| x.pos.to_f32()), Color32::from_rgb(235, 70, 60))
+                        (game.target_place(*t, u.owner), Color32::from_rgb(235, 70, 60))
                     }
                     Order::Repair(t) | Order::Guard(t) | Order::Load(t) => (game.sim.unit(*t).map(|x| x.pos.to_f32()), Color32::from_rgb(90, 220, 220)),
                     Order::Reclaim(f) => (game.sim.features.get(*f).map(|x| x.pos.to_f32()), Color32::from_rgb(200, 200, 90)),

@@ -1876,8 +1876,12 @@ fn percent(v: Fx) -> String {
 /// and Perspective's status screen).
 pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
     let sim = &game.sim;
-    // Another unit by name, when the player can see what it is.
-    let known = |id: UnitId| sim.unit(id).filter(|o| o.owner == u.owner || game.seen(o) == Seen::Visible).map(|o| crate::chat::unit_label(sim, o.type_id));
+    // Another unit by name, when the player can see what it is, or saw it standing there (an enemy's
+    // building out of sight, which an order goes on against).
+    let known = |id: UnitId| {
+        let seen = sim.unit(id).filter(|o| o.owner == u.owner || game.seen(o) == Seen::Visible).map(|o| o.type_id);
+        seen.or_else(|| game.memory.type_of(id)).map(|type_id| crate::chat::unit_label(sim, type_id))
+    };
     let named = |id: UnitId, text: &str, unseen: &str| known(id).map_or_else(|| t(unseen).to_string(), |name| tf(text, &[("name", &name)]));
     if !u.is_complete() {
         return (tf("Under construction: {pct}%", &[("pct", &percent(u.build_progress))]), pal().accent);
